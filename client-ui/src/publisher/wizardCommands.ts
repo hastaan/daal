@@ -220,6 +220,9 @@ export type PublisherErrorCode =
     | 'E_RELAY_USER_IN_LIST'
     // Optional add-ons. See `Addons` below.
     | 'E_NOT_BUILT'
+    // A failed rotation (`wizard_rotate_execute`, shapes.md §1d).
+    | 'E_ADDRESS_MOVE_UNDONE'
+    | 'E_ROTATION_NOT_RECORDED'
     | null;
 
 const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
@@ -299,6 +302,15 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     // whose code has not landed in this build. Nothing was changed; not
     // retryable. The card says "in development", never a raw error.
     'E_NOT_BUILT',
+    // An address move (L3) that failed after its new address landed and
+    // was undone: the relay keeps its old address. The tail is
+    // `<cause> <reason>: ...`; failureText names the next step from the
+    // two words.
+    'E_ADDRESS_MOVE_UNDONE',
+    // A rotation that failed after its update was published: it stands,
+    // and no history row was written. The tail is
+    // `<level> <floating-IP id> <address>: ...`, `-` for an empty one.
+    'E_ROTATION_NOT_RECORDED',
 ];
 
 /** The server id carried by an `E_SERVER_EXISTS: <id> ...` rejection,
@@ -883,6 +895,18 @@ export interface RotateExecuteOutput {
      *  nothing is attempted. Verified on hardware 2026-08-18: the
      *  primary and the new floating IP both answered TLS afterwards. */
     prior_address_still_serves?: string | null;
+    /** Same length as `warnings`: the stable code of each warning, ''
+     *  where there is none (build/finish/wave-1b/shapes.md §1a). Absent
+     *  from an older app. */
+    warning_codes?: string[];
+    /** Same length as `warnings`: the reason word of each warning. */
+    warning_reasons?: string[];
+    /** What this rotation did to the relay's GitHub note: '' (no switch
+     *  on, or nothing published), 'written', 'unconfirmed',
+     *  'not_written', 'not_signed' (shapes.md §1b). */
+    note_outcome?: string;
+    /** The word behind a `note_outcome` other than 'written'. */
+    note_reason?: string;
 }
 
 /**

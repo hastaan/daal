@@ -958,7 +958,11 @@ A route is connected only once it has carried one real round trip
   use it. `in_progress` while a walk or an automatic pass is in flight
   (nothing is started). Every walk is registered with the engine: a
   disconnect or a connect cuts it off (`cancelled`). Blocking, bounded
-  by the walk (≈ 55 s per pack at worst): call it off the UI thread.
+  by the walk: per pack up to 30 s for the mirrors plus up to 16 s for
+  the Google mirror (its fetch has its own time, outside the mirrors'
+  budget), up to 120 s for the update ladder and up to 25 s for the
+  pack download (2026-12-05; it
+  said ≈ 55 s before the ladder): call it off the UI thread.
   Writes `{"outcome":"updated|unchanged|unreachable|rejected|
   tunnel_required|rate_limited|no_endpoints|unknown_pack|in_progress|cancelled",
   "retry_after_s":N,"route_paused":bool,"rechecking":bool,
@@ -966,6 +970,31 @@ A route is connected only once it has carried one real round trip
   "applied":bool,"changed":bool,"via_tunnel":bool,"endpoints_tried":N,
   "providers":N,…}]}`; returns the bytes written, or -1 only when the
   engine is not initialised. No URL, host or address is ever returned.
+
+  **A file with no mirror (2026-12-05, no signature change).** A pack
+  that names no freshness endpoint but whose routes hold an update
+  secret and a carriers member is walked too, by the update ladder
+  alone. Its words: `no_endpoints` only when nothing may be walked (no
+  ladder held, or a walk that may not run the ladder) or when the
+  ladder ran and had nobody to ask (every class held by its strikes, or
+  no carrier usable); when the ladder asked at least one carrier and
+  found no verified document, the common words: `unreachable`,
+  `rejected` when a note in the file's own slot held a document that
+  was not signed by the file's publisher (bad signature, another
+  publisher; a document the publisher did sign is no rejection, even
+  when it names another pack, lives longer than a note may, is stale
+  or is dated ahead: those answer `unreachable`), or `cancelled`. Never
+  `unchanged`: only a verified document says that. With a route up,
+  the button answers `tunnel_required` for such a pack, and for a pack
+  whose only mirror is the Google one: those walks never ride a
+  tunnel, so nothing is asked while the route is up and the press is
+  not counted. The file is looked at when the route stops carrying
+  (the engine's walk) or when the person presses while not connected.
+  The same words in `relay_recovery` after the engine's own walk. The
+  engine's own walk that ran the ladder and asked nobody keeps its
+  floor stamp (counted as a walk that found nothing, so the per-network
+  floor escalates); the 4-an-hour and 12-a-day limits do not count it,
+  because nothing left the device. The drill's answers are unchanged.
 
   **The JSON request (2026-11-23, no signature change).** The argument
   may instead be a JSON object — it starts with `{`, which no pack id

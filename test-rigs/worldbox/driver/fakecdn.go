@@ -141,8 +141,8 @@ func (e *edge) tlsConfig() (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"http/1.1"},
+		MinVersion:               tls.VersionTLS12,
+		NextProtos:               []string{"http/1.1"},
 		EncryptedClientHelloKeys: []tls.EncryptedClientHelloKey{{Config: single, PrivateKey: priv, SendAsRetry: true}},
 		GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			name := strings.ToLower(h.ServerName)

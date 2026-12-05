@@ -479,6 +479,53 @@ const OPEN_RELAY: DriveStep[] = [
 
 /** Publisher: the relay page's ⋯, then one of its items. */
 const relayMenu = (item: string): DriveStep[] => [{ click: 'btn:relay-more' }, { click: `btn:${item}` }];
+/** Publisher: the relay page's Danger zone, then "Change address" and
+ *  its confirm sheet (the sheet reads the GitHub row as it opens). */
+const ADDRESS_SHEET: DriveStep[] = [
+    ...OPEN_RELAY,
+    { click: 'btn:danger-zone' },
+    { scroll: 'btn:address-change' },
+    { click: 'btn:address-change' },
+    { waitFor: 'css:[data-testid="address-consequence"]' },
+    { sleep: 400 },
+];
+/** The same, then the move itself, to its result sheet. */
+const ADDRESS_DONE: DriveStep[] = [
+    ...ADDRESS_SHEET,
+    { click: 'btn:address-change-go' },
+    { waitFor: 'css:[data-testid="address-outcome"]' },
+    { sleep: 400 },
+];
+/** The same, then a move that fails: the explanation in the sheet. */
+const ADDRESS_FAILED: DriveStep[] = [
+    ...ADDRESS_SHEET,
+    { click: 'btn:address-change-go' },
+    { waitFor: 'css:[data-testid="address-error"]' },
+    { scroll: 'css:[data-testid="address-error"]' },
+    { sleep: 400 },
+];
+/** Publisher: More protection → Details → "Switch to the standby",
+ *  confirm, to the code sheet. */
+const STANDBY_SWITCH: DriveStep[] = [
+    ...OPEN_RELAY,
+    { scroll: 'btn:addons-details' },
+    { click: 'btn:addons-details' },
+    { click: 'btn:standby-switch' },
+    { click: 'btn:confirm-yes' },
+    { waitFor: 'css:[data-testid="standby-code-sheet"]' },
+    { sleep: 400 },
+];
+/** Publisher: ⋯ → Keep files working, then "Publish now". */
+const KEEP_PUBLISH: DriveStep[] = [
+    ...OPEN_RELAY,
+    { click: 'btn:relay-more' },
+    { click: 'btn:keep' },
+    { waitFor: 'key:pub.fresh.publish.action' },
+    { scroll: 'key:pub.fresh.publish.action' },
+    { click: 'key:pub.fresh.publish.action' },
+    { sleep: 900 },
+    { keep: true },
+];
 /** Publisher: the relay list's ⋯, then one of its items. */
 // Accounts is a card on the publisher page; the other tools sit in its ⋯.
 const relaysMenu = (item: string): DriveStep[] =>
@@ -1599,6 +1646,148 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-notes-refused',
             title: 'Relay page · GitHub refused the key: say so, offer a new key',
         }, { params: { notes: 'refused' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.err.E_GITTAG_REFUSED' }] }),
+
+    // Wave 1 closing round (L6 to L9): a relay with no refresh address
+    // whose GitHub note is real, each filler reason, people behind, the
+    // address change in its three cases and its results, and the publish
+    // that signs only the note. build/finish/wave-1b/harness-how.md.
+    ...pub(
+        {
+            id: 'pub-relay-notes-real',
+            title: 'Relay page · no refresh address, a real GitHub note, nobody behind',
+        }, { params: { notes: 'real', behind: '0', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.real' }] }),
+    ...pub(
+        {
+            id: 'pub-relay-notes-behind-2',
+            title: 'Relay page · a real GitHub note, 2 people behind',
+        }, { params: { notes: 'real', behind: '2', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-behind"]' }] }),
+    ...pub(
+        {
+            id: 'pub-relay-notes-behind-1',
+            title: 'Relay page · a real GitHub note, 1 person behind',
+        }, { params: { notes: 'real', behind: '1', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-behind"]' }] }),
+    ...(['no_signed_pack', 'signed_pack_changed', 'pack_expired', 'pack_too_big', 'sign_failed', 'document_expired', 'no_document'] as const).flatMap((r) =>
+        pub(
+            {
+                id: `pub-relay-notes-filler-${r.replace(/_/g, '-')}`,
+                title: `Relay page · the last GitHub note was filler: ${r}`,
+            },
+            { params: { notes: 'filler', filler: r }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-carries"]' }] },
+        ),
+    ),
+    ...pub(
+        {
+            id: 'pub-relay-notes-pack-missing',
+            title: 'Relay page · the signed file is missing from this phone (pack_missing)',
+        }, {
+        params: { notes: 'filler', filler: 'sign_failed', sign: 'pack_missing' },
+        steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-next"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-notes-helper-too-old',
+            title: 'Relay page · the bundled helper cannot sign (helper_too_old)',
+        }, {
+        params: { notes: 'filler', filler: 'sign_failed', sign: 'helper_too_old' },
+        steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-too-old"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-address-note',
+            title: 'Address change · confirm: no refresh address, the GitHub note covers some, 2 behind',
+        }, { params: { notes: 'real', behind: '2', before: '1' }, steps: ADDRESS_SHEET }),
+    ...pub(
+        {
+            id: 'pub-address-note-all',
+            title: 'Address change · confirm: the GitHub note covers everyone added one by one',
+        }, { params: { notes: 'real', behind: '0', before: '0' }, steps: ADDRESS_SHEET }),
+    ...pub(
+        {
+            id: 'pub-address-self-heal',
+            title: 'Address change · confirm: the files carry refresh addresses',
+        }, { params: { mirrors: '2' }, steps: ADDRESS_SHEET }),
+    ...pub(
+        {
+            id: 'pub-address-no-heal',
+            title: 'Address change · confirm: nothing can tell people (first move)',
+        }, { steps: ADDRESS_SHEET }),
+    ...pub(
+        {
+            id: 'pub-address-done-note',
+            title: 'Address change · result: the GitHub note now carries the new address, 1 behind',
+        }, { params: { notes: 'real', behind: '1', before: '1', move: 'written' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-done-not-written',
+            title: 'Address change · result: the note was not written (coded warning)',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_written' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-done-unconfirmed',
+            title: 'Address change · result: the note write is not confirmed (coded warning)',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'unconfirmed' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-done-not-signed',
+            title: 'Address change · result: the note could not be signed (sign_failed)',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_signed' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-done-mirrors-short',
+            title: 'Address change · result: a refresh address fell short (coded warning)',
+        }, { params: { mirrors: '2', packurl: '1', move: 'mirrors_short' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-done-raw',
+            title: 'Address change · result: a warning with no code, shown raw',
+        }, { params: { move: 'raw' }, steps: ADDRESS_DONE }),
+    // Wave 1, second closing round (M1 to M3): a move that failed, and
+    // the standby code sheet reading note_outcome.
+    // build/finish/wave-1b/harness-how.md.
+    ...pub(
+        {
+            id: 'pub-address-undone-mirrors',
+            title: 'Address change · failed and undone: a refresh address refused the update',
+        }, { params: { mirrors: '2', packurl: '1', move: 'undone_mirrors' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-undone-locked',
+            title: 'Address change · failed and undone: the key store was locked',
+        }, { params: { move: 'undone_locked' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-undone-leaked',
+            title: 'Address change · failed, and the new address could not be given back',
+        }, { params: { move: 'undone_leaked' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-not-recorded',
+            title: 'Address change · failed but stands, not recorded; the previous address still billing',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_recorded' }, steps: ADDRESS_FAILED }),
+    ...(['not_written', 'unconfirmed', 'written'] as const).flatMap((o) =>
+        pub(
+            {
+                id: `pub-standby-switch-${o.replace(/_/g, '-')}`,
+                title: `More protection · switch to the standby, no refresh address, GitHub note ${o}`,
+            },
+            { params: { notes: 'real', behind: '0', before: '0', standby: 'ready', switch: o }, steps: STANDBY_SWITCH },
+        ),
+    ),
+    ...pub(
+        {
+            id: 'pub-keep-note-publish',
+            title: 'Keep files working · no refresh address: publish writes the GitHub note (good)',
+        }, { params: { notes: 'real', behind: '0', before: '0' }, steps: KEEP_PUBLISH }),
+    ...pub(
+        {
+            id: 'pub-keep-note-publish-failed',
+            title: 'Keep files working · no refresh address: the GitHub write did not go through',
+        }, { params: { notes: 'real', behind: '0', before: '0', publish: 'fail' }, steps: KEEP_PUBLISH }),
+    ...pub(
+        {
+            id: 'pub-keep-note-only-addresses',
+            title: 'Keep files working · refresh addresses but no download address: only the note (red)',
+        }, { params: { notes: 'real', mirrors: '2' }, steps: KEEP_PUBLISH }),
     ...pub(
         {
             id: 'pub-relay-healthy',

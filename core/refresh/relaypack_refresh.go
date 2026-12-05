@@ -276,6 +276,11 @@ type RelayPackResult struct {
 	Drill map[string]DrillClass `json:"-"`
 	// drill: what the ladder saw, for RefreshDrill to finish.
 	drill *drillTrace
+	// ladderRan: the ladder got past its entry checks, even when it
+	// then had nobody to ask (EndpointsTried 0). The engine's floor
+	// keeps the stamp of such a walk (RefreshFailureTriggered): it is
+	// not a walk that never happened.
+	ladderRan bool
 }
 
 // freshnessRecord is the persisted per-pack state. Stored in
@@ -687,11 +692,26 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, false, now)
 		return res, nil
 	}
+	// tunnelRefused: the person's button while a route is up, for a pack
+	// whose only walk is one that never rides a tunnel (the ladder, or a
+	// Google mirror alone). Nothing is dialled and nothing is asked while
+	// the route is up; the file is looked at when the route stops
+	// carrying (the engine's walk) or when the person presses while not
+	// connected. The answer is not "your file has no way to get a new
+	// address", which would be false.
+	tunnelRefused := func() (RelayPackResult, error) {
+		res.Outcome = OutcomeFreshnessTunnel
+		r.refused(kind, relayPackID, now, res.Outcome)
+		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, false, now)
+		return res, ErrTunnelRequired
+	}
 	// ladderOnly: the pack names no mirror (a relay under the two-mirror
 	// floor signs its pack with none) but its routes hold what the update
 	// ladder needs. On the direct unscheduled walks the ladder is then the
-	// whole walk; every other case keeps today's early return, so an older
-	// file behaves exactly as before.
+	// whole walk. Every other case returns early with nothing dialled:
+	// no_endpoints, or tunnel_required for the person's button while a
+	// route is up. An older file (no ladder held) behaves exactly as
+	// before.
 	ladderOnly := false
 	if kind == kindDrill {
 		// The drill (drill.go) skips the mirrors: the ladder is the whole
@@ -701,7 +721,13 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		}
 		ladderOnly = true
 	} else if len(target.Endpoints) == 0 {
-		if !kind.unscheduled() || RouteActive() || r.loadLadderHeld(relayPackID) == nil {
+		if !kind.unscheduled() || r.loadLadderHeld(relayPackID) == nil {
+			return noEndpoints()
+		}
+		if RouteActive() {
+			if kind == kindOnDemand {
+				return tunnelRefused()
+			}
 			return noEndpoints()
 		}
 		ladderOnly = true
@@ -732,7 +758,12 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 	}
 	if ladderOnly && (err != nil || !ladderAllowed(kind, viaTunnel)) {
 		// Nothing to walk but the ladder, and this walk may not run it:
-		// exactly the old answer, nothing dialled.
+		// nothing dialled. The button stopped by a route that came up
+		// (the tunnel dialer, or the guard) says so; every other case
+		// keeps the old answer.
+		if kind == kindOnDemand && (viaTunnel || errors.Is(err, ErrTunnelRequired)) {
+			return tunnelRefused()
+		}
 		return noEndpoints()
 	}
 	if err != nil {
@@ -758,6 +789,12 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		// Every endpoint is a Google mirror and this walk may not
 		// reach it (frontmirror.go). Nothing goes out, so nothing is
 		// learned and nothing escalates: stamped like a refusal.
+		if kind == kindOnDemand && viaTunnel {
+			// The person's button while a route is up: the file does
+			// have a way to a new address (with the route off), so
+			// "no way" would be false.
+			return tunnelRefused()
+		}
 		res.Outcome = OutcomeFreshnessNoEndpoints
 		r.refused(kind, relayPackID, now, res.Outcome)
 		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, viaTunnel, now)
@@ -787,6 +824,16 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		lr := r.runLadder(ctx, target, rec, dialer, now, networkKey, w.googleConns, mode)
 		res.Ladder = lr.classes
 		res.drill = lr.drill
+		res.ladderRan = lr.ran
+		if ladderOnly && kind != kindDrill && lr.walk.doc == nil {
+			// The only walk was the ladder: when it found nothing, a
+			// note that failed verification is the answer (rejected),
+			// as a mirror's document would be. The drill keeps its own
+			// per-class words (drill.go) and its answer of today.
+			if lr.rejected != nil {
+				err = lr.rejected
+			}
+		}
 		r.recordLadder(relayPackID, lr.classes, now)
 		ladderKey = lr.standbyAccepted
 		tried := w.tried + lr.tried
@@ -812,10 +859,14 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 	res.ViaGoogle = w.container != nil && !w.viaLadder
 	res.ViaLadder = w.viaLadder
 	res.BytesIn += int64(len(docBytes))
-	if err != nil && ladderOnly && ctx.Err() == nil && (kind != kindDrill || w.tried == 0) {
-		// The ladder found nothing: the same answer as a pack with no
-		// mirror always gave (no pointer recovery, as before). A drill
-		// that asked something and found nothing is "unreachable" below.
+	if err != nil && ladderOnly && ctx.Err() == nil && w.tried == 0 {
+		// The ladder asked nobody (every class held by its strikes, no
+		// carrier usable, or a route came up before the first): the
+		// same answer as a pack with no mirror always gave. A ladder
+		// that asked something and found nothing goes on to the common
+		// answer below, as the drill always did (L5): unreachable,
+		// rejected for a note that failed verification, or cancelled.
+		// Never "unchanged": only a verified document says that.
 		return noEndpoints()
 	}
 	if err != nil {

@@ -170,9 +170,9 @@ pub const MIN_MIRRORS: usize = 2;
 /// id is derived from provider|server_id|region|public_ip|families, so
 /// every rung above L2 renames the pack, and a recipient matching on
 /// the id it holds would otherwise reject the document that repairs it.
-/// A recipient more than this many rotations behind is months stale and
-/// is past what a freshness document can fix; it falls through to the
-/// bootstrap-pointer layer.
+/// A recipient more than this many pack ids behind is past what a
+/// freshness document can fix, and needs a new file: the bootstrap
+/// pointer layer that once caught them is gone (wave 1).
 pub const MAX_SUPERSEDES: i64 = 16;
 
 /// Provider labels this build knows how to upload to. The label must
@@ -506,6 +506,17 @@ pub fn set_pack_url(ctx: &WizardCtx, operator_id: i64, url: &str) -> Result<()> 
         require_https(trimmed_url, "pack URL")?
     };
     ctx.db.set_freshness_pack_url(operator_id, &normalised)?;
+    // A note document that did not fit the full note (pack_too_big) is
+    // signed again with this address, so the note can name it and
+    // leave the pack out: clear the code so the next app-open pass
+    // tries (review S-14). Without an address nothing changed.
+    if !normalised.is_empty() {
+        if let Some(r) = crate::addon_notes::note_switch(ctx, operator_id) {
+            if crate::addon_notes::sign_code_of(&r) == "pack_too_big" {
+                crate::addon_notes::set_sign_code(ctx, r.id, "");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -745,6 +756,11 @@ pub struct PublishReport {
     /// Why the upload to mirrors did not run (`no_pack_url`,
     /// `too_few_providers`); empty when it ran.
     pub mirrors_skipped: String,
+    /// What this event's GitHub note write did, when the relay has a
+    /// GitHub note switch that is on. Not sent to the screen: the
+    /// rotation turns it into `note_outcome`.
+    #[serde(skip)]
+    pub(crate) gittag_write: Option<crate::addon_notes::GittagWrite>,
 }
 
 /// Where the note document of relay `op` is kept (§6.1 B3). Apart from
@@ -766,47 +782,62 @@ pub fn pack_ids_before_alias(op: i64) -> String {
     format!("daal.pack_ids_before.{op}")
 }
 
-/// How many earlier ids the list keeps. More than one document may
-/// name (`MAX_SUPERSEDES`), so the history table's ids still fit beside.
+/// How many earlier ids the list keeps. A document names at most
+/// `MAX_SUPERSEDES` (16, the newest first), so ids past the 16th are
+/// kept but never sent. A holder more than 16 ids behind needs a new
+/// file; nothing else reaches them.
 const PACK_IDS_BEFORE_KEPT: usize = 64;
 
-fn pack_ids_before(ctx: &WizardCtx, op: i64) -> Option<Vec<String>> {
-    match ctx.custody.get(&pack_ids_before_alias(op)) {
+/// The kept list. Missing is empty. A list that cannot be read or does
+/// not parse is an error: treating it as empty would sign documents that
+/// leave out ids phones hold, and overwriting it would lose them for good.
+fn pack_ids_before(ctx: &WizardCtx, op: i64) -> Result<Vec<String>> {
+    let alias = pack_ids_before_alias(op);
+    match ctx.custody.get(&alias) {
         Ok(b) => {
             let b = zeroize::Zeroizing::new(b);
-            Some(serde_json::from_slice::<Vec<String>>(&b).unwrap_or_default())
+            serde_json::from_slice::<Vec<String>>(&b).map_err(|_| {
+                crate::commands::coded(
+                    crate::commands::E_CUSTODY_BACKEND,
+                    "the list of this relay's earlier packs is unreadable",
+                )
+            })
         }
-        Err(crate::device_custody::CustodyError::NotFound(_)) => Some(Vec::new()),
-        // Locked or broken: unknown, so never overwritten with less.
-        Err(_) => None,
+        Err(crate::device_custody::CustodyError::NotFound(_)) => Ok(Vec::new()),
+        Err(e) => Err(crate::commands::map_custody_err(ctx, &alias, e)),
     }
 }
 
-/// Called at signing time, before the new id replaces `outgoing` on the
-/// operator row: keep `outgoing` so later documents supersede it. Best
-/// effort: the pack is already signed, and a failure here only costs a
-/// phone holding that one pack the next document.
-pub(crate) fn remember_outgoing_pack_id(ctx: &WizardCtx, op: i64, outgoing: &str, incoming: &str) {
-    if outgoing.is_empty() || outgoing == incoming {
-        return;
+/// Called before a pack is signed: keep `outgoing`, the id on the
+/// operator row now, so every later document supersedes it. It runs
+/// before the helper and fails the signing when the list cannot be read
+/// or written: once the row names the new id, nothing else holds the
+/// outgoing one, and phones holding it would refuse every later
+/// document (review W1B-CUST-2). A signing that then fails leaves the
+/// current id at the front of the list, which `superseded_ids` skips.
+pub(crate) fn remember_outgoing_pack_id(ctx: &WizardCtx, op: i64, outgoing: &str) -> Result<()> {
+    if outgoing.is_empty() {
+        return Ok(());
     }
-    let Some(mut ids) = pack_ids_before(ctx, op) else { return };
+    let mut ids = pack_ids_before(ctx, op)?;
+    if ids.first().map(String::as_str) == Some(outgoing) {
+        return Ok(());
+    }
     ids.retain(|v| v != outgoing);
     ids.insert(0, outgoing.to_string());
     ids.truncate(PACK_IDS_BEFORE_KEPT);
     let body = serde_json::to_vec(&ids).unwrap_or_default();
-    let _ = crate::commands::custody_put(ctx, &pack_ids_before_alias(op), &body);
+    crate::commands::custody_put(ctx, &pack_ids_before_alias(op), &body)
 }
 
 /// The ids a document for `current` supersedes, newest first: the ones
 /// kept at signing time, then the rotation history's, without `current`
-/// and without repeats, at most `MAX_SUPERSEDES`.
-pub(crate) fn superseded_ids(ctx: &WizardCtx, op: i64, current: &str) -> Vec<String> {
-    let kept = pack_ids_before(ctx, op).unwrap_or_default();
-    let history = ctx
-        .db
-        .prior_relay_pack_ids(op, current, 0)
-        .unwrap_or_default();
+/// and without repeats, at most `MAX_SUPERSEDES`. An error when either
+/// source cannot be read: a document that leaves ids out is refused by
+/// the phones holding them, and it would count as usable for 15 days.
+pub(crate) fn superseded_ids(ctx: &WizardCtx, op: i64, current: &str) -> Result<Vec<String>> {
+    let kept = pack_ids_before(ctx, op)?;
+    let history = ctx.db.prior_relay_pack_ids(op, current, 0)?;
     let mut out: Vec<String> = Vec::new();
     for id in kept.into_iter().chain(history) {
         if id.is_empty() || id == current || out.contains(&id) {
@@ -817,7 +848,7 @@ pub(crate) fn superseded_ids(ctx: &WizardCtx, op: i64, current: &str) -> Vec<Str
             break;
         }
     }
-    out
+    Ok(out)
 }
 
 /// Files that hold a secret for the length of one event. Wiped and
@@ -1029,6 +1060,17 @@ pub(crate) fn run_event(
 
     let now = (ctx.clock)();
 
+    // The ids this pack replaces. The pack id is a hash of the fields
+    // the rotation ladder changes, so without these the document is
+    // addressed to a name no recipient of the PREVIOUS pack answers to
+    // and the whole channel is inert for exactly the rungs it exists
+    // for. MaxSupersedes on the CLI side bounds the list; we hand it
+    // newest-first so the truncation keeps the recipients most likely
+    // to still be out there. Read before the sequence is spent: a list
+    // that cannot be read stops the event with its coded error, so no
+    // document leaves out an id a phone holds.
+    let supersedes = superseded_ids(ctx, operator_id, &relay_pack_id)?;
+
     // Step 3. THE SEQUENCE. max(stored + 1, now): the clock when it is
     // ahead, the counter when it is not.
     //
@@ -1049,15 +1091,6 @@ pub(crate) fn run_event(
     let sequence = std::cmp::max(last_sequence.saturating_add(1), now.max(0) as u64);
     ctx.db
         .record_freshness_sequence(operator_id, sequence.min(i64::MAX as u64) as i64)?;
-
-    // The ids this pack replaces. The pack id is a hash of the fields
-    // the rotation ladder changes, so without these the document is
-    // addressed to a name no recipient of the PREVIOUS pack answers to
-    // and the whole channel is inert for exactly the rungs it exists
-    // for. MaxSupersedes on the CLI side bounds the list; we hand it
-    // newest-first so the truncation keeps the recipients most likely
-    // to still be out there.
-    let supersedes = superseded_ids(ctx, operator_id, &relay_pack_id);
 
     // Step 4. The note document, first: it is local and quick, and a
     // blocked relay with a dead mirror token is the case it is for, so
@@ -1142,7 +1175,17 @@ pub(crate) fn run_event(
     };
     if let Some(Err(e)) = staged {
         drop(scratch);
-        fail_upload(ctx, &endpoints, now, &e.to_string(), &mut report, on_progress)?;
+        // A coded error keeps its code alone (E_SECRET_MISSING,
+        // E_CUSTODY_LOCKED…): its text names a custody alias, which the
+        // redaction blanks, and the code is what the screen can turn
+        // into a next step ("enter the mirror's key again").
+        // A code word is kept whole: the redaction would blank
+        // E_SECRET_MISSING for the word "secret" in it.
+        let detail = match &e {
+            WizardError::Coded(c) => c.split(':').next().unwrap_or("error").trim().to_string(),
+            other => redact_detail(&other.to_string()),
+        };
+        fail_upload(ctx, &endpoints, now, detail, &mut report, on_progress);
     } else if let Some(Ok(upload_args)) = staged {
         let res = ctx.cli.run_publish_freshness(PublishFreshnessArgs {
             relay_pack_id: &relay_pack_id,
@@ -1165,7 +1208,7 @@ pub(crate) fn run_event(
         // Wipe before inspecting the result: a failure path must not be
         // able to skip this.
         drop(scratch);
-        fold_upload(ctx, operator_id, &endpoints, now, res, &mut report, on_progress)?;
+        fold_upload(ctx, operator_id, &endpoints, now, res, &mut report, on_progress);
     } else {
         drop(scratch);
         report.sequence = sequence;
@@ -1180,8 +1223,13 @@ pub(crate) fn run_event(
     }
 
     // Step 6. The notes carry what was just signed. Never fails the
-    // event: each switch keeps its own result on its row.
-    let notes_written = Some(crate::addon_notes::write_relay(ctx, operator_id));
+    // event: each switch keeps its own result on its row. What the
+    // GitHub write did is also carried on the report, from the write
+    // itself: a decision made from a row read again later could read a
+    // row whose save failed (review R-ROT-7).
+    let written = crate::addon_notes::write_relay_facts(ctx, operator_id);
+    report.gittag_write = written.gittag.clone();
+    let notes_written = Some((written.written, written.failed));
     Ok(EventOutcome {
         report,
         notes_written,
@@ -1253,20 +1301,22 @@ fn stage_upload(
 }
 
 /// An upload that did not happen or failed as a whole: every mirror
-/// row is marked failed with the (redacted) reason, so the panel does
-/// not keep showing an old green tick.
+/// row is marked failed with the reason (`detail`, already redacted or a
+/// code word), so the panel does
+/// not keep showing an old green tick. The row writes are best effort:
+/// the event must reach step 6 (the note never waits on the upload).
 fn fail_upload(
     ctx: &WizardCtx,
     endpoints: &[FreshnessEndpointRow],
     now: i64,
-    text: &str,
+    detail: String,
     report: &mut PublishReport,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<()> {
-    let detail = redact_detail(text);
+) {
     for ep in endpoints {
-        ctx.db
-            .record_freshness_publish(ep.id, now, false, 0, &detail, "")?;
+        let _ = ctx
+            .db
+            .record_freshness_publish(ep.id, now, false, 0, &detail, "");
         report.results.push(PublishOutcome {
             endpoint_id: ep.id,
             kind: ep.kind.clone(),
@@ -1281,10 +1331,11 @@ fn fail_upload(
         ts: String::new(),
         extra: Default::default(),
     });
-    Ok(())
 }
 
 /// Fold `publish-freshness`'s answer into the ledger and the report.
+/// The ledger writes are best effort, as in [`fail_upload`]; the report
+/// carries the true per-mirror result either way.
 fn fold_upload(
     ctx: &WizardCtx,
     operator_id: i64,
@@ -1293,15 +1344,12 @@ fn fold_upload(
     res: std::result::Result<crate::cli_bridge::PublishFreshnessResult, crate::cli_bridge::BridgeError>,
     report: &mut PublishReport,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<()> {
-    // A non-zero exit is how the CLI reports "fewer mirrors accepted
-    // the write than the contract requires". That is a real result the
-    // operator must see per-provider, not an error to swallow — but the
-    // CLI writes the detail to stderr and the JSON to stdout, and on a
-    // non-zero exit the bridge only hands back stderr. So a hard
-    // failure is surfaced with whatever the CLI said, and the ledger
-    // rows are marked failed so the panel does not keep showing an old
-    // green tick.
+) {
+    // A short upload (fewer mirrors than the floor took it) arrives as
+    // Ok with its per-mirror rows: the bridge keeps the helper's stdout
+    // result on that exit. An Err is a failure with no result, surfaced
+    // with whatever the CLI said, and the ledger rows are marked failed
+    // so the panel does not keep showing an old green tick.
     let res = match res {
         Ok(r) => r,
         Err(e) => {
@@ -1312,7 +1360,8 @@ fn fold_upload(
             if text.contains("pack_too_big") {
                 report.blocked_reason = "pack_too_big".into();
             }
-            return fail_upload(ctx, endpoints, now, &text, report, on_progress);
+            fail_upload(ctx, endpoints, now, redact_detail(&text), report, on_progress);
+            return;
         }
     };
 
@@ -1335,8 +1384,9 @@ fn fold_upload(
                 String::new(),
             ),
         };
-        ctx.db
-            .record_freshness_publish(ep.id, now, ok, 0, &detail, &url)?;
+        let _ = ctx
+            .db
+            .record_freshness_publish(ep.id, now, ok, 0, &detail, &url);
         if ok {
             report.succeeded += 1;
         }
@@ -1365,7 +1415,6 @@ fn fold_upload(
         ts: String::new(),
         extra: Default::default(),
     });
-    Ok(())
 }
 
 fn read_credential(ctx: &WizardCtx, alias: &str) -> Result<StoredCredential> {
@@ -1426,7 +1475,13 @@ pub fn redact_detail(s: &str) -> String {
     }
     let trimmed_out = out.trim().to_string();
     if trimmed_out.len() > 400 {
-        trimmed_out[..400].to_string()
+        // Cut on a character boundary: the text may be an app error
+        // with a non-ASCII byte near the cut.
+        let mut end = 400;
+        while !trimmed_out.is_char_boundary(end) {
+            end -= 1;
+        }
+        trimmed_out[..end].to_string()
     } else {
         trimmed_out
     }

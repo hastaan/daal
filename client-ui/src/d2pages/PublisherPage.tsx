@@ -128,6 +128,18 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
         })();
     }, [refreshOperators]);
 
+    // Back to the front on this page: the pass again (it keeps its own
+    // 10-minute floor), so a note that failed is retried without a
+    // restart (S-13).
+    useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') notesTickOnce();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, []);
+
     const toList = useCallback(() => {
         setListNonce((n) => n + 1);
         setView({ k: 'list' });

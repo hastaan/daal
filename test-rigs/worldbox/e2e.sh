@@ -11,10 +11,10 @@
 #
 # How long a run takes depends on how many worlds run at a time. On the
 # 16-core, 14 GB laptop at 2 worlds (the default there), quick takes
-# about 4 minutes and full more than 20 minutes, plus the build. The
-# worlds of the last runs add up to about 450 s (quick) and 2500 s (full);
-# the two update-ladder worlds add about 180 s to addons and to full (ladder ~115 s,
-# ladder-dns ~65 s alone), so about 1.5 minutes at 2 worlds at a time.
+# about 4 minutes and full about 35 minutes, plus the build (full: 44
+# worlds in 1993 s on 2026-12-05). The two update-ladder worlds add about
+# 300 s to addons and to full (ladder ~235 s, ladder-dns ~65 s alone), so
+# about 2.5 minutes at 2 worlds at a time.
 #
 # Worlds at a time. Each world runs a real engine, sing-box and Cronet, so
 # memory runs out before the cores do (a 14 GB laptop froze under parallel

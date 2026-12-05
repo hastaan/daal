@@ -50,11 +50,42 @@
 // The confirm sheet branches on `mirrorsInPack`, which comes from the
 // SIGNED PACK and not from what the publisher has configured — see
 // FreshnessPanel's header for why those are different questions.
+//
+// A THIRD CASE (lead decision L6, wave 1 closing round): no refresh
+// address, but "Updates through GitHub" is on and its last note carries
+// a real update. Then the people whose file was made after the switch
+// went on find the new address by themselves the next time their app
+// looks; everyone else needs a new file. The screen says so only when
+// the gittag row proves it (noteCover.ts); when it cannot tell it keeps
+// the no-self-heal sentence.
+//
+// The facts are read ONCE, when the sheet opens, and the result sheet
+// uses that same copy (review S-2): the parent re-reads `mirrorsInPack`
+// after the move, from the pack the move has just signed, and adding a
+// refresh address signs nothing, so the live value can say "the files
+// carry refresh addresses" about files made before them. After the move
+// the result follows what the wizard says happened (`note_outcome`,
+// the warning codes), never the absence of a warning.
+//
+// One exception to "the copy from when the sheet opened" (review REV2-2):
+// "people find the new address by themselves" also needs the pack the
+// move has just signed to name refresh addresses. A refresh address
+// removed since the last signing leaves the new pack with none, nothing
+// goes to the old ones, and the files people hold learn nothing. So the
+// self-heal result needs both the copy from before AND the count read
+// again after the move; until that read answers the line stays empty.
 
 import { useState } from 'react';
-import { Wizard } from './wizardCommands';
+import { Addons, Wizard, classifyPublisherError } from './wizardCommands';
 import type { RotateExecuteOutput } from './wizardCommands';
+import type { AddonRow } from './addons/addonTypes';
 import { ListRow, Button, Sheet, Input } from '../design/primitives';
+import { coverAfter, gittagRow, noteCover, noteSwitchOn } from './noteCover';
+import type { NoteCover } from './noteCover';
+import type { Locale } from '../lib/i18n';
+import { num } from './ui';
+import { mirrorsFellShort } from './rotationWarnings';
+import { RotationWarningList } from './RotationWarningList';
 
 interface Props {
     t: (k: string) => string;
@@ -77,6 +108,15 @@ interface Props {
     mirrorsInPack: number;
     /** How many people are holding a file from this relay. */
     liveRecipients: number;
+    /** The relay has a file for everyone. GitHub notes never reach it. */
+    everyoneFile?: boolean;
+    /** The only refresh address is the Google channel: the pack travels
+     *  inside it, so there is no download address to fill. */
+    googleOnly?: boolean;
+    /** The reader's language, for the digits of a count. */
+    locale?: Locale;
+    /** The clock, for tests (unix seconds). */
+    now?: () => number;
     disabled?: boolean;
     /** The page's shared mgmt-call wrapper — the SAME one every other
      *  box-touching action uses.
@@ -99,6 +139,9 @@ interface Props {
     runMgmt: (
         fn: () => Promise<void>,
         setErr: (s: string | null) => void,
+        /** Gets the untouched error: a rotation that stands although it
+         *  failed (E_ROTATION_NOT_RECORDED) still changed the relay. */
+        onRaw?: (e: unknown) => void,
     ) => Promise<boolean>;
     /** Called after a successful swap so the parent can re-read the
      *  relay (the address it displays has just changed). */
@@ -120,6 +163,10 @@ export function AddressSwap({
     canReserve,
     mirrorsInPack,
     liveRecipients,
+    everyoneFile = false,
+    googleOnly = false,
+    locale = 'en',
+    now = () => Math.floor(Date.now() / 1000),
     runMgmt,
     disabled,
     onDone,
@@ -127,7 +174,19 @@ export function AddressSwap({
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
+    // The move failed but stands (E_ROTATION_NOT_RECORDED). The sheet
+    // then shows only what happened: its question and its button belong
+    // to a move that is already made, and a second press would reserve
+    // one more address and move people off the one just taken.
+    const [stands, setStands] = useState(false);
     const [done, setDone] = useState<RotateExecuteOutput | null>(null);
+    // What the sheet was decided from, read when it opens (S-2).
+    const [facts, setFacts] = useState<Facts | null>(null);
+    // The gittag row read again after the move, for the counts.
+    const [rowAfter, setRowAfter] = useState<AddonRow | null>(null);
+    // Refresh addresses in the pack the move has just signed (REV2-2):
+    // null until read, 'failed' when the read failed.
+    const [mirrorsAfter, setMirrorsAfter] = useState<number | 'failed' | null>(null);
     // Starts EMPTY, never pre-filled with the current id. A pre-filled
     // field makes "press the confirm button" mean "re-attach the
     // address you are already on", which is a no-op the system used to
@@ -148,6 +207,19 @@ export function AddressSwap({
     // in the provider console.
     const canSubmit = !isNoOp && (canReserve || fipId.trim() !== '');
 
+    const openSheet = () => {
+        setErr(null);
+        setStands(false);
+        const snap: Facts = { mirrors: mirrorsInPack, googleOnly, everyoneFile, row: null, read: false };
+        setFacts(snap);
+        setOpen(true);
+        // A shell without the ledger, or a failed read: "cannot tell",
+        // which keeps the no-self-heal sentence.
+        Addons.list(operatorId)
+            .then((rows) => setFacts((f) => (f === snap ? { ...snap, row: gittagRow(Array.isArray(rows) ? rows : []), read: true } : f)))
+            .catch(() => setFacts((f) => (f === snap ? { ...snap, read: true } : f)));
+    };
+
     const run = async () => {
         setBusy(true);
         // Boxed because runMgmt's callback returns void; a bare `let`
@@ -163,14 +235,40 @@ export function AddressSwap({
                 // the boundary explicit; the Rust side trims either way.
                 { newFloatingIpId: fipId.trim() },
             );
-        }, setErr);
+        }, setErr, (e) => {
+            // The move failed but stands: the relay's address did change,
+            // so the page re-reads it. The sheet stays open with the
+            // explanation.
+            if (classifyPublisherError(e) === 'E_ROTATION_NOT_RECORDED') {
+                setStands(true);
+                onDone();
+            }
+        });
         setBusy(false);
         if (ok && out.v) {
+            setRowAfter(null);
+            setMirrorsAfter(null);
             setDone(out.v);
             setOpen(false);
             onDone();
+            // The counts may have moved with the write (people_behind is
+            // filled on every write). Best effort: the copy read before
+            // the move stands in when this fails.
+            Addons.list(operatorId)
+                .then((rows) => setRowAfter(gittagRow(Array.isArray(rows) ? rows : [])))
+                .catch(() => {});
+            Wizard.freshnessStatus(operatorId)
+                .then((f) => setMirrorsAfter(Array.isArray(f?.mirrors_in_pack) ? f.mirrors_in_pack.length : 0))
+                .catch(() => setMirrorsAfter('failed'));
         }
     };
+
+    // After a failed read, the parent's own value (it re-reads on onDone
+    // and falls back to 0 itself).
+    const mirrorsNow = mirrorsAfter === 'failed' ? mirrorsInPack : mirrorsAfter;
+
+    const confirmCase = facts ? consequenceBefore(facts, now()) : null;
+    const firstMove = currentFloatingIpId === '';
 
     return (
         <>
@@ -189,14 +287,14 @@ export function AddressSwap({
                         leading="refresh"
                         onClick={(e) => {
                             e.stopPropagation();
-                            setErr(null);
-                            setOpen(true);
+                            openSheet();
                         }}
                         // Not hidden when unavailable: a rung the
                         // operator cannot see is a rung they will never
                         // learn exists. It is shown, disabled, with the
                         // subtitle explaining what to go and do.
                         disabled={disabled || busy || !available}
+                        dataButton="address-change"
                     >
                         {t('pub.danger.address.action')}
                     </Button>
@@ -219,13 +317,15 @@ export function AddressSwap({
                                 variant="ghost"
                                 onClick={() => setOpen(false)}
                                 disabled={busy}
+                                dataButton="address-change-cancel"
                             >
-                                {t('common.cancel')}
+                                {stands ? t('common.close') : t('common.cancel')}
                             </Button>
                             <Button
                                 variant="danger"
                                 onClick={() => void run()}
-                                disabled={busy || !canSubmit}
+                                disabled={stands || busy || !canSubmit || !facts?.read}
+                                dataButton="address-change-go"
                             >
                                 {busy
                                     ? t('pub.danger.address.working')
@@ -235,69 +335,81 @@ export function AddressSwap({
                     }
                 >
                     <div style={{ display: 'grid', gap: 10 }}>
-                        <div style={BODY}>{t('pub.danger.address.confirm.body')}</div>
+                        {!stands && (
+                            <>
+                                <div style={BODY}>{t('pub.danger.address.confirm.body')}</div>
 
-                        {/* The consequence for people who have not
-                            refreshed yet. This is the whole point of the
-                            sheet and it branches on the signed pack. */}
-                        <div style={BODY}>
-                            {mirrorsInPack > 0
-                                ? t('pub.danger.address.confirm.self_heal')
-                                : t('pub.danger.address.confirm.no_self_heal')}
-                        </div>
+                                {/* The consequence for people who have not
+                                    refreshed yet. This is the whole point of the
+                                    sheet and it branches on the signed pack. */}
+                                <ConfirmConsequence
+                                    t={t}
+                                    c={confirmCase}
+                                    firstMove={firstMove}
+                                    everyoneFile={facts?.everyoneFile ?? everyoneFile}
+                                    locale={locale}
+                                />
 
-                        <div style={BODY}>
-                            {liveRecipients === 0
-                                ? t('pub.danger.address.confirm.count_none')
-                                : t('pub.danger.address.confirm.count').replace(
-                                      '{count}',
-                                      String(liveRecipients),
-                                  )}
-                        </div>
+                                <div style={BODY}>
+                                    {liveRecipients === 0
+                                        ? t('pub.danger.address.confirm.count_none')
+                                        : t('pub.danger.address.confirm.count').replace(
+                                              '{count}',
+                                              num(locale, liveRecipients),
+                                          )}
+                                </div>
 
-                        {/* Which promise is true depends on whether
-                            there is anything to release. With no
-                            floating IP yet, the relay sits on the
-                            server's own primary address and the move
-                            ADDS a way in rather than closing the old
-                            one — which matters most in exactly the case
-                            people rotate for, a blocked address. */}
-                        <div style={BODY}>
-                            {currentFloatingIpId
-                                ? t('pub.danger.address.confirm.old_ip')
-                                : t('pub.danger.address.confirm.old_ip_primary')}
-                        </div>
+                                {/* Which promise is true depends on whether
+                                    there is anything to release. With no
+                                    floating IP yet, the relay sits on the
+                                    server's own primary address and the move
+                                    ADDS a way in rather than closing the old
+                                    one — which matters most in exactly the case
+                                    people rotate for, a blocked address. */}
+                                <div style={BODY}>
+                                    {currentFloatingIpId
+                                        ? t('pub.danger.address.confirm.old_ip')
+                                        : t('pub.danger.address.confirm.old_ip_primary')}
+                                </div>
 
-                        <label style={LABEL}>{t('pub.danger.address.field.fip')}</label>
-                        <Input
-                            value={fipId}
-                            onChange={(e) => setFipId(e.target.value)}
-                            style={{ fontFamily: 'var(--font-mono)' }}
-                        />
-                        <div style={{ ...BODY, color: 'var(--muted)' }}>
-                            {canReserve
-                                ? t('pub.danger.address.field.fip_help')
-                                : t('pub.danger.address.field.fip_help_manual')}
-                        </div>
-                        {isNoOp && (
-                            <div style={{ color: 'var(--red)', fontSize: 12 }}>
-                                {t('pub.danger.address.field.fip_same')}
-                            </div>
+                                <label style={LABEL}>{t('pub.danger.address.field.fip')}</label>
+                                <Input
+                                    value={fipId}
+                                    onChange={(e) => setFipId(e.target.value)}
+                                    style={{ fontFamily: 'var(--font-mono)' }}
+                                />
+                                <div style={{ ...BODY, color: 'var(--muted)' }}>
+                                    {canReserve
+                                        ? t('pub.danger.address.field.fip_help')
+                                        : t('pub.danger.address.field.fip_help_manual')}
+                                </div>
+                                {isNoOp && (
+                                    <div style={{ color: 'var(--red)', fontSize: 12 }}>
+                                        {t('pub.danger.address.field.fip_same')}
+                                    </div>
+                                )}
+
+                                <label style={LABEL}>{t('pub.danger.address.field.reason')}</label>
+                                <Input
+                                    value={reason}
+                                    onChange={(e) => setReason(e.target.value)}
+                                />
+                            </>
                         )}
-
-                        <label style={LABEL}>{t('pub.danger.address.field.reason')}</label>
-                        <Input
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                        />
 
                         {err && (
                             <div
+                                data-testid="address-error"
                                 style={{
                                     color: 'var(--red)',
                                     fontSize: 12,
                                     whiteSpace: 'pre-line',
                                     lineHeight: 1.5,
+                                    // Each line takes its own direction: the
+                                    // Persian lines right to left, the
+                                    // wizard's raw English left to right.
+                                    unicodeBidi: 'plaintext',
+                                    textAlign: 'start',
                                 }}
                             >
                                 {err}
@@ -313,7 +425,9 @@ export function AddressSwap({
                     onClose={() => setDone(null)}
                     width={520}
                     footer={
-                        <Button onClick={() => setDone(null)}>{t('common.close')}</Button>
+                        <Button onClick={() => setDone(null)} dataButton="address-change-close">
+                            {t('common.close')}
+                        </Button>
                     }
                 >
                     <div style={{ display: 'grid', gap: 10 }}>
@@ -353,35 +467,215 @@ export function AddressSwap({
                             match, refuses it, and stays on the burned
                             address — while this screen had said the job
                             was finished. The copy now names the step. */}
-                        <div style={BODY}>
-                            {mirrorsInPack > 0
-                                ? t('pub.danger.address.done.self_heal')
-                                : t('pub.danger.address.done.no_self_heal')}
-                        </div>
+                        <DoneConsequence
+                            t={t}
+                            facts={facts}
+                            done={done}
+                            rowAfter={rowAfter}
+                            mirrorsNow={mirrorsNow}
+                            nowUnix={now()}
+                            locale={locale}
+                        />
                         {/* The success copy above says the old address no
                             longer serves. That is only true once the
                             previous reservation has been released, and
                             that leg runs after the commit and can fail on
                             its own. When it does, the truth goes here
-                            rather than the screen asserting the opposite. */}
-                        {(done.warnings ?? []).length > 0 && (
-                            <div style={{ display: 'grid', gap: 6 }}>
-                                <div style={{ ...BODY, color: 'var(--red)' }}>
-                                    {t('pub.danger.address.done.warnings')}
-                                </div>
-                                {(done.warnings ?? []).map((w, i) => (
-                                    <div
-                                        key={i}
-                                        style={{ ...BODY, color: 'var(--muted)', fontSize: 12 }}
-                                    >
-                                        {w}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                            rather than the screen asserting the opposite.
+                            Known codes read in the reader's language (L7). */}
+                        <RotationWarningList t={t} out={done} titleKey="pub.danger.address.done.warnings" />
                     </div>
                 </Sheet>
             )}
         </>
+    );
+}
+
+/** What the sheet was decided from, read once when it opened. */
+interface Facts {
+    mirrors: number;
+    googleOnly: boolean;
+    everyoneFile: boolean;
+    /** The gittag row, or null (none, or not read). */
+    row: AddonRow | null;
+    /** The row read has answered (or failed). */
+    read: boolean;
+}
+
+/** The consequence for people holding a file, before the move. */
+export type Consequence =
+    | { k: 'self_heal' }
+    | { k: 'note'; cover: NoteCover }
+    | { k: 'no_self_heal' };
+
+export function consequenceBefore(f: Pick<Facts, 'mirrors' | 'row'>, nowUnix: number): Consequence {
+    if (f.mirrors > 0) return { k: 'self_heal' };
+    const cover = noteCover(f.row, nowUnix);
+    return cover ? { k: 'note', cover } : { k: 'no_self_heal' };
+}
+
+/** The consequence after the move, from what the wizard says happened. */
+export type Outcome =
+    | { k: 'reading' }
+    | { k: 'self_heal' }
+    | { k: 'self_heal_short' }
+    | { k: 'note_written'; cover: NoteCover }
+    | { k: 'note_pending' }
+    | { k: 'no_self_heal' };
+
+export function consequenceAfter(
+    f: Pick<Facts, 'mirrors' | 'row'> | null,
+    done: Pick<RotateExecuteOutput, 'note_outcome' | 'warning_codes'>,
+    rowAfter: AddonRow | null,
+    nowUnix: number,
+    /** Refresh addresses in the pack the move signed, read after it;
+     *  null while that read has not answered. */
+    mirrorsNow: number | null = null,
+): Outcome {
+    const mirrors = f?.mirrors ?? 0;
+    if (mirrors > 0) {
+        if (mirrorsNow === null) return { k: 'reading' };
+        // The files people hold name refresh addresses, and so does the
+        // new pack (REV2-2: a pack left with none sends nothing to them).
+        if (mirrorsNow > 0) {
+            // "A fresh note has been published" only when no refresh
+            // address fell short (S-8: PUB-1 keeps a move with 0 or 1 of 2).
+            return mirrorsFellShort(done) ? { k: 'self_heal_short' } : { k: 'self_heal' };
+        }
+    }
+    const row = f?.row ?? null;
+    const outcome = String(done.note_outcome ?? '');
+    // The wizard's own word about this move's note comes first (REV2-8,
+    // shapes.md §3): it says 'written' only when a switch was on, also when
+    // the row could not be read when the sheet opened.
+    if (outcome === 'written') {
+        // The note now carries the new pack; who can read it is what the
+        // row says (B7), read again after the write when possible.
+        const before = noteCover(row, nowUnix) ?? coverFromRow(row);
+        return { k: 'note_written', cover: coverAfter(before, rowAfter) ?? before };
+    }
+    if (!noteSwitchOn(row)) return { k: 'no_self_heal' };
+    // The switch was on and the note does not (surely) carry the new pack:
+    // only when it was covering people before is there anything to say
+    // beyond the no-self-heal sentence.
+    if (outcome === 'unconfirmed' || outcome === 'not_written' || outcome === 'not_signed') {
+        return noteCover(row, nowUnix) ? { k: 'note_pending' } : { k: 'no_self_heal' };
+    }
+    return { k: 'no_self_heal' };
+}
+
+/** The counts of a row whose last note was not (yet) a real one. */
+function coverFromRow(row: AddonRow | null): NoteCover {
+    // No row: the counts are unknown, so never "everyone" (shapes.md §3).
+    if (!row?.detail) return { behind: 0, everyone: false };
+    const d = row.detail as { people_behind?: number; people_before?: number };
+    const behind = Math.max(0, Math.floor(Number(d.people_behind ?? 0)));
+    const before = Math.max(0, Math.floor(Number(d.people_before ?? 0)));
+    return { behind, everyone: behind === 0 && before === 0 };
+}
+
+function BehindLine({ t, behind, locale }: { t: (k: string) => string; behind: number; locale: Locale }) {
+    if (behind <= 0) return null;
+    return (
+        <div data-testid="address-note-behind" style={{ ...BODY, color: 'var(--amber)' }}>
+            {behind === 1
+                ? t('pub.danger.address.note_behind.one')
+                : t('pub.danger.address.note_behind').replace('{n}', num(locale, behind))}
+        </div>
+    );
+}
+
+function ConfirmConsequence({
+    t,
+    c,
+    firstMove,
+    everyoneFile,
+    locale,
+}: {
+    t: (k: string) => string;
+    c: Consequence | null;
+    firstMove: boolean;
+    everyoneFile: boolean;
+    locale: Locale;
+}) {
+    // Until the row read answers, the safe sentence.
+    const k = c?.k ?? 'no_self_heal';
+    if (k === 'self_heal') {
+        return (
+            <div data-testid="address-consequence" data-case="self_heal" style={BODY}>
+                {t('pub.danger.address.confirm.self_heal')}
+            </div>
+        );
+    }
+    if (c && c.k === 'note') {
+        return (
+            <div data-testid="address-consequence" data-case="note" style={{ display: 'grid', gap: 6 }}>
+                <div style={BODY}>
+                    {t(c.cover.everyone ? 'pub.danger.address.confirm.note_heal_all' : 'pub.danger.address.confirm.note_heal')}
+                </div>
+                <BehindLine t={t} behind={c.cover.behind} locale={locale} />
+                {everyoneFile && <div style={BODY}>{t('pub.danger.address.note_everyone')}</div>}
+            </div>
+        );
+    }
+    // A first move leaves the old address answering: the files do not
+    // stop working, they just never learn the new one (S-8).
+    return (
+        <div data-testid="address-consequence" data-case="no_self_heal" style={BODY}>
+            {t(firstMove ? 'pub.danger.address.confirm.no_self_heal_kept' : 'pub.danger.address.confirm.no_self_heal')}
+        </div>
+    );
+}
+
+function DoneConsequence({
+    t,
+    facts,
+    done,
+    rowAfter,
+    mirrorsNow,
+    nowUnix,
+    locale,
+}: {
+    t: (k: string) => string;
+    facts: Facts | null;
+    done: RotateExecuteOutput;
+    rowAfter: AddonRow | null;
+    mirrorsNow: number | null;
+    nowUnix: number;
+    locale: Locale;
+}) {
+    const o = consequenceAfter(facts, done, rowAfter, nowUnix, mirrorsNow);
+    // The pack is being read again: no sentence yet rather than a wrong one.
+    if (o.k === 'reading') return <div data-testid="address-outcome" data-case="reading" />;
+    const kept = !!done.prior_address_still_serves;
+    let body: React.ReactNode;
+    switch (o.k) {
+        case 'self_heal':
+            body = t(facts?.googleOnly ? 'pub.danger.address.done.self_heal_google' : 'pub.danger.address.done.self_heal');
+            break;
+        case 'self_heal_short':
+            body = t('pub.danger.address.done.self_heal_short');
+            break;
+        case 'note_written':
+            body = (
+                <>
+                    <div style={BODY}>
+                        {t(o.cover.everyone ? 'pub.danger.address.done.note_heal_all' : 'pub.danger.address.done.note_heal')}
+                    </div>
+                    <BehindLine t={t} behind={o.cover.behind} locale={locale} />
+                    {facts?.everyoneFile && <div style={BODY}>{t('pub.danger.address.note_everyone')}</div>}
+                </>
+            );
+            break;
+        case 'note_pending':
+            body = t('pub.danger.address.done.note_pending');
+            break;
+        default:
+            body = t(kept ? 'pub.danger.address.done.no_self_heal_kept' : 'pub.danger.address.done.no_self_heal');
+    }
+    return (
+        <div data-testid="address-outcome" data-case={o.k} style={o.k === 'note_written' ? { display: 'grid', gap: 6 } : BODY}>
+            {body}
+        </div>
     );
 }

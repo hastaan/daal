@@ -43,7 +43,9 @@
 // when the tunnel is already dead. Both halves are in the copy.
 
 import { useCallback, useEffect, useState } from 'react';
-import { Wizard } from './wizardCommands';
+import { Addons, Wizard } from './wizardCommands';
+import type { AddonRow, NotesDetail } from './addons/addonTypes';
+import { gittagRow, noteCover } from './noteCover';
 import type {
     FreshnessEndpointInput,
     FreshnessStatus,
@@ -51,7 +53,7 @@ import type {
 } from './wizardCommands';
 import { Card, ListRow, Button, Sheet, Input, StatusPill } from '../design/primitives';
 import { WhatIsThis } from './Disclosure';
-import { useConfirm, useLocale } from './ui';
+import { num, useConfirm, useLocale } from './ui';
 import { formatDate } from '../lib/format';
 import type { Locale } from '../lib/i18n';
 import { ActionButton } from './useAction';
@@ -90,9 +92,13 @@ function dayLabel(unix: number, locale: Locale): string {
 }
 
 /** Provider label. Kept as an i18n key rather than the raw token so
- *  "ghpages" never reaches a screen. */
-function providerKey(kind: string): string {
-    return kind === 'r2' ? 'pub.fresh.provider.r2' : 'pub.fresh.provider.ghpages';
+ *  "ghpages" never reaches a screen. The Google channel is its own
+ *  kind: calling it GitHub Pages sent a failing publish to the wrong
+ *  account (review S-15). */
+export function providerKey(kind: string): string {
+    if (kind === 'r2') return 'pub.fresh.provider.r2';
+    if (kind === 'appsscript') return 'pub.addons.google.title';
+    return 'pub.fresh.provider.ghpages';
 }
 
 export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
@@ -102,6 +108,12 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     const [report, setReport] = useState<PublishReport | null>(null);
     const [showAdd, setShowAdd] = useState(false);
     const [packUrlDraft, setPackUrlDraft] = useState('');
+    // The relay's GitHub note row: a relay with no refresh address whose
+    // note is real is not "cannot repair themselves" (S-9), and the
+    // note-only publish is judged by what the row says after it (L8).
+    const [noteRow, setNoteRow] = useState<AddonRow | null>(null);
+    // What the row said after the last publish: was the note written?
+    const [noteWritten, setNoteWritten] = useState<boolean | null>(null);
     // The app's own confirm, not window.confirm (H-29).
     const confirm = useConfirm();
 
@@ -114,6 +126,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
         } catch (e) {
             setErr(failureBlock(t, e));
         }
+        setNoteRow(await readNoteRow(operatorId));
     }, [operatorId, t]);
 
     useEffect(() => {
@@ -126,11 +139,21 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
             () => Wizard.setFreshnessPackUrl(operatorId, packUrlDraft.trim()),
             { ok: t('pub.fb.url_saved'), fail: t('pub.fb.url_saved.fail') },
         );
-        if (r.ok) await reload();
+        if (r.ok) {
+            // A note that did not fit (pack_too_big) is signed again with
+            // the address by the app-open pass; run it now so the row
+            // shows it (shapes.md §4). Quiet: the row says how it went.
+            if (packUrlDraft.trim() !== '') await Addons.notesTick().catch(() => {});
+            await reload();
+        }
     };
 
     const onPublish = async () => {
         setReport(null);
+        setNoteWritten(null);
+        // The note write is judged from the row: written at or after
+        // this second, with nothing failed (shapes-1B.md §1).
+        const startedAt = Math.floor(Date.now() / 1000);
         const r = await action.run(
             'fresh:publish',
             () => Wizard.publishFreshness(operatorId),
@@ -141,11 +164,18 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
         );
         if (r.ok) {
             setReport(r.value);
+            const written = noteOnly(r.value) ? noteWrittenSince(await readNoteRow(operatorId), startedAt) : null;
+            setNoteWritten(written);
             if (r.value.blocked_reason) {
+                action.report('fresh:publish', 'fail', t(blockedKey(r.value)));
+            } else if (noteOnly(r.value) && noAddress) {
+                // L8: a relay with no refresh address at all. A note
+                // signed and written is the normal good result; one that
+                // was not written says so and where to look.
                 action.report(
                     'fresh:publish',
-                    'fail',
-                    t(`pub.fresh.blocked.${r.value.blocked_reason}`),
+                    written ? 'ok' : 'fail',
+                    t(written ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written'),
                 );
             } else if (noteOnly(r.value)) {
                 // Not green: no refresh address took anything (rule 1:
@@ -181,6 +211,16 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
 
     const enough = status ? status.distinct_providers >= status.min_mirrors : false;
     const packCanHeal = status ? status.mirrors_in_pack.length > 0 : false;
+    // No refresh address at all: none configured, none in the pack.
+    const noAddress = status ? status.endpoints.length === 0 && status.mirrors_in_pack.length === 0 : false;
+    // The third answer (S-9): no refresh address in the pack, but the
+    // GitHub note is real. Only from the row's facts; otherwise the old
+    // answer stands.
+    const noteHeals = !!status && !packCanHeal && noteCover(noteRow, Math.floor(Date.now() / 1000)) !== null;
+    // L8: the Publish row is also the way to send the GitHub note now on
+    // a relay with no refresh address.
+    const noteSwitchOn = noteRow?.state === 'ready';
+    const googleOnly = status?.google_only === true;
 
     // THE ONE LINE. Computed from the signed file people hold, never
     // from what is configured — and "could not check" is its own
@@ -188,7 +228,9 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     const summary = status
         ? packCanHeal
             ? t('pub.keep.summary.can')
-            : t('pub.keep.summary.cannot')
+            : noteHeals
+              ? t('pub.keep.summary.note')
+              : t('pub.keep.summary.cannot')
         : err
           ? t('pub.keep.summary.unknown')
           : t('common.loading');
@@ -255,15 +297,21 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     title={
                         packCanHeal
                             ? t('pub.fresh.pack.healing')
-                            : t('pub.fresh.pack.not_healing')
+                            : noteHeals
+                              ? t('pub.fresh.pack.note_healing')
+                              : t('pub.fresh.pack.not_healing')
                     }
                     subtitle={
                         packCanHeal
-                            ? t('pub.fresh.pack.healing.body').replace(
-                                  '{count}',
-                                  String(status.mirrors_in_pack.length),
-                              )
-                            : status.pack_signed_at_unix
+                            ? status.mirrors_in_pack.length === 1
+                                ? t('pub.fresh.pack.healing.body.one')
+                                : t('pub.fresh.pack.healing.body').replace(
+                                      '{count}',
+                                      String(status.mirrors_in_pack.length),
+                                  )
+                            : noteHeals
+                              ? t('pub.fresh.pack.note_healing.body')
+                              : status.pack_signed_at_unix
                               ? t('pub.fresh.pack.not_healing.body_dated').replace(
                                     '{date}',
                                     dayLabel(status.pack_signed_at_unix, locale),
@@ -372,15 +420,20 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                                 </StatusPill>
                             }
                             trailing={
-                                <ActionButton
-                                    action={action}
-                                    k={`fresh:del:${ep.id}`}
-                                    busyLabel={t('pub.fb.removing')}
-                                    variant="ghost"
-                                    onClick={() => void onDelete(ep.id)}
-                                >
-                                    {t('pub.keep.remove_address')}
-                                </ActionButton>
+                                // The Google channel is removed by its own
+                                // switch under More protection; the wizard
+                                // refuses it here (freshness.rs).
+                                ep.kind === 'appsscript' ? undefined : (
+                                    <ActionButton
+                                        action={action}
+                                        k={`fresh:del:${ep.id}`}
+                                        busyLabel={t('pub.fb.removing')}
+                                        variant="ghost"
+                                        onClick={() => void onDelete(ep.id)}
+                                    >
+                                        {t('pub.keep.remove_address')}
+                                    </ActionButton>
+                                )
                             }
                         />
                     );
@@ -393,8 +446,8 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                 <ListRow
                     wrapSubtitle
                     title={t('pub.keep.addresses.count')
-                        .replace('{have}', String(status.distinct_providers))
-                        .replace('{need}', String(status.min_mirrors))}
+                        .replace('{have}', num(locale, status.distinct_providers))
+                        .replace('{need}', num(locale, status.min_mirrors))}
                     trailing={
                         <Button variant="secondary" onClick={() => setShowAdd(true)}>
                             {t('pub.fresh.add.title')}
@@ -409,11 +462,17 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     </p>
                 )}
 
-                {enough && (
+                {(enough || (noAddress && noteSwitchOn)) && (
                     <ListRow
                         wrapSubtitle
                         title={t('pub.fresh.publish.title')}
-                        subtitle={t('pub.fresh.publish.body')}
+                        subtitle={t(
+                            enough
+                                ? googleOnly
+                                    ? 'pub.fresh.publish.body_google'
+                                    : 'pub.fresh.publish.body'
+                                : 'pub.fresh.publish.body_note',
+                        )}
                         trailing={
                             <ActionButton
                                 action={action}
@@ -436,7 +495,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                 and it is neither a success nor a failure. ---- */}
             {report && (
                 <Card>
-                    <PublishReportRows t={t} report={report} />
+                    <PublishReportRows t={t} report={report} noAddress={noAddress} noteWritten={noteWritten} />
                 </Card>
             )}
 
@@ -605,26 +664,99 @@ function AddEndpointSheet({
 }
 
 
+/** The blocked sentence of a publish. `sign_failed` with the code
+ *  `pack_missing` is not "try again in a little while": nothing retries
+ *  it (L9, review S-11). */
+export function blockedKey(report: PublishReport): string {
+    if (report.blocked_reason === 'sign_failed' && report.note_sign_code === 'pack_missing') {
+        return 'pub.addons.gittag.pack_missing';
+    }
+    return `pub.fresh.blocked.${report.blocked_reason}`;
+}
+
+/** The note was written by this publish: the row read after it says the
+ *  last write went through at or after `since`, carried a document and
+ *  nothing failed since. Null when the row could not be read. */
+export function noteWrittenSince(row: AddonRow | null, since: number): boolean | null {
+    if (!row) return null;
+    const d = row.detail as NotesDetail | undefined;
+    if (!d) return null;
+    return (
+        String(d.last_error ?? 'x') === '' &&
+        d.carried_document === true &&
+        Number(d.last_ok_at_unix ?? 0) >= since
+    );
+}
+
+async function readNoteRow(operatorId: number): Promise<AddonRow | null> {
+    try {
+        const rows = await Addons.list(operatorId);
+        return gittagRow(Array.isArray(rows) ? rows : []);
+    } catch {
+        return null;
+    }
+}
+
 /** The rows of the publish result card (the comment where the card is
  *  drawn says why they are never collapsed). */
-export function PublishReportRows({ t, report }: { t: (k: string) => string; report: PublishReport }) {
+export function PublishReportRows({
+    t,
+    report,
+    noAddress = false,
+    noteWritten = null,
+}: {
+    t: (k: string) => string;
+    report: PublishReport;
+    /** The relay has no refresh address at all (L8). */
+    noAddress?: boolean;
+    /** The GitHub row read after the publish says the note was written;
+     *  null when it could not be read. */
+    noteWritten?: boolean | null;
+}) {
+    // The next step for a note that could not be signed, when there is
+    // one the app can name: an update, or the missing file (S-11).
+    const noteNext =
+        report.note_sign_code === 'helper_too_old'
+            ? t('pub.addons.err.E_DEPLOY_TOO_OLD')
+            : report.note_sign_code === 'pack_missing'
+              ? t('pub.addons.gittag.pack_missing')
+              : undefined;
     return report.blocked_reason ? (
         <ListRow
             wrapSubtitle
             title={t('pub.fresh.blocked.title')}
-            subtitle={t(`pub.fresh.blocked.${report.blocked_reason}`)}
+            subtitle={t(blockedKey(report))}
+            last
+        />
+    ) : noteOnly(report) && noAddress ? (
+        // L8: no refresh address at all. The note is the whole result:
+        // written is the good result, not written says where to look.
+        <ListRow
+            wrapSubtitle
+            title={t(noteWritten ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written')}
+            trailing={noteWritten ? <StatusPill tone="good">{t('pub.fresh.state.accepted')}</StatusPill> : undefined}
             last
         />
     ) : noteOnly(report) ? (
         // No mirror took part: the note document for GitHub was
         // signed alone. The blocked sentences are not repeated here:
         // they say the note has nowhere to point, which is false for
-        // a notes-only document (§6.1 B6).
-        <ListRow wrapSubtitle title={t('pub.fresh.result.note_only')} last />
+        // a notes-only document (§6.1 B6). What stopped the upload and
+        // what to do is the subtitle (S-10).
+        <ListRow
+            wrapSubtitle
+            title={t('pub.fresh.result.note_only')}
+            subtitle={
+                report.mirrors_skipped === 'no_pack_url' || report.mirrors_skipped === 'too_few_providers'
+                    ? t(`pub.fresh.skipped.${report.mirrors_skipped}`)
+                    : undefined
+            }
+            last
+        />
     ) : (
         <>
             {report.note_sign_code ? (
-                <ListRow wrapSubtitle title={t('pub.fresh.result.note_failed')} />
+                <ListRow wrapSubtitle title={t('pub.fresh.result.note_failed')} subtitle={noteNext} />
             ) : null}
             <ListRow
                 wrapSubtitle

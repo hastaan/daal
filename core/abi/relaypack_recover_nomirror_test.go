@@ -69,10 +69,13 @@ func TestRecover_NoMirrorPackReachesTheLadder(t *testing.T) {
 	}
 
 	// The person's button, by id and for every pack.
-	// The fakes hold no note, so the ladder finds nothing and the pack's
-	// answer is the one a pack with no mirror always gave (refresh(),
-	// ladderOnly). What matters here is that the ladder was walked.
+	// The fakes hold no note, so the ladder asks and finds nothing: the
+	// common answer (L5), unreachable, not "your file has no way to get
+	// a new address".
 	res := drillCall(t, "rp-1")
+	if len(res.Packs) != 1 || res.Outcome != RecoverUnreachable || res.Packs[0].Outcome != refresh.OutcomeFreshnessUnreachable {
+		t.Fatalf("button by id, ladder found nothing: %+v", res)
+	}
 	if res.Outcome == RecoverUnknownPack || len(res.Packs) != 1 || res.Packs[0].Kind != "on_demand" ||
 		res.Packs[0].RelayPackID != "rp-1" || len(res.Packs[0].Ladder) == 0 {
 		t.Fatalf("button by id: %+v", res)

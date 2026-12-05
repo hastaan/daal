@@ -281,6 +281,20 @@ func TestGoogleMirror_OnlyTheDirectUnscheduledWalksReachIt(t *testing.T) {
 		t.Fatal("a Google-only pack's scheduled poll reached the network or escalated")
 	}
 
+	// The same pack, the person's button while a route is up: the walk
+	// may not reach Google, and the answer is tunnel_required, not
+	// no_endpoints ("your file has no way to get a new address" is
+	// false for it). Nothing goes out and the minute is given back.
+	SetTunnelRequired(true)
+	res, err = r2.RefreshOnDemand(context.Background(), "rp-1")
+	SetTunnelRequired(false)
+	if !errors.Is(err, ErrTunnelRequired) || res.Outcome != OutcomeFreshnessTunnel || res.EndpointsTried != 0 {
+		t.Fatalf("button under a route, Google-only: %+v %v", res, err)
+	}
+	if len(fr2.urls) != 0 || len(sf2.tried()) != 0 {
+		t.Fatal("button under a route reached the network")
+	}
+
 	// The same pack, the person's button with no route: through the
 	// front.
 	r2.saveRecord("rp-1", freshnessRecord{V: 1, CurrentBundleSHA256: repeatHex("de")})

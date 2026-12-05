@@ -62,7 +62,8 @@ func TestLadder_PackWithNoMirror_FullNote(t *testing.T) {
 }
 
 // Without a carriers member the answer is today's: no_endpoints, nothing
-// dialled. The scheduled poll never runs the ladder either.
+// dialled. The scheduled poll never runs the ladder either. With the
+// ladder held, a walk that asked and found nothing is unreachable (L5).
 func TestLadder_PackWithNoMirror_OlderFile(t *testing.T) {
 	r, store, set, _, _ := noMirrorFixture(t)
 	delete(store.secrets, bundle.UpdateCarriersStoreKey("r-1"))
@@ -80,9 +81,9 @@ func TestLadder_PackWithNoMirror_OlderFile(t *testing.T) {
 	if res, _ := r2.Refresh(context.Background(), "rp-1"); res.Outcome != OutcomeFreshnessNoEndpoints || len(set2.log.all()) != 0 {
 		t.Fatalf("scheduled: %+v %v", res, set2.log.all())
 	}
-	// Nothing found by the ladder: still no_endpoints.
+	// Nothing found by the ladder: the common answer, not no_endpoints.
 	r3, _, set3, _, _ := noMirrorFixture(t)
-	if res, _ := r3.RefreshFailureTriggered(context.Background(), "rp-1", "net-a"); res.Outcome != OutcomeFreshnessNoEndpoints || set3.github.Calls() != 1 {
+	if res, _ := r3.RefreshFailureTriggered(context.Background(), "rp-1", "net-a"); res.Outcome != OutcomeFreshnessUnreachable || set3.github.Calls() != 1 {
 		t.Fatalf("ladder found nothing: %+v %v", res, set3.log.all())
 	}
 }

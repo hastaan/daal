@@ -171,6 +171,161 @@ describe("the publisher sees which code it is sending", () => {
     expect(tid(m.container, "standby-key")?.textContent).toBe(WRAPPED);
     expect(sheetNote(m)?.getAttribute("data-form")).toBe("wrapped");
   });
+
+  it("a switch that could not tell apps says so on the code sheet (S-17)", async () => {
+    // The confirm no longer promises that apps are told.
+    expect(en("pub.addons.standby.switch.body")).not.toMatch(/People's apps are told, and/);
+    ledger = [row("ready")];
+    handlers.wizard_addon_standby_promote = () => ({
+      addon: row("promoted"),
+      key: WRAPPED,
+      key_form: "wrapped",
+      refresh_note_published: false,
+      warnings: ["the refresh note could not be published: no_pack_url"],
+    });
+    const m = await rig.mount(
+      <AddonsSection t={en} operatorId={1} accounts={NONE} />,
+    );
+    await rig.click(btn(m.container, "standby-switch"));
+    ledger = [row("promoted")];
+    await rig.click(btn(m.container, "confirm-yes"));
+    const told = tid(m.container, "standby-not-told");
+    expect(told?.textContent).toContain(en("pub.addons.standby.switch.not_told"));
+    expect(tid(m.container, "standby-warnings")?.textContent).toContain("no_pack_url");
+  });
+
+  it("a switch that told apps adds nothing", async () => {
+    ledger = [row("ready")];
+    handlers.wizard_addon_standby_promote = () => ({
+      addon: row("promoted"),
+      key: WRAPPED,
+      key_form: "wrapped",
+      refresh_note_published: true,
+      warnings: [],
+    });
+    const m = await rig.mount(
+      <AddonsSection t={en} operatorId={1} accounts={NONE} />,
+    );
+    await rig.click(btn(m.container, "standby-switch"));
+    await rig.click(btn(m.container, "confirm-yes"));
+    expect(tid(m.container, "standby-not-told")).toBeNull();
+  });
+});
+
+describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
+  // A switch on a relay whose files hold `mirrors` refresh addresses,
+  // answered with this note outcome. `mirrors` null: the read fails.
+  async function switchWith(
+    answer: Record<string, unknown>,
+    mirrors: number | null,
+    t = en,
+  ) {
+    ledger = [row("ready")];
+    if (mirrors != null) {
+      handlers.wizard_freshness_status = () => ({
+        endpoints: [],
+        distinct_providers: 0,
+        min_mirrors: 0,
+        pack_url: "",
+        mirrors_in_pack: Array.from({ length: mirrors }, (_, i) => `https://m${i}.example.org/f.json`),
+        pack_signed_at_unix: 1,
+      });
+    }
+    handlers.wizard_addon_standby_promote = () => ({
+      addon: row("promoted"),
+      key: PLAIN,
+      warnings: [],
+      ...answer,
+    });
+    const m = await rig.mount(
+      <AddonsSection t={t} operatorId={1} accounts={NONE} />,
+    );
+    await rig.click(btn(m.container, "standby-switch"));
+    ledger = [row("promoted")];
+    await rig.click(btn(m.container, "confirm-yes"));
+    expect(tid(m.container, "standby-key")?.textContent).toBe(PLAIN);
+    return tid(m.container, "standby-not-told");
+  }
+
+  it("no refresh address, note written: nothing added", async () => {
+    expect(await switchWith({ refresh_note_published: true, note_outcome: "written" }, 0)).toBeNull();
+  });
+
+  it("no refresh address, note not_signed: not told, although the switch signed a pack", async () => {
+    const told = await switchWith({ refresh_note_published: true, note_outcome: "not_signed", note_reason: "network" }, 0);
+    expect(told?.getAttribute("data-told")).toBe("no");
+    expect(told?.textContent).toContain(en("pub.addons.standby.switch.not_told"));
+  });
+
+  it("no refresh address, the first GitHub write not_written: may not have been told (T6)", async () => {
+    // The switch writes the note a second time and that answer is not
+    // returned, so "not told" could be false.
+    const told = await switchWith({ refresh_note_published: true, note_outcome: "not_written", note_reason: "rate_limited" }, 0);
+    expect(told?.getAttribute("data-told")).toBe("maybe");
+    expect(told?.textContent).toContain(en("pub.addons.standby.switch.maybe_not_told"));
+  });
+
+  it("no refresh address, the GitHub write unconfirmed: may not have been told", async () => {
+    const told = await switchWith({ refresh_note_published: true, note_outcome: "unconfirmed", note_reason: "network" }, 0);
+    expect(told?.getAttribute("data-told")).toBe("maybe");
+    expect(told?.textContent).toContain(en("pub.addons.standby.switch.maybe_not_told"));
+    expect(told?.textContent).not.toContain(en("pub.addons.standby.switch.not_told"));
+  });
+
+  it("no refresh address and no GitHub switch: nothing could tell anyone", async () => {
+    const told = await switchWith({ refresh_note_published: true, note_outcome: "" }, 0);
+    expect(told?.getAttribute("data-told")).toBe("no");
+  });
+
+  it("refresh addresses took it: never 'not told', whatever the note did", async () => {
+    for (const outcome of ["", "written", "unconfirmed", "not_written", "not_signed"]) {
+      expect(await switchWith({ refresh_note_published: true, note_outcome: outcome }, 2)).toBeNull();
+      await rig.unmountAll();
+    }
+  });
+
+  it("refresh addresses that did not take it: not told, as before", async () => {
+    const told = await switchWith({ refresh_note_published: false, note_outcome: "written" }, 2);
+    expect(told?.getAttribute("data-told")).toBe("no");
+  });
+
+  it("an older app with no note_outcome keeps the earlier rule", async () => {
+    expect(await switchWith({ refresh_note_published: true }, 0)).toBeNull();
+    await rig.unmountAll();
+    const told = await switchWith({ refresh_note_published: false }, 0);
+    expect(told?.getAttribute("data-told")).toBe("no");
+  });
+
+  it("the refresh addresses cannot be read, or a word this build does not know: never silent unless written (R5)", async () => {
+    for (const outcome of ["not_written", "not_signed", "unconfirmed", ""]) {
+      const told = await switchWith({ refresh_note_published: true, note_outcome: outcome }, null);
+      expect(told?.getAttribute("data-told"), outcome).toBe("maybe");
+      await rig.unmountAll();
+    }
+    expect(await switchWith({ refresh_note_published: true, note_outcome: "written" }, null)).toBeNull();
+    await rig.unmountAll();
+    expect((await switchWith({ refresh_note_published: false, note_outcome: "not_written" }, null))?.getAttribute("data-told")).toBe("no");
+    await rig.unmountAll();
+    expect((await switchWith({ refresh_note_published: true, note_outcome: "a_new_outcome" }, 0))?.getAttribute("data-told")).toBe("maybe");
+    await rig.unmountAll();
+    const told = await switchWith({ refresh_note_published: false, note_outcome: "a_new_outcome" }, 0);
+    expect(told?.getAttribute("data-told")).toBe("no");
+  });
+
+  it("people were told, but the wizard warned: the warning is still shown (R6)", async () => {
+    const warn = "refresh_note_problem: 1 of 2 refresh addresses took the pack";
+    const told = await switchWith({ refresh_note_published: false, note_outcome: "written", warnings: [warn] }, 0);
+    expect(told).toBeNull();
+    const body = rig.win.document.body as unknown as Parameters<typeof tid>[0];
+    expect(tid(body, "standby-warnings")?.textContent).toContain(warn);
+  });
+
+  it("the new line has English and Persian", () => {
+    const k = "pub.addons.standby.switch.maybe_not_told";
+    expect(en(k)).not.toBe(k);
+    expect(en(k)).not.toContain("—");
+    expect(fa(k)).not.toBe(en(k));
+  });
 });
 
 describe("the recipient types either form", () => {

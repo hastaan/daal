@@ -82,9 +82,11 @@ import (
 	"daal/core/routestore"
 )
 
-// recoverMaxPacks bounds one walk the person asked for: each pack costs
-// up to the refresh walk budget (30 s) plus a pack download (25 s). The
-// engine's own walk covers ONE pack, the lost route's.
+// recoverMaxPacks bounds one walk the person asked for: per pack, up to
+// 30 s for the mirrors plus up to 16 s for the Google mirror (its fetch
+// has its own time, outside the mirrors' budget), up to 120 s for the
+// update ladder, up to 25 s for the pack download. The engine's own walk covers ONE pack, the lost
+// route's.
 const recoverMaxPacks = 3
 
 // recoverAutoBudget bounds the engine's own walk end to end: the
@@ -650,8 +652,11 @@ type RelayPackRefreshResult struct {
 // {"drill":true,"route_id":"…"} (or "relay_pack_id") is the person's
 // check of that file's backup update routes (relaypack_drill.go).
 //
-// Blocking, bounded by the walk (≈ 55 s per pack at worst; a drill up to
-// the ladder's 120 s and one pack download). The error is non-nil only
+// Blocking, bounded by the walk: per pack, up to 30 s for the mirrors
+// plus up to 16 s for the Google mirror, up to 120 s for the update
+// ladder, up to 25 s for the pack download, at
+// most three packs (a drill: one pack, the ladder and one download). The
+// error is non-nil only
 // when the engine is not initialised; everything else is in the JSON.
 func RelayPackRefresh(relayPackID string) (string, error) {
 	c := loadedCore()

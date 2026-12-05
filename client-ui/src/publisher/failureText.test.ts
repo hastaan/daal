@@ -8,6 +8,8 @@ import { explainFailure, failureBlock, failureKey } from './failureText';
 const EN = en as Record<string, string>;
 const FA = fa as Record<string, string>;
 const t = (k: string) => EN[k] ?? k;
+// First-strong isolate around a value, as lib/format.ts `isolate` does.
+const iso = (v: string) => `\u2068${v}\u2069`;
 
 describe('failureKey', () => {
     it.each([
@@ -56,5 +58,164 @@ describe('explainFailure', () => {
     it('as a block: plain words, a blank line, then the raw text', () => {
         expect(failureBlock(t, 'boom')).toBe(`${EN['pub.fail.generic']}\n\nboom`);
         expect(failureBlock(t, null)).toBe(EN['pub.fail.generic']);
+    });
+});
+
+// A failed rotation (shapes.md §1d, lead decisions M1 and M2): what
+// stands first, then the next step from the cause, with the raw text
+// kept as the detail. The tails are the ones commands.rs writes
+// (`address_move_undone`, `rotation_not_recorded`).
+describe('a failed rotation', () => {
+    const undone = (cause: string, reason = '-', detail = 'inner words') =>
+        `E_ADDRESS_MOVE_UNDONE: ${cause} ${reason}: The address was not changed. ${detail}`;
+    const lines = (raw: string) => explainFailure(t, raw).message.split('\n');
+
+    it.each([
+        ['mirrors_short', 'e_secret_missing', ['pub.rotate.next.e_secret_missing', 'pub.rotate.undone.then_again']],
+        ['mirrors_short', 'e_custody_locked', ['pub.rotate.next.e_custody_locked', 'pub.rotate.undone.then_again']],
+        ['mirrors_short', '-', ['pub.rotate.next.mirrors_short', 'pub.rotate.undone.then_again']],
+        ['mirrors_skipped', 'no_pack_url', ['pub.fresh.skipped.no_pack_url', 'pub.rotate.undone.then_again']],
+        ['mirrors_skipped', 'too_few_providers', ['pub.fresh.skipped.too_few_providers', 'pub.rotate.undone.then_again']],
+        ['mirrors_blocked', 'pack_too_big', ['pub.addons.gittag.next.pack_too_big', 'pub.rotate.undone.then_again']],
+        ['mirrors_blocked', 'helper_too_old', ['pub.addons.err.E_DEPLOY_TOO_OLD', 'pub.rotate.undone.then_again']],
+        ['mirrors_blocked', 'no_pack_url', ['pub.fresh.skipped.no_pack_url', 'pub.rotate.undone.then_again']],
+        // "Daal tries again" is never said of an undone move, and the
+        // publish's own code (a locked key store) is only in Details:
+        // "try again, or send Details" is true either way (T8).
+        ['mirrors_blocked', 'sign_failed', ['pub.fail.generic']],
+        ['over_budget', '-', ['pub.rotate.undone.over_budget']],
+        // M2: the inner code's own sentence, after the line that the
+        // address was not changed.
+        ['E_CUSTODY_LOCKED', '-', ['pub.fail.locked']],
+        ['E_SECRET_MISSING', '-', ['pub.fail.locked']],
+        ['E_RELAY_UNREACHABLE', '-', ['pub.fail.unreachable']],
+        ['E_DEPLOY_TOO_OLD', '-', ['pub.fail.deploy_too_old']],
+        // The helper-address sentence names no step of its own (R12).
+        ['E_HELPER_IP_STALE', '-', ['pub.helper_ip.stale', 'pub.rotate.undone.retry']],
+        ['E_HELPER_IP_MISSING', '-', ['pub.helper_ip.stale', 'pub.rotate.undone.retry']],
+        // Not coded: no extra line.
+        ['error', '-', []],
+        // Words this build does not know: the generic sentence, as
+        // before the code existed.
+        ['E_SOMETHING_NEW', '-', ['pub.fail.generic']],
+        ['mirrors_short', 'a_new_word', ['pub.rotate.next.mirrors_short', 'pub.rotate.undone.then_again']],
+        ['mirrors_skipped', 'a_new_word', ['pub.fail.generic']],
+        ['mirrors_blocked', 'signed_pack_changed', ['pub.fail.generic']],
+        ['a_new_cause', '-', ['pub.fail.generic']],
+    ])('undone, %s %s', (cause, reason, next) => {
+        const raw = undone(cause, reason);
+        expect(failureKey(raw)).toBe('pub.rotate.undone');
+        // Every undone message ends with the control-panel check: the
+        // give-back of the new address may have failed (T1, R4).
+        expect(lines(raw)).toEqual(['pub.rotate.undone', ...next, 'pub.rotate.undone.check'].map((k) => EN[k]));
+        expect(explainFailure(t, raw).detail).toBe(raw);
+        expect(failureBlock(t, raw)).toBe(`${explainFailure(t, raw).message}\n\n${raw}`);
+    });
+
+    it('undone with a tail it cannot read: what stands, then the generic sentence', () => {
+        expect(lines('E_ADDRESS_MOVE_UNDONE: garbled')).toEqual([
+            EN['pub.rotate.undone'],
+            EN['pub.fail.generic'],
+            EN['pub.rotate.undone.check'],
+        ]);
+    });
+
+    it('never says the move was undone or tells to retry without the control-panel check (T1, R4)', () => {
+        // The give-back of the new address can fail on every cause; the
+        // wizard sends the same words then.
+        expect(EN['pub.rotate.undone.over_budget']).not.toMatch(/undid/);
+        expect(EN['pub.rotate.undone.check']).toMatch(/control panel/);
+        expect(EN['pub.rotate.undone.check']).toMatch(/release it there first/);
+    });
+
+    it('the same inner code arriving alone still says only its own sentence', () => {
+        expect(explainFailure(t, 'E_CUSTODY_LOCKED: locked').message).toBe(EN['pub.fail.locked']);
+    });
+
+    const notRecorded = (level: string, fip: string, ip: string) =>
+        `E_ROTATION_NOT_RECORDED: ${level} ${fip} ${ip}: The address move stands and was not undone. Cause: db: not found`;
+
+    it('not recorded, an L3 off a floating IP: still reserved and billing, with the address and id', () => {
+        const raw = notRecorded('L3', 'fip-old', '203.0.113.5');
+        expect(lines(raw)).toEqual([
+            EN['pub.rotate.not_recorded.l3'],
+            EN['pub.rotate.not_recorded.people'],
+            EN['pub.rotate.not_recorded.prior_fip'].replace('{address}', iso('203.0.113.5')).replace('{id}', iso('fip-old')),
+        ]);
+        // Release comes after a new file for each person (T2, R1): the
+        // previous address is how people who were not told still connect.
+        expect(EN['pub.rotate.not_recorded.prior_fip']).toMatch(/still connect through it/);
+        expect(EN['pub.rotate.not_recorded.prior_fip'].indexOf('new file')).toBeLessThan(
+            EN['pub.rotate.not_recorded.prior_fip'].indexOf('Then release it'),
+        );
+        expect(failureKey(raw)).toBe('pub.rotate.not_recorded.l3');
+        expect(explainFailure(t, raw).detail).toBe(raw);
+    });
+
+    it('not recorded, an L3 off the server’s own address: it still answers', () => {
+        const raw = notRecorded('L3', '-', '2001:db8::5');
+        expect(lines(raw)).toEqual([
+            EN['pub.rotate.not_recorded.l3'],
+            EN['pub.rotate.not_recorded.people'],
+            EN['pub.rotate.not_recorded.prior_own'].replace('{address}', iso('2001:db8::5')),
+        ]);
+    });
+
+    it('not recorded, an L3 with no previous address known: no line about it', () => {
+        expect(lines(notRecorded('L3', '-', '-'))).toEqual([EN['pub.rotate.not_recorded.l3'], EN['pub.rotate.not_recorded.people']]);
+    });
+
+    it.each(['L4', 'L5', 'L6', 'L1', 'L2'])('not recorded, %s (a new server): every file must be renewed', (level) => {
+        const raw = notRecorded(level, '-', '-');
+        expect(lines(raw)).toEqual([EN['pub.rotate.not_recorded.other'], EN['pub.renew.after_rebuild']]);
+        expect(failureKey(raw)).toBe('pub.rotate.not_recorded.other');
+    });
+
+    it.each(['L7', 'L8'])('not recorded, %s: the relay was changed, nothing about an address', (level) => {
+        const raw = notRecorded(level, '-', '-');
+        expect(lines(raw)).toEqual([EN['pub.rotate.not_recorded.other'], EN['pub.rotate.not_recorded.people']]);
+        expect(failureKey(raw)).toBe('pub.rotate.not_recorded.other');
+    });
+
+    it('an id keeps its own order inside a Persian line (R7)', () => {
+        const id = '12345678-abcd-4ef0-9abc-0123456789ab';
+        const raw = notRecorded('L3', id, '203.0.113.5');
+        const msg = explainFailure((k) => FA[k] ?? k, raw).message;
+        expect(msg).toContain(iso(id));
+    });
+
+    it('not recorded, a tail it cannot read: what stands, generically', () => {
+        expect(lines('E_ROTATION_NOT_RECORDED: ???')).toEqual([EN['pub.rotate.not_recorded.other'], EN['pub.rotate.not_recorded.people']]);
+    });
+
+    it('never promises that people were told', () => {
+        expect(EN['pub.rotate.not_recorded.people']).toMatch(/cannot tell whether/);
+    });
+
+    it('an older wizard that sends neither code: as before', () => {
+        const old = 'pricing: the address swap took 31s, over the 15s budget';
+        expect(explainFailure(t, old)).toEqual({ message: EN['pub.fail.generic'], detail: old });
+        expect(explainFailure(t, 'E_CUSTODY_LOCKED: locked')).toEqual({ message: EN['pub.fail.locked'], detail: 'E_CUSTODY_LOCKED: locked' });
+        expect(explainFailure(t, 'dial tcp: i/o timeout').message).toBe(EN['pub.fail.unreachable']);
+    });
+
+    it('every line has English, with no em dash; and Persian once the Persian lane has run', () => {
+        const keys = [
+            'pub.rotate.undone',
+            'pub.rotate.undone.over_budget',
+            'pub.rotate.undone.retry',
+            'pub.rotate.undone.then_again',
+            'pub.rotate.undone.check',
+            'pub.rotate.not_recorded.l3',
+            'pub.rotate.not_recorded.other',
+            'pub.rotate.not_recorded.people',
+            'pub.rotate.not_recorded.prior_fip',
+            'pub.rotate.not_recorded.prior_own',
+        ];
+        for (const k of keys) {
+            expect(EN[k], `en ${k}`).toBeTruthy();
+            expect(EN[k]).not.toContain('—');
+            expect(FA[k], `fa ${k}`).toBeTruthy();
+        }
     });
 });

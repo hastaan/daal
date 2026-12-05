@@ -262,7 +262,9 @@ describe('the relay switches', () => {
     });
 
     it('a key GitHub refused is not «will try again»: it says so and offers a new key', async () => {
-        ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: 'e_gittag_refused' })];
+        // The word the wizard really keeps on the row (S-6), never a
+        // wizard error code.
+        ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: 'missing_permission' })];
         handlers.wizard_github_account = () => GH;
         const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const note = tid(m.container, 'addon-gittag-note')!;
@@ -515,7 +517,7 @@ describe('the plumbing', () => {
         expect(inputOf('wizard_addon_dnsnote_on')).toEqual({ operator_id: 4 });
     });
 
-    it('the app-open notes pass runs again on a later open once a day has passed', () => {
+    it('the app-open notes pass runs again on a later open once its floor has passed', () => {
         handlers.wizard_notes_tick = () => ({});
         const t0 = 5_000_000_000_000;
         const ticks = () => cmds().filter((c) => c === 'wizard_notes_tick').length;
@@ -527,6 +529,36 @@ describe('the plumbing', () => {
         notesTickOnce(t0 + NOTES_TICK_EVERY_MS);
         expect(ticks()).toBe(2);
     });
+
+    it('the app-open notes pass runs again after the wizard\'s own 10 minutes, not a day (S-13)', () => {
+        expect(NOTES_TICK_EVERY_MS).toBeLessThanOrEqual(10 * 60 * 1000);
+    });
+
+    it('a pass that wrote a note makes the rows read again (S-13)', async () => {
+        const { onNotesWritten } = await import('./wizardAddons');
+        let heard = 0;
+        const off = onNotesWritten(() => heard++);
+        handlers.wizard_notes_tick = () => ({ written: 1, failed: 0 });
+        notesTickOnce(9_000_000_000_000);
+        await rig.settle();
+        expect(heard).toBe(1);
+        handlers.wizard_notes_tick = () => ({ written: 0, failed: 0 });
+        notesTickOnce(9_000_000_000_000 + NOTES_TICK_EVERY_MS);
+        await rig.settle();
+        expect(heard).toBe(1);
+        off();
+        // And the section reads its rows again when it hears it.
+        ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 60, last_try_at_unix: now() - 60, last_error: 'network' })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const lists = () => cmds().filter((c) => c === 'wizard_addons_list').length;
+        const before = lists();
+        handlers.wizard_notes_tick = () => ({ written: 2, failed: 0 });
+        notesTickOnce(9_000_000_000_000 + 3 * NOTES_TICK_EVERY_MS);
+        await rig.settle();
+        expect(lists()).toBeGreaterThan(before);
+        await m.unmount();
+    });
+
 
     it('a note switch that is on makes «New files for everyone» worth offering', () => {
         expect(hasStandby([row('gittag', 'ready')])).toBe(true);
@@ -555,5 +587,114 @@ describe('the plumbing', () => {
         }
         expect(FA['pub.addons.gittag.title']).toBe('به‌روزرسانی از راه GitHub');
         expect(FA['pub.accounts.github.key']).toBe('کلید دسترسی');
+    });
+});
+
+describe('the row tells the truth after a failure, and names the step (S-6, S-7, S-11, S-18, S-22)', () => {
+    const ok = () => ({ last_ok_at_unix: now() - 60, last_try_at_unix: now() - 60, last_error: '' });
+    const failedNow = (word: string) => ({ last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: word });
+
+    it('the words the wizard keeps on the row are mapped; e_gittag_refused is not one of them', async () => {
+        const cases: [string, AddonRow['kind'], string, boolean][] = [
+            ['invalid_token', 'gittag', 'pub.addons.err.E_GITTAG_REFUSED', true],
+            ['missing_permission', 'gittag', 'pub.addons.err.E_GITTAG_REFUSED', true],
+            ['repo_unseen', 'gittag', 'pub.addons.err.E_GITTAG_REFUSED', true],
+            ['other_account', 'gittag', 'pub.addons.err.E_GITTAG_REFUSED', true],
+            ['repo_private', 'gittag', 'pub.addons.gittag.err.repo_private', false],
+            ['repo_archived', 'gittag', 'pub.addons.gittag.err.repo_archived', false],
+            ['repo_not_ours', 'gittag', 'pub.addons.gittag.err.repo_not_ours', false],
+            ['e_github_no_account', 'gittag', 'pub.addons.err.E_GITHUB_NO_ACCOUNT', true],
+            ['helper_too_old', 'gittag', 'pub.addons.err.E_DEPLOY_TOO_OLD', false],
+            ['not_authorised', 'dnsnote', 'pub.addons.err.E_DNSNOTE_REFUSED', true],
+            ['zone_not_found', 'dnsnote', 'pub.addons.err.E_DNSNOTE_REFUSED', true],
+            ['name_taken', 'dnsnote', 'pub.addons.err.E_DNSNOTE_REFUSED', true],
+            ['e_cdn_no_token', 'dnsnote', 'pub.addons.err.E_CDN_NO_TOKEN', true],
+        ];
+        for (const [word, kind, key, button] of cases) {
+            ledger = [row(kind, 'ready', failedNow(word))];
+            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const note = tid(m.container, `addon-${kind}-note`)!;
+            expect(note.getAttribute('data-note'), word).toBe('act');
+            expect(note.textContent, word).toContain(en(key));
+            expect(!!btn(m.container, `addon-${kind}-fix-key`), word).toBe(button);
+            await rig.unmountAll();
+        }
+        // A passing word stays the calm retry line.
+        for (const word of ['network', 'github', 'rate_limited', 'exit_7', 'everyone_refused']) {
+            ledger = [row('gittag', 'ready', failedNow(word))];
+            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note'), word).toBe('retry');
+            await rig.unmountAll();
+        }
+    });
+
+    it('a failed last write does not claim phones learn the latest file (S-7)', async () => {
+        ledger = [row('gittag', 'ready', { ...failedNow('network'), carried_document: true, filler_reason: '', people_behind: 2 })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note')).toBe('retry');
+        expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
+        expect(m.container.textContent).not.toContain(en('pub.addons.gittag.real'));
+    });
+
+    it('a note whose last signing failed does not claim phones learn the latest file (REV2-5)', async () => {
+        // An address move on a relay with no refresh address whose note
+        // could not be signed: the write went through, with the old pack.
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, filler_reason: '', sign_code: 'sign_failed', people_behind: 2 })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
+        expect(m.container.textContent).not.toContain(en('pub.addons.gittag.real'));
+    });
+
+    it('pack_missing: a true sentence with the next step, never «Daal will try again» (L9, S-11)', async () => {
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'pack_missing' })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const c = tid(m.container, 'addon-gittag-carries')!;
+        expect(c.textContent).not.toContain(en('pub.addons.gittag.filler.sign_failed'));
+        expect(tid(m.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.pack_missing'));
+        expect(EN['pub.addons.gittag.pack_missing']).not.toMatch(/try again|by itself/i);
+        await rig.unmountAll();
+        // Also when an older document still names the pack (signed_pack_changed).
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'signed_pack_changed', sign_code: 'pack_missing' })];
+        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m2.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.pack_missing'));
+    });
+
+    it('pack_too_big names the download address; key_only shows the same steps (S-22)', async () => {
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'pack_too_big', sign_code: 'pack_too_big' })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.next.pack_too_big'));
+        await rig.unmountAll();
+        for (const [reason, code, key] of [
+            ['pack_too_big', 'pack_too_big', 'pub.addons.gittag.next.pack_too_big'],
+            ['sign_failed', 'pack_missing', 'pub.addons.gittag.pack_missing'],
+        ]) {
+            ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, revealed: true, filler_reason: reason, sign_code: code })];
+            const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries'), code).toBe('key_only');
+            expect(tid(m2.container, 'addon-gittag-next')?.textContent, code).toBe(en(key));
+            await rig.unmountAll();
+        }
+        // Other reasons get no invented step.
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'io' })];
+        const m3 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m3.container, 'addon-gittag-next')).toBeNull();
+    });
+
+    it('readability is the note week, for GitHub and DNS (S-18)', async () => {
+        const week = Math.floor(now() / 604800);
+        // Written 3 days ago but stamped two weeks back: no phone finds it.
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, epoch: week - 2 })];
+        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
+        await rig.unmountAll();
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, epoch: week - 1 })];
+        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries')).toBe('real');
+        await rig.unmountAll();
+        // DNS had no age test at all.
+        const old = now() - 15 * 86400;
+        ledger = [row('dnsnote', 'ready', { last_ok_at_unix: old, last_try_at_unix: old, last_error: '', revealed: true })];
+        const m3 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m3.container, 'addon-dnsnote-carries')).toBeNull();
     });
 });

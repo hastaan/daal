@@ -46,7 +46,7 @@
 
 import { sep } from '../lib/format';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Wizard, classifyPublisherError, storedFileName } from './wizardCommands';
+import { Addons, Wizard, classifyPublisherError, storedFileName } from './wizardCommands';
 import type {
     ArtifactInfo,
     OperatorSummary,
@@ -124,6 +124,8 @@ import { backupApi } from './backupHarness';
 import type { BackupApi } from './backupHarness';
 // Optional add-ons: standby address, Cloudflare, Google channel (X3).
 import { AddonsSection } from './addons/AddonsSection';
+import type { AddonRow } from './addons/addonTypes';
+import { gittagRow, noteCover } from './noteCover';
 import { ShareLinksSheet } from './links/ShareLinksSheet';
 import { readClipboardText, writeClipboardText } from '../lib/clipboard';
 
@@ -255,6 +257,12 @@ export default function PublisherRecipientsPage({
     // consequence copy on the address swap; loaded alongside the relay
     // so the sheet never has to ask while the operator is reading it.
     const [mirrorsInPack, setMirrorsInPack] = useState(0);
+    // The only refresh address is the Google channel: no download
+    // address to fill (S-15).
+    const [googleOnly, setGoogleOnly] = useState(false);
+    // The relay's GitHub note row, for the sheets that must not say
+    // "nothing can tell people" when a real note can (S-9).
+    const [noteRow, setNoteRow] = useState<AddonRow | null>(null);
     const [recipients, setRecipients] = useState<RecipientSummary[]>([]);
     const [artifacts, setArtifacts] = useState<ArtifactInfo[]>([]);
     const [custody, setCustody] = useState<PublisherCustodyStatus | null>(null);
@@ -344,6 +352,10 @@ export default function PublisherRecipientsPage({
     const [rotateTlsDone, setRotateTlsDone] = useState<RotateTlsSummary | null>(
         null,
     );
+    // What the disguise sheet was decided from, kept for its result: the
+    // page re-reads mirrorsInPack after the change, from the pack it has
+    // just signed (review S-2).
+    const [rotateTlsFacts, setRotateTlsFacts] = useState<{ mirrors: number; googleOnly: boolean; noteCovers: boolean } | null>(null);
 
     // Nothing in the danger zone may start while another action runs.
     const dangerBusy = action.busy !== null;
@@ -386,10 +398,18 @@ export default function PublisherRecipientsPage({
         try {
             const f = await Wizard.freshnessStatus(operatorId);
             setMirrorsInPack(f.mirrors_in_pack.length);
+            setGoogleOnly(f.google_only === true);
             setKeepFailing(f.endpoints.some((e) => e.last_publish_at_unix > 0 && !e.last_publish_ok));
         } catch {
             setMirrorsInPack(0);
+            setGoogleOnly(false);
             setKeepFailing(false);
+        }
+        try {
+            const rows = await Addons.list(operatorId);
+            setNoteRow(gittagRow(Array.isArray(rows) ? rows : []));
+        } catch {
+            setNoteRow(null);
         }
     }, [operatorId, t]);
 
@@ -973,6 +993,12 @@ export default function PublisherRecipientsPage({
     const onRotateTlsConfirm = useCallback(async () => {
         setRotateTlsBusy(true);
         const out: { v: RotateTlsSummary | null } = { v: null };
+        // Read before the call, used by the result (S-2).
+        setRotateTlsFacts({
+            mirrors: mirrorsInPack,
+            googleOnly,
+            noteCovers: mirrorsInPack === 0 && noteCover(noteRow, Math.floor(Date.now() / 1000)) !== null,
+        });
         const ok = await runMgmt(async () => {
             out.v = await Wizard.rotateTls(operatorId);
         }, setRotateTlsError);
@@ -982,7 +1008,7 @@ export default function PublisherRecipientsPage({
             setRotateTlsDone(out.v);
             await Promise.all([reloadOperator(), reloadArtifacts()]);
         }
-    }, [operatorId, reloadArtifacts, reloadOperator, runMgmt]);
+    }, [googleOnly, mirrorsInPack, noteRow, operatorId, reloadArtifacts, reloadOperator, runMgmt]);
 
     // Compare the list here with the list on the relay. (It was dead in
     // one shipped build: it passed pin: '' and validate_pin rejected it
@@ -1072,8 +1098,14 @@ export default function PublisherRecipientsPage({
     const healthShown = healthWithoutWaiting(health, waiting.length);
     const showRenew = renewBannerVisible(operator, healthShown, justRebuilt);
     const tlsVerdict = rotateTlsDone
-        ? rotateTlsVerdict(rotateTlsDone, mirrorsInPack)
+        ? rotateTlsVerdict(rotateTlsDone, rotateTlsFacts?.mirrors ?? 0, {
+              googleOnly: rotateTlsFacts?.googleOnly ?? false,
+              noteCovers: rotateTlsFacts?.noteCovers ?? false,
+          })
         : null;
+    // The disguise confirm sheet: a no-mirror relay whose GitHub note is
+    // real does not say "their apps cannot learn about it" (S-9).
+    const tlsNoteCovers = mirrorsInPack === 0 && noteCover(noteRow, Math.floor(Date.now() / 1000)) !== null;
     const relayGone = operator?.status === 'rebuild_failed';
     const askRestore = provisioned && settleCard(settle.unsettled) !== 'hidden';
     const backupState = backupCard(backupStatus);
@@ -1576,6 +1608,14 @@ export default function PublisherRecipientsPage({
                                     e.stopPropagation();
                                     setRotateTlsError(null);
                                     setConfirmRotateTls(true);
+                                    // The GitHub switch can change on this
+                                    // page without a reload (REV2-9): read
+                                    // the row again. Until it answers the
+                                    // sheet says the safe sentence.
+                                    setNoteRow(null);
+                                    Addons.list(operatorId)
+                                        .then((rows) => setNoteRow(gittagRow(Array.isArray(rows) ? rows : [])))
+                                        .catch(() => setNoteRow(null));
                                 }}
                                 disabled={dangerBusy || rotateTlsBusy}
                                 dataButton="rotate-tls"
@@ -1594,6 +1634,9 @@ export default function PublisherRecipientsPage({
                         canReserve={operator?.can_reserve_address ?? false}
                         mirrorsInPack={mirrorsInPack}
                         liveRecipients={operator?.live_recipient_count ?? 0}
+                        everyoneFile={sharedArtifact?.exists === true}
+                        googleOnly={googleOnly}
+                        locale={locale}
                         disabled={dangerBusy || rotateTlsBusy}
                         runMgmt={runMgmt}
                         onDone={() => {
@@ -2195,8 +2238,12 @@ export default function PublisherRecipientsPage({
                                 the SIGNED pack, not on what is
                                 configured. */}
                             {mirrorsInPack > 0
-                                ? t('pub.danger.rotate_tls.confirm.body_fresh')
-                                : t('pub.danger.rotate_tls.confirm.body')}
+                                ? googleOnly
+                                    ? t('pub.danger.rotate_tls.confirm.body_fresh_google')
+                                    : t('pub.danger.rotate_tls.confirm.body_fresh')
+                                : tlsNoteCovers
+                                  ? t('pub.danger.rotate_tls.confirm.body_note')
+                                  : t('pub.danger.rotate_tls.confirm.body')}
                         </div>
                         {/* How many people hold a file — not how many
                             are about to be cut off, which for most

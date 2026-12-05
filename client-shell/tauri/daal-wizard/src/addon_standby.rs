@@ -115,6 +115,16 @@ pub struct StandbyPromoteResult {
     pub refresh_note_published: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// What the switch did to the relay's GitHub note, from the write
+    /// itself (`PackResigned::note_outcome`, shapes.md section 1b): ''
+    /// with no note switch on. For a relay with no refresh address and
+    /// the switch on, `refresh_note_published` means the note was
+    /// signed, not written; only `written` says people were told
+    /// (review REV2-10).
+    #[serde(default)]
+    pub note_outcome: String,
+    #[serde(default)]
+    pub note_reason: String,
 }
 
 /// `wizard_addon_standby_key`: show the key again after the sheet that
@@ -770,22 +780,26 @@ pub(crate) fn key_symbols(key: &[u8; 16]) -> String {
 /// generation (`holders.get(fp) != Some(gen)`, the test `code_to_send`
 /// makes): after a removal moved the relay on, they can open no later
 /// note, and their phone cannot tell (specs/update-ladder-v2.md §6.1 B7).
-/// 0 when the relay has no update state yet. Never makes a root.
-pub(crate) fn people_behind(ctx: &WizardCtx, op: i64) -> i64 {
+/// 0 when the relay has no update state yet. Never makes a root. None
+/// when it cannot be known (custody unreadable, damaged state): the
+/// caller keeps what it had, never "nobody".
+pub(crate) fn people_behind(ctx: &WizardCtx, op: i64) -> Option<i64> {
     if !crate::commands::custody_has(ctx, UPDATE_ROOT_ALIAS) {
-        return 0;
+        return Some(0);
     }
-    let Ok(root) = update_root(ctx) else { return 0 };
-    let Ok(Some(st)) = load_update_state(ctx, op, &root) else {
-        return 0;
+    let root = update_root(ctx).ok()?;
+    let st = match load_update_state(ctx, op, &root) {
+        Ok(Some(st)) => st,
+        Ok(None) => return Some(0),
+        Err(_) => return None,
     };
-    let Ok(people) = current_people(ctx, op) else {
-        return 0;
-    };
-    people
-        .iter()
-        .filter(|fp| st.holders.get(*fp) != Some(&st.gen))
-        .count() as i64
+    let people = current_people(ctx, op).ok()?;
+    Some(
+        people
+            .iter()
+            .filter(|fp| st.holders.get(*fp) != Some(&st.gen))
+            .count() as i64,
+    )
 }
 
 /// Records that the file just made for `recipient_fp_hex` carries the
@@ -799,7 +813,9 @@ pub fn record_holder(ctx: &WizardCtx, op: i64, recipient_fp_hex: &str, gen: u32)
     };
     st.holders.insert(recipient_fp_hex.to_string(), gen);
     save_update_state(ctx, op, &st)?;
-    // The note rows' count of people behind dropped with this file.
+    // The note rows' counts dropped with this file: the people behind,
+    // and the people who had a file before a switch went on.
+    crate::addon_notes::person_got_file(ctx, op, recipient_fp_hex);
     crate::addon_notes::refresh_people_behind(ctx, op);
     Ok(())
 }
@@ -1148,6 +1164,8 @@ pub fn promote(
         plain_key,
         refresh_note_published: resigned.refresh_note_published,
         warnings,
+        note_outcome: resigned.note_outcome,
+        note_reason: resigned.note_reason,
     })
 }
 

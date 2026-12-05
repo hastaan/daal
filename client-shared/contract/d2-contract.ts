@@ -107,7 +107,9 @@ export interface PointerRotationSummary {
   validForDays?: number;
 }
 
-/** Which pointer set the engine will use on next boot. */
+/** Which pointer set the status call names. The bootstrap pointer layer
+ *  is retired (wave 1): the engine no longer fetches or installs through
+ *  it, so this is a read-only fact for Status, not a way to get routes. */
 export type PointerSource = 'embedded' | 'persisted';
 
 export interface RouteHealthDisplayRow {
@@ -324,7 +326,11 @@ export interface D2Contract {
   unlockSecrets(pin: string): Promise<UnlockResult>;
   setAllowBulkCapable(allow: boolean): Promise<void>;
 
-  // ---- bootstrap
+  // ---- bootstrap (read only)
+  // The pointer layer is retired: there is no install-seeds or refresh
+  // call any more (the engine's install-seeds export answers 0 and is
+  // not wired to any button). Do not add a button for it again; new
+  // addresses reach people through the update ladder (notes, mirrors).
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles

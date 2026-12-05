@@ -107,8 +107,44 @@ describe('rotateTlsVerdict', () => {
     });
 
     it('the result sheet takes its headline from here and nowhere else', () => {
-        expect(pageSource.includes('rotateTlsVerdict(rotateTlsDone, mirrorsInPack)')).toBe(true);
+        expect(pageSource.includes('rotateTlsVerdict(rotateTlsDone, rotateTlsFacts?.mirrors ?? 0')).toBe(true);
         expect(pageSource.includes('t(tlsVerdict.verdictKey)')).toBe(true);
         expect(/done\.verdict\.\$\{rotateTlsDone\.needs_file\}/.test(pageSource)).toBe(false);
     });
 });
+
+describe('rotateTlsVerdict: the GitHub note and the Google channel (S-9, S-15, S-2)', () => {
+    it('no refresh address but a real GitHub note: says who learns it, never «cannot learn»', () => {
+        for (const nf of ['one_route_until_new_file', 'everyone'] as RotateTlsNeedsFile[]) {
+            const s = { ...base, needs_file: nf, pack_resigned: true, refresh_note_published: true };
+            const v = rotateTlsVerdict(s, 0, { noteCovers: true });
+            expect(v.verdictKey, nf).toBe(`pub.danger.rotate_tls.done.verdict.${nf}_note`);
+            expect(v.whyKey, nf).toBeNull();
+            expect(v.showUpload, nf).toBe(false);
+            expect(EN[v.verdictKey], nf).toBeTruthy();
+            expect(EN[v.verdictKey], nf).not.toMatch(/cannot learn/);
+            // Without the note, the old verdict and its why.
+            const old = rotateTlsVerdict(s, 0);
+            expect(old.verdictKey, nf).toBe(`pub.danger.rotate_tls.done.verdict.${nf}`);
+            expect(old.whyKey, nf).toBe('pub.danger.rotate_tls.done.why.no_refresh_address');
+        }
+        // A note document that was not signed: no claim.
+        const unsigned = rotateTlsVerdict({ ...base, needs_file: 'everyone', pack_resigned: true, refresh_note_published: false }, 0, { noteCovers: true });
+        expect(unsigned.verdictKey).toBe('pub.danger.rotate_tls.done.verdict.everyone');
+    });
+
+    it('Google channel only: no download address step', () => {
+        for (const nf of ['nobody_heals_itself', 'nobody_heals_itself_offline_meanwhile'] as RotateTlsNeedsFile[]) {
+            const v = rotateTlsVerdict({ ...base, needs_file: nf, refresh_note_published: true }, 1, { googleOnly: true });
+            expect(v.verdictKey, nf).toBe(`pub.danger.rotate_tls.done.verdict.${nf}_google`);
+            expect(v.showUpload, nf).toBe(false);
+            expect(EN[v.verdictKey], nf).not.toMatch(/download address/);
+        }
+    });
+
+    it('the result uses the count read before the change (S-2)', () => {
+        expect(pageSource).toContain('rotateTlsVerdict(rotateTlsDone, rotateTlsFacts?.mirrors ?? 0');
+        expect(pageSource).not.toContain('rotateTlsVerdict(rotateTlsDone, mirrorsInPack)');
+    });
+});
+

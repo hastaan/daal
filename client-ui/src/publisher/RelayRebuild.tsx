@@ -84,9 +84,10 @@
 //   no keystore entry, so an abandoned L5 leaves nothing behind.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Wizard } from './wizardCommands';
+import { Wizard, classifyPublisherError } from './wizardCommands';
 import { failureBlock } from './failureText';
 import type { RotateExecuteOutput, ServerTypeOption } from './wizardCommands';
+import { RotationWarningList } from './RotationWarningList';
 import { ListRow, Button, Sheet, Input } from '../design/primitives';
 import {
     EST_WALLCLOCK,
@@ -136,6 +137,9 @@ interface Props {
     runMgmt: (
         fn: () => Promise<void>,
         setErr: (s: string | null) => void,
+        /** Gets the untouched error: a rotation that stands although it
+         *  failed (E_ROTATION_NOT_RECORDED) still changed the relay. */
+        onRaw?: (e: unknown) => void,
     ) => Promise<boolean>;
     onDone: () => void;
     /** D2: open "Renew everyone's files". The rebuilt server knows none
@@ -151,11 +155,15 @@ const BODY: React.CSSProperties = {
 const LABEL: React.CSSProperties = { fontSize: 12, color: 'var(--muted)' };
 // pre-line: a failure arrives as plain words, a blank line, then the
 // relay's own words (failureText.ts).
+// plaintext: each line takes its own direction, so the relay's raw
+// English under Persian lines stays left to right.
 const BAD: React.CSSProperties = {
     fontSize: 12,
     color: 'var(--red)',
     lineHeight: 1.5,
     whiteSpace: 'pre-line',
+    unicodeBidi: 'plaintext',
+    textAlign: 'start',
 };
 const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 12 };
 const MONO: React.CSSProperties = { fontFamily: 'var(--font-mono)' };
@@ -255,6 +263,11 @@ export function RelayRebuild({
     const [step, setStep] = useState<'choose' | 'confirm'>('choose');
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
+    // The rebuild failed but stands (E_ROTATION_NOT_RECORDED): the old
+    // server is gone. The sheet then offers only Close, because another
+    // press, or another choice after Back, would delete and rebuild the
+    // new server too.
+    const [stands, setStands] = useState(false);
     const [done, setDone] = useState<RotateExecuteOutput | null>(null);
 
     const [region, setRegion] = useState('');
@@ -444,6 +457,7 @@ export function RelayRebuild({
         setTyped('');
         setTypes(null);
         setErr(null);
+        setStands(false);
         // THE SECOND CLOUD CREDENTIAL DIES WITH THE SHEET. It was never
         // written anywhere else, so this is the whole of forgetting it.
         setDestProvider('');
@@ -454,6 +468,7 @@ export function RelayRebuild({
 
     const open = (m: RebuildLevel) => {
         setErr(null);
+        setStands(false);
         setStep('choose');
         setRegion('');
         setProfile('');
@@ -489,7 +504,15 @@ export function RelayRebuild({
                         }
                       : { newToolboxProfile: profile },
             );
-        }, setErr);
+        }, setErr, (e) => {
+            // The rebuild failed after its update went out, so it stands:
+            // the page re-reads the relay. The sheet stays open with the
+            // explanation.
+            if (classifyPublisherError(e) === 'E_ROTATION_NOT_RECORDED') {
+                setStands(true);
+                onDone();
+            }
+        });
         setBusy(false);
         if (ok && out.v) {
             setDone(out.v);
@@ -594,13 +617,16 @@ export function RelayRebuild({
                             <Button
                                 variant="ghost"
                                 onClick={() =>
-                                    step === 'choose' ? close() : setStep('choose')
+                                    step === 'choose' || stands ? close() : setStep('choose')
                                 }
                                 disabled={busy}
+                                dataButton="rebuild-back"
                             >
-                                {step === 'choose'
-                                    ? t('common.cancel')
-                                    : t('pub.danger.rebuild.confirm.back')}
+                                {stands
+                                    ? t('common.close')
+                                    : step === 'choose'
+                                      ? t('common.cancel')
+                                      : t('pub.danger.rebuild.confirm.back')}
                             </Button>
                             {step === 'choose' ? (
                                 <Button
@@ -614,7 +640,8 @@ export function RelayRebuild({
                                 <Button
                                     variant="danger"
                                     onClick={() => void run()}
-                                    disabled={busy || !armed}
+                                    disabled={stands || busy || !armed}
+                                    dataButton="rebuild-go"
                                 >
                                     {busy
                                         ? t('pub.danger.rebuild.working')
@@ -1163,18 +1190,9 @@ export function RelayRebuild({
                             it, and an L5-shaped move cannot carry it at
                             all — both come back as warnings that the
                             success copy would otherwise contradict. */}
-                        {(done.warnings ?? []).length > 0 && (
-                            <div style={{ display: 'grid', gap: 6 }}>
-                                <div style={{ ...BODY, color: 'var(--red)' }}>
-                                    {t('pub.danger.rebuild.done.warnings')}
-                                </div>
-                                {(done.warnings ?? []).map((w, i) => (
-                                    <div key={i} style={MUTED}>
-                                        {w}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                        {/* Known codes in the reader's language, the rest
+                            raw (L7). */}
+                        <RotationWarningList t={t} out={done} titleKey="pub.danger.rebuild.done.warnings" />
                     </div>
                 </Sheet>
             )}

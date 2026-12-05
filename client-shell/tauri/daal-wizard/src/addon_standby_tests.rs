@@ -809,3 +809,40 @@ fn an_everyone_file_stamped_in_the_database_keeps_the_code_plain() {
         assert_eq!(code(&f, op).form, KEY_FORM_PLAIN);
     }
 }
+
+/// Review REV2-10. With the GitHub note switch on, the switch's answer
+/// says what happened to the note, from the event: not signed when the
+/// signed pack is not on this phone, and not signed when the signing
+/// could not even start. Before, the answer had no such member and the
+/// sheet read `refresh_note_published` alone.
+#[test]
+fn promote_says_what_happened_to_the_note() {
+    for signing_breaks in [false, true] {
+        let f = fx();
+        let op = provisioned(&f);
+        added(&f, op);
+        crate::addons::insert(
+            &f.ctx,
+            &crate::addons::NewAddon {
+                operator_id: op,
+                kind: Some(AddonKind::Gittag),
+                state: Some(AddonState::Ready),
+                detail: Some(serde_json::json!({"owner":"o","repo":"abcdefghijkl"})),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if signing_breaks {
+            // The pack is on this phone, and the event's secret folder
+            // cannot be made: publishing fails before any helper runs.
+            *f.mock.bind_writes_pack.lock().unwrap() = true;
+            std::fs::write(f.ctx.staging_dir.join(format!("freshness.{op}")), b"x").unwrap();
+        }
+        let res = promote(&f.ctx, StandbyPromoteInput { operator_id: op }, &mut noop()).unwrap();
+        let want = if signing_breaks { "sign_failed" } else { "pack_missing" };
+        assert_eq!(
+            (res.note_outcome.as_str(), res.note_reason.as_str()),
+            ("not_signed", want)
+        );
+    }
+}

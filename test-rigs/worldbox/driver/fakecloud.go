@@ -628,10 +628,10 @@ func (c *cloud) enforce() error {
 // firewalls as the provider holds them, for checks (and for the ops that
 // need a firewall's id, as the wizard has it from provisioning).
 type CloudFirewall struct {
-	ID        int64                 `json:"id"`
-	Name      string                `json:"name"`
-	Servers   []int64               `json:"servers"`
-	Rules     []schema.FirewallRule `json:"rules"`
+	ID      int64                 `json:"id"`
+	Name    string                `json:"name"`
+	Servers []int64               `json:"servers"`
+	Rules   []schema.FirewallRule `json:"rules"`
 }
 
 func (c *cloud) dumpFirewalls() {

@@ -211,17 +211,32 @@ export async function applyAddonChoices(
 }
 
 /** The update notes' app-open pass (addon_notes.rs `tick`), in the
- *  background. It runs when the publisher page opens, and again on a
- *  later open once a day has passed: an app left in the background for
- *  days would otherwise never sign a document that ran out, though the
- *  row tells the publisher it will. `tick` itself writes only the rows
- *  that are due, so running it again is safe. A shell without it, or one
- *  that fails, is quiet: each switch says on its own row how its last
- *  write went. */
-export const NOTES_TICK_EVERY_MS = 24 * 60 * 60 * 1000;
+ *  background. It runs when the publisher page opens, when the app comes
+ *  back to the front on that page, and again on a later call once
+ *  10 minutes have passed: the wizard's own retry floor
+ *  (RETRY_AFTER_SECONDS), so "Daal will try again" means minutes, not a
+ *  day or an app restart (review S-13). `tick` itself writes only the
+ *  rows that are due, so running it again is safe. A shell without it,
+ *  or one that fails, is quiet: each switch says on its own row how its
+ *  last write went. When it wrote something, the rows on screen are read
+ *  again (`onNotesWritten`). */
+export const NOTES_TICK_EVERY_MS = 10 * 60 * 1000;
 let notesTickedAt: number | null = null;
+const writtenListeners = new Set<() => void>();
+/** Called after an app-open pass that wrote at least one note. Returns
+ *  the unsubscribe. */
+export function onNotesWritten(cb: () => void): () => void {
+    writtenListeners.add(cb);
+    return () => {
+        writtenListeners.delete(cb);
+    };
+}
 export function notesTickOnce(now: number = Date.now()): void {
     if (notesTickedAt !== null && now - notesTickedAt < NOTES_TICK_EVERY_MS) return;
     notesTickedAt = now;
-    void Addons.notesTick().catch(() => {});
+    void Addons.notesTick()
+        .then((r) => {
+            if (r && Number(r.written) > 0) for (const cb of Array.from(writtenListeners)) cb();
+        })
+        .catch(() => {});
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRefresh, refreshMessage } from './relayRefresh';
+import { LOOKING_TOAST_MS, parseRefresh, refreshMessage } from './relayRefresh';
 
 describe('check for a new address', () => {
     it('reads the engine outcome and retry hint', () => {
@@ -11,10 +11,18 @@ describe('check for a new address', () => {
         expect(parseRefresh('nope').outcome).toBe('unavailable');
     });
     it('every outcome has a line; only "updated" is good news', () => {
-        for (const o of ['updated', 'unchanged', 'unreachable', 'rejected', 'tunnel_required', 'rate_limited', 'no_endpoints', 'unknown_pack', 'in_progress', 'unavailable'] as const) {
+        for (const o of ['updated', 'unchanged', 'unreachable', 'rejected', 'tunnel_required', 'rate_limited', 'no_endpoints', 'unknown_pack', 'in_progress', 'cancelled', 'unavailable'] as const) {
             const m = refreshMessage({ outcome: o, retryAfterS: 0 });
-            expect(m.key).toMatch(/^files\.refresh\./);
+            expect(m.key).toMatch(/^files\.(refresh|check)\./);
             expect(m.tone === 'good').toBe(o === 'updated');
         }
+    });
+    it('a walk cut short by a connect or disconnect is "cancelled", not "this version cannot check" (E3, S-19)', () => {
+        expect(parseRefresh('{"outcome":"cancelled"}').outcome).toBe('cancelled');
+        expect(refreshMessage({ outcome: 'cancelled', retryAfterS: 0 })).toEqual({ key: 'files.check.cancelled', tone: 'neutral' });
+    });
+    it('the looking toast outlasts a ladder walk of three files (E5)', () => {
+        // 0 means it stays until the answer replaces it.
+        expect(LOOKING_TOAST_MS === 0 || LOOKING_TOAST_MS > 3 * 175 * 1000).toBe(true);
     });
 });

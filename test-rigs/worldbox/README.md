@@ -8,7 +8,7 @@ and a rig that re-implements a seam cannot see them.
 
 ```
 ../../daal e2e            # quick: 18 worlds, about 4 minutes at 2 worlds at a time. The pre-push hook runs this.
-../../daal e2e full       # everything: 44 worlds, more than 20 minutes at 2 worlds at a time.
+../../daal e2e full       # everything: 44 worlds, about 35 minutes at 2 worlds at a time (1993 s on 2026-12-05).
 ../../daal e2e addons     # the publisher add-ons and the update ladder's two worlds: 19 worlds.
 ```
 
@@ -34,11 +34,11 @@ No sudo, no network, no VPS, no phone.
 
 | mode | worlds | what it covers |
 |---|---|---|
-| **quick** (~1 min) | `clean` | no censor × all 7 families on the tree's mgmt daemon, plus the ops `switch` (a live route switch, TCP family ↔ QUIC family), `revoke`, `l1`, `mgmtauth`, `tamper` |
+| **quick** (~4 min at 2 worlds at a time) | `clean` | no censor × all 7 families on the tree's mgmt daemon, plus the ops `switch` (a live route switch, TCP family ↔ QUIC family), `revoke`, `l1`, `mgmtauth`, `tamper` |
 | | `auto` | the **automatic connect** — the main screen's one button, no route named — on the four routes a default relay serves: op `auto` (see "Client-side ops") |
 | | `release` | the **pinned release artefacts** (what a relay provisioned today really downloads) × the default families, plus `revoke`, `mgmtauth` |
 | | one per censor scenario (15) | the scenario's raw proofs, and its verdict for one TCP family (vless-reality) and one QUIC family (hysteria2) |
-| **full** (4–5 min) | one per censor scenario (15) | every scenario × all 7 families; under `sni-rst-stateless` and `sni-rst-first-two` also op `desync` (the engine's ClientHello split, see "Client-side op `desync`") |
+| **full** (~35 min at 2 worlds at a time) | one per censor scenario (15) | every scenario × all 7 families; under `sni-rst-stateless` and `sni-rst-first-two` also op `desync` (the engine's ClientHello split, see "Client-side op `desync`") |
 | | `clean.recipients`, `clean.rotation` | the whole lifecycle on the tree daemon × all 7 families: recipients, revoke, wrong credentials, tamper, mgmt-auth, repeated relay restarts; then L1, **L2 then L3** (the cover host moves, then the address — the order in which naive's certificate matters), freshness, capability honesty |
 | | `clean.switch` | one phone, many routes: `switch`, then `switch-all` — a live switch between **every ordered pair** of the 7 families (42) in one session |
 | | `clean.auto` | op `auto` with all 7 families' routes on the phone (three of them behind the experimental gate, which the op leaves off) |
@@ -1008,7 +1008,7 @@ name. `driver/ispdns_test.go` holds the profiles without a network.
 `link-dns <json list>` (`engine_set_link_resolvers`, what Android's
 NetworkWatch reports).
 
-**Op `ladder`** (world `ladder`, addons and full; about 2 minutes alone). The
+**Op `ladder`** (world `ladder`, addons and full; about 4 minutes alone, 235 s on 2026-12-05). The
 relay signs with no mirror; the person's file is made by the real
 `users-pack-sbpx` with an update secret, audience People and a
 carriers member naming the GitHub repository, and opened by

@@ -3001,6 +3001,16 @@ impl CliRunner for SubprocessRunner {
             Err(e) => return Err(BridgeError::Io(e)),
         };
         if !out.status.success() {
+            // Fewer mirrors than the floor took the upload: the helper
+            // prints its per-mirror result on stdout and exits 1. That
+            // result is the truth about which mirror holds the document,
+            // and a mirror that took it may already be serving it, so
+            // it is kept. Any other failure prints no such result.
+            if let Ok(r) = serde_json::from_slice::<PublishFreshnessResult>(&out.stdout) {
+                if !r.published.is_empty() {
+                    return Ok(r);
+                }
+            }
             return Err(BridgeError::SubprocessFailed {
                 rc: out.status.code().unwrap_or(-1),
                 stderr: String::from_utf8_lossy(&out.stderr).to_string(),
@@ -6551,6 +6561,51 @@ exit 4"#,
         // Any other failure keeps stderr only.
         let bin = fake_deploy(dir.path(), "echo '{\"x\":1}'\necho boom >&2\nexit 1");
         match SubprocessRunner::new(Some(bin)).run_addon(AddonCliRequest::args(["cdn-test"]), &mut |_| {}) {
+            Err(BridgeError::SubprocessFailed { rc: 1, stderr }) => assert_eq!(stderr.trim(), "boom"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `publish-freshness` exits 1 when fewer mirrors than the floor took
+    /// the upload, and prints the per-mirror result on stdout first. The
+    /// runner keeps it: the mirror that took the document is serving it,
+    /// and reading it as "all failed" undid moves that phones had already
+    /// followed (review R-ROT-2). A failure with no result stays an error.
+    #[cfg(unix)]
+    #[test]
+    fn publish_freshness_keeps_the_per_mirror_result_of_a_short_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("doc.json");
+        let up = FreshnessUploadArgs::default();
+        let args = || PublishFreshnessArgs {
+            relay_pack_id: "rp",
+            current_bundle_sha256: "00",
+            current_signed_url: "",
+            publisher_pub_hex: "00",
+            root_priv_path: None,
+            subkey_priv_path: None,
+            subkey_cert_path: None,
+            out_file: Some(&out),
+            now_unix: 5,
+            sequence: 6,
+            min_sequence: 5,
+            supersedes: &[],
+            mirrors: &[],
+            upload: &up,
+        };
+        let bin = fake_deploy(
+            dir.path(),
+            r#"cat <<'EOF'
+{"signed_doc_b64":"x","signed_doc_path":"","relay_pack_id":"rp","current_bundle_sha256":"00","published_url":"https://a","sequence":6,"not_after":"","published":[{"provider":"r2","url":"https://a","ok":true,"error":""},{"provider":"ghpages","url":"","ok":false,"error":"401"}]}
+EOF
+echo 'publish-freshness: 1 of 2 mirrors' >&2
+exit 1"#,
+        );
+        let r = SubprocessRunner::new(Some(bin)).run_publish_freshness(args()).unwrap();
+        let oks: Vec<(String, bool)> = r.published.iter().map(|p| (p.provider.clone(), p.ok)).collect();
+        assert_eq!(oks, vec![("r2".to_string(), true), ("ghpages".to_string(), false)]);
+        let bin = fake_deploy(dir.path(), "echo boom >&2\nexit 1");
+        match SubprocessRunner::new(Some(bin)).run_publish_freshness(args()) {
             Err(BridgeError::SubprocessFailed { rc: 1, stderr }) => assert_eq!(stderr.trim(), "boom"),
             other => panic!("{other:?}"),
         }

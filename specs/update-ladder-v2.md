@@ -1584,6 +1584,12 @@ that works before lane 1A has landed sets
 skip with a clear message. The verify step never sets it. So the one
 test that guards three lanes against drift cannot pass by skipping.
 
+2026-12-05, wave 1: the escape is gone. No test reads
+`DAAL_ALLOW_MISSING_SHARED_VECTOR` any more: the Go reader
+(core/refresh/notes_only_vector_test.go) fails with t.Fatalf and the Rust
+reader (addon_notes_doc_tests.rs `vector()`) asserts the directory exists.
+A missing vector directory is always a failure.
+
 ### 6.9 Who builds what
 
 | lane | from this section |

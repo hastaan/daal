@@ -95,8 +95,18 @@ export interface StandbyPromoteResult {
     /** The plain key, only when `key` is wrapped: the fallback for a
      *  phone that cannot open the wrapped form. */
     plain_key?: string;
+    /** Enough refresh addresses took the pack that names the standby.
+     *  For a relay with no refresh address and the GitHub switch on it
+     *  means the note was SIGNED, not written: read `note_outcome`. */
     refresh_note_published: boolean;
     warnings: string[];
+    /** What the switch did to the relay's GitHub note (shapes.md §1b,
+     *  §2): '' (no switch on, or nothing published), 'written',
+     *  'unconfirmed', 'not_written', 'not_signed'. Absent from an older
+     *  app. */
+    note_outcome?: string;
+    /** The word behind a `note_outcome` other than 'written'. */
+    note_reason?: string;
 }
 export interface StandbyKeyInput {
     operator_id: number;
@@ -301,6 +311,10 @@ export interface NotesDetail {
     /** People on the relay whose file is of an older generation: they
      *  cannot open this note until they get a new file (rule B7). */
     people_behind?: number;
+    /** The note week (floor(unix / 604800)) of the last write that went
+     *  through. Phones read this week and the one before, so a note of an
+     *  older week reaches nobody. Absent on a row from an older build. */
+    epoch?: number;
 }
 
 /** Why a GitHub note was filler. The eight values of §6.1 less the

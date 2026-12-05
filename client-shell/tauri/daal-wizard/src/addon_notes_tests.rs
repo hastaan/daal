@@ -655,6 +655,82 @@ fn after_a_removal_notes_are_written_only_for_the_people_left() {
     assert_eq!(d.people_behind, 0);
 }
 
+/// Review W1B-RUI2-1 / S-5. Removing a person who holds the current
+/// generation moves the relay on: the people left are behind at once, on
+/// the row, with no note written in between. The address-change sheet
+/// reads this number before a move.
+#[test]
+fn a_removal_counts_the_people_left_as_behind_at_once() {
+    let f = fx();
+    let seen = happy(&f);
+    let op = relay(&f);
+    let (a_id, a) = person(&f, op, 1);
+    let (_, b) = person(&f, op, 2);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    for fp in [&a, &b] {
+        let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, fp).unwrap().unwrap();
+        crate::addon_standby::record_holder(&f.ctx, op, fp, g.gen).unwrap();
+    }
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 0);
+    let writes = calls(&seen, "note-gittag", "publish").len();
+    crate::recipient_book::recipient_revoke(&f.ctx, op, a_id).unwrap();
+    assert_eq!(calls(&seen, "note-gittag", "publish").len(), writes, "no note written");
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 1, "b holds the generation a held");
+    let _ = b;
+}
+
+/// Review W1B-RUI2-2. A count that cannot be taken (the relay's update
+/// state is damaged) keeps the stored number; it is never shown as 0.
+#[test]
+fn a_count_that_cannot_be_taken_keeps_the_stored_number() {
+    let f = fx();
+    let _seen = happy(&f);
+    let op = relay(&f);
+    let (_, a) = person(&f, op, 1);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    let _ = a;
+    let id = row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap().id;
+    let mut d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    d.people_behind = 3;
+    save_detail(&f.ctx, id, &d).unwrap();
+    custody_put(&f.ctx, &crate::addon_standby::update_state_alias(op), b"damaged").unwrap();
+    refresh_people_behind(&f.ctx, op);
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 3);
+    write_relay(&f.ctx, op);
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 3);
+}
+
+/// Review S-12. People who had a file when the switch went on stop being
+/// counted once each gets a new file from their own menu, or leaves.
+#[test]
+fn people_before_drops_as_each_gets_a_new_file() {
+    let f = fx();
+    let _seen = happy(&f);
+    let op = relay(&f);
+    let (_, a) = person(&f, op, 1);
+    let (b_id, b) = person(&f, op, 2);
+    let (_, c) = person(&f, op, 3);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    let before = || detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap()).people_before;
+    assert_eq!(before(), 3);
+    let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, &a).unwrap().unwrap();
+    crate::addon_standby::record_holder(&f.ctx, op, &a, g.gen).unwrap();
+    assert_eq!(before(), 2);
+    crate::recipient_book::recipient_revoke(&f.ctx, op, b_id).unwrap();
+    assert_eq!(before(), 1);
+    let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, &c).unwrap().unwrap();
+    crate::addon_standby::record_holder(&f.ctx, op, &c, g.gen).unwrap();
+    assert_eq!(before(), 0);
+    let _ = b;
+}
+
 #[test]
 fn relay_delete_takes_the_dns_records_down_and_keeps_nothing() {
     let f = fx();
