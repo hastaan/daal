@@ -1,10 +1,22 @@
 # Daal — post-Phase-45 backlog
 
-**Re-verified 2026-08-18 against `247f659`.** Every open item below was
-checked by reading the cited file at the cited line *today*. Line refs are
-current as of this commit; re-grep before trusting them next week.
+> **This file is history up to 2026-11-20.** The current list is
+> [`docs/backlog-finish.md`](backlog-finish.md). Start there. Nothing
+> after the redesign (the add-ons waves, relay-v1.6.0, the update ladder
+> rounds, PR 23) is written here. On 2026-12-04 the boxes below that the
+> tree shows are done were ticked, or re-worded where only part is done,
+> each checked against main at `4132e90`. Sections that were not checked
+> were left as they were.
 
-**How to use this file.** Pick from the top. Ordering is: (1) what the
+**Last edited 2026-11-20 (`84ef0c5`); boxes brought up to date 2026-12-04
+against `4132e90`.** The older note follows: *re-verified 2026-08-18
+against `247f659`; every open item was checked by reading the cited file
+at the cited line that day.* Line refs are from those dates; re-grep
+before trusting them.
+
+**How to use this file (history).** Do not pick work from here. The order
+below was the order of 2026-08-18; the current order is the wave table in
+`docs/backlog-finish.md`. The old rule was: pick from the top. Ordering is: (1) what the
 NEXT wave consumes, (2) what the app currently tells the user that is not
 true, (3) recovery-path correctness, (4) reachability, (5) release/CI,
 (6) items honestly sized as waves of their own. Sizes are stake-money
@@ -124,8 +136,15 @@ answer arrives with a rationale attached. These two are the gate.
   stops reporting an empty signal set on every device.
   **What is left is the part the original entry was right to call a `wave`,
   now split into the four things that actually block a selector:**
-  - [ ] **B2-a. The network ID is a constant, so "per-network" is
-    per-device.** `engine_network_changed`'s only production caller is
+  - [~] **B2-a. The network ID is a constant, so "per-network" is
+    per-device.** *Android half done (checked 2026-12-04): the VPN
+    service has its own network callback
+    (`plugins/daal-platform/android/.../vpn/NetworkWatch.kt`, tested in
+    `NetworkWatchTest.kt`) and tells the engine when the network changes
+    (`7b20c44`, §16 MP-26/MP-27). The web view now passes the network kind
+    (`client-ui/src/App.tsx:153`). The desktop half is left out of the
+    family test (desktop is not in scope; see `docs/backlog-finish.md`).
+    The text below is the original entry.* `engine_network_changed`'s only production caller is
     `client-ui/src/App.tsx:147`, which fires
     `contract.networkChanged('unknown','','')` — the *same three arguments*
     — on both the browser `online` and `offline` events, and
@@ -320,7 +339,11 @@ These are what a censored device falls back to. All five re-verified true.
   `valid_until` lapses. **Do not substitute plausible-looking hostnames** —
   a placeholder fails visibly, a wrong hostname fails like censorship.
   Size: `wave` (it is an infrastructure + key-ceremony job, not a code job).
-- [ ] **W3-2. `FetchRaw` reads the response body unbounded.**
+- [x] **W3-2. `FetchRaw` reads the response body unbounded.**
+  *Done (checked 2026-12-04): `core/bootstrap/fetcher.go:125` now reads
+  through `readBounded` (`:133`) with `MaxRawResponse = 33 << 20` (33 MiB,
+  `:149`), which clears the 16 MiB bundle ceiling; landed in `63849dd`.
+  The text below is the original entry.*
   `core/bootstrap/fetcher.go:120` is `io.ReadAll(tlsConn)` with a deadline
   as the only limit. Wave 3b widened exactly this path: it is now polled on
   a schedule against N publisher-supplied mirror URLs, over the plain
@@ -353,7 +376,12 @@ These are what a censored device falls back to. All five re-verified true.
   credentials, so after L2 and L3 a phone recovers with no new file. Before
   this, hosting that file broke every polling recipient. The upload is still
   the operator's, so this item stands as written.
-- [ ] **W3-3. Recipients have no manual "check for a new pack now".**
+- [x] **W3-3. Recipients have no manual "check for a new pack now".**
+  *Done (checked 2026-12-04): the engine exports `engine_relaypack_refresh`
+  (`core/abi/relaypack_recover_export.go:42`), and the Network page has
+  the button (`client-ui/src/d2pages/NetworkPage.tsx:19` imports
+  `checkForNewAddress`, called at `:679`); landed in `c54e017` and
+  `d99c89b`. The text below is the original entry.*
   `core/refresh.RelayPackRefresher.RefreshUser`
   (`core/refresh/relaypack_refresh.go:511`) exists, is tested, and has
   **zero production callers** — only `core/abi/freshness_rotation_wire_test.go`
@@ -381,7 +409,11 @@ These are what a censored device falls back to. All five re-verified true.
 
 ## 4. Reachability — code that is right and nothing calls it
 
-- [ ] **W3-5. Fourteen wizard wrappers exist and no component calls them.**
+- [~] **W3-5. Fourteen wizard wrappers exist and no component calls them.**
+  *Part done (checked 2026-12-04): the smallest slice landed.
+  `Wizard.rotateRecommend` is called by `publisher/RotationAdvice.tsx:136`.
+  The other thirteen still appear only in `wizardCommands.ts`. Removing or
+  wiring them is wave 6 (lane 6A) in `docs/backlog-finish.md`.*
   `Wizard.rotateHistory`, `rotateRevert`, `rotateRecommend`,
   `finalizePreProvision`, `getSbpPath`, `listCdnFronts`, `pricingLookup`,
   `provisionCdnFront`, `publisherKeyimport`, `storeCloudflareToken`,
@@ -403,7 +435,14 @@ These are what a censored device falls back to. All five re-verified true.
   cannot be a bare rule addition: switching it on today fails the build on
   all fourteen, so it needs a reasoned allowlist in the same style as the
   four entries the gate already carries.
-- [ ] **W3-4. Eight of the nine rotation rungs have no button.**
+- [~] **W3-4. Eight of the nine rotation rungs have no button.**
+  *Mostly done (checked 2026-12-04): rungs L1 to L6 each have a caller in
+  the UI (L3 in `AddressSwap.tsx`, L4/L5/L6 in `RelayRebuild.tsx`, L1/L2
+  through the rotate-credentials and rotate-TLS buttons), and
+  `tools/check-rotation-ladder.mjs` fails the build if one loses its
+  caller (its `UNREACHABLE_RUNGS` list is empty). The three CDN rungs
+  (L7 to L9) still have no screen; what to do with them is wave 6
+  (lane 6A) in `docs/backlog-finish.md`.*
   `rotate_execute` (`daal-wizard/src/commands.rs:2424`) implements L1, L2,
   L4, L5, L6, L7_CDN_PATH, L8_CDN_HOSTNAME, L9_CDN_ORIGIN. The **only**
   `Wizard.rotateExecute` call site in the entire UI is
@@ -438,7 +477,12 @@ These are what a censored device falls back to. All five re-verified true.
   proved) is **wrong**: a preserved ephemeral key blocks the next provision,
   which is a failure mode this project already has.
 
-- [ ] **CM-3. Six recipient-side contract methods have no screen.**
+- [~] **CM-3. Six recipient-side contract methods have no screen.**
+  *Part done (checked 2026-12-04): `routeDelete` now has a caller
+  (`client-ui/src/components/PasteList.tsx:305`). The other five
+  (`revocationRefreshAll`, `setRendezvousPriority`, `redistributeRoute`,
+  `cellLabelGet`, `cellLabelSet`) still have no `.tsx` caller. That is
+  wave 6 (lane 6A) in `docs/backlog-finish.md`.*
   Same class as W3-5, one layer down and on the *recipient* side, so W3-5's
   wizard-only list does not cover them. Each is fully implemented in Go, Rust
   and TypeScript and called by nothing (`docs/capability-matrix.md` §1):
@@ -485,7 +529,11 @@ These are what a censored device falls back to. All five re-verified true.
   before — the labels should describe what the selector did with each
   signal, not just that it existed.
 
-- [ ] **CM-6. The MASQUE sub-mode override is stored and never read.**
+- [~] **CM-6. The MASQUE sub-mode override is stored and never read.**
+  *Honest now (checked 2026-12-04): the control's help text says nothing
+  reads it ("Daal cannot dial MASQUE at all", `settings.advanced.masque.help`
+  in `client-ui/src/i18n/en.json:83`). The control itself is still there;
+  removing it is wave 6 (lane 6B) in `docs/backlog-finish.md`.*
   `SettingsPage.tsx:564-572` → `set_masque_submode_override` →
   `abi.SetMasqueSubmodeOverride` (`core/abi/masque.go:42`) validates and
   persists into `secrets_kv`, and **`abi.MasqueSubmodeOverride()`
@@ -500,7 +548,14 @@ These are what a censored device falls back to. All five re-verified true.
   Until then the right change may be to disable the control and say why,
   which is `1h`. See `docs/capability-matrix.md` §4b.
 
-- [ ] **CM-7. The experimental-families toggle cannot change the family set.**
+- [x] **CM-7. The experimental-families toggle cannot change the family set.**
+  *Done in the engine (checked 2026-12-04): automatic connect ranks through
+  `pathmanager.RankWithExperimentalGate` with the toggle's value
+  (`core/abi/connect_auto.go:1207`, landed in `ba20aa1`). One stale line
+  is left: the toggle's help text still says "Route selection does not
+  consult it yet" (`settings.advanced.experimental.help`,
+  `client-ui/src/i18n/en.json:81`). That sentence is now wrong and belongs
+  to the strings owner of the next wave that touches Settings.*
   `pathmanager.RankWithExperimentalGate` (`family_filter.go:80`) has no
   production caller — only tests. The tree already *knew*: both
   `core/abi/abi.go:96` and `core/routestore/family.go:117` say so in code
@@ -627,7 +682,15 @@ These are what a censored device falls back to. All five re-verified true.
   every push from here. It does not run in CI, and it does not run on a
   clone that never set `core.hooksPath`.)
 
-- [ ] **C2. There is no CI for Android, and no CI runs the static gates.**
+- [~] **C2. There is no CI for Android, and no CI runs the static gates.**
+  *Main half done (checked 2026-12-04): `.github/workflows/gate.yml` runs
+  the pre-push gate (`tools/hooks/pre-push`, line 97) on every push to
+  main, every pull request and once a night, including the Android
+  service's JVM unit tests (landed in `f3f892e`). Still open: no CI
+  builds the Android app, and the hook is not installed by itself on a
+  fresh clone. That is wave 2 (lane 2D, C2 and C2-hooks) in
+  `docs/backlog-finish.md`. The text below is the original entry; its
+  "no `.github/` directory" line is no longer true.*
   *Substantially re-scoped this pass — the previous framing was wrong in
   both directions.*
   - The repo has **no `.github/` directory at all.** CI is **AppVeyor**
@@ -826,7 +889,11 @@ Evidence in `docs/platform-reality.md` §2.
 
 ## 9. Partial / carried
 
-- [~] **A6. Unify the two connect surfaces.** The active route now
+- [x] **A6. Unify the two connect surfaces.**
+  *Done (checked 2026-12-04): there is one connect model,
+  `client-ui/src/lib/autoConnect.ts`, read by the Connection, Status and
+  Network pages; the engine's `engine_connect_auto` does the work
+  (`ba20aa1`). The text below is the original entry.* The active route now
   reflects across both — `NetworkPage.tsx:69` shares the same 2 s
   `connectionSummary` poll (`:96`), so the two surfaces no longer disagree
   about what is connected. The second half is open: two connect surfaces
@@ -840,11 +907,21 @@ Evidence in `docs/platform-reality.md` §2.
 Both re-read today. The code is present and reads correctly; neither can be
 closed from this machine, because closing them means watching a phone.
 
-- [ ] **P1. VPN consent dialog + foreground notification on first Connect.**
+- [~] **P1. VPN consent dialog + foreground notification on first Connect.**
+  *Partly seen on a phone (checked 2026-12-04): a connect through the VPN
+  service was seen on the Samsung (§14, §15). The notification and the
+  first-install consent dialog are not recorded anywhere in this file
+  (§15 only lists "no reconnect in the notification" as a step to check,
+  not as something seen). Both are walked in queue step 17 of
+  `docs/backlog-finish.md`.*
   Implemented: `DaalPlatformPlugin.kt:48` `VpnService.prepare(activity)`,
   `:129` `startForegroundService`; `DaalVpnService.kt:412-419` creates the
   channel, `:400,405` `startForeground`. **On-device re-verify only.**
-- [ ] **P2. Clean disconnect tears down VPN network + notification.**
+- [x] **P2. Clean disconnect tears down VPN network + notification.**
+  *Done on a phone for the VPN network (checked 2026-12-04): §14,
+  "Disconnect: one teardown, every return code 0", on the Samsung. That
+  record says nothing about the notification going away; it is walked in
+  queue step 17 of `docs/backlog-finish.md`.*
   Implemented: `DaalVpnService.kt:215-229` — `stopSchedulerPump`, then
   `setTunnelRefresh(false)` *before* `clearRoute`/`clearTunFd` (deliberate
   ordering, commented), then `stopForeground(STOP_FOREGROUND_REMOVE)`.
@@ -979,6 +1056,14 @@ promises it is):
 ---
 
 ## 12. Tally for this pass
+
+*2026-12-04: this tally counts the 2026-08-18 pass only, and its "top of
+the list" order below is history. The whole file, after the boxes were
+brought up to date on 2026-12-04, counts 119 open top-level boxes, 3 open
+nested boxes, 12 part-done top-level boxes plus 1 nested, and 194 done,
+by the same `grep -c` lines below. Many open boxes in sections 13 to 24
+were not re-checked and some are surely done; the current list is
+`docs/backlog-finish.md`, not this count.*
 
 Started: 29 open items.
 
@@ -1138,7 +1223,7 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   and `cmd/daal-relay-mgmt` unit tests green there too.
 - Android: `build-engine-android.sh`, `build-deploy-android.sh`, both
   `.so` gates, `npm run android:build` with `keystore.properties`
-  pointing at `release-keys/android-device-signing.jks`: exit 0, signer
+  pointing at `release-keys/android-device-signing.jks` (2026-12-04: that path no longer exists; the key store is kept outside the project folder): exit 0, signer
   digest `6026ec39…` (the phone's). That APK was deleted again — it was
   built before the pin bump and must not be installed. Nothing was put on
   a device.
@@ -1250,6 +1335,12 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   refusal is shown in plain words on the recipients screen only — the
   Sign step, the disguise change and the address swap show the coded
   English line. Size: (a)+(b) `½d`, (c) `½d`.
+  *Checked 2026-12-04: (d) is done for the disguise change and the
+  address swap, which now go through the publisher page's `runMgmt`
+  wrapper and its plain words (`PublisherRecipientsPage.tsx:507`,
+  `failureText.ts:47`). The setup wizard's Sign step is left (TW-15d,
+  wave 5). (a) and (b) are TW-15ab in wave 3 (remove the SSH read, pin
+  the host key on rebuild).*
 - [x] **TW-2. The app signs a relay before it has what a signed endpoint
   needs** (F-005, high). **Closed in the tree, both halves.** (1) The
   relay states its public identity over the management plane — a tenth,
@@ -1279,8 +1370,12 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   `resign_and_republish` returns Ok; the next reply tries again
   (`a_failed_automatic_resign_is_tried_again_on_the_next_reply`,
   daal-wizard). Not seen in a window.
-- [ ] **TW-3. Rebuild Android `libcronet.so` for every shipped ABI, then
-  the APK** (INT-1). The `cronet-go` bump changed the library's C ABI; an
+- [x] **TW-3. Rebuild Android `libcronet.so` for every shipped ABI, then
+  the APK** (INT-1). *Done (checked 2026-12-04): APKs from this tree have
+  been built, signed with the device key and run on both phones since
+  2026-11-19 (§14 to §16, and the later rounds). The one leftover, the
+  `x86` slice with no engine in it, is C1, which is wave 2 (lane 2A) in
+  `docs/backlog-finish.md`. The text below is the original entry.* The `cronet-go` bump changed the library's C ABI; an
   old `.so` beside the new wrapper is undefined behaviour.
   *2026-11-18, the library half is done and the guards have run against
   NDK r27* (detail: `docs/platform-reality.md` §4a-2):
@@ -1313,7 +1408,7 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   compile the working tree, and the publisher library embeds the relay
   pins, so it must be rebuilt now that the TW-1 pin bump is done
   (2026-11-19); (b) sign with
-  `release-keys/android-device-signing.jks`; (c) **nothing was loaded on
+  `release-keys/android-device-signing.jks` (2026-12-04: that path no longer exists; the key store is kept outside the project folder); (c) **nothing was loaded on
   a device** — that the relinked library `dlopen()`s and carries a naive
   session is TW-4 (c)/(d); (e) the `x86` slice with no engine in it is
   still staged and packaged (C1).
@@ -1523,6 +1618,16 @@ Gate at close, the tree as it stood BEFORE the pin moved:
 - [ ] **TW-16. Left open by the release-ready wave (2026-11-19).** None
   blocks the release; each is recorded where it belongs and gathered
   here so the next pass starts from one list.
+  *Checked 2026-12-04: (a) is done, this build has run on both phones
+  (§14 onward). (b) is done: the owner provisioned a Hetzner relay from
+  `relay-v1.5.1` from the phone (§14). (c) (d), the plain-words part, is
+  done on three screens of four: the publisher page's `runMgmt` wrapper
+  turns `E_RELAY_KEYS_CHANGED` into plain words for the disguise change
+  and the address swap (`PublisherRecipientsPage.tsx:507`,
+  `failureText.ts:47`); the setup wizard is left (TW-15d, wave 5).
+  (f) is half done: the Network page is now mounted in a test
+  (`d2pages/fileConnect.page.test.tsx:95`); the Connection page still is
+  not (TW-16f, wave 6). (h) is C1. The rest stands.*
   (a) Nothing of this wave has run on a device or in a desktop window:
   the Kotlin threading, the surviving reason, every new sentence
   (runbook Part 5). (b) `relay-v1.5.1` is uploaded (2026-11-19), but no
@@ -2054,10 +2159,19 @@ Open:
 - [ ] **AC-25. A phone holding only experimental-family routes is told
   to choose by hand.** Whether automatic connect should use them when
   there is nothing else is a product decision.
-- [ ] **AC-26. No page is rendered in a test** (the repo has no DOM
+- [~] **AC-26. No page is rendered in a test** *Part done (checked
+  2026-12-04): a small test DOM now exists (`client-ui/src/test/rig`,
+  `test/miniDom`) and the Network page, the file sheet, the wizard and
+  the publisher page are mounted and driven in tests
+  (`d2pages/fileConnect.page.test.tsx:95` mounts NetworkPage). The
+  Connection page is still not mounted; that is wave 6 (lane 6B). The
+  original entry follows.* (the repo has no DOM
   test environment): ConnectionPage and NetworkPage are drawn from
   tested decisions, and their JSX is not exercised.
-- [ ] **AC-27. Not compiled or run**: the Android service
+- [x] **AC-27. Not compiled or run** *Closed by the phone pass below
+  ("Seen on the phone (2026-11-19)": the APK builds, the service, the
+  plugin and the shell command compile). The gomobile vet line is
+  BD-GOMOBILE, wave 2 in `docs/backlog-finish.md`.*: the Android service
   (`DaalVpnService.kt`, `DaalPlatformPlugin.kt` — only the pure
   `SwitchPolicy.kt` / `StartSequence.kt` run on the JVM; the follow
   timer, the retry while holding, the notification text and the start
@@ -2077,8 +2191,9 @@ Open:
   closes it, and gives the per-network memory a real key.
 - [ ] **AC-39. A tor route ahead of a working one can hold a pass for
   minutes** (90 s per attempt, not shortened). Not on the rig.
-- [ ] **AC-40. The APK must carry a `libdaalcore.so` that exports
-  `engine_connect_auto`**; with an older one the main button builds a
+- [x] **AC-40. The APK must carry a `libdaalcore.so` that exports
+  `engine_connect_auto`** *Met in the phone pass below: the packaged
+  engine exports `engine_connect_auto`.*; with an older one the main button builds a
   TUN, releases it and shows the generic sentence
   (`auto_unavailable`). See the three staleness layers.
 - [ ] **AC-41. Farsi of every new sentence needs a native reader**
@@ -3116,7 +3231,7 @@ W3 items: none moves with this wave.
   A command that returns nothing arrives as null, which the wizard read
   as failure. Fixed there and in the manual "my address" repair, which
   had the same mistake. Not yet seen fixed on the phone.
-- [x] **PB-30. (Wording fixed: when the setup made nothing and Daal could look, the question now says nothing was rented; test "forgetting an unfinished relay". It is still the system dialog, not a sheet.) The draft cancel still uses the old system dialog** and
+- [x] **PB-30. (Wording fixed: when the setup made nothing and Daal could look, the question now says nothing was rented; test "forgetting an unfinished relay". *2026-12-04: no longer the system dialog; `window.confirm` is gone from the publisher and the app's own confirm sheet is used, `client-ui/src/publisher/ui.tsx:76`.*) The draft cancel still uses the old system dialog** and
   tells the person to delete a server "from your cloud provider's
   dashboard". With nothing rented it should just say nothing was rented.
 - [ ] **PB-31. The dearer server size was preselected.** Step 2 showed
@@ -3166,7 +3281,7 @@ W3 items: none moves with this wave.
 Never uninstall the app on the owner's phone to test a restore: an
 uninstall deletes the operator database, which is the thing a backup
 exists to protect, and an APK signed with the wrong key forces exactly
-that uninstall (build with `release-keys/android-device-signing.jks`).
+that uninstall (build with `release-keys/android-device-signing.jks` (2026-12-04: that path no longer exists; the key store is kept outside the project folder)).
 Restore is tested on a SECOND phone, or on a test install that holds no
 real relay. Steps marked (2) need that second phone or a wiped test
 install; steps marked ($) touch a real account and bill a little; the
@@ -3659,7 +3774,12 @@ real phone yet; that is UX-19.
   Save, Show QR code, Copy as text. `window.confirm` is gone from the
   publisher. Test: `redesign.test.tsx`, `relayPage.test`,
   `backRendered.test`.
-- [x] **UX-12. Wizard, backup, restore.** Three steps; Hetzner only (no
+- [x] **UX-12. Wizard, backup, restore.** *2026-12-04: "Hetzner only (no
+  Coming soon)" is out of date. Since `ec89f92` the wizard opens on a
+  provider choice: Hetzner can be chosen, and Vultr, DigitalOcean, Linode
+  and self-hosted are shown dimmed and cannot be chosen
+  (`PublisherWizard.tsx`, `available: false`). Hetzner rents in one
+  location only (`REGION_MAP`: `fsn1`).* Three steps; Hetzner only (no
   "Coming soon"); cost line first; the build log behind Details; the
   done screen waits for "Add the first person". Backup and restore keep
   every MUST KEEP line; restore dates are local dates. Test:
@@ -3702,8 +3822,14 @@ real phone yet; that is UX-19.
   (`pub.danger.address.*`, `pub.danger.rebuild.*`); their confirm bodies
   (AddressSwap, RelayRebuild, rotate disguise) are not yet "one
   consequence line + Details" (audit H-30).
-- [ ] **UX-19. Nothing of this wave has been on a phone.** Build the APK
-  (signed with `release-keys/android-device-signing.jks`), install on the
+- [~] **UX-19. Nothing of this wave has been on a phone.** *Stale title
+  (checked 2026-12-04): the redesign has run on both phones since
+  2026-11-20 (see the commit notes of `f425507` and `50400f8` for the
+  Samsung, `896f730` for the Sony, `9ea6ef5`).
+  What is not recorded is the list below, above all Telegram and
+  WhatsApp "Open with" and "Share"; that is queue step 7 in
+  `docs/backlog-finish.md`. The original entry follows.* Build the APK
+  (signed with `release-keys/android-device-signing.jks` (2026-12-04: that path no longer exists; the key store is kept outside the project folder)), install on the
   spare Sony first, then: Home in every state, add a file three ways,
   Telegram and WhatsApp "Open with" and "Share" (VIEW and SEND), a second
   file while Daal runs, reopening from recents (no double offer), "Send
@@ -3728,7 +3854,10 @@ real phone yet; that is UX-19.
   the trust prompt's thumbnail is drawn from the hex fingerprint in the
   harness; `pub-wizard-3-add-first` opens a relay titled "#1" (the fake
   has no relay after a build).
-- [ ] **UX-24. Farsi quotes of UI labels.** The fa strings that quote a
+- [x] **UX-24. Farsi quotes of UI labels.** *Resolved (checked
+  2026-12-04): the button now reads «لغو و حذف» (`pub.setup.cancel.delete`,
+  `client-shared/i18n/d2-extra.fa.json:1085`), the same words the
+  `pub.setup.cancel.body.*` strings quote.* The fa strings that quote a
   label (`«…»`) were checked against the current labels for Add my file,
   My Daal address, Files, People, Send with an app, Replace the file,
   Give a new file and Publish now. `pub.setup.cancel.body.*` quotes
@@ -3741,7 +3870,10 @@ real phone yet; that is UX-19.
 - [ ] **UX-26. A failed erase says nothing.** If `panicWipe()` rejects,
   the sheet closes with no message (kept as before: a rejection usually
   means the engine is already gone). Principle A.8 asks for a line.
-- [ ] **UX-27. Light theme.** `styles.tokens.css` overrides only the
+- [x] **UX-27. Light theme.** *Fixed in `ec89f92` (checked 2026-12-04):
+  `client-ui/src/design/tokens.css:128` sets `--surface`, `--fg` and the
+  rest under `:root[data-theme="light"]`, and a test holds them to
+  `design/mix.ts`. The original entry follows.* `styles.tokens.css` overrides only the
   legacy colour names; `--surface`, `--fg` and the rest do not change in
   light mode, so "Light" is partly dark. Unchanged by this wave.
 - [ ] **UX-28. Smaller leftovers.** The relay page has no "check these

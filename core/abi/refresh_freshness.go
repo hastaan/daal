@@ -1,6 +1,7 @@
 // refresh_freshness.go binds Step 8's recipient half into the engine:
-// the scheduler's freshness kind, the executor that runs it, and the
-// bootstrap-pointer recovery hook it falls through to.
+// the scheduler's freshness kind and the executor that runs it. The
+// bootstrap-pointer recovery hook it used to fall through to is retired
+// (wave 1, LAD-3): nothing beneath the mirrors and the ladder is dialled.
 //
 // This is the file that turns core/refresh/relaypack.go from a
 // well-tested library with zero callers into a behaviour. Everything
@@ -66,8 +67,7 @@ func ensureRelayPackRefresh() (*refresh.RelayPackRefresher, error) {
 				}
 				return bootstrap.NewDirectDialer(15 * time.Second), false, nil
 			}),
-			Now:     nowUTC,
-			Recover: recoverViaBootstrapPointers,
+			Now: nowUTC,
 			// A daal-refresh-v2 container (the Google channel) may carry
 			// a standby key; it is kept on every route whose sealed
 			// standby it opens. AcceptStandbyKey takes Core.mu, so this
@@ -95,41 +95,6 @@ func ensureRelayPackRefresh() (*refresh.RelayPackRefresher, error) {
 	c.mu.Unlock()
 	globalRelayPackRefresh.rp.Mode = mode
 	return globalRelayPackRefresh.rp, nil
-}
-
-// recoverViaBootstrapPointers is the layer beneath the freshness
-// endpoints: when every mirror in the pack is blocked, the only thing
-// that can hand this device a NEW endpoint set is a channel the pack
-// does not name. That channel is the project-root-signed bootstrap
-// pointer list, which Provider.Refresh walks (primary then fallback,
-// persisted rotation overlaid on embedded) and whose fetched directory
-// can carry both a fresh pointer-rotation envelope and routes bearing a
-// new freshness slot.
-//
-// It inherits the same guard: bootstrapDialer refuses rather than
-// dialling direct while a route is active with no tunnel, so recovery
-// cannot become the leak's back door.
-//
-// REAL POINTERS ARE STILL REQUIRED. The embedded fixtures point at
-// `bootstrap-primary.daal.example`, which is not a host — it is a
-// genfixtures placeholder. Shipping this layer for real needs, per
-// pointer: a domain the project controls, on infrastructure whose
-// blocking is expensive for the censor (a large shared CDN or a
-// provider whose other tenants matter), serving a directory .sbp signed
-// by a Tier-1 publisher, with the pointer set re-signed by the project
-// root before its valid_until lapses. Inventing plausible-looking
-// hostnames here would be worse than the placeholder, because a
-// placeholder fails visibly and a wrong hostname fails like censorship.
-func recoverViaBootstrapPointers(ctx context.Context) (string, error) {
-	p, err := ensureBootstrap()
-	if err != nil {
-		return "", err
-	}
-	res, err := p.Refresh(ctx, 20*time.Second)
-	if err != nil {
-		return res.Reason, err
-	}
-	return res.PointerUsed, nil
 }
 
 // relayPackStoreAdapter is the routestore projection the RelayPack

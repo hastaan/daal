@@ -11,6 +11,8 @@
 //	wb flows …                    the censor's packet log of the client's connections to the relay (flowtap.go)
 //	wb summary …                  many worlds → one report and one exit status (summary.go)
 //	wb fakecf | fakecdn | fakegoogle  Cloudflare's API and edge, Google's front and Apps Script (add-ons; addons_net.go)
+//	wb fakegithub                 GitHub, jsDelivr and the Go module proxies for the update ladder (fakegithub.go)
+//	wb ispdns                     the network's own resolvers, with field profiles (ispdns.go)
 //
 // `run` must be PID 1 of a fresh user+net+mount+pid namespace; run.sh
 // arranges that. See ../README.md.
@@ -61,6 +63,10 @@ func main() {
 		os.Exit(cmdTLSFace(os.Args[2:]))
 	case "fakegoogle": // Google's front, web apps and Apps Script API (fakegfe.go, fakegas_api.go)
 		os.Exit(cmdFakeGoogle(os.Args[2:]))
+	case "ispdns": // the network's own resolvers, with field profiles (ispdns.go)
+		os.Exit(cmdISPDNS(os.Args[2:]))
+	case "fakegithub": // GitHub's API, tag feed and raw files; jsDelivr; the Go module proxies (fakegithub.go)
+		os.Exit(cmdFakeGitHub(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "wb: unknown subcommand %q\n", os.Args[1])
 		os.Exit(2)

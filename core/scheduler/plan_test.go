@@ -43,10 +43,30 @@ func TestPlan_NeverRefreshedIsAlwaysDue(t *testing.T) {
 		},
 	}
 	due := Plan(src, DefaultCadence(), now)
-	// 5 = sub + rev + bootstrap + budget-reset + netmem-sweep
-	// (all never-fired ⇒ due)
-	if len(due) != 5 {
-		t.Fatalf("want 5 due (sub+rev+bootstrap+budget-reset+netmem-sweep), got %d: %+v", len(due), due)
+	// 4 = sub + rev + budget-reset + netmem-sweep (all never-fired ⇒
+	// due). The bootstrap task is retired and is never planned.
+	if len(due) != 4 {
+		t.Fatalf("want 4 due (sub+rev+budget-reset+netmem-sweep), got %d: %+v", len(due), due)
+	}
+}
+
+// The bootstrap-pointer task is never planned, however long ago (or
+// never) it last ran: its hosts were placeholders, and every planned run
+// asked the resolver for them (LAD-3B, M-BOOT-DNS).
+func TestPlan_NeverPlansTheRetiredBootstrapTask(t *testing.T) {
+	now := ts("2026-04-26T12:00:00Z")
+	for _, last := range []time.Time{{}, now.Add(-48 * time.Hour), now.Add(-365 * 24 * time.Hour)} {
+		src := fakeSource{bs: last}
+		for _, a := range Plan(src, DefaultCadence(), now) {
+			if a.Kind == KindBootstrap {
+				t.Fatalf("last=%v: Plan planned the retired bootstrap task", last)
+			}
+		}
+		for _, a := range AllNextDues(src, DefaultCadence(), now) {
+			if a.Kind == KindBootstrap {
+				t.Fatalf("last=%v: the status lists the retired bootstrap task", last)
+			}
+		}
 	}
 }
 
@@ -64,7 +84,6 @@ func TestPlan_StableOrdering(t *testing.T) {
 	}
 	got := Plan(src, DefaultCadence(), now)
 	want := []string{
-		"bootstrap:",
 		"budget-reset:",
 		"netmem-sweep:",
 		"revocation:pA",
@@ -114,15 +133,15 @@ func TestPlan_SubscriptionCadenceClamp(t *testing.T) {
 		},
 	}
 	due := Plan(src, DefaultCadence(), now)
-	// Subscription should NOT be due (clamped). Bootstrap,
-	// budget-reset and netmem-sweep are due (never fired).
+	// Subscription should NOT be due (clamped). Budget-reset and
+	// netmem-sweep are due (never fired).
 	for _, a := range due {
 		if a.Kind == KindSubscription {
 			t.Fatalf("s1 should not be due (clamped to 60m, refreshed 30m ago): %+v", due)
 		}
 	}
-	if len(due) != 3 {
-		t.Fatalf("expected 3 due (bootstrap + budget-reset + netmem-sweep), got %+v", due)
+	if len(due) != 2 {
+		t.Fatalf("expected 2 due (budget-reset + netmem-sweep), got %+v", due)
 	}
 }
 
@@ -163,8 +182,8 @@ func TestAllNextDues_IncludesEverything(t *testing.T) {
 		bs: now.Add(-2 * time.Hour),
 	}
 	all := AllNextDues(src, DefaultCadence(), now)
-	if len(all) != 7 {
-		t.Fatalf("want 7 (2 sub + 2 rev + bootstrap + budget-reset + netmem-sweep), got %d: %+v",
+	if len(all) != 6 {
+		t.Fatalf("want 6 (2 sub + 2 rev + budget-reset + netmem-sweep), got %d: %+v",
 			len(all), all)
 	}
 }

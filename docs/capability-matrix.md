@@ -97,7 +97,7 @@ backend and a typed TS wrapper.
 | Capability | Chain | Stops at | Platform | Smallest change that finishes it |
 |---|---|---|---|---|
 | **Delete a single route** | `engine_route_delete` → `abi.RouteDelete` → `route_delete` → `bridge.routeDelete` → `D2Contract.routeDelete` | no `.tsx` calls `routeDelete` | both | A row action on `NetworkPage`'s route list, beside the publisher-delete it already has. `½d` incl. en+fa confirm copy. Asymmetric today: you can delete a whole publisher but not one of its routes. |
-| **Refresh every revocation list now** | `engine_revocation_refresh_all` → `abi` → `revocation_refresh_all` → `tauri.revocationRefreshAll` | no `.tsx` caller | both | One button on `StatusPage` beside the bootstrap-refresh it already has. `½d`. |
+| **Refresh every revocation list now** | `engine_revocation_refresh_all` → `abi` → `revocation_refresh_all` → `tauri.revocationRefreshAll` | no `.tsx` caller | both | One button on `StatusPage`. `½d`. (2026-12-05, wave 1: the bootstrap install-seeds and refresh buttons are gone; the pointer layer is retired.) |
 | **Re-order rendezvous priority** | `engine_set_rendezvous_priority` → `abi` → `set_rendezvous_priority` → `tauri.setRendezvousPriority` | no `.tsx` caller | both | `SettingsPage` already hosts the other four rendezvous switches; this one needs an ordered list control, not a toggle. `1d` — it is a design decision (what order means to a user). |
 | **Redistribute a route to a recipient** | `engine_redistribute_route` → `abi` → `redistribute_route` → `tauri.redistributeRoute` | no `.tsx` caller | both | Recipient-side re-share has no surface at all. `wave` — it needs to answer "who am I sharing with" first. |
 | **Read/write a cell label** | `D2Contract.cellLabelGet/Set` | no caller **and no engine** — `backends/tauri.ts` implements them as a `Map` that dies with the process | both | Backlog **T1**. `core/trust/labels.go` has the real store; nothing binds it. `1d`. |
@@ -153,7 +153,7 @@ if you are counting user-reachable capabilities, subtract it.
 | **Add a route by animated QR** | `ScanSheet` → `RecipientImport` | Android; desktop only with a webcam | `RecipientImport.tsx:468` checks `navigator.mediaDevices?.getUserMedia` and degrades honestly. |
 | **Save a pack to the device** | `PublisherRecipientsPage` | Android (Downloads) | `save_shared_sbp_to_downloads` / `save_sbpx_to_downloads` are Android-shaped. |
 | **Windows TUN helper** | — | Windows | `tun_helper.rs:232` `win::ping` returns "not implemented in 1.5B scaffold" (**D2**). |
-| **Scheduler cadence** | `StatusPage` | both | Not **B3** — that item is **closed**. `scheduler:last-bootstrap-refresh` *is* persisted (`abi/scheduler.go` `storeSource.LastBootstrapRefresh` reads it, `refreshExecutor.RefreshBootstrap` writes it success-gated) and `scheduler.Plan` reads it, so the cadence is exact; the item existed only because the read carried a stale comment. The **real** limit is who turns the crank: `scheduler_tick` is driven from `src-tauri/src/lib.rs` (60 s thread) and Android's `DaalVpnService.startSchedulerPump`, never from the UI, so nothing advances while the app is closed and the tunnel is down. That is the blackout case, and it is **W3-3**. |
+| **Scheduler cadence** | `StatusPage` | both | Not **B3** — that item is **closed**. `scheduler:last-bootstrap-refresh` *is* persisted (`abi/scheduler.go` `storeSource.LastBootstrapRefresh` reads it, `refreshExecutor.RefreshBootstrap` writes it success-gated) and `scheduler.Plan` reads it, so the cadence is exact; the item existed only because the read carried a stale comment. The **real** limit is who turns the crank: `scheduler_tick` is driven from `src-tauri/src/lib.rs` (60 s thread) and Android's `DaalVpnService.startSchedulerPump`, never from the UI, so nothing advances while the app is closed and the tunnel is down. That is the blackout case, and it is **W3-3**. (2026-12-05, wave 1: the bootstrap kind is no longer planned and its executor does nothing; the pointer layer is retired, so this stored time no longer drives any refresh. The point about who turns the crank still holds for the other kinds.) |
 | **Two connect surfaces** | `ConnectionPage` + `NetworkPage` | both | **A6** — they agree on state now, but have not been collapsed to one model. |
 | **`network_signals`** (diagnostics explanation) | **no screen — engine payload only** | both | **Measured, carried, and consumed by nothing in the UI.** The first draft of this row said it was visible on `StatusPage` → "why this route"; it is not, and the correction matters because that is the Wave-2 cover-SNI shape (a value crosses three layers, a struct in the middle drops it) with an audit line asserting it arrived. What is true: `selection.SignalForCategory` / `SignalsFromCategories` turn the durable `routes.last_failure_category` into 5 of the 9 signals and `abi.activeNetworkSignals` feeds them to the one production `Decide` call, so `engine_diagnostics_explain` really does emit `"network_signals": [...]`. What is false: no TS or TSX code reads the field. `grep -rn 'network_signals' client-ui/src` returns two *type declarations* and no reader; `WhyThisRouteSummary` (`contract/D2Contract.ts`) has no signals field, so `backends/tauri.ts`'s `parseExplanation` drops it; and the fallback surface does not carry it either — `abi.ExportDiagnostics` emits no such key, and `StatusPage` truncates the raw blob to 600 chars. Other limits, unchanged and real: the other 4 signals are cross-network probe aggregations with no prober and are deliberately not synthesised (**B2-c**), and the set is per-device rather than per-network because the network ID is a constant (**B2-a**). New item **CM-5** carries the UI surface. Full account: `docs/telemetry-audit.md` §3. |
 
@@ -183,8 +183,9 @@ list / add / remove / refresh.
 rotate, history, event log.
 
 **Settings** — allow-bulk-capable · push rendezvous · auto-promotion ·
-loaded WASM modules · WASM kill-switch pubkey · bootstrap install-seeds /
-refresh / status.
+loaded WASM modules · WASM kill-switch pubkey · bootstrap status
+(2026-12-05, wave 1: install-seeds and refresh are retired with the
+pointer layer; only the read-only status remains).
 *(MASQUE sub-mode override and experimental families moved to §4b — both
 are stored and never read.)*
 
@@ -381,7 +382,7 @@ disagree, the tree is right.
 | per-network identity behind all of the above | `App.tsx:147` passes the constant `('unknown','','')`; Android never calls it | **absent (B2-a)** — `netmem.HashID` is hashing constant input |
 | `NetMem` snapshot / `RouteFamilyStats` | `selection.Apply` — **zero production callers** | **absent (B2-b)**, must land inside B1 |
 | observed throughput per route | nothing — no byte accounting | **absent (CM-1)** |
-| last-refresh timestamps | `secrets_kv["scheduler:last-bootstrap-refresh"]` et al, all persisted | **real** (B3 closed) |
+| last-refresh timestamps | `secrets_kv["scheduler:last-bootstrap-refresh"]` et al, all persisted | **real** (B3 closed; 2026-12-05, wave 1: the bootstrap one is no longer used, the pointer layer is retired) |
 
 The publisher side already has a consumer waiting for selection output:
 `Wizard.rotateRecommend` takes `explanation_json` and `network_signals`

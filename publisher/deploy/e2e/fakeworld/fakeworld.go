@@ -13,6 +13,11 @@
 //     service that checks every signed call with the production
 //     mgmt.VerifyToken against the publisher key in that user-data, and
 //     one data-plane listener per way it serves.
+//   - GitHub's REST API (api.github.com), answered by the git-tag
+//     write's own fake (gittagtest) behind the same proxy and test CA.
+//     The helper has no flag that moves the GitHub address
+//     (specs/update-ladder-v2.md §6.6), so this is the only way a test
+//     of the app's note writer reaches a GitHub at all.
 //
 // Loopback is never proxied (net/http's ProxyFromEnvironment), so the
 // binary reaches the boxes directly and the cloud only through the
@@ -46,6 +51,8 @@ import (
 	mrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +65,8 @@ import (
 	"github.com/hetznercloud/hcloud-go/v2/hcloud/schema"
 
 	"daal/bundle-go/bundle"
+	"daal/publisher/deploy/freshness/backends/gittag"
+	"daal/publisher/deploy/freshness/backends/gittag/gittagtest"
 	"daal/publisher/deploy/health"
 	"daal/publisher/deploy/mgmt"
 	"daal/publisher/deploy/relayports"
@@ -71,6 +80,12 @@ const APIHost = "api.hetzner.cloud"
 // see whether, and how often, the binary contacted Cloudflare
 // (State().CloudflareFetches): building a relay must not.
 const CloudflareHost = "www.cloudflare.com"
+
+// GitHubHost is GitHub's REST API. The proxy tunnels to it like the
+// two hosts above; requests for it go to the git-tag write's own fake
+// GitHub (gittagtest), which keeps repositories, commits and tags in
+// memory.
+const GitHubHost = "api.github.com"
 
 // CloudflareRangesV4 / V6 are the lists the fake publishes.
 var (
@@ -108,6 +123,9 @@ type World struct {
 	setRules       int
 	unmodelled     []string
 	requests       []string
+
+	gh      *gittagtest.Fake
+	ghCalls []string
 }
 
 type server struct {
@@ -145,6 +163,7 @@ func New(dir, token string, families []string) (*World, error) {
 		servers: map[int64]*server{}, sshKeys: map[int64]*schema.SSHKey{},
 		fws: map[int64]*schema.Firewall{}, fips: map[int64]*schema.FloatingIP{},
 		ipsInUse: map[string]bool{},
+		gh:       gittagtest.New(),
 	}
 	caPEM, cert, err := issueAPICert()
 	if err != nil {
@@ -193,6 +212,7 @@ func (w *World) Close() {
 	_ = w.apiLn.Close()
 	_ = w.proxyLn.Close()
 	_ = w.ctlLn.Close()
+	w.gh.Close()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, s := range w.servers {
@@ -219,7 +239,7 @@ func (w *World) proxyConn(c net.Conn) {
 	if err != nil {
 		return
 	}
-	if req.Method != http.MethodConnect || (req.Host != APIHost+":443" && req.Host != CloudflareHost+":443") {
+	if req.Method != http.MethodConnect || (req.Host != APIHost+":443" && req.Host != CloudflareHost+":443" && req.Host != GitHubHost+":443") {
 		w.note("proxy refused " + req.Method + " " + req.Host)
 		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
 		return
@@ -330,6 +350,7 @@ func (w *World) apiHandler() http.Handler {
 			_, _ = io.WriteString(rw, strings.Join(list, "\n")+"\n")
 		})
 	}
+	mux.Handle(GitHubHost+"/", w.githubHandler())
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		w.note("not modelled: " + r.Method + " " + r.Host + r.URL.Path)
 		apiError(rw, 501, "not_modelled", "fakeworld does not model "+r.Method+" "+r.URL.Path)
@@ -1008,6 +1029,10 @@ type State struct {
 	CloudflareFetches int      `json:"cloudflare_fetches"`
 	Unmodelled        []string `json:"unmodelled"`
 	Requests          []string `json:"requests"`
+	// GitHubRequests is "METHOD path" of every call that reached the
+	// fake GitHub, in order. Kept apart from Requests, which is the
+	// hosting company's.
+	GitHubRequests []string `json:"github_requests"`
 }
 
 func (w *World) State() State {
@@ -1015,7 +1040,8 @@ func (w *World) State() State {
 	defer w.mu.Unlock()
 	st := State{Servers: []ServerState{}, SSHKeys: []Resource{}, Firewalls: []Resource{}, FloatingIPs: []Resource{},
 		ServersCreated: w.created, Rebuilds: w.rebuilds, FirewallWrites: w.setRules, CloudflareFetches: w.cfFetches,
-		Unmodelled: append([]string{}, w.unmodelled...), Requests: append([]string{}, w.requests...)}
+		Unmodelled: append([]string{}, w.unmodelled...), Requests: append([]string{}, w.requests...),
+		GitHubRequests: append([]string{}, w.ghCalls...)}
 	for _, s := range w.sortedServers() {
 		s.box.mu.Lock()
 		st.Servers = append(st.Servers, ServerState{ID: s.ID, Name: s.Name, Status: s.Status, IP: s.PublicNet.IPv4.IP,
@@ -1133,6 +1159,55 @@ func (w *World) ReserveAddress(labels map[string]string, server int64) Resource 
 	return Resource{ID: id, Name: f.Name, IP: ip, Labels: labels, Server: server}
 }
 
+// ---- GitHub ---------------------------------------------------------
+
+// githubHandler hands every request for GitHubHost to the fake GitHub,
+// path and headers unchanged, and records the call (never a body: it
+// may hold a token or a sealed note).
+func (w *World) githubHandler() http.Handler {
+	target, err := url.Parse(w.gh.URL())
+	if err != nil {
+		panic(err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		w.ghCalls = append(w.ghCalls, r.Method+" "+r.URL.Path)
+		w.mu.Unlock()
+		rp.ServeHTTP(rw, r)
+	})
+}
+
+// AddGitHubToken makes token a person's fine-grained token of the
+// account login (no scope list: GitHub shows none for those).
+func (w *World) AddGitHubToken(token, login string) {
+	w.gh.AddToken(token, &gittagtest.Account{Login: login})
+}
+
+// GitHubNote is one note tag of a repository and the file n on the
+// commit it names.
+type GitHubNote struct {
+	Tag string `json:"tag"`
+	Seq uint64 `json:"seq"`
+	// N is the file n, as committed (JSON: standard base64).
+	N []byte `json:"n"`
+}
+
+// GitHubNotes lists the note tags of owner/repo, lowest seq first.
+// Tags that are not note-shaped are left out.
+func (w *World) GitHubNotes(owner, repo string) []GitHubNote {
+	out := []GitHubNote{}
+	for _, t := range w.gh.TagNames(owner, repo) {
+		seq, _, ok := bundle.ParseGitNoteTag(t)
+		if !ok {
+			continue
+		}
+		out = append(out, GitHubNote{Tag: t, Seq: seq, N: w.gh.Files(owner, repo, t)[gittag.FileNote]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out
+}
+
 func (w *World) controlHandler() http.Handler {
 	m := http.NewServeMux()
 	ok := func(rw http.ResponseWriter, err error) {
@@ -1165,6 +1240,22 @@ func (w *World) controlHandler() http.Handler {
 			return
 		}
 		writeJSON(rw, 200, map[string]int64{"id": nid})
+	})
+	m.HandleFunc("POST /github/token", func(rw http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+			Login string `json:"login"`
+		}
+		if err := readBody(r, &req); err != nil || req.Token == "" || req.Login == "" {
+			http.Error(rw, "token and login are required", 400)
+			return
+		}
+		w.AddGitHubToken(req.Token, req.Login)
+		ok(rw, nil)
+	})
+	m.HandleFunc("GET /github/notes", func(rw http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		writeJSON(rw, 200, w.GitHubNotes(q.Get("owner"), q.Get("repo")))
 	})
 	m.HandleFunc("POST /reserve-address", func(rw http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -1199,7 +1290,7 @@ func issueAPICert() (caPEM []byte, leaf tls.Certificate, err error) {
 	if err != nil {
 		return nil, leaf, err
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: APIHost}, DNSNames: []string{APIHost, CloudflareHost},
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: APIHost}, DNSNames: []string{APIHost, CloudflareHost, GitHubHost},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)

@@ -756,6 +756,22 @@ func (f *fakeCF) zoneAPI(w http.ResponseWriter, r *http.Request, z *cfZone, sub 
 				z.Records[i].Content = v.Content
 				f.save()
 				cfEnvelope(w, 200, z.Records[i])
+			case "PUT":
+				// A whole record in place (the note-dns writer's
+				// replace): same id, the body's type, name and content.
+				var v cfRecord
+				if json.Unmarshal(body, &v) != nil || v.Content == "" || v.Name == "" || v.Type == "" {
+					cfEnvelope(w, 400, nil, "type, name and content required")
+					return
+				}
+				if zz := f.st.ZoneFor(v.Name); zz != z {
+					cfEnvelope(w, 400, nil, "record name is not in this zone")
+					return
+				}
+				v.ID, v.Name = id, strings.ToLower(v.Name)
+				z.Records[i] = v
+				f.save()
+				cfEnvelope(w, 200, v)
 			default:
 				cfEnvelope(w, 405, nil, "method not allowed")
 			}

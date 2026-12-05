@@ -16,7 +16,7 @@
 // core/routestore stores it); the connect rules per route are
 // lib/networkRows.ts.
 
-import { checkForNewAddress, refreshMessage } from '../lib/relayRefresh';
+import { LOOKING_TOAST_MS, checkForNewAddress, refreshMessage } from '../lib/relayRefresh';
 import {
     backupRoutesOf,
     canOfferCheck,
@@ -675,7 +675,11 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     const onCheckNewAddress = async () => {
         if (checking) return;
         setChecking(true);
-        toast.show('neutral', t('files.refresh.looking'), 60000);
+        // Stays up until the answer replaces it (0 = no timer): a walk
+        // for a file with no mirror runs the ladder and can take about
+        // two minutes per file, up to three files (E5). `checking`
+        // already refuses a second press.
+        toast.show('neutral', t('files.refresh.looking'), LOOKING_TOAST_MS);
         const a = await checkForNewAddress();
         setChecking(false);
         const m = refreshMessage(a);

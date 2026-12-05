@@ -225,6 +225,121 @@ const FRESHNESS: FreshnessStatus = {
     pack_signed_at_unix: 0,
 };
 
+/** `?mirrors=2`: two refresh addresses at two companies, both in the
+ *  signed pack, no download address (so a publish signs the GitHub note
+ *  and skips the upload: no_pack_url). `&packurl=1` adds a download
+ *  address: the wizard runs the upload only then, so a mirrors_short
+ *  answer needs it (REV2-11). Anything else: none. */
+function freshness(f: FakeShell): FreshnessStatus {
+    if (f.params?.mirrors !== '2') return FRESHNESS;
+    const ep = (id: number, kind: string, url: string) => ({
+        id,
+        kind,
+        public_url: url,
+        target: kind === 'r2' ? 'daal-notes/freshness.json' : 'notes-family/notes@main',
+        has_credential: true,
+        last_publish_at_unix: 0,
+        last_publish_ok: false,
+        last_publish_detail: '',
+        last_published_url: '',
+    });
+    return {
+        endpoints: [ep(1, 'r2', 'https://notes.example.org/freshness.json'), ep(2, 'ghpages', 'https://notes-family.github.io/notes/freshness.json')],
+        distinct_providers: 2,
+        min_mirrors: 2,
+        pack_url: f.params?.packurl === '1' ? 'https://files.example.org/relay-1.sbp' : '',
+        mirrors_in_pack: ['https://notes.example.org/freshness.json', 'https://notes-family.github.io/notes/freshness.json'],
+        pack_signed_at_unix: NOW() - 12 * DAY,
+    };
+}
+
+/** What `wizard_rotate_execute` answers for `?move=<case>` (the address
+ *  change, lead decision L6/L7). Warnings carry the wizard's codes
+ *  (build/finish/wave-1b/shapes.md §1). `noteOn`: the relay's GitHub
+ *  switch is on; with it off the wizard says nothing about a note
+ *  (note_outcome '', shapes.md §1b). */
+function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
+    const move = f.params?.move ?? 'written';
+    const base = {
+        summary: 'L3 done',
+        level: 'L3',
+        // The wizard sends the pack's id as a number.
+        signed_sbp_id: 2,
+        signed_at_unix: NOW(),
+        // The relay's first move: the server's own address keeps answering.
+        prior_address_still_serves: '203.0.113.24',
+        warnings: [] as string[],
+        warning_codes: [] as string[],
+        warning_reasons: [] as string[],
+        note_outcome: noteOn ? 'written' : '',
+        note_reason: '',
+    };
+    const warn = (text: string, code: string, reason: string) => {
+        base.warnings.push(text);
+        base.warning_codes.push(code);
+        base.warning_reasons.push(reason);
+    };
+    switch (move) {
+        case 'unconfirmed':
+            base.note_outcome = 'unconfirmed';
+            base.note_reason = 'network';
+            warn('the GitHub note write failed (network); it may have been written', 'note_write_unconfirmed', 'network');
+            break;
+        case 'not_written':
+            base.note_outcome = 'not_written';
+            base.note_reason = 'missing_permission';
+            warn('the GitHub note was not written: missing_permission', 'note_not_written', 'missing_permission');
+            break;
+        case 'not_signed':
+            // Right after a move the pack has just been signed and stored:
+            // the wizard's error branch sends sign_failed or helper_too_old
+            // (commands.rs), never pack_missing.
+            base.note_outcome = 'not_signed';
+            base.note_reason = 'sign_failed';
+            warn('the note document could not be signed: sign_failed', 'note_not_signed', 'sign_failed');
+            break;
+        case 'mirrors_short':
+            warn('only 1 of 2 refresh addresses took the document', 'mirrors_short', 'e_secret_missing');
+            break;
+        case 'raw':
+            // A warning with no code: shown as the wizard's text.
+            warn('release: the provider answered 409 conflict for action 77', '', '');
+            break;
+        default:
+    }
+    return base;
+}
+
+/** The error `wizard_rotate_execute` throws for `?move=<case>` when the
+ *  move failed, in the shapes commands.rs writes (`address_move_undone`,
+ *  `rotation_not_recorded`); '' for a move that went through.
+ *  `undone_mirrors`: undone because a refresh address refused the
+ *  update (mirrors_short, e_secret_missing). `undone_locked`: undone
+ *  because the key store was locked (an inner E_ code). `undone_leaked`:
+ *  undone, but the new address could not be given back.
+ *  `not_recorded`: the move stands, the history row failed, and the
+ *  previous floating IP is still reserved and billing. */
+function rotateFailure(f: FakeShell): string {
+    switch (f.params?.move) {
+        case 'undone_mirrors':
+            return 'E_ADDRESS_MOVE_UNDONE: mirrors_short e_secret_missing: The address was not changed. E_SECRET_MISSING: the write-key of refresh address 2 is not on this phone';
+        // The wizard sends this shape only when the give-back of the new
+        // address worked: when it fails, the inner code is wrapped and
+        // arrives as cause `error` (wave-1c handoff item 1b).
+        case 'undone_locked':
+            return 'E_ADDRESS_MOVE_UNDONE: E_CUSTODY_LOCKED -: The address was not changed. E_CUSTODY_LOCKED: the key store is locked';
+        // The give-back of the new address failed: the same cause word as
+        // a clean undo, and only the raw words say the new address is
+        // still reserved (commands.rs `unwind_failed_rotation`, `leaked`).
+        case 'undone_leaked':
+            return 'E_ADDRESS_MOVE_UNDONE: over_budget -: The address was not changed. pricing: the address swap took 31s, over the 15s budget the fast path promises. — and the address this rotation had already taken (floating IP fip-9902, 203.0.113.77) could NOT be given back (relay unreachable). It is attached to the relay, still billing, and the record no longer names it: release it in your provider console before retrying, or the retry will reserve another one.';
+        case 'not_recorded':
+            return "E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24: The address move stands and was not undone, because the relay's note or refresh addresses may already name the new address. The rotation was not added to the history. The previous address (floating IP fip-4471, 203.0.113.24) was not released: it is still attached and billing. Release it in the provider's console. Cause: db: operator 1 not found";
+        default:
+            return '';
+    }
+}
+
 const CUSTODY: PublisherCustodyStatus = {
     level: 'hardware',
     unlocked: true,
@@ -418,6 +533,14 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
     if (f.params?.notes) {
         const refused = f.params.notes === 'refused';
         const failed = f.params.notes === 'retry' || refused;
+        // 'filler': the last note went out but carried no document;
+        // `?filler=<reason>` picks the reason (default pack_too_big) and
+        // `?sign=<code>` the sign code. 'real': a real note.
+        // `?behind=<n>` and `?before=<n>` set the two counts.
+        const filler = f.params.notes === 'filler';
+        const fillerReason = f.params.filler ?? 'pack_too_big';
+        const signCode = f.params.sign ?? (fillerReason === 'pack_too_big' ? 'pack_too_big' : fillerReason === 'sign_failed' ? 'io' : '');
+        const count = (k: string, d: number) => (f.params?.[k] != null ? Number(f.params[k]) : d);
         addons = [
             {
                 id: 200,
@@ -433,11 +556,39 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
                     repo: 'k3j9q2mxw7aa',
                     last_ok_at_unix: NOW() - 2 * 3600 - (failed ? DAY : 0),
                     last_try_at_unix: NOW() - (failed ? 600 : 2 * 3600),
-                    last_error: refused ? 'e_gittag_refused' : failed ? 'network' : '',
-                    people_before: 2,
+                    // A word the wizard really keeps on the row (shapes-1B.md
+                    // §1): GitHub refused the key's permission.
+                    last_error: refused ? 'missing_permission' : failed ? 'network' : '',
+                    people_before: count('before', 2),
+                    carried_document: !filler,
+                    revealed: false,
+                    filler_reason: filler ? fillerReason : '',
+                    sign_code: filler ? signCode : '',
+                    people_behind: count('behind', filler ? 0 : 1),
+                    // The note week of the last write that went through.
+                    epoch: Math.floor((NOW() - 2 * 3600 - (failed ? DAY : 0)) / (7 * DAY)),
                 },
                 created_at_unix: NOW() - 9 * DAY,
                 updated_at_unix: NOW() - 600,
+            },
+        ];
+    }
+    // `?standby=ready`: the standby address is on and ready to switch to.
+    if (f.params?.standby === 'ready') {
+        addons = [
+            ...addons,
+            {
+                id: 210,
+                operator_id: LIVE_RELAY_ID,
+                kind: 'standby',
+                state: 'ready',
+                provider_ids: { floating_ip: 'fip-5120' },
+                monthly_cost_cents: 300,
+                cost_currency: 'EUR',
+                has_secret: false,
+                detail: { mode: 'sealed' },
+                created_at_unix: NOW() - 5 * DAY,
+                updated_at_unix: NOW() - 5 * DAY,
             },
         ];
     }
@@ -457,6 +608,14 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
                 last_try_at_unix: now,
                 last_error: '',
                 people_before: o === LIVE_RELAY_ID ? 2 : 0,
+                // The first GitHub note of a switch is a real one (§6.1
+                // B4); a DNS note has nothing to send before a switch to
+                // the standby.
+                carried_document: kind === 'gittag',
+                revealed: false,
+                filler_reason: '',
+                sign_code: '',
+                people_behind: 0,
             },
             0,
             '',
@@ -470,7 +629,48 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         wizard_get_helper_ip: () => '198.51.100.7',
         wizard_set_helper_ip: () => null,
         publisher_custody_status: () => CUSTODY,
-        wizard_freshness_status: () => FRESHNESS,
+        wizard_freshness_status: () => freshness(f),
+        // The address change (L6). Takes a moment, like the real one.
+        wizard_rotate_execute: async () => {
+            await new Promise((r) => setTimeout(r, 400));
+            // A move that failed: the wizard's coded error (shapes.md §1d).
+            const failed = rotateFailure(f);
+            if (failed) throw failed;
+            const g = addons.find((x) => x.kind === 'gittag' && x.operator_id === LIVE_RELAY_ID);
+            const out = rotateAnswer(f, g?.state === 'ready');
+            // A note written by the move: the row says so too.
+            if (g && out.note_outcome === 'written') {
+                g.detail = { ...g.detail, last_ok_at_unix: NOW(), last_try_at_unix: NOW(), last_error: '', carried_document: true, filler_reason: '', sign_code: '', epoch: Math.floor(NOW() / (7 * DAY)) };
+            }
+            return out;
+        },
+        // "Publish now": the note is signed; the upload is skipped (no
+        // download address, or no refresh address at all). `?publish=fail`:
+        // the GitHub write did not go through.
+        wizard_freshness_publish: async () => {
+            await new Promise((r) => setTimeout(r, 400));
+            const fr = freshness(f);
+            const g = addons.find((x) => x.kind === 'gittag' && x.operator_id === LIVE_RELAY_ID);
+            if (g) {
+                const fail = f.params?.publish === 'fail';
+                g.detail = fail
+                    ? { ...g.detail, last_try_at_unix: NOW(), last_error: 'network' }
+                    : { ...g.detail, last_ok_at_unix: NOW(), last_try_at_unix: NOW(), last_error: '', carried_document: true, filler_reason: '', sign_code: '', epoch: Math.floor(NOW() / (7 * DAY)) };
+            }
+            return {
+                results: [],
+                succeeded: 0,
+                min_mirrors: 0,
+                sequence: 7,
+                not_after: new Date((NOW() + 15 * DAY) * 1000).toISOString(),
+                blocked_reason: g ? '' : fr.pack_url ? 'too_few_providers' : 'no_pack_url',
+                signed_pack_path: '/data/daal/relay-1/1.sbp',
+                note_signed: !!g,
+                note_sign_code: '',
+                mirrors_skipped: g ? (fr.pack_url ? 'too_few_providers' : 'no_pack_url') : '',
+            };
+        },
+        wizard_freshness_set_pack_url: () => null,
         wizard_recipient_list: (a) => (op(a) === LIVE_RELAY_ID ? people() : []),
         // "Links for other apps": one link (made-up values, a
         // documentation address) and the ways left out.
@@ -518,7 +718,20 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
             await addonStep(o, 'standby', 'signing');
             const r = addons.find((x) => x.operator_id === o && x.kind === 'standby' && x.state === 'ready');
             if (r) r.state = 'promoted';
-            return { addon: r, key: STANDBY_KEY, refresh_note_published: true, warnings: [] };
+            // `?switch=<note_outcome>` (shapes.md §1b, §2): what the switch
+            // did to the GitHub note. A relay with no refresh address
+            // counts as published once the note is signed, whatever the
+            // write did (REV2-10). Absent: an older app's answer.
+            const outcome = f.params?.switch;
+            if (outcome == null) return { addon: r, key: STANDBY_KEY, refresh_note_published: true, warnings: [] };
+            return {
+                addon: r,
+                key: STANDBY_KEY,
+                refresh_note_published: outcome !== 'not_signed',
+                warnings: [],
+                note_outcome: outcome,
+                note_reason: outcome === 'written' ? '' : outcome === 'not_signed' ? 'sign_failed' : outcome === 'unconfirmed' ? 'network' : 'missing_permission',
+            };
         },
         wizard_addon_standby_key: () => ({ key: STANDBY_KEY }),
         // The Cloudflare account (Accounts page): kept for every relay.

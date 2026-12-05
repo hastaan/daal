@@ -375,6 +375,9 @@ pub fn restore_answer(
             ctx.staging_dir
                 .join(format!("{operator_id}.{name}.sbpx")),
         );
+        // A removal moves the relay's people generation: the note rows
+        // count the people left as behind from now on.
+        crate::addon_notes::refresh_people_behind(ctx, operator_id);
     }
     // The cached health counted them; the next check must not.
     let _ = ctx.db.set_last_health(operator_id, "", 0);

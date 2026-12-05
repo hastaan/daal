@@ -31,8 +31,6 @@ func recoverFixture(t *testing.T) (*RelayPackRefresher, *fakeRelayStore, *script
 // ("nothing unless I ask") is NOT bypassed by the engine's own walk.
 func TestFailureTriggered_BypassesFloorAndDoesNotInflate(t *testing.T) {
 	r, _, sf, now := recoverFixture(t)
-	pointerWalks := 0
-	r.Recover = func(context.Context) (string, error) { pointerWalks++; return "", nil }
 	// A scheduled poll a minute ago: the cadence floor is closed.
 	r.saveRecord("rp-1", freshnessRecord{V: 1, LastSuccessAt: now.Add(-time.Minute).Format(time.RFC3339)})
 	if res, _ := r.Refresh(context.Background(), "rp-1"); res.Outcome != OutcomeFreshnessRateLimited {
@@ -63,7 +61,7 @@ func TestFailureTriggered_BypassesFloorAndDoesNotInflate(t *testing.T) {
 		rec.OnFailureNets[0].Tag == "" || rec.OnFailureNets[0].Tag == "net-a" || len(rec.OnFailureLog) != 1 {
 		t.Fatalf("own bookkeeping: %+v (the network is stored as a tag, never as given)", rec)
 	}
-	if res.Recovered || pointerWalks != 0 {
+	if res.Recovered {
 		t.Fatal("the failure-triggered walk went on to the pointer layer")
 	}
 }
@@ -346,8 +344,6 @@ func TestScheduled_DeadTunnelDoesNotEscalate(t *testing.T) {
 	})
 	healthy := false
 	r.TunnelHealthy = func() bool { return healthy }
-	pointer := 0
-	r.Recover = func(context.Context) (string, error) { pointer++; return "", nil }
 	for i := 0; i < 3; i++ {
 		res, _ := r.Refresh(context.Background(), "rp-1")
 		if res.Outcome != OutcomeFreshnessTunnel && res.Outcome != OutcomeFreshnessRateLimited {
@@ -356,8 +352,8 @@ func TestScheduled_DeadTunnelDoesNotEscalate(t *testing.T) {
 		*now = now.Add(48 * time.Hour)
 	}
 	rec := r.loadRecord("rp-1")
-	if rec.ConsecutiveFailures != 0 || rec.LastFailureAt == "" || len(sf.tried()) != 0 || pointer != 0 {
-		t.Fatalf("dead tunnel: rec=%+v fetches=%d pointer=%d", rec, len(sf.tried()), pointer)
+	if rec.ConsecutiveFailures != 0 || rec.LastFailureAt == "" || len(sf.tried()) != 0 {
+		t.Fatalf("dead tunnel: rec=%+v fetches=%d", rec, len(sf.tried()))
 	}
 	if tunnelCalls == 0 {
 		t.Fatal("premise: the tunnel dialer was never chosen")
@@ -415,7 +411,9 @@ func TestPackLock_ASecondAttemptBesideAWalkDoesNothing(t *testing.T) {
 	for _, f := range []func() (RelayPackResult, error){
 		func() (RelayPackResult, error) { return r.Refresh(context.Background(), "rp-1") },
 		func() (RelayPackResult, error) { return r.RefreshOnDemand(context.Background(), "rp-1") },
-		func() (RelayPackResult, error) { return r.RefreshFailureTriggered(context.Background(), "rp-1", "net-b") },
+		func() (RelayPackResult, error) {
+			return r.RefreshFailureTriggered(context.Background(), "rp-1", "net-b")
+		},
 	} {
 		res, err := f()
 		if err != nil || res.Outcome != OutcomeFreshnessRateLimited || res.RetryAfterS <= 0 {

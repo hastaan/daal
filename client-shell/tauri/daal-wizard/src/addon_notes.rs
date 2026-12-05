@@ -41,14 +41,18 @@
 //!
 //! [`write_relay`] writes every switch of a relay. It runs
 //!
-//! * after every freshness publish that signed a document
-//!   (`freshness::publish`): the full note carries that document;
+//! * at the end of every event (`freshness::publish`, specs/
+//!   update-ladder-v2.md §6.1 B1): the full note carries the note
+//!   document the event signed (`freshness-note.<op>.json`, 15 days);
 //! * after a switch to the standby (`addon_standby::promote`): the micro
 //!   note reveals the key, the full note carries the new document;
 //! * from [`tick`], when the app opens: a switch whose last write is
 //!   from an earlier epoch (or failed) is written again, so filler moves
 //!   with the epoch and a reveal stays readable (a reader tries this
-//!   epoch and the one before).
+//!   epoch and the one before). A GitHub switch whose relay has no
+//!   usable note document runs one event first (B4), so a switch that
+//!   was on before this build gets a real note the next time the app
+//!   opens.
 //!
 //! A failed write never fails what called it. It is kept on the row
 //! (`detail.last_error`, `last_try_at_unix`) and the switch says so.
@@ -202,7 +206,8 @@ pub struct NotesTickReport {
 
 /// A switch's row detail. Public: nothing secret, nothing a censor would
 /// not learn from the person's file. The UI reads `last_ok_at_unix`,
-/// `last_try_at_unix`, `last_error` and `people_before`.
+/// `last_try_at_unix`, `last_error`, `people_before`, `carried_document`,
+/// `revealed`, `filler_reason`, `sign_code` and `people_behind`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct NotesDetail {
@@ -225,9 +230,27 @@ pub struct NotesDetail {
     pub carried_document: bool,
     /// Audiences written under (dnsnote: what removal takes down).
     pub audiences: Vec<String>,
-    /// People on the relay when the switch was turned on: they need a
-    /// new file to use it.
+    /// People on the relay when the switch was turned on, still without
+    /// a file made since: they need a new file to use it. The length of
+    /// `before_fps` when that list is kept; a row turned on before this
+    /// build keeps the count it was given then.
     pub people_before: i64,
+    /// Fingerprints of the people counted in `people_before`. Each goes
+    /// when that person gets a file while the switch is on, or leaves
+    /// the relay. Absent on a row turned on before this build.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_fps: Option<Vec<String>>,
+    /// gittag: why the last full note written was filler, '' when it
+    /// carried a document (specs/update-ladder-v2.md §6.1, [`container`]).
+    /// Always '' on a dnsnote row.
+    pub filler_reason: String,
+    /// gittag: the code of the last note-document signing that failed;
+    /// '' after one that signed. Kept here because signing and writing
+    /// happen at different times, and the app may close in between.
+    pub sign_code: String,
+    /// People on the relay whose file is of an older people generation:
+    /// they cannot open this note until they get a new file (§6.1 B7).
+    pub people_behind: i64,
 }
 
 // ---------------------------------------------------------------------
@@ -294,7 +317,7 @@ fn run_note(
     };
     match ctx.cli.run_addon(req, &mut |_| {}) {
         Ok(out) => serde_json::from_slice::<Value>(&out)
-            .map_err(|_| NoteFail::Bridge(WizardError::Subprocess(format!("{verb}: unreadable answer")))),
+            .map_err(|_| NoteFail::Unreadable(WizardError::Subprocess(format!("{verb}: unreadable answer")))),
         Err(e) if verb_unknown(&e) => Err(NoteFail::Bridge(coded(
             E_DEPLOY_TOO_OLD,
             format!("the setup helper bundled with this app has no {verb}"),
@@ -311,7 +334,12 @@ fn run_note(
 enum NoteFail {
     /// The verb answered with a failure (its JSON, or `{}`).
     Verb { rc: i32, answer: Value },
+    /// The helper could not be asked, or did not know the verb: it wrote
+    /// nothing.
     Bridge(WizardError),
+    /// The helper exited 0 with an answer that does not read: it may
+    /// have done its work.
+    Unreadable(WizardError),
 }
 
 impl NoteFail {
@@ -329,14 +357,52 @@ impl NoteFail {
             NoteFail::Bridge(WizardError::Coded(c)) if c.starts_with(E_DEPLOY_TOO_OLD) => {
                 "helper_too_old".into()
             }
-            NoteFail::Bridge(_) => "helper".into(),
+            NoteFail::Bridge(_) | NoteFail::Unreadable(_) => "helper".into(),
+        }
+    }
+
+    /// Whether a failed gittag publish may still have written the tag
+    /// phones find the note by. False only on facts: a refusal GitHub or
+    /// the helper gave before the tag write, or a helper that could not
+    /// be asked. `network`, `github` and an exit with no code word are
+    /// unknown (the tag write is the last step, and its answer may be
+    /// what was lost), and so is a word a later helper adds.
+    fn gittag_may_have_written(&self) -> bool {
+        match self {
+            NoteFail::Bridge(_) => false,
+            NoteFail::Unreadable(_) => true,
+            NoteFail::Verb { rc, answer } => {
+                let code = s(answer, "code");
+                if code.is_empty() {
+                    // Exit 2 with no answer is a usage error, before any
+                    // call to GitHub (cli_note_gittag.go).
+                    return *rc != 2;
+                }
+                !matches!(
+                    code.as_str(),
+                    "bad_input"
+                        | "invalid_token"
+                        | "missing_permission"
+                        | "repo_private"
+                        | "repo_archived"
+                        | "repo_not_ours"
+                        | "repo_unseen"
+                        | "other_account"
+                        | "seq_behind"
+                        // GitHub answered 429/403 on a call; the tag write
+                        // is the last call and an answered one is not lost.
+                        | "rate_limited"
+                        // The tag name is already on another commit.
+                        | "tag_taken"
+                )
+            }
         }
     }
 }
 
 fn gittag_err(f: NoteFail) -> WizardError {
     match f {
-        NoteFail::Bridge(e) => e,
+        NoteFail::Bridge(e) | NoteFail::Unreadable(e) => e,
         NoteFail::Verb { answer, .. } => {
             let code = s(&answer, "code");
             let missing = str_list(&answer, "missing").join(", ");
@@ -354,7 +420,7 @@ fn gittag_err(f: NoteFail) -> WizardError {
 
 fn dns_err(f: NoteFail) -> WizardError {
     match f {
-        NoteFail::Bridge(e) => e,
+        NoteFail::Bridge(e) | NoteFail::Unreadable(e) => e,
         NoteFail::Verb { rc, answer } => {
             let code = s(&answer, "code");
             if rc == 4 || !code.is_empty() {
@@ -378,11 +444,17 @@ fn row_for(ctx: &WizardCtx, op: i64, kind: AddonKind) -> Result<Option<AddonRow>
     Ok(addons::list(ctx, op)?.into_iter().find(|r| r.kind == kind))
 }
 
-fn people_now(ctx: &WizardCtx, op: i64) -> i64 {
+/// The fingerprints of the people on the relay now.
+fn people_fps_now(ctx: &WizardCtx, op: i64) -> Vec<String> {
     ctx.db
         .list_recipients(op)
-        .map(|v| v.into_iter().filter(|r| r.revoked_at_unix == 0).count() as i64)
-        .unwrap_or(0)
+        .map(|v| {
+            v.into_iter()
+                .filter(|r| r.revoked_at_unix == 0)
+                .map(|r| r.fingerprint_hex)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Twelve lowercase letters and digits: a repository name with nothing
@@ -480,8 +552,80 @@ pub fn clear_people_before(ctx: &WizardCtx, op: i64) {
         .filter(|r| matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote))
     {
         let mut d = detail_of(r);
-        if d.people_before != 0 {
+        if d.people_before != 0 || d.before_fps.as_ref().is_some_and(|l| !l.is_empty()) {
             d.people_before = 0;
+            if d.before_fps.is_some() {
+                d.before_fps = Some(Vec::new());
+            }
+            let _ = save_detail(ctx, r.id, &d);
+        }
+    }
+    refresh_people_behind(ctx, op);
+}
+
+/// Count again, on the relay's note rows, the people who cannot open
+/// the note (§6.1 B7). A note write counts them too, but the count also
+/// drops when a person gets a new file, and the next write may be a
+/// week away: a line that keeps saying "2 people need a new file" after
+/// they got one sends the publisher to make new files for everyone,
+/// which stops the ones just handed out.
+///
+/// Called after a file is made, after "new files for everyone", and
+/// after a person is removed (recipient_revoke, the restore answer
+/// "removed"): a removal moves the relay to the next people generation,
+/// and the people left are then behind until they get a new file. The
+/// address-change sheet reads this number before a move. It also drops
+/// a person who left from the people counted in `people_before`.
+pub(crate) fn refresh_people_behind(ctx: &WizardCtx, op: i64) {
+    let Ok(rows) = addons::list(ctx, op) else { return };
+    if !rows
+        .iter()
+        .any(|r| matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote))
+    {
+        return;
+    }
+    // Not known (custody unreadable, damaged state): keep what is stored
+    // rather than show "nobody".
+    let behind = crate::addon_standby::people_behind(ctx, op);
+    let people: Option<std::collections::BTreeSet<String>> = ctx
+        .db
+        .list_recipients(op)
+        .ok()
+        .map(|v| v.into_iter().filter(|r| r.revoked_at_unix == 0).map(|r| r.fingerprint_hex).collect());
+    for r in rows
+        .iter()
+        .filter(|r| matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote))
+    {
+        let mut d = detail_of(r);
+        let before = d.clone();
+        if let Some(n) = behind {
+            d.people_behind = n;
+        }
+        if let (Some(list), Some(people)) = (d.before_fps.as_mut(), people.as_ref()) {
+            list.retain(|fp| people.contains(fp));
+            d.people_before = list.len() as i64;
+        }
+        if d != before {
+            let _ = save_detail(ctx, r.id, &d);
+        }
+    }
+}
+
+/// A file was just made for `fp` on relay `op` (`record_holder`). While a
+/// switch is on, that file carries the switch, so the person no longer
+/// counts among the people who need a new file for it (review S-12).
+/// Only a row that keeps its list can tell who those people are.
+pub(crate) fn person_got_file(ctx: &WizardCtx, op: i64, fp: &str) {
+    let Ok(rows) = addons::list(ctx, op) else { return };
+    for r in rows.iter().filter(|r| {
+        matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready
+    }) {
+        let mut d = detail_of(r);
+        let Some(list) = d.before_fps.as_mut() else { continue };
+        let n = list.len();
+        list.retain(|v| v != fp);
+        if list.len() != n {
+            d.people_before = list.len() as i64;
             let _ = save_detail(ctx, r.id, &d);
         }
     }
@@ -524,7 +668,7 @@ pub fn github_connect(
                 }
             }
         }
-        Err(NoteFail::Bridge(e)) => {
+        Err(NoteFail::Bridge(e) | NoteFail::Unreadable(e)) => {
             on_progress(progress(0, AddonKind::Gittag, "token", "failed", ""));
             return Err(e);
         }
@@ -639,49 +783,142 @@ impl Drop for Staged {
     }
 }
 
-/// A daal-refresh-v2 container of the relay's current freshness document
-/// (the one `freshness::publish` signed last), with the signed pack it
-/// names when that fits, and the revealed standby key. None when there
-/// is no document, it names another pack, or it has expired: the full
-/// note is then filler.
-fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> Option<Vec<u8>> {
-    let row = ctx.db.get(op).ok()?;
-    let want = row.signed_sbp_sha256.clone().filter(|s| !s.is_empty())?;
-    let doc = std::fs::read(ctx.staging_dir.join(format!("freshness.{op}.json"))).ok()?;
-    let dv: Value = serde_json::from_slice(&doc).ok()?;
-    let named = s(&dv, "current_bundle_sha256");
-    if !named.eq_ignore_ascii_case(&want) {
-        return None;
+/// The relay's note document as it stands on disk (§6.1 B3).
+enum NoteDoc {
+    /// It names the current signed pack and has not expired: the bytes
+    /// and the parsed document.
+    Usable(Vec<u8>, Value),
+    /// It names the current signed pack and has expired.
+    Expired,
+    /// None on disk, unreadable, or it names another pack.
+    Missing,
+}
+
+fn note_doc(ctx: &WizardCtx, op: i64, want_sha: &str) -> NoteDoc {
+    let Ok(doc) = std::fs::read(crate::freshness::note_document_path(ctx, op)) else {
+        return NoteDoc::Missing;
+    };
+    let Ok(dv) = serde_json::from_slice::<Value>(&doc) else {
+        return NoteDoc::Missing;
+    };
+    if want_sha.is_empty() || !s(&dv, "current_bundle_sha256").eq_ignore_ascii_case(want_sha) {
+        return NoteDoc::Missing;
     }
     let not_after = s(&dv, "not_after");
     if !not_after.is_empty() {
-        let t = time::OffsetDateTime::parse(&not_after, &time::format_description::well_known::Rfc3339)
-            .ok()?;
-        if t.unix_timestamp() <= (ctx.clock)() {
-            return None;
+        let end = time::OffsetDateTime::parse(&not_after, &time::format_description::well_known::Rfc3339)
+            .map(|t| t.unix_timestamp());
+        match end {
+            Ok(t) if t > (ctx.clock)() => {}
+            _ => return NoteDoc::Expired,
         }
     }
-    let mut c = serde_json::Map::new();
-    c.insert("kind".into(), json!("daal-refresh-v2"));
-    c.insert("slot".into(), json!(SLOT_PLACEHOLDER));
-    c.insert("freshness".into(), json!(B64.encode(&doc)));
-    let pack = std::fs::read(crate::freshness::default_signed_pack_path(ctx, op)).ok();
-    if let Some(p) = pack.filter(|p| {
-        use sha2::Digest;
-        hex::encode(sha2::Sha256::digest(p)).eq_ignore_ascii_case(&want)
-    }) {
-        c.insert("pack".into(), json!(B64.encode(&p)));
+    NoteDoc::Usable(doc, dv)
+}
+
+/// Whether relay `op` has a usable note document: one that names its
+/// signed pack and has not expired. Read from the files, never from a
+/// row, because a row written by an older build has no reason on it.
+pub(crate) fn has_usable_note_document(ctx: &WizardCtx, op: i64) -> bool {
+    let want = ctx
+        .db
+        .get(op)
+        .ok()
+        .and_then(|r| r.signed_sbp_sha256)
+        .unwrap_or_default();
+    matches!(note_doc(ctx, op, &want), NoteDoc::Usable(..))
+}
+
+/// One string member as JSON (`"..."`, escaped).
+fn jstr(v: &str) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into())
+}
+
+/// The container bytes. Built by hand, members in alphabetical order:
+/// the shared vector pins the bytes (`container-app.json`), and the
+/// order of a serde map depends on a feature another crate may switch
+/// on.
+fn container_bytes(doc: &[u8], pack: Option<&[u8]>, key: Option<&str>) -> Vec<u8> {
+    let mut out = String::with_capacity(doc.len() * 4 / 3 + pack.map_or(0, |p| p.len() * 4 / 3) + 128);
+    out.push_str("{\"freshness\":");
+    out.push_str(&jstr(&B64.encode(doc)));
+    out.push_str(",\"kind\":\"daal-refresh-v2\"");
+    if let Some(p) = pack {
+        out.push_str(",\"pack\":");
+        out.push_str(&jstr(&B64.encode(p)));
     }
+    out.push_str(",\"slot\":");
+    out.push_str(&jstr(SLOT_PLACEHOLDER));
     if let Some(k) = key {
-        c.insert("standby_key".into(), json!(k));
+        out.push_str(",\"standby_key\":");
+        out.push_str(&jstr(k));
     }
-    let mut out = serde_json::to_vec(&Value::Object(c.clone())).ok()?;
-    if out.len() > MAX_CONTAINER {
-        // Without the pack the phone fetches it from the pack's address.
-        c.remove("pack");
-        out = serde_json::to_vec(&Value::Object(c)).ok()?;
+    out.push('}');
+    out.into_bytes()
+}
+
+/// A daal-refresh-v2 container of the relay's note document (the one
+/// the last event signed, `freshness-note.<op>.json`), with the signed
+/// pack it names when that fits, and the revealed standby key. Else the
+/// reason the full note is filler (the `filler_reason` words of §6.1).
+/// The first line of B3 that holds wins.
+fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result<Vec<u8>, &'static str> {
+    let row = ctx.db.get(op).map_err(|_| "no_signed_pack")?;
+    // 1. No signed pack is recorded.
+    let want = row
+        .signed_sbp_sha256
+        .clone()
+        .filter(|s| !s.is_empty())
+        .ok_or("no_signed_pack")?;
+    let pack_path = crate::freshness::default_signed_pack_path(ctx, op);
+    // 2. The signed pack is past its end date: no phone would take it.
+    // Read from the file: packs signed by an older build end after 30
+    // days, not 180.
+    if let Some(end) = crate::relay_identity::signed_pack_expires_at(&pack_path) {
+        if end <= (ctx.clock)() {
+            return Err("pack_expired");
+        }
     }
-    (out.len() <= MAX_CONTAINER).then_some(out)
+    let detail = row_for(ctx, op, AddonKind::Gittag)
+        .ok()
+        .flatten()
+        .map(|r| detail_of(&r))
+        .unwrap_or_default();
+    match note_doc(ctx, op, &want) {
+        // 3. A document for the current pack that has not expired.
+        NoteDoc::Usable(doc, dv) => {
+            let pack = std::fs::read(&pack_path).ok().filter(|p| {
+                use sha2::Digest;
+                hex::encode(sha2::Sha256::digest(p)).eq_ignore_ascii_case(&want)
+            });
+            if let Some(p) = &pack {
+                let out = container_bytes(&doc, Some(p), key);
+                if out.len() <= MAX_CONTAINER {
+                    return Ok(out);
+                }
+            }
+            if s(&dv, "current_signed_url").is_empty() {
+                // A notes-only document with no pack beside it gives a
+                // phone nothing to apply and nothing to dial.
+                return Err(if pack.is_none() { "signed_pack_changed" } else { "pack_too_big" });
+            }
+            // The document names an address: the phone fetches the
+            // pack from there.
+            let out = container_bytes(&doc, None, key);
+            if out.len() <= MAX_CONTAINER {
+                Ok(out)
+            } else {
+                Err("pack_too_big")
+            }
+        }
+        // 4. The last signing failed, and left nothing usable.
+        _ if detail.sign_code == "pack_too_big" => Err("pack_too_big"),
+        _ if !detail.sign_code.is_empty() => Err("sign_failed"),
+        // 5. A document for the current pack that has expired.
+        NoteDoc::Expired => Err("document_expired"),
+        // 6. None for the current pack.
+        NoteDoc::Missing => Err("no_document"),
+    }
 }
 
 fn stage_container(ctx: &WizardCtx, op: i64, bytes: &[u8]) -> Result<Staged> {
@@ -715,10 +952,35 @@ fn stage_container(ctx: &WizardCtx, op: i64, bytes: &[u8]) -> Result<Staged> {
 // Writing
 // ---------------------------------------------------------------------
 
+/// What one gittag write did, taken from the write itself (not from the
+/// row read again later). The rotation decides from it whether a note
+/// that names the new pack may have left the device
+/// (`commands::publish_freshness_after_rotate`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GittagWrite {
+    /// The helper answered that the note was written.
+    pub ok: bool,
+    /// The note of this write carried a document (a container was made).
+    pub had_container: bool,
+    /// The write failed, but the tag may have been written anyway (see
+    /// `NoteFail::gittag_may_have_written`). False after `ok`.
+    pub may_have_written: bool,
+    /// '' after `ok`; else the code word kept on the row.
+    pub word: String,
+    /// Why the note carried no document ('' when it carried one or the
+    /// write did not get that far).
+    pub filler_reason: String,
+}
+
 /// One gittag write. Ok: the row's detail after it.
 fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
+    write_gittag_facts(ctx, row).0
+}
+
+fn write_gittag_facts(ctx: &WizardCtx, row: &AddonRow) -> (Result<NotesDetail>, GittagWrite) {
     let op = row.operator_id;
     let mut d = detail_of(row);
+    let mut facts = GittagWrite::default();
     // Each attempt's word is its own: the row still carries the last
     // attempt's, and one that fails before the helper runs would
     // otherwise log (and keep) that older word.
@@ -729,10 +991,12 @@ fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
             .ok_or_else(|| coded(E_GITHUB_NO_ACCOUNT, "no GitHub key is kept for this relay"))?;
         let (u, audience) = secret(ctx, op)?;
         let reveal = reveal(ctx, op);
-        let staged = match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
-            Some(b) => Some(stage_container(ctx, op, &b)?),
-            None => None,
+        let (staged, filler_reason) = match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
+            Ok(b) => (Some(stage_container(ctx, op, &b)?), ""),
+            Err(reason) => (None, reason),
         };
+        facts.had_container = staged.is_some();
+        facts.filler_reason = filler_reason.to_string();
         let mut seq = d.seq.saturating_add(1).max(1);
         for _ in 0..2 {
             let mut creds = json!({
@@ -753,6 +1017,7 @@ fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
             match run_note(ctx, "note-gittag", "publish", &creds) {
                 Ok(v) => {
                     d.carried_document = staged.is_some();
+                    d.filler_reason = filler_reason.to_string();
                     d.revealed = reveal.is_some();
                     if !d.audiences.contains(&audience) {
                         d.audiences.push(audience.clone());
@@ -765,6 +1030,7 @@ fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
                 }
                 Err(f) => {
                     d.last_error = f.word();
+                    facts.may_have_written = f.gittag_may_have_written();
                     return Err(gittag_err(f));
                 }
             }
@@ -773,6 +1039,13 @@ fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
         Err(coded(E_GITTAG_UNREACHABLE, "seq_behind"))
     })();
     d.last_try_at_unix = now;
+    // Counted after the helper's network call, just before the save: a
+    // file given meanwhile (record_holder counts again) must not be
+    // overwritten with the number from before the call. Not known keeps
+    // the stored number.
+    if let Some(n) = crate::addon_standby::people_behind(ctx, op) {
+        d.people_behind = n;
+    }
     match &res {
         Ok(v) => {
             let reason = s(v, "reason");
@@ -784,25 +1057,29 @@ fn write_gittag(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
             log_write(op, AddonKind::Gittag, &word, false);
         }
     }
-    match res {
+    let out = match res {
         Ok(v) => {
+            facts.ok = true;
             let got = v.get("seq").and_then(Value::as_u64).unwrap_or(0);
             let high = v.get("highest_seq").and_then(Value::as_u64).unwrap_or(0);
             d.seq = d.seq.max(got).max(high);
             d.epoch = v.get("epoch").and_then(Value::as_u64).unwrap_or_else(|| epoch_at(now));
             d.last_ok_at_unix = now;
             d.last_error.clear();
-            save_detail(ctx, row.id, &d)?;
-            Ok(d)
+            // The note went out: a row that cannot be saved is an error
+            // for the caller's count, never a reason to think otherwise.
+            save_detail(ctx, row.id, &d).map(|()| d)
         }
         Err(e) => {
             if d.last_error.is_empty() {
                 d.last_error = error_word(&e);
             }
+            facts.word = d.last_error.clone();
             let _ = save_detail(ctx, row.id, &d);
             Err(e)
         }
-    }
+    };
+    (out, facts)
 }
 
 fn error_word(e: &WizardError) -> String {
@@ -841,6 +1118,8 @@ fn write_dns(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
     // otherwise log (and keep) that older word.
     d.last_error.clear();
     let now = (ctx.clock)();
+    // A DNS note carries no document: its row never has a reason.
+    d.filler_reason.clear();
     let res = (|| -> Result<Value> {
         let token = crate::addon_cdn::cf_token(ctx, op)?;
         let (u, audience) = secret(ctx, op)?;
@@ -891,6 +1170,10 @@ fn write_dns(ctx: &WizardCtx, row: &AddonRow) -> Result<NotesDetail> {
         }
     })();
     d.last_try_at_unix = now;
+    // Counted after the helper's calls, as in write_gittag_facts.
+    if let Some(n) = crate::addon_standby::people_behind(ctx, op) {
+        d.people_behind = n;
+    }
     match &res {
         Ok(v) => log_write(op, AddonKind::Dnsnote, "ok", write_changed(AddonKind::Dnsnote, v)),
         Err(e) => {
@@ -985,17 +1268,39 @@ fn write_changed(kind: AddonKind, v: &Value) -> bool {
 /// Write every note switch that is on for relay `op`. Never fails: each
 /// switch keeps its own result on its row. Returns (written, failed).
 pub fn write_relay(ctx: &WizardCtx, op: i64) -> (i64, i64) {
+    let w = write_relay_facts(ctx, op);
+    (w.written, w.failed)
+}
+
+/// What [`write_relay_facts`] did.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RelayWrite {
+    pub written: i64,
+    pub failed: i64,
+    /// The GitHub switch's write, when it is on.
+    pub gittag: Option<GittagWrite>,
+}
+
+/// [`write_relay`], keeping what the GitHub write did.
+pub(crate) fn write_relay_facts(ctx: &WizardCtx, op: i64) -> RelayWrite {
+    let mut n = RelayWrite::default();
     let Ok(rows) = addons::list(ctx, op) else {
-        return (0, 0);
+        return n;
     };
-    let mut n = (0, 0);
     for r in rows
         .iter()
         .filter(|r| matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready)
     {
-        n.0 += 1;
-        if write_row(ctx, r).is_err() {
-            n.1 += 1;
+        n.written += 1;
+        let failed = if r.kind == AddonKind::Gittag {
+            let (res, facts) = write_gittag_facts(ctx, r);
+            n.gittag = Some(facts);
+            res.is_err()
+        } else {
+            write_row(ctx, r).is_err()
+        };
+        if failed {
+            n.failed += 1;
         }
     }
     n
@@ -1012,11 +1317,59 @@ fn due(d: &NotesDetail, now: i64) -> bool {
     d.last_ok_at_unix == 0 || d.epoch < epoch_at(now)
 }
 
-/// `wizard_notes_tick`: on app open, write every switch that is due.
+/// Whether a `ready` GitHub switch is due an event because its relay has
+/// no usable note document (§6.1 B4). A pack that did not fit is not
+/// tried again: nothing changed since. Any other failed signing is tried
+/// again a while after the last try.
+fn due_for_document(ctx: &WizardCtx, op: i64, d: &NotesDetail, now: i64) -> bool {
+    if d.sign_code == "pack_too_big" || has_usable_note_document(ctx, op) {
+        return false;
+    }
+    // `pack_missing` is the app's own code: the signed pack is not at
+    // the app's path, so there is nothing to sign beside. Trying again
+    // every while changes nothing until the file is back.
+    if d.sign_code == "pack_missing" {
+        let want = ctx
+            .db
+            .get(op)
+            .ok()
+            .and_then(|r| r.signed_sbp_sha256)
+            .unwrap_or_default();
+        return !want.is_empty()
+            && matches!(
+                crate::freshness::check_signed_pack(&crate::freshness::default_signed_pack_path(ctx, op), &want),
+                crate::freshness::SignedPackCheck::Matches
+            );
+    }
+    d.sign_code.is_empty() || now - d.last_try_at_unix >= RETRY_AFTER_SECONDS
+}
+
+/// `wizard_notes_tick`: on app open, write every switch that is due. A
+/// relay whose GitHub switch has no usable note document runs one event
+/// first (`freshness::run_event`), which signs one and writes the notes
+/// itself; that relay's rows are then not written a second time.
 pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
     let now = (ctx.clock)();
     let mut rep = NotesTickReport::default();
     for op in ctx.db.list()?.into_iter().filter(|o| o.status != "decommissioned") {
+        let Ok(rows) = addons::list(ctx, op.id) else { continue };
+        let doc_due = rows.iter().any(|r| {
+            r.kind == AddonKind::Gittag
+                && r.state == AddonState::Ready
+                && due_for_document(ctx, op.id, &detail_of(r), now)
+        });
+        if doc_due {
+            if let Ok(crate::freshness::EventOutcome {
+                notes_written: Some((w, f)),
+                ..
+            }) = crate::freshness::run_event(ctx, op.id, &mut |_| {})
+            {
+                rep.written += w;
+                rep.failed += f;
+                continue;
+            }
+        }
+        // The event may have changed a row (its sign_code): read again.
         let Ok(rows) = addons::list(ctx, op.id) else { continue };
         for r in rows.iter().filter(|r| {
             matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready
@@ -1031,6 +1384,31 @@ pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
         }
     }
     Ok(rep)
+}
+
+/// The relay's GitHub note switch, for the event (§6.1 B1): a gittag row
+/// that is `ready`, or `building` (the row `gittag_on` is turning on).
+pub(crate) fn note_switch(ctx: &WizardCtx, op: i64) -> Option<AddonRow> {
+    addons::list(ctx, op).ok()?.into_iter().find(|r| {
+        r.kind == AddonKind::Gittag && matches!(r.state, AddonState::Ready | AddonState::Building)
+    })
+}
+
+/// The code of the last note-document signing kept on a switch's row.
+pub(crate) fn sign_code_of(row: &AddonRow) -> String {
+    detail_of(row).sign_code
+}
+
+/// Keep the code of the last note-document signing on the switch's row
+/// ('' after one that signed). Best effort: a row that cannot be saved
+/// keeps its older code, and the next event writes it again.
+pub(crate) fn set_sign_code(ctx: &WizardCtx, addon_id: i64, code: &str) {
+    let Ok(row) = addons::get(ctx, addon_id) else { return };
+    let mut d = detail_of(&row);
+    if d.sign_code != code {
+        d.sign_code = code.to_string();
+        let _ = save_detail(ctx, addon_id, &d);
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1054,8 +1432,10 @@ fn ensure_row(
             _ => Ok(Err(r)),
         };
     }
+    let fps = people_fps_now(ctx, op);
     let mut d = NotesDetail {
-        people_before: people_now(ctx, op),
+        people_before: fps.len() as i64,
+        before_fps: Some(fps),
         ..Default::default()
     };
     fill(&mut d);
@@ -1107,6 +1487,14 @@ pub fn gittag_on(
         d.repo = random_repo();
         d.seq = 0;
         save_detail(ctx, row.id, &d)?;
+    }
+    // B4: the first note of a new switch is a real one. With no usable
+    // note document, one event signs it first (the row is `building`, so
+    // the event finds it). When the event cannot sign, the switch still
+    // turns on, and its first note is filler with the reason.
+    if !has_usable_note_document(ctx, op) {
+        on_progress(progress(op, AddonKind::Gittag, "document", "running", ""));
+        let _ = crate::freshness::run_event(ctx, op, &mut |_| {});
     }
     let row = addons::get(ctx, row.id)?;
     on_progress(progress(op, AddonKind::Gittag, "github", "running", ""));
@@ -1248,3 +1636,7 @@ pub fn on_relay_delete(ctx: &WizardCtx, row: &AddonRow) -> AddonOutcome {
 #[cfg(test)]
 #[path = "addon_notes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "addon_notes_doc_tests.rs"]
+mod doc_tests;

@@ -22,7 +22,8 @@
 //
 // The two update-note switches (GitHub, DNS) write by themselves from
 // then on; their row says when the last write went through, or that it
-// did not and Daal will try again. Right after one is turned on, people
+// did not and Daal will try again, and whether that write carried
+// something a phone can use or was only filler, and why (LAD-6). Right after one is turned on, people
 // who already have a file are told once that they need a new one, with
 // «New files for everyone» when the page can offer it. The engine's choices (open standby, plain fallback) stay in
 // the CLI and the Rust layer; this UI never asks for them.
@@ -30,9 +31,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Sheet, StateIcon, Toggle } from '../../design/primitives';
 import { WhatIsThis } from '../Disclosure';
-import { useConfirm } from '../ui';
-import { Addons } from '../wizardCommands';
-import type { AddonKind, AddonRemoveReport, AddonRow } from './addonTypes';
+import { num, useConfirm } from '../ui';
+import { Addons, Wizard } from '../wizardCommands';
+import type { AddonKind, AddonRemoveReport, AddonRow, StandbyPromoteResult } from './addonTypes';
 import { ADDON_COPY, NOTE_KINDS, liveRow } from './addonText';
 import type { AddonCopy } from './addonText';
 import { classifyAddonError } from './addonErrors';
@@ -43,7 +44,9 @@ import type { AccountsState } from './accounts';
 import { BODY, ErrorNote, MONO, MUTED, copyText, useRun } from './addonUi';
 import { formatAgo } from '../../lib/format';
 import type { NotesDetail } from './addonTypes';
-import { addonNeed, clearAddonFailure, failedAddons, runAddon, waitsForPerson } from './wizardAddons';
+import { NOTE_FILLER_REASONS } from './addonTypes';
+import { addonNeed, clearAddonFailure, failedAddons, onNotesWritten, runAddon, waitsForPerson } from './wizardAddons';
+import { noteReadable, noteWriteFailed } from '../noteCover';
 
 export interface AddonsSectionProps {
     t: (key: string) => string;
@@ -74,7 +77,63 @@ type Open =
     | { k: 'cloudflare'; then?: AddonKind }
     | { k: 'google'; then?: AddonKind }
     | { k: 'github'; then?: AddonKind; newKey?: boolean }
-    | { k: 'code'; code: string; wrapped: boolean; plain?: string };
+    | { k: 'code'; code: string; wrapped: boolean; plain?: string; notice?: CodeNotice };
+
+/** After a switch to the standby: whether people's apps were told. */
+interface CodeNotice {
+    /** 'no': the note naming the standby did not go out (or there was no
+     *  working update route to carry it). 'maybe': the GitHub write may
+     *  or may not have gone through. null: apps were told. */
+    notTold: 'no' | 'maybe' | null;
+    /** The wizard's own words, shown raw. */
+    warnings: string[];
+}
+
+/**
+ * Were people's apps told about a switch to the standby?
+ *
+ * `priorMirrors`: refresh addresses in the signed pack read just before
+ * the switch, that is in the files people hold; null when the read
+ * failed. The wizard decides the same way from the same fact
+ * (relay_identity.rs, `prior_pack_had_refresh_addresses`).
+ *
+ * With refresh addresses, `refresh_note_published` says whether enough
+ * of them took the new pack: those people were told, whatever the
+ * GitHub note did. With none, only the GitHub note can tell them, and
+ * `refresh_note_published` then means only that the note was signed
+ * (shapes.md §2, REV2-10): `note_outcome` says whether it was written.
+ * An older app (no `note_outcome`) keeps the earlier rule. When the
+ * answer itself says the note is not surely written, silence is the
+ * costly side (the publisher may not send the code), so a failed read or
+ * a word this build does not know says "could not confirm" (R5).
+ */
+export function standbyNotTold(
+    r: Pick<StandbyPromoteResult, 'refresh_note_published' | 'note_outcome'>,
+    priorMirrors: number | null,
+): 'no' | 'maybe' | null {
+    const before = r.refresh_note_published === false ? 'no' : null;
+    if (r.note_outcome == null || (priorMirrors != null && priorMirrors > 0)) return before;
+    // Cannot tell whether people's files name refresh addresses: with
+    // some, `before` is the answer; with none, only `written` told them.
+    if (priorMirrors == null) return r.note_outcome === 'written' ? before : before ?? 'maybe';
+    switch (r.note_outcome) {
+        case 'written':
+            return null;
+        // not_written is of the first GitHub write only. The switch
+        // writes the note once more afterwards and that answer is not
+        // returned (wave-1c handoff), so it may have gone out.
+        case 'unconfirmed':
+        case 'not_written':
+            return 'maybe';
+        // '' is no GitHub switch on: with no refresh address either,
+        // nothing could tell anyone.
+        case '':
+        case 'not_signed':
+            return 'no';
+        default:
+            return before ?? 'maybe';
+    }
+}
 
 export function AddonsSection({
     t,
@@ -127,6 +186,10 @@ export function AddonsSection({
             gone = true;
         };
     }, [operatorId, generation]);
+
+    // The app-open pass wrote a note: the rows say how, so read them
+    // again rather than show the state from before the pass (S-13).
+    useEffect(() => onNotesWritten(reload), [reload]);
 
     // A Cloudflare door that waits for the relay's first person: ask
     // once per visit whether it can open now (someone may have been
@@ -233,9 +296,30 @@ export function AddonsSection({
             cancelLabel: t('pub.addons.cancel'),
         });
         if (!yes) return;
-        const r = await code.run(() => Addons.standbyPromote({ operator_id: operatorId }));
+        // The refresh addresses in the files people hold, read before the
+        // switch signs a new pack (standbyNotTold), inside the run so the
+        // buttons are already busy. A failed read is "cannot tell".
+        const prior: { mirrors: number | null } = { mirrors: null };
+        const r = await code.run(async () => {
+            try {
+                const f = await Wizard.freshnessStatus(operatorId);
+                prior.mirrors = Array.isArray(f?.mirrors_in_pack) ? f.mirrors_in_pack.length : null;
+            } catch {
+                prior.mirrors = null;
+            }
+            return Addons.standbyPromote({ operator_id: operatorId });
+        });
         reload();
-        if (r) setOpen({ k: 'code', code: r.key, wrapped: r.key_form === 'wrapped', plain: r.plain_key });
+        // What the switch could not tell apps is said on the code sheet,
+        // not thrown away (S-17).
+        if (r)
+            setOpen({
+                k: 'code',
+                code: r.key,
+                wrapped: r.key_form === 'wrapped',
+                plain: r.plain_key,
+                notice: { notTold: standbyNotTold(r, prior.mirrors), warnings: r.warnings ?? [] },
+            });
     };
 
     const standby = liveRow(rows, 'standby');
@@ -340,7 +424,7 @@ export function AddonsSection({
                 />
             )}
             {open?.k === 'code' && (
-                <CodeSheet t={t} code={open.code} wrapped={open.wrapped} plain={open.plain} onClose={() => setOpen(null)} />
+                <CodeSheet t={t} code={open.code} wrapped={open.wrapped} plain={open.plain} notice={open.notice} onClose={() => setOpen(null)} />
             )}
             {confirm.node}
         </section>
@@ -445,6 +529,9 @@ function ProtectRow({
             {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
                 <NoteStatus t={t} kind={copy.kind} detail={row.detail as NotesDetail} onFix={onFixKey} />
             )}
+            {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
+                <NoteCarries t={t} kind={copy.kind} detail={row.detail as NotesDetail} />
+            )}
 
             {!busy && phase.k !== 'failed' && newFiles && (
                 <div data-testid={`addon-${copy.kind}-new-files`} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
@@ -504,12 +591,29 @@ function ProtectRow({
 }
 
 /** The last write's code words that retrying never fixes: the person
- *  must act (a new key, the account connected again). */
-const NOTE_ACT_CODES: Record<string, 'github' | 'cloudflare'> = {
-    e_gittag_refused: 'github',
-    e_github_no_account: 'github',
-    e_dnsnote_refused: 'cloudflare',
-    e_cdn_no_token: 'cloudflare',
+ *  must act. These are the words the wizard keeps on the row (the
+ *  helper's own, or a lower-cased wizard code: shapes-1B.md §1), never a
+ *  wizard error code like E_GITTAG_REFUSED, which is never on a row
+ *  (review S-6). `key`: the sentence; `fix`: the sheet that takes a new
+ *  key, or none when a new key does not help. */
+export const NOTE_ACT_CODES: Record<string, { key: string; fix?: 'github' | 'cloudflare' }> = {
+    // GitHub: the kept key cannot do it. A new key fixes it.
+    invalid_token: { key: 'pub.addons.err.E_GITTAG_REFUSED', fix: 'github' },
+    missing_permission: { key: 'pub.addons.err.E_GITTAG_REFUSED', fix: 'github' },
+    repo_unseen: { key: 'pub.addons.err.E_GITTAG_REFUSED', fix: 'github' },
+    other_account: { key: 'pub.addons.err.E_GITTAG_REFUSED', fix: 'github' },
+    e_github_no_account: { key: 'pub.addons.err.E_GITHUB_NO_ACCOUNT', fix: 'github' },
+    // GitHub: the repository itself. A new key does not help.
+    repo_private: { key: 'pub.addons.gittag.err.repo_private' },
+    repo_archived: { key: 'pub.addons.gittag.err.repo_archived' },
+    repo_not_ours: { key: 'pub.addons.gittag.err.repo_not_ours' },
+    // Cloudflare: the key or the domain.
+    not_authorised: { key: 'pub.addons.err.E_DNSNOTE_REFUSED', fix: 'cloudflare' },
+    zone_not_found: { key: 'pub.addons.err.E_DNSNOTE_REFUSED', fix: 'cloudflare' },
+    name_taken: { key: 'pub.addons.err.E_DNSNOTE_REFUSED', fix: 'cloudflare' },
+    e_cdn_no_token: { key: 'pub.addons.err.E_CDN_NO_TOKEN', fix: 'cloudflare' },
+    // The bundled helper has no note verb: only an app update helps.
+    helper_too_old: { key: 'pub.addons.err.E_DEPLOY_TOO_OLD' },
 };
 
 /** The line for a refused GitHub write: what GitHub said is missing, or
@@ -543,18 +647,18 @@ export function NoteStatus({
     // The reader's words follow the catalogue `t` reads (as money() does).
     const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
     const ok = Number(detail?.last_ok_at_unix ?? 0);
-    const tried = Number(detail?.last_try_at_unix ?? 0);
     const code = String(detail?.last_error ?? '').toLowerCase();
-    const failed = !!code && tried >= ok;
+    const failed = noteWriteFailed(detail);
     if (!failed && ok <= 0) return null;
     const act = failed ? NOTE_ACT_CODES[code] : undefined;
     if (act) {
+        const fix = act.fix;
         return (
-            <div data-testid={`addon-${kind}-note`} data-note="act" style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
-                <p style={{ ...MUTED, color: 'var(--amber)' }}>{t(`pub.addons.err.${code.toUpperCase()}`)}</p>
-                {onFix && (
-                    <Button size="sm" variant="secondary" onClick={() => onFix(act)} dataButton={`addon-${kind}-fix-key`}>
-                        {act === 'github' ? t('pub.accounts.github.new_key') : t('pub.addons.notes.fix')}
+            <div data-testid={`addon-${kind}-note`} data-note="act" data-code={code} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+                <p style={{ ...MUTED, color: 'var(--amber)' }}>{t(act.key)}</p>
+                {onFix && fix && (
+                    <Button size="sm" variant="secondary" onClick={() => onFix(fix)} dataButton={`addon-${kind}-fix-key`}>
+                        {fix === 'github' ? t('pub.accounts.github.new_key') : t('pub.addons.notes.fix')}
                     </Button>
                 )}
             </div>
@@ -567,6 +671,132 @@ export function NoteStatus({
         <p data-testid={`addon-${kind}-note`} data-note={failed ? 'retry' : 'updated'} style={MUTED}>
             {line}
         </p>
+    );
+}
+
+/** A note older than this reaches no phone, for a row with no week
+ *  (an older build): a reader looks only at this week's names and last
+ *  week's (specs/update-ladder-v2.md §4.2). A row with its week is
+ *  judged by the week: a note of week e is found in weeks e and e+1
+ *  only, so 7 to 14 days after the write (review S-18). */
+export const GITTAG_NOTE_READABLE_SECONDS = 14 * 24 * 60 * 60;
+
+/** What the last note that went through carries, read from the row
+ *  (specs/update-ladder-v2.md §6.1). A GitHub write has two parts: the
+ *  full note (a signed document, or filler) and the micro note in the
+ *  tag (the standby key once revealed). The full note is real when it
+ *  held a document; when it did not but the tag carries the standby key,
+ *  the key still went out and the row says that, not "empty". A DNS note
+ *  never holds a document: it is real only once it carries the standby
+ *  key. Beside a real note: how many people hold a file too old to open
+ *  it (rule B7). Nothing is shown before the first write went through,
+ *  nor for a GitHub note too old for a phone to find. */
+export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kind: AddonKind; detail: NotesDetail | undefined }) {
+    const ok = Number(detail?.last_ok_at_unix ?? 0);
+    if (ok <= 0) return null;
+    // Phones no longer read a note this old, whatever it held. The "Last
+    // updated" line above still says when it was written. Both kinds.
+    if (!noteReadable(detail, Math.floor(Date.now() / 1000)).readable) return null;
+    // The last attempt failed: what the last write that went through
+    // carried may name a pack from before a move or a switch, so the row
+    // does not claim phones learn the latest file (review S-7). The retry
+    // or act line above stands alone.
+    if (noteWriteFailed(detail)) return null;
+    let real: boolean;
+    let carries: 'real' | 'key_only' | 'filler';
+    let line: string;
+    let reason = '';
+    // The bundled helper cannot sign at all: trying again never helps,
+    // only an app update does (rule B5).
+    let tooOld = false;
+    // The next step the row can name truly (L9, S-22): the signed pack
+    // file is gone from this phone, or it does not fit and needs a
+    // download address. Shown under a filler line and under key_only.
+    let nextKey: string | null = null;
+    if (kind === 'gittag') {
+        // The last signing failed (an address move whose note could not
+        // be signed): the note that went through carries the pack from
+        // before, so "this relay's latest file" would be false (REV2-5).
+        // The act line above stands alone, as after a failed write.
+        if (detail?.carried_document === true && String(detail?.sign_code ?? '') !== '') return null;
+        if (detail?.carried_document === true) {
+            real = true;
+            carries = 'real';
+            line = t('pub.addons.gittag.real');
+        } else {
+            const r = String(detail?.filler_reason ?? '');
+            // A row from an older build has no reason: say only that
+            // it was filler, never guess why.
+            reason = (NOTE_FILLER_REASONS as readonly string[]).includes(r) ? r : 'unknown';
+            tooOld = reason === 'sign_failed' && detail?.sign_code === 'helper_too_old';
+            // pack_missing is never retried by itself (addon_notes.rs
+            // due_for_document): "Daal will try again" would be false.
+            const missing = detail?.sign_code === 'pack_missing';
+            if (missing) nextKey = 'pub.addons.gittag.pack_missing';
+            else if (reason === 'pack_too_big') nextKey = 'pub.addons.gittag.next.pack_too_big';
+            if (detail?.revealed === true) {
+                real = true;
+                carries = 'key_only';
+                line = t('pub.addons.gittag.key_only');
+            } else {
+                real = false;
+                carries = 'filler';
+                line = t(
+                    tooOld || (detail?.sign_code === 'pack_missing' && reason === 'sign_failed')
+                        ? 'pub.addons.gittag.filler.unknown'
+                        : `pub.addons.gittag.filler.${reason}`,
+                );
+            }
+        }
+    } else if (kind === 'dnsnote') {
+        real = detail?.revealed === true;
+        carries = real ? 'real' : 'filler';
+        line = t(real ? 'pub.addons.dnsnote.real' : 'pub.addons.dnsnote.nothing_yet');
+    } else {
+        return null;
+    }
+    const behind = real ? Math.max(0, Math.floor(Number(detail?.people_behind ?? 0))) : 0;
+    // The reader's digits follow the catalogue `t` reads (as NoteStatus).
+    const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
+    // A GitHub note that should carry the update and does not is a
+    // problem; a DNS note with nothing to send yet is the normal state.
+    const tone = carries === 'filler' && kind === 'gittag' ? 'var(--amber)' : undefined;
+    return (
+        <div
+            data-testid={`addon-${kind}-carries`}
+            data-carries={carries}
+            data-reason={reason || undefined}
+            style={{ display: 'grid', gap: 2 }}
+        >
+            <p style={{ ...MUTED, ...(tone ? { color: tone } : {}) }}>{line}</p>
+            {tooOld && (
+                <p data-testid={`addon-${kind}-too-old`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {t('pub.addons.err.E_DEPLOY_TOO_OLD')}
+                </p>
+            )}
+            {nextKey && (
+                <p data-testid={`addon-${kind}-next`} data-next={nextKey} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {t(nextKey)}
+                </p>
+            )}
+            {/* The helper's code word, for whoever helps the publisher;
+                a code, never prose (shapes-1B.md). justifySelf keeps it
+                beside the sentence on the reading side in Persian too. */}
+            {reason === 'sign_failed' && detail?.sign_code ? (
+                <span
+                    data-testid={`addon-${kind}-sign-code`}
+                    dir="ltr"
+                    style={{ ...MONO, fontSize: 12, color: 'var(--muted)', justifySelf: 'start' }}
+                >
+                    {String(detail.sign_code)}
+                </span>
+            ) : null}
+            {behind > 0 && (
+                <p data-testid={`addon-${kind}-behind`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {behind === 1 ? t('pub.addons.notes.behind.one') : t('pub.addons.notes.behind').replace('{n}', num(locale, behind))}
+                </p>
+            )}
+        </div>
     );
 }
 
@@ -606,12 +836,14 @@ function CodeSheet({
     code: shown,
     wrapped: shownWrapped,
     plain,
+    notice,
     onClose,
 }: {
     t: (k: string) => string;
     code: string;
     wrapped: boolean;
     plain?: string;
+    notice?: CodeNotice;
     onClose: () => void;
 }) {
     const [copied, setCopied] = useState(false);
@@ -652,6 +884,25 @@ function CodeSheet({
                 <p style={BODY} data-form={wrapped ? 'wrapped' : 'plain'}>
                     {t(wrapped ? 'standby.wrap.body' : 'pub.addons.standby.key.body')}
                 </p>
+                {notice?.notTold && (
+                    <div data-testid="standby-not-told" data-told={notice.notTold}>
+                        <p style={{ ...BODY, color: 'var(--amber)' }}>
+                            {t(notice.notTold === 'maybe' ? 'pub.addons.standby.switch.maybe_not_told' : 'pub.addons.standby.switch.not_told')}
+                        </p>
+                    </div>
+                )}
+                {/* What the switch could not do is said even when people
+                    were told (S-17): refresh addresses added since the
+                    last signing may still have refused the pack. */}
+                {notice && notice.warnings.length > 0 && (
+                    <div data-testid="standby-warnings" style={{ display: 'grid', gap: 4 }}>
+                        {notice.warnings.map((w, i) => (
+                            <p key={i} dir="ltr" style={{ ...MUTED, textAlign: 'start' }}>
+                                {w}
+                            </p>
+                        ))}
+                    </div>
+                )}
                 {wrapped && plain && (
                     <div>
                         <Button

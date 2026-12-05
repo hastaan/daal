@@ -82,7 +82,7 @@ var proofOutcomes = map[string][]string{
 	// request/answer round trips, each its own client packet — a flow
 	// longer than a "grey" address's packet budget (budget rule)
 	"exchange": {"ok", "cut", "reset_after_hello", "timeout_after_hello", "connect_timeout", "connect_reset", "unreachable"},
-	"bulk":      {"fast", "slow", "connect_timeout", "connect_reset", "unreachable"},
+	"bulk":     {"fast", "slow", "connect_timeout", "connect_reset", "unreachable"},
 }
 
 // CategoryFor is the failure category the scenario declares for a family:
@@ -298,10 +298,10 @@ var proofTargets = map[string]struct{ addr, world string }{
 	"gateway":   {CensorClientIP, ""},
 	"storage":   {StorageIP, "storage"},
 	"edge-a":    {CDNEdgeA, "cdn"}, "edge-b": {CDNEdgeB, "cdn"}, "edge-c": {CDNEdgeC, "cdn"}, "edge-d": {CDNEdgeD, "cdn"},
-	"gfe":        {GoogleFrontIP, "google"},
-	"gfe2":       {GoogleFront2IP, "google"},
-	"gscript":    {GoogleScriptIP, "google"},
-	"guser":      {GoogleUserCntIP, "google"},
+	"gfe":     {GoogleFrontIP, "google"},
+	"gfe2":    {GoogleFront2IP, "google"},
+	"gscript": {GoogleScriptIP, "google"},
+	"guser":   {GoogleUserCntIP, "google"},
 }
 
 func proofTargetNames() []string {
@@ -319,7 +319,9 @@ func substVars(line string, vars map[string]string) string {
 	for k := range vars {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) || len(keys[i]) == len(keys[j]) && keys[i] < keys[j] })
+	sort.Slice(keys, func(i, j int) bool {
+		return len(keys[i]) > len(keys[j]) || len(keys[i]) == len(keys[j]) && keys[i] < keys[j]
+	})
 	for _, k := range keys {
 		line = strings.ReplaceAll(line, "$"+k, vars[k])
 	}

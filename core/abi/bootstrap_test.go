@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -57,17 +56,21 @@ func TestBootstrapABI_InstallAndStatus(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &inst); err != nil {
 		t.Fatal(err)
 	}
-	if inst.InstalledCount != 1 {
-		t.Errorf("expected 1 installed, got %+v", inst)
+	// Retired with the pointer layer: nothing pinned, nothing imported.
+	if inst.InstalledCount != 0 || inst.SkippedCount != 0 {
+		t.Errorf("expected nothing installed, got %+v", inst)
+	}
+	c := mustCore()
+	if _, err := c.store.GetPublisher(pubFP); err == nil {
+		t.Error("install seeds pinned the manifest's publisher")
+	}
+	if _, err := c.store.GetPublisher(bundle.PublisherFingerprint(rootPub).Hex); err == nil {
+		t.Error("install seeds pinned the manifest's project root")
 	}
 
-	// Status.
-	stBody, err := BootstrapStatus()
-	if err != nil {
+	// Status answers without a seed installed.
+	if _, err := BootstrapStatus(); err != nil {
 		t.Fatal(err)
-	}
-	if !strings.Contains(stBody, `"have_seeds":true`) {
-		t.Errorf("expected have_seeds:true; got %s", stBody)
 	}
 
 	// Refresh: directory pointer is bogus; we expect a non-empty Reason

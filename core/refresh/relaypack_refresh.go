@@ -31,9 +31,12 @@
 //	                    THIS publisher and does not re-home another
 //	                    publisher's routes, then hand to the importer's
 //	                    atomic swap
-//	recover             every endpoint dead → hand off to the
-//	                    bootstrap-pointer layer, which is the only
-//	                    thing left that can deliver a NEW endpoint set
+//	ladder              every endpoint dead → the update ladder
+//	                    (ladder.go) on the direct unscheduled walks.
+//	                    The bootstrap-pointer layer that used to sit
+//	                    here is retired (wave 1, LAD-3): its hosts were
+//	                    placeholders, and asking for them named the app
+//	                    to the local resolver.
 //
 // WHAT AN OBSERVER LEARNS, STATED PLAINLY
 //
@@ -129,6 +132,8 @@ const (
 	OutcomeFreshnessBundleReject = "bundle_rejected"
 	OutcomeFreshnessRebind       = "route_publisher_rebind"
 	OutcomeFreshnessAmbiguous    = "relaypack_ambiguous"
+	// OutcomeFreshnessRecovery is no longer written: the bootstrap-pointer
+	// layer is retired. Kept so audit rows of older builds still have a name.
 	OutcomeFreshnessRecovery     = "pointer_recovery"
 	OutcomeFreshnessImportFailed = "import_failed"
 	// OutcomeFreshnessCancelled: an unscheduled walk (relaypack_recover.go)
@@ -169,12 +174,6 @@ type RelayPackRefresher struct {
 
 	PerURLTimeout time.Duration
 	TotalBudget   time.Duration
-
-	// Recover is the bootstrap-pointer fallback, invoked only when
-	// every endpoint failed AND the failure was not the tunnel guard.
-	// nil means "no recovery layer wired" — the refresh simply fails,
-	// which is honest.
-	Recover func(ctx context.Context) (string, error)
 
 	// DirectDialer is the dialer the failure-triggered and on-demand
 	// kinds use when NO route is active (relaypack_recover.go). nil
@@ -247,7 +246,10 @@ type RelayPackResult struct {
 	Changed        bool   `json:"changed"`
 	Applied        bool   `json:"applied"`
 	Verdict        string `json:"verdict_kind,omitempty"`
-	Recovered      bool   `json:"pointer_recovery_attempted"`
+	// Recovered is kept for the shape of the engine's answer. The
+	// bootstrap-pointer layer it reported on is retired, so it is always
+	// false.
+	Recovered bool `json:"pointer_recovery_attempted"`
 	// Kind: "scheduled", "user", "failure", "on_demand" or "drill" (which entry
 	// point ran this attempt; relaypack_recover.go). Additive.
 	Kind string `json:"kind,omitempty"`
@@ -274,6 +276,11 @@ type RelayPackResult struct {
 	Drill map[string]DrillClass `json:"-"`
 	// drill: what the ladder saw, for RefreshDrill to finish.
 	drill *drillTrace
+	// ladderRan: the ladder got past its entry checks, even when it
+	// then had nobody to ask (EndpointsTried 0). The engine's floor
+	// keeps the stamp of such a walk (RefreshFailureTriggered): it is
+	// not a walk that never happened.
+	ladderRan bool
 }
 
 // freshnessRecord is the persisted per-pack state. Stored in
@@ -291,6 +298,12 @@ type freshnessRecord struct {
 	CurrentBundleSHA256 string            `json:"current_bundle_sha256,omitempty"`
 	HighWaterSequence   uint64            `json:"high_water_sequence,omitempty"`
 	Mirrors             []FreshnessMirror `json:"mirrors,omitempty"`
+	// HighWaterBundleSHA256 is the pack named by the document that set
+	// HighWaterSequence (P6, specs/update-ladder-v2.md §6.1). Written only
+	// in the save that raises the mark to a strictly higher sequence
+	// (adoptDocument), never at an equal one. It moves with the record on
+	// a re-key, like the rest of it. Absent in a record of an older build.
+	HighWaterBundleSHA256 string `json:"high_water_bundle_sha256,omitempty"`
 
 	// ConsecutiveFailures drives the escalating retry gap. Reset to
 	// zero by a success.
@@ -424,6 +437,28 @@ func (r *RelayPackRefresher) Targets() ([]RelayPackTarget, error) {
 	out := make([]RelayPackTarget, 0, len(all))
 	for _, t := range all {
 		if len(t.Endpoints) == 0 {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// RecoverTargets enumerates the imported RelayPacks an unscheduled walk
+// (the engine's walk after a lost route, the person's update button) can
+// do something for: those with at least one freshness endpoint, and those
+// with none whose routes hold what the update ladder needs (§6.1: a relay
+// with no mirror). refresh() decides the rest for the second kind: the
+// ladder runs only on unscheduled walks and never while a route is up.
+// The scheduler keeps Targets: its poll never walks a pack with no mirror.
+func (r *RelayPackRefresher) RecoverTargets() ([]RelayPackTarget, error) {
+	all, err := r.targetsAll()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RelayPackTarget, 0, len(all))
+	for _, t := range all {
+		if len(t.Endpoints) == 0 && r.loadLadderHeld(t.RelayPackID) == nil {
 			continue
 		}
 		out = append(out, t)
@@ -657,11 +692,26 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, false, now)
 		return res, nil
 	}
+	// tunnelRefused: the person's button while a route is up, for a pack
+	// whose only walk is one that never rides a tunnel (the ladder, or a
+	// Google mirror alone). Nothing is dialled and nothing is asked while
+	// the route is up; the file is looked at when the route stops
+	// carrying (the engine's walk) or when the person presses while not
+	// connected. The answer is not "your file has no way to get a new
+	// address", which would be false.
+	tunnelRefused := func() (RelayPackResult, error) {
+		res.Outcome = OutcomeFreshnessTunnel
+		r.refused(kind, relayPackID, now, res.Outcome)
+		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, false, now)
+		return res, ErrTunnelRequired
+	}
 	// ladderOnly: the pack names no mirror (a relay under the two-mirror
 	// floor signs its pack with none) but its routes hold what the update
 	// ladder needs. On the direct unscheduled walks the ladder is then the
-	// whole walk; every other case keeps today's early return, so an older
-	// file behaves exactly as before.
+	// whole walk. Every other case returns early with nothing dialled:
+	// no_endpoints, or tunnel_required for the person's button while a
+	// route is up. An older file (no ladder held) behaves exactly as
+	// before.
 	ladderOnly := false
 	if kind == kindDrill {
 		// The drill (drill.go) skips the mirrors: the ladder is the whole
@@ -671,7 +721,13 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		}
 		ladderOnly = true
 	} else if len(target.Endpoints) == 0 {
-		if !kind.unscheduled() || RouteActive() || r.loadLadderHeld(relayPackID) == nil {
+		if !kind.unscheduled() || r.loadLadderHeld(relayPackID) == nil {
+			return noEndpoints()
+		}
+		if RouteActive() {
+			if kind == kindOnDemand {
+				return tunnelRefused()
+			}
 			return noEndpoints()
 		}
 		ladderOnly = true
@@ -702,7 +758,12 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 	}
 	if ladderOnly && (err != nil || !ladderAllowed(kind, viaTunnel)) {
 		// Nothing to walk but the ladder, and this walk may not run it:
-		// exactly the old answer, nothing dialled.
+		// nothing dialled. The button stopped by a route that came up
+		// (the tunnel dialer, or the guard) says so; every other case
+		// keeps the old answer.
+		if kind == kindOnDemand && (viaTunnel || errors.Is(err, ErrTunnelRequired)) {
+			return tunnelRefused()
+		}
 		return noEndpoints()
 	}
 	if err != nil {
@@ -728,6 +789,12 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		// Every endpoint is a Google mirror and this walk may not
 		// reach it (frontmirror.go). Nothing goes out, so nothing is
 		// learned and nothing escalates: stamped like a refusal.
+		if kind == kindOnDemand && viaTunnel {
+			// The person's button while a route is up: the file does
+			// have a way to a new address (with the route off), so
+			// "no way" would be false.
+			return tunnelRefused()
+		}
 		res.Outcome = OutcomeFreshnessNoEndpoints
 		r.refused(kind, relayPackID, now, res.Outcome)
 		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, 0, viaTunnel, now)
@@ -757,6 +824,16 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		lr := r.runLadder(ctx, target, rec, dialer, now, networkKey, w.googleConns, mode)
 		res.Ladder = lr.classes
 		res.drill = lr.drill
+		res.ladderRan = lr.ran
+		if ladderOnly && kind != kindDrill && lr.walk.doc == nil {
+			// The only walk was the ladder: when it found nothing, a
+			// note that failed verification is the answer (rejected),
+			// as a mirror's document would be. The drill keeps its own
+			// per-class words (drill.go) and its answer of today.
+			if lr.rejected != nil {
+				err = lr.rejected
+			}
+		}
 		r.recordLadder(relayPackID, lr.classes, now)
 		ladderKey = lr.standbyAccepted
 		tried := w.tried + lr.tried
@@ -782,10 +859,14 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 	res.ViaGoogle = w.container != nil && !w.viaLadder
 	res.ViaLadder = w.viaLadder
 	res.BytesIn += int64(len(docBytes))
-	if err != nil && ladderOnly && ctx.Err() == nil && (kind != kindDrill || w.tried == 0) {
-		// The ladder found nothing: the same answer as a pack with no
-		// mirror always gave (no pointer recovery, as before). A drill
-		// that asked something and found nothing is "unreachable" below.
+	if err != nil && ladderOnly && ctx.Err() == nil && w.tried == 0 {
+		// The ladder asked nobody (every class held by its strikes, no
+		// carrier usable, or a route came up before the first): the
+		// same answer as a pack with no mirror always gave. A ladder
+		// that asked something and found nothing goes on to the common
+		// answer below, as the drill always did (L5): unreachable,
+		// rejected for a note that failed verification, or cancelled.
+		// Never "unchanged": only a verified document says that.
 		return noEndpoints()
 	}
 	if err != nil {
@@ -798,32 +879,31 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		res.Outcome = outcome
 		r.failed(kind, relayPackID, now, outcome)
 		recordAudit(r.Store, auditKindFreshness, relayPackID, outcome, res.BytesIn, viaTunnel, now)
-		if outcome == OutcomeFreshnessCancelled {
-			return res, err
-		}
-
-		// Every endpoint is gone. The pack's own endpoint set cannot
-		// fix that — replacing it requires a channel that does not
-		// depend on it. That channel is the bootstrap-pointer
-		// envelope: a project-root-signed set of directory pointers
-		// which can carry a directory whose routes bring a NEW
-		// freshness endpoint set with them.
-		//
-		// Not for the failure-triggered kind: that walk is ONE bounded
-		// direct attempt made with the route stopped (relaypack_recover.go),
-		// and the pointer layer is a second, separate egress — today to
-		// placeholder hosts (W3-1). The scheduled poll still reaches it.
-		if r.Recover != nil && kind != kindFailure && kind != kindDrill {
-			res.Recovered = true
-			if _, rErr := r.Recover(ctx); rErr == nil {
-				recordAudit(r.Store, auditKindFreshness, relayPackID,
-					OutcomeFreshnessRecovery, 0, viaTunnel, now)
-			}
-		}
+		// Every endpoint is gone and the ladder (where allowed) found
+		// nothing. There is no layer beneath: the bootstrap-pointer
+		// fallback that used to run here is retired (LAD-3, W3-1). Its
+		// hosts were placeholders, and the lookup alone named the app
+		// to whoever watches the phone's resolver.
 		return res, err
 	}
 
 	res.Changed = !equalHex(doc.CurrentBundleSHA256, rec.CurrentBundleSHA256)
+	// A container that carried the very pack the verified document
+	// names saves the second fetch (C3 for this channel). It goes
+	// through applyBundle exactly as a downloaded one would.
+	body := inlinePackFor(w.container, doc)
+	if res.Changed && body == nil && doc.IsNotesOnly() {
+		// P4 and P5 (specs/update-ladder-v2.md §6.1). The walk lets no
+		// such document through (usableDocument), so this is the second
+		// lock on the same door: a notes-only document that brings no
+		// pack is not a result. Nothing is dialled and nothing is
+		// stored, above all not the high-water mark, which would make
+		// the note that does carry the pack a rollback.
+		res.Outcome = OutcomeFreshnessUnreachable
+		r.failed(kind, relayPackID, now, res.Outcome)
+		recordAudit(r.Store, auditKindFreshness, relayPackID, res.Outcome, res.BytesIn, viaTunnel, now)
+		return res, errChannelEmpty
+	}
 	// Adopt the advertised mirror set and advance the high-water mark
 	// even on the unchanged path: both came out of a document that
 	// verified, and adopting the endpoint rotation is the point of
@@ -844,10 +924,6 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		return res, nil
 	}
 
-	// A container that carried the very pack the verified document
-	// names saves the second fetch (C3 for this channel). It goes
-	// through applyBundle exactly as a downloaded one would.
-	body := inlinePackFor(w.container, doc)
 	if body == nil {
 		body, err = r.fetchBundle(ctx, doc.CurrentSignedURL, dialer)
 		res.BytesIn += int64(len(body))
@@ -862,6 +938,16 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		return res, err
 	}
 
+	// FIRST-READ (specs/update-ladder-v2.md §6.10 question 12, answer
+	// 12): a phone that imported a person's file has never applied a
+	// pack, so the first document it reads looks "changed" even when it
+	// names the very pack that file was made from. The file's own bytes
+	// are never the pack's (the credentials are written in), so nothing
+	// from it may seed the comparison. Instead the pack is applied as any
+	// other, and what the phone holds is compared before and after: when
+	// the pack brought nothing the routes did not already hold, the
+	// answer is "no change", not "a newer file came".
+	before := r.heldSnapshot(target.PublisherID)
 	verdict, appliedPackID, applyErr := r.applyBundle(target, doc, body, now)
 	res.Verdict = verdictKindString(verdict.Kind)
 	if applyErr != nil {
@@ -882,7 +968,15 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 
 	res.Applied = true
 	res.Outcome = OutcomeFreshnessOK
+	// Written only from the SHA-256 of pack bytes that passed applyBundle
+	// (the importer checked that hash against the bytes): never from the
+	// imported file or any member outside the signed manifest.
 	rec.CurrentBundleSHA256 = doc.CurrentBundleSHA256
+	if before != nil && before.equal(r.heldSnapshot(target.PublisherID)) {
+		res.Applied = false
+		res.Changed = false
+		res.Outcome = OutcomeFreshnessUnchanged
+	}
 
 	// RE-KEY. The applied pack may carry a DIFFERENT relay_pack_id
 	// than the one we polled under — that is the normal case for every
@@ -1019,9 +1113,16 @@ func (r *RelayPackRefresher) walkEndpoints(ctx context.Context, t RelayPackTarge
 			continue
 		}
 		w.raw = raw
-		doc, err := r.verifyWalkDocument(raw, t, rec, now)
+		doc, err := r.verifyWalkDocument(raw, t, rec, now, MirrorDocumentMaxLife)
 		if err != nil {
 			lastErr = err
+			continue
+		}
+		if !usableDocument(doc, c, rec) {
+			// P3: a notes-only document with no pack for this phone. The
+			// source holds nothing for us, exactly like an empty channel:
+			// not a refusal, and nothing from it is kept.
+			lastErr = errChannelEmpty
 			continue
 		}
 		w.doc, w.container = doc, c
@@ -1036,9 +1137,11 @@ func (r *RelayPackRefresher) walkEndpoints(ctx context.Context, t RelayPackTarge
 // verifyWalkDocument is the one verification every fetched document
 // gets, whichever mirror it came from: the publisher key bound to the
 // pinned fingerprint, then the signature chain, pack id / supersedes,
-// sequence high-water mark and expiry.
+// sequence high-water mark, life by source and expiry. maxLife is the
+// limit of the source (§6.3): MirrorDocumentMaxLife from a mirror or the
+// Google channel, NoteDocumentMaxLife from a full note.
 func (r *RelayPackRefresher) verifyWalkDocument(raw []byte, t RelayPackTarget,
-	rec freshnessRecord, now time.Time) (*FreshnessDocument, error) {
+	rec freshnessRecord, now time.Time, maxLife time.Duration) (*FreshnessDocument, error) {
 
 	pub, err := PublisherKeyForFingerprint(peekPublisherPubHex(raw), t.PublisherID)
 	if err != nil {
@@ -1054,13 +1157,40 @@ func (r *RelayPackRefresher) verifyWalkDocument(raw []byte, t RelayPackTarget,
 		MinSequence:       rec.HighWaterSequence,
 		// Feeds the equal-sequence rule: a document AT the
 		// high-water mark is only acceptable while it names the
-		// bundle we are already running.
-		CurrentBundleSHA256: rec.CurrentBundleSHA256,
+		// bundle we are already running, or the one that mark was
+		// set with (P6).
+		CurrentBundleSHA256:   rec.CurrentBundleSHA256,
+		HighWaterBundleSHA256: rec.HighWaterBundleSHA256,
+		MaxLife:               maxLife,
 	})
 }
 
-// fetchBundle pulls the signed .sbp named by a verified document.
+// usableDocument is P2 of specs/update-ladder-v2.md §6.1. A document that
+// names an address is always usable (the pack can be fetched). A
+// notes-only document is usable only when (a) it names the pack the phone
+// already runs, or (b) the container it came in carries a pack whose
+// SHA-256 is the one it names. rec.CurrentBundleSHA256 is written only
+// from applied pack bytes, so nothing from an imported file feeds (a).
+func usableDocument(doc *FreshnessDocument, c *refreshContainer, rec freshnessRecord) bool {
+	if doc == nil {
+		return false
+	}
+	if !doc.IsNotesOnly() {
+		return true
+	}
+	if rec.CurrentBundleSHA256 != "" && equalHex(doc.CurrentBundleSHA256, rec.CurrentBundleSHA256) {
+		return true
+	}
+	return inlinePackFor(c, doc) != nil
+}
+
+// fetchBundle pulls the signed .sbp named by a verified document. It never
+// dials for an empty address (P4): a notes-only document's pack comes only
+// from its container.
 func (r *RelayPackRefresher) fetchBundle(ctx context.Context, url string, dialer bootstrap.Dialer) ([]byte, error) {
+	if url == "" {
+		return nil, errChannelEmpty
+	}
 	fetch := r.Fetch
 	if fetch == nil {
 		fetch = bootstrap.FetchRaw
@@ -1181,9 +1311,15 @@ func (r *RelayPackRefresher) mirrorsFromBundle(body []byte, relayPackID, publish
 // at least two providers, or the one exception D-3 allows — a single
 // appsscript mirror — so a document can never shrink a recipient down
 // to one ordinary endpoint).
+//
+// The pack the document names is recorded with the mark (P6), only when
+// the mark rises: a document at an equal sequence never changes it. An
+// empty mirror list (every notes-only document of a relay with no mirror)
+// leaves the stored set as it is (§6.11).
 func (r *RelayPackRefresher) adoptDocument(relayPackID string, rec *freshnessRecord, doc *FreshnessDocument) {
 	if doc.Sequence > rec.HighWaterSequence {
 		rec.HighWaterSequence = doc.Sequence
+		rec.HighWaterBundleSHA256 = doc.CurrentBundleSHA256
 	}
 	if len(doc.Mirrors) > 0 {
 		if set, err := ValidateMirrorSet(doc.Mirrors); err == nil {
@@ -1274,7 +1410,9 @@ func isVerificationError(err error) bool {
 		errors.Is(err, ErrFreshnessExpired) ||
 		errors.Is(err, ErrFreshnessRollback) ||
 		errors.Is(err, ErrFreshnessWrongPack) ||
-		errors.Is(err, ErrFreshnessPublisher)
+		errors.Is(err, ErrFreshnessPublisher) ||
+		errors.Is(err, ErrFreshnessLifeTooLong) ||
+		errors.Is(err, ErrFreshnessFromFuture)
 }
 
 // newByteReaderAt adapts a byte slice to io.ReaderAt for ParseSBP
@@ -1295,3 +1433,66 @@ func (r *byteReaderAt) ReadAt(p []byte, off int64) (int, error) {
 }
 
 var errReaderEOF = errors.New("EOF")
+
+// heldRoute is what one stored route holds that a pack can change: the
+// signed parts only. The profile is left out on purpose: it carries the
+// person's credentials, which a pack never brings, and its bytes are
+// re-rendered on every merge.
+type heldRoute struct {
+	relayPackID string
+	expiresAt   string
+	engineCfg   string
+	trustState  string
+	endpoint    string
+	signedAt    string
+	standby     string
+}
+
+// heldRoutes is the snapshot heldSnapshot takes, by route id.
+type heldRoutes map[string]heldRoute
+
+// heldSnapshot reads what the phone holds for one publisher's routes, for
+// the FIRST-READ comparison in refresh(). nil when the store cannot be
+// read: the caller then reports what the importer did, as before.
+func (r *RelayPackRefresher) heldSnapshot(publisherID string) heldRoutes {
+	if r.Store == nil {
+		return nil
+	}
+	rows, err := r.Store.ListRoutes()
+	if err != nil {
+		return nil
+	}
+	out := heldRoutes{}
+	for _, row := range rows {
+		if !equalHex(row.PublisherID, publisherID) {
+			continue
+		}
+		get := func(key string) string {
+			b, _ := r.Store.GetSecret(key)
+			return string(b)
+		}
+		out[row.RouteID] = heldRoute{
+			relayPackID: row.RelayPackID,
+			expiresAt:   row.ExpiresAt,
+			engineCfg:   row.FamilySpecificConfigJSON,
+			trustState:  row.TrustState,
+			endpoint:    get(trust.RouteEndpointKey(row.RouteID)),
+			signedAt:    get(trust.RouteEndpointSignedAtKey(row.RouteID)),
+			standby:     get(bundle.StandbyStoreKey(row.RouteID)),
+		}
+	}
+	return out
+}
+
+// equal: the same routes, each holding the same signed parts.
+func (h heldRoutes) equal(o heldRoutes) bool {
+	if h == nil || o == nil || len(h) != len(o) {
+		return false
+	}
+	for id, a := range h {
+		if b, ok := o[id]; !ok || a != b {
+			return false
+		}
+	}
+	return true
+}

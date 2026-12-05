@@ -293,6 +293,9 @@ pub fn recipient_provision(
     // waits for its door: this person is someone to let in. Never fails
     // the add.
     crate::addon_cdn::after_person_added(ctx, operator_id);
+    // A person added whose file could not be made yet is one more
+    // person behind on the note rows.
+    crate::addon_notes::refresh_people_behind(ctx, operator_id);
     Ok(summary)
 }
 
@@ -641,6 +644,11 @@ pub fn recipient_revoke(
     ctx.db
         .mark_recipient_revoked(recipient_id, resp.revoked_at_unix)
         .map_err(WizardError::Db)?;
+    // A removal moves the relay to the next people generation: everyone
+    // left is behind until they get a new file, and the note rows must
+    // say so now, not at the next note write (the address-change sheet
+    // reads this number before a move; review W1B-RUI2-1).
+    crate::addon_notes::refresh_people_behind(ctx, operator_id);
     let updated = ctx
         .db
         .get_recipient(operator_id, recipient_id)

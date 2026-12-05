@@ -182,75 +182,32 @@ type RefreshResult struct {
 	PointersRotated bool `json:"pointers_rotated"`
 }
 
-// Refresh fetches a Tier-3 bootstrap directory through whichever dialer
-// the provider was configured with. It tries primary pointers in order,
-// then falls back to the fallback set. On success the directory's routes
-// are imported and any existing Tier-2 seeds are demoted to fallback-only.
+// ReasonRetired is RefreshResult.Reason for every call of Refresh.
+const ReasonRetired = "retired"
+
+// ErrPointerLayerRetired is what Refresh returns. It is not a failure to
+// retry: there is nothing left to try.
+var ErrPointerLayerRetired = errors.New("bootstrap: the pointer layer is retired")
+
+// Refresh used to fetch a Tier-3 bootstrap directory from the embedded
+// pointer hosts. The layer is retired (wave 1: LAD-3, LAD-3B, M-BOOT-DNS,
+// W3-1). Its two hosts were the placeholders bootstrap-primary.daal.example
+// and its fallback twin, so no fetch could ever succeed, and every try
+// asked the phone's own resolver, in the clear, for a name with the app's
+// name in it: once a minute from the scheduler on a desktop with no route,
+// and again from every failed freshness walk. A project-wide directory does
+// not fit relays that families run for themselves; the update ladder is
+// the layer beneath the mirrors now.
+//
+// So Refresh dials nothing, looks up nothing, and pins nothing: it no
+// longer pins the fixture "official" publishers either, which it used to
+// do on the first scheduler tick. This is the lowest layer every caller
+// goes through (the freshness walk, the scheduler's bootstrap task, the
+// developer button), so the fix holds for all of them. The engine call
+// keeps its name and answers {"reason":"retired"}.
 func (p *Provider) Refresh(ctx context.Context, timeout time.Duration) (RefreshResult, error) {
-	if err := p.PinTier1(); err != nil {
-		return RefreshResult{}, err
-	}
-	now := p.now()
-
-	// Use the EFFECTIVE pointer sets — persisted rotation overlaid on
-	// the embedded ones — not the embedded sets alone. Embedded
-	// pointers expire (Tier-1 sets carry a valid_until), and a build
-	// old enough for both sets to have lapsed would otherwise refuse
-	// to fetch at all, which is exactly the device that most needs
-	// the rotation it has already been handed. This is the read side
-	// of PersistPointerRotation below; the two together are the
-	// bootstrap-pointer recovery layer that Step 8's freshness path
-	// falls through to when every mirror is blocked.
-	primary, fallback := EffectivePointerSets(p.store, p.manifest)
-	if err := VerifyPointerSet(primary, p.manifest.ProjectRootPub, now); err != nil {
-		return RefreshResult{Reason: "primary_pointers_invalid: " + err.Error()},
-			fmt.Errorf("bootstrap: primary pointers invalid: %w", err)
-	}
-	if err := VerifyPointerSet(fallback, p.manifest.ProjectRootPub, now); err != nil {
-		return RefreshResult{Reason: "fallback_pointers_invalid: " + err.Error()},
-			fmt.Errorf("bootstrap: fallback pointers invalid: %w", err)
-	}
-
-	dialer := p.dialerFn()
-	tryOrder := append([]Pointer{}, primary.Pointers...)
-	tryOrder = append(tryOrder, fallback.Pointers...)
-
-	var lastErr error
-	for _, ptr := range tryOrder {
-		fr, err := Fetch(ctx, ptr.URL, ptr.ExpectedPublisherFingerprintHex, dialer, timeout)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		// Apply.
-		added, updated, expiresAt, err := p.applyDirectory(fr.Bytes, now)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		// Demote Tier-2 seeds.
-		_ = p.demoteTier2(now)
-		// Persist any pointer-rotation envelope this directory
-		// carried. This is the write side of the recovery layer: it
-		// is how a device that can still reach ONE pointer today
-		// learns the pointers it will need tomorrow. Failure is
-		// deliberately non-fatal — the directory fetch already
-		// succeeded, and losing an opportunistic pointer upgrade must
-		// not turn a good refresh into a failed one.
-		rotated, _ := p.persistPointerRotation(fr.Bytes, now)
-		return RefreshResult{
-			DirectoryFetched: true,
-			PointerUsed:      ptr.URL,
-			ExpiresAt:        expiresAt,
-			RoutesAdded:      added,
-			RoutesUpdated:    updated,
-			PointersRotated:  rotated,
-		}, nil
-	}
-	if lastErr == nil {
-		lastErr = errors.New("bootstrap: no pointers configured")
-	}
-	return RefreshResult{Reason: lastErr.Error()}, lastErr
+	_, _ = ctx, timeout
+	return RefreshResult{Reason: ReasonRetired}, ErrPointerLayerRetired
 }
 
 // applyDirectory imports a directory .sbp into the store. The bundle's
@@ -297,19 +254,6 @@ func (p *Provider) applyDirectory(body []byte, now time.Time) (added, updated in
 		}
 	}
 	return added, updated, expiresAt, nil
-}
-
-// persistPointerRotation applies the rotation envelope a directory
-// bundle carried, if any. See directory_rotation.go for why extracting
-// it from an unsigned archive slot is safe (every inner PointerSet
-// carries its own project-root signature, and the persist step refuses
-// anything that does not extend the window we already hold).
-func (p *Provider) persistPointerRotation(body []byte, now time.Time) (bool, error) {
-	parsed, err := bundle.ParseSBP(bytesReader(body), int64(len(body)))
-	if err != nil {
-		return false, err
-	}
-	return ApplyDirectoryPointerRotation(p.store, body, parsed.Manifest, p.manifest, now)
 }
 
 // demoteTier2 sets a UserNote marker on every Tier-2 route so the path

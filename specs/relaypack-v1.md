@@ -550,7 +550,7 @@ therefore recorded as history, not as an accepted alternative.**
   "supersedes":            ["<pack id this document ALSO governs>", "..."],
   "sequence":              1747219200,
   "current_bundle_sha256": "<hex>",
-  "current_signed_url":    "https://<frp-static-host>/<bundle-name>.sbp",
+  "current_signed_url":    "https://<frp-static-host>/<bundle-name>.sbp",  // or "" (notes-only)
   "last_modified":         "2026-05-14T12:34:56Z",
   "not_after":             "2026-05-17T12:34:56Z",
   "mirrors":               [{"url": "https://..."}, ...],
@@ -587,9 +587,29 @@ attackable:
   high-water mark is accepted only while it names the bundle
   already installed (`CurrentBundleSHA256`), because the counter's
   granularity lets two same-second documents share a value.
+- **`current_signed_url`** (amended 2026-12-04,
+  `specs/update-ladder-v2.md` §6.1) — the https address of the pack, or
+  the empty string. The member is always present (never `omitempty`);
+  a reader treats a missing member like an empty one. A value that is
+  not empty must be an `https` URL with a host. An empty one makes a
+  **notes-only document**: the pack travels beside it in the same
+  container (a full note, or the Google channel's `daal-refresh-v2`
+  container), and a recipient never dials for it. A notes-only document
+  is usable only when it names the pack the device already runs, or
+  when its container carries a pack whose SHA-256 equals
+  `current_bundle_sha256`; otherwise it is not a result and nothing is
+  stored. The helper signs one with `sign-freshness` (no
+  `--current-signed-url`), or with `publish-freshness` only when the
+  Google channel is the one target and the pack goes with it. An
+  ordinary mirror never gets one: it serves a bare document.
 - **`not_after`** — signed expiry, so a captured document cannot
   freeze a recipient indefinitely. Mirror documents are bounded by
-  the enclosing bundle's expiry.
+  the enclosing bundle's expiry. Amended 2026-12-04
+  (`specs/update-ladder-v2.md` §6.3): `not_after − last_modified` is at
+  most 96 hours for a document read from a mirror or from the Google
+  channel, and at most 384 hours for one read from a full note. The
+  helper never signs longer: `publish-freshness --ttl-hours` stops at 96
+  (default 72), `sign-freshness --ttl-hours` at 384 (default 360).
 - **`mirrors[]`** — the endpoint set to poll on the NEXT cycle, so a
   publisher can retire a burned freshness host without
   re-delivering a pack. A degraded set (single provider, or
@@ -711,6 +731,14 @@ read by nothing.)
   `current_bundle_sha256`, and then goes through the same merge as a
   pack fetched from `current_signed_url` (rules 3–4 of "Recipient
   rules"); `current_signed_url` is not fetched.
+- Amended 2026-12-04 (`specs/update-ladder-v2.md` §6.1, §6.6): when the
+  document is notes-only (empty `current_signed_url`), `pack` is not
+  optional. The publisher never writes such a container without the
+  pack: a pack that does not fit stops `publish-freshness` before any
+  upload (exit 3, `pack_too_big` on stderr), and the backend has no
+  fallback to a container without it. A recipient that finds a
+  notes-only document without its pack treats the slot as holding
+  nothing new.
 - `standby_key` is accepted only when it matches a held route's
   `_standby.commit` (after the pack, if any, was applied). It is the 26
   symbols run together, upper case, the last symbol's two padding bits

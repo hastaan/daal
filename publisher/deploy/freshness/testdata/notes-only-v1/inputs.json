@@ -1,0 +1,40 @@
+{
+  "about": "specs/update-ladder-v2.md §6.8. The publisher root key is the Ed25519 key whose seed is the 32 bytes 00 01 .. 1f; the update secret is u (people) of §5. No private key is in this file.",
+  "app_slot": "aaaaaaaaaaaaaaaa",
+  "epoch": 2970,
+  "last_modified": "2026-12-07T12:00:00Z",
+  "min_sequence": 0,
+  "not_after": "2026-12-22T12:00:00Z",
+  "now_unix": 1796644800,
+  "pack": {
+    "bytes": 5289,
+    "file": "pack.sbp",
+    "public_ip": "203.0.113.201",
+    "relay_pack_id": "rp-bd0db5bce893659624878181b16b0002",
+    "sha256": "1dcd47b70a83f3550bf868e795d4a4d5bb39fc6ffefcfa10dbeba7c979cc60e8",
+    "signed_at_unix": 1796644800
+  },
+  "pack_prev": {
+    "bytes": 5247,
+    "file": "pack-prev.sbp",
+    "relay_pack_id": "rp-ce01b099781cc3509d2662a838448fd7",
+    "sha256": "71cc70db69a0f26ef1bcb6710bcd9034c79c4117bff53e91c0ec03a568acb78a",
+    "signed_at_unix": 1796558400
+  },
+  "publisher_pub_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "recipient": {
+    "file": "recipient.sbp",
+    "of": "pack-prev.sbp",
+    "sha256": "ae40632e7dcc1abfbf1c0ab0e0dfbdbbbb3637250a5eb4ad5e36109b6b671234"
+  },
+  "sequence": 1796644800,
+  "slot": "opgkzxkc3nb4tqx4",
+  "too_big": {
+    "pack": "47011 zero bytes",
+    "pack_max": 47010,
+    "sha256": "ea1bf9728412350a29e113f615697a2f5f0a647109cd23a3999398fcb896cac4"
+  },
+  "ttl_hours": 360,
+  "update_audience": "people",
+  "update_secret_hex": "92b41abddf99cd530b5f2603f924f47059d1614d763b9aa012b71e39870ca072"
+}

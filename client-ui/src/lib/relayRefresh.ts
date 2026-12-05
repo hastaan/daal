@@ -15,6 +15,7 @@ export type RefreshOutcome =
     | 'no_endpoints'
     | 'unknown_pack'
     | 'in_progress'
+    | 'cancelled'
     | 'unavailable';
 
 export interface RefreshAnswer {
@@ -32,6 +33,10 @@ const KNOWN: ReadonlySet<string> = new Set([
     'no_endpoints',
     'unknown_pack',
     'in_progress',
+    // A connect, a disconnect, a route picked by hand or shutdown cut the
+    // walk short (core/abi/relaypack_recover.go). Not "this version
+    // cannot check".
+    'cancelled',
 ]);
 
 export function parseRefresh(body: string): RefreshAnswer {
@@ -44,6 +49,12 @@ export function parseRefresh(body: string): RefreshAnswer {
         return { outcome: 'unavailable', retryAfterS: 0 };
     }
 }
+
+/** How long the "Looking for a new address…" toast stays: 0 = until the
+ *  answer replaces it. A walk for a file with no mirror runs the ladder,
+ *  up to about 175 s per file and three files (core/refresh ladder.go
+ *  ladderBudget), so any fixed time would end before the walk (E5). */
+export const LOOKING_TOAST_MS = 0;
 
 /** "" = every held relay file. Never throws: an old engine or a failed
  *  call is 'unavailable'. */
@@ -70,6 +81,8 @@ export function refreshMessage(a: RefreshAnswer): { key: string; tone: 'good' | 
         case 'no_endpoints':
         case 'unknown_pack':
             return { key: 'files.refresh.no_channel', tone: 'neutral' };
+        case 'cancelled':
+            return { key: 'files.check.cancelled', tone: 'neutral' };
         case 'rejected':
             return { key: 'files.refresh.rejected', tone: 'bad' };
         case 'unreachable':

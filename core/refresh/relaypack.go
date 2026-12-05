@@ -167,6 +167,34 @@ var ErrFreshnessWrongPack = errors.New("freshness document is for a different re
 // fingerprint of the routes being refreshed.
 var ErrFreshnessPublisher = errors.New("freshness document is not signed by this route's publisher")
 
+// ErrFreshnessLifeTooLong is returned when a document's not_after lies
+// further after its last_modified than the place it was read from allows
+// (specs/update-ladder-v2.md §6.3). Both dates are signed, so the phone's
+// clock plays no part. Without it a captured document with a far end date
+// could hold a phone on an old pack for as long as its signer chose.
+var ErrFreshnessLifeTooLong = errors.New("freshness document lives longer than its source allows")
+
+// ErrFreshnessFromFuture is returned when a document's last_modified lies
+// more than MaxDocumentAhead after the phone's clock (§6.3). The life check
+// compares two dates from the publisher's clock, so a publisher whose clock
+// is a year ahead would otherwise sign a document that lives a year.
+var ErrFreshnessFromFuture = errors.New("freshness document is dated too far in the future")
+
+// The life limits of §6.3, by where the document was read. A mirror or the
+// Google channel is a public address: anyone who captured a document can
+// serve it again there, so its life is short. A full note is read only by
+// those who hold the update secret, and must outlive a publisher who does
+// not open the app for two weeks.
+const (
+	// MirrorDocumentMaxLife: 72 hours of the signer plus one day.
+	MirrorDocumentMaxLife = 96 * time.Hour
+	// NoteDocumentMaxLife: 360 hours of the signer plus one day.
+	NoteDocumentMaxLife = 384 * time.Hour
+	// MaxDocumentAhead: the furthest a document's last_modified may lie
+	// after the phone's clock.
+	MaxDocumentAhead = 30 * 24 * time.Hour
+)
+
 // FreshnessOutcome is the structured result of one document fetch.
 type FreshnessOutcome struct {
 	// FetchedAt is the wall-clock at fetch completion.
@@ -262,8 +290,21 @@ type FreshnessVerifyOpts struct {
 	// who captured the earlier one can walk the device back onto the
 	// pre-rotation bundle with the publisher's own valid signature.
 	// A document AT the high-water mark is therefore accepted only
-	// while it names the bundle already installed.
+	// while it names the bundle already installed, or HighWaterBundleSHA256.
 	CurrentBundleSHA256 string
+	// HighWaterBundleSHA256 is the pack the document that set MinSequence
+	// named (P6 of specs/update-ladder-v2.md §6.1). When set, a document at
+	// exactly MinSequence is accepted only if it names the installed pack
+	// or this one. It lets the same (sequence, pack) pair be read again
+	// after the pack download failed, and it closes the pass a phone that
+	// never applied a pack had (an empty installed hash). Empty means a
+	// record written by an older build: today's rule applies.
+	HighWaterBundleSHA256 string
+	// MaxLife is the longest not_after − last_modified the source the
+	// document was read from allows (§6.3): MirrorDocumentMaxLife for a
+	// mirror or the Google channel, NoteDocumentMaxLife for a full note.
+	// Zero means MirrorDocumentMaxLife, so a caller that forgets is strict.
+	MaxLife time.Duration
 	// ClockSkew tolerance on not_after; defaults to 10 minutes.
 	ClockSkew time.Duration
 }
@@ -356,13 +397,18 @@ func VerifyFreshnessDocument(raw []byte, opts FreshnessVerifyOpts) (*FreshnessDo
 	if doc.Kind != FreshnessKind {
 		return nil, ErrFreshnessVersion
 	}
-	if doc.RelayPackID == "" || !isSHA256Hex(doc.CurrentBundleSHA256) ||
-		doc.CurrentSignedURL == "" || doc.PublisherPubHex == "" {
+	if doc.RelayPackID == "" || !isSHA256Hex(doc.CurrentBundleSHA256) || doc.PublisherPubHex == "" {
 		return nil, errors.New("freshness: required fields missing")
 	}
-	u, err := url.Parse(doc.CurrentSignedURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("freshness: current_signed_url must be https")
+	// An empty (or missing) current_signed_url is a notes-only document
+	// (§6.1 P1): the pack travels beside it in the same container, and
+	// nothing may ever be dialled for it (IsNotesOnly). Any other value is
+	// held to https with a host, as before.
+	if doc.CurrentSignedURL != "" {
+		u, err := url.Parse(doc.CurrentSignedURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, errors.New("freshness: current_signed_url must be https")
+		}
 	}
 	if _, err := time.Parse(time.RFC3339, doc.LastModified); err != nil {
 		return nil, fmt.Errorf("freshness last_modified: %w", err)
@@ -398,12 +444,27 @@ func VerifyFreshnessDocument(raw []byte, opts FreshnessVerifyOpts) (*FreshnessDo
 		return nil, errors.New("freshness: sequence must be > 0")
 	}
 	if err := checkFreshnessSequence(doc.Sequence, doc.CurrentBundleSHA256,
-		opts.MinSequence, opts.CurrentBundleSHA256); err != nil {
+		opts.MinSequence, opts.CurrentBundleSHA256, opts.HighWaterBundleSHA256); err != nil {
 		return nil, err
 	}
 	notAfter, err := time.Parse(time.RFC3339, doc.NotAfter)
 	if err != nil {
 		return nil, fmt.Errorf("freshness not_after: %w", err)
+	}
+	// §6.3: the life by source, then the date, both before not_after. The
+	// order matters for wave 4: a document refused "for its date only" is
+	// one that passed these two and failed only not_after.
+	lastModified, _ := time.Parse(time.RFC3339, doc.LastModified) // parsed above
+	maxLife := opts.MaxLife
+	if maxLife <= 0 {
+		maxLife = MirrorDocumentMaxLife
+	}
+	if notAfter.Sub(lastModified) > maxLife {
+		return nil, fmt.Errorf("%w: %s to %s, at most %s here",
+			ErrFreshnessLifeTooLong, doc.LastModified, doc.NotAfter, maxLife)
+	}
+	if lastModified.Sub(now) > MaxDocumentAhead {
+		return nil, fmt.Errorf("%w: dated %s", ErrFreshnessFromFuture, doc.LastModified)
 	}
 	if now.After(notAfter.Add(skew)) {
 		return nil, fmt.Errorf("%w at %s", ErrFreshnessExpired, doc.NotAfter)
@@ -444,15 +505,30 @@ func documentGoverns(doc *FreshnessDocument, installed string) bool {
 // publisher/deploy/freshness.checkSequence.
 //
 // `>` when the document names a different bundle, `>=` when it names
-// the one already installed. See FreshnessVerifyOpts.CurrentBundleSHA256.
-func checkFreshnessSequence(docSeq uint64, docBundle string, minSeq uint64, haveBundle string) error {
+// the one already installed or the one the high-water mark was set with
+// (P6). See FreshnessVerifyOpts.CurrentBundleSHA256 and
+// HighWaterBundleSHA256.
+func checkFreshnessSequence(docSeq uint64, docBundle string, minSeq uint64, haveBundle, highWaterBundle string) error {
 	if docSeq > minSeq {
 		return nil
 	}
 	if docSeq < minSeq {
 		return fmt.Errorf("%w: got %d, have %d", ErrFreshnessRollback, docSeq, minSeq)
 	}
-	if haveBundle == "" || equalHex(docBundle, haveBundle) {
+	if haveBundle != "" && equalHex(docBundle, haveBundle) {
+		return nil
+	}
+	if highWaterBundle != "" {
+		// The record knows which pack this sequence was first verified
+		// with: only that pair passes, also on a phone that never applied
+		// a pack (empty haveBundle).
+		if equalHex(docBundle, highWaterBundle) {
+			return nil
+		}
+		return fmt.Errorf("%w: sequence %d was already used for a different bundle", ErrFreshnessRollback, docSeq)
+	}
+	// A record from an older build has no recorded pack: today's rule.
+	if haveBundle == "" {
 		return nil
 	}
 	return fmt.Errorf("%w: sequence %d was already used for a different bundle", ErrFreshnessRollback, docSeq)
@@ -816,6 +892,11 @@ func writeCanonical(buf *bytes.Buffer, value any) error {
 	}
 	return nil
 }
+
+// IsNotesOnly reports whether a verified document names no address for
+// its pack (§6.1): the pack can come only from the container the document
+// travelled in. Nothing is ever dialled for such a document.
+func (d *FreshnessDocument) IsNotesOnly() bool { return d != nil && d.CurrentSignedURL == "" }
 
 func equalHex(a, b string) bool {
 	if len(a) != len(b) {

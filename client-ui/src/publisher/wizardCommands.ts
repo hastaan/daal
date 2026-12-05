@@ -220,6 +220,9 @@ export type PublisherErrorCode =
     | 'E_RELAY_USER_IN_LIST'
     // Optional add-ons. See `Addons` below.
     | 'E_NOT_BUILT'
+    // A failed rotation (`wizard_rotate_execute`, shapes.md §1d).
+    | 'E_ADDRESS_MOVE_UNDONE'
+    | 'E_ROTATION_NOT_RECORDED'
     | null;
 
 const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
@@ -299,6 +302,15 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     // whose code has not landed in this build. Nothing was changed; not
     // retryable. The card says "in development", never a raw error.
     'E_NOT_BUILT',
+    // An address move (L3) that failed after its new address landed and
+    // was undone: the relay keeps its old address. The tail is
+    // `<cause> <reason>: ...`; failureText names the next step from the
+    // two words.
+    'E_ADDRESS_MOVE_UNDONE',
+    // A rotation that failed after its update was published: it stands,
+    // and no history row was written. The tail is
+    // `<level> <floating-IP id> <address>: ...`, `-` for an empty one.
+    'E_ROTATION_NOT_RECORDED',
 ];
 
 /** The server id carried by an `E_SERVER_EXISTS: <id> ...` rejection,
@@ -505,9 +517,15 @@ export interface PublishOutcome {
  *
  * `blocked_reason` is non-empty when the run could not even be
  * attempted; it is a stable token ("no_signed_pack" | "no_pack_url" |
- * "too_few_providers") so the UI can point at the field that fixes it.
+ * "too_few_providers" | "signed_pack_changed" | "pack_too_big" |
+ * "sign_failed") so the UI can point at the field that fixes it.
  * When it is empty the CLI ran, and the per-provider truth is in
  * `results` — including the case where every one of them failed.
+ *
+ * A relay with a GitHub note switch signs a note document in the same
+ * run (specs/update-ladder-v2.md §6.1 B6). When the upload could not
+ * run but the note was signed, `blocked_reason` is empty, `results` is
+ * empty and `mirrors_skipped` says why no mirror was updated.
  */
 export interface PublishReport {
     results: PublishOutcome[];
@@ -516,6 +534,14 @@ export interface PublishReport {
     sequence: number;
     not_after: string;
     blocked_reason: string;
+    /** A note document was signed in this run. Absent from an older app. */
+    note_signed?: boolean;
+    /** The helper's code when the note document was asked for and not
+     *  signed; '' when signed or not asked for. */
+    note_sign_code?: string;
+    /** 'no_pack_url' | 'too_few_providers' when the upload did not run;
+     *  '' when it ran. */
+    mirrors_skipped?: string;
 }
 
 export interface OperatorState {
@@ -869,6 +895,18 @@ export interface RotateExecuteOutput {
      *  nothing is attempted. Verified on hardware 2026-08-18: the
      *  primary and the new floating IP both answered TLS afterwards. */
     prior_address_still_serves?: string | null;
+    /** Same length as `warnings`: the stable code of each warning, ''
+     *  where there is none (build/finish/wave-1b/shapes.md §1a). Absent
+     *  from an older app. */
+    warning_codes?: string[];
+    /** Same length as `warnings`: the reason word of each warning. */
+    warning_reasons?: string[];
+    /** What this rotation did to the relay's GitHub note: '' (no switch
+     *  on, or nothing published), 'written', 'unconfirmed',
+     *  'not_written', 'not_signed' (shapes.md §1b). */
+    note_outcome?: string;
+    /** The word behind a `note_outcome` other than 'written'. */
+    note_reason?: string;
 }
 
 /**

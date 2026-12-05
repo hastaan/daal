@@ -206,6 +206,25 @@ func plan(in *PublishInput, now time.Time, headBucket int) (*planned, error) {
 	return p, nil
 }
 
+// NoteFile is the file n that Publish would write for in, made with no
+// call to GitHub: the same validation, slot and seal. in.Now picks the
+// epoch. It exists so the shared test vector of
+// specs/update-ladder-v2.md §6.8 is made by the writer's own code.
+func NoteFile(in PublishInput) ([]byte, error) {
+	if err := in.validate(); err != nil {
+		return nil, err
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	p, err := plan(&in, now, 0)
+	if err != nil {
+		return nil, err
+	}
+	return p.files[FileNote], nil
+}
+
 // Publish writes one publish (docs/update-ladder-v2.md §4.1):
 //
 //  1. EnsureRepo (create public if missing, first go.mod);

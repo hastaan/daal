@@ -118,6 +118,13 @@ pub const HEADER_LEN: usize = 76;
 pub const MAX_CIPHERTEXT: u64 = 64 * 1024 * 1024;
 pub const PAYLOAD_KIND: &str = "daal.publisher-backup";
 pub const PAYLOAD_VERSION: i64 = 1;
+/// The contents version of a backup that holds a list of a relay's
+/// earlier pack ids (`freshness::pack_ids_before_alias`). A build from
+/// before those lists reads version 1 only, and would call such a file
+/// damaged for the key name it does not know; with 2 it says the file
+/// is from a newer app, which is true (review W1B-BACKUP-1). A backup
+/// without a list stays version 1, byte for byte as before.
+pub const PAYLOAD_VERSION_PACK_IDS: i64 = 2;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The confirmed recovery words' entropy (16 bytes).
@@ -1012,7 +1019,10 @@ fn report_aliases(tables: &BTreeMap<String, TableDump>) -> Vec<String> {
             let id = ops.get(r, "id").as_i64();
             crate::report_key::optional_aliases(id)
                 .into_iter()
-                .chain([crate::addon_standby::update_state_alias(id)])
+                .chain([
+                    crate::addon_standby::update_state_alias(id),
+                    crate::freshness::pack_ids_before_alias(id),
+                ])
         })
         .collect()
 }
@@ -1084,7 +1094,10 @@ fn collect_state(ctx: &WizardCtx, mode: SecretMode) -> Result<Snapshot> {
         .flat_map(|id| {
             crate::report_key::optional_aliases(id)
                 .into_iter()
-                .chain([crate::addon_standby::update_state_alias(id)])
+                .chain([
+                    crate::addon_standby::update_state_alias(id),
+                    crate::freshness::pack_ids_before_alias(id),
+                ])
         })
         .chain(account_aliases())
         .collect::<Vec<_>>();
@@ -1210,6 +1223,9 @@ pub fn state_digest(ctx: &WizardCtx) -> Result<String> {
     Ok(digest_of(&collect_state(ctx, SecretMode::Lenient)?))
 }
 
+/// The alias prefix of `freshness::pack_ids_before_alias`.
+const PACK_IDS_BEFORE_PREFIX: &str = "daal.pack_ids_before.";
+
 fn payload_bytes(s: &Snapshot, created_at: i64) -> Zeroizing<Vec<u8>> {
     let mut tables = serde_json::Map::new();
     for &t in INCLUDED_TABLES {
@@ -1232,9 +1248,13 @@ fn payload_bytes(s: &Snapshot, created_at: i64) -> Zeroizing<Vec<u8>> {
         .iter()
         .map(|f| json!({ "area": f.area.as_str(), "rel": f.rel, "b64": B64.encode(&f.bytes[..]) }))
         .collect();
+    let holds_pack_ids = s
+        .secrets
+        .iter()
+        .any(|(a, _)| a.starts_with(PACK_IDS_BEFORE_PREFIX));
     let doc = json!({
         "kind": PAYLOAD_KIND,
-        "payload_version": PAYLOAD_VERSION,
+        "payload_version": if holds_pack_ids { PAYLOAD_VERSION_PACK_IDS } else { PAYLOAD_VERSION },
         "created_at_unix": created_at,
         "app_version": APP_VERSION,
         "db_schema_version": crate::operator_db::current_schema_version(),
@@ -1341,7 +1361,7 @@ fn parse_payload(ctx: &WizardCtx, pt: &[u8]) -> Result<Parsed> {
         return Err(damaged("the contents are not a publisher backup"));
     }
     match o.get("payload_version").and_then(Value::as_i64) {
-        Some(PAYLOAD_VERSION) => {}
+        Some(PAYLOAD_VERSION) | Some(PAYLOAD_VERSION_PACK_IDS) => {}
         Some(v) => return Err(coded(E_BACKUP_NEWER, format!("contents version {v}"))),
         None => return Err(damaged("the contents have no version")),
     }

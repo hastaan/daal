@@ -149,7 +149,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use crate::cli_bridge::{FreshnessUploadArgs, ProgressEvent, PublishFreshnessArgs};
+use crate::cli_bridge::{
+    FreshnessUploadArgs, ProgressEvent, PublishFreshnessArgs, SignFreshnessArgs, SignFreshnessFail,
+    NOTE_DOCUMENT_TTL_HOURS,
+};
 use crate::commands::{custody_get_string, custody_put, Result, WizardCtx, WizardError};
 use crate::operator_db::FreshnessEndpointRow;
 
@@ -167,9 +170,9 @@ pub const MIN_MIRRORS: usize = 2;
 /// id is derived from provider|server_id|region|public_ip|families, so
 /// every rung above L2 renames the pack, and a recipient matching on
 /// the id it holds would otherwise reject the document that repairs it.
-/// A recipient more than this many rotations behind is months stale and
-/// is past what a freshness document can fix; it falls through to the
-/// bootstrap-pointer layer.
+/// A recipient more than this many pack ids behind is past what a
+/// freshness document can fix, and needs a new file: the bootstrap
+/// pointer layer that once caught them is gone (wave 1).
 pub const MAX_SUPERSEDES: i64 = 16;
 
 /// Provider labels this build knows how to upload to. The label must
@@ -503,6 +506,17 @@ pub fn set_pack_url(ctx: &WizardCtx, operator_id: i64, url: &str) -> Result<()> 
         require_https(trimmed_url, "pack URL")?
     };
     ctx.db.set_freshness_pack_url(operator_id, &normalised)?;
+    // A note document that did not fit the full note (pack_too_big) is
+    // signed again with this address, so the note can name it and
+    // leave the pack out: clear the code so the next app-open pass
+    // tries (review S-14). Without an address nothing changed.
+    if !normalised.is_empty() {
+        if let Some(r) = crate::addon_notes::note_switch(ctx, operator_id) {
+            if crate::addon_notes::sign_code_of(&r) == "pack_too_big" {
+                crate::addon_notes::set_sign_code(ctx, r.id, "");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -574,24 +588,24 @@ fn parse_mirrors(json: &str) -> Vec<String> {
 /// The `provider=url` arguments `bind-and-sign --freshness-mirror`
 /// takes, in configured order.
 ///
-/// Returns EMPTY when fewer than [`MIN_MIRRORS`] distinct providers are
-/// configured. That is deliberate and it is the whole no-single-URL
-/// contract in one branch: a pack with no freshness path is a pack that
-/// needs a courier, which is bad; a pack with ONE freshness URL is a
-/// pack whose recovery mechanism a censor turns off with one DNS entry
-/// while the publisher believes it is covered, which is worse. The Go
-/// side refuses the same shape (`NewMirrorSet`), so this is a
-/// fail-early copy of a rule that is enforced twice on purpose.
+/// Returns EMPTY when the configured kinds do not meet the floor
+/// ([`meets_mirror_floor`]). That is deliberate: a pack with no
+/// freshness path is a pack that needs a courier, which is bad; a pack
+/// with ONE ordinary freshness URL is a pack whose recovery mechanism a
+/// censor turns off with one DNS entry while the publisher believes it
+/// is covered, which is worse. The Go side refuses the same shape
+/// (`NewMirrorSet`), so this is a fail-early copy of a rule that is
+/// enforced twice on purpose.
+///
+/// The Google channel alone meets the floor (owner decision D-3, §6.7
+/// of specs/update-ladder-v2.md): the binder and the phone both admit
+/// it, and only the two test phones hold builds, so a pack now names
+/// it. Before, such a relay signed with no mirror set and its files
+/// gave phones nothing to ask.
 pub fn mirror_args(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<String>> {
     let rows = ctx.db.list_freshness_endpoints(operator_id)?;
     let kinds = distinct_kinds(&rows);
-    // D-3 admits a set of the Google channel alone, and the pack binder
-    // now does too (`relaypack/binder.go`, `MeetsFloor`). The
-    // recipient's check (`core/refresh`, G5) and the builds already in
-    // families' hands are what still decide: until a Google-only mirror
-    // set is known to cost an older build nothing, such a relay signs
-    // with no mirror set, as any relay under the floor did.
-    if kinds.len() < MIN_MIRRORS {
+    if !meets_mirror_floor(&kinds) {
         return Ok(Vec::new());
     }
     Ok(rows
@@ -710,92 +724,277 @@ pub struct PublishReport {
     /// How many providers accepted the write. The UI compares this to
     /// `min_mirrors`; it does not compute "success" any other way.
     pub succeeded: i64,
+    /// 0 when the upload could not run and the note document was
+    /// signed alone (§6.1 B6).
     pub min_mirrors: i64,
     /// The document's monotonic sequence, echoed from the CLI. Shown so
     /// an operator can tell a re-publish from a no-op.
     pub sequence: u64,
     /// RFC3339 instant after which recipients stop trusting this
     /// document. Shown so an operator can see how long they have before
-    /// a silent publish failure becomes a visible outage.
+    /// a silent publish failure becomes a visible outage. The note
+    /// document's when no upload ran.
     pub not_after: String,
     /// Present when the run could not even be attempted (no pack URL,
-    /// too few providers, custody locked, the signed file is not the
-    /// one that was signed). Empty when the CLI ran, even if every
-    /// mirror failed — those failures are in `results`.
+    /// too few providers, the signed file is not the one that was
+    /// signed), or when nothing could be signed (`pack_too_big`,
+    /// `sign_failed`). Empty when the CLI ran, even if every mirror
+    /// failed: those failures are in `results`. `no_pack_url` and
+    /// `too_few_providers` are given here only for a relay with no
+    /// GitHub note switch; with one they are in `mirrors_skipped`.
     pub blocked_reason: String,
     /// The signed, credential-less pack whose digest was published —
     /// the file that must sit at the pack URL. Empty when it is not at
     /// the app's default location (the publisher signed somewhere
     /// else), in which case nothing was checked.
     pub signed_pack_path: String,
+    /// A note document was signed in this event (§6.1 B6).
+    pub note_signed: bool,
+    /// The code of a failed note-document signing; empty when it signed
+    /// or when no note was asked for.
+    pub note_sign_code: String,
+    /// Why the upload to mirrors did not run (`no_pack_url`,
+    /// `too_few_providers`); empty when it ran.
+    pub mirrors_skipped: String,
+    /// What this event's GitHub note write did, when the relay has a
+    /// GitHub note switch that is on. Not sent to the screen: the
+    /// rotation turns it into `note_outcome`.
+    #[serde(skip)]
+    pub(crate) gittag_write: Option<crate::addon_notes::GittagWrite>,
 }
 
-/// Publish the current pack's freshness document to every configured
-/// mirror.
+/// Where the note document of relay `op` is kept (§6.1 B3). Apart from
+/// the mirror document (`freshness.<op>.json`): it lives 15 days, may
+/// name no address, and is the one a full note carries.
+pub fn note_document_path(ctx: &WizardCtx, operator_id: i64) -> PathBuf {
+    ctx.staging_dir
+        .join(format!("freshness-note.{operator_id}.json"))
+}
+
+/// Custody alias of relay `op`'s earlier pack ids, newest first (a JSON
+/// list of strings). Not a secret. It exists because the history table
+/// only gets a row from a rotation, after the rotation's own event:
+/// the first signing and every re-sign (heal, standby switch) write
+/// only the operator row. Without this list the first address move
+/// signs a document with an empty `--supersedes`, and every phone that
+/// holds the original file refuses it (specs/update-ladder-v2.md §6.1).
+pub fn pack_ids_before_alias(op: i64) -> String {
+    format!("daal.pack_ids_before.{op}")
+}
+
+/// How many earlier ids the list keeps. A document names at most
+/// `MAX_SUPERSEDES` (16, the newest first), so ids past the 16th are
+/// kept but never sent. A holder more than 16 ids behind needs a new
+/// file; nothing else reaches them.
+const PACK_IDS_BEFORE_KEPT: usize = 64;
+
+/// The kept list. Missing is empty. A list that cannot be read or does
+/// not parse is an error: treating it as empty would sign documents that
+/// leave out ids phones hold, and overwriting it would lose them for good.
+fn pack_ids_before(ctx: &WizardCtx, op: i64) -> Result<Vec<String>> {
+    let alias = pack_ids_before_alias(op);
+    match ctx.custody.get(&alias) {
+        Ok(b) => {
+            let b = zeroize::Zeroizing::new(b);
+            serde_json::from_slice::<Vec<String>>(&b).map_err(|_| {
+                crate::commands::coded(
+                    crate::commands::E_CUSTODY_BACKEND,
+                    "the list of this relay's earlier packs is unreadable",
+                )
+            })
+        }
+        Err(crate::device_custody::CustodyError::NotFound(_)) => Ok(Vec::new()),
+        Err(e) => Err(crate::commands::map_custody_err(ctx, &alias, e)),
+    }
+}
+
+/// Called before a pack is signed: keep `outgoing`, the id on the
+/// operator row now, so every later document supersedes it. It runs
+/// before the helper and fails the signing when the list cannot be read
+/// or written: once the row names the new id, nothing else holds the
+/// outgoing one, and phones holding it would refuse every later
+/// document (review W1B-CUST-2). A signing that then fails leaves the
+/// current id at the front of the list, which `superseded_ids` skips.
+pub(crate) fn remember_outgoing_pack_id(ctx: &WizardCtx, op: i64, outgoing: &str) -> Result<()> {
+    if outgoing.is_empty() {
+        return Ok(());
+    }
+    let mut ids = pack_ids_before(ctx, op)?;
+    if ids.first().map(String::as_str) == Some(outgoing) {
+        return Ok(());
+    }
+    ids.retain(|v| v != outgoing);
+    ids.insert(0, outgoing.to_string());
+    ids.truncate(PACK_IDS_BEFORE_KEPT);
+    let body = serde_json::to_vec(&ids).unwrap_or_default();
+    crate::commands::custody_put(ctx, &pack_ids_before_alias(op), &body)
+}
+
+/// The ids a document for `current` supersedes, newest first: the ones
+/// kept at signing time, then the rotation history's, without `current`
+/// and without repeats, at most `MAX_SUPERSEDES`. An error when either
+/// source cannot be read: a document that leaves ids out is refused by
+/// the phones holding them, and it would count as usable for 15 days.
+pub(crate) fn superseded_ids(ctx: &WizardCtx, op: i64, current: &str) -> Result<Vec<String>> {
+    let kept = pack_ids_before(ctx, op)?;
+    let history = ctx.db.prior_relay_pack_ids(op, current, 0)?;
+    let mut out: Vec<String> = Vec::new();
+    for id in kept.into_iter().chain(history) {
+        if id.is_empty() || id == current || out.contains(&id) {
+            continue;
+        }
+        out.push(id);
+        if out.len() as i64 >= MAX_SUPERSEDES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Files that hold a secret for the length of one event. Wiped and
+/// unlinked when dropped, so no return path can leave one behind.
+struct Scratch {
+    dir: PathBuf,
+    paths: Vec<PathBuf>,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for p in &self.paths {
+            wipe_file(p);
+        }
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+/// What one event did, for the callers inside this crate that need more
+/// than the report (`addon_notes::tick`).
+pub(crate) struct EventOutcome {
+    pub report: PublishReport,
+    /// `addon_notes::write_relay`'s (written, failed), when the event
+    /// wrote the notes at its end (B1 step 6).
+    pub notes_written: Option<(i64, i64)>,
+}
+
+/// Run one event for the relay: sign the note document when it has a
+/// GitHub note switch, publish the mirror document when it can upload,
+/// then write the notes (specs/update-ladder-v2.md §6.1 B1).
 ///
 /// The credential handling is the reason this function is long. Each
 /// secret is decrypted from custody, written to a mode-0600 file inside
 /// the staging directory, passed to the CLI by path, then overwritten
-/// with zeroes and unlinked — on the error paths as well as the happy
-/// one, which is why the cleanup is a closure run before every return
-/// rather than a line at the bottom.
+/// with zeroes and unlinked, on the error paths as well as the happy
+/// one ([`Scratch`]).
 pub fn publish(
     ctx: &WizardCtx,
     operator_id: i64,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<PublishReport> {
+    let report = run_event(ctx, operator_id, on_progress)?.report;
+    // B5: a helper that does not know `sign-freshness` is an app that
+    // must be updated, never a quiet filler. The notes were written (the
+    // switch's row says `sign_failed`, `helper_too_old`); the caller is
+    // told plainly when signing was all the event could do.
+    if report.note_sign_code == "helper_too_old" && !report.blocked_reason.is_empty() {
+        return Err(crate::commands::coded(
+            crate::commands::E_DEPLOY_TOO_OLD,
+            "the setup helper bundled with this app has no sign-freshness",
+        ));
+    }
+    Ok(report)
+}
+
+pub(crate) fn run_event(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<EventOutcome> {
     let row = ctx.db.get(operator_id)?;
     let mut report = PublishReport {
         min_mirrors: MIN_MIRRORS as i64,
         ..Default::default()
     };
+    let stop = |report: PublishReport| {
+        Ok(EventOutcome {
+            report,
+            notes_written: None,
+        })
+    };
 
-    // Blocked-before-we-start cases. Each returns a report rather than
-    // an error so the UI can render the specific missing thing next to
-    // the field that fixes it, instead of a red toast.
+    // Step 1. Blocked-before-we-start cases. Each returns a report
+    // rather than an error so the UI can render the specific missing
+    // thing next to the field that fixes it, instead of a red toast.
     let relay_pack_id = match row.signed_sbp_relay_pack_id.clone() {
         Some(v) if !v.is_empty() => v,
         _ => {
             report.blocked_reason = "no_signed_pack".into();
-            return Ok(report);
+            return stop(report);
         }
     };
     let bundle_sha = match row.signed_sbp_sha256.clone() {
         Some(v) if !v.is_empty() => v,
         _ => {
             report.blocked_reason = "no_signed_pack".into();
-            return Ok(report);
+            return stop(report);
         }
     };
-    if row.freshness_pack_url.is_empty() {
-        report.blocked_reason = "no_pack_url".into();
-        return Ok(report);
-    }
-    // The note names ONE file by digest: the signed, credential-less
-    // pack. If the copy this app wrote is no longer that file, the note
-    // would name something the pack URL cannot be serving, every
-    // recipient would refuse the download, and this screen would show a
-    // green publish. Refuse instead, and say which file to upload when
-    // it does match.
+    // The document names ONE file by digest: the signed, credential-less
+    // pack. If the copy this app wrote is no longer that file, the
+    // document would name something nobody can be serving, every
+    // recipient would refuse it, and this screen would show a green
+    // publish. Refuse instead.
     let signed_path = default_signed_pack_path(ctx, operator_id);
-    match check_signed_pack(&signed_path, &bundle_sha) {
+    let pack_here = match check_signed_pack(&signed_path, &bundle_sha) {
         SignedPackCheck::Matches => {
             report.signed_pack_path = signed_path.to_string_lossy().into_owned();
+            true
         }
         SignedPackCheck::Changed { .. } => {
             report.blocked_reason = "signed_pack_changed".into();
-            return Ok(report);
+            return stop(report);
         }
-        SignedPackCheck::NotFound => {}
-    }
+        SignedPackCheck::NotFound => false,
+    };
+
+    // The two facts that decide the event.
     let endpoints = ctx.db.list_freshness_endpoints(operator_id)?;
     let kinds = distinct_kinds(&endpoints);
-    if !meets_mirror_floor(&kinds) {
-        report.blocked_reason = "too_few_providers".into();
-        return Ok(report);
+    let floor = meets_mirror_floor(&kinds);
+    let google_only = kinds == [KIND_APPSSCRIPT];
+    let pack_url = row.freshness_pack_url.clone();
+    // Upload: the mirrors meet the floor and the pack has an address,
+    // or the only mirror is the Google channel, whose container carries
+    // the pack itself (§6.7). That needs the signed pack at hand.
+    let upload = (floor && !pack_url.is_empty()) || (google_only && pack_here);
+    let note_row = crate::addon_notes::note_switch(ctx, operator_id);
+    let skipped = if pack_url.is_empty() {
+        "no_pack_url"
+    } else {
+        "too_few_providers"
+    };
+
+    // Step 2. Neither notes nor upload: today's two words, in today's
+    // order. Nothing is signed and no sequence is spent.
+    if note_row.is_none() && !upload {
+        report.blocked_reason = skipped.into();
+        return stop(report);
     }
-    if kinds == [KIND_APPSSCRIPT] {
+    if !upload {
+        report.mirrors_skipped = skipped.into();
+        report.min_mirrors = 0;
+    } else if google_only {
         report.min_mirrors = 1;
+    }
+    // The note document is signed beside the pack it names; without
+    // the file there is nothing to check its hash and size against.
+    let sign_note = note_row.is_some() && pack_here;
+    if let Some(nr) = note_row.as_ref().filter(|_| !pack_here) {
+        crate::addon_notes::set_sign_code(ctx, nr.id, "pack_missing");
+        report.note_sign_code = "pack_missing".into();
+        if !upload {
+            report.blocked_reason = "sign_failed".into();
+            return stop(report);
+        }
     }
 
     std::fs::create_dir_all(&ctx.staging_dir)
@@ -803,130 +1002,51 @@ pub fn publish(
     let secret_dir = ctx.staging_dir.join(format!("freshness.{operator_id}"));
     std::fs::create_dir_all(&secret_dir)
         .map_err(|e| WizardError::Pricing(format!("mkdir freshness staging: {e}")))?;
-
-    // Every path written below is wiped by `cleanup`, including on the
-    // early returns.
-    let mut scratch: Vec<PathBuf> = Vec::new();
-    let cleanup = |paths: &[PathBuf], dir: &Path| {
-        for p in paths {
-            wipe_file(p);
-        }
-        let _ = std::fs::remove_dir(dir);
+    let mut scratch = Scratch {
+        dir: secret_dir.clone(),
+        paths: Vec::new(),
     };
 
-    // 1. The signing key: publisher root, or the active sub-key.
-    let active_subkey = match ctx.db.active_subkey(operator_id) {
-        Ok(v) => v,
-        Err(e) => {
-            cleanup(&scratch, &secret_dir);
-            return Err(e.into());
-        }
-    };
+    // The signing key: publisher root, or the active sub-key, picked
+    // the same way for both documents.
+    let active_subkey = ctx.db.active_subkey(operator_id)?;
     let subkey_cert_path = active_subkey
         .as_ref()
         .map(|s| PathBuf::from(s.subkey_cert_path.clone()));
     let priv_path = secret_dir.join("priv.bin");
-    let priv_bytes = match &active_subkey {
+    let mut priv_bytes = match &active_subkey {
         Some(s) => std::fs::read(&s.subkey_priv_path).map_err(|e| {
             WizardError::Pricing(format!("read sub-key priv {}: {e}", s.subkey_priv_path))
-        }),
-        None => crate::commands::custody_get(ctx, &row.publisher_priv_keystore_alias)
-            .map(|z| z.to_vec()),
+        })?,
+        None => crate::commands::custody_get(ctx, &row.publisher_priv_keystore_alias)?.to_vec(),
     };
-    let mut priv_bytes = match priv_bytes {
-        Ok(b) => b,
-        Err(e) => {
-            cleanup(&scratch, &secret_dir);
-            return Err(e);
-        }
-    };
+    // Pushed before the write, so a half-written file is wiped too.
+    scratch.paths.push(priv_path.clone());
     let wrote = write_secret_file(&priv_path, &priv_bytes);
     priv_bytes.zeroize();
-    if let Err(e) = wrote {
-        cleanup(&scratch, &secret_dir);
-        return Err(e);
-    }
-    scratch.push(priv_path.clone());
+    wrote?;
+    let root_priv = if subkey_cert_path.is_some() {
+        None
+    } else {
+        Some(priv_path.as_path())
+    };
+    let subkey_priv = if subkey_cert_path.is_some() {
+        Some(priv_path.as_path())
+    } else {
+        None
+    };
 
-    // 2. Per-provider routing + credential files.
-    let mut upload = FreshnessUploadArgs::default();
-    for ep in &endpoints {
-        if ep.kind == KIND_APPSSCRIPT {
-            // The Google update channel is one more target of
-            // publish-freshness. Its write key is the add-on's, in
-            // custody under the add-on row's alias; it goes to the
-            // helper as a 0600 file like every other secret here.
-            let key = match appsscript_write_key_hex(ctx, operator_id) {
-                Ok(k) => k,
-                Err(e) => {
-                    cleanup(&scratch, &secret_dir);
-                    return Err(e);
-                }
-            };
-            let path = secret_dir.join(format!("appsscript.{}.key", ep.id));
-            if let Err(e) = write_secret_file(&path, key.as_bytes()) {
-                cleanup(&scratch, &secret_dir);
-                return Err(e);
-            }
-            scratch.push(path.clone());
-            upload.appsscript_url = ep.public_base_url.clone();
-            upload.appsscript_write_key_file = Some(path);
-            // The channel carries the signed pack inline when it is the
-            // one the document names (checked above).
-            if !report.signed_pack_path.is_empty() {
-                upload.appsscript_pack_file = Some(PathBuf::from(&report.signed_pack_path));
-            }
-            continue;
-        }
-        let cred = match read_credential(ctx, &ep.secret_alias) {
-            Ok(c) => c,
-            Err(e) => {
-                cleanup(&scratch, &secret_dir);
-                return Err(e);
-            }
-        };
-        match ep.kind.as_str() {
-            KIND_R2 => {
-                let path = secret_dir.join(format!("r2.{}.secret", ep.id));
-                if let Err(e) = write_secret_file(&path, cred.secret_access_key.as_bytes()) {
-                    cleanup(&scratch, &secret_dir);
-                    return Err(e);
-                }
-                scratch.push(path.clone());
-                upload.r2_account = ep.account_id.clone();
-                upload.r2_bucket = ep.bucket.clone();
-                upload.r2_object_key = ep.key_prefix.clone();
-                upload.r2_public_url = ep.public_base_url.clone();
-                upload.r2_access_key_id = cred.access_key_id.clone();
-                upload.r2_secret_file = Some(path);
-            }
-            KIND_GHPAGES => {
-                let path = secret_dir.join(format!("gh.{}.pat", ep.id));
-                if let Err(e) = write_secret_file(&path, cred.pat.as_bytes()) {
-                    cleanup(&scratch, &secret_dir);
-                    return Err(e);
-                }
-                scratch.push(path.clone());
-                upload.gh_owner = ep.gh_owner.clone();
-                upload.gh_repo = ep.gh_repo.clone();
-                upload.gh_path = ep.gh_path_prefix.clone();
-                upload.gh_branch = ep.gh_branch.clone();
-                upload.gh_public_url = ep.public_base_url.clone();
-                upload.gh_pat_file = Some(path);
-            }
-            other => {
-                cleanup(&scratch, &secret_dir);
-                return Err(WizardError::Pricing(format!(
-                    "freshness: no uploader for provider {other}"
-                )));
-            }
-        }
-    }
-
-    let mirrors: Vec<String> = endpoints
-        .iter()
-        .map(|e| format!("{}={}", e.kind, e.public_base_url))
-        .collect();
+    // The mirror set a document names: every configured mirror when the
+    // kinds meet the floor, none otherwise (a set under the floor is
+    // refused by the helper and by phones).
+    let mirrors: Vec<String> = if floor {
+        endpoints
+            .iter()
+            .map(|e| format!("{}={}", e.kind, e.public_base_url))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let out_file = ctx
         .staging_dir
         .join(format!("freshness.{operator_id}.json"));
@@ -940,91 +1060,308 @@ pub fn publish(
 
     let now = (ctx.clock)();
 
-    // THE SEQUENCE. max(stored + 1, now) — the clock when it is ahead,
-    // the counter when it is not.
-    //
-    // Deriving it from the clock alone is what the CLI used to do, and
-    // it is correct only while the clock moves forward. After an NTP
-    // correction on a machine with a dead RTC, a restored VM snapshot,
-    // or a second laptop that lags, the derived value lands BELOW the
-    // high-water mark every already-provisioned recipient has persisted
-    // — and then they reject every document, on every mirror, every
-    // five minutes, until wall time catches up, while this screen shows
-    // a green two-mirror publish. --min-sequence makes the CLI refuse
-    // rather than upload one of those.
-    let last_sequence = row.freshness_last_sequence.max(0) as u64;
-    let sequence = std::cmp::max(last_sequence.saturating_add(1), now.max(0) as u64);
-
     // The ids this pack replaces. The pack id is a hash of the fields
     // the rotation ladder changes, so without these the document is
     // addressed to a name no recipient of the PREVIOUS pack answers to
     // and the whole channel is inert for exactly the rungs it exists
     // for. MaxSupersedes on the CLI side bounds the list; we hand it
     // newest-first so the truncation keeps the recipients most likely
-    // to still be out there.
-    let supersedes = ctx
-        .db
-        .prior_relay_pack_ids(operator_id, &relay_pack_id, MAX_SUPERSEDES)
-        .unwrap_or_default();
+    // to still be out there. Read before the sequence is spent: a list
+    // that cannot be read stops the event with its coded error, so no
+    // document leaves out an id a phone holds.
+    let supersedes = superseded_ids(ctx, operator_id, &relay_pack_id)?;
 
-    let res = ctx.cli.run_publish_freshness(PublishFreshnessArgs {
-        relay_pack_id: &relay_pack_id,
-        current_bundle_sha256: &bundle_sha,
-        current_signed_url: &row.freshness_pack_url,
-        publisher_pub_hex: &row.publisher_pub_hex,
-        root_priv_path: if subkey_cert_path.is_some() {
-            None
-        } else {
-            Some(&priv_path)
-        },
-        subkey_priv_path: if subkey_cert_path.is_some() {
-            Some(&priv_path)
-        } else {
-            None
-        },
-        subkey_cert_path: subkey_cert_path.as_deref(),
-        out_file: Some(&out_file),
-        now_unix: now,
-        sequence,
-        min_sequence: last_sequence,
-        supersedes: &supersedes,
-        mirrors: &mirrors,
-        upload: &upload,
+    // Step 3. THE SEQUENCE. max(stored + 1, now): the clock when it is
+    // ahead, the counter when it is not.
+    //
+    // Deriving it from the clock alone is what the CLI used to do, and
+    // it is correct only while the clock moves forward. After an NTP
+    // correction on a machine with a dead RTC, a restored VM snapshot,
+    // or a second laptop that lags, the derived value lands BELOW the
+    // high-water mark every already-provisioned recipient has persisted
+    // and they reject every document. --min-sequence makes the CLI
+    // refuse rather than sign one of those.
+    //
+    // It is recorded NOW, before the first helper call (§6.1, "One
+    // counter"). A call started with it may leave a signed document
+    // behind even when it reports a failure; using the number again for
+    // another pack would make phones refuse the second document as a
+    // rollback. A wasted number costs nothing.
+    let last_sequence = row.freshness_last_sequence.max(0) as u64;
+    let sequence = std::cmp::max(last_sequence.saturating_add(1), now.max(0) as u64);
+    ctx.db
+        .record_freshness_sequence(operator_id, sequence.min(i64::MAX as u64) as i64)?;
+
+    // Step 4. The note document, first: it is local and quick, and a
+    // blocked relay with a dead mirror token is the case it is for, so
+    // it never waits on the upload.
+    let mut note_not_after = String::new();
+    if let (true, Some(nr)) = (sign_note, note_row.as_ref()) {
+        let final_path = note_document_path(ctx, operator_id);
+        let new_path = ctx
+            .staging_dir
+            .join(format!("freshness-note.{operator_id}.json.new"));
+        let _ = std::fs::remove_file(&new_path);
+        let res = crate::cli_bridge::run_sign_freshness(
+            ctx.cli.as_ref(),
+            &SignFreshnessArgs {
+                relay_pack_id: &relay_pack_id,
+                current_bundle_sha256: &bundle_sha,
+                publisher_pub_hex: &row.publisher_pub_hex,
+                root_priv_path: root_priv,
+                subkey_priv_path: subkey_priv,
+                subkey_cert_path: subkey_cert_path.as_deref(),
+                pack_file: &signed_path,
+                out_file: &new_path,
+                sequence,
+                min_sequence: last_sequence,
+                supersedes: &supersedes,
+                mirrors: &mirrors,
+                current_signed_url: &pack_url,
+                ttl_hours: NOTE_DOCUMENT_TTL_HOURS,
+                now_unix: now,
+            },
+        );
+        let res = res.and_then(|a| {
+            // The older document is replaced only by one that exists.
+            std::fs::rename(&new_path, &final_path)
+                .map(|_| a)
+                .map_err(|e| SignFreshnessFail::Bridge(format!("keep the note document: {e}")))
+        });
+        match res {
+            Ok(a) => {
+                crate::addon_notes::set_sign_code(ctx, nr.id, "");
+                report.note_signed = true;
+                note_not_after = a.not_after;
+            }
+            Err(f) => {
+                // The older note document stays: if it still names the
+                // current pack and has not expired, it is still true.
+                let _ = std::fs::remove_file(&new_path);
+                let code = f.code();
+                crate::addon_notes::set_sign_code(ctx, nr.id, &code);
+                report.note_sign_code = code;
+            }
+        }
+        on_progress(ProgressEvent {
+            step: if report.note_signed {
+                "sign_freshness_done".into()
+            } else {
+                "sign_freshness_failed".into()
+            },
+            message: report.note_sign_code.clone(),
+            ts: String::new(),
+            extra: Default::default(),
+        });
+    }
+
+    // Step 5. The upload, whatever step 4 answered: a working mirror is
+    // still worth having. Its credentials are staged only now: a mirror
+    // key gone from custody is an upload that fails, never a note
+    // document that is not signed (B1: the note never waits on the
+    // upload). The failure is kept on the mirror rows like a hard
+    // failure of the helper.
+    let staged = if upload {
+        Some(stage_upload(
+            ctx,
+            operator_id,
+            &endpoints,
+            &secret_dir,
+            &mut scratch,
+            pack_here.then_some(signed_path.as_path()),
+        ))
+    } else {
+        None
+    };
+    if let Some(Err(e)) = staged {
+        drop(scratch);
+        // A coded error keeps its code alone (E_SECRET_MISSING,
+        // E_CUSTODY_LOCKED…): its text names a custody alias, which the
+        // redaction blanks, and the code is what the screen can turn
+        // into a next step ("enter the mirror's key again").
+        // A code word is kept whole: the redaction would blank
+        // E_SECRET_MISSING for the word "secret" in it.
+        let detail = match &e {
+            WizardError::Coded(c) => c.split(':').next().unwrap_or("error").trim().to_string(),
+            other => redact_detail(&other.to_string()),
+        };
+        fail_upload(ctx, &endpoints, now, detail, &mut report, on_progress);
+    } else if let Some(Ok(upload_args)) = staged {
+        let res = ctx.cli.run_publish_freshness(PublishFreshnessArgs {
+            relay_pack_id: &relay_pack_id,
+            current_bundle_sha256: &bundle_sha,
+            // Empty only for the Google channel alone with no pack
+            // address: the bridge then leaves the flag out (§6.6).
+            current_signed_url: &pack_url,
+            publisher_pub_hex: &row.publisher_pub_hex,
+            root_priv_path: root_priv,
+            subkey_priv_path: subkey_priv,
+            subkey_cert_path: subkey_cert_path.as_deref(),
+            out_file: Some(&out_file),
+            now_unix: now,
+            sequence,
+            min_sequence: last_sequence,
+            supersedes: &supersedes,
+            mirrors: &mirrors,
+            upload: &upload_args,
+        });
+        // Wipe before inspecting the result: a failure path must not be
+        // able to skip this.
+        drop(scratch);
+        fold_upload(ctx, operator_id, &endpoints, now, res, &mut report, on_progress);
+    } else {
+        drop(scratch);
+        report.sequence = sequence;
+        report.not_after = note_not_after;
+        if !report.note_signed {
+            report.blocked_reason = if report.note_sign_code == "pack_too_big" {
+                "pack_too_big".into()
+            } else {
+                "sign_failed".into()
+            };
+        }
+    }
+
+    // Step 6. The notes carry what was just signed. Never fails the
+    // event: each switch keeps its own result on its row. What the
+    // GitHub write did is also carried on the report, from the write
+    // itself: a decision made from a row read again later could read a
+    // row whose save failed (review R-ROT-7).
+    let written = crate::addon_notes::write_relay_facts(ctx, operator_id);
+    report.gittag_write = written.gittag.clone();
+    let notes_written = Some((written.written, written.failed));
+    Ok(EventOutcome {
+        report,
+        notes_written,
+    })
+}
+
+/// Stage the upload's routing and credential files. Each secret goes
+/// into `scratch`, so it is wiped whatever happens next.
+fn stage_upload(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    endpoints: &[FreshnessEndpointRow],
+    secret_dir: &Path,
+    scratch: &mut Scratch,
+    signed_pack: Option<&Path>,
+) -> Result<FreshnessUploadArgs> {
+    let mut upload_args = FreshnessUploadArgs::default();
+    for ep in endpoints {
+        if ep.kind == KIND_APPSSCRIPT {
+            // The Google update channel is one more target of
+            // publish-freshness. Its write key is the add-on's, in
+            // custody under the add-on row's alias; it goes to the
+            // helper as a 0600 file like every other secret here.
+            let key = appsscript_write_key_hex(ctx, operator_id)?;
+            let path = secret_dir.join(format!("appsscript.{}.key", ep.id));
+            scratch.paths.push(path.clone());
+            write_secret_file(&path, key.as_bytes())?;
+            upload_args.appsscript_url = ep.public_base_url.clone();
+            upload_args.appsscript_write_key_file = Some(path);
+            // The channel carries the signed pack inline when it is
+            // the one the document names (checked by the caller).
+            if let Some(p) = signed_pack {
+                upload_args.appsscript_pack_file = Some(p.to_path_buf());
+            }
+            continue;
+        }
+        let cred = read_credential(ctx, &ep.secret_alias)?;
+        match ep.kind.as_str() {
+            KIND_R2 => {
+                let path = secret_dir.join(format!("r2.{}.secret", ep.id));
+                scratch.paths.push(path.clone());
+                write_secret_file(&path, cred.secret_access_key.as_bytes())?;
+                upload_args.r2_account = ep.account_id.clone();
+                upload_args.r2_bucket = ep.bucket.clone();
+                upload_args.r2_object_key = ep.key_prefix.clone();
+                upload_args.r2_public_url = ep.public_base_url.clone();
+                upload_args.r2_access_key_id = cred.access_key_id.clone();
+                upload_args.r2_secret_file = Some(path);
+            }
+            KIND_GHPAGES => {
+                let path = secret_dir.join(format!("gh.{}.pat", ep.id));
+                scratch.paths.push(path.clone());
+                write_secret_file(&path, cred.pat.as_bytes())?;
+                upload_args.gh_owner = ep.gh_owner.clone();
+                upload_args.gh_repo = ep.gh_repo.clone();
+                upload_args.gh_path = ep.gh_path_prefix.clone();
+                upload_args.gh_branch = ep.gh_branch.clone();
+                upload_args.gh_public_url = ep.public_base_url.clone();
+                upload_args.gh_pat_file = Some(path);
+            }
+            other => {
+                return Err(WizardError::Pricing(format!(
+                    "freshness: no uploader for provider {other}"
+                )));
+            }
+        }
+    }
+    Ok(upload_args)
+}
+
+/// An upload that did not happen or failed as a whole: every mirror
+/// row is marked failed with the reason (`detail`, already redacted or a
+/// code word), so the panel does
+/// not keep showing an old green tick. The row writes are best effort:
+/// the event must reach step 6 (the note never waits on the upload).
+fn fail_upload(
+    ctx: &WizardCtx,
+    endpoints: &[FreshnessEndpointRow],
+    now: i64,
+    detail: String,
+    report: &mut PublishReport,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) {
+    for ep in endpoints {
+        let _ = ctx
+            .db
+            .record_freshness_publish(ep.id, now, false, 0, &detail, "");
+        report.results.push(PublishOutcome {
+            endpoint_id: ep.id,
+            kind: ep.kind.clone(),
+            url: ep.public_base_url.clone(),
+            ok: false,
+            detail: detail.clone(),
+        });
+    }
+    on_progress(ProgressEvent {
+        step: "publish_freshness_failed".into(),
+        message: detail,
+        ts: String::new(),
+        extra: Default::default(),
     });
-    // Wipe before inspecting the result: a failure path must not be
-    // able to skip this.
-    cleanup(&scratch, &secret_dir);
+}
 
-    // A non-zero exit is how the CLI reports "fewer mirrors accepted
-    // the write than the contract requires". That is a real result the
-    // operator must see per-provider, not an error to swallow — but the
-    // CLI writes the detail to stderr and the JSON to stdout, and on a
-    // non-zero exit the bridge only hands back stderr. So a hard
-    // failure is surfaced with whatever the CLI said, and the ledger
-    // rows are marked failed so the panel does not keep showing an old
-    // green tick.
+/// Fold `publish-freshness`'s answer into the ledger and the report.
+/// The ledger writes are best effort, as in [`fail_upload`]; the report
+/// carries the true per-mirror result either way.
+fn fold_upload(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    endpoints: &[FreshnessEndpointRow],
+    now: i64,
+    res: std::result::Result<crate::cli_bridge::PublishFreshnessResult, crate::cli_bridge::BridgeError>,
+    report: &mut PublishReport,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) {
+    // A short upload (fewer mirrors than the floor took it) arrives as
+    // Ok with its per-mirror rows: the bridge keeps the helper's stdout
+    // result on that exit. An Err is a failure with no result, surfaced
+    // with whatever the CLI said, and the ledger rows are marked failed
+    // so the panel does not keep showing an old green tick.
     let res = match res {
         Ok(r) => r,
         Err(e) => {
-            let detail = redact_detail(&e.to_string());
-            for ep in &endpoints {
-                ctx.db
-                    .record_freshness_publish(ep.id, now, false, 0, &detail, "")?;
-                report.results.push(PublishOutcome {
-                    endpoint_id: ep.id,
-                    kind: ep.kind.clone(),
-                    url: ep.public_base_url.clone(),
-                    ok: false,
-                    detail: detail.clone(),
-                });
+            let text = e.to_string();
+            // A Google-only relay whose pack does not fit the channel's
+            // container: the helper stops before any upload and says so
+            // on one stderr line (§6.6).
+            if text.contains("pack_too_big") {
+                report.blocked_reason = "pack_too_big".into();
             }
-            on_progress(ProgressEvent {
-                step: "publish_freshness_failed".into(),
-                message: detail,
-                ts: String::new(),
-                extra: Default::default(),
-            });
-            return Ok(report);
+            fail_upload(ctx, endpoints, now, redact_detail(&text), report, on_progress);
+            return;
         }
     };
 
@@ -1033,7 +1370,7 @@ pub fn publish(
     // set uses — if it did not match, recipients would be polling a URL
     // nobody writes to, so a mismatch here is a bug worth surfacing
     // rather than papering over with positional matching.
-    for ep in &endpoints {
+    for ep in endpoints {
         let found = res.published.iter().find(|p| p.provider == ep.kind);
         let (ok, detail, url) = match found {
             Some(p) => (
@@ -1047,8 +1384,9 @@ pub fn publish(
                 String::new(),
             ),
         };
-        ctx.db
-            .record_freshness_publish(ep.id, now, ok, 0, &detail, &url)?;
+        let _ = ctx
+            .db
+            .record_freshness_publish(ep.id, now, ok, 0, &detail, &url);
         if ok {
             report.succeeded += 1;
         }
@@ -1062,16 +1400,13 @@ pub fn publish(
     }
     report.sequence = res.sequence;
     report.not_after = res.not_after.clone();
-    // Persist the counter BEFORE reporting success, and regardless of
-    // how many mirrors accepted the write: the document exists and is
-    // signed, so a recipient may already have fetched it from the one
-    // mirror that did work. Re-using the value later would mint a
-    // second document at the same sequence naming a different bundle,
-    // which recipients refuse as a replay — correctly, and invisibly to
-    // this side.
+    // The event's sequence was recorded before the call. A helper that
+    // answered a higher one (an older helper deriving its own) moves
+    // the counter up with it; the store keeps the larger value.
     if res.sequence > 0 {
         ctx.db
-            .record_freshness_sequence(operator_id, res.sequence.min(i64::MAX as u64) as i64)?;
+            .record_freshness_sequence(operator_id, res.sequence.min(i64::MAX as u64) as i64)
+            .ok();
     }
 
     on_progress(ProgressEvent {
@@ -1080,12 +1415,6 @@ pub fn publish(
         ts: String::new(),
         extra: Default::default(),
     });
-    // The update notes carry the document just signed (addon_notes).
-    // Never fails the publish: each switch keeps its own result.
-    if res.sequence > 0 {
-        let _ = crate::addon_notes::write_relay(ctx, operator_id);
-    }
-    Ok(report)
 }
 
 fn read_credential(ctx: &WizardCtx, alias: &str) -> Result<StoredCredential> {
@@ -1146,7 +1475,13 @@ pub fn redact_detail(s: &str) -> String {
     }
     let trimmed_out = out.trim().to_string();
     if trimmed_out.len() > 400 {
-        trimmed_out[..400].to_string()
+        // Cut on a character boundary: the text may be an app error
+        // with a non-ASCII byte near the cut.
+        let mut end = 400;
+        while !trimmed_out.is_char_boundary(end) {
+            end -= 1;
+        }
+        trimmed_out[..end].to_string()
     } else {
         trimmed_out
     }

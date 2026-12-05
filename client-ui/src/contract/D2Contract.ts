@@ -150,8 +150,8 @@ export interface ConnectionSummary {
   activeRoute?: RouteDisplayRow;
   /** Pre-rendered "On Wi-Fi" / "On Cellular" / etc — derived from current_network_id. */
   networkLabel?: string;
-  /** Which pointer set the next boot will use, from
-   *  bootstrap.PointerRotationStatus.primary_source. `undefined` when the
+  /** Which pointer set the status call names (read only: the pointer
+   *  layer is retired), from bootstrap.PointerRotationStatus.primary_source. `undefined` when the
    *  engine did not answer — the status line must then claim nothing. */
   pointerSource?: PointerSource;
   /** Whole days from now until the active pointer set expires.
@@ -331,7 +331,9 @@ export interface WhyThisRouteSummary {
   decisionId: string;
 }
 
-/** Which pointer set the engine will use on next boot. */
+/** Which pointer set the status call names. The bootstrap pointer layer
+ *  is retired (wave 1): the engine no longer fetches or installs through
+ *  it, so this is a read-only fact for Status, not a way to get routes. */
 export type PointerSource = 'embedded' | 'persisted';
 
 /** Projection of bootstrap.PointerRotationStatus.
@@ -673,9 +675,11 @@ export interface D2Contract {
   unlockSecrets(pin: string): Promise<UnlockResult>;
   setAllowBulkCapable(allow: boolean): Promise<void>;
 
-  // ---- bootstrap
-  bootstrapInstallSeeds(): Promise<string>;
-  bootstrapRefresh(timeoutMs: number): Promise<string>;
+  // ---- bootstrap (read only)
+  // The pointer layer is retired: there is no install-seeds or refresh
+  // call any more (the engine's install-seeds export answers 0 and is
+  // not wired to any button). Do not add a button for it again; new
+  // addresses reach people through the update ladder (notes, mirrors).
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles

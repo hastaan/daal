@@ -72,12 +72,12 @@ const (
 	docForeign         = "testdata/freshness-doc-foreign.json"
 
 	// The publisher key the fixtures were minted under.
-	fixturePubHex = "89542b941e6277765ebc09728ca3b94c790a1d03028b39c9a74a8df24f4aff7d"
+	fixturePubHex = "3c948ec50aa1a0be7a60a0b3dd6fc32039799ed6aa2dbcb034d9c49c0bed826d"
 
 	// The two pack ids the real binder produced. They differ, and only
 	// the dialled address differs between the two records.
-	fixturePackID        = "rp-aa9770a424a0d29f4f1f0620f3753503"
-	fixtureRotatedPackID = "rp-1b23d36a5d05b954d9a3c680994894bd"
+	fixturePackID        = "rp-6c0901f0da91382ce1571ff89f82b424"
+	fixtureRotatedPackID = "rp-4cae56f400d9330c04a14ecf470f1c67"
 
 	// The address the rotated record moved to, and the credential the
 	// recipient's pre-rotation pack carries.
@@ -85,11 +85,13 @@ const (
 	fixtureRecipientUUID = "11111111-2222-3333-4444-555555555555"
 )
 
-// fixtureNow sits inside every fixture's not_after window (the
-// documents are minted with a 10-year TTL, the same concession the
-// pack fixtures make, so this suite fails on a change rather than on a
-// date).
-var fixtureNow = time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
+// fixtureNow sits inside every fixture's not_after window. The documents
+// live 72 hours from 2025-08-17T00:00Z (current) and 01:00Z (rotated,
+// foreign), the life a phone accepts from a mirror (§6.3 of
+// specs/update-ladder-v2.md refuses more than 96). The documents are
+// verified at this fixed time; the packs live 10 years because the
+// importer checks them against the real clock.
+var fixtureNow = time.Date(2025, 8, 17, 12, 0, 0, 0, time.UTC)
 
 func fixturePub(t *testing.T) []byte {
 	t.Helper()

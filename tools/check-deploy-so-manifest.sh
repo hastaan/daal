@@ -37,7 +37,10 @@
 # libcronet.so from the same cronet-go, everything linked for 16 KB
 # pages, this binary included — is tools/check-android-so-manifest.sh.
 # It runs from here as well as from check-engine-so-manifest.sh so that
-# neither gate can pass alone over a mismatched set.
+# neither gate can pass alone over a mismatched set. It also holds the
+# marker check for this binary (no sign-freshness verb means a helper
+# from before wave 1), beside the engine's marker, so the logic lives
+# in one place.
 
 set -euo pipefail
 
@@ -77,6 +80,13 @@ fi
 violations=0
 for so in "${SOS[@]}"; do
     missing=0
+    # The sign-freshness marker again, for every helper found. The shared
+    # script above checks it only beside an engine, and skips everything
+    # when no engine is staged.
+    if [ "$(grep -a -c 'sign-freshness' "$so" || true)" -lt 1 ]; then
+        echo "[check-deploy-so-manifest] FAIL: $so has no sign-freshness verb (built before wave 1). Rebuild it with tools/build-deploy-android.sh"
+        missing=$((missing + 1))
+    fi
     for pin in "${PINS[@]}"; do
         if ! grep -a -F -q "$pin" "$so"; then
             echo "[check-deploy-so-manifest] FAIL: $so is missing pin $pin"
@@ -84,7 +94,7 @@ for so in "${SOS[@]}"; do
         fi
     done
     if [ "$missing" -ne 0 ]; then
-        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing of ${#PINS[@]} pins absent)"
+        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins absent or no sign-freshness verb)"
         violations=$((violations + 1))
     else
         echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins"
@@ -94,9 +104,11 @@ done
 if [ "$violations" -ne 0 ]; then
     cat >&2 <<'MSG'
 
-ERROR: a shipped libdaal_deploy.so does not match
-publisher/deploy/cloudinit/artifacts.go. An APK built from this tree
-would provision relays from a stale artefact manifest.
+ERROR: a shipped libdaal_deploy.so is stale. Either it does not match
+publisher/deploy/cloudinit/artifacts.go, and an APK built from this tree
+would provision relays from a stale artefact manifest, or it has no
+sign-freshness verb, and a relay with no update mirror cannot sign its
+note.
 
 Fix: ANDROID_NDK_HOME=... bash tools/build-deploy-android.sh
 MSG

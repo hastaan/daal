@@ -18,6 +18,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde_json::Value;
 
+use daal_wizard::addon_notes::{
+    github_connect, gittag_on, tick as notes_tick, GithubConnectInput, NotesDetail, NotesOnInput,
+};
+use daal_wizard::addons::{self, AddonKind, AddonRow, AddonState};
 use daal_wizard::cli_bridge::{CliRunner, SubprocessRunner};
 use daal_wizard::commands::{
     copy_pasteable, list_operators, provision_run, publisher_keygen, qr_render, relay_destroy,
@@ -93,6 +98,13 @@ struct World {
     control: String,
     wrapper: PathBuf,
     pidfile: PathBuf,
+    /// While this file exists the helper answers `sign-freshness` the
+    /// way a helper built before that verb does.
+    old_helper: PathBuf,
+    /// The fakeworld binary, for `fakeworld read-note`.
+    fakeworld: PathBuf,
+    /// Seconds added to every phone's clock.
+    clock_offset: Arc<AtomicI64>,
     dir: tempfile::TempDir,
 }
 
@@ -119,12 +131,16 @@ impl World {
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         let ep: Value = serde_json::from_str(&line).expect("fakeworld endpoints");
         let pidfile = dir.path().join("provision.pid");
+        let old_helper = dir.path().join("old-helper");
         let wrapper = dir.path().join("daal-deploy");
         std::fs::write(
             &wrapper,
             format!(
-                "#!/bin/sh\n[ \"$1\" = provision ] && echo $$ > '{pid}'\nexport HTTPS_PROXY='{proxy}' SSL_CERT_FILE='{ca}'\nexec '{bin}' \"$@\"\n",
+                "#!/bin/sh\n[ \"$1\" = provision ] && echo $$ > '{pid}'\n\
+                 if [ \"$1\" = sign-freshness ] && [ -e '{old}' ]; then echo 'unknown subcommand \"sign-freshness\"' >&2; exit 2; fi\n\
+                 export HTTPS_PROXY='{proxy}' SSL_CERT_FILE='{ca}'\nexec '{bin}' \"$@\"\n",
                 pid = pidfile.display(),
+                old = old_helper.display(),
                 proxy = ep["proxy"].as_str().unwrap(),
                 ca = ep["ca_file"].as_str().unwrap(),
                 bin = deploy.display(),
@@ -142,6 +158,9 @@ impl World {
             control: ep["control"].as_str().unwrap().trim_start_matches("http://").to_string(),
             wrapper,
             pidfile,
+            old_helper,
+            fakeworld: fakeworld.clone(),
+            clock_offset: Arc::new(AtomicI64::new(0)),
             dir,
         })
     }
@@ -157,12 +176,10 @@ impl World {
             staging_dir: root.join("staging"),
             journal_dir: root.join("state").join("provision-journal"),
             cli,
-            clock: Arc::new(|| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs() as i64
-            }),
+            clock: {
+                let off = self.clock_offset.clone();
+                Arc::new(move || now_unix() + off.load(Ordering::SeqCst))
+            },
             custody: Arc::new(FileCustody::static_test(&root).unwrap()),
         }
     }
@@ -205,6 +222,13 @@ impl World {
         let st = Command::new("kill").args(["-9", pid.trim()]).status().unwrap();
         assert!(st.success());
     }
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
 }
 
 fn len(v: &Value, k: &str) -> usize {
@@ -945,4 +969,309 @@ fn pa3_a_stale_server_id_is_caught_by_the_relays_name_and_deleted_once_picked() 
     assert_eq!(len(&st, "servers"), 0, "{st:#}");
     assert_eq!(len(&st, "floating_ips"), 0, "{st:#}");
     assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
+}
+
+// --------------------------------------------------------------- notes
+
+/// A person's GitHub key and account, as the fake GitHub knows them.
+/// Not token-shaped on purpose.
+const GH_TOKEN: &str = "fakeworld-github-token-0001";
+const GH_LOGIN: &str = "famowner";
+
+impl World {
+    /// The fake GitHub accepts GH_TOKEN as GH_LOGIN's key.
+    fn github_account(&self) {
+        self.http(
+            "POST",
+            "/github/token",
+            &serde_json::json!({"token": GH_TOKEN, "login": GH_LOGIN}).to_string(),
+        );
+    }
+
+    /// Every note tag the fake GitHub holds for the switch's
+    /// repository, lowest seq first: `{tag, seq, n}` (n in base64).
+    fn notes(&self, d: &NotesDetail) -> Vec<Value> {
+        let v = self.http("GET", &format!("/github/notes?owner={}&repo={}", d.owner, d.repo), "");
+        v.as_array().cloned().unwrap_or_default()
+    }
+
+    /// A person's phone reads one file n: the relay's update secret as
+    /// a person's file carries it, the relay's publisher key and pack
+    /// id, the phone's clock. The reader is Go (`fakeworld read-note`):
+    /// the phone's own opener and the helper's document verifier.
+    fn read_note(&self, ctx: &WizardCtx, op: i64, n_b64: &str) -> Value {
+        let held = HeldFile::now(ctx, op);
+        self.read_note_as(ctx, &held, n_b64)
+    }
+
+    /// The same read by a phone that holds `held`: the secret and pack
+    /// id of a file made before the relay's pack changed.
+    fn read_note_as(&self, ctx: &WizardCtx, held: &HeldFile, n_b64: &str) -> Value {
+        let req = serde_json::json!({
+            "n": n_b64,
+            "secret_b64": held.secret_b64.as_str(),
+            "audience": held.audience,
+            "publisher_pub_hex": held.publisher_pub_hex,
+            "relay_pack_id": held.relay_pack_id,
+            "now_unix": (ctx.clock)(),
+        });
+        let mut child = Command::new(&self.fakeworld)
+            .arg("read-note")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start fakeworld read-note");
+        child.stdin.take().unwrap().write_all(req.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "read-note: {:?}", out.status);
+        serde_json::from_slice(&out.stdout).expect("read-note answer")
+    }
+
+    fn old_helper(&self, on: bool) {
+        if on {
+            std::fs::write(&self.old_helper, b"").unwrap();
+        } else {
+            let _ = std::fs::remove_file(&self.old_helper);
+        }
+    }
+}
+
+/// What a person's file made now carries for reading notes: the update
+/// secret and its audience, the publisher key and the pack id.
+struct HeldFile {
+    secret_b64: String,
+    audience: String,
+    publisher_pub_hex: String,
+    relay_pack_id: String,
+}
+
+impl HeldFile {
+    fn now(ctx: &WizardCtx, op: i64) -> HeldFile {
+        let u = daal_wizard::addon_standby::people_secret_for_file(ctx, op, "")
+            .expect("the relay's update secret")
+            .expect("the relay has a signed pack");
+        let row = ctx.db.get(op).unwrap();
+        HeldFile {
+            secret_b64: u.secret_b64.as_str().to_string(),
+            audience: u.audience,
+            publisher_pub_hex: row.publisher_pub_hex,
+            relay_pack_id: row.signed_sbp_relay_pack_id.unwrap_or_default(),
+        }
+    }
+}
+
+fn detail(row: &AddonRow) -> NotesDetail {
+    serde_json::from_value(row.detail.clone()).unwrap()
+}
+
+fn gittag_row(ctx: &WizardCtx, op: i64) -> AddonRow {
+    addons::list(ctx, op).unwrap().into_iter().find(|r| r.kind == AddonKind::Gittag).expect("the GitHub switch's row")
+}
+
+/// The relay as these tests need it: built against the fake, its pack
+/// signed with no mirror and no pack address, GitHub connected.
+fn relay_with_no_mirror(w: &World, ctx: &WizardCtx) -> i64 {
+    let op = provisioned(w, ctx);
+    assert!(ctx.db.list_freshness_endpoints(op).unwrap().is_empty(), "the relay has no mirror");
+    let row = ctx.db.get(op).unwrap();
+    assert!(row.freshness_pack_url.is_empty(), "and no pack address");
+    assert!(row.signed_sbp_sha256.as_deref().is_some_and(|s| !s.is_empty()), "its pack is signed");
+    w.github_account();
+    let chk = github_connect(ctx, GithubConnectInput { token: GH_TOKEN.into() }, &mut |_| {}).expect("connect GitHub");
+    assert!(chk.stored && chk.login == GH_LOGIN, "{chk:?}");
+    op
+}
+
+/// What makes a note real here: it opens with the relay's update
+/// secret, its document verifies and names no address, and the pack
+/// beside it is the relay's signed pack, the one the document names.
+/// Filler, a document with an address, or a note without its pack all
+/// fail this.
+fn assert_real_note(ctx: &WizardCtx, op: i64, reading: &Value) {
+    let row = ctx.db.get(op).unwrap();
+    let sha = row.signed_sbp_sha256.unwrap().to_ascii_lowercase();
+    assert_eq!(reading["real"], true, "the note is not real: {reading:#}");
+    assert_eq!(reading["notes_only"], true, "{reading:#}");
+    assert_eq!(reading["current_bundle_sha256"].as_str().unwrap(), sha, "the document names the relay's pack");
+    assert_eq!(reading["pack_sha256"].as_str().unwrap(), sha, "the pack beside it is that pack: {reading:#}");
+    assert_eq!(reading["relay_pack_id"].as_str().unwrap(), row.signed_sbp_relay_pack_id.unwrap());
+}
+
+/// NOTES-WIZ-E2E (specs/update-ladder-v2.md §6.8, lane 1F). A relay with
+/// no mirror turns its GitHub switch on. The app, through the real
+/// helper, signs a notes-only document and writes a note to the fake
+/// GitHub; a reader holding the relay's update secret opens the file n
+/// the fake received and gets the document and the pack it names.
+#[test]
+fn notes_a_relay_with_no_mirror_writes_a_real_note_the_reader_opens() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let op = relay_with_no_mirror(&w, &ctx);
+
+    let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("turn the GitHub switch on");
+    assert_eq!(row.state, AddonState::Ready);
+    let d = detail(&row);
+    assert!(d.carried_document, "the first note of a new switch is a real one: {d:?}");
+    assert_eq!((d.filler_reason.as_str(), d.sign_code.as_str()), ("", ""), "{d:?}");
+
+    // The note document the event signed: notes-only, for this pack.
+    let doc: Value =
+        serde_json::from_slice(&std::fs::read(daal_wizard::freshness::note_document_path(&ctx, op)).unwrap()).unwrap();
+    assert_eq!(doc["current_signed_url"], "", "{doc:#}");
+    assert_eq!(
+        doc["current_bundle_sha256"].as_str().unwrap(),
+        ctx.db.get(op).unwrap().signed_sbp_sha256.unwrap().to_ascii_lowercase()
+    );
+
+    let notes = w.notes(&d);
+    assert_eq!(notes.len(), 1, "one tag: {notes:?}");
+    assert_real_note(&ctx, op, &w.read_note(&ctx, op, notes[0]["n"].as_str().unwrap()));
+
+    let st = w.state();
+    assert!(len(&st, "github_requests") > 0, "{st:#}");
+    assert_eq!(st["cloudflare_fetches"], 0, "{st:#}");
+    assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
+}
+
+/// Rule B4: a relay whose GitHub switch was turned on by a build that
+/// signed no note document. Its notes are filler, and the reader says
+/// so. At the next app-open pass (`tick`) this build signs one and
+/// writes a real note.
+#[test]
+fn notes_a_switch_that_was_on_before_gets_a_real_note_at_the_next_pass() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let op = relay_with_no_mirror(&w, &ctx);
+
+    // The older build: its helper has no sign-freshness, so the switch
+    // turns on with filler.
+    w.old_helper(true);
+    let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("the switch turns on anyway");
+    assert_eq!(row.state, AddonState::Ready);
+    let d = detail(&row);
+    assert!(!d.carried_document, "{d:?}");
+    assert_eq!((d.filler_reason.as_str(), d.sign_code.as_str()), ("sign_failed", "helper_too_old"), "{d:?}");
+    assert!(!daal_wizard::freshness::note_document_path(&ctx, op).exists(), "no note document");
+    let notes = w.notes(&d);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    // The check fails on filler: this is what a phone found on GitHub.
+    let filler = w.read_note(&ctx, op, notes[0]["n"].as_str().unwrap());
+    assert_eq!(filler["real"], false, "{filler:#}");
+    assert_eq!(filler["why"], "did_not_open", "{filler:#}");
+
+    // The row as that older build left it: no reason, no code.
+    let mut det = row.detail.clone();
+    det["filler_reason"] = Value::from("");
+    det["sign_code"] = Value::from("");
+    addons::set_detail(&ctx, row.id, &det).unwrap();
+
+    // This build opens: its helper knows the verb.
+    w.old_helper(false);
+    let rep = notes_tick(&ctx).expect("the app-open pass");
+    assert_eq!((rep.written, rep.failed), (1, 0), "{rep:?}");
+    let d = detail(&gittag_row(&ctx, op));
+    assert!(d.carried_document, "{d:?}");
+    assert_eq!((d.filler_reason.as_str(), d.sign_code.as_str()), ("", ""), "{d:?}");
+    let notes = w.notes(&d);
+    assert_eq!(notes.len(), 2, "a new tag: {notes:?}");
+    assert_real_note(&ctx, op, &w.read_note(&ctx, op, notes[1]["n"].as_str().unwrap()));
+
+    // The next pass has nothing to do: the document is usable and this
+    // week's note is written.
+    let rep = notes_tick(&ctx).unwrap();
+    assert_eq!((rep.written, rep.failed), (0, 0), "{rep:?}");
+    assert_eq!(w.notes(&d).len(), 2);
+    let st = w.state();
+    assert_eq!(st["cloudflare_fetches"], 0, "{st:#}");
+    assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
+}
+
+/// Rule B4, the retry: a signing that failed this build's way (the
+/// helper had no verb) keeps its code on the row. The pass right after
+/// leaves it, and the pass once RETRY_AFTER_SECONDS have gone signs and
+/// writes a real note.
+#[test]
+fn notes_a_failed_signing_is_tried_again_after_the_wait_and_then_real() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let op = relay_with_no_mirror(&w, &ctx);
+    w.old_helper(true);
+    let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("the switch turns on anyway");
+    let d = detail(&row);
+    assert_eq!(d.sign_code, "helper_too_old", "{d:?}");
+    w.old_helper(false);
+
+    let rep = notes_tick(&ctx).unwrap();
+    assert_eq!((rep.written, rep.failed), (0, 0), "too soon: {rep:?}");
+    assert_eq!(w.notes(&d).len(), 1);
+
+    w.clock_offset.store(daal_wizard::addon_notes::RETRY_AFTER_SECONDS + 60, Ordering::SeqCst);
+    let rep = notes_tick(&ctx).unwrap();
+    assert_eq!((rep.written, rep.failed), (1, 0), "{rep:?}");
+    let d = detail(&gittag_row(&ctx, op));
+    assert!(d.carried_document && d.sign_code.is_empty() && d.filler_reason.is_empty(), "{d:?}");
+    let notes = w.notes(&d);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_real_note(&ctx, op, &w.read_note(&ctx, op, notes[1]["n"].as_str().unwrap()));
+    assert_eq!(len(&w.state(), "unmodelled"), 0);
+}
+
+/// Rule B2 end to end (review R-RIG-13): after the first real note, the
+/// relay's pack changes through the wizard's own rotation, which signs
+/// the pack again and publishes through the real helper. The next note
+/// must carry the NEW pack and be read by a phone that still holds the
+/// file from before the change: its document names the new pack and
+/// supersedes the old pack id. The fake world models no floating
+/// address and no standby, so the change here is the rebuild rung (L4);
+/// the join under test (sign again, write the note, supersede the old
+/// id) is the same code for every rung.
+#[test]
+fn notes_after_the_pack_changes_the_next_note_carries_the_new_pack_for_the_old_file() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let op = relay_with_no_mirror(&w, &ctx);
+    let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("turn the GitHub switch on");
+    let d = detail(&row);
+    assert!(d.carried_document, "{d:?}");
+    assert_eq!(w.notes(&d).len(), 1);
+
+    // The file a person holds from before the change.
+    let held = HeldFile::now(&ctx, op);
+    let old_sha = ctx.db.get(op).unwrap().signed_sbp_sha256.unwrap().to_ascii_lowercase();
+
+    rotate_execute(
+        &ctx,
+        op,
+        RotateExecuteInput {
+            level: "L4".into(),
+            reason: "e2e".into(),
+            helper_ip: Some("127.0.0.1".into()),
+            new_region: Some("hel1".into()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .expect("the rotation signs the pack again and publishes the note");
+
+    let after = ctx.db.get(op).unwrap();
+    let new_sha = after.signed_sbp_sha256.clone().unwrap().to_ascii_lowercase();
+    let new_id = after.signed_sbp_relay_pack_id.clone().unwrap();
+    assert_ne!(new_sha, old_sha, "the pack changed");
+    assert_ne!(new_id, held.relay_pack_id, "and its id");
+
+    let notes = w.notes(&d);
+    assert_eq!(notes.len(), 2, "the rotation wrote a second tag: {notes:?}");
+    let reading = w.read_note_as(&ctx, &held, notes[1]["n"].as_str().unwrap());
+    assert_eq!(reading["real"], true, "the old file's phone must read the new note: {reading:#}");
+    assert_eq!(reading["notes_only"], true, "{reading:#}");
+    assert_eq!(reading["current_bundle_sha256"].as_str().unwrap(), new_sha, "the document names the new pack");
+    assert_eq!(reading["pack_sha256"].as_str().unwrap(), new_sha, "and the new pack travels beside it");
+    assert_eq!(reading["relay_pack_id"].as_str().unwrap(), new_id, "{reading:#}");
+
+    // The first note still names the old pack: the change is in the new
+    // note, not a rewrite of the old one.
+    let first = w.read_note_as(&ctx, &held, notes[0]["n"].as_str().unwrap());
+    assert_eq!(first["current_bundle_sha256"].as_str().unwrap(), old_sha, "{first:#}");
+    assert_eq!(len(&w.state(), "unmodelled"), 0);
 }

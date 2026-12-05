@@ -3,11 +3,27 @@
 # censor scenario, every publisher-side operation, one report, one exit
 # status. `./daal e2e` calls this.
 #
-#   ./e2e.sh                 quick: ~1 minute. What the pre-push hook runs.
-#   ./e2e.sh full            everything: ~5 minutes.
-#   ./e2e.sh full -j 4       worlds at a time (default: half the cores, at most 8)
+#   ./e2e.sh                 quick. What the pre-push hook runs.
+#   ./e2e.sh full            everything.
+#   ./e2e.sh full -j 4       worlds at a time (default: see "Worlds at a time")
 #   ./e2e.sh --plan full     print the worlds a mode runs, and stop
 #   ./e2e.sh quick --only clean,sni-rst      just these worlds of the plan
+#
+# How long a run takes depends on how many worlds run at a time. On the
+# 16-core, 14 GB laptop at 2 worlds (the default there), quick takes
+# about 4 minutes and full about 35 minutes, plus the build (full: 44
+# worlds in 1993 s on 2026-12-05). The two update-ladder worlds add about
+# 300 s to addons and to full (ladder ~235 s, ladder-dns ~65 s alone), so
+# about 2.5 minutes at 2 worlds at a time.
+#
+# Worlds at a time. Each world runs a real engine, sing-box and Cronet, so
+# memory runs out before the cores do (a 14 GB laptop froze under parallel
+# load). The default is the smaller of two numbers: half the cores (at
+# most 8), and one world per 6 GB of memory (MemTotal in /proc/meminfo).
+# Never less than 1. On a 16-core, 14 GB laptop that is 2.
+#   WB_JOBS=N ./e2e.sh full  sets the number from the environment
+#   -j N                     sets it on the command line; beats WB_JOBS
+# --plan prints the number on stderr, so the plan on stdout stays clean.
 #
 # quick   no censor × all 7 families (tree daemon) with a live route switch
 #         (TCP family ↔ QUIC family), revoke, L1 rotation, mgmt-auth and
@@ -35,7 +51,9 @@
 #         censor) and the Google channel (Path A/B, every refresh-google-*
 #         censor) on the tree daemon; then the standby ops and one cdn-*
 #         world again on the PINNED release box (standby.pinned,
-#         cdn-sni-block-ech.pinned). Parts that wait on engine code still landing report
+#         cdn-sni-block-ech.pinned). Also the update ladder's two
+#         worlds: ladder (rungs 1, 2 and 4, the wave gate) and ladder-dns
+#         (rung 3). Parts that wait on engine code still landing report
 #         SKIPPED "WAITS ON <lane> <item>" (driver/addons_net.go).
 #
 # Each world is one ./run.sh (own namespaces, own evidence directory under
@@ -59,13 +77,29 @@ while (($#)); do
     -j) jobs="$2"; shift ;;
     --only) only="$2"; shift ;;
     --plan) plan_only=1 ;;
-    -h|--help) sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^set /{/^#/p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;   # the whole header, however long
     *) echo "e2e: unknown argument $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
 done
-if [[ -z "$jobs" ]]; then
-  jobs=$(( $(nproc) / 2 )); (( jobs > 8 )) && jobs=8; (( jobs < 1 )) && jobs=1
+# Worlds at a time: -j, then WB_JOBS, then the default (see the header).
+jobs_from="-j"
+if [[ -z "$jobs" && -n "${WB_JOBS:-}" ]]; then jobs="$WB_JOBS"; jobs_from="WB_JOBS"; fi
+if [[ -n "$jobs" ]]; then
+  [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "e2e: $jobs_from wants a whole number of worlds, at least 1 (got '$jobs')" >&2; exit 2; }
+  jobs_why="set by $jobs_from"
+else
+  core_jobs=$(( $(nproc) / 2 )); (( core_jobs > 8 )) && core_jobs=8; (( core_jobs < 1 )) && core_jobs=1
+  mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null)
+  if [[ "$mem_kb" =~ ^[0-9]+$ ]]; then
+    mem_jobs=$(( mem_kb / (6 * 1024 * 1024) )); (( mem_jobs < 1 )) && mem_jobs=1
+    jobs=$(( mem_jobs < core_jobs ? mem_jobs : core_jobs ))
+    jobs_why="default: cores allow $core_jobs, memory ($(( mem_kb / 1024 / 1024 )) GB, one world per 6 GB) allows $mem_jobs"
+  else
+    # No /proc/meminfo: assume the smallest machine rather than the largest.
+    jobs=1
+    jobs_why="default: memory unknown, so 1"
+  fi
 fi
 
 # ---- the plan: label <TAB> run.sh arguments ------------------------------
@@ -84,6 +118,8 @@ addon_worlds() { # [family…] for the scenario worlds; none = every family (ful
   plan+=("standby-google"$'\t'"--mgmt=tree --ops standby-google clean vless-reality")   # add-on 1 + 3: the switch and the key through the Google channel with the ordinary mirrors cut
   plan+=("cdn-provision"$'\t'"--mgmt=tree --ops cdn-provision clean vless-reality")   # add-on 2, publisher side: token verdicts, rollback, zone state, firewall, ECH config, posture, front test, removal
   plan+=("google-channel"$'\t'"--mgmt=tree --ops google-channel clean vless-reality")   # add-on 3, publisher side: Path A (API off, half-way failure, resume), update through the front, refusals, Path B
+  plan+=("ladder"$'\t'"--mgmt=tree --ops ladder clean vless-reality")   # the update ladder's gate (LAD-8), here so every gate that runs addons runs it: a relay with no mirror moves address; the helper writes a sealed note to GitHub; a phone finds it, checks it, applies it, connects at the new address. Same pack = no change; wrong audience, week, name and pack refused; walk order and budget; nothing while a route is up; "connect with this file" (scope)
+  plan+=("ladder-dns"$'\t'"--mgmt=tree --ops ladder-dns clean vless-reality")   # rung 3 of the update ladder (2E-DNS): note-dns writes the sealed standby key into the zone through the API; a phone with its primary dead asks the network's resolver (profiles: recurses / does not recurse abroad / a public one it must not keep) and connects on the standby
   for s in "${addon_scenarios[@]}"; do
     case "$s" in
       cdn-*) plan+=("$s"$'\t'"--mgmt=tree --ops cdn $s${fams:+ $fams}") ;;   # the CDN route under this censor (scenario's cdn.expect)
@@ -136,7 +172,10 @@ if [[ -n "$only" ]]; then
   plan=("${kept[@]}")
   (( ${#plan[@]} )) || { echo "e2e: --only $only matches no world of the $mode plan (see --plan)" >&2; exit 2; }
 fi
-if [[ -n "$plan_only" ]]; then printf '%s\n' "${plan[@]}"; exit 0; fi
+if [[ -n "$plan_only" ]]; then
+  echo "e2e: $mode — ${#plan[@]} worlds, $jobs at a time ($jobs_why)" >&2
+  printf '%s\n' "${plan[@]}"; exit 0
+fi
 
 # ---- can this machine host it at all? ------------------------------------
 "$RIG/run.sh" --preflight >/dev/null || exit $?
@@ -185,7 +224,7 @@ run_one() { # label args…
   echo "$rc" >"$out/$label.rc"; echo $(( $(date +%s) - t0 )) >"$out/$label.secs"
   printf '  %-24s exit %s  %3ss\n' "$label" "$rc" "$(cat "$out/$label.secs")" >&2
 }
-echo "e2e: $mode — ${#plan[@]} worlds, $jobs at a time; per-world logs in $out" >&2
+echo "e2e: $mode — ${#plan[@]} worlds, $jobs at a time ($jobs_why); per-world logs in $out" >&2
 # Interrupted: take every world down with us. Each job is a subshell whose
 # child is `timeout`; TERM to that reaches run.sh (by then `unshare`), and
 # when it dies the kernel kills the world's PID 1 and everything in it.

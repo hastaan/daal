@@ -57,8 +57,12 @@ func (f *fakeCDNFirewall) DoorPortOpenToCloudflareOnly(st hetzner.CloudflareRule
 
 type fakeEdgeFetcher struct{}
 
-func (fakeEdgeFetcher) FetchV4(context.Context) ([]string, error) { return []string{"173.245.48.0/20"}, nil }
-func (fakeEdgeFetcher) FetchV6(context.Context) ([]string, error) { return []string{"2400:cb00::/32"}, nil }
+func (fakeEdgeFetcher) FetchV4(context.Context) ([]string, error) {
+	return []string{"173.245.48.0/20"}, nil
+}
+func (fakeEdgeFetcher) FetchV6(context.Context) ([]string, error) {
+	return []string{"2400:cb00::/32"}, nil
+}
 
 // withCDNFakes points every seam at a fake and returns them.
 func withCDNFakes(t *testing.T) (*cloudflare.MockCFClient, *fakeCDNFirewall, string) {

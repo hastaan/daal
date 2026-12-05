@@ -381,6 +381,16 @@ type ladderResult struct {
 	standbyAccepted bool
 	// tried: how many carriers were fetched.
 	tried int
+	// ran: the walk got past its entry checks (no route up, the ladder
+	// held) and looked at its carriers. With tried == 0 it had nobody
+	// to ask: every class held by its strikes, or no carrier usable.
+	// The engine's floor counts such a walk (relaypack_recover.go).
+	ran bool
+	// rejected: the first note whose slot was ours and whose container
+	// parsed, but whose document failed a check that says it was not
+	// signed by this file's publisher (notGenuine). A ladder-only
+	// walk that found nothing else answers freshness_rejected with it.
+	rejected error
 	// classes: class → LadderReached / LadderNothingNew / LadderFailed.
 	classes map[string]string
 	// drill: the richer per-class words (drill.go); read only by the
@@ -427,6 +437,7 @@ func (r *RelayPackRefresher) runLadder(ctx context.Context, t RelayPackTarget, r
 	if held == nil {
 		return out
 	}
+	out.ran = true
 	drill := mode == ladderDrill
 	resolver := ""
 	if r.Resolver != nil {
@@ -578,7 +589,10 @@ func (r *RelayPackRefresher) runLadder(ctx context.Context, t RelayPackTarget, r
 			}
 		default:
 			r.noteStrike(tag, info.Class, false, now)
-			newer, fb, accepted, microOK := r.weighNotes(notes, info, env, held, t, rec, now)
+			newer, fb, accepted, microOK, bad := r.weighNotes(notes, info, env, held, t, rec, now)
+			if bad != nil && out.rejected == nil {
+				out.rejected = bad
+			}
 			if accepted {
 				out.standbyAccepted = true
 			}
@@ -693,7 +707,9 @@ func (r *RelayPackRefresher) deviceSalt() []byte {
 	if _, err := rand.Read(salt); err != nil {
 		return nil
 	}
-	if r.Store.PutSecret(ladderDeviceKey, salt) != nil {
+	// A copy: the real store zeroes the plaintext it is given, and the
+	// first walk after install would otherwise choose with a zero salt.
+	if r.Store.PutSecret(ladderDeviceKey, append([]byte(nil), salt...)) != nil {
 		return nil
 	}
 	return salt
@@ -771,7 +787,7 @@ func (l *ladderResult) setClass(class, word string) {
 // sealed standby accepts, kept already (or not taken by the store) —
 // for the drill's "verified", it changes nothing that is trusted.
 func (r *RelayPackRefresher) weighNotes(notes []Note, info CarrierInfo, env *CarrierEnv, held *ladderHeld,
-	t RelayPackTarget, rec freshnessRecord, now time.Time) (newer, fallback *walkResult, accepted, microOK bool) {
+	t RelayPackTarget, rec freshnessRecord, now time.Time) (newer, fallback *walkResult, accepted, microOK bool, rejected error) {
 
 	for _, n := range notes {
 		switch n.Kind {
@@ -780,7 +796,7 @@ func (r *RelayPackRefresher) weighNotes(notes []Note, info CarrierInfo, env *Car
 				continue
 			}
 			if r.acceptMicro(n, env, held, t.RelayPackID) {
-				return nil, fallback, true, true
+				return nil, fallback, true, true, rejected
 			}
 			if env.Standby != nil && env.Standby.Matches(n.StandbyKey) {
 				microOK = true
@@ -789,19 +805,22 @@ func (r *RelayPackRefresher) weighNotes(notes []Note, info CarrierInfo, env *Car
 			if info.Kinds&NoteFull == 0 {
 				continue
 			}
-			w, isNew := r.verifyFullNote(n, info, env, held, t, rec, now)
+			w, isNew, bad := r.verifyFullNote(n, info, env, held, t, rec, now)
+			if bad != nil && rejected == nil {
+				rejected = bad
+			}
 			if w == nil {
 				continue
 			}
 			if isNew {
-				return w, fallback, false, microOK
+				return w, fallback, false, microOK, rejected
 			}
 			if fallback == nil {
 				fallback = w
 			}
 		}
 	}
-	return nil, fallback, false, microOK
+	return nil, fallback, false, microOK, rejected
 }
 
 // acceptMicro: the candidate opens the SIGNED sealed standby, is not
@@ -821,12 +840,14 @@ func (r *RelayPackRefresher) acceptMicro(n Note, env *CarrierEnv, held *ladderHe
 // verifyFullNote: the slot is one a held secret gives for this label at
 // a reader epoch, the container parses naming it, and its document
 // verifies exactly as a mirror's. isNew: a higher sequence, another
-// bundle, or a standby key the routes do not keep yet.
+// bundle, or a standby key the routes do not keep yet. rejected: the
+// document failed a notGenuine check (nil otherwise; a note that is only
+// stale or unusable is no rejection).
 func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *CarrierEnv, held *ladderHeld,
-	t RelayPackTarget, rec freshnessRecord, now time.Time) (*walkResult, bool) {
+	t RelayPackTarget, rec freshnessRecord, now time.Time) (w *walkResult, isNew bool, rejected error) {
 
 	if n.Slot == "" || len(n.Container) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	slotOK := false
 	for _, try := range env.Tries(info.Label, NoteFull) {
@@ -835,24 +856,54 @@ func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *Carri
 		}
 	}
 	if !slotOK {
-		return nil, false
+		return nil, false, nil
 	}
 	c, err := parseRefreshContainer(n.Container, n.Slot)
 	if err != nil || c.freshness == nil {
-		return nil, false
+		return nil, false, nil
 	}
-	doc, err := r.verifyWalkDocument(c.freshness, t, rec, now)
+	// A full note is read only by those who hold the update secret and
+	// must outlive an absent publisher: its document may live 384 hours
+	// (§6.3), where a mirror's may live 96.
+	doc, err := r.verifyWalkDocument(c.freshness, t, rec, now, NoteDocumentMaxLife)
 	if err != nil {
-		return nil, false
+		if notGenuine(err) {
+			return nil, false, err
+		}
+		return nil, false, nil
 	}
-	w := &walkResult{doc: doc, raw: c.freshness, container: c, viaLadder: true}
-	isNew := doc.Sequence > rec.HighWaterSequence || !equalHex(doc.CurrentBundleSHA256, rec.CurrentBundleSHA256)
+	if !usableDocument(doc, c, rec) {
+		// P3: a notes-only document with no pack for this phone gives
+		// nothing; the class says nothing_new unless another note gives
+		// more.
+		return nil, false, nil
+	}
+	w = &walkResult{doc: doc, raw: c.freshness, container: c, viaLadder: true}
+	isNew = doc.Sequence > rec.HighWaterSequence || !equalHex(doc.CurrentBundleSHA256, rec.CurrentBundleSHA256)
 	if !isNew && c.standbyKey != "" {
 		if k, err := bundle.ParseStandbyKeyText(c.standbyKey); err == nil {
 			isNew = held.standby != nil && held.standby.Matches(k) && !r.standbyKeyHeld(held, k)
 		}
 	}
-	return w, isNew
+	return w, isNew, nil
+}
+
+// notGenuine: a verification error that says the document was not
+// signed by this file's publisher (a bad signature, another key). The
+// screen's sentence for freshness_rejected says the address was not
+// signed by the sender, so only those two count. It leaves out what a
+// genuine note can give: another pack and a life too long are checked
+// after the signature, so the publisher did sign them (a relay that
+// moved and whose new document does not list this phone's pack in
+// supersedes gives another pack); rollback and expired (stale), dated
+// ahead (a wrong phone clock), an unknown version (a newer publisher
+// build). Those fall to freshness_unreachable, whose sentence names the
+// remedy (a new file from the sender). A sub-key certificate outside its
+// window is still wrapped as a bad signature; a phone with a wrong clock
+// can see it for a genuine note (backlog, with the wave 4 clock work).
+func notGenuine(err error) bool {
+	return errors.Is(err, ErrFreshnessSignature) ||
+		errors.Is(err, ErrFreshnessPublisher)
 }
 
 // recordLadder writes one audit row per class the ladder reached.

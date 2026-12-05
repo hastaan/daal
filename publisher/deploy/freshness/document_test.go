@@ -48,11 +48,14 @@ func TestBuild_RequiresFields(t *testing.T) {
 	if _, err := Build(BuildOpts{Sequence: 1, RelayPackID: "x", CurrentSignedURL: "https://x/sbp", PublisherPubHex: pubHex}); err == nil {
 		t.Error("want error on empty bundle sha")
 	}
-	if _, err := Build(BuildOpts{Sequence: 1, RelayPackID: "x", BundleBytes: []byte("x"), PublisherPubHex: pubHex}); err == nil {
-		t.Error("want error on missing signed URL")
+	// No address is a notes-only document (§6.1), not a missing field.
+	if doc, err := Build(BuildOpts{Sequence: 1, RelayPackID: "x", BundleBytes: []byte("x"), PublisherPubHex: pubHex}); err != nil || !doc.NotesOnly() {
+		t.Errorf("notes-only: err=%v", err)
 	}
-	if _, err := Build(BuildOpts{Sequence: 1, RelayPackID: "x", BundleBytes: []byte("x"), CurrentSignedURL: "http://x/sbp", PublisherPubHex: pubHex}); err == nil {
-		t.Error("want error on non-https signed URL")
+	for _, bad := range []string{"http://x/sbp", "https:///sbp", "https://", "x/sbp", "ftp://x/sbp"} {
+		if _, err := Build(BuildOpts{Sequence: 1, RelayPackID: "x", BundleBytes: []byte("x"), CurrentSignedURL: bad, PublisherPubHex: pubHex}); err == nil {
+			t.Errorf("want error on signed URL %q", bad)
+		}
 	}
 }
 

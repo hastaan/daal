@@ -2,10 +2,11 @@
 
 package main
 
-// clientFeatures: built without the engine's standby-key call (the
-// engine does not export it yet: add-ons wave 2, lane L-ladder S7).
+// clientFeatures: built without the engine's standby-key call. run.sh
+// adds the wb_standby_key tag when core/abi exports StandbyKey (it does
+// since add-ons wave 2); a build without the tag lands here.
 var clientFeatures = []string{}
 
 func standbyKeyCmd(args []string) map[string]any {
-	return map[string]any{"error": "not_built: this engine has no StandbyKey (engine_standby_key); WAITS ON L-ladder S7"}
+	return map[string]any{"error": "not_built: wb-client was built without the wb_standby_key tag (run.sh sets it when core/abi exports StandbyKey)"}
 }

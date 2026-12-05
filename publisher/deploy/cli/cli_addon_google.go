@@ -308,6 +308,11 @@ func checkContainer(slot, docFile, packFile, standbyFile string, seq uint64) (bl
 	}
 	blob, err = appsscript.Build(slot, doc, pack, standby)
 	if errors.Is(err, appsscript.ErrPackTooLarge) {
+		// A notes-only document names no address, so without its pack
+		// it brings a phone nothing: refuse instead of sending it alone.
+		if docNotesOnly(doc) {
+			return nil, 0, false, err
+		}
 		// The pack does not fit: send the document alone, and
 		// recipients fetch the pack from its own URL.
 		blob, err = appsscript.Build(slot, doc, nil, standby)

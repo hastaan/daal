@@ -40,19 +40,19 @@ import (
 //	tcp_burst  all | some | none      40 connects, one SYN each: is loss random, total, or absent
 //	bulk       fast | slow            32 KiB echoed back within 2 s, or not: is the path throttled
 type RawProbe struct {
-	Kind   string `json:"kind"`
-	Addr   string `json:"addr"`
-	Port   int    `json:"port"`
-	SNI    string `json:"sni,omitempty"`
-	Split  bool   `json:"split,omitempty"`  // tls: send the ClientHello in two TCP segments
-	ECH    bool   `json:"ech,omitempty"`    // tls/exchange: offer the world's ECH config (SNI is the inner name)
+	Kind    string `json:"kind"`
+	Addr    string `json:"addr"`
+	Port    int    `json:"port"`
+	SNI     string `json:"sni,omitempty"`
+	Split   bool   `json:"split,omitempty"` // tls: send the ClientHello in two TCP segments
+	ECH     bool   `json:"ech,omitempty"`   // tls/exchange: offer the world's ECH config (SNI is the inner name)
 	echList []byte
-	Shape  string `json:"shape,omitempty"`  // udp: plain | quic
-	Sport  int    `json:"sport,omitempty"`  // udp: fixed source port (what the tap counts)
-	Local  string `json:"local,omitempty"`  // tcp: our end of the connection (ip:port), to find the flow in the censor's log
-	Result string `json:"result,omitempty"` // the observation
-	Error  string `json:"error,omitempty"`  // the Go error text behind it, verbatim
-	Ms     int64  `json:"ms"`
+	Shape   string `json:"shape,omitempty"`  // udp: plain | quic
+	Sport   int    `json:"sport,omitempty"`  // udp: fixed source port (what the tap counts)
+	Local   string `json:"local,omitempty"`  // tcp: our end of the connection (ip:port), to find the flow in the censor's log
+	Result  string `json:"result,omitempty"` // the observation
+	Error   string `json:"error,omitempty"`  // the Go error text behind it, verbatim
+	Ms      int64  `json:"ms"`
 }
 
 // How long a raw probe waits for a SYN to be answered and for a first

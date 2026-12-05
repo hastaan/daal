@@ -2548,6 +2548,8 @@ impl OperatorDb {
             push(format!("update_people_{id}"));
             // Whether a note switch was ever on (addon_notes::notes_ever_on_alias).
             push(crate::addon_notes::notes_ever_on_alias(id));
+            // The relay's earlier pack ids (freshness::pack_ids_before_alias).
+            push(crate::freshness::pack_ids_before_alias(id));
         }
         // The publisher's update root (addon_standby::UPDATE_ROOT_ALIAS).
         push("update_root".to_string());

@@ -665,7 +665,6 @@ func TestAGivenUpSessionIsNotAnEngineDeath(t *testing.T) {
 	}
 }
 
-
 func isAddonScenario(s string) bool {
 	return strings.HasPrefix(s, "cdn-") || strings.HasPrefix(s, "refresh-google-")
 }
@@ -709,7 +708,7 @@ func TestAddonPlanRunsEveryAddonScenario(t *testing.T) {
 		}
 	}
 	for _, o := range []string{"standby", "standby-promote", "standby-sealed", "standby-open", "standby-stale", "standby-google",
-		"cdn-provision", "cdn", "google-channel", "google-refresh"} {
+		"cdn-provision", "cdn", "google-channel", "google-refresh", "ladder-dns"} {
 		if _, declared := Ops[o]; !declared {
 			t.Errorf("op %q is not declared", o)
 		}

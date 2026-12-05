@@ -8,14 +8,16 @@
 #                    this tree) and the Android service's JVM tests.
 #   e2e [quick|full] — run a whole Daal world on this machine, rootless:
 #                    real provisioning, real relay binaries, real engine,
-#                    a censor in the middle. quick ≈ 1 min, full ≈ 5 min.
+#                    a censor in the middle. At 2 worlds at a time (the
+#                    default on a 14 GB laptop) quick takes about 4 min and
+#                    full about 35 min (44 worlds, 1993 s on 2026-12-05).
 #                    Exits 77 (SKIPPED, not a pass) where the machine
 #                    cannot host it.
 #   build          — build engine .so/.dll, Tauri desktop, publisher CLI,
 #                    gate-eval CLI. Output under build/.
 #   package        — copy final artifacts into build/release/ + write
 #                    build/release/manifest.json.
-#   release-check  — verify ABI=60, engine version unchanged, spec_version=4,
+#   release-check  — verify ABI=72 (EXPECTED_ABI), engine version unchanged, spec_version=4,
 #                    no forbidden imports, working tree clean.
 #   manifest       — print the manifest JSON to stdout (no build).
 #   help           — print this list.

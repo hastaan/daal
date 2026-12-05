@@ -82,9 +82,11 @@ import (
 	"daal/core/routestore"
 )
 
-// recoverMaxPacks bounds one walk the person asked for: each pack costs
-// up to the refresh walk budget (30 s) plus a pack download (25 s). The
-// engine's own walk covers ONE pack, the lost route's.
+// recoverMaxPacks bounds one walk the person asked for: per pack, up to
+// 30 s for the mirrors plus up to 16 s for the Google mirror (its fetch
+// has its own time, outside the mirrors' budget), up to 120 s for the
+// update ladder, up to 25 s for the pack download. The engine's own walk covers ONE pack, the lost
+// route's.
 const recoverMaxPacks = 3
 
 // recoverAutoBudget bounds the engine's own walk end to end: the
@@ -249,8 +251,10 @@ func (c *Core) relayPackProbeLocked() *refresh.RelayPackRefresher {
 
 // recoverPacksLocked lists the packs a walk covers: the pack of route
 // `first` first, then (for the person's button only) the others the
-// device holds (only `only` when it is not ""), each with at least one
-// freshness endpoint and a single pinned publisher, and only those whose
+// device holds (only `only` when it is not ""), each with a single pinned
+// publisher and either at least one freshness endpoint or, for a relay
+// with no mirror, what the update ladder needs (refresh.RecoverTargets;
+// §6.1), and only those whose
 // own rate limit for this kind (failure, or the person's button) allows
 // a walk now. The engine's own walk covers the lost route's pack and
 // nothing else: the rest are the button's. known is how many packs there
@@ -261,7 +265,7 @@ func (c *Core) recoverPacksLocked(first string, failure bool, only string) (pack
 		return nil, 0, 0
 	}
 	probe := c.relayPackProbeLocked()
-	targets, err := probe.Targets()
+	targets, err := probe.RecoverTargets()
 	if err != nil {
 		return nil, 0, 0
 	}
@@ -640,15 +644,19 @@ type RelayPackRefreshResult struct {
 
 // RelayPackRefresh is engine_relaypack_refresh: look for a newer signed
 // pack now. relayPackID "" means every pack the device holds that names
-// a freshness endpoint (at most recoverMaxPacks).
+// a freshness endpoint or, with no mirror, holds what the update ladder
+// needs (at most recoverMaxPacks).
 //
 // The argument may instead be a JSON object (it starts with "{"; a pack
 // id never does): {"relay_pack_id":"…"} is the same as the plain id, and
 // {"drill":true,"route_id":"…"} (or "relay_pack_id") is the person's
 // check of that file's backup update routes (relaypack_drill.go).
 //
-// Blocking, bounded by the walk (≈ 55 s per pack at worst; a drill up to
-// the ladder's 120 s and one pack download). The error is non-nil only
+// Blocking, bounded by the walk: per pack, up to 30 s for the mirrors
+// plus up to 16 s for the Google mirror, up to 120 s for the update
+// ladder, up to 25 s for the pack download, at
+// most three packs (a drill: one pack, the ladder and one download). The
+// error is non-nil only
 // when the engine is not initialised; everything else is in the JSON.
 func RelayPackRefresh(relayPackID string) (string, error) {
 	c := loadedCore()

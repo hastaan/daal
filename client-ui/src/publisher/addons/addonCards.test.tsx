@@ -275,6 +275,9 @@ function usedKeys(): string[] {
     for (const r of ['not_deployed', 'refused', 'stale', 'wrong_content', 'unreachable', 'full', 'no_address'])
         keys.add(`pub.addons.google.reason.${r}`);
     for (const c of ['removed', 'with_relay', 'failed', 'left', 'not_built']) keys.add(`pub.addons.outcome.${c}`);
+    // Why a GitHub note was filler (NoteCarries, specs/update-ladder-v2.md §6.1).
+    for (const r of ['no_signed_pack', 'signed_pack_changed', 'pack_expired', 'pack_too_big', 'sign_failed', 'document_expired', 'no_document', 'unknown'])
+        keys.add(`pub.addons.gittag.filler.${r}`);
     for (const o of ['accepted', 'no_match', 'malformed', 'no_standby', 'unavailable']) keys.add(`add.code.${o}`);
     for (const c of ['EUR', 'USD']) keys.add(`pub.addons.money.${c}`);
     keys.add('add.unavailable.needs_newer_app');

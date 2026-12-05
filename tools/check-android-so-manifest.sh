@@ -27,6 +27,10 @@
 # 2. STALE ENGINE. Every plain-`cshared` //export in core/abi must be a
 #    dynamic symbol of each Android libdaalcore.so (the same rule
 #    check-engine-so-manifest.sh applies to the desktop artefact).
+#    Markers by behaviour catch what the symbol list cannot: an engine
+#    from before the pointer layer was retired, and a libdaal_deploy.so
+#    with no sign-freshness verb. A missing libdaal_deploy.so beside an
+#    engine fails too.
 # 3. 16 KB PAGES. Android 15+ devices may run a 16 KB-page kernel; there
 #    the loader refuses a library, and the kernel refuses an executable,
 #    whose LOAD segments are aligned to less. Go and NDK r27 both default
@@ -139,6 +143,34 @@ for engine in "${ENGINES[@]}"; do
             printf '  %s\n' $missing
             ok=0
         fi
+    fi
+
+    # 2b. stale engine by behaviour. Wave 1 retired the bootstrap pointer
+    # layer without changing any export, so the symbol check above cannot
+    # see an engine built before it. Such an engine still makes the
+    # pointer lookups. Its strings tell the two apart.
+    if [ "$(grep -a -c 'pointer layer is retired' "$engine" || true)" -lt 1 ] \
+       || [ "$(grep -a -c 'bootstrap: no pointers configured' "$engine" || true)" -ne 0 ]; then
+        fail "$abi: libdaalcore.so is STALE: it was built before the bootstrap pointer layer was retired (wave 1) and still makes the pointer lookups. Rebuild it with tools/build-engine-android.sh"
+        ok=0
+    fi
+
+    # 2c. stale publisher helper by behaviour. The pin check in
+    # check-deploy-so-manifest.sh only sees the artefact manifest. A
+    # helper built before wave 1 has no sign-freshness verb, so a relay
+    # with no update mirror cannot sign its note on the phone. The verb
+    # name is a string literal in the binary. Kept here, beside the
+    # engine's marker, because both gates call this script. A helper that
+    # is not there at all fails too: on that ABI the publisher side could
+    # not sign anything. A helper in a folder with no engine is not seen
+    # here; check-deploy-so-manifest.sh checks every helper it finds.
+    deploy="$dir/libdaal_deploy.so"
+    if [ ! -f "$deploy" ]; then
+        fail "$abi: libdaal_deploy.so is missing beside the engine, so the publisher side cannot sign anything on this ABI. Build it with tools/build-deploy-android.sh"
+        ok=0
+    elif [ "$(grep -a -c 'sign-freshness' "$deploy" || true)" -lt 1 ]; then
+        fail "$abi: libdaal_deploy.so is STALE: it has no sign-freshness verb (built before wave 1), so a relay with no update mirror cannot sign its note. Rebuild it with tools/build-deploy-android.sh"
+        ok=0
     fi
 
     # 3. 16 KB pages

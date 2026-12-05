@@ -1219,14 +1219,8 @@ fn set_experimental_families_enabled(
     })
 }
 
-#[tauri::command]
-fn bootstrap_install_seeds(state: State<'_, AppState>) -> Result<String, String> {
-    cmdlog::logged("bootstrap_install_seeds", || cmd::bootstrap_install_seeds(&state).map_err(|e| e.to_string()))
-}
-#[tauri::command]
-fn bootstrap_refresh(state: State<'_, AppState>, timeout_ms: i32) -> Result<String, String> {
-    cmdlog::logged("bootstrap_refresh", || cmd::bootstrap_refresh(&state, timeout_ms).map_err(|e| e.to_string()))
-}
+// The bootstrap pointer layer is retired (LAD-3B, wave 1): no screen may
+// ask its placeholder host, so only the read-only status stays here.
 #[tauri::command]
 fn bootstrap_status(state: State<'_, AppState>) -> Result<String, String> {
     cmdlog::logged("bootstrap_status", || cmd::bootstrap_status(&state).map_err(|e| e.to_string()))
@@ -4585,8 +4579,6 @@ pub fn run() {
             set_auto_promotion,
             set_masque_submode_override,
             set_experimental_families_enabled,
-            bootstrap_install_seeds,
-            bootstrap_refresh,
             bootstrap_status,
             uri_detect,
             uri_import,

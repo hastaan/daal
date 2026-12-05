@@ -55,6 +55,23 @@ const KindV1 = "daal/freshness-v1"
 // missed daily publishes.
 const DefaultTTL = 72 * time.Hour
 
+// MaxTTL is the longest life Build signs and VerifyDocument accepts:
+// 384 hours (16 days), the most a phone takes from a full note
+// (specs/update-ladder-v2.md §6.3). A document signed with a far end
+// date, by mistake or by a bug, could otherwise hold a phone back for
+// years. Mirror documents are held to MaxMirrorTTL by the CLI.
+const MaxTTL = 384 * time.Hour
+
+// MaxMirrorTTL is the longest life a phone accepts from an ordinary
+// mirror or from the Google channel (§6.3). publish-freshness refuses
+// a longer --ttl-hours: everything it signs goes to one of those.
+const MaxMirrorTTL = 96 * time.Hour
+
+// NoteTTL is the life of a note document, the default of
+// sign-freshness (§6.3): 15 days, one more than a note can be found by
+// name once next week's note is written ahead.
+const NoteTTL = 360 * time.Hour
+
 // maxSequence is the largest sequence value that survives
 // canonicalisation. The canonical writer round-trips numbers
 // through float64 (encoding/json's default for `any`), so an
@@ -214,6 +231,9 @@ type BuildOpts struct {
 	CurrentBundleSHA256 string
 
 	// CurrentSignedURL is the recipient-fetchable signed .sbp URL.
+	// Empty makes a notes-only document (§6.1): the pack travels
+	// beside it in the same container and no phone dials for it. A
+	// value that is not empty must be https with a host.
 	CurrentSignedURL string
 
 	// PublisherPubHex is the publisher root public key in hex.
@@ -228,7 +248,8 @@ type BuildOpts struct {
 	// to now.
 	LastModified time.Time
 
-	// TTL is the validity window; defaults to DefaultTTL.
+	// TTL is the validity window; defaults to DefaultTTL. Above
+	// MaxTTL is refused.
 	TTL time.Duration
 }
 
@@ -238,6 +259,10 @@ var ErrRollback = errors.New("freshness: document sequence went backwards (rollb
 
 // ErrExpired is returned when now is past not_after.
 var ErrExpired = errors.New("freshness: document expired")
+
+// ErrLifeTooLong is returned when a document's not_after lies more
+// than MaxTTL after its last_modified.
+var ErrLifeTooLong = errors.New("freshness: document lives longer than any phone accepts")
 
 // ErrWrongPack is returned when the document is for a different
 // relay_pack_id than the caller's pack.
@@ -255,11 +280,10 @@ func Build(opts BuildOpts) (*Document, error) {
 	if opts.Sequence > maxSequence {
 		return nil, fmt.Errorf("freshness: Sequence exceeds %d (canonical JSON number precision)", maxSequence)
 	}
-	if opts.CurrentSignedURL == "" {
-		return nil, errors.New("freshness: CurrentSignedURL required")
-	}
-	u, err := url.Parse(opts.CurrentSignedURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	// An empty address is a notes-only document, not a missing field.
+	// The member is still written (no omitempty), so its absence can
+	// never be the signal.
+	if opts.CurrentSignedURL != "" && !httpsWithHost(opts.CurrentSignedURL) {
 		return nil, errors.New("freshness: CurrentSignedURL must be https")
 	}
 	if opts.PublisherPubHex == "" {
@@ -284,6 +308,9 @@ func Build(opts BuildOpts) (*Document, error) {
 	ttl := opts.TTL
 	if ttl <= 0 {
 		ttl = DefaultTTL
+	}
+	if ttl > MaxTTL {
+		return nil, fmt.Errorf("freshness: TTL %s is longer than %s; no phone would accept it", ttl, MaxTTL)
 	}
 	// A MirrorSet can only exist in a valid state, so the only
 	// check left is "if the caller passed one, it survived
@@ -536,14 +563,16 @@ func VerifyDocument(docBytes []byte, opts VerifyOpts) (*Document, error) {
 	if doc.Kind != Kind {
 		return nil, errors.New("freshness: unsupported document kind/version")
 	}
-	if doc.RelayPackID == "" || !isSHA256Hex(doc.CurrentBundleSHA256) || doc.CurrentSignedURL == "" || doc.PublisherPubHex == "" {
+	// An empty (or missing) current_signed_url is a notes-only
+	// document (§6.1); the caller tells it apart after this returns.
+	if doc.RelayPackID == "" || !isSHA256Hex(doc.CurrentBundleSHA256) || doc.PublisherPubHex == "" {
 		return nil, errors.New("freshness: required fields missing")
 	}
-	u, err := url.Parse(doc.CurrentSignedURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if doc.CurrentSignedURL != "" && !httpsWithHost(doc.CurrentSignedURL) {
 		return nil, errors.New("freshness: current_signed_url must be https")
 	}
-	if _, err := time.Parse(time.RFC3339, doc.LastModified); err != nil {
+	lastModified, err := time.Parse(time.RFC3339, doc.LastModified)
+	if err != nil {
 		return nil, fmt.Errorf("freshness: malformed last_modified: %w", err)
 	}
 	pubHex := hex.EncodeToString(opts.PublisherRootPub)
@@ -593,6 +622,11 @@ func VerifyDocument(docBytes []byte, opts VerifyOpts) (*Document, error) {
 	notAfter, err := time.Parse(time.RFC3339, doc.NotAfter)
 	if err != nil {
 		return nil, fmt.Errorf("freshness: malformed not_after: %w", err)
+	}
+	// Both dates come from the same signed document, so the clock
+	// plays no part and there is no tolerance (§6.3).
+	if notAfter.Sub(lastModified) > MaxTTL {
+		return nil, fmt.Errorf("%w: %s to %s", ErrLifeTooLong, doc.LastModified, doc.NotAfter)
 	}
 	if now.After(notAfter.Add(skew)) {
 		return nil, fmt.Errorf("%w at %s", ErrExpired, doc.NotAfter)
@@ -665,6 +699,18 @@ func (d *Document) AdvertisedMirrors() *MirrorSet {
 		return nil
 	}
 	return set
+}
+
+// httpsWithHost is the one rule for a pack address that is not empty.
+func httpsWithHost(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
+// NotesOnly reports whether the document names no address for its
+// pack (§6.1). Read it only after VerifyDocument has passed.
+func (d *Document) NotesOnly() bool {
+	return d != nil && d.CurrentSignedURL == ""
 }
 
 func isSHA256Hex(s string) bool {

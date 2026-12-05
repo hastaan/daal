@@ -23,7 +23,8 @@ const TOKEN: &str = "hcloud_TESTTOKEN_do_not_leak_0001";
 const NICK: &str = "Bahar-Relay";
 const IP: &str = "203.0.113.7";
 const PERSON: &str = "Maman";
-const GH_PAT: &str = "github_pat_TESTPAT_do_not_leak_42";
+// Two pieces, so no secret scanner reads it as a GitHub key.
+const GH_PAT: &str = concat!("github_", "pat_TESTPAT_do_not_leak_42");
 
 struct Phone {
     ctx: WizardCtx,
@@ -798,7 +799,7 @@ fn every_refusal_is_distinct_and_changes_nothing() {
         E_BACKUP_NEWER
     );
     assert_eq!(
-        refuse(&r, &reseal(&r, |v| v["payload_version"] = json!(2)), &good),
+        refuse(&r, &reseal(&r, |v| v["payload_version"] = json!(3)), &good),
         E_BACKUP_NEWER
     );
     assert_eq!(
@@ -1070,13 +1071,76 @@ fn nothing_in_the_file_or_the_errors_reads_in_clear() {
         for n in [TOKEN, NICK, PERSON, IP, "hello", &pub_hex] {
             assert!(!e.contains(n), "{e}");
         }
-        for w in words.split(' ') {
-            assert!(
-                !e.split(|c: char| !c.is_ascii_alphabetic()).any(|t| t == w),
-                "{e} names a word"
-            );
-        }
     }
+    // Each error is a fixed sentence, word for word. A text equal to a
+    // constant holds no word of this backup, whatever the 12 random words
+    // are. A per-token check cannot prove that: five words of the list
+    // (open, this, file, length, match) are in these sentences, so it
+    // failed about one run in 35 for nothing (review W1B-TEST-1). A new
+    // sentence that gains a list word, or a word typed by the person,
+    // fails here every time.
+    assert_eq!(
+        errs,
+        [
+            "E_BACKUP_WORDS_INVALID: expected 12 words, got 2",
+            "E_BACKUP_WORDS_INVALID: expected 12 words, got 1",
+            "E_BACKUP_WRONG_WORDS: these words do not open this backup",
+            "E_BACKUP_DAMAGED: the file length does not match its header",
+        ]
+    );
+}
+
+/// The payload version of a backup file, read with its words.
+fn payload_version(file: &Path, e: &[u8; 16]) -> i64 {
+    let bytes = std::fs::read(file).unwrap();
+    let h = parse_header(&bytes).unwrap();
+    let pt = decrypt_with(&bytes, &h, e).unwrap();
+    let v: Value = serde_json::from_slice(&pt).unwrap();
+    v["payload_version"].as_i64().unwrap()
+}
+
+/// Review W1B-BACKUP-1 and W1B-TEST-2. A relay's list of earlier pack
+/// ids goes into the backup, which is then version 2 (an older build
+/// says "from a newer app", not "damaged"); a backup without one stays
+/// version 1. The list comes back byte for byte, it is on the panic-wipe
+/// list, and restoring a backup without it over a phone that has one
+/// leaves none.
+#[test]
+fn the_list_of_earlier_packs_travels_in_the_backup() {
+    let a = phone();
+    let pop = populate(&a);
+    let words = set_words(&a);
+    let e = entropy(&a);
+    let alias = crate::freshness::pack_ids_before_alias(pop.live);
+    assert!(a.ctx.db.list_all_keystore_aliases().unwrap().contains(&alias));
+    assert!(alias.starts_with(PACK_IDS_BEFORE_PREFIX));
+
+    let without = make(&a);
+    assert_eq!(payload_version(&without, &e), PAYLOAD_VERSION);
+    let without = {
+        let keep = a.dir.path().join("without.daalbackup");
+        std::fs::copy(&without, &keep).unwrap();
+        keep
+    };
+    let list = br#"["rp-earlier","rp-first"]"#;
+    crate::commands::custody_put(&a.ctx, &alias, list).unwrap();
+    let with = make(&a);
+    assert_eq!(payload_version(&with, &e), PAYLOAD_VERSION_PACK_IDS);
+
+    let b = phone();
+    crate::recipient_identity::get_or_create(&b.ctx).unwrap();
+    let path = carry(&with, &b);
+    backup_restore(&b.ctx, &path, &words, None).unwrap();
+    assert_eq!(b.ctx.custody.get(&alias).unwrap(), list.to_vec());
+
+    // The older backup, over the phone that now has the list.
+    let path = carry(&without, &b);
+    let digest = state_digest(&b.ctx).unwrap();
+    backup_restore(&b.ctx, &path, &words, Some(&digest)).unwrap();
+    assert!(matches!(
+        b.ctx.custody.get(&alias),
+        Err(crate::device_custody::CustodyError::NotFound(_))
+    ));
 }
 
 // ------------------------------------------------------------ atomicity

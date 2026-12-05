@@ -168,6 +168,22 @@ pub struct PackResigned {
     /// Families the NEW pack still could not commit (see
     /// `BindResult::uncommitted_families`).
     pub uncommitted_families: Vec<String>,
+    /// A stable code for `refresh_note_problem` ('' when it is ''): the
+    /// publish's own word (`no_pack_url`, `too_few_providers`,
+    /// `sign_failed`, `pack_too_big`, `signed_pack_changed`,
+    /// `no_signed_pack`), `mirrors_short` when fewer mirrors than the
+    /// floor took it, or the coded error's word in lower case
+    /// (`e_deploy_too_old`, `e_custody_locked`…), else `error`.
+    #[serde(default)]
+    pub refresh_note_problem_code: String,
+    /// What the publish did to the GitHub note, as
+    /// `RotateExecuteOutput::note_outcome` ('' with no switch on or
+    /// nothing published).
+    #[serde(default)]
+    pub note_outcome: String,
+    /// As `RotateExecuteOutput::note_reason`.
+    #[serde(default)]
+    pub note_reason: String,
 }
 
 // --------------------------------------------------------------------
@@ -724,6 +740,16 @@ pub(crate) fn heal_after_reply(
 /// `publisher.name`), or `None` when the file is missing or cannot be
 /// read as a pack — which is never a reason to sign.
 pub(crate) fn signed_publisher_name(path: &std::path::Path) -> Option<String> {
+    signed_manifest(path)?
+        .get("publisher")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// The `manifest.json` of a signed `.sbp`, or `None` when the file is
+/// missing or cannot be read as a pack.
+fn signed_manifest(path: &std::path::Path) -> Option<serde_json::Value> {
     use std::io::Read;
     let file = std::fs::File::open(path).ok()?;
     let mut zip = zip::ZipArchive::new(file).ok()?;
@@ -731,11 +757,19 @@ pub(crate) fn signed_publisher_name(path: &std::path::Path) -> Option<String> {
     let mut buf = Vec::new();
     // A manifest is a few KiB; never read an unbounded entry.
     entry.take(4 << 20).read_to_end(&mut buf).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&buf).ok()?;
-    v.get("publisher")?
-        .get("name")?
-        .as_str()
-        .map(str::to_string)
+    serde_json::from_slice(&buf).ok()
+}
+
+/// The end date of a signed `.sbp` (`manifest.json` → `bundle.expires_at`),
+/// unix seconds, or `None` when it cannot be read. After that date every
+/// phone refuses the pack, inside a note too (§6.2), so a note that
+/// carries it is not a real note (`addon_notes`, `pack_expired`).
+pub(crate) fn signed_pack_expires_at(path: &std::path::Path) -> Option<i64> {
+    let m = signed_manifest(path)?;
+    let at = m.get("bundle")?.get("expires_at")?.as_str()?;
+    time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(|t| t.unix_timestamp())
 }
 
 /// Sign again when the relay's signed pack carries a different name
@@ -874,22 +908,65 @@ pub(crate) fn resign_and_republish(
         refresh_note_published: false,
         refresh_note_problem: String::new(),
         uncommitted_families: bind.uncommitted_families.clone(),
+        ..Default::default()
     };
-    if !new_pack_has_refresh_addresses {
+    // B2 (§6.1): publish when the pack names a mirror, or when the relay
+    // has a GitHub note switch on, whose full note carries the note
+    // document the event signs even with no mirror at all.
+    let has_note_switch = crate::addon_notes::note_switch(ctx, operator_id)
+        .is_some_and(|r| r.state == crate::addons::AddonState::Ready);
+    if !new_pack_has_refresh_addresses && !has_note_switch {
         return Ok(out);
     }
-    match crate::freshness::publish(ctx, operator_id, on_progress) {
+    let res = crate::freshness::publish(ctx, operator_id, on_progress);
+    if has_note_switch {
+        let (o, r) = match res.as_ref() {
+            Ok(report) => {
+                let (o, r) = crate::commands::note_outcome_of(report);
+                (o, r)
+            }
+            // Nothing was signed, so the note surely does not carry the
+            // new pack: never '' with the switch on, which would read as
+            // "no switch" (review REV2-10). The words are the rotation's.
+            Err(e) if e.to_string().starts_with(crate::commands::E_DEPLOY_TOO_OLD) => {
+                ("not_signed", "helper_too_old".to_string())
+            }
+            Err(_) => ("not_signed", "sign_failed".to_string()),
+        };
+        out.note_outcome = o.to_string();
+        out.note_reason = r;
+    }
+    match res {
         Ok(report) if !report.blocked_reason.is_empty() => {
+            out.refresh_note_problem_code = report.blocked_reason.clone();
             out.refresh_note_problem = report.blocked_reason;
         }
+        // A pack that names mirrors, and no mirror got anything: people
+        // whose files reach only the mirrors learn nothing, whatever the
+        // GitHub note carries. B6 calls a note signed alone "published"
+        // for a relay with no mirror; it is not for one with mirrors.
+        Ok(report)
+            if (prior_pack_had_refresh_addresses || new_pack_has_refresh_addresses)
+                && !report.mirrors_skipped.is_empty() =>
+        {
+            out.refresh_note_problem_code = report.mirrors_skipped.clone();
+            out.refresh_note_problem = report.mirrors_skipped;
+        }
         Ok(report) if report.succeeded < report.min_mirrors => {
+            out.refresh_note_problem_code = "mirrors_short".into();
             out.refresh_note_problem = format!(
                 "only {} of {} required places accepted it",
                 report.succeeded, report.min_mirrors
             );
         }
         Ok(_) => out.refresh_note_published = true,
-        Err(e) => out.refresh_note_problem = crate::freshness::redact_detail(&e.to_string()),
+        Err(e) => {
+            out.refresh_note_problem_code = match &e {
+                WizardError::Coded(c) => c.split(':').next().unwrap_or("error").trim().to_ascii_lowercase(),
+                _ => "error".into(),
+            };
+            out.refresh_note_problem = crate::freshness::redact_detail(&e.to_string());
+        }
     }
     Ok(out)
 }

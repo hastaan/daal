@@ -224,6 +224,15 @@ func (g *googleFake) ServeHTTP(w0 http.ResponseWriter, r *http.Request) {
 	case "oauth2.googleapis.com":
 		q.Part = "oauth"
 		g.oauth(w, r, body)
+	case "proxy.golang.org":
+		// The Go module proxy behind the front (the ladder's door 3,
+		// core/refresh carrier_goproxy.go goproxy-front): the same
+		// readers' state as `wb fakegithub` serves (fakegithub.go).
+		// No path in the log: it names the repository and the note's
+		// tag, which the shared evidence directory must not hold (the
+		// GitHub fake logs no path either). Part says list or mod.
+		q.Part = "goproxy-" + serveGitReaders(g.run, q.Host, w, r)
+		q.Path = ""
 	case "www.google.com", "google.com":
 		q.Part = "front"
 		w.Header().Set("Content-Type", "text/html")

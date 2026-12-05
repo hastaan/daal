@@ -485,11 +485,28 @@ func (r *RelayPackRefresher) RefreshFailureTriggered(ctx context.Context, relayP
 		for i := range after.OnFailureNets {
 			after.OnFailureNets[i].Misses = 0
 		}
-	case res.EndpointsTried == 0:
+	case res.EndpointsTried == 0 && (!res.ladderRan || res.Outcome == OutcomeFreshnessCancelled || errors.Is(ctx.Err(), context.Canceled)):
 		// Nothing reached the network (refused, no endpoints, cancelled
-		// before the first dial): as if it never happened.
+		// before the first dial): as if it never happened. A ladder that
+		// ran and had nobody to ask (every class held by its strikes)
+		// is NOT this case: it keeps the floor stamp (next case), or the
+		// next liveness pass would start the walk again at once, stopping
+		// and restarting the instance each time.
 		after.OnFailureAt, after.OnFailureNets, after.OnFailureLog = before.OnFailureAt, before.OnFailureNets, before.OnFailureLog
 		after.OnFailureMisses = before.OnFailureMisses
+	case res.EndpointsTried == 0:
+		// The ladder ran and asked nobody (every class held by its
+		// strikes, or no carrier usable). The floor keeps its stamp and
+		// the escalation counts it, or the next liveness pass would start
+		// the walk again at once. The hour and day ceiling does not count
+		// it: it limits what leaves the device, and nothing did. Counting
+		// it filled the day's twelve after nine hours of a block and held
+		// a later network that could have answered for up to 14 hours.
+		after.OnFailureLog = before.OnFailureLog
+		after.OnFailureMisses++
+		if e := after.netStampFor(tag); e != nil {
+			e.Misses++
+		}
 	case res.Outcome == OutcomeFreshnessCancelled || errors.Is(ctx.Err(), context.Canceled):
 		// Cut off from outside after it went out: the floor and the
 		// escalation are given back (the next real outage must not wait

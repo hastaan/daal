@@ -47,7 +47,15 @@ known: CEN-4 ×7, AUTO-2 ×1), `./daal e2e full` → `PASS — 6521 checks`
 (22 worlds, 267 s; known findings reproduced: CEN-4 ×15, AUTO-2 ×1,
 SW-3 ×1); after the repair pass `./daal e2e full` → `PASS — 6530 checks`
 (267 s; known: CEN-4 ×15, AUTO-1 ×1, AUTO-2 ×1, SW-3 ×1; quick not
-re-run). None of it has been run on a phone. Below, "the pinned release"
+re-run). **Whole rig on branch `finish-w1` (update ladder wave 1),
+2026-12-05:** `./daal e2e full`, 2 worlds at a time (the default on this
+14 GB laptop) → `PASS — 10098 checks; nothing unexpected`, 44 worlds,
+1993 s wall time; known findings reproduced: CEN-4 ×17, AUTO-1 ×1,
+AUTO-2 ×1, SW-3 ×1; engine category right in 39 of 55 blocked sessions.
+No world was red. It is the first whole full run on record since the
+failed one of 2026-11-21. Report:
+`test-rigs/worldbox/out/e2e/20261205-023531-full-513198/report.txt`.
+None of it has been run on a phone. Below, "the pinned release"
 / "the pinned box" in text written before 2026-11-19 means relay-v1.5.0.
 Reproductions are run from `test-rigs/worldbox/`. "quick"/"full" are the
 modes of `./daal e2e` (`./e2e.sh`); a world name is a row of its report.
@@ -101,7 +109,7 @@ here fails without its fix. None has a `known-findings.json` entry.
 | REV-8 | low (fingerprint) | The bare TCP reach check ran on every timed-out attempt, not only when the timeout hides its phase: one payload-less connect-and-close to the relay's port per failed proof, every 30 s on a failed route | **fixed** in `core/engine/proof_singbox.go` (`timeoutPhaseIsUnknown` gates it) | counting hop in front of an in-process relay: "2 of 4 connections to the relay's port carried nothing" | unit `TestProveSubject_CarryTimeoutMakesNoBareConnectToTheRelay` (`-tags singbox`) |
 | REV-9 | low (security, defence in depth; on the relay) | Request binding ignored the query string (`/users/list?name=…` rode a token for `/users/list`; `POST /users/revoke?name=r2` changed the config), and three token field checks were held by no test | **fixed** in `cmd/daal-relay-mgmt/main.go` (`requireAuth`): any query string, even a bare `?`, is 400 before the token is read. Released as relay-v1.5.1 (2026-11-19) | the requests above: 200 | unit `TestQueryStringIsRefused`, `TestTokenFieldChecksHold` (each check proven by mutation in a scratch copy) |
 
-### Open — need a decision, a release or a dependency fix (6 rows; open: CEN-4, AUTO-1, AUTO-2, SW-3)
+### Open — need a decision, a release or a dependency fix (7 rows; open: CEN-4, AUTO-1, AUTO-2, SW-3)
 
 | id | severity | one line | status | reproduce | pinned by |
 |---|---|---|---|---|---|
@@ -111,6 +119,7 @@ here fails without its fix. None has a `known-findings.json` entry.
 | AUTO-1 | low | A border that forwards nothing at all read as ONE relay not answering: the automatic connect sees only its own routes, all to one address, so under `total-blackout` its verdict was `relay_unreachable` and never `network_down` | **narrowed 2026-11-19, open** — fixed for a host that reports NO network (`engine_network_facts` kind `none` turns a pass in which nothing answered into `network_down`; no traffic is added). A link that is up and merely not validated (what Android says under `total-blackout`), and a host that says nothing, still get `relay_unreachable`: validated 0 is also what a network that filters the platform's own check gives, and is not taken for "no internet" — section AUTO-1 | before: `./run.sh --mgmt=tree --ops auto total-blackout vless-reality hysteria2` → `scenario.connect.verdict expect=network_down got=relay_unreachable` | known-findings.json `AUTO-1` (1 check, full): `op:auto scenario.connect.verdict` under `total-blackout` (red, known: `relay_unreachable`) beside `scenario-untold.connect.verdict`; `op:auto-deep networks.down.verdict` (kind `none`: `network_down`) beside `networks.unvalidated.verdict` and `networks.dead-relay.verdict` (`relay_unreachable`); engine `TestNetworkFacts_NothingAnswered…` |
 | AUTO-2 | low | A route whose address answers nothing costs a pass TWO attempt budgets (8 s), not the one (4 s) the automatic connect is meant to stop at (`StopAtUnreachedRelay`, backlog AC-30): a timed-out connect does not say which phase it died in, the reach check that settles it runs beside the second attempt, and the stop is only looked at between attempts. Two silent routes checked together are done in 8.3 s — half of the 16 s they cost one after the other, and twice the 4.5 s the stated budget gives | open — the engine's (core/engine/proof.go, proof_singbox.go); needs the first attempt's phase settled before the second is started | `./run.sh --mgmt=tree --ops auto clean vless-reality hysteria2` → `race.connect.a_silent_address_costs_one_attempt expect=pass got=fail` (`auto_ms` ≈ 8300; the censor's log shows two connections to each dropped endpoint, 4 s apart) | known-findings.json `AUTO-2` (1 check, quick and full); `race.connect.faster_than_one_after_another` (green) holds the half that works |
 | SW-3 | low | Every connect that had the TUN leaves one open file behind for the life of the process: the stop eventfd of gVisor's fd endpoint (`pkg/tcpip/link/stopfd`), which nothing closes when the instance is closed. One per connect, per switch, per move the engine makes by itself | open — a dependency's (gVisor as sing-tun uses it); the engine could close it where it closes the instance. Not a side instance's: those hold no TUN and leave nothing | `./e2e.sh full --only auto-deep` → `leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing expect=pass got=fail` (`[eventfd]` 5 → 6 across one connect by hand and disconnect) | known-findings.json `SW-3` (1 check, full) |
+| LAD-F1 | **high** (user-visible; the reason the notes exist) | For a relay with NO update mirror, the person's update button answers `unknown_pack` and never walks the ladder, and the engine's own walk after a lost route skips the pack too (phone `lost`: not connected again): both list packs through `Targets()`, which drops every pack without a freshness endpoint. Only the check of the backup routes (the drill) reaches the ladder for such a relay, and it applies the note | **fixed 2026-12-05** (engine, wave 1 review T-1) — `core/abi/relaypack_recover.go` `recoverPacksLocked` lists packs through `RecoverTargets()`, which keeps a pack with no mirror when it holds what the ladder needs; the button and the failure walk now reach `refresh()`'s `ladderOnly` path | `./run.sh --mgmt=tree --ops ladder clean vless-reality` → before the fix `ladder-button.press.applied expect=pass got=fail` (`outcome=unknown_pack`); the failure-walk half was read, not shown, before the fix | world `ladder` (addons and full): `ladder-button.press.applied`, `ladder-button.press.stops_at_first_note`, `ladder-scope.while-connected.button_applies_nothing` and `ladder-lost.recovered.found_the_note_by_itself` all green (2026-12-05, `e2e.sh addons --only ladder,ladder-dns`) |
 
 ### Observations (no verdict; recorded so the day they change is visible)
 
@@ -3081,6 +3090,70 @@ reach check, which costs nothing more on a silent address: it times out
 with the attempt) before deciding to start the second. The day a pair of
 silent routes is done within 6.95 s the entry in `known-findings.json`
 fails the run as "did not reproduce".
+
+## LAD-F1 — a relay with no mirror: the button and the engine's own walk never reach the notes (fixed 2026-12-05)
+
+**What.** The update ladder (specs/update-ladder-v2.md §6) exists for
+the relay whose publisher keeps no update mirror: the helper writes a
+sealed note to a GitHub tag (and DNS), and the phone finds it when its
+relay is gone. In world `ladder` the relay has no mirror, moves to a
+new address (L3), the helper writes the note, and a fresh phone that
+holds the file from before the move:
+
+- presses the update button (`engine_relaypack_refresh` with its pack
+  id): the answer is `unknown_pack`, nothing is asked of any reader;
+- runs the check of the backup routes (`{"drill":true,"route_id":…}`):
+  GitHub's class is `reached`, the note verifies and is applied
+  (`outcome=updated`, `via_ladder=true`), and the phone connects at the
+  new address with the old one null-routed.
+
+**Why** (read from the tree, not changed here). Both the button and the
+engine's walk after a lost route build their list of packs in
+`core/abi/relaypack_recover.go` `recoverPacksLocked`, from
+`probe.Targets()`. `core/refresh` `Targets()` drops every pack that has
+no freshness endpoint ("would make the scheduler claim a capability the
+pack does not have"). A pack with no mirror is therefore never in the
+list, and `refresh()`'s `ladderOnly` branch, written for exactly this
+pack, is reached only from the drill (`relayPackDrill` reads the store's
+rows itself). The only test of the no-mirror walk is at the refresher
+level (`core/refresh/ladder_wave2_test.go` `noMirrorFixture`), below
+the ABI.
+
+The engine's own walk is the same function with `failure=true`. World
+`ladder` now shows it with phone `lost`: connected on the file from
+before the move, short liveness clocks, the old address null-routed
+under it (as op `blocked-while-connected` does with a mirror). The phone
+was added in the same review that fixed the cause, so it was never seen
+red by a world; the cause it shares with the button was.
+
+**What it costs.** For a person whose publisher chose notes instead of
+a mirror, the button does nothing and the phone does not recover by
+itself: only the check of the backup routes, a screen deeper, applies
+the note.
+
+**Reproduce.**
+
+```
+./run.sh --mgmt=tree --ops ladder clean vless-reality
+#   ladder-button.press.applied   expect=pass got=fail
+#     outcome=unknown_pack applied=<nil> via_ladder=<nil>
+#   ladder-moved.check.applied    expect=pass got=pass   (the drill, same note)
+```
+
+**What would close it.** List the packs for the button and the failure
+walk from every held pack that has a mirror OR a ladder to walk (an
+update secret and a carriers member), not from `Targets()`. The day the
+button applies the note, `ladder-button.press.applied` goes green, the
+`LAD-F1` entry fails the run as "did not reproduce", and
+`ladder-button.press.stops_at_first_note` and
+`ladder-scope.while-connected.button_applies_nothing` start to run.
+
+**Fixed 2026-12-05.** `recoverPacksLocked` lists packs through
+`refresh.RecoverTargets()` (wave 1 review item T-1). World `ladder`,
+run alone after the fix: `op:ladder 113/113 checks ok`; the button
+applies the note and stops at GitHub, the button sends nothing while a
+route is up, and phone `lost` applies the note by the failure walk and
+connects again. The entry is gone from known-findings.json.
 
 ## SW-3 — every connect leaves one open file behind
 

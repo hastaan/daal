@@ -12,7 +12,7 @@ Daal is a privacy/connection app. Recipients are ordinary people inside Iran, of
 So: an earlier editor followed a rule that turned every "Tap X" into «روی X بزنید» or «برای … بزنید». The owner finds that unnatural. Native apps mostly do NOT narrate the gesture at all:
 - "Tap to connect" on a big button becomes a state plus the action, e.g. «وصل نیستید» / button «وصل شو» or «اتصال», and not «برای وصل شدن بزنید».
 - "Tap Add to import" becomes «با «افزودن» فایل را وارد کنید» or «فایل را از «افزودن» وارد کنید».
-- Where a gesture really must be named, «انتخاب کنید» or «را بزنید» is fine in moderation. Prefer rewording so no gesture is needed.
+- Where a gesture really must be named, use «انتخاب کنید». Never «بزنید» in any form («را بزنید», «روی … بزنید»): the owner rejected it again on 2026-11-22, and the string files hold none. Prefer rewording so no gesture is needed.
 
 ## How to work
 1. For every string read the KEY (it tells you the screen and role: `.title`, `.body`, `.action`, `.label`, `.help`, `.toast`, `.error`…) and the ENGLISH (for meaning only). Then decide what an Iranian app would put in that spot, and write that.

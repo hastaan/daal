@@ -216,18 +216,10 @@ func (s storeSource) PublishersWithRevocation() []scheduler.PublisherState {
 	return out
 }
 
-// LastBootstrapRefresh reads the wall-clock of the last SUCCESSFUL
-// bootstrap refresh. The write half is refreshExecutor.RefreshBootstrap
-// below, which stamps this key only after bootstrap.Provider.Refresh
-// returns without error — so a run of failures leaves the value old and
-// the scheduler keeps the task due, which is the behaviour we want.
-//
-// Zero means "never refreshed on this device", which scheduler.Plan
-// treats as always-due; the 24-h cadence takes over from the first
-// success onward. (This comment used to say the timestamp was not
-// persisted at all. It is — the read below and the PutSecret in
-// RefreshBootstrap are the same key, and both are on the production
-// path via ensureScheduler.)
+// LastBootstrapRefresh reads the wall-clock of the last successful
+// bootstrap refresh an older build stamped. Nothing writes it any more:
+// the layer is retired and scheduler.Plan no longer plans the task, so
+// the value is read only to satisfy scheduler.Source.
 func (s storeSource) LastBootstrapRefresh() time.Time {
 	val, err := s.store.GetSecret("scheduler:last-bootstrap-refresh")
 	if err != nil || len(val) == 0 {
@@ -302,20 +294,15 @@ func (e *refreshExecutor) RefreshRevocation(ctx context.Context, _ string) error
 	return err
 }
 
+// RefreshBootstrap does nothing: the bootstrap-pointer layer is retired
+// (wave 1, LAD-3B, M-BOOT-DNS) and the planner no longer plans this task.
+// It used to call bootstrap.Provider.Refresh, which could never succeed
+// against the placeholder hosts, so the task stayed due and asked the
+// resolver for them on every tick. Kept only to satisfy
+// scheduler.Executor.
 func (e *refreshExecutor) RefreshBootstrap(ctx context.Context) error {
-	if e.bs == nil {
-		// Bootstrap provider not initialized yet; benign.
-		return nil
-	}
-	if _, err := e.bs.Refresh(ctx, 15*time.Second); err != nil {
-		return err
-	}
-	// Stamp the new last-refresh so the scheduler knows not to re-fire
-	// for the next 24 h.
-	return e.store.PutSecret(
-		"scheduler:last-bootstrap-refresh",
-		[]byte(e.now().UTC().Format(time.RFC3339)),
-	)
+	_ = ctx
+	return nil
 }
 
 // RefreshBudgetReset (Phase 2A) is the executor binding for
