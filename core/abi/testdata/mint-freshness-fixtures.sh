@@ -14,10 +14,17 @@
 #                                    output with one recipient's
 #                                    credentials rewritten in by
 #                                    users-pack-sbp. What a phone holds.
+#   freshness-3mirrors-signed.sbp    the SIGNED, CREDENTIAL-LESS pack the
+#                                    recipient's pack was made from: what
+#                                    a document names before the move
+#                                    (the FIRST-READ test).
 #   freshness-3mirrors-rotated.sbp   the SIGNED, CREDENTIAL-LESS pack
 #                                    bind-and-sign produces after an L3
 #                                    address move. What the publisher
 #                                    puts on the freshness mirrors.
+#   freshness-appsscript.sbp         a RECIPIENT's pack whose only mirror
+#                                    is one Google (appsscript) mirror,
+#                                    the floor's one exception (§6.7)
 #   freshness-doc-current.json       document for the pre-rotation pack
 #   freshness-doc-rotated.json       document for the rotated pack,
 #                                    superseding the pre-rotation id
@@ -26,14 +33,30 @@
 # The key is generated here and thrown away: after a re-mint, paste the
 # three values this script prints into freshness_rotation_wire_test.go.
 # The credentials and the certificate are made up; no host is real.
+#
+# The documents live 72 hours, the life a phone accepts from a mirror
+# (specs/update-ladder-v2.md §6.3 refuses more than 96). They are signed
+# on 2025-08-17, so fixtureNow in freshness_rotation_wire_test.go must sit
+# inside 2025-08-17T01:00Z .. 2025-08-20T00:00Z. The packs keep 3650
+# days: the engine checks a pack against the real clock.
+#
+#   DAAL_DEPLOY_BIN=/path/to/daal-deploy   use that helper and build
+#                                          nothing (for when the helper
+#                                          in this tree is mid-edit; build
+#                                          one from a clean `git archive`)
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-(cd "$repo/cmd/daal-deploy" && go build -o "$tmp/daal-deploy" .)
-dd="$tmp/daal-deploy"
+if [ -n "${DAAL_DEPLOY_BIN:-}" ]; then
+    dd="$DAAL_DEPLOY_BIN"
+    test -x "$dd" || { echo "DAAL_DEPLOY_BIN is not an executable: $dd" >&2; exit 1; }
+else
+    (cd "$repo/cmd/daal-deploy" && go build -o "$tmp/daal-deploy" .)
+    dd="$tmp/daal-deploy"
+fi
 
 # Ed25519 keypair in the CLI's raw form: priv = seed||pub (64 bytes).
 openssl genpkey -algorithm ed25519 -outform DER -out "$tmp/k.der"
@@ -83,6 +106,7 @@ sign() { # record out
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 
 sign "$tmp/rec.json" "$tmp/signed.sbp" > "$tmp/signed.json"
+cat "$tmp/signed.sbp" > "$here/freshness-3mirrors-signed.sbp"
 "$dd" users-pack-sbp --in "$tmp/signed.sbp" --out "$here/freshness-3mirrors.sbp" \
     --creds-file "$tmp/creds.json" --server "$ip" >/dev/null
 
@@ -99,6 +123,16 @@ json.dump(rec, open(sys.argv[2], "w"))
 PY
 sign "$tmp/rec-rotated.json" "$here/freshness-3mirrors-rotated.sbp" > "$tmp/rotated.json"
 
+# The Google-only pack: the same relay with one appsscript mirror and
+# nothing else. Made-up script id, slot and token.
+"$dd" bind-and-sign --operator-record "$tmp/rec.json" --priv-key "$tmp/priv.bin" --output "$tmp/gs.sbp" \
+    --endpoint-creds "$tmp/creds.json" --expiry-days 3650 --now-unix 1755388800 \
+    --freshness-mirror "appsscript=https://script.google.com/macros/s/AKfycbFixtureScriptIdentifier0001/exec?s=fixtureslot&k=fixturetokenfixture012" \
+    --revocation-url https://revoke.invalid/daal/rev.json \
+    --revocation-pub-hex "$pubhex" >/dev/null
+"$dd" users-pack-sbp --in "$tmp/gs.sbp" --out "$here/freshness-appsscript.sbp" \
+    --creds-file "$tmp/creds.json" --server "$ip" >/dev/null
+
 old_id="$(field "$tmp/signed.json" relay_pack_id)"; old_sha="$(field "$tmp/signed.json" sbp_sha256)"
 new_id="$(field "$tmp/rotated.json" relay_pack_id)"; new_sha="$(field "$tmp/rotated.json" sbp_sha256)"
 
@@ -107,7 +141,7 @@ doc() { # out pack-id sha now seq [extra…]
     "$dd" publish-freshness --relay-pack-id "$id" --current-bundle-sha256 "$sha" \
         --current-signed-url https://cdn-r2.invalid/daal/packs/abc.sbp \
         --publisher-pub-hex "$pubhex" --root-priv-file "$tmp/priv.bin" \
-        --now-unix "$now" --sequence "$now" --ttl-hours 87600 --out-file "$out" "$@" >/dev/null 2>&1 || true
+        --now-unix "$now" --sequence "$now" --ttl-hours 72 --out-file "$out" "$@" >/dev/null 2>&1 || true
     test -s "$out"
 }
 all="--mirror ghpages=https://freshness.pages.invalid/f/abc.json --mirror r2=https://cdn-r2.invalid/daal/f/abc.json --mirror bunny=https://b-cdn.invalid/daal/freshness/abc.json"

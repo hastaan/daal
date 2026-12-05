@@ -1868,6 +1868,9 @@ pub fn cancel_and_cleanup(ctx: &WizardCtx, operator_id: i64) -> Result<()> {
     // nothing once the relay is gone, and an id used again must start
     // fresh.
     aliases.push(crate::addon_standby::update_state_alias(operator_id));
+    // The relay's earlier pack ids: an id used again must not make its
+    // documents supersede another relay's packs.
+    aliases.push(crate::freshness::pack_ids_before_alias(operator_id));
     // V019: each add-on's own secret. Read now: the add-on rows go with
     // the relay row (ON DELETE CASCADE).
     aliases.extend(crate::addons::secret_aliases(ctx, operator_id));
@@ -2621,11 +2624,15 @@ pub fn sign_relaypack_with(
                 output_path: &output_path,
                 phase,
                 now_unix: now,
-                expiry_days: 30,
+                // FILE-LIFE (specs/update-ladder-v2.md §6.2): the pack,
+                // its routes and its mirror set live 180 days from the
+                // signing. A person's file has no date of its own.
+                expiry_days: 180,
                 publisher_name,
                 subkey_cert_path: subkey_cert_path.as_deref(),
-                // Wave 3 Step 8. Empty unless the publisher has
-                // configured MIN_MIRRORS distinct providers — see
+                // Wave 3 Step 8. Empty unless the configured kinds
+                // meet the floor (MIN_MIRRORS distinct providers, or
+                // the Google channel alone): see
                 // freshness::mirror_args for why one is worse than
                 // none.
                 freshness_mirrors: &mirrors,
@@ -2657,6 +2664,16 @@ pub fn sign_relaypack_with(
         WizardError::Subprocess(e.to_string())
     })?;
 
+    // The id this pack replaces, kept before the row forgets it: the
+    // next document must supersede it, or phones holding the outgoing
+    // pack refuse that document (§6.1). The history table alone misses
+    // it on a first move and after every re-sign.
+    crate::freshness::remember_outgoing_pack_id(
+        ctx,
+        operator_id,
+        row.signed_sbp_relay_pack_id.as_deref().unwrap_or(""),
+        &res.relay_pack_id,
+    );
     ctx.db
         .record_signed_sbp(operator_id, &res.sbp_sha256, &res.relay_pack_id, now)?;
     // What this pack commits the relay to. Every later reply from the
@@ -4411,20 +4428,38 @@ fn rotate_execute_inner(
     // endpoints the publisher adds afterwards, so the rotation says so
     // and completes; a pack WITH mirrors must reach them, and failing
     // to is a hard error, because the alternative is an operator
-    // closing this screen believing a fleet will heal itself.
+    // closing this screen believing a fleet will heal itself. Except
+    // once a document naming the new pack may have left the device:
+    // then the shortfall is a warning, never an undo (see
+    // `publish_freshness_after_rotate`).
     //
     // Per supplement §14.4 the L9 origin-only path early-returns before
     // this point: nothing was re-signed, so the existing document is
     // still exactly true.
+    //
+    // B2 (specs/update-ladder-v2.md §6.1): a relay with a GitHub note
+    // switch on publishes too. Its full note carries the note document
+    // and the pack, so people learn of the rotation with no mirror at
+    // all (an L3 move or a switch to the standby; after a rebuild the
+    // credentials are new and they need a file anyway).
     let pack_mirrors = ctx.db.get(operator_id)?.freshness_mirrors_in_pack;
     let pack_has_mirrors = !crate::freshness::parse_mirrors_json(&pack_mirrors).is_empty();
-    if pack_has_mirrors {
+    let has_note_switch = crate::addon_notes::note_switch(ctx, operator_id)
+        .is_some_and(|r| r.state == crate::addons::AddonState::Ready);
+    if pack_has_mirrors || has_note_switch {
         // L7/L8 collect the bundle URL on the rotation form; every
         // other rung uses the one already stored. Either way it is
         // persisted, so the freshness panel and the rotation path
         // cannot disagree about where the pack lives.
         let signed_url = trimmed_opt(input.freshness_signed_sbp_url.as_ref()).unwrap_or("");
-        publish_freshness_after_rotate(ctx, operator_id, &bind, signed_url, on_progress)?;
+        warnings.extend(publish_freshness_after_rotate(
+            ctx,
+            operator_id,
+            &bind,
+            signed_url,
+            pack_has_mirrors,
+            on_progress,
+        )?);
     } else {
         on_progress(ProgressEvent {
             step: "publish_freshness_skipped".into(),
@@ -4598,44 +4633,111 @@ fn rotate_execute_inner(
 /// .sbp be downloadable". It is persisted here rather than passed
 /// through, because the freshness panel needs the same answer and a
 /// rotation is not the only thing that publishes.
+///
+/// Returns the warnings the rotation's result carries. An `Err` makes
+/// the caller undo the rotation (an L3 gives the new address back), so
+/// it is returned only while no document naming the new pack can have
+/// left this device. Once one may have (a mirror took the upload, or
+/// the GitHub note may carry the note document), undoing would send
+/// the phones that read it to an address the relay has dropped and the
+/// provider may hand to someone else. The shortfall is then a warning.
+///
+/// `pack_has_mirrors` false means only the note switch asked for this
+/// publish. Before notes-only documents such a relay skipped it and the
+/// rotation always completed; a note that cannot be signed or written
+/// keeps it that way, with a warning instead of a failed rotation.
 fn publish_freshness_after_rotate(
     ctx: &WizardCtx,
     operator_id: i64,
     _bind: &BindResult,
     signed_sbp_url: &str,
+    pack_has_mirrors: bool,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if !signed_sbp_url.trim().is_empty() {
         crate::freshness::set_pack_url(ctx, operator_id, signed_sbp_url)?;
     }
-    let report = crate::freshness::publish(ctx, operator_id, on_progress)?;
-    // A rotation whose freshness publish did not land is NOT a
-    // successful rotation from the recipient's point of view: the pack
-    // changed and nobody can find out. The rotation itself has already
-    // committed, so this cannot be unwound — it is surfaced as a hard
-    // error precisely so the operator does not close the screen
-    // believing the fleet will heal itself.
-    if !report.blocked_reason.is_empty() {
-        return Err(WizardError::Pricing(format!(
+    let note_warning = |reason: &str, on_progress: &mut dyn FnMut(ProgressEvent)| {
+        on_progress(ProgressEvent {
+            step: "publish_freshness_note_failed".into(),
+            message: reason.to_string(),
+            ts: String::new(),
+            extra: Default::default(),
+        });
+        vec![format!(
+            "the relay's note could not carry the new pack ({reason}); people will not learn about this rotation over the network until it does"
+        )]
+    };
+    let report = match crate::freshness::publish(ctx, operator_id, on_progress) {
+        Ok(r) => r,
+        // No document was signed (the helper is too old, or the key
+        // could not be read), so nothing can have left.
+        Err(e) if !pack_has_mirrors => {
+            let reason = if e.to_string().starts_with(E_DEPLOY_TOO_OLD) {
+                "helper_too_old".to_string()
+            } else {
+                "sign_failed".to_string()
+            };
+            return Ok(note_warning(&reason, on_progress));
+        }
+        Err(e) => return Err(e),
+    };
+    let fell_short = !report.blocked_reason.is_empty() || report.succeeded < report.min_mirrors;
+    if !fell_short {
+        // With no mirror the note is the only way people learn: say so
+        // when it was signed but GitHub surely did not take it.
+        if !pack_has_mirrors
+            && report.note_signed
+            && !crate::addon_notes::gittag_may_carry_document(ctx, operator_id)
+        {
+            return Ok(note_warning("note_not_written", on_progress));
+        }
+        return Ok(Vec::new());
+    }
+    let failures: Vec<String> = report
+        .results
+        .iter()
+        .filter(|r| !r.ok)
+        .map(|r| format!("{}: {}", r.kind, r.detail))
+        .collect();
+    let shortfall = if !report.blocked_reason.is_empty() {
+        format!(
             "the pack was re-signed but its freshness document could not be published ({}); recipients will keep using the old pack until you deliver files by hand or fix this on the relay's freshness settings",
             report.blocked_reason
-        )));
-    }
-    if report.succeeded < report.min_mirrors {
-        let failures: Vec<String> = report
-            .results
-            .iter()
-            .filter(|r| !r.ok)
-            .map(|r| format!("{}: {}", r.kind, r.detail))
-            .collect();
-        return Err(WizardError::Pricing(format!(
+        )
+    } else {
+        format!(
             "the pack was re-signed but its freshness document reached only {} of {} required mirrors — {}",
             report.succeeded,
             report.min_mirrors,
             failures.join("; ")
-        )));
+        )
+    };
+    let note_may_carry =
+        report.note_signed && crate::addon_notes::gittag_may_carry_document(ctx, operator_id);
+    if report.succeeded > 0 || note_may_carry {
+        on_progress(ProgressEvent {
+            step: "publish_freshness_short".into(),
+            message: report.blocked_reason.clone(),
+            ts: String::new(),
+            extra: Default::default(),
+        });
+        return Ok(vec![shortfall]);
     }
-    Ok(())
+    if !pack_has_mirrors {
+        let reason = if !report.blocked_reason.is_empty() {
+            report.blocked_reason.clone()
+        } else {
+            "note_not_written".to_string()
+        };
+        return Ok(note_warning(&reason, on_progress));
+    }
+    // A rotation whose freshness publish did not land and left nothing
+    // behind is NOT a successful rotation from the recipient's point of
+    // view: the pack changed and nobody can find out. It is a hard error
+    // precisely so the operator does not close the screen believing the
+    // fleet will heal itself.
+    Err(WizardError::Pricing(shortfall))
 }
 
 /// `rotate_revert` re-activates the pack the last rotation superseded —
@@ -7339,6 +7441,129 @@ mod tests {
         assert_eq!(r.blocked_reason, "too_few_providers");
     }
 
+    /// A helper answering `sign-freshness` the way the real verb does:
+    /// the document goes to `--out-file`, the answer to stdout. Any other
+    /// add-on verb is unknown. Returns every argument list it saw.
+    fn sign_freshness_helper(mock: &MockRunner) -> Arc<std::sync::Mutex<Vec<Vec<String>>>> {
+        sign_freshness_helper_with(mock, None)
+    }
+
+    /// The same, answering `sign-freshness` with the failure `fail` (a
+    /// code) when given. `note-gittag publish` goes through; its entry
+    /// in the list ends in `container` when the note carried one.
+    fn sign_freshness_helper_with(
+        mock: &MockRunner,
+        fail: Option<&'static str>,
+    ) -> Arc<std::sync::Mutex<Vec<Vec<String>>>> {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+        let s2 = seen.clone();
+        *mock.addon_reply.lock().unwrap() = Some(Box::new(move |args, stdin| {
+            let flag = |n: &str| {
+                args.iter()
+                    .position(|a| a == n)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            if args.first().map(String::as_str) == Some("note-gittag")
+                && args.get(1).map(String::as_str) == Some("publish")
+            {
+                let creds: serde_json::Value = serde_json::from_slice(stdin).unwrap_or_default();
+                let mut a = args.to_vec();
+                if creds.get("container_path").is_some() {
+                    a.push("container".into());
+                }
+                s2.lock().unwrap().push(a);
+                let seq = creds["seq"].as_u64().unwrap_or(1);
+                return Ok(serde_json::json!({"ok":true,"verb":"publish","changed":true,"reason":"",
+                    "seq":seq,"highest_seq":seq,"epoch":2976})
+                .to_string()
+                .into_bytes());
+            }
+            s2.lock().unwrap().push(args.to_vec());
+            if args.first().map(String::as_str) != Some("sign-freshness") {
+                return Err(crate::cli_bridge::BridgeError::SubprocessFailed {
+                    rc: 2,
+                    stderr: "unknown subcommand\n".into(),
+                });
+            }
+            if let Some(code) = fail {
+                return Err(crate::cli_bridge::BridgeError::SubprocessFailed {
+                    rc: 3,
+                    stderr: format!("{}\n", serde_json::json!({"ok":false,"verb":"sign-freshness","code":code})),
+                });
+            }
+            let doc = serde_json::json!({
+                "current_bundle_sha256": flag("--current-bundle-sha256"),
+                "current_signed_url": flag("--current-signed-url"),
+                "not_after": "2099-01-01T00:00:00Z",
+            });
+            std::fs::write(flag("--out-file"), doc.to_string()).unwrap();
+            Ok(serde_json::json!({"ok":true,"verb":"sign-freshness","not_after":"2099-01-01T00:00:00Z"})
+                .to_string()
+                .into_bytes())
+        }));
+        seen
+    }
+
+    /// A GitHub note switch that is on, as `addon_notes::gittag_on`
+    /// leaves it.
+    fn note_switch_on(ctx: &WizardCtx, id: i64) {
+        crate::addons::insert(
+            ctx,
+            &crate::addons::NewAddon {
+                operator_id: id,
+                kind: Some(crate::addons::AddonKind::Gittag),
+                state: Some(crate::addons::AddonState::Ready),
+                detail: Some(serde_json::json!({"owner":"o","repo":"abcdefghijkl"})),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    /// The same relay with a GitHub note switch (§6.1 B6): the upload's
+    /// two words move to `mirrors_skipped`, and the note document is
+    /// signed on its own.
+    #[test]
+    fn publish_with_a_note_switch_signs_the_note_and_says_why_mirrors_were_skipped() {
+        use sha2::Digest;
+        let mock = Arc::new(MockRunner::new(test_pricing()));
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, mock);
+        let id = make_provisioned_op(&ctx);
+        let seen = sign_freshness_helper(&mock);
+        std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+        let pack = b"a signed pack".to_vec();
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &pack).unwrap();
+        ctx.db
+            .record_signed_sbp(id, &hex::encode(sha2::Sha256::digest(&pack)), "rp-1", 1_700_000_000)
+            .unwrap();
+        note_switch_on(&ctx, id);
+
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.blocked_reason, "", "{r:?}");
+        assert_eq!(r.mirrors_skipped, "no_pack_url");
+        assert!(r.note_signed);
+        assert_eq!((r.min_mirrors, r.succeeded), (0, 0));
+        crate::freshness::set_pack_url(&ctx, id, "https://packs.example.com/x.sbp").unwrap();
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.blocked_reason, "");
+        assert_eq!(r.mirrors_skipped, "too_few_providers");
+        assert!(r.note_signed);
+        assert!(mock.publish_freshness_calls.lock().unwrap().is_empty());
+        let signs: Vec<Vec<String>> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a[0] == "sign-freshness")
+            .cloned()
+            .collect();
+        assert_eq!(signs.len(), 2);
+        // The second document names the pack's address.
+        assert!(signs[1].windows(2).any(|w| w[0] == "--current-signed-url"
+            && w[1] == "https://packs.example.com/x.sbp"));
+    }
+
     /// A provider that refused the write must be recorded as refused,
     /// per provider, with the provider's own words — and the run must
     /// NOT report success just because the other one worked.
@@ -8234,6 +8459,249 @@ mod tests {
         // it even if the clock has since gone backwards.
         let stored = ctx.db.get(id).unwrap().freshness_last_sequence;
         assert!(stored > 0, "the published sequence was not persisted");
+    }
+
+    /// B2 (specs/update-ladder-v2.md §6.1): a rotation of a relay with
+    /// no mirror publishes when the relay's GitHub note switch is on. The
+    /// note document names the new pack and supersedes the old ones, and
+    /// the "will not learn about this rotation" message is not given.
+    /// With neither a mirror nor a switch it still is.
+    #[test]
+    fn rotate_execute_publishes_the_note_document_for_a_relay_with_only_a_note_switch() {
+        for with_switch in [true, false] {
+            let (ctx, _dir, mock) = l3_ctx();
+            *mock.bind_writes_pack.lock().unwrap() = true;
+            let seen = sign_freshness_helper(&mock);
+            let id = make_provisioned_op(&ctx);
+            ctx.db
+                .record_rotated_sbp(id, 1_699_000_000, "/tmp/a.sbp", &"a".repeat(64), "rp-old", 1, "seed", &PriorPackFate::StillServes)
+                .unwrap();
+            if with_switch {
+                note_switch_on(&ctx, id);
+            }
+            let mut steps: Vec<String> = Vec::new();
+            let mut on_prog = |e: ProgressEvent| steps.push(e.step);
+            rotate_execute(
+                &ctx,
+                id,
+                RotateExecuteInput {
+                    level: "L3".into(),
+                    reason: "ip burned".into(),
+                    new_floating_ip_id: Some("fip-new".into()),
+                    ..Default::default()
+                },
+                &mut on_prog,
+            )
+            .unwrap();
+
+            assert!(mock.publish_freshness_calls.lock().unwrap().is_empty(), "no mirror: no upload");
+            let signs: Vec<Vec<String>> = seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| a[0] == "sign-freshness")
+                .cloned()
+                .collect();
+            let skipped = steps.iter().any(|s| s == "publish_freshness_skipped");
+            if with_switch {
+                assert_eq!(signs.len(), 1, "the rotation must sign the note document");
+                let a = &signs[0];
+                let val = |n: &str| a.iter().position(|x| x == n).map(|i| a[i + 1].clone());
+                assert_eq!(val("--relay-pack-id").as_deref(), Some("rp-rotated"));
+                assert_eq!(val("--supersedes").as_deref(), Some("rp-old"));
+                assert_eq!(val("--ttl-hours").as_deref(), Some("360"));
+                assert!(val("--current-signed-url").is_none());
+                assert!(!skipped, "{steps:?}");
+            } else {
+                assert!(signs.is_empty());
+                assert!(skipped, "{steps:?}");
+            }
+        }
+    }
+
+    /// An L3 whose upload fails while the GitHub note carries the note
+    /// document naming the new pack: phones that read the note move to
+    /// the new address, so the rotation is not undone. The new address
+    /// is kept, the old one goes after the commit as on any L3, and the
+    /// shortfall is a warning. With no GitHub key (the note surely not
+    /// written) the shortfall is still an error and the new address is
+    /// given back, as before.
+    #[test]
+    fn an_l3_whose_note_went_out_is_not_undone_when_the_upload_falls_short() {
+        for with_key in [true, false] {
+            let (ctx, _dir, mock) = l3_ctx();
+            *mock.bind_writes_pack.lock().unwrap() = true;
+            let seen = sign_freshness_helper(&mock);
+            let id = make_provisioned_op(&ctx);
+            put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+            stage_two_freshness_mirrors(&ctx, id);
+            note_switch_on(&ctx, id);
+            if with_key {
+                custody_put(&ctx, crate::addon_notes::GITHUB_ACCOUNT_ALIAS, b"github_pat_test_only").unwrap();
+            }
+            *mock.publish_freshness_error.lock().unwrap() =
+                Some((1, "publish-freshness: r2: dead token; ghpages: dead token".into()));
+
+            let mut on_prog = |_: ProgressEvent| {};
+            let out = rotate_execute(
+                &ctx,
+                id,
+                RotateExecuteInput {
+                    level: "L3".into(),
+                    reason: "ip burned".into(),
+                    new_floating_ip_id: Some("fip-new".into()),
+                    ..Default::default()
+                },
+                &mut on_prog,
+            );
+            let notes: Vec<Vec<String>> = seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| a[0] == "note-gittag")
+                .cloned()
+                .collect();
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            if with_key {
+                let out = out.expect("a note that went out must not be undone");
+                assert_eq!(notes.len(), 1);
+                assert_eq!(notes[0].last().map(String::as_str), Some("container"));
+                assert!(
+                    released.iter().all(|r| !r.starts_with("fip-new ")),
+                    "the new address was given back after the note sent phones to it: {released:?}"
+                );
+                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                assert_eq!(ctx.db.list_signed_sbps_history(id).unwrap().len(), 1);
+                assert!(
+                    out.warnings.iter().any(|w| w.contains("reached only 0 of 2")),
+                    "{:?}",
+                    out.warnings
+                );
+            } else {
+                let err = out.expect_err("nothing left the device: the shortfall stays an error");
+                assert!(err.to_string().contains("reached only 0 of 2"), "{err}");
+                assert!(notes.is_empty(), "no key: the helper was never asked");
+                assert_eq!(released.len(), 1, "{released:?}");
+                assert!(released[0].starts_with("fip-new "), "{released:?}");
+                assert!(ctx.db.list_signed_sbps_history(id).unwrap().is_empty());
+            }
+        }
+    }
+
+    /// A relay with no mirror whose note cannot be signed still rotates,
+    /// as it did before notes-only documents: the history row is written
+    /// and the reason is a warning, not a failed rotation that leaves the
+    /// old address attached.
+    #[test]
+    fn a_note_only_relay_rotates_when_the_note_cannot_be_signed() {
+        let (ctx, _dir, mock) = l3_ctx();
+        *mock.bind_writes_pack.lock().unwrap() = true;
+        let _seen = sign_freshness_helper_with(&mock, Some("pack_too_big"));
+        let id = make_provisioned_op(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+        note_switch_on(&ctx, id);
+        let mut steps: Vec<(String, String)> = Vec::new();
+        let mut on_prog = |e: ProgressEvent| steps.push((e.step, e.message));
+        let out = rotate_execute(
+            &ctx,
+            id,
+            RotateExecuteInput {
+                level: "L3".into(),
+                reason: "ip burned".into(),
+                new_floating_ip_id: Some("fip-new".into()),
+                ..Default::default()
+            },
+            &mut on_prog,
+        )
+        .expect("a note that cannot be signed must not fail the rotation");
+        assert_eq!(ctx.db.list_signed_sbps_history(id).unwrap().len(), 1);
+        assert_eq!(
+            mock.release_fip_calls.lock().unwrap().clone(),
+            vec!["fip-old 203.0.113.5".to_string()]
+        );
+        assert!(
+            out.warnings.iter().any(|w| w.contains("(pack_too_big)")),
+            "{:?}",
+            out.warnings
+        );
+        assert!(
+            steps
+                .iter()
+                .any(|(s, m)| s == "publish_freshness_note_failed" && m == "pack_too_big"),
+            "{steps:?}"
+        );
+    }
+
+    /// --supersedes with no seeding: the first signing, then two address
+    /// moves and a re-sign (as a switch to the standby does). Each
+    /// document names every pack before it, the original one first of
+    /// all, because the pack id hashes the address and phones holding
+    /// the original file refuse a document that does not supersede it.
+    #[test]
+    fn supersedes_names_the_original_pack_from_the_first_move_on() {
+        let (ctx, _dir, mock) = l3_ctx();
+        *mock.bind_writes_pack.lock().unwrap() = true;
+        let seen = sign_freshness_helper(&mock);
+        let id = make_provisioned_op(&ctx);
+        note_switch_on(&ctx, id);
+        let base = mock.bind_result.lock().unwrap().clone().unwrap();
+        let set_id = |v: &str| {
+            *mock.bind_result.lock().unwrap() = Some(BindResult {
+                relay_pack_id: v.into(),
+                ..base.clone()
+            });
+        };
+        let last_supersedes = || -> Vec<String> {
+            let s = seen.lock().unwrap();
+            let a = s.iter().filter(|a| a[0] == "sign-freshness").last().unwrap().clone();
+            a.windows(2)
+                .filter(|w| w[0] == "--supersedes")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+
+        set_id("rp-first");
+        sign_relaypack(&ctx, id, crate::phase::RELAYPACK_PHASE, &ctx.staging_dir, "", &mut |_| {}).unwrap();
+        assert!(ctx.db.list_signed_sbps_history(id).unwrap().is_empty(), "no seeding");
+
+        let l3 = |fip: &str| {
+            rotate_execute(
+                &ctx,
+                id,
+                RotateExecuteInput {
+                    level: "L3".into(),
+                    reason: "ip burned".into(),
+                    new_floating_ip_id: Some(fip.into()),
+                    ..Default::default()
+                },
+                &mut |_| {},
+            )
+            .unwrap();
+        };
+        set_id("rp-second");
+        l3("fip-second");
+        assert_eq!(last_supersedes(), vec!["rp-first".to_string()]);
+
+        set_id("rp-third");
+        l3("fip-third");
+        assert_eq!(last_supersedes(), vec!["rp-second".to_string(), "rp-first".to_string()]);
+
+        set_id("rp-fourth");
+        crate::relay_identity::resign_and_republish(
+            &ctx,
+            id,
+            crate::relay_identity::Freshness::AllowCached,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            last_supersedes(),
+            vec!["rp-third".to_string(), "rp-second".to_string(), "rp-first".to_string()]
+        );
+
+        // An id used again by another relay must not inherit the list.
+        cancel_and_cleanup(&ctx, id).unwrap();
+        assert!(!custody_has(&ctx, &crate::freshness::pack_ids_before_alias(id)));
     }
 
     /// Shared setup for the L3/L6 rotation tests above.

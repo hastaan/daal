@@ -141,6 +141,16 @@ for engine in "${ENGINES[@]}"; do
         fi
     fi
 
+    # 2b. stale engine by behaviour. Wave 1 retired the bootstrap pointer
+    # layer without changing any export, so the symbol check above cannot
+    # see an engine built before it. Such an engine still makes the
+    # pointer lookups. Its strings tell the two apart.
+    if [ "$(grep -a -c 'pointer layer is retired' "$engine" || true)" -lt 1 ] \
+       || [ "$(grep -a -c 'bootstrap: no pointers configured' "$engine" || true)" -ne 0 ]; then
+        fail "$abi: libdaalcore.so is STALE: it was built before the bootstrap pointer layer was retired (wave 1) and still makes the pointer lookups. Rebuild it with tools/build-engine-android.sh"
+        ok=0
+    fi
+
     # 3. 16 KB pages
     if [ -n "$READELF" ]; then
         case "$abi" in

@@ -1279,12 +1279,18 @@ export default function RelayListPage({
  *  in the Accounts page's order. Cloudflare and Google are product
  *  names, kept as they are in both languages. */
 export function connectedAccountNames(
-    acc: { hetzner: unknown; cloudflare: { connected: boolean }; google: { connected: boolean } },
+    acc: {
+        hetzner: unknown;
+        cloudflare: { connected: boolean };
+        google: { connected: boolean };
+        github?: { connected: boolean };
+    },
     t: (k: string) => string,
 ): string[] {
     return [
         ...(acc.hetzner ? [t('wiz.provider.hetzner.label')] : []),
         ...(acc.cloudflare.connected ? ['Cloudflare'] : []),
         ...(acc.google.connected ? ['Google'] : []),
+        ...(acc.github?.connected ? ['GitHub'] : []),
     ];
 }

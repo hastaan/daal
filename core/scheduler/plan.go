@@ -13,7 +13,10 @@ type Kind string
 const (
 	KindSubscription Kind = "subscription"
 	KindRevocation   Kind = "revocation"
-	KindBootstrap    Kind = "bootstrap"
+	// KindBootstrap is never planned since wave 1: the bootstrap-pointer
+	// layer is retired. The name stays so the Executor interface and older
+	// status readers keep their shape.
+	KindBootstrap Kind = "bootstrap"
 	// KindBudgetReset (Phase 2A) fires once per hour. The executor's
 	// RefreshBudgetReset implementation calls
 	// budget.Engine.HourRollover at the new hour bucket. This action
@@ -215,13 +218,11 @@ func Plan(src Source, c Cadence, now time.Time) []Action {
 		}
 	}
 
-	bsNext := nextDue(src.LastBootstrapRefresh(), c.Bootstrap, now)
-	if !bsNext.After(now) {
-		due = append(due, Action{
-			Kind:    KindBootstrap,
-			NextDue: bsNext,
-		})
-	}
+	// KindBootstrap is no longer planned. The bootstrap-pointer layer is
+	// retired (wave 1, LAD-3B, M-BOOT-DNS): its hosts were placeholders,
+	// its stamp was written only after a success that could never come,
+	// so the task was due on every tick and each tick asked the resolver
+	// for a name with the app's name in it.
 
 	brNext := nextDue(src.LastBudgetReset(), c.BudgetReset, now)
 	if !brNext.After(now) {
@@ -388,10 +389,6 @@ func AllNextDues(src Source, c Cadence, now time.Time) []Action {
 			NextDue: nextDue(p.LastRevocationCheck, c.Revocation, now),
 		})
 	}
-	all = append(all, Action{
-		Kind:    KindBootstrap,
-		NextDue: nextDue(src.LastBootstrapRefresh(), c.Bootstrap, now),
-	})
 	all = append(all, Action{
 		Kind:    KindBudgetReset,
 		NextDue: nextDue(src.LastBudgetReset(), c.BudgetReset, now),

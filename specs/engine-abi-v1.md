@@ -1343,6 +1343,8 @@ int engine_subscription_list(char* out, int out_len);
 int engine_scheduler_status(char* out, int out_len);
 ```
 
+2026-12-05, wave 1: the status has no 'bootstrap' entry; the pointer layer is retired.
+
 ## Surface (Phase 2A — 1 added function)
 
 ```c
@@ -1495,10 +1497,12 @@ addition — the release ABI count remains at **37**.
 
 - No function in this surface initiates an outbound network call to a project-controlled endpoint.
   - **Phase 1D exception:** `engine_bootstrap_refresh` is the first ABI function that DOES open an outbound TCP+TLS connection. The endpoints it may contact are exhaustively enumerated by the embedded, project-root-signed pointer set. There is no telemetry beam, no User-Agent, no cookies, no referrer; only the directory body is read.
+  - 2026-12-05, wave 1: the pointer layer is retired. engine_bootstrap_refresh dials nothing and answers {"reason":"retired"}.
 - `engine_export_diagnostics` writes a redacted blob locally; the caller is responsible for any user-mediated sharing.
 - All times in JSON outputs are hour-bucketed (`YYYY-MM-DDTHH:00:00Z`).
 - No function accepts or emits a destination URL, IP, hostname, or port the user is browsing to.
   - The pointer URLs in `bootstrap_refresh` are bootstrap infrastructure URLs only, not user destinations. They are baked into the binary and rotate only with a project-root-signed pointer-set rotation (V1.5.5).
+    2026-12-05, wave 1: the pointer layer is retired; there are no pointer URLs any more.
 
 ## Phase 3F additions
 

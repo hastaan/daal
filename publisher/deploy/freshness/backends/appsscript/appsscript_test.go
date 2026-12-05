@@ -29,6 +29,18 @@ func doc(seq uint64, pack []byte) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"kind": "daal/freshness-v2", "sequence": seq,
 		"current_bundle_sha256": hex.EncodeToString(sum[:]),
+		"current_signed_url":    "https://p.example/pack.sbp",
+	})
+	return b
+}
+
+// notesOnlyDoc is doc with an empty pack address (§6.1).
+func notesOnlyDoc(seq uint64, pack []byte) []byte {
+	sum := sha256.Sum256(pack)
+	b, _ := json.Marshal(map[string]any{
+		"kind": "daal/freshness-v2", "sequence": seq,
+		"current_bundle_sha256": hex.EncodeToString(sum[:]),
+		"current_signed_url":    "",
 	})
 	return b
 }
@@ -353,5 +365,63 @@ func TestNewRefusesBadConfig(t *testing.T) {
 	}
 	if _, err := appsscript.New(appsscript.Config{ExecURL: good, WriteKey: key()}); err != nil {
 		t.Error(err)
+	}
+}
+
+// A notes-only document never goes without its pack: no quiet fallback
+// to a container without it (specs/update-ladder-v2.md §6.6). A document
+// that names an address keeps the fallback.
+func TestContainerNotesOnlyNeverDropsThePack(t *testing.T) {
+	f := appsscripttest.New()
+	defer f.Close()
+	url := byHand(t, f)
+	mk := func(pack []byte) *appsscript.Backend {
+		be, err := appsscript.New(appsscript.Config{ExecURL: url, WriteKey: key(), Pack: pack, Network: f.Network()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return be
+	}
+	small := []byte("a small pack")
+	blob, err := mk(small).Container(notesOnlyDoc(5, small))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := appsscript.Parse(blob); err != nil || string(p.Pack) != string(small) {
+		t.Fatalf("notes-only container lost its pack: %v", err)
+	}
+	if _, err := mk(nil).Container(notesOnlyDoc(5, nil)); !errors.Is(err, appsscript.ErrNotesOnlyNeedsPack) {
+		t.Fatalf("no pack: %v", err)
+	}
+
+	be := mk(small)
+	max := be.PackMax(notesOnlyDoc(5, small))
+	if max <= 0 || max > appsscript.MaxPack {
+		t.Fatalf("PackMax = %d", max)
+	}
+	for _, n := range []int{max, max + 1, appsscript.MaxPack + 1} {
+		big := make([]byte, n)
+		b := mk(big)
+		_, err := b.Container(notesOnlyDoc(5, big))
+		if n <= max && err != nil {
+			t.Fatalf("pack of %d (max %d) refused: %v", n, max, err)
+		}
+		if n > max && !errors.Is(err, appsscript.ErrPackTooLarge) {
+			t.Fatalf("pack of %d (max %d): %v", n, max, err)
+		}
+		// The same pack beside a document with an address still goes,
+		// without the pack.
+		blob, err := b.Container(doc(5, big))
+		if err != nil {
+			t.Fatalf("address document, pack %d: %v", n, err)
+		}
+		if p, _ := appsscript.Parse(blob); n > max && len(p.Pack) != 0 {
+			t.Fatalf("pack %d over the limit was carried", n)
+		}
+	}
+	// Put sends nothing for a notes-only document that cannot carry its pack.
+	be2 := mk(make([]byte, appsscript.MaxPack+1))
+	if err := be2.Put(context.Background(), notesOnlyDoc(6, make([]byte, appsscript.MaxPack+1))); !errors.Is(err, appsscript.ErrPackTooLarge) {
+		t.Fatalf("Put: %v", err)
 	}
 }

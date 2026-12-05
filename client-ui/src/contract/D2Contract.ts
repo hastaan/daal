@@ -674,8 +674,6 @@ export interface D2Contract {
   setAllowBulkCapable(allow: boolean): Promise<void>;
 
   // ---- bootstrap
-  bootstrapInstallSeeds(): Promise<string>;
-  bootstrapRefresh(timeoutMs: number): Promise<string>;
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles

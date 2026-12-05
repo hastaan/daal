@@ -7,8 +7,9 @@ middle. Every hop runs the **production binary or the production code path**
 and a rig that re-implements a seam cannot see them.
 
 ```
-../../daal e2e            # quick: 18 worlds, ~1450 checks, ~1 minute. The pre-push hook runs this.
-../../daal e2e full       # everything: 24 worlds, ~4450 checks, 4–5 minutes.
+../../daal e2e            # quick: 18 worlds, about 4 minutes at 2 worlds at a time. The pre-push hook runs this.
+../../daal e2e full       # everything: 44 worlds, more than 20 minutes at 2 worlds at a time.
+../../daal e2e addons     # the publisher add-ons and the update ladder's two worlds: 19 worlds.
 ```
 
 That is the entry point (`./e2e.sh [quick|full] [-j N] [--only world,…] [--plan]`
@@ -48,6 +49,8 @@ No sudo, no network, no VPS, no phone.
 | | `release.all-families` | the pinned artefacts × all 7 families — FINDINGS F-002, kept visible until the release. **Until the pin moves, every pinned world stops at `provision`: this tree's publisher will not pin a management fingerprint the pinned health binary cannot authenticate (FINDINGS BOOT-1), and could not authenticate to the pinned daemon if it did (REL-1)** |
 | | `narrow-relay` | a relay provisioned with `--families shadowsocks,anytls` only — FINDINGS FAM-4 |
 | **addons** (and in full) | `standby*`, `cdn-*`, `refresh-google-*`, `google-channel` | the add-ons on the tree daemon (see the e2e.sh header) |
+| | `ladder` | op `ladder`, the update ladder's gate (LAD-8), in addons so every gate that runs the add-ons runs it: a relay with **no update mirror** moves address; the helper writes a sealed note to a GitHub tag; a phone finds it, checks it, applies it and connects at the new address. Also: a note for the pack the phone holds is no change; wrong audience, week and name are refused; the walk's order and connection budget; nothing while a route is up; "connect with this file" (see "The update ladder") |
+| | `ladder-dns` | op `ladder-dns`, rung 3 of the update ladder: the note-dns writer fills the zone through the API; a phone with its primary dead asks the network's resolver and connects on the sealed standby (see "The update ladder") |
 | | `standby.pinned`, `cdn-sni-block-ech.pinned` | the standby ops and one CDN world again on the **pinned release box**: the box side of both add-ons is the release's daemon (the standby bound `scope link`, the door at `POST /cdn`), which the tree daemon cannot speak for |
 
 Which daemon a world's box runs is in its plan line (`./e2e.sh quick
@@ -265,9 +268,12 @@ driver/                the `wb` binary (stdlib + hcloud schema types)
   addons_net.go        the add-ons' outside world (cdn / google / stranger namespaces) and Prereq (what waits on other lanes)
   fakecf_api.go fakecdn.go ech_lab.go      Cloudflare's API, published ranges, DoH, and edge; the lab ECH key
   fakegfe.go fakegas_api.go                Google's front, the deployed web apps, Apps Script API and OAuth
+  fakegithub.go        GitHub (API: the publisher side's own fake, gittagtest; tag feed, raw files), jsDelivr and the Go module proxies: every reader of the git-tag write (`wb fakegithub`)
+  ispdns.go            the network's own resolvers with field profiles (`wb ispdns`): isp, domestic
+  ops_ladder.go ops_ladder_dns.go          the update ladder ops (see "The update ladder")
   ops_standby.go ops_cdn.go ops_gfe.go     the add-on ops (see "The publisher add-ons")
   *_test.go            hermetic: isolation + declaration validation
-labclient/             `wb-client`: real engine + the lab's VpnService (switch.go: route switch, fd sentinels, store checks; auto.go: the one button — engine_connect_auto, cancel, disconnect and connect again in one process)
+labclient/             `wb-client`: real engine + the lab's VpnService (switch.go: route switch, fd sentinels, store checks; auto.go: the one button — engine_connect_auto, cancel, disconnect and connect again in one process; `scope`, `refresh`, `link-dns`: see "The update ladder")
 box/init.py            cloud-init first boot
 box/shims/             systemctl ufw sleep chown
 families/<name>.json   ONE FILE PER FAMILY
@@ -968,6 +974,97 @@ Google addresses pass per ISP today, real ECH on a free zone (C-2), the
 token keys (C-1), PropertiesService without authorisation (G-1), the
 front with the engine's hello against the real Google (G-2), the
 Floating IP limit (S-1).
+
+#### The update ladder — ops `ladder` and `ladder-dns`
+
+specs/update-ladder-v2.md §6, items LAD-8 (2E), 2E-DNS and RIG-SCOPE.
+Both ops need `--mgmt=tree` (the relay is moved or given a standby) and
+a scenario that blocks nothing.
+
+**The outside world.** `wb fakegithub` (namespace `github`,
+198.19.12.0/24) is GitHub's API for the publisher (the publisher side's
+own fake, `publisher/deploy/freshness/backends/gittag/gittagtest`,
+imported, behind TLS from the lab CA), and for the phone every reader
+of the same write: the tag feed (`github.com/<o>/<r>/tags.atom`), raw
+files, jsDelivr (`data.`, `cdn.`, `fastly.`, `gcore.jsdelivr.net`),
+and the Go module proxies (`proxy.golang.org`, `goproxy.cn`,
+`goproxy.io`). The Go proxy through Google's front (door 3) is answered
+by `wb fakegoogle` from the same state. Requests are logged to
+`github-requests.jsonl` without paths or the token.
+
+`wb ispdns` puts the network's own resolvers on the censor's side of
+the phone's link, answering from the lab's Cloudflare account
+(`cf-state.json`). Profiles: `isp` (198.51.100.53) answers A questions
+only, refuses names longer than 101 characters, drops a client's
+questions beyond 2 per second (burst 4), and recurses abroad;
+`domestic` (198.51.100.54) is the same but does not recurse abroad.
+Each question is logged (type, name length, EDNS, result), never the
+name. `driver/ispdns_test.go` holds the profiles without a network.
+
+**Lab-phone commands** (`labclient/auto.go`): `scope <json list>`
+(`engine_set_auto_scope`, "connect with this file"), `refresh <arg>`
+(`engine_relaypack_refresh`: a pack id, `-`, or a JSON request such as
+`{"drill":true,"route_id":…}`, the check of the backup routes), and
+`link-dns <json list>` (`engine_set_link_resolvers`, what Android's
+NetworkWatch reports).
+
+**Op `ladder`** (world `ladder`, addons and full; about 2 minutes alone). The
+relay signs with no mirror; the person's file is made by the real
+`users-pack-sbpx` with an update secret, audience People and a
+carriers member naming the GitHub repository, and opened by
+`users-unpack-sbpx`. Notes are signed by `sign-freshness` (notes only,
+360 hours) and written by `note-gittag publish`; the container is the
+app's. The change a note carries is an L3 address move, never a
+rebuild (a note cannot carry new credentials). Phones, each fresh:
+
+- `same-pack`: a note naming the pack the phone holds reads as
+  `unchanged`; the route list does not change.
+- `scope` (after the first note, so a walk would find one): connected
+  by the button; while the route is up neither the button nor the
+  check sends anything (no request reaches any reader),
+  and the check says `tunnel_required`, every class `skipped/route_up`.
+  Then `scope` with a route other than the one an unscoped connect
+  took: an unknown id is not known, the named one is, the next connect
+  stays on it with `auto.scoped` true, and the connect after it is not
+  scoped.
+- `audience`, `week`, `name`: a note for another secret, for a week two
+  back, and one that opens but names another slot (the rig seals it:
+  the real writer always writes the right slot). Each: nothing applied,
+  GitHub `nothing_new`. Before `name`, `name-control`: the same rig
+  seal with the right slot reads `unchanged`, GitHub `verified`, so the
+  refusal is for the name.
+- These walks (the drill, which asks every class) are held to the
+  order GitHub → Google → one reader of rung 4, each class once, at
+  most 8 connections and at most 2 to Google's front. Connections are
+  new flows counted at the censor (`wb_ladder_conns`), so one that
+  carried no request counts too.
+- `lost`: connected before the move, short liveness clocks; with the
+  old address null-routed under it the engine must apply the note by
+  itself (the failure walk) and connect again (FINDINGS LAD-F1, fixed).
+- after the move, `button`: the update button applies the note
+  (FINDINGS LAD-F1, fixed), and `stops_at_first_note` checks that
+  nothing after GitHub was asked.
+- after the move, `moved`: the check finds the note, applies it
+  (`via_ladder`), and the phone connects with the old address
+  null-routed.
+- after the move, `pack-mismatch` and `no-pack`: the moved note's real
+  document with the before-move pack beside it, or no pack (the rig
+  seals them; the writer refuses both). Each: nothing applied, GitHub
+  `nothing_new`.
+
+The op then gives the address back and signs r1 again.
+
+**Op `ladder-dns`** (world `ladder-dns`, addons and full; about 1 minute alone). The relay
+gets a sealed standby and no mirror; the person's file names a DNS zone
+and no other carrier. `note-dns publish` writes this week's six A
+records with the standby key through the lab's Cloudflare API (a token
+with zone read and DNS edit). The primary is null-routed. Phones: one
+told only 1.1.1.1 (the engine keeps no resolver), one on the
+`domestic` resolver (the check finds nothing; the person presses
+connect, nothing carries, and the standby is never dialled), one on the `isp` resolver (DNS finds the key, the other
+classes are `not_in_file`, the resolver saw at most six A questions
+without EDNS at least 0.9 s apart and dropped none, and the phone
+connects on the standby).
 
 ### (d) Results
 

@@ -624,12 +624,9 @@ pub fn set_experimental_families_enabled(state: &AppState, enabled: bool) -> Res
     state.engine.set_experimental_families_enabled(enabled)
 }
 
-pub fn bootstrap_install_seeds(state: &AppState) -> Result<String> {
-    state.engine.bootstrap_install_seeds()
-}
-pub fn bootstrap_refresh(state: &AppState, timeout_ms: i32) -> Result<String> {
-    state.engine.bootstrap_refresh(timeout_ms)
-}
+// The pointer layer is retired (LAD-3B, wave 1): no shell road leads to
+// install_seeds or refresh any more. engine.rs still names both exports,
+// so the ABI is unchanged.
 pub fn bootstrap_status(state: &AppState) -> Result<String> {
     state.engine.bootstrap_status()
 }

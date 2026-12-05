@@ -505,9 +505,15 @@ export interface PublishOutcome {
  *
  * `blocked_reason` is non-empty when the run could not even be
  * attempted; it is a stable token ("no_signed_pack" | "no_pack_url" |
- * "too_few_providers") so the UI can point at the field that fixes it.
+ * "too_few_providers" | "signed_pack_changed" | "pack_too_big" |
+ * "sign_failed") so the UI can point at the field that fixes it.
  * When it is empty the CLI ran, and the per-provider truth is in
  * `results` — including the case where every one of them failed.
+ *
+ * A relay with a GitHub note switch signs a note document in the same
+ * run (specs/update-ladder-v2.md §6.1 B6). When the upload could not
+ * run but the note was signed, `blocked_reason` is empty, `results` is
+ * empty and `mirrors_skipped` says why no mirror was updated.
  */
 export interface PublishReport {
     results: PublishOutcome[];
@@ -516,6 +522,14 @@ export interface PublishReport {
     sequence: number;
     not_after: string;
     blocked_reason: string;
+    /** A note document was signed in this run. Absent from an older app. */
+    note_signed?: boolean;
+    /** The helper's code when the note document was asked for and not
+     *  signed; '' when signed or not asked for. */
+    note_sign_code?: string;
+    /** 'no_pack_url' | 'too_few_providers' when the upload did not run;
+     *  '' when it ran. */
+    mirrors_skipped?: string;
 }
 
 export interface OperatorState {

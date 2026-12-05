@@ -136,24 +136,18 @@ func (d refusingDialer) DialContext(_ context.Context, _, _ string) (net.Conn, e
 
 // BootstrapInstallSeeds is engine_bootstrap_install_seeds.
 //
-// Gap 5: announce bootstrap discovery onto the posture axis so the
-// GUI can render the discovery affordance. The transition is legal
-// only from PostureNoRoute; if the device already has an active
-// posture (re-running InstallSeeds after a connection), the
-// illegal-but-harmless transition is ignored.
+// Retired with the pointer layer (bootstrap.Provider.Refresh). It used to
+// pin the embedded project root and the fixture publishers at trust
+// "official" (bootstrap.Provider.PinTier1) and import the seed packs they
+// signed. Nobody governs those keys, so the call now pins nothing,
+// imports nothing and moves no posture. The answer keeps its shape:
+// {"installed_count":0,"skipped_existing":0}. Rows an earlier build
+// pinned stay until a wave that may change the store removes them.
 func BootstrapInstallSeeds() (string, error) {
-	p, err := ensureBootstrap()
-	if err != nil {
+	if _, err := ensureBootstrap(); err != nil {
 		return "", err
 	}
-	res, err := p.InstallSeeds()
-	if err != nil {
-		return "", err
-	}
-	if c := loadedCore(); c != nil && c.pm != nil {
-		_ = c.pm.SetPosture(pathmanager.EventBootstrapStart, pathmanager.PostureBootstrapDiscovery)
-	}
-	out, _ := json.Marshal(res)
+	out, _ := json.Marshal(bootstrap.InstallSeedsResult{})
 	return string(out), nil
 }
 

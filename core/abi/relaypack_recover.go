@@ -249,8 +249,10 @@ func (c *Core) relayPackProbeLocked() *refresh.RelayPackRefresher {
 
 // recoverPacksLocked lists the packs a walk covers: the pack of route
 // `first` first, then (for the person's button only) the others the
-// device holds (only `only` when it is not ""), each with at least one
-// freshness endpoint and a single pinned publisher, and only those whose
+// device holds (only `only` when it is not ""), each with a single pinned
+// publisher and either at least one freshness endpoint or, for a relay
+// with no mirror, what the update ladder needs (refresh.RecoverTargets;
+// §6.1), and only those whose
 // own rate limit for this kind (failure, or the person's button) allows
 // a walk now. The engine's own walk covers the lost route's pack and
 // nothing else: the rest are the button's. known is how many packs there
@@ -261,7 +263,7 @@ func (c *Core) recoverPacksLocked(first string, failure bool, only string) (pack
 		return nil, 0, 0
 	}
 	probe := c.relayPackProbeLocked()
-	targets, err := probe.Targets()
+	targets, err := probe.RecoverTargets()
 	if err != nil {
 		return nil, 0, 0
 	}
@@ -640,7 +642,8 @@ type RelayPackRefreshResult struct {
 
 // RelayPackRefresh is engine_relaypack_refresh: look for a newer signed
 // pack now. relayPackID "" means every pack the device holds that names
-// a freshness endpoint (at most recoverMaxPacks).
+// a freshness endpoint or, with no mirror, holds what the update ladder
+// needs (at most recoverMaxPacks).
 //
 // The argument may instead be a JSON object (it starts with "{"; a pack
 // id never does): {"relay_pack_id":"…"} is the same as the plain id, and

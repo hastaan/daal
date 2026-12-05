@@ -1012,7 +1012,10 @@ fn report_aliases(tables: &BTreeMap<String, TableDump>) -> Vec<String> {
             let id = ops.get(r, "id").as_i64();
             crate::report_key::optional_aliases(id)
                 .into_iter()
-                .chain([crate::addon_standby::update_state_alias(id)])
+                .chain([
+                    crate::addon_standby::update_state_alias(id),
+                    crate::freshness::pack_ids_before_alias(id),
+                ])
         })
         .collect()
 }
@@ -1084,7 +1087,10 @@ fn collect_state(ctx: &WizardCtx, mode: SecretMode) -> Result<Snapshot> {
         .flat_map(|id| {
             crate::report_key::optional_aliases(id)
                 .into_iter()
-                .chain([crate::addon_standby::update_state_alias(id)])
+                .chain([
+                    crate::addon_standby::update_state_alias(id),
+                    crate::freshness::pack_ids_before_alias(id),
+                ])
         })
         .chain(account_aliases())
         .collect::<Vec<_>>();

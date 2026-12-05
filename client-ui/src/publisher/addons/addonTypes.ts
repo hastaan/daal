@@ -285,4 +285,40 @@ export interface NotesDetail {
     last_error?: string;
     /** People on the relay when it was turned on (they need new files). */
     people_before?: number;
+    /** gittag: the last write that went through carried a signed
+     *  freshness document (a real note). False: it was filler. */
+    carried_document?: boolean;
+    /** The last write that went through carried the standby key. On a
+     *  dnsnote row this is the only thing a note can carry. */
+    revealed?: boolean;
+    /** gittag only: why the last full note was filler; '' for a real
+     *  note (specs/update-ladder-v2.md §6.1). Absent on a row written by
+     *  an older build. */
+    filler_reason?: NoteFillerReason | '';
+    /** gittag only: the helper's code from the last `sign-freshness`
+     *  call that failed; '' once a call signs. */
+    sign_code?: string;
+    /** People on the relay whose file is of an older generation: they
+     *  cannot open this note until they get a new file (rule B7). */
+    people_behind?: number;
 }
+
+/** Why a GitHub note was filler. The eight values of §6.1 less the
+ *  empty one, which means a real note. */
+export type NoteFillerReason =
+    | 'no_signed_pack'
+    | 'signed_pack_changed'
+    | 'pack_expired'
+    | 'pack_too_big'
+    | 'sign_failed'
+    | 'document_expired'
+    | 'no_document';
+export const NOTE_FILLER_REASONS: readonly NoteFillerReason[] = [
+    'no_signed_pack',
+    'signed_pack_changed',
+    'pack_expired',
+    'pack_too_big',
+    'sign_failed',
+    'document_expired',
+    'no_document',
+];

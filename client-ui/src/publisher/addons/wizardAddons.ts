@@ -210,12 +210,18 @@ export async function applyAddonChoices(
     }
 }
 
-/** The update notes' app-open pass (addon_notes.rs `tick`): once per app
- *  run, in the background. A shell without it, or one that fails, is
- *  quiet: each switch says on its own row how its last write went. */
-let notesTicked = false;
-export function notesTickOnce(): void {
-    if (notesTicked) return;
-    notesTicked = true;
+/** The update notes' app-open pass (addon_notes.rs `tick`), in the
+ *  background. It runs when the publisher page opens, and again on a
+ *  later open once a day has passed: an app left in the background for
+ *  days would otherwise never sign a document that ran out, though the
+ *  row tells the publisher it will. `tick` itself writes only the rows
+ *  that are due, so running it again is safe. A shell without it, or one
+ *  that fails, is quiet: each switch says on its own row how its last
+ *  write went. */
+export const NOTES_TICK_EVERY_MS = 24 * 60 * 60 * 1000;
+let notesTickedAt: number | null = null;
+export function notesTickOnce(now: number = Date.now()): void {
+    if (notesTickedAt !== null && now - notesTickedAt < NOTES_TICK_EVERY_MS) return;
+    notesTickedAt = now;
     void Addons.notesTick().catch(() => {});
 }

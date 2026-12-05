@@ -97,7 +97,7 @@ backend and a typed TS wrapper.
 | Capability | Chain | Stops at | Platform | Smallest change that finishes it |
 |---|---|---|---|---|
 | **Delete a single route** | `engine_route_delete` → `abi.RouteDelete` → `route_delete` → `bridge.routeDelete` → `D2Contract.routeDelete` | no `.tsx` calls `routeDelete` | both | A row action on `NetworkPage`'s route list, beside the publisher-delete it already has. `½d` incl. en+fa confirm copy. Asymmetric today: you can delete a whole publisher but not one of its routes. |
-| **Refresh every revocation list now** | `engine_revocation_refresh_all` → `abi` → `revocation_refresh_all` → `tauri.revocationRefreshAll` | no `.tsx` caller | both | One button on `StatusPage` beside the bootstrap-refresh it already has. `½d`. |
+| **Refresh every revocation list now** | `engine_revocation_refresh_all` → `abi` → `revocation_refresh_all` → `tauri.revocationRefreshAll` | no `.tsx` caller | both | One button on `StatusPage`. `½d`. (2026-12-05, wave 1: the bootstrap install-seeds and refresh buttons are gone; the pointer layer is retired.) |
 | **Re-order rendezvous priority** | `engine_set_rendezvous_priority` → `abi` → `set_rendezvous_priority` → `tauri.setRendezvousPriority` | no `.tsx` caller | both | `SettingsPage` already hosts the other four rendezvous switches; this one needs an ordered list control, not a toggle. `1d` — it is a design decision (what order means to a user). |
 | **Redistribute a route to a recipient** | `engine_redistribute_route` → `abi` → `redistribute_route` → `tauri.redistributeRoute` | no `.tsx` caller | both | Recipient-side re-share has no surface at all. `wave` — it needs to answer "who am I sharing with" first. |
 | **Read/write a cell label** | `D2Contract.cellLabelGet/Set` | no caller **and no engine** — `backends/tauri.ts` implements them as a `Map` that dies with the process | both | Backlog **T1**. `core/trust/labels.go` has the real store; nothing binds it. `1d`. |
@@ -183,8 +183,9 @@ list / add / remove / refresh.
 rotate, history, event log.
 
 **Settings** — allow-bulk-capable · push rendezvous · auto-promotion ·
-loaded WASM modules · WASM kill-switch pubkey · bootstrap install-seeds /
-refresh / status.
+loaded WASM modules · WASM kill-switch pubkey · bootstrap status
+(2026-12-05, wave 1: install-seeds and refresh are retired with the
+pointer layer; only the read-only status remains).
 *(MASQUE sub-mode override and experimental families moved to §4b — both
 are stored and never read.)*
 

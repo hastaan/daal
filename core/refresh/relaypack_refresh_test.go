@@ -16,6 +16,7 @@ import (
 	"daal/bundle-go/importer"
 	"daal/core/bootstrap"
 	"daal/core/routestore"
+	"daal/core/trust"
 )
 
 // ---------------------------------------------------------------
@@ -29,6 +30,41 @@ type fakeRelayStore struct {
 
 func (s *fakeRelayStore) ListRoutes() ([]routestore.RouteRow, error) {
 	return append([]routestore.RouteRow(nil), s.routes...), nil
+}
+
+// SaveImport keeps the signed parts of what was saved where the real
+// store keeps them (core/trust StoreAdapter.SaveImport), so that what the
+// refresher reads back after an apply (heldSnapshot, the FIRST-READ
+// comparison) is what a phone would read. The pack id is left as the
+// fixture set it: these tests poll under one id.
+func (s *fakeRelayStore) SaveImport(p importer.PublisherInput, routes []importer.RouteInput) error {
+	if err := s.fakeStore.SaveImport(p, routes); err != nil {
+		return err
+	}
+	for _, in := range routes {
+		found := false
+		for i := range s.routes {
+			if s.routes[i].RouteID != in.RouteID {
+				continue
+			}
+			found = true
+			s.routes[i].ExpiresAt = in.ExpiresAt
+			s.routes[i].TrustState = in.TrustState
+			s.routes[i].FamilySpecificConfigJSON = in.EngineConfig
+		}
+		if !found {
+			s.routes = append(s.routes, routestore.RouteRow{RouteID: in.RouteID, PublisherID: p.Fingerprint,
+				ExpiresAt: in.ExpiresAt, TrustState: in.TrustState, FamilySpecificConfigJSON: in.EngineConfig})
+		}
+		if len(in.Endpoint) > 0 {
+			s.secrets[trust.RouteEndpointKey(in.RouteID)] = append([]byte(nil), in.Endpoint...)
+			s.secrets[trust.RouteEndpointSignedAtKey(in.RouteID)] = []byte(in.SignedAt)
+		}
+		if len(in.Standby) > 0 {
+			s.secrets[bundle.StandbyStoreKey(in.RouteID)] = append([]byte(nil), in.Standby...)
+		}
+	}
+	return nil
 }
 
 // scriptedFetch is a FetchFn whose behaviour is per-URL. It records the
@@ -112,7 +148,7 @@ func newRelayFixture(t *testing.T, endpoints []string) (*RelayPackRefresher, *fa
 	sf := newScriptedFetch()
 	r := &RelayPackRefresher{
 		Store:         store,
-		Adapter:       fs,
+		Adapter:       store,
 		Fetch:         sf.fn(),
 		Dialer:        DialerFn(func() (bootstrap.Dialer, bool, error) { return nil, true, nil }),
 		Now:           func() time.Time { return time.Now().UTC() },
@@ -243,9 +279,10 @@ func TestRelayPackRefresh_BlockedHostsDoNotStallTheWalk(t *testing.T) {
 }
 
 // Every host dead: bounded by the total budget, reported as
-// unreachable (a censorship signal), and escalated to the
-// bootstrap-pointer layer.
-func TestRelayPackRefresh_AllBlockedFallsThroughToPointerRecovery(t *testing.T) {
+// unreachable (a censorship signal). Nothing is tried beneath the
+// mirrors on a scheduled poll: the bootstrap-pointer layer is retired
+// (wave 1, LAD-3), so the walk ends here with no further dial.
+func TestRelayPackRefresh_AllBlockedEndsWithoutAPointerLayer(t *testing.T) {
 	eps := []string{
 		"https://a.example.com/f.json",
 		"https://b.example.com/f.json",
@@ -255,12 +292,6 @@ func TestRelayPackRefresh_AllBlockedFallsThroughToPointerRecovery(t *testing.T) 
 	for _, e := range eps {
 		sf.hang[e] = true
 	}
-	recovered := 0
-	r.Recover = func(context.Context) (string, error) {
-		recovered++
-		return "https://bootstrap-primary.daal.example/dir.sbp", nil
-	}
-
 	start := time.Now()
 	res, err := r.Refresh(context.Background(), "rp-1")
 	elapsed := time.Since(start)
@@ -273,20 +304,19 @@ func TestRelayPackRefresh_AllBlockedFallsThroughToPointerRecovery(t *testing.T) 
 	if elapsed > r.TotalBudget+time.Second {
 		t.Fatalf("walk overran the budget: %s", elapsed)
 	}
-	if recovered != 1 {
-		t.Fatalf("pointer recovery ran %d times, want 1", recovered)
+	if res.Recovered {
+		t.Fatal("the walk claims a pointer recovery: that layer is retired")
 	}
 	if res.EndpointsTried != len(eps) {
 		t.Fatalf("tried %d endpoints, want %d", res.EndpointsTried, len(eps))
 	}
-	var sawRecovery bool
+	if got := sf.tried(); len(got) != len(eps) {
+		t.Fatalf("dialled %v: only the pack's own mirrors may be asked", got)
+	}
 	for _, a := range store.audit {
 		if a.outcome == OutcomeFreshnessRecovery {
-			sawRecovery = true
+			t.Fatal("an audit row says pointer recovery ran")
 		}
-	}
-	if !sawRecovery {
-		t.Fatal("the recovery attempt left no audit trail")
 	}
 	// And the failure is stamped, so the next tick honours the retry
 	// backoff instead of re-walking every dead host immediately.
@@ -314,8 +344,6 @@ func TestRelayPackRefresh_FailsClosedWithNoTunnelDialer(t *testing.T) {
 	r, store, sf, _, _ := newRelayFixture(t, []string{"https://a.example.com/f.json",
 		"https://b.example.com/f.json"})
 	r.Dialer = nil // the scheduler's shape: no per-instance dialer
-	recovered := 0
-	r.Recover = func(context.Context) (string, error) { recovered++; return "", nil }
 
 	res, err := r.Refresh(context.Background(), "rp-1")
 	if !errors.Is(err, ErrTunnelRequired) {
@@ -327,7 +355,7 @@ func TestRelayPackRefresh_FailsClosedWithNoTunnelDialer(t *testing.T) {
 	if n := len(sf.tried()); n != 0 {
 		t.Fatalf("%d fetches happened while the guard was closed", n)
 	}
-	if recovered != 0 {
+	if res.Recovered {
 		t.Fatal("pointer recovery ran under the closed guard — that is the same leak by another name")
 	}
 	if res.ViaTunnel {

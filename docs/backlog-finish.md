@@ -345,6 +345,25 @@ relay-v1.7.1 by the wave 3 release steps.
   The strings owner of the next wave that touches Settings should fix it;
   lane 6B at the latest.
 
+## Found by the wave 1 verify step (2026-12-05)
+
+- The desktop Tauri shell (`client-shell/tauri/src-tauri`) cannot be
+  compiled on this laptop: `cargo check` stops in the build scripts of
+  glib-sys, gio-sys, gobject-sys, gdk-sys, cairo-sys-rs and pango-sys,
+  because pkg-config finds no glib-2.0, gdk-3.0, atk or pango (the GTK
+  development packages are not installed). So the wave 1 edit to
+  `src-tauri/src/lib.rs` (two retired bootstrap commands removed) was
+  never compiled. It is a pure removal and nothing else names the two
+  functions. The owner decides whether to install the GTK development
+  packages here or to run this check on another machine; wave 2 should
+  compile the shell before it hands out a build.
+- The staged Android engines under
+  `client-shell/tauri/src-tauri/gen/android/app/src/main/jniLibs/` were
+  built before wave 1 and still make the bootstrap pointer lookups.
+  `tools/check-android-so-manifest.sh` now refuses them (check 2b). Rebuild
+  them with `tools/build-engine-android.sh` before any phone build (wave 2,
+  lane 2A).
+
 ## Owner and lead queue
 
 Done so far:

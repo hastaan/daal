@@ -147,6 +147,11 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     'fail',
                     t(`pub.fresh.blocked.${r.value.blocked_reason}`),
                 );
+            } else if (noteOnly(r.value)) {
+                // Not green: no refresh address took anything (rule 1:
+                // green only from a provider's 2xx), and the person still
+                // has a step left on this page.
+                action.report('fresh:publish', 'fail', t('pub.fresh.result.note_only'));
             } else if (r.value.succeeded >= r.value.min_mirrors) {
                 action.report('fresh:publish', 'ok', t('pub.fresh.result.ok'));
             } else {
@@ -431,60 +436,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                 and it is neither a success nor a failure. ---- */}
             {report && (
                 <Card>
-                    {report.blocked_reason ? (
-                        <ListRow
-                            wrapSubtitle
-                            title={t('pub.fresh.blocked.title')}
-                            subtitle={t(`pub.fresh.blocked.${report.blocked_reason}`)}
-                            last
-                        />
-                    ) : (
-                        <>
-                            <ListRow
-                                wrapSubtitle
-                                title={
-                                    report.succeeded >= report.min_mirrors
-                                        ? t('pub.fresh.result.ok')
-                                        : t('pub.fresh.result.degraded')
-                                }
-                                subtitle={t('pub.fresh.result.count')
-                                    .replace('{ok}', String(report.succeeded))
-                                    .replace('{total}', String(report.results.length))
-                                    .replace('{min}', String(report.min_mirrors))}
-                                trailing={
-                                    <StatusPill
-                                        tone={
-                                            report.succeeded >= report.min_mirrors
-                                                ? 'good'
-                                                : 'bad'
-                                        }
-                                    >
-                                        {`${report.succeeded}/${report.results.length}`}
-                                    </StatusPill>
-                                }
-                            />
-                            {report.results.map((r, i) => (
-                                <ListRow
-                                    wrapSubtitle
-                                    key={r.endpoint_id}
-                                    title={t(providerKey(r.kind))}
-                                    subtitle={
-                                        <span style={{ ...MONO, color: r.ok ? undefined : 'var(--red)' }}>
-                                            {r.ok ? r.url : r.detail}
-                                        </span>
-                                    }
-                                    trailing={
-                                        <StatusPill tone={r.ok ? 'good' : 'bad'}>
-                                            {r.ok
-                                                ? t('pub.fresh.state.accepted')
-                                                : t('pub.fresh.state.refused_short')}
-                                        </StatusPill>
-                                    }
-                                    last={i === report.results.length - 1}
-                                />
-                            ))}
-                        </>
-                    )}
+                    <PublishReportRows t={t} report={report} />
                 </Card>
             )}
 
@@ -650,4 +602,80 @@ function AddEndpointSheet({
             </div>
         </Sheet>
     );
+}
+
+
+/** The rows of the publish result card (the comment where the card is
+ *  drawn says why they are never collapsed). */
+export function PublishReportRows({ t, report }: { t: (k: string) => string; report: PublishReport }) {
+    return report.blocked_reason ? (
+        <ListRow
+            wrapSubtitle
+            title={t('pub.fresh.blocked.title')}
+            subtitle={t(`pub.fresh.blocked.${report.blocked_reason}`)}
+            last
+        />
+    ) : noteOnly(report) ? (
+        // No mirror took part: the note document for GitHub was
+        // signed alone. The blocked sentences are not repeated here:
+        // they say the note has nowhere to point, which is false for
+        // a notes-only document (§6.1 B6).
+        <ListRow wrapSubtitle title={t('pub.fresh.result.note_only')} last />
+    ) : (
+        <>
+            {report.note_sign_code ? (
+                <ListRow wrapSubtitle title={t('pub.fresh.result.note_failed')} />
+            ) : null}
+            <ListRow
+                wrapSubtitle
+                title={
+                    report.succeeded >= report.min_mirrors
+                        ? t('pub.fresh.result.ok')
+                        : t('pub.fresh.result.degraded')
+                }
+                subtitle={t('pub.fresh.result.count')
+                    .replace('{ok}', String(report.succeeded))
+                    .replace('{total}', String(report.results.length))
+                    .replace('{min}', String(report.min_mirrors))}
+                trailing={
+                    <StatusPill
+                        tone={
+                            report.succeeded >= report.min_mirrors
+                                ? 'good'
+                                : 'bad'
+                        }
+                    >
+                        {`${report.succeeded}/${report.results.length}`}
+                    </StatusPill>
+                }
+            />
+            {report.results.map((r, i) => (
+                <ListRow
+                    wrapSubtitle
+                    key={r.endpoint_id}
+                    title={t(providerKey(r.kind))}
+                    subtitle={
+                        <span style={{ ...MONO, color: r.ok ? undefined : 'var(--red)' }}>
+                            {r.ok ? r.url : r.detail}
+                        </span>
+                    }
+                    trailing={
+                        <StatusPill tone={r.ok ? 'good' : 'bad'}>
+                            {r.ok
+                                ? t('pub.fresh.state.accepted')
+                                : t('pub.fresh.state.refused_short')}
+                        </StatusPill>
+                    }
+                    last={i === report.results.length - 1}
+                />
+            ))}
+        </>
+    );
+}
+
+/** The upload could not run and only the note document for GitHub was
+ *  signed (specs/update-ladder-v2.md §6.1 B6): no mirror took part, so
+ *  "0 of 0 accepted it" would say nothing true. */
+export function noteOnly(r: PublishReport): boolean {
+    return !r.blocked_reason && r.note_signed === true && (!!r.mirrors_skipped || r.results.length === 0);
 }

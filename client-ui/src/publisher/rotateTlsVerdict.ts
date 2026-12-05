@@ -90,7 +90,10 @@ export function rotateTlsVerdict(s: Summary, mirrorsInPack: number): RotateTlsVe
         alarming: s.needs_file === 'everyone',
         whyKey,
         nextKey: failed ? `${base}.sign_failed.next` : null,
-        showUpload: s.refresh_note_published && s.needs_file !== 'nobody',
+        // A relay with no mirror can publish the GitHub note alone
+        // (specs/update-ladder-v2.md §6.1 B6): there is then no download
+        // address to put a file at, so no upload step.
+        showUpload: s.refresh_note_published && mirrorsInPack > 0 && s.needs_file !== 'nobody',
         showLocalFiles:
             (s.live_recipients > 0 || s.shared_pack_stale) && s.needs_file !== 'nobody',
     };

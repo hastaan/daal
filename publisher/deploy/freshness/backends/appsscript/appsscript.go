@@ -395,13 +395,51 @@ func (b *Backend) Put(ctx context.Context, doc []byte) error {
 }
 
 // Container is the container Put sends for doc: with the pack when it
-// fits, without it when it does not.
+// fits, without it when it does not and the document names an address
+// the phone can fetch the pack from.
+//
+// A notes-only document (empty current_signed_url,
+// specs/update-ladder-v2.md §6.1) never goes without its pack: the
+// phone would hold a document that names a pack it cannot get. Then a
+// pack that does not fit is ErrPackTooLarge and no pack at all is
+// ErrNotesOnlyNeedsPack, and nothing is sent.
 func (b *Backend) Container(doc []byte) ([]byte, error) {
+	d, err := readDoc(doc)
+	if err != nil {
+		return nil, err
+	}
+	notesOnly := strings.TrimSpace(d.CurrentSignedURL) == ""
+	if notesOnly && len(b.cfg.Pack) == 0 {
+		return nil, ErrNotesOnlyNeedsPack
+	}
 	blob, err := Build(b.slot, doc, b.cfg.Pack, b.cfg.StandbyKey)
-	if errors.Is(err, ErrPackTooLarge) {
+	if errors.Is(err, ErrPackTooLarge) && !notesOnly {
 		blob, err = Build(b.slot, doc, nil, b.cfg.StandbyKey)
 	}
 	return blob, err
+}
+
+// ErrNotesOnlyNeedsPack: a document with no pack address was given to
+// a backend with no pack to carry beside it.
+var ErrNotesOnlyNeedsPack = errors.New("appsscript: a document with no pack address needs the pack in the container")
+
+// PackBytes is the size of the pack this backend carries.
+func (b *Backend) PackBytes() int { return len(b.cfg.Pack) }
+
+// PackMax is the largest pack that fits in this backend's container
+// beside doc, with its slot and standby key: the smaller of MaxPack and
+// what is left of MaxContainer. 0 when doc does not make a container.
+func (b *Backend) PackMax(doc []byte) int {
+	base, err := Build(b.slot, doc, nil, b.cfg.StandbyKey)
+	if err != nil {
+		return 0
+	}
+	// The pack member adds `,"pack":"` + base64 + `"`.
+	room := MaxContainer - len(base) - len(`,"pack":""`)
+	if room < 4 {
+		return 0
+	}
+	return min(MaxPack, room/4*3)
 }
 
 // ValidateBaseURL checks a script's own address (no query) and returns

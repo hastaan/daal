@@ -12,7 +12,9 @@
 # How long a run takes depends on how many worlds run at a time. On the
 # 16-core, 14 GB laptop at 2 worlds (the default there), quick takes
 # about 4 minutes and full more than 20 minutes, plus the build. The
-# worlds of the last runs add up to about 450 s (quick) and 2500 s (full).
+# worlds of the last runs add up to about 450 s (quick) and 2500 s (full);
+# the two update-ladder worlds add about 180 s to addons and to full (ladder ~115 s,
+# ladder-dns ~65 s alone), so about 1.5 minutes at 2 worlds at a time.
 #
 # Worlds at a time. Each world runs a real engine, sing-box and Cronet, so
 # memory runs out before the cores do (a 14 GB laptop froze under parallel
@@ -49,7 +51,9 @@
 #         censor) and the Google channel (Path A/B, every refresh-google-*
 #         censor) on the tree daemon; then the standby ops and one cdn-*
 #         world again on the PINNED release box (standby.pinned,
-#         cdn-sni-block-ech.pinned). Parts that wait on engine code still landing report
+#         cdn-sni-block-ech.pinned). Also the update ladder's two
+#         worlds: ladder (rungs 1, 2 and 4, the wave gate) and ladder-dns
+#         (rung 3). Parts that wait on engine code still landing report
 #         SKIPPED "WAITS ON <lane> <item>" (driver/addons_net.go).
 #
 # Each world is one ./run.sh (own namespaces, own evidence directory under
@@ -114,6 +118,8 @@ addon_worlds() { # [family…] for the scenario worlds; none = every family (ful
   plan+=("standby-google"$'\t'"--mgmt=tree --ops standby-google clean vless-reality")   # add-on 1 + 3: the switch and the key through the Google channel with the ordinary mirrors cut
   plan+=("cdn-provision"$'\t'"--mgmt=tree --ops cdn-provision clean vless-reality")   # add-on 2, publisher side: token verdicts, rollback, zone state, firewall, ECH config, posture, front test, removal
   plan+=("google-channel"$'\t'"--mgmt=tree --ops google-channel clean vless-reality")   # add-on 3, publisher side: Path A (API off, half-way failure, resume), update through the front, refusals, Path B
+  plan+=("ladder"$'\t'"--mgmt=tree --ops ladder clean vless-reality")   # the update ladder's gate (LAD-8), here so every gate that runs addons runs it: a relay with no mirror moves address; the helper writes a sealed note to GitHub; a phone finds it, checks it, applies it, connects at the new address. Same pack = no change; wrong audience, week, name and pack refused; walk order and budget; nothing while a route is up; "connect with this file" (scope)
+  plan+=("ladder-dns"$'\t'"--mgmt=tree --ops ladder-dns clean vless-reality")   # rung 3 of the update ladder (2E-DNS): note-dns writes the sealed standby key into the zone through the API; a phone with its primary dead asks the network's resolver (profiles: recurses / does not recurse abroad / a public one it must not keep) and connects on the standby
   for s in "${addon_scenarios[@]}"; do
     case "$s" in
       cdn-*) plan+=("$s"$'\t'"--mgmt=tree --ops cdn $s${fams:+ $fams}") ;;   # the CDN route under this censor (scenario's cdn.expect)

@@ -60,6 +60,17 @@ import (
 //	diag                the engine's diagnostics and the app's open files,
 //	                    with NO other call into the engine: what a phone
 //	                    lying on a table does
+//	scope <json list>   "connect with this file": engine_set_auto_scope
+//	                    with those route ids, armed for the next `auto`
+//	                    (core/abi/connect_auto_scope.go); "[]" disarms
+//	refresh <arg>       engine_relaypack_refresh with arg as the app passes
+//	                    it: a pack id, "-" for every pack, or a JSON request
+//	                    ({"drill":true,"route_id":…} is the person's check
+//	                    of the backup update routes, relaypack_drill.go)
+//	link-dns <json list> engine_set_link_resolvers: the resolvers of the
+//	                    network under the VPN, as Android's NetworkWatch
+//	                    reports them (core/abi/link_resolvers.go); the DNS
+//	                    reader of the update ladder asks only these
 //	stop                disconnect if up, and exit
 //
 // Every answer carries the same store and fd checks a switch does
@@ -436,6 +447,17 @@ loop:
 			emit("listing", ev)
 		case "res":
 			emit("res", p.held())
+		case "scope":
+			arg := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "scope"))
+			t0 := time.Now()
+			known, err := abi.SetAutoScope(arg)
+			emit("scope", map[string]any{"known": known, "error": errString(err), "ms": time.Since(t0).Milliseconds()})
+		case "refresh":
+			emit("refresh", refreshCmd(strings.TrimSpace(strings.TrimPrefix(sc.Text(), "refresh"))))
+		case "link-dns":
+			arg := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "link-dns"))
+			n, err := abi.SetLinkResolvers(arg)
+			emit("link-dns", map[string]any{"usable": n, "error": errString(err)})
 		case "standby-key":
 			// The person types the 26 characters they were sent
 			// (engine_standby_key; standby_key.go). "-" = every held file.
@@ -471,4 +493,22 @@ loop:
 	emit("disconnected", map[string]any{"after": after, "explain": rawJSON(explain), "routes_after": rawJSON(routesAfter),
 		"why": why, "error": errString(cerr), "protect_calls": protectCalls(), "diag": rawJSON(diag)})
 	abi.Shutdown()
+}
+
+// refreshCmd is the app's "look for an update now" button, or the
+// backup-routes check (arg is a JSON request with "drill"): one blocking
+// engine_relaypack_refresh. "-" is the empty argument (every pack). The
+// answer is passed through whole, with the route list afterwards, so a
+// world can see whether a new pack was applied.
+func refreshCmd(arg string) map[string]any {
+	if arg == "-" {
+		arg = ""
+	}
+	t0 := time.Now()
+	out, err := abi.RelayPackRefresh(arg)
+	ms := time.Since(t0).Milliseconds()
+	routes, _ := abi.AvailableRoutes()
+	d, _ := abi.ExportDiagnostics()
+	return map[string]any{"answer": rawJSON(out), "error": errString(err), "ms": ms,
+		"routes": rawJSON(routes), "diag": rawJSON(d)}
 }

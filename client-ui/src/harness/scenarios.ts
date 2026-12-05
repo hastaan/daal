@@ -1591,6 +1591,11 @@ export const SCENARIOS: Scenario[] = [
         }, { params: { notes: 'retry' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.retry' }] }),
     ...pub(
         {
+            id: 'pub-relay-notes-filler',
+            title: 'Relay page · the last GitHub note was filler, and why',
+        }, { params: { notes: 'filler' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.filler.pack_too_big' }] }),
+    ...pub(
+        {
             id: 'pub-relay-notes-refused',
             title: 'Relay page · GitHub refused the key: say so, offer a new key',
         }, { params: { notes: 'refused' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.err.E_GITTAG_REFUSED' }] }),

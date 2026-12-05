@@ -134,6 +134,8 @@ Returns:
 }
 ```
 
+2026-12-05, wave 1: no 'bootstrap' entry is listed any more; the pointer layer is retired.
+
 The `kind` discriminator is
 `subscription | revocation | bootstrap | budget-reset` *(2A)*
 ` | freshness` *(Wave 3)* ` | netmem-sweep` *(Wave 5)*. `ref`

@@ -1697,6 +1697,187 @@ pub struct PublishFreshnessResult {
     pub published: Vec<PublishedMirror>,
 }
 
+/// `daal-deploy sign-freshness` (specs/update-ladder-v2.md §6.6): sign
+/// one freshness document into a file, with no upload. The app uses it
+/// for the note document a full note carries (§6.1 B1 step 4).
+///
+/// Every member is a path or a public value; the key is a 0600 file the
+/// caller wrote and wipes. No `Debug` on purpose: nothing here needs it
+/// and paths to key files stay out of log lines.
+pub struct SignFreshnessArgs<'a> {
+    pub relay_pack_id: &'a str,
+    pub current_bundle_sha256: &'a str,
+    pub publisher_pub_hex: &'a str,
+    pub root_priv_path: Option<&'a Path>,
+    pub subkey_priv_path: Option<&'a Path>,
+    pub subkey_cert_path: Option<&'a Path>,
+    /// The signed pack the document names. The helper checks its hash
+    /// and whether it fits a note; it does not parse it.
+    pub pack_file: &'a Path,
+    pub out_file: &'a Path,
+    pub sequence: u64,
+    /// Always passed, 0 at the first event.
+    pub min_sequence: u64,
+    pub supersedes: &'a [String],
+    /// `provider=https://url`; empty unless the mirror kinds meet the floor.
+    pub mirrors: &'a [String],
+    /// The pack address; empty means a notes-only document.
+    pub current_signed_url: &'a str,
+    pub ttl_hours: u32,
+    pub now_unix: i64,
+}
+
+/// The life the app asks for a note document (§6.3): 15 days.
+pub const NOTE_DOCUMENT_TTL_HOURS: u32 = 360;
+
+/// The argument list for `sign-freshness`, verb first, in the order of
+/// the listing in §6.6. The shared vector pins this list
+/// (`sign-freshness.args.json`), so a flag name that drifts between the
+/// helper and the app fails a test before anything runs.
+pub fn sign_freshness_argv(a: &SignFreshnessArgs<'_>) -> Vec<String> {
+    let mut v: Vec<String> = vec![
+        "sign-freshness".into(),
+        "--relay-pack-id".into(),
+        a.relay_pack_id.into(),
+        "--current-bundle-sha256".into(),
+        a.current_bundle_sha256.into(),
+        "--publisher-pub-hex".into(),
+        a.publisher_pub_hex.into(),
+    ];
+    if let Some(p) = a.subkey_priv_path {
+        v.push("--subkey-priv-file".into());
+        v.push(p.to_string_lossy().into_owned());
+        if let Some(c) = a.subkey_cert_path {
+            v.push("--subkey-cert-file".into());
+            v.push(c.to_string_lossy().into_owned());
+        }
+    } else if let Some(p) = a.root_priv_path {
+        v.push("--root-priv-file".into());
+        v.push(p.to_string_lossy().into_owned());
+    }
+    v.push("--pack-file".into());
+    v.push(a.pack_file.to_string_lossy().into_owned());
+    v.push("--out-file".into());
+    v.push(a.out_file.to_string_lossy().into_owned());
+    v.push("--sequence".into());
+    v.push(a.sequence.to_string());
+    v.push("--min-sequence".into());
+    v.push(a.min_sequence.to_string());
+    for id in a.supersedes {
+        v.push("--supersedes".into());
+        v.push(id.clone());
+    }
+    for m in a.mirrors {
+        v.push("--mirror".into());
+        v.push(m.clone());
+    }
+    if !a.current_signed_url.is_empty() {
+        v.push("--current-signed-url".into());
+        v.push(a.current_signed_url.into());
+    }
+    v.push("--ttl-hours".into());
+    v.push(a.ttl_hours.to_string());
+    v.push("--now-unix".into());
+    v.push(a.now_unix.to_string());
+    v
+}
+
+/// What `sign-freshness` prints on stdout, success or failure (§6.6).
+/// The app reads `code`, never the exit status.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct SignFreshnessAnswer {
+    pub ok: bool,
+    pub verb: String,
+    pub code: String,
+    pub relay_pack_id: String,
+    pub sequence: u64,
+    pub last_modified: String,
+    pub not_after: String,
+    pub notes_only: bool,
+    pub pack_inline: bool,
+    pub doc_bytes: u64,
+    pub pack_bytes: u64,
+    pub pack_max: u64,
+    pub min_sequence: u64,
+    pub signed_doc_path: String,
+}
+
+/// Why a `sign-freshness` call gave no signed document.
+#[derive(Debug)]
+pub enum SignFreshnessFail {
+    /// The verb answered: its JSON (`code` is set, or `exit_<n>` when
+    /// the answer had none).
+    Answer(SignFreshnessAnswer),
+    /// The bundled helper does not know the verb (B5).
+    TooOld,
+    /// The helper could not be run, or its answer could not be read.
+    Bridge(String),
+}
+
+impl SignFreshnessFail {
+    /// The code word kept on the switch's row (`sign_code`).
+    pub fn code(&self) -> String {
+        match self {
+            SignFreshnessFail::Answer(a) => a.code.clone(),
+            SignFreshnessFail::TooOld => "helper_too_old".into(),
+            SignFreshnessFail::Bridge(_) => "helper".into(),
+        }
+    }
+}
+
+/// Run `sign-freshness` through the generic add-on runner, which keeps
+/// this verb's stdout on a failing exit (see `run_addon`).
+pub fn run_sign_freshness(
+    cli: &dyn CliRunner,
+    args: &SignFreshnessArgs<'_>,
+) -> std::result::Result<SignFreshnessAnswer, SignFreshnessFail> {
+    let req = AddonCliRequest {
+        args: sign_freshness_argv(args),
+        secret_files: Vec::new(),
+        stdin: &[],
+        progress: false,
+    };
+    match cli.run_addon(req, &mut |_| {}) {
+        Ok(out) => {
+            let a: SignFreshnessAnswer = serde_json::from_slice(&out)
+                .map_err(|_| SignFreshnessFail::Bridge("sign-freshness: unreadable answer".into()))?;
+            if a.ok {
+                Ok(a)
+            } else {
+                Err(SignFreshnessFail::Answer(with_code(a, 0)))
+            }
+        }
+        Err(e) if verb_unknown(&e) => Err(SignFreshnessFail::TooOld),
+        Err(BridgeError::SubprocessFailed { rc, stderr }) => {
+            let a = first_json_object(&stderr)
+                .and_then(|v| serde_json::from_value::<SignFreshnessAnswer>(v).ok())
+                .unwrap_or_default();
+            Err(SignFreshnessFail::Answer(with_code(a, rc)))
+        }
+        Err(e) => Err(SignFreshnessFail::Bridge(e.to_string())),
+    }
+}
+
+fn with_code(mut a: SignFreshnessAnswer, rc: i32) -> SignFreshnessAnswer {
+    a.ok = false;
+    if a.code.is_empty() {
+        a.code = format!("exit_{rc}");
+    }
+    a
+}
+
+/// The first JSON object in a failure text (a verb's stdout is kept at
+/// its head).
+fn first_json_object(text: &str) -> Option<serde_json::Value> {
+    let start = text.find('{')?;
+    serde_json::Deserializer::from_str(&text[start..])
+        .into_iter::<serde_json::Value>()
+        .next()?
+        .ok()
+        .filter(serde_json::Value::is_object)
+}
+
 /// FRP-9 rotate result; mirrors the parts of the FrontRecord that
 /// can change in a rotation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -1885,11 +2066,12 @@ pub struct BindAndSignArgs<'a> {
     ///
     /// Empty means "sign a pack with no freshness path", which is a
     /// legal shape and is what happens for a publisher who has not
-    /// configured mirrors. What is NOT legal is one entry: the CLI
-    /// rejects a single-mirror set, and `freshness::mirror_args`
+    /// configured mirrors. What is NOT legal is one ordinary entry: the
+    /// CLI rejects a single-mirror set, and `freshness::mirror_args`
     /// returns empty rather than one, because a lone freshness URL is a
     /// recovery mechanism a censor disables with one DNS entry while
-    /// the publisher believes they are covered.
+    /// the publisher believes they are covered. The one exception is the
+    /// Google channel alone (§6.7), which the floor admits.
     pub freshness_mirrors: &'a [String],
     /// The relay's identity document (`--relay-identity`), staged in a
     /// file. `None` only for a relay that cannot state one and has
@@ -2145,7 +2327,12 @@ impl CliRunner for SubprocessRunner {
             // failure with that JSON (a code, the highest tag sequence,
             // how long to wait), whatever the exit status, and never a
             // secret, name or address: theirs is kept on every exit.
-            let note_verb = req.args.first().is_some_and(|a| a.starts_with("note-"));
+            // `sign-freshness` answers every failure the same way
+            // (§6.6), with no key, content or path but its own output.
+            let note_verb = req
+                .args
+                .first()
+                .is_some_and(|a| a.starts_with("note-") || a == "sign-freshness");
             let stderr = if (rc == ADDON_REFUSED_RC || note_verb) && !stdout.is_empty() {
                 format!("{}\n{stderr_tail}", String::from_utf8_lossy(&stdout).trim())
             } else {
@@ -2720,10 +2907,13 @@ impl CliRunner for SubprocessRunner {
             .arg(args.relay_pack_id)
             .arg("--current-bundle-sha256")
             .arg(args.current_bundle_sha256)
-            .arg("--current-signed-url")
-            .arg(args.current_signed_url)
             .arg("--publisher-pub-hex")
             .arg(args.publisher_pub_hex);
+        // Left out only for a Google-only relay with no pack address
+        // (§6.6): the channel's container then carries the pack.
+        if !args.current_signed_url.is_empty() {
+            cmd.arg("--current-signed-url").arg(args.current_signed_url);
+        }
         if let Some(p) = args.subkey_priv_path {
             cmd.arg("--subkey-priv-file").arg(p);
             if let Some(c) = args.subkey_cert_path {
@@ -3869,6 +4059,8 @@ pub struct MockBindCall {
     pub relay_identity_json: Option<String>,
     /// `--publisher-name`, as passed (`""` means the signer's default).
     pub publisher_name: String,
+    /// `--expiry-days`, as passed.
+    pub expiry_days: u32,
 }
 
 /// The signer's own default publisher name (`relaypack.defaultPublisherDisplayName`).
@@ -4080,6 +4272,8 @@ pub struct MockRunner {
     /// Provider labels the mock should report as REFUSING the write.
     /// Lets a test drive the degraded-publish path without a network.
     pub publish_freshness_fail: Mutex<Vec<String>>,
+    /// Fail the whole publish-freshness call: (exit code, stderr).
+    pub publish_freshness_error: Mutex<Option<(i32, String)>>,
     /// FRP-14: optional canned per-recipient credentials returned
     /// by `run_users_provision`.
     pub users_provision_result: Mutex<Option<UserCredsResult>>,
@@ -4333,6 +4527,7 @@ impl MockRunner {
             rotation_recommendation: Mutex::new(None),
             reprovision_calls: Mutex::new(Vec::new()),
             publish_freshness_fail: Mutex::new(Vec::new()),
+            publish_freshness_error: Mutex::new(None),
             assign_fip_calls: Mutex::new(Vec::new()),
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
@@ -5050,6 +5245,9 @@ impl CliRunner for MockRunner {
                 sequence: args.sequence,
                 min_sequence: args.min_sequence,
             });
+        if let Some((rc, stderr)) = self.publish_freshness_error.lock().unwrap().clone() {
+            return Err(BridgeError::SubprocessFailed { rc, stderr });
+        }
         // The mock reports every advertised mirror as accepted. Tests
         // that need a partial failure override `publish_freshness_fail`
         // — the default has to be "it worked", or every unrelated
@@ -5319,14 +5517,23 @@ impl CliRunner for MockRunner {
             record_json: record_json.clone(),
             relay_identity_json: relay_identity_json.clone(),
             publisher_name: args.publisher_name.to_string(),
+            expiry_days: args.expiry_days,
         });
+        // The digest a written pack is reported with is the digest of
+        // its bytes, as the real signer's is: the event checks the file
+        // against it (`freshness::check_signed_pack`).
+        let mut written_sha: Option<String> = None;
         if *self.bind_writes_pack.lock().unwrap() {
             let name = if args.publisher_name.is_empty() {
                 SIGNER_DEFAULT_PUBLISHER_NAME
             } else {
                 args.publisher_name
             };
-            std::fs::write(args.output_path, mock_signed_pack_bytes(name)).ok();
+            let bytes = mock_signed_pack_bytes(name);
+            if std::fs::write(args.output_path, &bytes).is_ok() {
+                use sha2::Digest;
+                written_sha = Some(hex::encode(sha2::Sha256::digest(&bytes)));
+            }
         }
         let rec: serde_json::Value =
             serde_json::from_str(&record_json).unwrap_or(serde_json::Value::Null);
@@ -5414,6 +5621,9 @@ impl CliRunner for MockRunner {
             extra: Default::default(),
         });
         if let Some(mut res) = self.bind_result.lock().unwrap().clone() {
+            if let Some(sha) = &written_sha {
+                res.sbp_sha256 = sha.clone();
+            }
             // A canned result describes the pack's bytes; what the pack
             // COMMITS TO still follows from what it was signed from.
             if res.committed_identity.is_none() {
@@ -5424,7 +5634,7 @@ impl CliRunner for MockRunner {
         }
         Ok(BindResult {
             sbp_path: "/tmp/mock.sbp".into(),
-            sbp_sha256: "0".repeat(64),
+            sbp_sha256: written_sha.unwrap_or_else(|| "0".repeat(64)),
             relay_pack_id: "rp-mockmockmockmock".into(),
             fingerprint_hex: "f".repeat(64),
             fingerprint_en: "alpha bravo charlie delta".into(),
@@ -6343,6 +6553,137 @@ exit 4"#,
         match SubprocessRunner::new(Some(bin)).run_addon(AddonCliRequest::args(["cdn-test"]), &mut |_| {}) {
             Err(BridgeError::SubprocessFailed { rc: 1, stderr }) => assert_eq!(stderr.trim(), "boom"),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// `sign-freshness` answers every failure with its JSON on stdout
+    /// (§6.6), and the app reads `code`, not the exit status: the
+    /// runner keeps that stdout on any failing exit. A helper built
+    /// before the verb is told apart (B5).
+    #[cfg(unix)]
+    #[test]
+    fn sign_freshness_keeps_its_answer_on_a_failing_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x");
+        let args = SignFreshnessArgs {
+            relay_pack_id: "rp",
+            current_bundle_sha256: "00",
+            publisher_pub_hex: "00",
+            root_priv_path: Some(&p),
+            subkey_priv_path: None,
+            subkey_cert_path: None,
+            pack_file: &p,
+            out_file: &p,
+            sequence: 2,
+            min_sequence: 1,
+            supersedes: &[],
+            mirrors: &[],
+            current_signed_url: "",
+            ttl_hours: NOTE_DOCUMENT_TTL_HOURS,
+            now_unix: 5,
+        };
+        let bin = fake_deploy(
+            dir.path(),
+            r#"echo '{"ok":false,"verb":"sign-freshness","code":"seq_behind","min_sequence":9}'
+echo 'sign-freshness: refused' >&2
+exit 6"#,
+        );
+        match run_sign_freshness(&SubprocessRunner::new(Some(bin)), &args) {
+            Err(SignFreshnessFail::Answer(a)) => {
+                assert_eq!((a.code.as_str(), a.min_sequence), ("seq_behind", 9));
+                assert!(!a.ok);
+            }
+            other => panic!("{other:?}"),
+        }
+        let bin = fake_deploy(dir.path(), "echo 'unknown subcommand \"sign-freshness\"' >&2\nexit 2");
+        assert!(matches!(
+            run_sign_freshness(&SubprocessRunner::new(Some(bin)), &args),
+            Err(SignFreshnessFail::TooOld)
+        ));
+        // A failure that printed no answer still gives a code word.
+        let bin = fake_deploy(dir.path(), "echo boom >&2\nexit 1");
+        match run_sign_freshness(&SubprocessRunner::new(Some(bin)), &args) {
+            Err(f) => assert_eq!(f.code(), "exit_1"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The argument list follows the order of §6.6, passes every value
+    /// the app always passes, and leaves out what it has nothing for.
+    #[test]
+    fn sign_freshness_argv_follows_the_listing() {
+        let key = PathBuf::from("/k");
+        let cert = PathBuf::from("/c");
+        let pack = PathBuf::from("/p");
+        let out = PathBuf::from("/o");
+        let sup = vec!["rp-old".to_string()];
+        let mirrors = vec!["r2=https://a".to_string(), "ghpages=https://b".to_string()];
+        let a = SignFreshnessArgs {
+            relay_pack_id: "rp",
+            current_bundle_sha256: "ab",
+            publisher_pub_hex: "cd",
+            root_priv_path: None,
+            subkey_priv_path: Some(&key),
+            subkey_cert_path: Some(&cert),
+            pack_file: &pack,
+            out_file: &out,
+            sequence: 7,
+            min_sequence: 6,
+            supersedes: &sup,
+            mirrors: &mirrors,
+            current_signed_url: "https://x/p.sbp",
+            ttl_hours: 360,
+            now_unix: 100,
+        };
+        assert_eq!(
+            sign_freshness_argv(&a),
+            [
+                "sign-freshness", "--relay-pack-id", "rp", "--current-bundle-sha256", "ab",
+                "--publisher-pub-hex", "cd", "--subkey-priv-file", "/k", "--subkey-cert-file", "/c",
+                "--pack-file", "/p", "--out-file", "/o", "--sequence", "7", "--min-sequence", "6",
+                "--supersedes", "rp-old", "--mirror", "r2=https://a", "--mirror", "ghpages=https://b",
+                "--current-signed-url", "https://x/p.sbp", "--ttl-hours", "360", "--now-unix", "100",
+            ]
+        );
+    }
+
+    /// GOOGLE-ONLY: with no pack address the flag is left out, so the
+    /// helper signs a notes-only document for the channel's container.
+    #[cfg(unix)]
+    #[test]
+    fn publish_freshness_leaves_out_an_empty_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("argv");
+        let bin = fake_deploy(
+            dir.path(),
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\necho '{{\"signed_doc_b64\":\"\",\"signed_doc_path\":\"\",\"relay_pack_id\":\"rp\",\"current_bundle_sha256\":\"ab\",\"published_url\":\"\"}}'",
+                log.display()
+            ),
+        );
+        let runner = SubprocessRunner::new(Some(bin));
+        let up = FreshnessUploadArgs::default();
+        for (url, has) in [("", false), ("https://x/p.sbp", true)] {
+            runner
+                .run_publish_freshness(PublishFreshnessArgs {
+                    relay_pack_id: "rp",
+                    current_bundle_sha256: "ab",
+                    current_signed_url: url,
+                    publisher_pub_hex: "cd",
+                    root_priv_path: None,
+                    subkey_priv_path: None,
+                    subkey_cert_path: None,
+                    out_file: None,
+                    now_unix: 0,
+                    sequence: 0,
+                    min_sequence: 0,
+                    supersedes: &[],
+                    mirrors: &[],
+                    upload: &up,
+                })
+                .unwrap();
+            let argv = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(argv.lines().any(|l| l == "--current-signed-url"), has, "{argv}");
         }
     }
 

@@ -22,7 +22,8 @@
 //
 // The two update-note switches (GitHub, DNS) write by themselves from
 // then on; their row says when the last write went through, or that it
-// did not and Daal will try again. Right after one is turned on, people
+// did not and Daal will try again, and whether that write carried
+// something a phone can use or was only filler, and why (LAD-6). Right after one is turned on, people
 // who already have a file are told once that they need a new one, with
 // «New files for everyone» when the page can offer it. The engine's choices (open standby, plain fallback) stay in
 // the CLI and the Rust layer; this UI never asks for them.
@@ -30,7 +31,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Sheet, StateIcon, Toggle } from '../../design/primitives';
 import { WhatIsThis } from '../Disclosure';
-import { useConfirm } from '../ui';
+import { num, useConfirm } from '../ui';
 import { Addons } from '../wizardCommands';
 import type { AddonKind, AddonRemoveReport, AddonRow } from './addonTypes';
 import { ADDON_COPY, NOTE_KINDS, liveRow } from './addonText';
@@ -43,6 +44,7 @@ import type { AccountsState } from './accounts';
 import { BODY, ErrorNote, MONO, MUTED, copyText, useRun } from './addonUi';
 import { formatAgo } from '../../lib/format';
 import type { NotesDetail } from './addonTypes';
+import { NOTE_FILLER_REASONS } from './addonTypes';
 import { addonNeed, clearAddonFailure, failedAddons, runAddon, waitsForPerson } from './wizardAddons';
 
 export interface AddonsSectionProps {
@@ -445,6 +447,9 @@ function ProtectRow({
             {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
                 <NoteStatus t={t} kind={copy.kind} detail={row.detail as NotesDetail} onFix={onFixKey} />
             )}
+            {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
+                <NoteCarries t={t} kind={copy.kind} detail={row.detail as NotesDetail} />
+            )}
 
             {!busy && phase.k !== 'failed' && newFiles && (
                 <div data-testid={`addon-${copy.kind}-new-files`} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
@@ -567,6 +572,102 @@ export function NoteStatus({
         <p data-testid={`addon-${kind}-note`} data-note={failed ? 'retry' : 'updated'} style={MUTED}>
             {line}
         </p>
+    );
+}
+
+/** A GitHub note older than this reaches no phone: a reader looks only
+ *  at this week's tags and last week's, and the note document lives 15
+ *  days (specs/update-ladder-v2.md §6.3). */
+export const GITTAG_NOTE_READABLE_SECONDS = 14 * 24 * 60 * 60;
+
+/** What the last note that went through carries, read from the row
+ *  (specs/update-ladder-v2.md §6.1). A GitHub write has two parts: the
+ *  full note (a signed document, or filler) and the micro note in the
+ *  tag (the standby key once revealed). The full note is real when it
+ *  held a document; when it did not but the tag carries the standby key,
+ *  the key still went out and the row says that, not "empty". A DNS note
+ *  never holds a document: it is real only once it carries the standby
+ *  key. Beside a real note: how many people hold a file too old to open
+ *  it (rule B7). Nothing is shown before the first write went through,
+ *  nor for a GitHub note too old for a phone to find. */
+export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kind: AddonKind; detail: NotesDetail | undefined }) {
+    const ok = Number(detail?.last_ok_at_unix ?? 0);
+    if (ok <= 0) return null;
+    let real: boolean;
+    let carries: 'real' | 'key_only' | 'filler';
+    let line: string;
+    let reason = '';
+    // The bundled helper cannot sign at all: trying again never helps,
+    // only an app update does (rule B5).
+    let tooOld = false;
+    if (kind === 'gittag') {
+        // Phones no longer read a note this old, whatever it held. The
+        // "Last updated" line above still says when it was written.
+        if (Date.now() / 1000 - ok > GITTAG_NOTE_READABLE_SECONDS) return null;
+        if (detail?.carried_document === true) {
+            real = true;
+            carries = 'real';
+            line = t('pub.addons.gittag.real');
+        } else {
+            const r = String(detail?.filler_reason ?? '');
+            // A row from an older build has no reason: say only that
+            // it was filler, never guess why.
+            reason = (NOTE_FILLER_REASONS as readonly string[]).includes(r) ? r : 'unknown';
+            tooOld = reason === 'sign_failed' && detail?.sign_code === 'helper_too_old';
+            if (detail?.revealed === true) {
+                real = true;
+                carries = 'key_only';
+                line = t('pub.addons.gittag.key_only');
+            } else {
+                real = false;
+                carries = 'filler';
+                line = t(tooOld ? 'pub.addons.gittag.filler.unknown' : `pub.addons.gittag.filler.${reason}`);
+            }
+        }
+    } else if (kind === 'dnsnote') {
+        real = detail?.revealed === true;
+        carries = real ? 'real' : 'filler';
+        line = t(real ? 'pub.addons.dnsnote.real' : 'pub.addons.dnsnote.nothing_yet');
+    } else {
+        return null;
+    }
+    const behind = real ? Math.max(0, Math.floor(Number(detail?.people_behind ?? 0))) : 0;
+    // The reader's digits follow the catalogue `t` reads (as NoteStatus).
+    const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
+    // A GitHub note that should carry the update and does not is a
+    // problem; a DNS note with nothing to send yet is the normal state.
+    const tone = carries === 'filler' && kind === 'gittag' ? 'var(--amber)' : undefined;
+    return (
+        <div
+            data-testid={`addon-${kind}-carries`}
+            data-carries={carries}
+            data-reason={reason || undefined}
+            style={{ display: 'grid', gap: 2 }}
+        >
+            <p style={{ ...MUTED, ...(tone ? { color: tone } : {}) }}>{line}</p>
+            {tooOld && (
+                <p data-testid={`addon-${kind}-too-old`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {t('pub.addons.err.E_DEPLOY_TOO_OLD')}
+                </p>
+            )}
+            {/* The helper's code word, for whoever helps the publisher;
+                a code, never prose (shapes-1B.md). justifySelf keeps it
+                beside the sentence on the reading side in Persian too. */}
+            {reason === 'sign_failed' && detail?.sign_code ? (
+                <span
+                    data-testid={`addon-${kind}-sign-code`}
+                    dir="ltr"
+                    style={{ ...MONO, fontSize: 12, color: 'var(--muted)', justifySelf: 'start' }}
+                >
+                    {String(detail.sign_code)}
+                </span>
+            ) : null}
+            {behind > 0 && (
+                <p data-testid={`addon-${kind}-behind`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {behind === 1 ? t('pub.addons.notes.behind.one') : t('pub.addons.notes.behind').replace('{n}', num(locale, behind))}
+                </p>
+            )}
+        </div>
     );
 }
 

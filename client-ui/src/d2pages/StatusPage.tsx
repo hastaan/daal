@@ -364,7 +364,6 @@ function DevStatus({ t, payload }: { t: (k: string) => string; payload: StatusPa
     const [probes, setProbes] = useState<{ udp?: ProbeResult; dns?: ProbeResult; tcp?: ProbeResult }>({});
     const [probing, setProbing] = useState(false);
     const [probeErr, setProbeErr] = useState<string | null>(null);
-    const [bootResult, setBootResult] = useState<{ ok: boolean; text: string } | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -432,16 +431,6 @@ function DevStatus({ t, payload }: { t: (k: string) => string; payload: StatusPa
         }
     };
 
-    const boot = async (which: 'install' | 'refresh') => {
-        setBootResult(null);
-        try {
-            const out = which === 'install' ? await contract.bootstrapInstallSeeds() : await contract.bootstrapRefresh(8000);
-            setBootResult({ ok: true, text: out ? `${t('status.bootstrap.ok')} · ${out}` : t('status.bootstrap.ok') });
-        } catch (e) {
-            setBootResult({ ok: false, text: t('status.bootstrap.failed').replace('{error}', errorText(e)) });
-        }
-    };
-
     const bucket = new Date().toISOString().slice(0, 13).replace('T', ' ') + 'h';
     const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, minHeight: 40, borderBottom: '1px solid var(--line-soft)' } as const;
     const mono = { fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)' } as const;
@@ -484,20 +473,9 @@ function DevStatus({ t, payload }: { t: (k: string) => string; payload: StatusPa
             <DevFold title={t('status.acc.stats')} id="dev-stats">
                 <pre style={preStyle}>{prettyJson(stats?.json)}</pre>
             </DevFold>
+            {/* Read only. The pointer layer is retired (LAD-3B): its two
+                buttons asked a placeholder host by name, so they are gone. */}
             <DevFold title={t('status.acc.bootstrap')} id="dev-bootstrap">
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBlockEnd: 8 }}>
-                    <Button variant="secondary" size="sm" dataButton="install-seeds" onClick={() => void boot('install')}>
-                        {t('status.bootstrap.install')}
-                    </Button>
-                    <Button variant="secondary" size="sm" dataButton="bootstrap-refresh" onClick={() => void boot('refresh')}>
-                        {t('status.bootstrap.refresh')}
-                    </Button>
-                </div>
-                {bootResult && (
-                    <div role="status" style={{ fontSize: 13, color: bootResult.ok ? 'var(--green)' : 'var(--red)', marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
-                        {bootResult.text}
-                    </div>
-                )}
                 <pre style={preStyle}>{prettyJson(bootSt?.json)}</pre>
             </DevFold>
             <DevFold title={t('status.acc.raw')} id="dev-raw">

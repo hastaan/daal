@@ -83,6 +83,8 @@ type docRef struct {
 	Kind                string `json:"kind"`
 	Sequence            uint64 `json:"sequence"`
 	CurrentBundleSHA256 string `json:"current_bundle_sha256"`
+	// CurrentSignedURL empty (or missing) is a notes-only document.
+	CurrentSignedURL string `json:"current_signed_url"`
 }
 
 func readDoc(doc []byte) (docRef, error) {
@@ -160,8 +162,10 @@ func Build(slot string, freshnessDoc, pack []byte, standbyKey string) ([]byte, e
 	return out, nil
 }
 
-// ErrPackTooLarge: the pack does not fit; the container can still go
-// without it (recipients then fetch the pack from current_signed_url).
+// ErrPackTooLarge: the pack does not fit. For a document that names an
+// address the container can still go without it (recipients then fetch
+// the pack from current_signed_url); for a notes-only document it
+// cannot (Backend.Container).
 var ErrPackTooLarge = errors.New("appsscript: the pack does not fit in the container")
 
 // Parse reads a container with the spec's limits. It checks shape

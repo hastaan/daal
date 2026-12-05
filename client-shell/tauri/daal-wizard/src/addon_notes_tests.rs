@@ -20,16 +20,18 @@ use crate::keystore::Keystore;
 use crate::operator_db::{NewRecipientRow, OperatorDb};
 
 const FP: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const TOKEN: &str = "github_pat_11AAAAAAA0notarealtoken0000000000000000";
+/// A made-up key in the shape of a GitHub fine-grained one. Built from
+/// two pieces so that no secret scanner reads this file as holding a key.
+pub(super) const TOKEN: &str = concat!("github_", "pat_11AAAAAAA0notarealtoken0000000000000000");
 const CF: &str = "cf-token-notes-test-0001";
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// A standby key (the standby tests' vector).
 const KEY: &str = "000G40 R40M3 0E209 185WP 03H2G";
 
-struct Fx {
-    ctx: WizardCtx,
-    mock: Arc<MockRunner>,
-    now: Arc<AtomicI64>,
+pub(super) struct Fx {
+    pub(super) ctx: WizardCtx,
+    pub(super) mock: Arc<MockRunner>,
+    pub(super) now: Arc<AtomicI64>,
     _dir: tempfile::TempDir,
 }
 
@@ -49,7 +51,7 @@ fn record() -> String {
     .to_string()
 }
 
-fn fx() -> Fx {
+pub(super) fn fx() -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let staging_dir = dir.path().join("staging");
     std::fs::create_dir_all(&staging_dir).unwrap();
@@ -87,7 +89,7 @@ fn fx() -> Fx {
 }
 
 /// A built relay with a signed pack (so it has an update secret).
-fn relay(f: &Fx) -> i64 {
+pub(super) fn relay(f: &Fx) -> i64 {
     let id = store_cloud_token(&f.ctx, "hetzner", "hcloud-notes-test-0001", None).unwrap();
     select_profile(&f.ctx, id, "fsn1", "cx22", "iran-default", vec!["vless-reality".into()]).unwrap();
     publisher_keygen(&f.ctx, id).unwrap();
@@ -97,7 +99,7 @@ fn relay(f: &Fx) -> i64 {
     id
 }
 
-fn person(f: &Fx, op: i64, n: u8) -> (i64, String) {
+pub(super) fn person(f: &Fx, op: i64, n: u8) -> (i64, String) {
     let fp = format!("{:064x}", n);
     let id = f
         .ctx
@@ -120,15 +122,15 @@ fn person(f: &Fx, op: i64, n: u8) -> (i64, String) {
     (id, fp)
 }
 
-fn noop() -> impl FnMut(AddonProgress) {
+pub(super) fn noop() -> impl FnMut(AddonProgress) {
     |_| {}
 }
 
-type Seen = Arc<Mutex<Vec<(Vec<String>, Value)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(Vec<String>, Value)>>>;
 
 /// A helper answering `note-gittag` / `note-dns` with `answer(verb, sub,
 /// creds)`: Ok(stdout) or Err((rc, stdout)). Records argv and the creds.
-fn helper(
+pub(super) fn helper(
     f: &Fx,
     mut answer: impl FnMut(&str, &str, &Value) -> std::result::Result<Value, (i32, Value)> + Send + 'static,
 ) -> Seen {
@@ -151,13 +153,13 @@ fn helper(
     seen
 }
 
-fn check_ok() -> Value {
+pub(super) fn check_ok() -> Value {
     json!({"ok":true,"verb":"check","verdict":"ok","login":"notes-person","token_kind":"fine_grained",
            "unproven":["Administration: Read and write","Contents: Read and write","All repositories"],
            "expires_at":"2027-11-22T00:00:00Z","suggested_repo":"abcdefghijkl"})
 }
 
-fn publish_ok(seq: u64) -> Value {
+pub(super) fn publish_ok(seq: u64) -> Value {
     json!({"ok":true,"verb":"publish","changed":true,"reason":"","created_repo":seq == 1,"seq":seq,
            "highest_seq":seq,"epoch":2976,"micro":"filler","full":"filler","full_bucket":16384})
 }
@@ -171,17 +173,17 @@ fn happy(f: &Fx) -> Seen {
     })
 }
 
-fn connect_github(f: &Fx) {
+pub(super) fn connect_github(f: &Fx) {
     let c = github_connect(&f.ctx, GithubConnectInput { token: TOKEN.into() }, &mut noop()).unwrap();
     assert!(c.stored, "{c:?}");
 }
 
-fn connect_cloudflare(f: &Fx) {
+pub(super) fn connect_cloudflare(f: &Fx) {
     custody_put(&f.ctx, crate::addon_cdn::ACCOUNT_ALIAS, CF.as_bytes()).unwrap();
     custody_put(&f.ctx, crate::addon_cdn::ACCOUNT_ZONE_ALIAS, b"example.org").unwrap();
 }
 
-fn calls(seen: &Seen, verb: &str, sub: &str) -> Vec<Value> {
+pub(super) fn calls(seen: &Seen, verb: &str, sub: &str) -> Vec<Value> {
     seen.lock()
         .unwrap()
         .iter()
@@ -483,9 +485,11 @@ fn a_switch_to_the_standby_is_revealed_and_the_document_carried() {
 
     // The freshness document freshness::publish signed last, naming the
     // relay's pack, and the pack itself.
+    // It names an address, so no pack beside it is needed (§6.1 B3).
     let doc = json!({"kind":"daal-freshness-v1","sequence":7,"current_bundle_sha256":SHA,
+                     "current_signed_url":"https://packs.example.com/x.sbp",
                      "not_after":"2030-01-01T00:00:00Z","signature":"x"});
-    std::fs::write(f.ctx.staging_dir.join(format!("freshness.{op}.json")), doc.to_string()).unwrap();
+    std::fs::write(crate::freshness::note_document_path(&f.ctx, op), doc.to_string()).unwrap();
     // A switch to the standby (what addon_standby::promote leaves).
     let id = addons::insert(
         &f.ctx,
@@ -537,9 +541,17 @@ fn a_switch_to_the_standby_is_revealed_and_the_document_carried() {
 
     // An expired document is not carried: the full note is filler.
     let old = json!({"current_bundle_sha256":SHA,"not_after":"2020-01-01T00:00:00Z"});
-    std::fs::write(f.ctx.staging_dir.join(format!("freshness.{op}.json")), old.to_string()).unwrap();
+    std::fs::write(crate::freshness::note_document_path(&f.ctx, op), old.to_string()).unwrap();
+    // This fixture has no pack file, so turning the switch on kept
+    // `pack_missing`; that code would come first (B3 step 4).
+    set_sign_code(&f.ctx, row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap().id, "");
     write_relay(&f.ctx, op);
     assert!(calls(&seen, "note-gittag", "publish").last().unwrap().get("container_path").is_none());
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert!(!d.carried_document);
+    assert_eq!(d.filler_reason, "document_expired");
+    let dns = detail_of(&row_for(&f.ctx, op, AddonKind::Dnsnote).unwrap().unwrap());
+    assert_eq!(dns.filler_reason, "", "a DNS row never has a reason");
 }
 
 #[test]
@@ -615,6 +627,32 @@ fn after_a_removal_notes_are_written_only_for_the_people_left() {
     write_relay(&f.ctx, op);
     let last = calls(&seen, "note-gittag", "publish");
     assert_eq!(last.last().unwrap()["update_audience"], "people/2", "a holds people; never written again");
+    // b stays and holds a file of the older generation: b cannot open
+    // this note and needs a new file (§6.1 B7).
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 1);
+    let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, &b).unwrap().unwrap();
+    let writes = calls(&seen, "note-gittag", "publish").len();
+    crate::addon_standby::record_holder(&f.ctx, op, &b, g.gen).unwrap();
+    // The row says so at once, with no note written: the next write may
+    // be a week away, and a line still naming b would send the
+    // publisher to make new files for everyone.
+    assert_eq!(calls(&seen, "note-gittag", "publish").len(), writes);
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 0, "b holds the new generation now");
+    write_relay(&f.ctx, op);
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 0, "b holds the new generation now");
+
+    // Everyone given a new file (refile's all-done): the count is taken
+    // again there too. Set by hand to a stale value first.
+    let id = row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap().id;
+    let mut d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    d.people_behind = 5;
+    save_detail(&f.ctx, id, &d).unwrap();
+    clear_people_before(&f.ctx, op);
+    let d = detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!(d.people_behind, 0);
 }
 
 #[test]

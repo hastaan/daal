@@ -693,7 +693,9 @@ func (r *RelayPackRefresher) deviceSalt() []byte {
 	if _, err := rand.Read(salt); err != nil {
 		return nil
 	}
-	if r.Store.PutSecret(ladderDeviceKey, salt) != nil {
+	// A copy: the real store zeroes the plaintext it is given, and the
+	// first walk after install would otherwise choose with a zero salt.
+	if r.Store.PutSecret(ladderDeviceKey, append([]byte(nil), salt...)) != nil {
 		return nil
 	}
 	return salt
@@ -841,8 +843,17 @@ func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *Carri
 	if err != nil || c.freshness == nil {
 		return nil, false
 	}
-	doc, err := r.verifyWalkDocument(c.freshness, t, rec, now)
+	// A full note is read only by those who hold the update secret and
+	// must outlive an absent publisher: its document may live 384 hours
+	// (§6.3), where a mirror's may live 96.
+	doc, err := r.verifyWalkDocument(c.freshness, t, rec, now, NoteDocumentMaxLife)
 	if err != nil {
+		return nil, false
+	}
+	if !usableDocument(doc, c, rec) {
+		// P3: a notes-only document with no pack for this phone gives
+		// nothing; the class says nothing_new unless another note gives
+		// more.
 		return nil, false
 	}
 	w := &walkResult{doc: doc, raw: c.freshness, container: c, viaLadder: true}

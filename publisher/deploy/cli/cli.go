@@ -24,6 +24,7 @@
 //	               address back, but only when daal-deploy reserved it.
 //	verify         validate OperatorRecord JSON.
 //	bind-and-sign  bind an OperatorRecord into a signed RelayPack .sbp (FRP-4b).
+//	sign-freshness sign one freshness document for a full note; no network.
 //	qr-fountain    stream LT-fountain frames for a .sbp as JSON lines (FRP-4b).
 //	version        print CLI version.
 //
@@ -116,6 +117,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runCDNRotateHostname(ctx, rest, stdout, stderr)
 	case "cdn-rotate-origin":
 		return runCDNRotateOrigin(ctx, rest, stdout, stderr)
+	case "sign-freshness":
+		return runSignFreshness(rest, stdout, stderr)
 	case "publish-freshness":
 		return runPublishFreshness(ctx, rest, stdout, stderr)
 	case "cell-create":
@@ -341,6 +344,16 @@ Subcommands:
                 upload; the upload is an error unless at least 2 mirrors
                 accept it, or the Google update channel alone does (D-3).
                 With no credentials the verb signs only and says so on stderr.
+                --ttl-hours is at most 96. --current-signed-url may be left out
+                only when the Google update channel is the one target and
+                --appsscript-pack-file is given; a pack that does not fit then
+                stops the verb with exit 3 and "pack_too_big" on stderr.
+  sign-freshness
+                Sign one freshness document to --out-file, for a full note. No
+                upload and no network. Without --current-signed-url the document
+                is notes-only and the pack (--pack-file) must fit in the note.
+                --ttl-hours defaults to 360, at most 384. One JSON line on stdout
+                (specs/update-ladder-v2.md §6.6).
   cell-create   Generate a fresh per-admin Ed25519 keypair (FRP-11). Emits
                 JSON with both halves; operator persists to encrypted keystore.
   cell-invite   Wrap an admin-quorum-signed membership doc into a .cell-join
@@ -2285,7 +2298,8 @@ func runPublishFreshness(ctx context.Context, args []string, stdout, stderr io.W
 	fs.SetOutput(stderr)
 	relayPackID := fs.String("relay-pack-id", "", "RelayPack.RelayPackID for the current bundle")
 	currentBundleSHA := fs.String("current-bundle-sha256", "", "SHA-256 hex digest of the .sbp body")
-	currentSignedURL := fs.String("current-signed-url", "", "https URL the .sbp is published at")
+	currentSignedURL := fs.String("current-signed-url", "", "https URL the .sbp is published at "+
+		"(may be left out only when the Google update channel is the one target and --appsscript-pack-file is given)")
 	publisherPubHex := fs.String("publisher-pub-hex", "", "publisher root pubkey, hex")
 	rootPrivFile := fs.String("root-priv-file", "", "publisher root privkey file (Ed25519, 64-byte raw)")
 	subkeyPrivFile := fs.String("subkey-priv-file", "", "subkey privkey file (overrides root-priv-file)")
@@ -2297,7 +2311,7 @@ func runPublishFreshness(ctx context.Context, args []string, stdout, stderr io.W
 		"refuse to publish unless the document's sequence is strictly greater than this (the caller's last published value)")
 	supersedes := commaListFlag(fs, "supersedes",
 		"a relay_pack_id this pack replaces; repeat once per prior id, newest first")
-	ttlHours := fs.Int("ttl-hours", 0, "document validity window in hours (0 = 72h default)")
+	ttlHours := fs.Int("ttl-hours", 0, "document validity window in hours (0 = 72h default, at most 96)")
 	advertise := commaListFlag(fs, "mirror",
 		"advertise this endpoint set in the document as provider=https://url; repeat (min 2)")
 	// Live-upload credentials. Absent ⇒ build+sign only.
@@ -2323,12 +2337,29 @@ func runPublishFreshness(ctx context.Context, args []string, stdout, stderr io.W
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
 	}
-	if err := requireAll(stderr, map[string]string{
+	// A notes-only document (no pack address, §6.1) may go to the
+	// Google channel alone, because its container carries the pack. An
+	// ordinary mirror serves a bare document, and a phone reading one
+	// with no address would have no pack: there the address stays
+	// required.
+	googleOnly := *asPackFile != "" && *asURL != "" &&
+		*r2Account == "" && *r2Bucket == "" && *r2Key == "" && *r2PublicURL == "" && *r2AccessKeyID == "" && *r2SecretFile == "" &&
+		*ghOwner == "" && *ghRepo == "" && *ghPath == "" && *ghBranch == "" && *ghPublicURL == "" && *ghPATFile == ""
+	required := map[string]string{
 		"--relay-pack-id":         *relayPackID,
 		"--current-bundle-sha256": *currentBundleSHA,
-		"--current-signed-url":    *currentSignedURL,
 		"--publisher-pub-hex":     *publisherPubHex,
-	}); err != nil {
+	}
+	if !googleOnly {
+		required["--current-signed-url"] = *currentSignedURL
+	}
+	if err := requireAll(stderr, required); err != nil {
+		return 2
+	}
+	// Everything this verb signs goes to a mirror or to the Google
+	// channel, and a phone takes at most 96 hours from those (§6.3).
+	if *ttlHours < 0 || time.Duration(*ttlHours)*time.Hour > freshness.MaxMirrorTTL {
+		fmt.Fprintf(stderr, "publish-freshness: --ttl-hours must be from 1 to %d (0 means 72)\n", int(freshness.MaxMirrorTTL/time.Hour))
 		return 2
 	}
 	if *rootPrivFile == "" && *subkeyPrivFile == "" {
@@ -2450,12 +2481,6 @@ func runPublishFreshness(ctx context.Context, args []string, stdout, stderr io.W
 			return 1
 		}
 	}
-	if *outFile != "" {
-		if err := os.WriteFile(*outFile, signed, 0o600); err != nil {
-			fmt.Fprintf(stderr, "publish-freshness: write %q: %v\n", *outFile, err)
-			return 1
-		}
-	}
 	res := publishFreshnessResult{
 		SignedDocB64:    base64.StdEncoding.EncodeToString(signed),
 		SignedDocPath:   *outFile,
@@ -2488,6 +2513,22 @@ func runPublishFreshness(ctx context.Context, args []string, stdout, stderr io.W
 		}
 		defer wipe()
 		targets = append(targets, t)
+	}
+	if doc.NotesOnly() {
+		// Stop before any upload when the Google container cannot carry
+		// the pack: a notes-only document without its pack brings no
+		// phone anything (§6.6).
+		if rc := checkNotesOnlyFits(signed, targets, stderr); rc != 0 {
+			return rc
+		}
+	}
+	// Written once the targets are known good and the document can go
+	// where it is meant to, so a refused call leaves no document behind.
+	if *outFile != "" {
+		if err := os.WriteFile(*outFile, signed, 0o600); err != nil {
+			fmt.Fprintf(stderr, "publish-freshness: write %q: %v\n", *outFile, err)
+			return 1
+		}
 	}
 	publishFailed := false
 	if len(targets) > 0 {
@@ -2663,7 +2704,7 @@ func splitCSV(s string) []string {
 // runBindAndSign: daal-deploy bind-and-sign --operator-record path \
 //
 //	--priv-key <path|-> --output rp.sbp [--phase <phase>] [--now-unix N]
-//	[--expiry-days 30] [--publisher-name "Family Relay Publisher"]
+//	[--expiry-days 180] [--publisher-name "Family Relay Publisher"]
 //	[--subkey-cert trust/subkey-cert.json] [--progress-json]
 //
 // Privkey transport: by default the privkey file is read from disk.
@@ -2686,7 +2727,10 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		fmt.Sprintf("validator phase (%s | %s | %s)",
 			relaypackvalidate.PhaseV15, relaypackvalidate.PhaseV16, relaypackvalidate.PhasePostV2))
 	nowUnix := fs.Int64("now-unix", 0, "override CreatedAt to this unix time (deterministic builds; 0 = time.Now())")
-	expiryDays := fs.Int("expiry-days", 30, "bundle validity window in days")
+	// 180 days (specs/update-ladder-v2.md §6.2): a person's file lives
+	// from the day the pack was signed, so 30 days stranded people who
+	// were given a file late in a pack's life.
+	expiryDays := fs.Int("expiry-days", 180, "bundle validity window in days")
 	publisherName := fs.String("publisher-name", "", "human-readable publisher name (default: Family Relay Publisher)")
 	subkeyCert := fs.String("subkey-cert", "", "FRP-7.5 trust/subkey-cert.json path when --priv-key is a certified sub-key")
 	// Repeatable: --freshness-mirror r2=https://… --freshness-mirror ghpages=https://…

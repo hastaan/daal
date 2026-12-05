@@ -418,6 +418,8 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
     if (f.params?.notes) {
         const refused = f.params.notes === 'refused';
         const failed = f.params.notes === 'retry' || refused;
+        // 'filler': the last note went out but carried no document.
+        const filler = f.params.notes === 'filler';
         addons = [
             {
                 id: 200,
@@ -435,6 +437,11 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
                     last_try_at_unix: NOW() - (failed ? 600 : 2 * 3600),
                     last_error: refused ? 'e_gittag_refused' : failed ? 'network' : '',
                     people_before: 2,
+                    carried_document: !filler,
+                    revealed: false,
+                    filler_reason: filler ? 'pack_too_big' : '',
+                    sign_code: filler ? 'pack_too_big' : '',
+                    people_behind: filler ? 0 : 1,
                 },
                 created_at_unix: NOW() - 9 * DAY,
                 updated_at_unix: NOW() - 600,
@@ -457,6 +464,14 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
                 last_try_at_unix: now,
                 last_error: '',
                 people_before: o === LIVE_RELAY_ID ? 2 : 0,
+                // The first GitHub note of a switch is a real one (§6.1
+                // B4); a DNS note has nothing to send before a switch to
+                // the standby.
+                carried_document: kind === 'gittag',
+                revealed: false,
+                filler_reason: '',
+                sign_code: '',
+                people_behind: 0,
             },
             0,
             '',

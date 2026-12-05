@@ -1229,9 +1229,14 @@ daal-deploy sign-freshness
   `--ttl-hours 360` and `--now-unix`. It leaves out `--supersedes`,
   `--mirror` and `--current-signed-url` when it has nothing to put in
   them.
-- Stdout is one JSON object on one line, written the way the note verbs
-  write theirs (`cdnWriteJSON`). The members come in exactly this order
-  (shown on several lines here only to fit the page):
+- Stdout is one JSON object on one line, ending in one line feed. The
+  members come in exactly this order (shown on several lines here only
+  to fit the page):
+  (Corrected 2026-12-04, lane 1A: this said "written the way the note
+  verbs write theirs (`cdnWriteJSON`)", but `cdnWriteJSON`
+  (`cli_addon_cdn.go:124`) writes indented JSON over several lines. The
+  verb writes one compact line with `json.Encoder`, HTML escaping off,
+  as the pinned bytes below need.)
 
   ```
   {"ok":true,"verb":"sign-freshness","relay_pack_id":"..","sequence":N,
@@ -1541,6 +1546,37 @@ The test each lane adds:
   the relay's pack before it expects "applied": a switch to the standby
   or an L3 move, never a rebuild (§6.1). A note that names the pack the
   lab phone already holds must read as no change.
+
+**The bytes, as made (added 2026-12-04, lane 1A).** SHA-256 of each
+file in the directory. The three packs are inputs, made once by the 1A
+test with `DAAL_MAKE_VECTOR_INPUTS=1` (each carries a TLS key made at
+that moment, so they cannot be made again byte for byte); every other
+file is made from them and compared byte for byte by
+`TestNotesOnlyVector` (`publisher/deploy/cli/notes_only_vector_test.go`).
+`note.txt` is made by `gittag.NoteFile`, which runs the writer's own
+validation, slot and seal without a call to GitHub. `document.json` is
+2048 bytes, `container.json` 9861 bytes (bucket 16 384), `pack.sbp`
+5289 bytes.
+
+| file | SHA-256 |
+|---|---|
+| `container-app.json` | `a62cd35024e304813528c75f8d5c5660a6e483b0f73813a0fa14e165442ce515` |
+| `container.json` | `0715fb246030a5d4f4519dbf74ce1de07b7c0711f77574e5392c999f39c8df40` |
+| `document.json` | `495d93ba8cf5bbeb93fa8813b33f11545cdc838efb804bae8704b513fbd2cce4` |
+| `inputs.json` | `d781d2414336922b60bf419e3f1fb0a3745e5c5d078db7bd0e8f7c36e10bd79a` |
+| `note.txt` | `2dbe229bf751aa2c9b6cabc389d4dad4575b035b41237abfd209add69ef084e0` |
+| `pack-prev.sbp` | `71cc70db69a0f26ef1bcb6710bcd9034c79c4117bff53e91c0ec03a568acb78a` |
+| `pack.sbp` | `1dcd47b70a83f3550bf868e795d4a4d5bb39fc6ffefcfa10dbeba7c979cc60e8` |
+| `recipient.sbp` | `ae40632e7dcc1abfbf1c0ab0e0dfbdbbbb3637250a5eb4ad5e36109b6b671234` |
+| `sign-freshness.args.json` | `e1879afe77c6a2e055bea3dc56a1468288bca7dfed58a1681f782f66b5a6d7f9` |
+| `sign-freshness.ok.json` | `aad6b9abc655402cd3fe3edbe2ae4ee1e22df9404d15db5447f6fed99c30aae0` |
+| `sign-freshness.too-big.json` | `70359f712a476d8386f1b08bc4769a39a6d9b16190993c383c2ec4847c15adef` |
+
+The largest real pack the 1A test binds (all seven families with their
+material, a standby, the Cloudflare way in, a Google mirror and a
+revocation list) was 12 897 bytes on 2026-12-04 (it moves by a few
+bytes from run to run, with the keys it makes), against the limit of
+44 961 (`TestLargestRealPackFitsInANote`).
 
 The readers' tests (1B, 1C) fail when the directory is missing. A lane
 that works before lane 1A has landed sets

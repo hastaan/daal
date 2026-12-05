@@ -766,6 +766,28 @@ pub(crate) fn key_symbols(key: &[u8; 16]) -> String {
     text_of(key).replace(' ', "")
 }
 
+/// How many people on the relay hold no file of the current people
+/// generation (`holders.get(fp) != Some(gen)`, the test `code_to_send`
+/// makes): after a removal moved the relay on, they can open no later
+/// note, and their phone cannot tell (specs/update-ladder-v2.md §6.1 B7).
+/// 0 when the relay has no update state yet. Never makes a root.
+pub(crate) fn people_behind(ctx: &WizardCtx, op: i64) -> i64 {
+    if !crate::commands::custody_has(ctx, UPDATE_ROOT_ALIAS) {
+        return 0;
+    }
+    let Ok(root) = update_root(ctx) else { return 0 };
+    let Ok(Some(st)) = load_update_state(ctx, op, &root) else {
+        return 0;
+    };
+    let Ok(people) = current_people(ctx, op) else {
+        return 0;
+    };
+    people
+        .iter()
+        .filter(|fp| st.holders.get(*fp) != Some(&st.gen))
+        .count() as i64
+}
+
 /// Records that the file just made for `recipient_fp_hex` carries the
 /// secret of generation `gen` (from `people_secret_for_file`). Call it
 /// only after the helper reported `"update_secret": true` and the file
@@ -776,7 +798,10 @@ pub fn record_holder(ctx: &WizardCtx, op: i64, recipient_fp_hex: &str, gen: u32)
         return Ok(());
     };
     st.holders.insert(recipient_fp_hex.to_string(), gen);
-    save_update_state(ctx, op, &st)
+    save_update_state(ctx, op, &st)?;
+    // The note rows' count of people behind dropped with this file.
+    crate::addon_notes::refresh_people_behind(ctx, op);
+    Ok(())
 }
 
 /// The secret to write into the relay's Everyone file. Public by

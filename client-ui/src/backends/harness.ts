@@ -551,8 +551,6 @@ export class HarnessContract implements D2Contract {
     async unlockSecrets(_pin: string): Promise<UnlockResult> { return 'not_required'; }
     async setAllowBulkCapable(_v: boolean): Promise<void> { /* no-op */ }
 
-    async bootstrapInstallSeeds(): Promise<string> { return '{"installed":2}'; }
-    async bootstrapRefresh(_t: number): Promise<string> { return '{"refreshed":true}'; }
     async bootstrapStatus(): Promise<BootstrapStatus> {
         return {
             json: this.s.bootstrapStatusJson ??

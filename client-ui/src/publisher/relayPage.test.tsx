@@ -428,6 +428,67 @@ describe('what the sheets tell the publisher to press exists on the page', () =>
     });
 });
 
+describe('the publish result names every blocked reason (§6.1 B6)', () => {
+    it('one English sentence for each blocked_reason the app can return', () => {
+        for (const r of ['no_signed_pack', 'no_pack_url', 'too_few_providers', 'signed_pack_changed', 'pack_too_big', 'sign_failed']) {
+            expect(EN[`pub.fresh.blocked.${r}`], r).toBeTruthy();
+        }
+        // The blocked line is built from the word the app returns.
+        expect(freshSource).toContain('t(`pub.fresh.blocked.${report.blocked_reason}`)');
+    });
+
+    it('a run that signed only the GitHub note is not «0 of 0 accepted it»', async () => {
+        const { noteOnly } = await import('./FreshnessPanel');
+        const base = { results: [], succeeded: 0, min_mirrors: 0, sequence: 5, not_after: '', blocked_reason: '' };
+        expect(noteOnly({ ...base, note_signed: true, note_sign_code: '', mirrors_skipped: 'no_pack_url' })).toBe(true);
+        // An older app sends none of the new members: the old reading stays.
+        expect(noteOnly(base)).toBe(false);
+        expect(noteOnly({ ...base, blocked_reason: 'sign_failed', note_signed: false })).toBe(false);
+        const one = { endpoint_id: 1, kind: 'r2', url: 'https://x.example/d', ok: true, detail: '' };
+        expect(noteOnly({ ...base, results: [one], succeeded: 1, min_mirrors: 1, note_signed: true })).toBe(false);
+        expect(freshSource).toContain("t('pub.fresh.result.note_only')");
+    });
+
+    it('a note-only result says the note was signed, and nothing a blocked run says', async () => {
+        const { PublishReportRows } = await import('./FreshnessPanel');
+        const base = { results: [], succeeded: 0, min_mirrors: 0, sequence: 5, not_after: '', blocked_reason: '' };
+        for (const skipped of ['no_pack_url', 'too_few_providers']) {
+            const html = renderToStaticMarkup(
+                <DensityProvider>
+                    <PublishReportRows t={t} report={{ ...base, note_signed: true, note_sign_code: '', mirrors_skipped: skipped }} />
+                </DensityProvider>,
+            );
+            expect(html, skipped).toContain(EN['pub.fresh.result.note_only']);
+            // The blocked sentences say the note has nowhere to point:
+            // false for a notes-only document.
+            expect(html, skipped).not.toContain(EN[`pub.fresh.blocked.${skipped}`]);
+            expect(html, skipped).not.toContain(EN['pub.fresh.blocked.title']);
+            expect(html, skipped).not.toContain('MISSING:');
+        }
+        // Nothing went to a refresh address: the banner is not green.
+        expect(freshSource).toContain("action.report('fresh:publish', 'fail', t('pub.fresh.result.note_only'))");
+        expect(freshSource).not.toContain("action.report('fresh:publish', 'ok', t('pub.fresh.result.note_only'))");
+    });
+
+    it('a failed note signing over refused addresses promises nothing (no «mirror», no «people can get it»)', async () => {
+        const { PublishReportRows } = await import('./FreshnessPanel');
+        const refused = { endpoint_id: 1, kind: 'r2', url: 'https://x.example/d', ok: false, detail: 'HTTP 403' };
+        const html = renderToStaticMarkup(
+            <DensityProvider>
+                <PublishReportRows
+                    t={t}
+                    report={{ results: [refused, { ...refused, endpoint_id: 2 }], succeeded: 0, min_mirrors: 2, sequence: 5, not_after: '', blocked_reason: '', note_signed: false, note_sign_code: 'io', mirrors_skipped: '' }}
+                />
+            </DensityProvider>,
+        );
+        expect(html).toContain(EN['pub.fresh.result.note_failed']);
+        for (const k of ['pub.fresh.result.note_only', 'pub.fresh.result.note_failed']) {
+            expect(EN[k], k).not.toMatch(/mirror/i);
+        }
+        expect(FA['pub.fresh.result.note_failed']).not.toContain('می‌توانند');
+    });
+});
+
 describe('the Accounts summary on the publisher page', () => {
     it('names Google when the Google account is connected', async () => {
         const { connectedAccountNames } = await import('./RelayListPage');
@@ -436,5 +497,21 @@ describe('the Accounts summary on the publisher page', () => {
         expect(connectedAccountNames(all, t)).toEqual(['Hetzner Cloud', 'Cloudflare', 'Google']);
         expect(connectedAccountNames({ ...all, google: { connected: false } }, t)).toEqual(['Hetzner Cloud', 'Cloudflare']);
         expect(connectedAccountNames({ hetzner: false, cloudflare: { connected: false }, google: { connected: true } }, t)).toEqual(['Google']);
+    });
+
+    it('names GitHub when the GitHub account is connected (TOUCH-1)', async () => {
+        const { connectedAccountNames } = await import('./RelayListPage');
+        const t = (k: string) => (k === 'wiz.provider.hetzner.label' ? 'Hetzner Cloud' : k);
+        const all = {
+            hetzner: true,
+            cloudflare: { connected: true },
+            google: { connected: true },
+            github: { connected: true },
+        };
+        expect(connectedAccountNames(all, t)).toEqual(['Hetzner Cloud', 'Cloudflare', 'Google', 'GitHub']);
+        expect(connectedAccountNames({ ...all, github: { connected: false } }, t)).toEqual(['Hetzner Cloud', 'Cloudflare', 'Google']);
+        expect(
+            connectedAccountNames({ hetzner: false, cloudflare: { connected: false }, google: { connected: false }, github: { connected: true } }, t),
+        ).toEqual(['GitHub']);
     });
 });

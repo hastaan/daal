@@ -82,7 +82,7 @@ func TestTickInvokesEveryDueAction(t *testing.T) {
 	rec := newRec()
 	s := New(src, rec, DefaultCadence())
 	s.Tick(now)
-	want := []string{"bootstrap:", "budget-reset:", "netmem-sweep:", "revocation:p1", "subscription:s1"}
+	want := []string{"budget-reset:", "netmem-sweep:", "revocation:p1", "subscription:s1"}
 	if len(rec.calls) != len(want) {
 		t.Fatalf("got %d calls, want %d: %+v", len(rec.calls), len(want), rec.calls)
 	}
@@ -144,8 +144,8 @@ func TestStatusJSONShape(t *testing.T) {
 	if got.Ticks != 1 {
 		t.Errorf("Ticks=%d want 1", got.Ticks)
 	}
-	if len(got.NextDue) != 5 {
-		t.Errorf("NextDue len=%d want 5 (sub+rev+bootstrap+budget-reset+netmem-sweep): %+v", len(got.NextDue), got.NextDue)
+	if len(got.NextDue) != 4 {
+		t.Errorf("NextDue len=%d want 4 (sub+rev+budget-reset+netmem-sweep): %+v", len(got.NextDue), got.NextDue)
 	}
 }
 
@@ -161,16 +161,19 @@ func TestStartStop(t *testing.T) {
 	time.Sleep(45 * time.Millisecond)
 	s.Stop()
 
-	// At least one tick must have fired against the bootstrap action
-	// (which is always due when LastBootstrapRefresh is zero).
+	// At least one tick must have fired against the budget-reset action
+	// (which is always due when LastBudgetReset is zero), and none
+	// against the retired bootstrap task.
 	got := false
 	for _, c := range rec.calls {
 		if c == "bootstrap:" {
+			t.Fatalf("a tick ran the retired bootstrap task: %+v", rec.calls)
+		}
+		if c == "budget-reset:" {
 			got = true
-			break
 		}
 	}
 	if !got {
-		t.Fatalf("expected at least one bootstrap call after Start/Stop; got %+v", rec.calls)
+		t.Fatalf("expected at least one budget-reset call after Start/Stop; got %+v", rec.calls)
 	}
 }

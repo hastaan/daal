@@ -950,12 +950,6 @@ export class TauriContract implements D2Contract {
         await invoke<void>('set_allow_bulk_capable', { allow });
     }
 
-    async bootstrapInstallSeeds(): Promise<string> {
-        return invoke<string>('bootstrap_install_seeds');
-    }
-    async bootstrapRefresh(timeoutMs: number): Promise<string> {
-        return invoke<string>('bootstrap_refresh', { timeoutMs });
-    }
     async bootstrapStatus(): Promise<BootstrapStatus> {
         try {
             const json = await invoke<string>('bootstrap_status');

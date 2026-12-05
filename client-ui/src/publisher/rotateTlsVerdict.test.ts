@@ -99,6 +99,13 @@ describe('rotateTlsVerdict', () => {
         expect(healed).toMatchObject({ whyKey: null, nextKey: null, showUpload: true, alarming: false });
     });
 
+    it('a relay with no mirror that published only the GitHub note has no upload step (§6.1 B6)', () => {
+        for (const needs of ['everyone', 'one_route_until_new_file', 'nobody_heals_itself'] as const) {
+            const v = rotateTlsVerdict({ ...base, needs_file: needs, refresh_note_published: true }, 0);
+            expect(v.showUpload, needs).toBe(false);
+        }
+    });
+
     it('the result sheet takes its headline from here and nowhere else', () => {
         expect(pageSource.includes('rotateTlsVerdict(rotateTlsDone, mirrorsInPack)')).toBe(true);
         expect(pageSource.includes('t(tlsVerdict.verdictKey)')).toBe(true);
