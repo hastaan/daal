@@ -1372,6 +1372,50 @@ and the app then reads the safe side.
   say the same. tools/check-deploy-so-manifest.sh requires the strings
   `tag_tried` and `keep-fip-id` in every staged Android helper.
 
+**Wave 2 finishing additions (PACK-FETCH, decisions D-P1 to D-P7 of
+2026-12-09; the design is `build/finish/wave-2/pack-seen-design.md`).**
+
+- New verb `pack-look --url U`. It fetches U once the way a phone does
+  (`core/bootstrap/fetcher.go`, copied verbatim into
+  `freshness/backends/packlook/phonefetch.go` and checked by a test that
+  compares the two texts): HTTP/1.1 over TLS 1.2 or later, the phone's
+  request bytes, no redirect followed, only 200 counts, a cap of 8 MiB
+  (`maxFreshnessBundleBytes`), one 10 second deadline. One JSON line on
+  stdout, exit 0: `{"ok":true,"sha256":HEX,"size":N}` or
+  `{"ok":false,"reason":W}` with W one of `bad_address`, `not_found`
+  (404, 410), `redirect` (300, 301, 302, 303, 307, 308), `wrong_answer`
+  (another status, a 304 included, or an answer that is not HTTP), `too_big`, `network` (no connection, a TLS
+  refusal, 408, 425, 429, 5xx, a cut or broken body, the deadline). A
+  flag error exits 2. The line never repeats the address. The address
+  rule (`https://`, a host of letters, digits, dots and dashes, an
+  optional port 1 to 65535, printable ASCII only, no `#`, every `%`
+  followed by two hex digits, not `localhost` and not a loopback,
+  private, link-local, unspecified or 100.64.0.0/10 IP literal; the last
+  is the shared address space of carrier NAT and Tailscale, whose hosts
+  get public certificates, review RR2-3; one trailing dot is removed
+  before these checks, no label is empty, and a name whose last label is
+  all digits or starts with `0x` must be a plain dotted quad, because a
+  resolver reads `127.1`, `2130706433` or `0x7f.0.0.1` as an IPv4
+  address, review ADDR-NUMERIC-FORMS) is the table
+  `packlook/testdata/addresses.json`, which the wizard's
+  `pack_address_usable` reads too. The dialer also refuses such an IP
+  after the name is resolved, and answers `network`: a host only this
+  device's network reaches says nothing about what a phone gets. There
+  an IPv4-mapped address (`::ffff:0:0/96`) or a NAT64 address
+  (`64:ff9b::/96`) follows the rule of the IPv4 address inside it. It
+  runs on any device; it needs no key.
+- The wizard looks with `pack-look` after a send that uploads to R2 or
+  Pages, and after a send whose GitHub note names the download address
+  without the pack inside (lead answer Q2 of 2026-12-09): a phone reads
+  that note and fetches the pack there.
+- `publish-freshness`: an `appsscript` row carries `"pack_inside"` (true
+  or false) when it took the document: whether the container it uploaded
+  carried the pack. Absent (an older helper, or another kind) reads as
+  "not known", and the app then never counts the Google channel as
+  bringing the pack.
+- tools/check-deploy-so-manifest.sh reads the verbs from `cli.go`, so a
+  staged Android helper must be rebuilt to carry `pack-look`.
+
 ### 6.7 Google as the only mirror (GOOGLE-ONLY, decision 30)
 
 The floor, the same on all three sides: a signed mirror set is valid

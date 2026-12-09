@@ -68,14 +68,13 @@ before installing, so the channel itself is the check.
    when "My Daal address" is first opened
    (`client-ui/src/recipient/MyAddress.tsx`). **No file can be made before
    this**: adding a person asks for their name and their address
-   (`pub.person.add.where`: "They find it in Daal under Files → ⋯ → My
-   Daal address").
+   (`pub.person.add.where`: "In Daal they choose “My Daal address”.").
 8. Check that the address arrived in the same chat and from their account.
    Nothing in the app can check an address. If it is swapped on the way,
    the file is made for the wrong phone.
 9. On the relay's page: "Add a person", their name, paste the address.
    Then "Send their file". The file opens only on that phone
-   (`pub.send.only`).
+   (`specs/sbpx-envelope-v1.md`; the screen no longer says so since CALM-TEXT (2026-12-09)).
 10. Write the check words of the relay in the same chat, or read them in a
     voice call inside the messenger. The person compares them when the
     app asks "Is this file from {name}?".
@@ -118,7 +117,7 @@ person installs another.
 |---|---|
 | The address is made when the sheet opens, and can be sent with another app | `client-ui/src/recipient/MyAddress.tsx` |
 | A file needs the person's address first | `pub.person.add.where` and `add.err.identity_missing` in `client-shared/i18n/d2-extra.en.json` |
-| The file opens only on that phone | `specs/sbpx-envelope-v1.md`; `pub.send.only` |
+| The file opens only on that phone | `specs/sbpx-envelope-v1.md` (the line `pub.send.only` was removed in CALM-TEXT, 2026-12-09) |
 | Reinstalling makes a new address | `recipient.address.footer` in `client-ui/src/i18n/en.json` |
 | The script refuses the debug key and a wrong key, and checks backup and the share target | `tools/release/build-apk.sh`, header steps 1 and 7 (in progress in this wave; not run by this lane) |
 | Two files, arm64 and arm32 | `tools/release/build-apk.sh`, header step 5 |

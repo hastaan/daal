@@ -234,6 +234,10 @@ fn ensure_live_key(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
 /// A signature that fails before anything was recorded puts the switch
 /// back, so the key's place says what the signed pack carries.
 pub fn set_test_relay(ctx: &WizardCtx, operator_id: i64, on: bool, confirm_in_use: bool) -> Result<TestRelaySet> {
+    // Before the row is read (review REV4-1): the undo below compares
+    // the signed pack with the one read here, and a move signing in
+    // between would make it keep a switch the pack does not carry.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // A restore that is not finished: no publisher operation runs.
     crate::publisher_backup::ensure_restore_finished(ctx)?;
     let before = ctx.db.get(operator_id).map_err(WizardError::Db)?;

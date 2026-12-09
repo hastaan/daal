@@ -161,8 +161,8 @@ The names differ a little between models.
 
 - First see whether the phone's internet works with Daal disconnected.
 - Daal tries several ways by itself. Wait until it says what happened.
-  The sentence on the screen says what to do, for example "Try later or
-  on another network, or ask for a new file."
+  The sentence on the screen says what to do, for example
+  "Try another network, or ask for a new file."
 - On the "Files" page: ⋯, then "Check for a new address". If ‹name› has
   moved the server, Daal finds the new address by itself.
 - If ‹name› sends you a code of 26 letters and numbers: in Daal choose
@@ -216,7 +216,7 @@ from this phone".)
 | Cloudflare sees the same as the server on one route | `specs/relaypack-v1.md`, "Stated limit" of the CDN endpoint; `cmd/daal-relay-mgmt/singbox_cdn.go`; threat model 3.5; `docs/family-relay-recipe.md` step 3 |
 | Daal asks GitHub and other public places directly for a new address | `specs/update-ladder-v2.md` §4.2 |
 | It does so by itself when it cannot connect, and the operator's name server sees a name under the publisher's domain | `core/refresh/carrier_dns.go:1-12` (the network's own resolver, the real note name under the zone) and `:26-28`; `bundle/go/bundle/update_note.go`, `DNSNoteNames`; threat model 3.1 |
-| Daal sends no report by itself | `docs/security/project-security-principles.md`; `netTest.consent.leaves` |
+| Daal sends no report by itself | `docs/security/project-security-principles.md`; `netTest.send` (the report leaves only with this button; `netTest.consent.leaves` was removed in CALM-TEXT, 2026-12-09) |
 | First screens: language, then "I want to connect" | `client-ui/src/onboarding/Onboarding.tsx` |
 | "No file yet? Send my address", "My Daal address", "Send address" | `auto.no_file_link`, `recipient.address.title`, `recipient.address.send` |
 | The file opens only on that phone | `specs/sbpx-envelope-v1.md`; `network.badge.sealed` |

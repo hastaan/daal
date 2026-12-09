@@ -1066,3 +1066,24 @@ fn the_second_write_is_folded_into_the_outcome() {
         s("not_signed", "x")
     );
 }
+
+/// Each helper run stages its record in a file of its own (review
+/// LOCK-REV5-1). The price check holds no lock. With one shared name it
+/// could write over, or remove on drop, the record a locked add hands
+/// its helper.
+#[test]
+fn two_runs_on_one_relay_stage_two_files() {
+    let f = fx();
+    let held = Staged::write(&f.ctx, 7, r#"{"public_ip":"198.51.100.77"}"#).unwrap();
+    let check = Staged::write(&f.ctx, 7, r#"{"public_ip":"203.0.113.7"}"#).unwrap();
+    assert_ne!(held.0, check.0, "two runs share one staged file");
+    drop(check);
+    assert_eq!(
+        std::fs::read_to_string(&held.0).unwrap(),
+        r#"{"public_ip":"198.51.100.77"}"#,
+        "the other run changed this run's file"
+    );
+    let p = held.0.clone();
+    drop(held);
+    assert!(!p.exists(), "a run's file goes when it is done");
+}

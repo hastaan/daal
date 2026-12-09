@@ -255,6 +255,20 @@ pub struct GoogleDetail {
     pub last_check_via_front: bool,
     #[serde(default)]
     pub last_check_reason: String,
+    /// KEPT-GOOGLE-POINTER, KEPT-GOOGLE-FIT: what the last `Send the
+    /// update` upload handed this channel, written at upload time by
+    /// `freshness::fold_upload`. The fact is fresh while this time equals
+    /// the endpoint row's `last_publish_at_unix`. 0 (absent): nothing is
+    /// known, which reads as not inside.
+    #[serde(default)]
+    pub pack_upload_at_unix: i64,
+    /// The SHA-256 of the pack that upload handed over; '' when it had
+    /// none (the signed file was not at hand).
+    #[serde(default)]
+    pub pack_upload_sha256: String,
+    /// The helper said the pack rode inside that upload's container.
+    #[serde(default)]
+    pub pack_upload_inside: bool,
 }
 
 /// What `appsscript-check` / `appsscript-account-check` print.
@@ -544,6 +558,27 @@ enum Payload {
     Empty { seq: u64 },
 }
 
+/// The Google channel's pack facts, from the relay's Google row: (time,
+/// hash handed over, inside). None when the relay has no Google row.
+pub(crate) fn pack_upload_facts(ctx: &WizardCtx, op: i64) -> Option<(i64, String, bool)> {
+    let row = row_for(ctx, op).ok()??;
+    let d = detail_of(&row);
+    Some((d.pack_upload_at_unix, d.pack_upload_sha256, d.pack_upload_inside))
+}
+
+/// Keep what an upload of `Send the update` handed the channel (called by
+/// `freshness::fold_upload` for a Google row that took the document).
+/// Best effort: a fact that is not saved stays older than the row's
+/// upload time, which reads as not inside.
+pub(crate) fn record_pack_upload(ctx: &WizardCtx, op: i64, at: i64, sha: &str, inside: bool) {
+    let Ok(Some(row)) = row_for(ctx, op) else { return };
+    let mut d = detail_of(&row);
+    d.pack_upload_at_unix = at;
+    d.pack_upload_sha256 = sha.to_ascii_lowercase();
+    d.pack_upload_inside = inside;
+    let _ = save_detail(ctx, row.id, &d);
+}
+
 /// POST one update to the relay's slot and fetch it back. Records what
 /// the script now holds in the row.
 fn send(
@@ -555,6 +590,18 @@ fn send(
 ) -> Result<GoogleCheck> {
     let op = row.operator_id;
     let key = write_key_hex(ctx, row)?;
+    // S-8: this send replaces what the script holds, outside any upload
+    // of `Send the update`, so the pack facts of that upload no longer
+    // describe it. Clear them first; a failed save stops the send.
+    {
+        let mut d = detail_of(&addons::get(ctx, row.id)?);
+        if d.pack_upload_at_unix != 0 || !d.pack_upload_sha256.is_empty() || d.pack_upload_inside {
+            d.pack_upload_at_unix = 0;
+            d.pack_upload_sha256.clear();
+            d.pack_upload_inside = false;
+            save_detail(ctx, row.id, &d)?;
+        }
+    }
     let mut args = vec![
         "appsscript-check".to_string(),
         "--url".into(),
@@ -1011,6 +1058,10 @@ pub fn turn_on(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // It sends the relay's current document to the new channel (review
+    // REV4-1): read before a move's send, it could land an older
+    // document there after the move's.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let _ = ctx.db.get(op)?;
     if let Some(r) = row_for(ctx, op)? {
         if r.state == AddonState::Ready {
@@ -1036,15 +1087,17 @@ pub fn turn_on(
             make_ready(ctx, &row)?;
             addons::get(ctx, row.id)
         }
+        // No document of this relay ever named the new channel: it is
+        // dropped without being remembered as a removed address.
         Ok(c) => {
             if !had_mirror {
-                let _ = crate::freshness::remove_appsscript_endpoint(ctx, op);
+                let _ = crate::freshness::drop_new_appsscript_endpoint(ctx, op);
             }
             Err(check_failed(&c.reason, &c.detail))
         }
         Err(e) => {
             if !had_mirror {
-                let _ = crate::freshness::remove_appsscript_endpoint(ctx, op);
+                let _ = crate::freshness::drop_new_appsscript_endpoint(ctx, op);
             }
             Err(e)
         }
@@ -1096,12 +1149,18 @@ pub fn check(
         on_progress,
         op,
     )?;
+    let checked_sha = d.posted_sha256;
     let mut d = detail_of(&addons::get(ctx, row.id)?);
-    d.last_check_at_unix = now;
-    d.last_check_ok = r.ok;
-    d.last_check_via_front = r.via_front;
-    d.last_check_reason = r.reason.clone();
-    save_detail(ctx, row.id, &d)?;
+    // A send may have posted a newer document during the check (review
+    // LOCK-REV-C4). This result is about the older one, so it is not
+    // saved next to the newer one; the send saved its own result.
+    if d.posted_sha256 == checked_sha {
+        d.last_check_at_unix = now;
+        d.last_check_ok = r.ok;
+        d.last_check_via_front = r.via_front;
+        d.last_check_reason = r.reason.clone();
+        save_detail(ctx, row.id, &d)?;
+    }
     on_progress(progress(
         op,
         "checking",
@@ -1131,6 +1190,11 @@ pub fn remove(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRemoveReport> {
     let op = row.operator_id;
+    // Taking the channel out of the table and the send without it are
+    // one change (review REV4-1): a move between them would send
+    // documents for a table this then changes. `addons::remove` takes
+    // it before it reads the row.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let d = detail_of(row);
     let mut report = AddonRemoveReport {
         addon_id: row.id,
@@ -1165,6 +1229,11 @@ pub fn remove(
         match send(ctx, row, &d.url, Payload::Empty { seq }, on_progress) {
             Ok(c) if c.ok || c.reason == "not_deployed" => {
                 // not_deployed: the publisher already deleted the script.
+                // The slot holds an empty container now (or nothing), and
+                // that stops no phone: the address need not count as
+                // asked any more (S-7). Only here: a clear that was not
+                // sent, or failed, leaves the entry for its 96 hours.
+                let _ = ctx.db.drop_removed_refresh(op, &d.url);
             }
             Ok(c) => {
                 on_progress(progress(op, "removing", "failed", &c.reason));

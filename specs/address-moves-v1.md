@@ -1,7 +1,9 @@
 # Address moves: what a rotation answers, and old addresses Daal keeps
 
 Status: as built, 2026-12-05 (finish plan wave 1 closing round and wave
-2, lane 2G). Where this file and the code disagree, the code is right.
+2, lane 2G); part B brought in line with the code on 2026-12-09
+(decisions D-A and D-B). Where this file and the code disagree, the code
+is right.
 
 This spec keeps, in a tracked place, two working notes that git ignores:
 
@@ -42,7 +44,7 @@ Rust: `daal_wizard::commands::RotateExecuteOutput`. Members: `level`,
 | `note_outcome` | string | what this rotation did to the relay's GitHub note (§1b) |
 | `note_reason` | string | the word behind a `note_outcome` other than `written`, else '' |
 | `prior_address_kept` | string or null | wave 2: the old address, when Daal kept it (part B, A3) |
-| `prior_address_kept_why` | string | wave 2: `note_unconfirmed`, `note_not_written`, `note_not_signed` or `mirrors_unconfirmed`; '' when not kept |
+| `prior_address_kept_why` | string | wave 2: the first carrier not confirmed: `note_unconfirmed`, `note_not_written`, `note_not_signed`, `note_no_pack` (written without the pack inside, D-B), `note_people_need_files` (written with the pack, and some people cannot open the note), `pack_not_seen` (the note is off or confirmed, and only the file at the download address is missing: wait word `pack`) or `mirrors_unconfirmed` (the note is off or confirmed and the refresh side waits on something else; also when no carrier is on and the old address is still kept, see A3); '' when not kept |
 
 The three lists always have the same length. A screen shows a warning by
 its code when it knows the code (English and Persian), and by
@@ -99,7 +101,8 @@ can have left the device. Something may have left when:
   member, or a helper killed before it printed its result).
 
 When the move stands, the old address is given back only when the update
-is confirmed out; otherwise it is kept (part B, D4).
+is confirmed out on every carrier that is on; otherwise it is kept (part
+B, D4).
 
 Only an L3 is ever undone. A rebuild rung (L1, L2, L4, L5, L6) and an L7
 or L8 cannot be undone (the old server is deleted, the CDN has changed):
@@ -136,9 +139,17 @@ The two last words (wave 2, NOT-RECORDED-FACTS), sent on every rung:
 - `<note>`: `written`, `unconfirmed`, `not_written`, `not_signed`; `-`
   when no GitHub switch is on; `not_tried` when the update step did not
   run (part B, A5).
-- `<mirrors>`: `mirrors_ok`, `mirrors_short`, `mirrors_none`; `-` when
-  neither the new pack nor the files people hold name a refresh
-  address; `not_tried` as above.
+- `<mirrors>`: `mirrors_ok`, `mirrors_short`, `mirrors_unconfirmed`
+  (none took it, one may hold it), `mirrors_none`, counting only the
+  refresh addresses the files people hold name; `-` when neither the new
+  pack nor those files name a refresh address; `not_tried` as above.
+- Both words follow the shared rule of part B (A2), not the raw write
+  result (D-C2): `written` and `mirrors_ok` only when the update is
+  confirmed out. A note write that went through is `unconfirmed`, and
+  enough uploads are `mirrors_unconfirmed`, when the rule does not
+  confirm it. The sentence after the words says "went out" only when
+  confirmed, and promises that Daal will say the old address is safe
+  only when the card's word is not `none`.
 
 An older build sends three words; the screen reads three or five.
 
@@ -192,7 +203,7 @@ Where: `NotesDetail.sign_code` of the gittag row.
 | value | from | remedy the person can do |
 |---|---|---|
 | '' | the last signing went through | none needed |
-| `pack_too_big` | helper: the pack does not fit a full note and the document names no address | set a download address under Keep files working; saving it clears this code and the next app-open pass signs a document that names it |
+| `pack_too_big` | helper: the pack does not fit a full note and the document names no address | set a download address under Keep files working; saving it clears this code and the next app-open pass signs a document that names it. Such a note names the pack address and confirms nothing for a kept old address (D-B) |
 | `io`, `bad_input`, `seq_behind`, `exit_<n>`, `helper` | helper | none; Daal tries again at the next app open, 10 minutes or more after the try |
 | `pack_mismatch` | helper: the pack file is not the one the row says was signed | none; a new signing repairs it |
 | `helper_too_old` | the bundled helper has no `sign-freshness` | update the app |
@@ -234,9 +245,10 @@ its end. People inside Iran learn the new address only from the relay's
 GitHub note or from a refresh address. If Daal gives the old address back
 while that update is not out, everyone on the old address is cut off, and
 they cannot be reached to be told. So: **Daal gives the old address back
-by itself only when the update is confirmed out. In every other case the
-old address keeps answering, is listed on the relay's card, and only the
-person gives it back.** A skipped release costs the price of one address;
+by itself only when the update is confirmed out. When the relay has a way
+to tell people and the update is not confirmed, the old address keeps
+answering, is listed on the relay's card, and only the person gives it
+back** (D4; D5 is the exception with no way to tell anybody). A skipped release costs the price of one address;
 a wrong release cuts people off.
 
 Facts this rests on (checked 2026-12-05):
@@ -274,23 +286,29 @@ it was sent and not answered. Absent members (an older helper) read as
 readable result, reads as "every mirror may hold".
 
 D4. **The keep rule.** After an L3 off a floating address, the old
-address is given back only when the update is confirmed out: the note
-outcome is `written`, or at least one refresh address took the document.
-When the relay has a way to tell people (a GitHub switch on, or refresh
-addresses in the new pack or in the files people hold) and nothing is
-confirmed, the old address is kept. This is the wide rule: it also keeps
-the address when the note was surely not written or not signed.
+address is given back only when the update is confirmed out (A2). When
+the relay has a way to tell people (a GitHub switch on, or refresh
+addresses in the new pack or in the files people hold) and the update is
+not confirmed, the old address is kept. Before 2026-12-09 either carrier
+was enough; D-A replaced that.
 
 D5. **A relay with no way to tell anybody** (no GitHub switch, no refresh
 address anywhere) gives the old address back as before. The sheet says
 every file stops working. Keeping it is backlog row KEPT-NO-CARRIER.
 
 D6. **Where it is recorded.** In `operators.unreleased_addresses_json`,
-the column the card already reads. It stays one JSON array: a string
-element is a left address (as before), an object element is a kept
-address. No migration. The column is in every backup and goes with the
-row on a wipe. An older app reading a mixed array gets an empty list: it
-shows nothing and releases nothing.
+the column the card already reads. It stays one JSON array with four
+kinds of element: a string is a left address (as before); an object with
+`kept` is a kept address; an object with `removed_refresh` is a removed
+refresh address (D-B2); an object with `pack_seen` is the pack-seen fact
+(D-P2), at most one. No migration. The column is in every backup and
+goes with the row on a wipe. An app from before wave 2 reading a mixed
+array gets an empty list: it shows nothing and releases nothing. A build
+at 2f4a550 reads the strings and the kept entries, skips the two newer
+kinds and drops them, and a kept entry's `note_on`, at its next write of
+the column. Dropped, they read as absent in a later build: no removed
+address (backlog KEPT-REMOVED-OLD-BUILD), the pack not seen, the switch
+as it is now.
 
 D7. **Who gives it back.** Only the person, from the relay's card. The
 app-open pass never releases anything: a confirmed write says GitHub
@@ -313,6 +331,48 @@ D11. **The undo gives the new address back only after the record and the
 signed state are back.** If either cannot be put back, nothing is given
 back, the move stands, the old address is listed as kept, and the error
 says so.
+
+D-A (2026-12-09, review G-2). **Every carrier that is on must be
+confirmed.** Why: people's files differ, and a file that learns a new
+address only from the carrier that was not confirmed is cut off.
+
+D-B (2026-12-09, review G-4). **Only a carrier that brings the pack
+itself confirms.** Why: an R2 or GitHub Pages document, or a note without
+the pack, only names the pack address, and Daal could not know the file
+uploaded there by hand is in place. Since PACK-FETCH (below) Daal looks:
+an R2 or Pages address brings the pack while the file is seen there
+(D-P4), and so does a note that only names the pack address, while the
+file is seen at the address it names (lead answer Q2 of 2026-12-09).
+
+D-B2 (2026-12-09, reviews CARD-1, GB-1, K-1, GB-2). **One asked refresh
+address that does not bring the pack spoils the refresh side.** Why: a
+phone asks its refresh addresses in order, ordinary ones first and the
+Google channel last (`core/refresh/frontmirror.go` 281-302), takes the
+first document that verifies (`relaypack_refresh.go` 1081-1129) and
+stops there: a failed fetch of the pack address ends the refresh
+(927-939), and an older document that still verifies ends it as
+unchanged (919-925). So an R2 or Pages pointer, or a removed address
+whose last document stays up, stops a phone before the Google channel.
+The addresses a phone asks are the ones its file names and, once it can
+read a document (its file names a refresh address or the note is on):
+every configured one when the kinds meet the floor, because every
+document names them all; and every configured or removed one whose last
+upload is at most 96 hours old (review RR-1). A phone keeps an address
+it adopted, and the document there stays up when the floor is lost or
+the address is removed (`freshness::delete_endpoint` leaves it, and so
+does taking away or replacing the Google channel unless its clear was
+answered, P7 a); a phone
+takes such a document for 96 hours after its signing
+(`MirrorDocumentMaxLife`, `core/refresh/relaypack.go` 190). So removing
+an address does not make an old address safe until then. A removed
+address and its last upload time are stored as an object
+`{"removed_refresh": url, "at": unix}` in the same JSON column as the
+kept addresses. It is COUNTED only while that document may verify (96
+hours, read with the clock in `polled_refresh_urls`), but it stays in the
+column, and in every backup, until the eight newest push it out (R2R-3:
+the write path does not trust the clock). Not seen: an address removed
+by a build before this one, and an address removed more than 96 hours
+after its last upload (no phone takes its document).
 
 D12. **fakeworld has no floating-address endpoints yet.** The decisions
 that can cut people off are in the wizard and covered by its mock
@@ -366,11 +426,14 @@ no result, or that did not start: nothing may hold.
 
 A2. **The kept list.** `operator_db.rs` `KeptAddress`:
 
-    {"kept":"not_told","ip":"203.0.113.5","fip_id":"12345678","at":1765000000}
+    {"kept":"not_told","ip":"203.0.113.5","fip_id":"12345678","at":1765000000,
+     "files_mirrors":["https://…"],"failed":true}
 
 Read as a list of JSON values: a string is a left address, an object
 with string `kept`, `ip` and `fip_id` is a kept address, anything else is
-skipped. `unreleased_addresses()` returns the strings only,
+skipped. `files_mirrors`: the refresh addresses the files named when it
+was kept (absent: the current pack's). `failed`: a give-back failed.
+`unreleased_addresses()` returns the strings only,
 `set_unreleased_addresses()` keeps the objects, `kept_addresses()` and
 `set_kept_addresses()` work on the objects and keep the strings. One
 entry per `fip_id`.
@@ -379,49 +442,114 @@ entry per `fip_id`.
 |---|---|---|---|
 | `not_told` | A3 | old address after a move whose update is not confirmed out | when confirmed |
 | `not_recorded` | A6 | old address after a move that stands but has no history row | when confirmed |
-| `undo_failed` | A5 | old address after a move that could neither finish nor be put back | never by confirmation (`kept_is_safe`): the signed pack row may still be the pack from before the move, so a note sent earlier for it would count as confirmed while every file still names this address (review G-1, fixed 2026-12-08). It becomes `not_told` when a later move records its history row, and is then safe when confirmed |
+| `undo_failed` | A5 | old address after a move that could neither finish nor be put back | never by confirmation: the signed pack may still be the one from before the move (review G-1). A later move's history row makes it `not_told` |
 | `standby_switch` | A11 | the address the relay left when it switched to its standby | when confirmed |
 | `leaked_new` | A7 | the NEW address of a move that was put back, which could not be given back | always |
-| `release_failed` | A4 | a give-back was started and failed | always |
+| `release_failed` | an older build's A4 | a give-back was started and failed | always |
 
-Confirmed out (`update_confirmed_out`, commands.rs), either is enough:
+An L3 lists the address it leaves as `undo_failed` from the record write
+until its own history row (review RR-1).
 
-- GitHub: the relay's gittag row is ready, `last_error` is empty,
-  `carried_document` is true, and `carried_pack_sha` equals (ignoring
-  case) the row's `signed_sbp_sha256`. A row written by an older build
-  has no `carried_pack_sha` and reads as not confirmed until the next
-  write.
-- Refresh addresses: at least one endpoint row whose address the files
-  people hold name has `last_publish_ok` with `last_publish_at_unix` at
-  or after `signed_sbp_at_unix`. Those addresses are stored on the kept
-  entry (`files_mirrors`, the pack's refresh addresses when the address
-  was kept); an entry of an older build uses the current pack's. A
-  refresh address in nobody's file confirms nothing, because no phone
-  polls it (review G-3, fixed 2026-12-08).
+Confirmed out (`carriers_verdict`, commands.rs, for the move and the
+card): at least one carrier is on and every one that is on is confirmed
+(D-A).
 
-Confirmed means the update is out where phones look, not that every
-phone read it; that is why the give-back stays the person's.
+- The note is on when the GitHub switch is ready; confirmed when its last
+  write went through with a document for the current pack
+  (`carried_pack_sha`), the pack inside (`carried_pack_inside`, D-B), in
+  this week's epoch or the last one (phones find no older note, review
+  GB-6), and no person on the row is in `people_before` or
+  `people_behind` (they cannot open the note, review K-5). A row from
+  before `carried_pack_inside` reads as not confirmed; the app-open pass
+  writes such a note at the next open, and that write records the fact.
+  A note that went out without the pack inside, only naming the download
+  address, is confirmed while the pack is SEEN there (lead answer Q2 of
+  2026-12-09): the row's `carried_pack_url` (the address its document
+  names, recorded at the write; absent reads as none) is the current
+  download address, and the stored `pack_seen` element names the current
+  signed hash at that address. A phone reads such a note and fetches the
+  pack there, as from an R2 or Pages document. At a move, THIS event's
+  look decides, as for R2 and Pages.
+- The refresh side is on when phones ask at least one refresh address
+  (D-B2): the ones the files name (`files_mirrors`), and, when the files
+  name one or the note is on, every configured one when the kinds meet
+  the floor and every configured or removed one uploaded to in the last
+  96 hours (review RR-1). Confirmed when every asked address is a configured one that
+  brings the pack and each took the document: its last upload went
+  through, at or after `signed_sbp_at_unix`, not after the clock, and
+  under 72 hours ago (the document's life, `DefaultTTL`; S-1). One in
+  nobody's file confirms nothing (review G-3). Endpoints that cannot be
+  read, and a column that is not a JSON array, count as an asked address
+  that never confirms (R2R-4).
+- Which addresses bring the pack (PACK-FETCH, D-P4, 2026-12-09). The
+  Google channel brings it when the helper said the container of its
+  last upload carried the current pack (`pack_inside`, recorded on the
+  Google row with the upload time and the hash handed over; a Google
+  send outside `Send the update` clears these, S-8). An R2 or Pages
+  address brings it while the pack is SEEN: the stored `pack_seen`
+  element names the current signed hash and the current download
+  address, its `event_at` equals that row's last upload time (the event
+  that looked is the one whose document the row holds), and its
+  `doc_sha` equals the current signed hash (those documents name the
+  current pack; review REV-1: an upload at or after the signing time
+  does not prove it when the clock moved back or a pack row was put
+  back). A pack past its end date brings nothing anywhere, and confirms
+  no note either (P7 e). The Google channel may bring the pack only
+  while the signed pack is at hand (review W-1): a send without it
+  carries no pack.
 
-Known limits of this rule, each a cut-off case (review of 2026-12-08):
-backlog rows KEPT-ONE-CARRIER and KEPT-PACK-NOT-UP in
-`docs/backlog-finish.md`.
+Confirmed means out where phones look, not read by every phone; the
+give-back stays the person's. An R2 or Pages relay turns safe once the
+file is seen at its download address (below, "The pack seen at the
+download address").
 
-The card's view, `OperatorSummary.kept_addresses`, lists
-`KeptAddressSummary { ip, fip_id, kept, at_unix, safe_to_release,
-wait_on }`; `wait_on` is `github` when the gittag row is ready, else
-`refresh` when the pack names refresh addresses, else `none`.
+The card lists `KeptAddressSummary { ip, fip_id, kept, at_unix,
+safe_to_release, wait_on, failed }`. `wait_on`, per entry, when not
+safe: `none` when no carrier is on, for `undo_failed`, or when a carrier
+that is on can never be confirmed in the app; else `pack` when the
+refresh side is not confirmed and an asked R2 or Pages address could
+bring the pack once the file is at the download address (the address is
+set and usable, the last look there did not answer `redirect` or
+`bad_address`, the helper can look (not `helper_too_old`, review REV-4)
+or the file is already seen (review RR2-2), and the pack is at hand
+within the phone's 8 MiB cap (review W-4) or already seen), or when the
+note only names the download address, the file is not seen there, and
+the same holds with the pack at hand (Q2: a send signs the note again);
+else `github` when the note is not confirmed and the app-open pass
+writes it again; else `refresh`. A note that only names a download
+address, while the file is already seen at the current one but the note
+names no address or another one, reads `refresh`, not `pack` (review
+WAIT-PACK-SEEN): the file step is done, and a send writes the note again
+naming the current address. Not `github`: the app-open pass does not
+write again a note written this week for the current pack. The
+order is the order of the steps: put the file in place, then the note,
+then send the update (D-P5). The note can never be confirmed
+when some people cannot open it, when it went out without the pack and
+no step can put the file at its address, when
+the pack is too big to sign beside (`sign_code` `pack_too_big`), or when
+the signed pack is not at the app's path or is past its end date (no
+note carries it until the file is back; review K-3). The refresh side
+can never be confirmed when an asked address does not bring the pack
+(D-B2) or "Publish now" would not upload. A kept entry made while the
+note switch was on carries `note_on`; when the switch is gone later, its
+note never confirms (P7 b). An entry without the member reads the switch
+as it is now.
 
 A3. **The rotation.** Before the hosting company is touched, an L3 is
 refused with `E_ADDRESS_IS_KEPT` when the id typed is a kept one, and
 with `E_RELAY_ADDRESSES_FULL` when kept entries plus the standby plus the
 current floating address already make four. After the publish:
 
-    confirmed_out = note_outcome == "written" || mirrors_ok >= 1
+    confirmed_out = carriers_verdict(note of this write, the refresh
+                    addresses phones ask, each of which took it and
+                    brings the pack)
     has_carrier   = note switch on || new pack has mirrors || prior pack had mirrors
     keep_old      = L3 && prior floating id not empty && prior id != new id
                     && has_carrier && !confirmed_out
 
-When `keep_old`: the release leg is skipped, the entry `not_told` is
+With no switch, files that name no refresh address and a new pack that
+names some, no carrier is on, nothing is confirmed, and the old address
+is kept with why `mirrors_unconfirmed`. When `keep_old`: the release leg is skipped, the entry `not_told` is
 added, and `prior_address_kept` and `prior_address_kept_why` are set
 (§1). If the entry cannot be saved, the warning
 `prior_address_not_released` carries the id. A rebuild rung (L1, L2, L4,
@@ -446,7 +574,7 @@ helper call; compute "safe" again (never from the screen) and refuse with
 | exit 2 and `E_ADDRESS_IN_USE` | `in_use` | entry removed |
 | exit 3 (the relay cannot drop addresses) | error `E_RELAY_TOO_OLD` | unchanged |
 | the verb is unknown | error `E_DEPLOY_TOO_OLD` | unchanged |
-| any other failure | `release_failed` with the redacted text | entry becomes `release_failed` |
+| any other failure | `release_failed` with the redacted text | entry stays with its reason, `failed` set (review G-10) |
 
 A record the helper writes back is stored only when it names the same
 current address: this call never moves the relay. The address is never
@@ -483,8 +611,9 @@ A10. **The publish report** carries `note_outcome` and `note_reason`
 when the gittag row is ready. Nothing else of PUB-4 changed.
 
 A11. **The standby switch lists the address it left** as a kept entry
-`standby_switch`, and drops the helper's warning that told the person to
-run a release command.
+`standby_switch` with `files_mirrors`, and drops the helper's warning
+that told the person to run a release command. Its safety is the card's
+rule.
 
 ## The screens (`client-ui/src/publisher`)
 
@@ -517,20 +646,26 @@ follows `docs/style/screen-text.md`.
 ## Every L3 path, in one table
 
 The relay moves off floating address A to N. S: a GitHub switch is on. M:
-the new pack or the files people hold name refresh addresses.
+the new pack or the files people hold name refresh addresses. "Took it"
+counts only an address the files name; "confirmed" is A2's rule.
 
 | S | M | what happened | move | old address A |
 |---|---|---|---|---|
 | no | no | nothing to publish | stands | given back |
-| yes | no | note `written` | stands | given back |
+| yes | no | note `written` with the pack inside, nobody behind | stands | given back |
+| yes | no | note `written` with the pack inside, an R2 or Pages address phones may ask: configured and named by the note's document, or uploaded to in the last 96 hours, removed or not (D-B2, RR-1) | stands | **kept** |
+| yes | no | note `written` with the pack inside, some people cannot open it | stands | **kept** |
+| yes | no | note `written`, only naming the pack address | stands | **kept** |
 | yes | no | note `unconfirmed` | stands | **kept** |
 | yes | no | note `not_written` or `not_signed` | stands, warning | **kept** |
-| no | yes | enough refresh addresses took it | stands | given back |
-| no | yes | at least one took it, fewer than the floor | stands, warning | given back |
+| no | yes | every asked address is the Google channel, and it took it with the pack | stands, warning if short | given back |
+| no | yes | every asked address took it, the Google ones with the pack inside, the R2 and Pages ones with the pack seen at the download address by this move's look | stands, warning if short | given back |
+| no | yes | an asked R2 or Pages address, and the file is not seen at the download address (why `pack_not_seen`, word `pack`) | stands, warning if short | **kept** |
+| no | yes | an asked address is removed (D-B2), or only addresses no file names took it | stands, warning if short | **kept** |
 | no | yes | none took it, one may hold it (no answer, older helper, helper killed) | stands, warning | **kept** |
 | no | yes | none took it and none can hold it | **undone**, N given back | never touched |
-| yes | yes | anything confirmed (note written, or one refresh address ok) | stands, warnings if short | given back |
-| yes | yes | nothing confirmed, something may have left | stands, warnings | **kept** |
+| yes | yes | both carriers confirmed | stands, warnings if short | given back |
+| yes | yes | one or neither confirmed, something may have left | stands, warnings | **kept** |
 | yes | yes | nothing can have left | **undone** | never touched |
 | any | any | over the 15 second budget | **undone** | never touched |
 | any | any | failed before the update step, and the record or signed state cannot be put back | stands, unfinished | **kept**, N kept too |
@@ -539,6 +674,229 @@ the new pack or the files people hold name refresh addresses.
 A first L3 off the server's own address has no release leg. The switch to
 the standby never gave the old address back; since wave 2 it lists it
 (A11).
+
+## The pack seen at the download address (PACK-FETCH)
+
+Decisions D-P1 to D-P7, taken 2026-12-09; the design is
+`build/finish/wave-2/pack-seen-design.md`.
+
+- D-P1. The helper verb `pack-look` fetches the download address the
+  way a phone does and answers with the file's hash or a reason word
+  (`specs/update-ladder-v2.md` §6.6). The wizard and the helper share one
+  address rule, kept as one table both test suites read.
+- D-P2. The fact lives in the column `unreleased_addresses_json` as one
+  element per relay: `{"pack_seen": HEX or "", "url", "at", "event_at",
+  "doc_sha", "word"}`. `doc_sha` is the pack the recorded event's
+  documents name; absent reads as another pack. No migration: an older row has none, which reads as not
+  seen. Every write of the column goes through one writer, so no writer
+  drops an element it does not know (R2R-5).
+- D-P3. Daal looks in three places, never in a fourth:
+  L1, at the end of every `Send the update` that uploads to an R2 or
+  Pages address (the event first records `event_at` on its element, then
+  looks after the notes; a failed look never fails the event);
+  L2, in the app-open pass, only while a kept address waits on `pack`,
+  the element is about the current address, a pointer row was uploaded
+  by the recorded event under 72 hours ago, and the last answered look
+  is 10 minutes old or more; L3, at a plain give-back from the card that
+  rests on the file being seen (`not_told`, `not_recorded`,
+  `standby_switch`): only a fresh `yes` lets it go on. L4: the card's
+  listing never looks. Only a real answer about the file erases a seen
+  fact (another file, none, `too_big`, `redirect`, `wrong_answer`,
+  `bad_address`); `network` and a helper that cannot look leave it.
+  `wrong_answer` (401, 403, 451, a 304) erases but keeps the word `pack`,
+  so L2 looks again (review H-1): a host can turn public access on.
+  `redirect` and `bad_address` make the word `none` until the address
+  changes or a send looks again. `helper_too_old` is kept in the word
+  only, and makes it `none` while the file is not seen, until a newer
+  helper looks (review RR2-1): an old helper can never see the file. A
+  seen file stays seen and keeps its word (review RR2-2). L2 also looks
+  when the stored word is `helper_too_old` and some kept entry is not
+  safe, so an app updated later clears the word by itself; a still-old
+  helper fails on the device at once and changes nothing. A
+  plain give-back refused by L3 carries the look's word in its text
+  (`E_ADDRESS_STILL_NEEDED: look=W: ...`, review W-3), never the
+  address. Both rules refuse a host only this device's network reaches
+  (`localhost`, loopback, private, link-local, unspecified, and the
+  shared address space 100.64.0.0/10 of carrier NAT and Tailscale; reviews
+  H-2, RR2-3). After the name is resolved the helper applies the same rule
+  to the IPv6 forms of an IPv4 address: IPv4-mapped `::ffff:0:0/96` and
+  NAT64 `64:ff9b::/96`.
+  Q2 adds to L1 and L2: a send looks when the GitHub note's container
+  named the download address without the pack inside (decided from the
+  container, so a failed write still looks), and the app-open pass looks
+  while a kept address waits on `pack` and the note's last write names
+  the current download address for the current pack. L3 also looks when
+  the note counts by the file seen.
+- D-P4. Which addresses bring the pack: A2 above.
+- D-P5. The wait word `pack` and its place in the order: A2 above.
+- D-P6. Three decisions of the lead, 2026-12-09, taken over from the
+  builder of the carrier change:
+  (1) A GitHub note does not count while anyone on the relay cannot
+  open it (`people_before`, `people_behind`; review K-5). Why: those
+  people learn nothing from it, and only a new file each helps them.
+  (2) A note older than last week's epoch does not count until it is
+  written again (review GB-6). Why: phones look for a note only in its
+  own week and the next, so nobody finds an older one.
+  (3) The refresh addresses phones ask are the configured ones the
+  document names (all of them when the kinds meet the floor) and every
+  one uploaded to or removed in the last 96 hours (D-B2, review RR-1).
+  Why: a phone keeps an address it adopted, and the last document there
+  verifies for 96 hours after its signing.
+  Beside them, as before: the safe side is always to keep the old
+  address; a new "confirmed" implies "confirmed" at 2f4a550 (tested as a
+  table); the rule is looser than 19a9e7b only where a pointer, or a
+  note that names the download address (Q2), has the pack seen there, or
+  the helper says a Google pack rode inside; `kept_is_safe` keeps its treatment of `undo_failed`,
+  `leaked_new` and `release_failed`; no `?` between a move's publish and
+  its keep decision.
+- D-P7. Leftovers built with it: a replaced or removed Google address is
+  remembered as a removed refresh address until its slot is cleared
+  (a), a first send that failed leaves nothing to remember; `note_on` on
+  kept entries (b); `mirrors_unconfirmed` before `mirrors_short` when
+  every address the files name took it (c, RR-5); the Google pack fact
+  replaces the 30 KiB guess (d); a pack past its end date confirms
+  nothing (e). Removed refresh entries: the column keeps the eight newest
+  by time and no clock drops them at the write (R2R-3); an upload whose
+  row write fails is remembered as removed at its time (R2R-2); an entry
+  with a missing or bad time counts as asked (R2R-4).
+- The lead's answers of 2026-12-09 to the design's open questions:
+  Q1. No redirect is followed, because phones follow none.
+  Q2. A GitHub note that only names the download address counts while the
+  pack is seen there (current hash, current address), as a pointer does.
+  Q3. The fresh look at a plain give-back (L3) stays.
+  Q4. "Took" ends 72 hours after the upload for every kind, the Google
+  channel too: a phone cannot verify an expired document.
+  Q5. A wait word of its own for an address no phone can use: later (W-7).
+  Q6. A settle time and a look at each pointer's own document: later.
+  Q7. KEPT-RESTORE-TIMES is filed, not built.
+- Repair 2 (reviews RR2-1 to RR2-5): `helper_too_old` no longer outlives
+  the helper (L2 looks again) and rules the address out only while the
+  file is not seen; 100.64.0.0/10 and the IPv6 forms of a local IPv4
+  address are refused; the signed pack is read and hashed once per
+  card (review RR2-5-PER-ENTRY: the Relays page reads the row and the
+  pack once for all its kept addresses). "Send the update", the move,
+  and the commands that may sign
+  again (`wizard_recipient_provision`, `wizard_produce_shared_sbp`,
+  `wizard_recipient_repack_sbpx`, `wizard_rotate_credentials`) run on the
+  blocking pool (review H-3), so the look never freezes the window.
+- One change to a relay at a time (reviews S-1, H3-RACE). On the pool,
+  a move and a send could run side by side: a send that read the old
+  pack could upload its document after the move's, and R2 would serve
+  the old pack again; the app-open pass could send documents for a move's
+  new pack that the move then undoes; a give-back could write the kept
+  list over an entry a move had just added. So the wizard holds a lock
+  per relay (and per database; `relay_lock`) for the whole of a move
+  (`rotate_execute`), a standby switch (`addon_standby::promote`), a
+  give-back of a kept address (`release_kept_address`), every signing
+  (`sign_relaypack_with`, `resign_and_republish`) and every event
+  (`freshness::run_event`, which "Send the update" runs), and a revert
+  of the signed pack (`rotate_revert`). The thread that holds it may
+  take it again, so a move that signs and sends does not wait for
+  itself. The app-open pass (`addon_notes::tick`) does not wait: it
+  skips a relay whose lock is held and comes back at the next open. A
+  command that waits for the lock runs on the blocking pool, so the
+  window never freezes while it waits: besides those of H-3,
+  `wizard_rotate_tls` (it signs and sends) and `wizard_rotate_revert`
+  moved there. The commands left on the main thread take no lock;
+  changing a refresh address or the download address during a send
+  reads as not seen or as a removed address, the safe side.
+- Where each change takes the lock (review REV4-1). Taking it only at
+  the signing or the event was too late: a command that read the
+  record before a move committed its new address could write the old
+  one back, or build a person's file that dials the old address, which
+  a give-back then cuts off. So every change that reads the record and
+  later writes it, signs, sends, or builds a file from it takes the
+  lock as its first step, before any read:
+  `rotate_execute`, `rotate_revert`, `release_kept_address`,
+  `release_address` (the left list), `addon_standby::promote`, `add`
+  and `remove`, `addon_cdn::build`, `set_plain_fallback` and `remove`,
+  `addon_google::turn_on` and `remove`, `addon_notes::gittag_on` and
+  `dnsnote_on`, `relay_rotation::rotate_tls` and `rotate_credentials`,
+  `recipient_book::recipient_provision`, `recipient_repack_sbpx` and
+  `produce_shared_sbp`, `report_key::set_test_relay`,
+  `refile::refile_people` and `refile_removals`,
+  `renew::renew_everyone`, `relay_identity::heal_after_reply`,
+  `relay_destroy_with` (so a relay delete, review LIVE-5), and
+  `freshness::run_event` (so "Send the update"). `addons::remove`
+  takes it, then reads the add-on row again, so a standby switched to
+  while it waited is never given back. The signings
+  (`sign_relaypack_with`, `resign_and_republish`) take it too, for
+  their other callers. A removal of a person
+  (`recipient_book::recipient_revoke`) takes it first as well (review
+  LOCK-REV-C1): "new files for everyone" and the renew read the people
+  list and then ask the relay to make each live person again, so a
+  removal in between was undone on the relay while the phone showed
+  the person removed. `wizard_recipient_revoke` moved to the blocking
+  pool for this, and so did `wizard_relay_destroy` (the Android app
+  runs the same command list, so both shells wait there). A delete
+  that waits then hands the teardown the record the move made, with
+  its new address. The Cloudflare check (`addon_cdn::posture`) takes
+  the lock only to open a door that waited for the first person
+  (review LOCK-REV3-1): that call reads the record and acts on the
+  relay. Under the lock it reads the add-on row again and opens the
+  door only if it still waits. The door step still reads the detail
+  again after its test and sets only `door_waits` and the three test
+  fields, so a write it did not wait for is kept. A move that waited
+  for a delete refuses a row the delete kept as decommissioned (review
+  LOCK-REV5-2): the server is gone, and a rebuild would rent a new one.
+  The standby add and adding a person do not check the status yet, so
+  one that waited for such a delete still runs (filed,
+  LOCK-DELETED-ROW-REST).
+  The changes named here wait for each other: a second press waits for
+  the first. Each takes the lock of one relay only, never two. None
+  waits, while it holds a relay's lock, on another thread that takes a
+  relay's lock (the helper's output readers take none). The long
+  network steps of a change (a cover host rotation, a Cloudflare
+  setup) run under the lock; the app-open pass skips the relay
+  meanwhile.
+- Every helper run that can run beside a locked change stages the
+  record, the Cloudflare front or the standby record in a file of its
+  own, removed when the run ends (review LOCK-REV5-1). With one file
+  name per relay, a check that holds no lock could write the record it
+  read before a move over the file a locked signing had just staged,
+  and the pack was signed with the old address. The record files that
+  keep a fixed name (the identity record, and the kept, unwind, rotate
+  and release records) are written only under the lock.
+- Not under the lock, and why each is still safe or still open. The
+  setup steps before a relay is provisioned, where no move can run.
+  The read-only helper calls: the health check (`relay_health`), the
+  relay's people list (`recipient_list_remote`), the reads after a
+  restore (`restore_unsettled`, `relay_only_users`), the move advice
+  (`rotate_recommend`) and the standby price. Each stages its own
+  file, so it never changes what a locked change hands its helper,
+  and it writes no record. Forgetting a relay on this phone
+  (`wizard_cancel_and_cleanup`) stays on the main thread with no
+  lock: its callers are the setup steps and the custody screen, which
+  shows only when custody needs moving, so no move can run.
+  Restoring a backup (`publisher_backup_restore`) takes no relay lock;
+  no harm is shown, and it is filed (BACKUP-RESTORE-UNLOCKED).
+  The Cloudflare check (`addon_cdn::posture`, outside the door step)
+  and the Google check (`addon_google::check`) write only their own
+  fields in the add-on detail: each reads the detail again just before
+  it writes (reviews LOCK-REV-C2, C4), and the Google check saves
+  nothing when a send posted a newer document meanwhile. Deleting a
+  removed person from the list (`recipient_delete`) touches only this
+  phone's row of someone already removed. A relay-only removal
+  (`relay_only_revoke`) names a person this phone's list does not
+  hold, and no locked change makes such a person again. Changing a
+  refresh address or the download address on the main thread reads as
+  not seen or as a removed address, the safe side.
+- The address rule removes one trailing dot before its checks, refuses
+  an empty label, and refuses a name whose last label is all digits or
+  starts with `0x` unless it is a plain dotted quad (review
+  ADDR-NUMERIC-FORMS): `127.0.0.1.`, `127.1`, `2130706433`, `0x7f.0.0.1`
+  and `010.0.0.1` are local or unknown to the rule, and a look there
+  answers `network` forever. A stored `pack_seen` element counts only at
+  an address the rule accepts now (review S-2).
+
+`PublishReport.pack_seen` says what the event's look found: `` (no
+look), `yes`, `different`, `not_found`, `too_big`, `redirect`,
+`wrong_answer`, `bad_address`, `network`, `helper_too_old`, `helper`.
+`NotesTickReport.packs_seen` counts the app-open looks that changed the
+fact. `prior_address_kept_why` gains `pack_not_seen`.
+
+Not in this work: Daal uploading the signed file itself (the upload
+half of W3-9); it should call `packlook.Look` after its PUT.
 
 ## Not tested by anything yet
 
@@ -551,9 +909,14 @@ the standby never gave the old address back; since wave 2 it lists it
 - GitHub applying a tag write whose answer was lost, against the real
   GitHub (the fake's `DropAnswer` stands in).
 
-A kept address cannot be made on purpose on a phone; the harness
-scenarios are listed in `docs/harness-scenarios.md` and the phone checks
-in `docs/phone-checklist.md` (Wave 2, lane 2G-app).
+A kept address can be made on purpose on a phone since the carrier
+change (D-A, D-B): an L3 off a floating address on a relay with an R2
+or Pages refresh address, or a GitHub note that only names the download
+address, keeps the old address. The move signs a new pack, and Daal does
+not put it at the download address itself (W3-9), so the move's look
+cannot see it there yet. The harness scenarios are listed in
+`docs/harness-scenarios.md` and the phone checks in
+`docs/phone-checklist.md` (Wave 2, lane 2G-app).
 
 ## Left for later
 
@@ -561,3 +924,34 @@ Filed in `docs/backlog-finish.md`, "Left open after wave 2":
 FAKEWORLD-L3, KEPT-NO-CARRIER, KEPT-AUTO-HINT, KEPT-ID-CHECK,
 KEPT-REVERT, KEPT-L5, KEPT-MIRROR-CHAIN, PUB-4 (rest), ROW-SIGN-CODE,
 HELPER-KILLED-NOTE, UNDO-UNFINISHED-REPAIR.
+
+Left after PACK-FETCH (2026-12-09), to file:
+- The upload half of W3-9: Daal puts the signed file at the download
+  address itself, then calls `packlook.Look`.
+- KEPT-RESTORE-TIMES (R2R-6): a backup restores upload times and the
+  pack-seen element as they were; the 72 hours and L3's fresh look bound
+  what such a fact can do.
+- KEPT-REMOVED-OLD-BUILD: a build at 2f4a550 drops removed entries at
+  its next write (D6).
+- The Android helper: `libdaal_deploy.so` for both ABIs must be rebuilt
+  (`tools/build-deploy-android.sh`) before any APK; until then
+  `tools/check-deploy-so-manifest.sh` and the pre-push hook refuse it.
+- A wait word and line of their own for an address no phone can use
+  (`redirect`, `bad_address`; reviews W-7, REV-3).
+- A settle time and a look at each pointer's own document (Q6).
+- The app-open pass may send the update again by itself before the 72
+  hours run out, so a safe card does not fall back to `refresh` (Q4).
+- A Google container whose pack does not fit stays never;
+  `FreshnessStatus` does not show the stored fact; `set_pack_url` does
+  not refuse an address no phone can use when it is typed.
+- Other reserved IPv4 ranges (198.18.0.0/15, 240.0.0.0/4) and the
+  local-use NAT64 prefix `64:ff9b:1::/48` are not refused. 198.18/15 is
+  also the fake-IP range of some proxy tools, so refusing it could make
+  every look answer `network` on such a device.
+- The why word at a move whose note only names the download address
+  stays `note_no_pack`; `pack_not_seen` would say more (a screen word).
+- The screens should not send twice: a remounted "Keep files working"
+  panel or address-move sheet can start a second send or move. The
+  relay lock makes the second wait, it does not drop it (H3-RACE).
+- The app-open pass skips a relay a change holds and does not say so;
+  it comes back at the next open (10-minute floor on the screen).

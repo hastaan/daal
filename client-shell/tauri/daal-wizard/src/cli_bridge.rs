@@ -1664,6 +1664,11 @@ pub struct PublishedMirror {
     /// answer is a refusal: the mirror did not store the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<bool>,
+    /// The Google channel only: whether the container of this upload held
+    /// the signed pack (KEPT-GOOGLE-FIT). None from an older helper or
+    /// another kind, which reads as not inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_inside: Option<bool>,
 }
 
 impl PublishedMirror {
@@ -2277,6 +2282,64 @@ impl SubprocessRunner {
             });
         }
         Ok(stdout_text)
+    }
+}
+
+/// What `daal-deploy pack-look` found at a download address (decision
+/// D-P1). Never an error: every failure is a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackLook {
+    /// A body the phone's own reader takes, with its SHA-256 (lower hex)
+    /// and size.
+    Found { sha256: String, size: u64 },
+    /// No file a phone takes. The helper's words: `bad_address`,
+    /// `not_found`, `redirect`, `wrong_answer`, `too_big`, `network`. The
+    /// wizard's own: `helper_too_old` (the helper has no `pack-look`),
+    /// `helper` (any other failure, or an answer that does not read).
+    No(String),
+}
+
+#[derive(Deserialize)]
+struct PackLookAnswer {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    sha256: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    reason: String,
+}
+
+/// The words `pack-look` may answer with. Anything else reads as
+/// `helper`: a word the wizard does not know must not erase a fact.
+const PACK_LOOK_WORDS: [&str; 6] = ["bad_address", "not_found", "redirect", "wrong_answer", "too_big", "network"];
+
+/// Run `pack-look` through the generic add-on runner. Like every network
+/// step of the wizard it goes through the helper; the wizard has no HTTP
+/// client of its own. The verb bounds its own time (10 s).
+pub fn run_pack_look(cli: &dyn CliRunner, url: &str) -> PackLook {
+    let req = AddonCliRequest {
+        args: vec!["pack-look".to_string(), "--url".to_string(), url.to_string()],
+        secret_files: Vec::new(),
+        stdin: &[],
+        progress: false,
+    };
+    match cli.run_addon(req, &mut |_| {}) {
+        Ok(out) => match serde_json::from_slice::<PackLookAnswer>(&out) {
+            Ok(a) if a.ok => {
+                let sha = a.sha256.to_ascii_lowercase();
+                if sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    PackLook::Found { sha256: sha, size: a.size }
+                } else {
+                    PackLook::No("helper".into())
+                }
+            }
+            Ok(a) if PACK_LOOK_WORDS.contains(&a.reason.as_str()) => PackLook::No(a.reason),
+            _ => PackLook::No("helper".into()),
+        },
+        Err(e) if verb_unknown(&e) => PackLook::No("helper_too_old".into()),
+        Err(_) => PackLook::No("helper".into()),
     }
 }
 
@@ -4315,6 +4378,10 @@ pub struct MockRunner {
     /// The `sent` and `answered` members of every refused row (lane 2G).
     /// Default (None, None): the shape of a helper before this wave.
     pub publish_freshness_fail_stage: Mutex<(Option<bool>, Option<bool>)>,
+    /// The `pack_inside` member of the Google channel's row. None: the
+    /// helper's own answer, inside when the pack file was staged.
+    /// Some(None): a helper before the member.
+    pub publish_freshness_google_inside: Mutex<Option<Option<bool>>>,
     /// FRP-14: optional canned per-recipient credentials returned
     /// by `run_users_provision`.
     pub users_provision_result: Mutex<Option<UserCredsResult>>,
@@ -4412,6 +4479,12 @@ pub struct MockRunner {
     /// the verb is unknown, as on a `daal-deploy` without it.
     #[allow(clippy::type_complexity)]
     pub addon_reply: Mutex<Option<Box<dyn FnMut(&[String], &[u8]) -> Result<Vec<u8>> + Send>>>,
+    /// Run once as `run_relay_health` starts, after the record is
+    /// staged. A test pauses an unlocked check there (LOCK-REV5-1).
+    pub relay_health_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Run once as `run_bind_and_sign` starts, before the mock reads the
+    /// staged record.
+    pub bind_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4435,6 +4508,9 @@ pub struct MockPackSbpxCall {
     pub in_sbp_path: PathBuf,
     pub recipient_pub_hex: String,
     pub out_sbpx_path: PathBuf,
+    /// The address the file's routes dial: the record's `public_ip`
+    /// when the caller passes one (review REV4-1 checks it).
+    pub server: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4573,6 +4649,7 @@ impl MockRunner {
             publish_freshness_fail: Mutex::new(Vec::new()),
             publish_freshness_error: Mutex::new(None),
             publish_freshness_fail_stage: Mutex::new((None, None)),
+            publish_freshness_google_inside: Mutex::new(None),
             assign_fip_calls: Mutex::new(Vec::new()),
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
@@ -4624,6 +4701,8 @@ impl MockRunner {
             relay_health_error: Mutex::new(None),
             addon_calls: Mutex::new(Vec::new()),
             addon_reply: Mutex::new(None),
+            relay_health_hook: Mutex::new(None),
+            bind_hook: Mutex::new(None),
         }
     }
 
@@ -5064,6 +5143,10 @@ impl CliRunner for MockRunner {
         args: RelayHealthArgs<'_>,
         _priv_key: &[u8],
     ) -> Result<RelayHealthReport> {
+        let hook = self.relay_health_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         self.relay_health_calls
             .lock()
             .unwrap()
@@ -5313,6 +5396,14 @@ impl CliRunner for MockRunner {
                 } else {
                     *self.publish_freshness_fail_stage.lock().unwrap()
                 };
+                let pack_inside = if provider == "appsscript" {
+                    self.publish_freshness_google_inside
+                        .lock()
+                        .unwrap()
+                        .unwrap_or(Some(args.upload.appsscript_pack_file.is_some()))
+                } else {
+                    None
+                };
                 PublishedMirror {
                     provider: provider.to_string(),
                     url: url.to_string(),
@@ -5320,6 +5411,7 @@ impl CliRunner for MockRunner {
                     error: String::new(),
                     sent,
                     answered,
+                    pack_inside,
                 }
             })
             .collect::<Vec<_>>();
@@ -5548,6 +5640,10 @@ impl CliRunner for MockRunner {
         priv_key: &[u8],
         on_progress: &mut dyn FnMut(ProgressEvent),
     ) -> Result<BindResult> {
+        let hook = self.bind_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         *self.last_priv_key.lock().unwrap() = Some(priv_key.to_vec());
         *self.last_subkey_cert_path.lock().unwrap() =
             args.subkey_cert_path.map(|p| p.to_path_buf());
@@ -5970,6 +6066,7 @@ impl CliRunner for MockRunner {
             in_sbp_path: args.in_sbp_path.to_path_buf(),
             recipient_pub_hex: args.recipient_pub_hex.to_string(),
             out_sbpx_path: args.out_sbpx_path.to_path_buf(),
+            server: args.server.map(str::to_string),
         });
         let in_bytes = std::fs::read(args.in_sbp_path).unwrap_or_default();
         let mut out = Vec::with_capacity(in_bytes.len() + 6);
@@ -6583,6 +6680,70 @@ mod tests {
             }
         }
         p
+    }
+
+    fn mock_for_look() -> MockRunner {
+        MockRunner::new(Pricing {
+            provider: "hetzner".into(),
+            region: "fsn1".into(),
+            server_type: "cx22".into(),
+            hourly_eur: 0.0,
+            monthly_eur: 0.0,
+            included_traffic_tb_per_month: None,
+            overage_eur_per_gb: None,
+        })
+    }
+
+    /// D-P1: every answer of `pack-look` reads as one fact or one word,
+    /// never an error, and a word the wizard does not know is `helper`.
+    #[test]
+    fn pack_look_reads_every_answer() {
+        let sha = "AB".repeat(32);
+        let cases: Vec<(Result<Vec<u8>>, PackLook)> = vec![
+            (
+                Ok(format!(r#"{{"ok":true,"sha256":"{sha}","size":4711}}"#).into_bytes()),
+                PackLook::Found { sha256: sha.to_ascii_lowercase(), size: 4711 },
+            ),
+            (Ok(br#"{"ok":false,"reason":"not_found"}"#.to_vec()), PackLook::No("not_found".into())),
+            (Ok(br#"{"ok":false,"reason":"redirect"}"#.to_vec()), PackLook::No("redirect".into())),
+            (Ok(br#"{"ok":false,"reason":"wrong_answer"}"#.to_vec()), PackLook::No("wrong_answer".into())),
+            (Ok(br#"{"ok":false,"reason":"too_big"}"#.to_vec()), PackLook::No("too_big".into())),
+            (Ok(br#"{"ok":false,"reason":"bad_address"}"#.to_vec()), PackLook::No("bad_address".into())),
+            (Ok(br#"{"ok":false,"reason":"network"}"#.to_vec()), PackLook::No("network".into())),
+            (Ok(br#"{"ok":false,"reason":"something_new"}"#.to_vec()), PackLook::No("helper".into())),
+            (Ok(br#"{"ok":true,"sha256":"short"}"#.to_vec()), PackLook::No("helper".into())),
+            (Ok(b"not json".to_vec()), PackLook::No("helper".into())),
+            (
+                Err(BridgeError::SubprocessFailed { rc: 2, stderr: "unknown subcommand \"pack-look\"".into() }),
+                PackLook::No("helper_too_old".into()),
+            ),
+            (Err(BridgeError::SubprocessFailed { rc: -1, stderr: String::new() }), PackLook::No("helper".into())),
+            (Err(BridgeError::BinaryMissing), PackLook::No("helper".into())),
+        ];
+        for (answer, want) in cases {
+            let mock = mock_for_look();
+            let answer = std::sync::Mutex::new(Some(answer));
+            *mock.addon_reply.lock().unwrap() = Some(Box::new(move |_args, _stdin| answer.lock().unwrap().take().unwrap()));
+            assert_eq!(run_pack_look(&mock, "https://dl.example/relay.sbp"), want);
+            assert_eq!(
+                mock.addon_calls.lock().unwrap().clone(),
+                vec![vec!["pack-look".to_string(), "--url".into(), "https://dl.example/relay.sbp".into()]]
+            );
+        }
+        // The default fake helper does not know the verb.
+        assert_eq!(run_pack_look(&mock_for_look(), "https://dl.example/x"), PackLook::No("helper_too_old".into()));
+    }
+
+    /// KEPT-GOOGLE-FIT: a row without `pack_inside` (an older helper, or
+    /// another kind) reads as not inside.
+    #[test]
+    fn a_row_without_pack_inside_reads_not_inside() {
+        let r: PublishedMirror = serde_json::from_str(r#"{"provider":"appsscript","url":"u","ok":true}"#).unwrap();
+        assert_eq!(r.pack_inside, None);
+        assert!(r.pack_inside != Some(true));
+        let r: PublishedMirror =
+            serde_json::from_str(r#"{"provider":"appsscript","url":"u","ok":true,"pack_inside":true}"#).unwrap();
+        assert_eq!(r.pack_inside, Some(true));
     }
 
     /// An add-on refusal (exit 4) keeps its stdout: the JSON that says

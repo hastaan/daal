@@ -1,0 +1,327 @@
+[
+ {
+  "address": "https://dl.example/relay.sbp",
+  "usable": true,
+  "why": "plain"
+ },
+ {
+  "address": "https://dl.example",
+  "usable": true,
+  "why": "no path"
+ },
+ {
+  "address": "https://dl.example:8443/a/b.sbp?v=2",
+  "usable": true,
+  "why": "port and query"
+ },
+ {
+  "address": "https://pub-0a1b.r2.dev/p%20ack.sbp",
+  "usable": true,
+  "why": "good escape"
+ },
+ {
+  "address": "https://user.github.io/repo/relay.sbp",
+  "usable": true,
+  "why": "pages"
+ },
+ {
+  "address": "https://dl.example/re lay.sbp",
+  "usable": false,
+  "why": "space"
+ },
+ {
+  "address": "https://dl.example/re\tlay.sbp",
+  "usable": false,
+  "why": "tab"
+ },
+ {
+  "address": "https://dl.example/re\u007flay.sbp",
+  "usable": false,
+  "why": "DEL"
+ },
+ {
+  "address": "https://dl.example/relay.sbp#x",
+  "usable": false,
+  "why": "fragment"
+ },
+ {
+  "address": "https://dl.example/r\u00e9lay.sbp",
+  "usable": false,
+  "why": "non-ASCII path"
+ },
+ {
+  "address": "https://d\u00e9.example/relay.sbp",
+  "usable": false,
+  "why": "non-ASCII host"
+ },
+ {
+  "address": "https://dl.example/%zz.sbp",
+  "usable": false,
+  "why": "bad escape"
+ },
+ {
+  "address": "https://dl.example/%2",
+  "usable": false,
+  "why": "short escape"
+ },
+ {
+  "address": "https://user@dl.example/relay.sbp",
+  "usable": false,
+  "why": "user info"
+ },
+ {
+  "address": "http://dl.example/relay.sbp",
+  "usable": false,
+  "why": "http"
+ },
+ {
+  "address": "HTTPS://dl.example/relay.sbp",
+  "usable": false,
+  "why": "scheme case"
+ },
+ {
+  "address": "https:///relay.sbp",
+  "usable": false,
+  "why": "empty host"
+ },
+ {
+  "address": "https://",
+  "usable": false,
+  "why": "nothing"
+ },
+ {
+  "address": "",
+  "usable": false,
+  "why": "empty"
+ },
+ {
+  "address": "https://dl.example:0/relay.sbp",
+  "usable": false,
+  "why": "port 0"
+ },
+ {
+  "address": "https://dl.example:65536/relay.sbp",
+  "usable": false,
+  "why": "port too big"
+ },
+ {
+  "address": "https://dl.example:/relay.sbp",
+  "usable": false,
+  "why": "empty port"
+ },
+ {
+  "address": "https://dl.example:44a/relay.sbp",
+  "usable": false,
+  "why": "port not digits"
+ },
+ {
+  "address": "https://dl.example:+443/relay.sbp",
+  "usable": false,
+  "why": "signed port"
+ },
+ {
+  "address": "https://[::1]/relay.sbp",
+  "usable": false,
+  "why": "ip6 literal"
+ },
+ {
+  "address": "https://dl_x.example/relay.sbp",
+  "usable": false,
+  "why": "underscore host"
+ },
+ {
+  "address": "https://dl.example?x=1",
+  "usable": false,
+  "why": "query in host part"
+ },
+ {
+  "address": "https://dl.example:65535/",
+  "usable": true,
+  "why": "top port"
+ },
+ {
+  "address": "https://127.0.0.1/relay.sbp",
+  "usable": false,
+  "why": "loopback literal"
+ },
+ {
+  "address": "https://127.8.9.10/relay.sbp",
+  "usable": false,
+  "why": "loopback range"
+ },
+ {
+  "address": "https://10.0.0.1/relay.sbp",
+  "usable": false,
+  "why": "private 10"
+ },
+ {
+  "address": "https://172.16.4.5/relay.sbp",
+  "usable": false,
+  "why": "private 172.16"
+ },
+ {
+  "address": "https://192.168.1.10:8443/relay.sbp",
+  "usable": false,
+  "why": "private 192.168 with port"
+ },
+ {
+  "address": "https://169.254.169.254/latest",
+  "usable": false,
+  "why": "link-local"
+ },
+ {
+  "address": "https://0.0.0.0/relay.sbp",
+  "usable": false,
+  "why": "unspecified"
+ },
+ {
+  "address": "https://localhost/relay.sbp",
+  "usable": false,
+  "why": "localhost"
+ },
+ {
+  "address": "https://LocalHost:8443/relay.sbp",
+  "usable": false,
+  "why": "localhost any case"
+ },
+ {
+  "address": "https://dl.localhost/relay.sbp",
+  "usable": false,
+  "why": "under localhost"
+ },
+ {
+  "address": "https://localhost./relay.sbp",
+  "usable": false,
+  "why": "localhost with the root dot"
+ },
+ {
+  "address": "https://8.8.8.8/relay.sbp",
+  "usable": true,
+  "why": "public literal"
+ },
+ {
+  "address": "https://172.32.0.1/relay.sbp",
+  "usable": true,
+  "why": "just past private 172.16/12"
+ },
+ {
+  "address": "https://localhost.example/relay.sbp",
+  "usable": true,
+  "why": "a name that only starts with localhost"
+ },
+ {
+  "address": "https://100.100.1.2/relay.sbp",
+  "usable": false,
+  "why": "shared address space 100.64/10 (carrier NAT, Tailscale)"
+ },
+ {
+  "address": "https://100.64.0.1/relay.sbp",
+  "usable": false,
+  "why": "first of 100.64/10"
+ },
+ {
+  "address": "https://100.127.255.255/relay.sbp",
+  "usable": false,
+  "why": "last of 100.64/10"
+ },
+ {
+  "address": "https://100.63.255.255/relay.sbp",
+  "usable": true,
+  "why": "just before 100.64/10"
+ },
+ {
+  "address": "https://100.128.0.1/relay.sbp",
+  "usable": true,
+  "why": "just past 100.64/10"
+ },
+ {
+  "address": "https://127.0.0.1./relay.sbp",
+  "usable": false,
+  "why": "loopback with a trailing dot"
+ },
+ {
+  "address": "https://100.64.0.1./relay.sbp",
+  "usable": false,
+  "why": "100.64/10 with a trailing dot"
+ },
+ {
+  "address": "https://10.0.0.1./relay.sbp",
+  "usable": false,
+  "why": "private with a trailing dot"
+ },
+ {
+  "address": "https://127.1/relay.sbp",
+  "usable": false,
+  "why": "short IPv4 form a resolver reads as 127.0.0.1"
+ },
+ {
+  "address": "https://2130706433/relay.sbp",
+  "usable": false,
+  "why": "IPv4 as one number"
+ },
+ {
+  "address": "https://0x7f.0.0.1/relay.sbp",
+  "usable": false,
+  "why": "hex IPv4 part"
+ },
+ {
+  "address": "https://010.0.0.1/relay.sbp",
+  "usable": false,
+  "why": "octal IPv4 part"
+ },
+ {
+  "address": "https://8.8.8.010/relay.sbp",
+  "usable": false,
+  "why": "leading zero in the last part"
+ },
+ {
+  "address": "https://1.2.3.4.5/relay.sbp",
+  "usable": false,
+  "why": "five numeric parts"
+ },
+ {
+  "address": "https://dl.0x1/relay.sbp",
+  "usable": false,
+  "why": "last label starts with 0x"
+ },
+ {
+  "address": "https://dl.example.123/relay.sbp",
+  "usable": false,
+  "why": "name whose last label is a number"
+ },
+ {
+  "address": "https://dl..example/relay.sbp",
+  "usable": false,
+  "why": "empty label"
+ },
+ {
+  "address": "https://.dl.example/relay.sbp",
+  "usable": false,
+  "why": "leading dot"
+ },
+ {
+  "address": "https://dl.example../relay.sbp",
+  "usable": false,
+  "why": "two trailing dots"
+ },
+ {
+  "address": "https://8.8.8.8./relay.sbp",
+  "usable": true,
+  "why": "public literal with a trailing dot"
+ },
+ {
+  "address": "https://dl.example./relay.sbp",
+  "usable": true,
+  "why": "name with a trailing dot"
+ },
+ {
+  "address": "https://1x.example/relay.sbp",
+  "usable": true,
+  "why": "digits inside a name"
+ },
+ {
+  "address": "https://dl.0xample/relay.sbp",
+  "usable": false,
+  "why": "last label starts with 0x, not hex"
+ }
+]

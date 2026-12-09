@@ -150,8 +150,8 @@ reconnecting it holds the tunnel, and the screen says "Other apps have no
 internet until Daal reconnects or you stop."
 
 **When Daal looks for a new address** (by itself after a route fails, or
-when the person presses "Check for a new address" or "Test the backup
-update routes"), the phone asks the carriers directly, not through the
+when the person presses "Check for a new address" or
+"Update test"), the phone asks the carriers directly, not through the
 relay. The censor can see:
 
 - Connections to `github.com`, `raw.githubusercontent.com`, jsDelivr,
@@ -181,8 +181,7 @@ relay. The censor can see:
 **During the network test** the phone must have every VPN off. It makes a
 few short connections to the test relay and to a short list of names. The
 consent screen in the app says so before the person starts, and says
-"Your internet company can see that these connections were made, and to
-which of these names" (`netTest.consent.seen` in
+"Your internet company can see the test." (`netTest.consent.seen` in
 `client-shared/i18n/d2-extra.en.json`). The test makes unusual connections
 to the test relay, which can get that address blocked. That is why the
 app wants a separate test relay (`pub.testRelay.cost`).
@@ -237,11 +236,12 @@ title is the same in every language).
 - Outside the app: the install file (APK) wherever the messenger saved it,
   the chat with the publisher (the address `daal1…`, the file, the build
   code, the check words), any network-test report that was saved, and any
-  screenshot. Daal cannot delete these. The app says so for the report
-  (`netTest.send.copiesStay`).
-- The diagnostics report. "Export diagnostics" copies a report that the
-  person pastes into a message "to the person helping you"
-  (`conn.export_copied`). Lane 2D found in this wave that it carries
+  screenshot. Daal cannot delete these. The app no longer says so for
+  the report: `netTest.send.copiesStay` was removed in CALM-TEXT
+  (2026-12-09).
+- The diagnostics report. "Export diagnostics" copies a report
+  ("Report copied", `conn.export_copied`) that the person pastes
+  into a message to the person helping them. Lane 2D found in this wave that it carries
   times finer than the hour: failures to the second and a rest time to
   the nanosecond (`docs/backlog-finish.md`, row DIAG-1-TIMES;
   `core/abi/abi.go`, `ExportDiagnostics`). A pasted report could be lined
@@ -387,8 +387,8 @@ person's file is sealed to that phone's Daal address, so another phone
 cannot open it (`specs/sbpx-envelope-v1.md`). The first file from a
 publisher brings up "Is this file from {name}?" with check words made
 from the publisher's key (`specs/fingerprint-rendering-v1.md`). Later
-files and updates must carry the same key, or the app refuses them: "This
-publisher's key is not the one this phone already trusts." A file that
+files and updates must carry the same key, or the app refuses them:
+"It does not match the sender this phone trusts. Call them to check." A file that
 was changed so that it leads somewhere else is refused
 (`add.err.reason.endpoint_mismatch`).
 
@@ -409,8 +409,8 @@ file that did not come from the known chat.
 ### 4.2 The publisher is compromised, or loses the phone
 
 **Today.** Only the publisher's phone can manage the relays. A lost phone
-with no backup means nobody can add or remove a person
-(`pub.backup.card.never`). Wave 2 asks for the first backup as soon as a
+with no backup means nobody can add or remove a person (the relay page
+then shows "Not backed up", `pub.backup.badge.never`). Wave 2 asks for the first backup as soon as a
 relay is live (SD-3). A backup restored on a new phone brings everything
 back (first tried on real phones in queue step 8).
 
@@ -427,8 +427,8 @@ There are three keys. None of them can be replaced today.
 
 - **The publisher's signing key** (one per relay). Whoever holds it can
   sign files and updates that the family's phones accept for that relay.
-  There is no way to change it (item PB-19; the app says "Daal cannot
-  change that key yet"). The way out is a new relay and a new file for
+  There is no way to change it (item PB-19; the app says, under
+  "Details" of the restore notice, "A new access key does not stop the files. Only a new relay and new files do."). The way out is a new relay and a new file for
   every person, with the check words compared again.
 - **The release key.** It signs the three programs a relay downloads at
   first boot. Its public half is compiled into every app. "Changing it
@@ -494,14 +494,15 @@ next one (`addon_standby.rs`, `load_update_state`;
 a new file, the code is plain, and those people's phones cannot read the
 notes either, because notes are sealed under the new secret only
 (`addon_notes.rs`, `secret`). The app offers "New files for everyone"
-after a removal and shows "N people need a new file before their phone
-can read this note." on the update rows.
+after a removal and shows "N people need a new file." on the update rows.
 
-**Open.** Under a plain code the sheet says only "Send this code to the
-people on this relay." (`pub.addons.standby.key.body`). It does not warn
-that this form is the address, and it does not name a channel. The
-caution waits for the pass over all screen text (item CALM-TEXT); until
-then the publisher page is the only guard. The standby is at the same
+**Open.** Under a plain code the sheet says only
+"Send this code to everyone" and "In Daal they choose “I was sent a code”."
+(`pub.addons.standby.key.title`, `pub.addons.standby.key.where`); the
+wrapped form adds "SMS or a call is fine." It does not warn that the
+plain form is the address, and it does not name a channel. The pass over
+all screen text (CALM-TEXT, 2026-12-09) did not add the caution; the
+publisher page is the only guard. The standby is at the same
 company and in the same data centre. It does not help against a block of
 the company, or of the cover name. A rebuild of the relay makes new keys,
 so every person needs a new file. A relay cannot be upgraded in place. A
@@ -531,9 +532,10 @@ applies to the GitHub account that holds the notes: do not delete it or
 let the name go while any file still names it. Family relays in the test
 use no ordinary mirror, only notes, so for them the cost today is nil.
 
-**Open.** The app does not enforce the rule. It only warns on removal
-that "Files you have already handed out still name this address and will
-keep trying it" (`pub.fresh.remove.confirm`). A sentence about the 180
+**Open.** The app does not enforce the rule. On removal it only asks
+"Remove this update address?" (`pub.fresh.remove.confirm`); the
+sentence that handed-out files keep trying the address was removed in
+CALM-TEXT (2026-12-09). A sentence about the 180
 days is proposed for that screen (hand-over note of lane 2F).
 
 A "File for everyone" is one shared key that anyone can pass on. It is

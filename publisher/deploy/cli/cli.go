@@ -26,6 +26,7 @@
 //	bind-and-sign  bind an OperatorRecord into a signed RelayPack .sbp (FRP-4b).
 //	sign-freshness sign one freshness document for a full note; no network.
 //	qr-fountain    stream LT-fountain frames for a .sbp as JSON lines (FRP-4b).
+//	pack-look      fetch a download address as a phone does; print its hash.
 //	version        print CLI version.
 //
 // Mutating cloud subcommands accept --record-file (OperatorRecord
@@ -193,6 +194,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runAppsScriptAccountCheck(ctx, rest, stdout, stderr)
 	case "appsscript-slot":
 		return runAppsScriptSlot(ctx, rest, stdout, stderr)
+	case "pack-look":
+		return runPackLook(ctx, rest, stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, Version)
 		return 0
@@ -370,6 +373,9 @@ Subcommands:
                 Sign the Test relay's pack with bind-and-sign --report-to.
   report-open   Decrypt and validate one sealed network-test report (--in,
                 key from --key or stdin); JSON to stdout, --findings for lines.
+  pack-look     Fetch a download address once, as a phone does, and print the
+                SHA-256 and size of the file there, or why there is none.
+                The address is never printed. Exit 0 whenever it was judged.
 
 Optional add-ons (specs/optional-addons-v1.md). Exit 8: not built yet.
   standby price|add|promote|remove

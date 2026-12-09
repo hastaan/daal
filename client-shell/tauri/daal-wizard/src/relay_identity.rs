@@ -727,6 +727,9 @@ pub(crate) fn heal_after_reply(
     reply: &ReplyMaterial<'_>,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<Option<PackResigned>, WizardError> {
+    // The pack it compares with and the one its caller then builds from
+    // must be the same (review REV4-1). The callers take it first too.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     if let Some(resigned) = heal_identity_after_reply(ctx, operator_id, reply, on_progress)? {
         // Signing again took the relay's current name too.
         return Ok(Some(resigned));
@@ -879,6 +882,8 @@ pub(crate) fn resign_and_republish(
     freshness: Freshness,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<PackResigned, WizardError> {
+    // The signing and its send as one change (reviews S-1, H3-RACE).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // What the files people HOLD can do, read before the new signature
     // overwrites the stamp.
     let before = ctx.db.get(operator_id).map_err(WizardError::Db)?;

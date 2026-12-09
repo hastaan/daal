@@ -193,6 +193,96 @@ pub fn meets_mirror_floor(kinds: &[&str]) -> bool {
     kinds.len() >= MIN_MIRRORS || (kinds.len() == 1 && kinds[0] == KIND_APPSSCRIPT)
 }
 
+/// The address rule of a download address a phone can fetch (D-P1, S-3,
+/// PL-2). The same rule as `packlook.Usable` in the helper; both test
+/// suites read one table of cases
+/// (publisher/deploy/freshness/backends/packlook/testdata/addresses.json).
+///
+/// It starts with `https://`; every byte is 0x21 to 0x7E; no `#`; every
+/// `%` is followed by two hex digits; the host part (up to the first `/`
+/// or the end) is `name` or `name:port`, the name of ASCII letters,
+/// digits, `.` and `-`, the port 1 to 65535 in digits, and not
+/// `localhost` or a loopback, private, link-local, unspecified or
+/// 100.64.0.0/10 IP literal (one trailing dot removed first). No label is
+/// empty, and a name whose last label is all digits or starts with `0x`
+/// must be a plain dotted quad. A phone sends
+/// every byte after the host as it is, so an address outside this rule
+/// is one where a look and a phone may not ask the same thing.
+pub fn pack_address_usable(address: &str) -> bool {
+    let Some(rest) = address.strip_prefix("https://") else { return false };
+    let b = address.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        if !(0x21..=0x7E).contains(&c) || c == b'#' {
+            return false;
+        }
+        if c == b'%' && !(i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()) {
+            return false;
+        }
+    }
+    let host_part = rest.split('/').next().unwrap_or("");
+    let (name, port) = match host_part.split_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (host_part, None),
+    };
+    if let Some(p) = port {
+        if p.is_empty() || p.len() > 5 || !p.bytes().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        match p.parse::<u32>() {
+            Ok(n) if (1..=65535).contains(&n) => {}
+            _ => return false,
+        }
+    }
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-') {
+        return false;
+    }
+    // A host only this device's own network reaches (review H-2): a look
+    // there could see a file no phone in Iran can fetch. The helper also
+    // refuses such an address after the name is resolved.
+    let lower = name.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return false;
+    }
+    // One trailing dot is the same name in DNS (review ADDR-NUMERIC-FORMS):
+    // 127.0.0.1. is a loopback literal too. An empty label is no name.
+    let bare = name.strip_suffix('.').unwrap_or(name);
+    if bare.split('.').any(str::is_empty) {
+        return false;
+    }
+    // A name whose last label is a number is an IPv4 address to a system
+    // resolver and to a browser, in forms like 127.1, 2130706433,
+    // 0x7f.0.0.1 or 010.0.0.1. Only a plain dotted quad is checked here,
+    // so every other numeric form is refused: a look there answers
+    // `network` forever and the card would wait on a step that cannot work.
+    let last = bare.rsplit('.').next().unwrap_or("");
+    let ends_in_number = (last.len() >= 2 && last[..2].eq_ignore_ascii_case("0x"))
+        || (!last.is_empty() && last.bytes().all(|c| c.is_ascii_digit()));
+    if ends_in_number && (bare.parse::<std::net::Ipv4Addr>().is_err() || bare.matches('.').count() != 3) {
+        return false;
+    }
+    if let Ok(ip) = bare.parse::<std::net::Ipv4Addr>() {
+        // 100.64.0.0/10, shared address space (review RR2-3): carrier NAT
+        // and Tailscale tailnets, whose hosts get public certificates.
+        let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+        if ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || shared {
+            return false;
+        }
+    }
+    true
+}
+
+/// How long a refresh document lives after its upload, in seconds:
+/// `DefaultTTL` (72 hours) of publisher/deploy/freshness/document.go.
+/// Nothing uploads again by itself, so on the card an address took the
+/// update only while the document of its last upload is alive (S-1).
+pub const MIRROR_DOCUMENT_TTL_SECS: i64 = 72 * 3600;
+
+/// The phone's cap on a pack body, in bytes: `maxFreshnessBundleBytes` in
+/// core/refresh/relaypack_refresh.go, `MaxPack` in the helper's packlook.
+/// A signed pack over it is one no look and no phone takes, so the card
+/// must not ask the person to put it at the download address (W-4).
+pub const PHONE_PACK_MAX_BYTES: u64 = 8 << 20;
+
 fn distinct_kinds(rows: &[FreshnessEndpointRow]) -> Vec<&str> {
     let mut kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
     kinds.sort_unstable();
@@ -483,10 +573,50 @@ pub fn delete_endpoint(ctx: &WizardCtx, endpoint_id: i64) -> Result<()> {
             "freshness: remove the Google update channel from the relay's Add-ons".into(),
         ));
     }
+    remember_removed(ctx, endpoint_id)?;
     let alias = ctx.db.delete_freshness_endpoint(endpoint_id)?;
     if !alias.is_empty() {
         ctx.custody.forget(&alias).ok();
     }
+    Ok(())
+}
+
+/// How long after its signing a phone still takes a refresh document
+/// from an ordinary address or the Google channel, in seconds
+/// (`MirrorDocumentMaxLife`, core/refresh/relaypack.go: 72 hours of the
+/// signer plus one day).
+pub const MIRROR_DOCUMENT_MAX_LIFE_SECS: i64 = 96 * 3600;
+
+/// Before an endpoint goes, note its address and its last upload when a
+/// document there may still verify (review RR-1). The document stays up
+/// after the endpoint is removed, and a phone that adopted the address
+/// takes it and stops there, so an old address kept after a move must
+/// not be called safe meanwhile. If the note cannot be written the
+/// endpoint stays: the safe side.
+fn remember_removed(ctx: &WizardCtx, endpoint_id: i64) -> Result<()> {
+    // A read that fails stops the removal: the safe side.
+    let row: Option<(i64, String, i64)> = ctx
+        .db
+        .with_conn(|c| {
+            use rusqlite::OptionalExtension;
+            c.query_row(
+                "SELECT operator_id, public_base_url, last_publish_at_unix FROM freshness_endpoints WHERE id = ?1",
+                rusqlite::params![endpoint_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+        })
+        .map_err(crate::operator_db::DbError::from)?;
+    let Some((operator_id, url, at)) = row else { return Ok(()) };
+    // No upload ever tried: nothing of this relay is there. The 96 hours
+    // are not judged here (review R2R-3): a clock that is ahead at the
+    // removal must not drop an address that still counts. The readers
+    // judge them (`commands::polled_refresh_urls`).
+    if url.is_empty() || at <= 0 {
+        return Ok(());
+    }
+    ctx.db
+        .add_removed_refresh(operator_id, crate::operator_db::RemovedRefresh { removed_refresh: url, at })?;
     Ok(())
 }
 
@@ -721,6 +851,11 @@ pub struct PublishOutcome {
     /// result. Not sent to the screen; the rotation reads it.
     #[serde(skip)]
     pub(crate) may_hold: bool,
+    /// The Google channel only: the helper said the pack rode inside
+    /// this upload's container (KEPT-GOOGLE-FIT). Not sent to the
+    /// screen; the rotation reads it.
+    #[serde(skip)]
+    pub(crate) pack_inside: bool,
 }
 
 /// The result of one publish run.
@@ -781,6 +916,14 @@ pub struct PublishReport {
     /// The word behind a `note_outcome` other than `written`.
     #[serde(default)]
     pub note_reason: String,
+    /// Whether this event saw the signed pack at the download address
+    /// (D-P5): '' not looked (no upload to an R2 or Pages address, or no
+    /// download address); `yes`; `different` (another file is there);
+    /// else the helper's word (`not_found`, `too_big`, `redirect`,
+    /// `wrong_answer`, `bad_address`, `network`) or the app's own
+    /// (`helper_too_old`, `helper`).
+    #[serde(default)]
+    pub pack_seen: String,
 }
 
 /// Where the note document of relay `op` is kept (§6.1 B3). Apart from
@@ -929,6 +1072,10 @@ pub(crate) fn run_event(
     operator_id: i64,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<EventOutcome> {
+    // The document's sequence and pack come from the row read here. Two
+    // events side by side could land the older one last, and R2 has no
+    // sequence check of its own (review S-1).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id)?;
     let mut report = PublishReport {
         min_mirrors: MIN_MIRRORS as i64,
@@ -1193,6 +1340,9 @@ pub(crate) fn run_event(
     } else {
         None
     };
+    // L1 (D-P3): this event uploads to an address that only names the
+    // download address. Its documents name `pack_url` as it is now (F5).
+    let looks = upload && !pack_url.is_empty() && endpoints.iter().any(|e| is_pointer_kind(&e.kind));
     if let Some(Err(e)) = staged {
         drop(scratch);
         // A coded error keeps its code alone (E_SECRET_MISSING,
@@ -1205,7 +1355,11 @@ pub(crate) fn run_event(
             WizardError::Coded(c) => c.split(':').next().unwrap_or("error").trim().to_string(),
             other => redact_detail(&other.to_string()),
         };
-        fail_upload(ctx, &endpoints, now, detail, &mut report, on_progress);
+        fail_upload(ctx, operator_id, &endpoints, now, detail, &mut report, on_progress);
+        // L1 (a), here too: the rows now carry `now`.
+        if looks {
+            record_pack_event(ctx, operator_id, &pack_url, &bundle_sha, now);
+        }
     } else if let Some(Ok(upload_args)) = staged {
         let res = ctx.cli.run_publish_freshness(PublishFreshnessArgs {
             relay_pack_id: &relay_pack_id,
@@ -1228,7 +1382,14 @@ pub(crate) fn run_event(
         // Wipe before inspecting the result: a failure path must not be
         // able to skip this.
         drop(scratch);
-        fold_upload(ctx, operator_id, &endpoints, now, res, &mut report, on_progress);
+        let handed = if pack_here { bundle_sha.as_str() } else { "" };
+        fold_upload(ctx, operator_id, &endpoints, now, handed, res, &mut report, on_progress);
+        // L1 (a): RECORD right after the upload, before the slow note
+        // write. An app killed during the notes leaves a correct element,
+        // and the app-open pass finishes the look (S-5).
+        if looks {
+            record_pack_event(ctx, operator_id, &pack_url, &bundle_sha, now);
+        }
     } else {
         drop(scratch);
         report.sequence = sequence;
@@ -1260,11 +1421,211 @@ pub(crate) fn run_event(
         report.note_outcome = outcome.to_string();
         report.note_reason = reason;
     }
+    // L1 (b): LOOK last, so a slow host never delays the note. It uses
+    // this event's own address and hash, never the row read again (S-6):
+    // these are what the documents name. It cannot fail the event.
+    // It also looks when the GitHub note's container named this download
+    // address without the pack inside (Q2): a phone fetches the pack
+    // there. Decided from the write's container, made before the helper
+    // call, so a failed write still learns whether the file is there.
+    let note_names_pack = written
+        .gittag
+        .as_ref()
+        .is_some_and(|g| g.had_container && !g.pack_inside && !pack_url.is_empty() && g.pack_url == pack_url);
+    if looks || note_names_pack {
+        report.pack_seen = look_for_pack(ctx, operator_id, &pack_url, &bundle_sha);
+    }
     let notes_written = Some((written.written, written.failed));
     Ok(EventOutcome {
         report,
         notes_written,
     })
+}
+
+/// Whether one of these endpoints only names the download address in
+/// its document (R2, GitHub Pages): the pack reaches a phone from there
+/// only if the person put the file at that address.
+pub(crate) fn is_pointer_kind(kind: &str) -> bool {
+    kind == KIND_R2 || kind == KIND_GHPAGES
+}
+
+/// L1, step (a): RECORD that an event's upload step ran with download
+/// address `url` at `now` (D-P3). Same address as the stored element:
+/// only `event_at` moves, so a seen fact about the same file stays.
+/// Another address: a new element that has seen nothing. `doc_sha` is
+/// the pack these documents name (review REV-1): the upload time alone
+/// does not say it, since a clock that moved back or a pack row put back
+/// can sign at or before the last upload. Best effort: a failed write
+/// leaves the older element, whose `event_at` then matches no endpoint
+/// row, which reads as not seen.
+fn record_pack_event(ctx: &WizardCtx, operator_id: i64, url: &str, doc_sha: &str, now: i64) {
+    let old = ctx.db.pack_seen(operator_id).ok().flatten();
+    let next = match old {
+        Some(mut p) if p.url == url => {
+            p.event_at = now;
+            p.doc_sha = doc_sha.to_string();
+            p
+        }
+        _ => crate::operator_db::PackSeen {
+            pack_seen: String::new(),
+            url: url.to_string(),
+            at: 0,
+            event_at: now,
+            doc_sha: doc_sha.to_string(),
+            word: String::new(),
+        },
+    };
+    let _ = ctx.db.set_pack_seen(operator_id, &next);
+}
+
+/// Look at download address `url` for the signed pack whose hash is
+/// `sha` and store what was found (D-P3, the table of section 3 of the
+/// design). Returns the report word. Never an error, and never slower
+/// than the helper's own bound (10 s).
+///
+/// Only a real answer about the file erases a seen fact: another file,
+/// no file, or an address no phone can use. A network error, or a
+/// helper that cannot look, leaves the seen fact as it was; a helper
+/// without the verb is noted in `word` only (review REV-4). A failed
+/// write is ignored: the older fact reads as before.
+pub(crate) fn look_for_pack(ctx: &WizardCtx, operator_id: i64, url: &str, sha: &str) -> String {
+    use crate::cli_bridge::PackLook;
+    let answer = if pack_address_usable(url) {
+        crate::cli_bridge::run_pack_look(ctx.cli.as_ref(), url)
+    } else {
+        // No helper call: a phone could not fetch it either.
+        PackLook::No("bad_address".into())
+    };
+    let (word, found) = match answer {
+        PackLook::Found { sha256, .. } if !sha.is_empty() && sha256.eq_ignore_ascii_case(sha) => {
+            ("yes".to_string(), Some(sha256))
+        }
+        PackLook::Found { sha256, .. } => ("different".to_string(), Some(sha256)),
+        PackLook::No(w) => {
+            let erases = matches!(
+                w.as_str(),
+                "not_found" | "too_big" | "redirect" | "wrong_answer" | "bad_address"
+            );
+            if erases {
+                (w, Some(String::new()))
+            } else {
+                (w, None)
+            }
+        }
+    };
+    let old = ctx.db.pack_seen(operator_id).ok().flatten();
+    let Some(found) = found else {
+        // The seen fact stays. Only the word moves (review REV-4): a
+        // helper without the verb can never make the file seen, so the
+        // card must not ask for the file then. Any other answer comes
+        // from a helper that knows the verb and clears that word.
+        let same = old.filter(|p| p.url == url);
+        let next = match same {
+            Some(mut p) if word == "helper_too_old" => {
+                p.word = word.clone();
+                Some(p)
+            }
+            Some(mut p) if p.word == "helper_too_old" => {
+                p.word.clear();
+                Some(p)
+            }
+            Some(_) => None,
+            None if word == "helper_too_old" => Some(crate::operator_db::PackSeen {
+                url: url.to_string(),
+                word: word.clone(),
+                ..Default::default()
+            }),
+            None => None,
+        };
+        if let Some(n) = next {
+            let _ = ctx.db.set_pack_seen(operator_id, &n);
+        }
+        return word;
+    };
+    let same = old.as_ref().filter(|p| p.url == url);
+    let event_at = same.map_or(0, |p| p.event_at);
+    let doc_sha = same.map_or_else(String::new, |p| p.doc_sha.clone());
+    let _ = ctx.db.set_pack_seen(
+        operator_id,
+        &crate::operator_db::PackSeen {
+            pack_seen: found,
+            url: url.to_string(),
+            at: (ctx.clock)(),
+            event_at,
+            doc_sha,
+            word: word.clone(),
+        },
+    );
+    word
+}
+
+/// L2 (D-P3): the app-open pass looks at the download address while a
+/// kept address waits on the file there. It looks only when a look can
+/// change the card, and the last answered look at the current download
+/// address is 10 minutes old or more (or in the future, or none). A
+/// look can change the card when one of these holds:
+/// - some kept entry is not safe with the word `pack`, and either some
+///   configured R2 or Pages row was uploaded by the event the stored
+///   element recorded, for the current pack, under 72 hours ago (an
+///   older document no phone takes), or the GitHub note's last write
+///   names the current download address without the pack inside, for
+///   the current pack (Q2);
+/// - the stored word is `helper_too_old` and some kept entry is not safe
+///   (review RR2-1). That word makes the card say `none`, so no card
+///   waits on `pack`; after the app is updated, only a look clears it.
+///   A still-old helper fails at once on this device, and the fact
+///   stays as it is.
+///
+/// True when the look changed the stored fact.
+pub(crate) fn look_while_kept_waits(ctx: &WizardCtx, operator_id: i64, now: i64) -> bool {
+    let Ok(row) = ctx.db.get(operator_id) else { return false };
+    let url = row.freshness_pack_url.clone();
+    let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+    if url.is_empty() || sha.is_empty() {
+        return false;
+    }
+    let Ok(stored) = ctx.db.pack_seen(operator_id) else { return false };
+    // Only an element about the current download address says anything.
+    let seen = stored.filter(|p| p.url == url);
+    let last_at = seen.as_ref().map_or(0, |p| p.at);
+    let retry = crate::addon_notes::RETRY_AFTER_SECONDS;
+    if !(last_at == 0 || last_at > now || now - last_at >= retry) {
+        return false;
+    }
+    let old_helper = seen.as_ref().is_some_and(|p| p.word == "helper_too_old");
+    // The documents name the current pack (review REV-1): else a seen
+    // file cannot make them bring it, so a look changes nothing.
+    let pointer_doc = seen.as_ref().is_some_and(|p| {
+        p.doc_sha.eq_ignore_ascii_case(&sha)
+            && p.event_at > 0
+            && ctx.db.list_freshness_endpoints(operator_id).is_ok_and(|eps| {
+                eps.iter().any(|e| {
+                    is_pointer_kind(&e.kind)
+                        && e.last_publish_at_unix == p.event_at
+                        && (0..MIRROR_DOCUMENT_TTL_SECS).contains(&now.saturating_sub(e.last_publish_at_unix))
+                })
+            })
+    });
+    let note_names = crate::addon_notes::ready_gittag_detail(ctx, operator_id).is_some_and(|d| {
+        d.last_error.is_empty()
+            && d.carried_document
+            && d.carried_pack_inside == Some(false)
+            && d.carried_pack_sha.eq_ignore_ascii_case(&sha)
+            && d.carried_pack_url == url
+    });
+    if !(old_helper || pointer_doc || note_names) {
+        return false;
+    }
+    let waits = crate::commands::kept_address_summaries(ctx, operator_id).is_ok_and(|ks| {
+        ks.iter().any(|k| !k.safe_to_release && (k.wait_on == "pack" || old_helper))
+    });
+    if !waits {
+        return false;
+    }
+    let before = seen.map(|p| (p.pack_seen, p.word));
+    look_for_pack(ctx, operator_id, &url, &sha);
+    let after = ctx.db.pack_seen(operator_id).ok().flatten().filter(|p| p.url == url).map(|p| (p.pack_seen, p.word));
+    after.is_some() && after != before
 }
 
 /// Stage the upload's routing and credential files. Each secret goes
@@ -1338,6 +1699,7 @@ fn stage_upload(
 /// the event must reach step 6 (the note never waits on the upload).
 fn fail_upload(
     ctx: &WizardCtx,
+    operator_id: i64,
     endpoints: &[FreshnessEndpointRow],
     now: i64,
     detail: String,
@@ -1345,9 +1707,10 @@ fn fail_upload(
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) {
     for ep in endpoints {
-        let _ = ctx
+        let wrote = ctx
             .db
             .record_freshness_publish(ep.id, now, false, 0, &detail, "");
+        removed_during_upload(ctx, operator_id, ep, now, wrote);
         report.results.push(PublishOutcome {
             endpoint_id: ep.id,
             kind: ep.kind.clone(),
@@ -1355,6 +1718,7 @@ fn fail_upload(
             ok: false,
             detail: detail.clone(),
             may_hold: false,
+            pack_inside: false,
         });
     }
     on_progress(ProgressEvent {
@@ -1363,6 +1727,29 @@ fn fail_upload(
         ts: String::new(),
         extra: Default::default(),
     });
+}
+
+/// R2R-2: an endpoint row whose upload result could not be written, or
+/// changed no row, was removed while the upload ran (no lock joins the
+/// removal and the event). Its document may be up now with no row to say
+/// so: remember it as a removed address uploaded to `now`. Best effort.
+fn removed_during_upload(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    ep: &FreshnessEndpointRow,
+    now: i64,
+    wrote: std::result::Result<usize, crate::operator_db::DbError>,
+) {
+    if matches!(wrote, Ok(n) if n > 0) || ep.public_base_url.is_empty() {
+        return;
+    }
+    let _ = ctx.db.add_removed_refresh(
+        operator_id,
+        crate::operator_db::RemovedRefresh {
+            removed_refresh: ep.public_base_url.clone(),
+            at: now,
+        },
+    );
 }
 
 /// Whether an upload that came back with no readable result may still
@@ -1399,11 +1786,13 @@ pub(crate) fn go_helper_crashed(stderr: &str) -> bool {
 /// Fold `publish-freshness`'s answer into the ledger and the report.
 /// The ledger writes are best effort, as in [`fail_upload`]; the report
 /// carries the true per-mirror result either way.
+#[allow(clippy::too_many_arguments)]
 fn fold_upload(
     ctx: &WizardCtx,
     operator_id: i64,
     endpoints: &[FreshnessEndpointRow],
     now: i64,
+    handed_sha: &str,
     res: std::result::Result<crate::cli_bridge::PublishFreshnessResult, crate::cli_bridge::BridgeError>,
     report: &mut PublishReport,
     on_progress: &mut dyn FnMut(ProgressEvent),
@@ -1424,7 +1813,7 @@ fn fold_upload(
             if text.contains("pack_too_big") {
                 report.blocked_reason = "pack_too_big".into();
             }
-            fail_upload(ctx, endpoints, now, redact_detail(&text), report, on_progress);
+            fail_upload(ctx, operator_id, endpoints, now, redact_detail(&text), report, on_progress);
             if lost {
                 for r in report.results.iter_mut() {
                     r.may_hold = true;
@@ -1442,6 +1831,7 @@ fn fold_upload(
     // rather than papering over with positional matching.
     for ep in endpoints {
         let found = res.published.iter().find(|p| p.provider == ep.kind);
+        let inside = found.is_some_and(|p| p.pack_inside == Some(true));
         let (ok, detail, url, may_hold) = match found {
             Some(p) => (
                 p.ok,
@@ -1461,9 +1851,22 @@ fn fold_upload(
         if may_hold {
             report.mirrors_may_hold = true;
         }
-        let _ = ctx
+        let wrote = ctx
             .db
             .record_freshness_publish(ep.id, now, ok, 0, &detail, &url);
+        removed_during_upload(ctx, operator_id, ep, now, wrote);
+        if ok && ep.kind == KIND_APPSSCRIPT {
+            // KEPT-GOOGLE-POINTER and KEPT-GOOGLE-FIT: what this upload
+            // handed the channel, said by the helper at upload time. The
+            // card judges the channel by this, not by the file being at
+            // hand when it is drawn.
+            // A helper before `pack_inside` says nothing: the fact then
+            // names no pack, so it neither brings the pack nor claims
+            // that the pack does not fit.
+            let said = found.is_some_and(|p| p.pack_inside.is_some());
+            let handed = if said { handed_sha } else { "" };
+            crate::addon_google::record_pack_upload(ctx, operator_id, now, handed, inside);
+        }
         if ok {
             report.succeeded += 1;
         }
@@ -1474,6 +1877,7 @@ fn fold_upload(
             ok,
             detail,
             may_hold,
+            pack_inside: ok && inside && !handed_sha.is_empty(),
         });
     }
     report.sequence = res.sequence;
@@ -1576,6 +1980,9 @@ pub(crate) fn set_appsscript_endpoint(ctx: &WizardCtx, operator_id: i64, url: &s
         if r.public_base_url == url {
             return Ok(r.id);
         }
+        // KEPT-GOOGLE-REMOVED: the replaced address may still serve a
+        // document phones adopted. An error stops the replacement.
+        remember_removed_google(ctx, operator_id, r)?;
         ctx.db.delete_freshness_endpoint(r.id)?;
     }
     Ok(ctx.db.insert_freshness_endpoint(
@@ -1603,14 +2010,53 @@ pub(crate) fn has_appsscript_endpoint(ctx: &WizardCtx, operator_id: i64, url: &s
 }
 
 /// Take the channel out of the mirror table. Whether it was there.
+///
+/// KEPT-GOOGLE-REMOVED (review R2R-1): the address is remembered as a
+/// removed refresh address first, as R2 and Pages are: its last document
+/// stays in the script until the slot is cleared, and a phone that
+/// adopted the address takes it. An error stops the removal.
 pub(crate) fn remove_appsscript_endpoint(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
+    remove_appsscript_endpoint_with(ctx, operator_id, true)
+}
+
+/// [`remove_appsscript_endpoint`] for `addon_google::turn_on`'s cleanup
+/// after a first send that failed: no document ever named the channel,
+/// so there is nothing to remember.
+pub(crate) fn drop_new_appsscript_endpoint(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
+    remove_appsscript_endpoint_with(ctx, operator_id, false)
+}
+
+fn remove_appsscript_endpoint_with(ctx: &WizardCtx, operator_id: i64, remember: bool) -> Result<bool> {
     let rows = ctx.db.list_freshness_endpoints(operator_id)?;
     let mut found = false;
     for r in rows.iter().filter(|r| r.kind == KIND_APPSSCRIPT) {
+        if remember {
+            remember_removed_google(ctx, operator_id, r)?;
+        }
         ctx.db.delete_freshness_endpoint(r.id)?;
         found = true;
     }
     Ok(found)
+}
+
+/// Remember a Google channel's address before its row goes. Its time is
+/// the later of the last upload and the row's creation:
+/// `addon_google::send` fills the slot without writing the row's upload
+/// time, so a channel turned on and never published to may still hold a
+/// document from that first send.
+fn remember_removed_google(ctx: &WizardCtx, operator_id: i64, r: &FreshnessEndpointRow) -> Result<()> {
+    let at = r.last_publish_at_unix.max(r.created_unix);
+    if r.public_base_url.is_empty() || at <= 0 {
+        return Ok(());
+    }
+    ctx.db.add_removed_refresh(
+        operator_id,
+        crate::operator_db::RemovedRefresh {
+            removed_refresh: r.public_base_url.clone(),
+            at,
+        },
+    )?;
+    Ok(())
 }
 
 /// Whether the pack recipients hold names the Google channel.
@@ -1628,6 +2074,52 @@ pub(crate) fn pack_names_appsscript(ctx: &WizardCtx, operator_id: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-P1, S-3, PL-2: one address rule in the helper and here, proved
+    /// by the one table both suites read.
+    #[test]
+    fn the_address_rule_matches_the_helpers_table() {
+        let raw = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../publisher/deploy/freshness/backends/packlook/testdata/addresses.json"
+        ))
+        .expect("the helper's table of addresses");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        assert!(cases.len() >= 20, "{}", cases.len());
+        for c in cases {
+            let a = c["address"].as_str().unwrap();
+            let want = c["usable"].as_bool().unwrap();
+            assert_eq!(pack_address_usable(a), want, "{}", c["why"]);
+        }
+    }
+
+    /// W-4: the card's size cap is the phone's, as the helper copies it.
+    #[test]
+    fn the_pack_cap_is_the_phones() {
+        let go = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../publisher/deploy/freshness/backends/packlook/packlook.go"
+        ))
+        .expect("packlook.go");
+        assert!(go.contains("const MaxPack = 8 << 20"), "MaxPack moved: PHONE_PACK_MAX_BYTES must move with it");
+        assert_eq!(PHONE_PACK_MAX_BYTES, 8 << 20);
+    }
+
+    /// S-1: the card's 72 hours are the signer's document life.
+    #[test]
+    fn the_document_life_is_the_signers() {
+        let go = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../publisher/deploy/freshness/document.go"
+        ))
+        .expect("document.go");
+        assert!(
+            go.contains("const DefaultTTL = 72 * time.Hour"),
+            "DefaultTTL moved: MIRROR_DOCUMENT_TTL_SECS must move with it"
+        );
+        assert_eq!(MIRROR_DOCUMENT_TTL_SECS, 72 * 3600);
+        assert!(MIRROR_DOCUMENT_TTL_SECS < MIRROR_DOCUMENT_MAX_LIFE_SECS);
+    }
 
     /// MIN_MIRRORS is a copy of a Go constant. If somebody lowers
     /// `freshness.MinMirrors` to 1 to make a demo work, this is the

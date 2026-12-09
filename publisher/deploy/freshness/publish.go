@@ -51,6 +51,18 @@ type PublishResult struct {
 	Error    string   `json:"error,omitempty"`
 	Sent     bool     `json:"sent"`
 	Answered bool     `json:"answered"`
+	// PackInside is set only for a backend that can carry the pack
+	// beside the document (PackCarrier): whether the container it
+	// built for this upload held the pack. Left out for every other
+	// backend. A reader that gets no member (an older helper) must
+	// read it as "not inside".
+	PackInside *bool `json:"pack_inside,omitempty"`
+}
+
+// PackCarrier is a backend whose upload may carry the signed pack beside
+// the document (the Google channel). PackInside answers for the last Put.
+type PackCarrier interface {
+	PackInside() bool
 }
 
 // PutStage says how far a failed Put got.
@@ -156,6 +168,10 @@ func PublishAll(ctx context.Context, body []byte, targets []Target) ([]PublishRe
 		res := PublishResult{Provider: t.Provider, URL: t.Backend.PublicURL()}
 		err := t.Backend.Put(ctx, body)
 		res.Sent, res.Answered = putStage(err)
+		if pc, ok := t.Backend.(PackCarrier); ok {
+			inside := pc.PackInside()
+			res.PackInside = &inside
+		}
 		if err != nil {
 			// The error string may carry a provider response body.
 			// It is shown to the operator on their own machine and

@@ -21,7 +21,7 @@ advice about plain calls, the Cloudflare sentence, the domain sentence,
 how the standby code travels). These are for the Persian only:
 
 1. **«سرور», not «رله».** The page says «سرور» for the relay, because the
-   person's screens say «سرور» («دال نتوانست به سرورِ فایل شما وصل شود»).
+   person's screens say «سرور» («دال به سرورِ فایل شما وصل نشد.»).
    The word «رله» is not on the page. Is that right for your family?
 2. **«کد نسخه»** for the build code. It is not a word from the app. Is
    there a better one?
@@ -119,7 +119,7 @@ how the standby code travels). These are for the Persian only:
 
 - اول ببینید وقتی دال قطع است، اینترنت گوشی کار می‌کند یا نه.
 
-- دال خودش چند راه را امتحان می‌کند. صبر کنید تا بنویسد چه شد. جمله‌ای که روی صفحه می‌آید می‌گوید چه کار کنید؛ مثلاً «بعداً یا روی شبکهٔ دیگری امتحان کنید، یا فایل تازه بخواهید.»
+- دال خودش چند راه را امتحان می‌کند. صبر کنید تا بنویسد چه شد. جمله‌ای که روی صفحه می‌آید می‌گوید چه کار کنید؛ مثلاً «شبکهٔ دیگری را امتحان کنید، یا فایل تازه بخواهید.»
 
 - از «فایل‌ها» ← ⋯ ← «بررسی آدرس جدید» از دال بخواهید دنبال آدرس تازه بگردد. اگر ‹نام› سرور را جابه‌جا کرده باشد، دال خودش آدرس تازه را پیدا می‌کند.
 
@@ -171,7 +171,7 @@ the page must change with it.
 | `trust.cancel` | نه |
 | `conn.connect_action` | اتصال |
 | `conn.connected` | وصل است |
-| `auto.verdict.all_failed.do` | بعداً یا روی شبکهٔ دیگری امتحان کنید، یا فایل تازه بخواهید. |
+| `auto.verdict.all_failed.do` | شبکهٔ دیگری را امتحان کنید، یا فایل تازه بخواهید. |
 | `files.refresh.action` | بررسی آدرس جدید |
 | `add.choose.code` | کدی برایم فرستاده‌اند |
 | `settings.advanced.title` | پیشرفته |

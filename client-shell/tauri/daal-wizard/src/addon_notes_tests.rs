@@ -597,16 +597,16 @@ fn the_app_open_pass_writes_once_per_epoch_and_retries_a_failure() {
     gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
     let n = || calls(&seen, "note-gittag", "publish").len();
     assert_eq!(n(), 1);
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0 }, "written this epoch");
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0, packs_seen: 0 }, "written this epoch");
     assert_eq!(n(), 1);
 
     f.now.fetch_add(EPOCH_SECONDS, Ordering::SeqCst);
     *down.lock().unwrap() = true;
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 1 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 1, packs_seen: 0 });
     assert_eq!(tick(&f.ctx).unwrap().written, 0, "not straight away");
     *down.lock().unwrap() = false;
     f.now.fetch_add(RETRY_AFTER_SECONDS, Ordering::SeqCst);
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0, packs_seen: 0 });
     assert_eq!(n(), 3);
 }
 

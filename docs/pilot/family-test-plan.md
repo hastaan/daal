@@ -51,9 +51,8 @@ the finishing plan.
       session: relay-v1.7.0 or later, set up by
       `../family-relay-recipe.md`.
 - [ ] The network test has **its own test relay**, separate from the
-      relay the person connects with. The app refuses otherwise: "This
-      test needs its own test relay, separate from the relay you use
-      every day."
+      relay the person connects with. The app refuses otherwise:
+      "This test needs a test file from {name}."
 - [ ] The person has the page and the consent text, and has said yes in
       the chat.
 - [ ] The accounts behind the relay are the ones made for this, none
@@ -67,8 +66,8 @@ Purpose: learn whether the hosting company's addresses and the carriers
 pass at all, before everything else is built on them.
 
 1. Hand-over as in `install-handover.md`. The person sends their address.
-2. The publisher makes a file from the **test relay** ("Use as test
-   relay…" was chosen first, so the file offers the test).
+2. The publisher makes a file from the **test relay** ("Test relay…"
+   was chosen first, so the file offers the test).
 3. The person runs "Network test" (Settings → Advanced) once on mobile
    data and, if they agree, once on home internet. Every VPN is off for
    those minutes. They press "Send report" and send the file in the chat.
@@ -90,9 +89,9 @@ hello forms on one route.
 4. Once during the week, at a time you both pick: the publisher switches
    to the standby and sends the code. The person enters it under "I was
    sent a code" and says whether it connected.
-5. Once: the person presses "Test the backup update routes" while not
-   connected and says what each row showed ("Works", "Answered, nothing
-   new", "Did not answer").
+5. Once: the person presses "Update test" while not
+   connected and says what each row showed ("Works",
+   "Nothing new", "No answer").
 6. The network test, once per kind of network, as in session 0.
 
 Observe only: nothing is changed on the person's phone to "fix" a
@@ -136,8 +135,8 @@ committed.
 | Which way Daal used ("Using …") | |
 | Network test: finished or stopped early | |
 | Network test report received and opened | yes / no |
-| Backup update routes: GitHub row | Works / Answered, nothing new / Did not answer / not run |
-| Backup update routes: DNS row | same |
+| Update test: GitHub row | Works / Nothing new / No answer / not run |
+| Update test: DNS row | same |
 | Standby code entered: result | "Code accepted…" then connected / other |
 | Days connected out of days tried (session 1) | |
 | Battery step done; did the phone still close Daal | |

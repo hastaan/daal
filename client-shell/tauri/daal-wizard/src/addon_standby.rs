@@ -244,7 +244,15 @@ impl Staged {
     fn write(ctx: &WizardCtx, op: i64, json: &str) -> Result<Self> {
         std::fs::create_dir_all(&ctx.staging_dir)
             .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
-        let p = ctx.staging_dir.join(format!("{op}.standby.record.json"));
+        // A name of its own: the price check holds no lock, and with a
+        // shared name it could write over, or remove on drop, the record
+        // a locked add or remove hands its helper (review LOCK-REV5-1).
+        let p = ctx
+            .staging_dir
+            .join(crate::recipient_book::unique_staging_name(
+                op,
+                "standby.record",
+            ));
         std::fs::write(&p, json.as_bytes())
             .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
         Ok(Self(p))
@@ -957,6 +965,11 @@ pub fn add(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // Before the record is read (review REV4-1): the record with the
+    // standby in it is written back whole, and the rollback writes the
+    // one read here. Read before a move commits, either puts the old
+    // address back.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let mode = match input.mode.trim() {
         "" | "sealed" => "sealed",
         "open" => "open",
@@ -1110,6 +1123,9 @@ pub fn promote(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<StandbyPromoteResult> {
     let op = input.operator_id;
+    // A switch signs, sends and keeps the address it leaves, as a move
+    // does: one change to the relay at a time (reviews S-1, H3-RACE).
+    let _relay = crate::relay_lock::hold(ctx, op);
     let row = match live_row(ctx, op)? {
         Some(r) if r.state == AddonState::Ready => r,
         _ => {
@@ -1211,6 +1227,7 @@ pub fn promote(
                     fip_id: prior_fip.to_string(),
                     at: (ctx.clock)(),
                     files_mirrors: Some(files_mirrors),
+                    note_on: crate::addon_notes::ready_gittag_detail(ctx, op).is_some(),
                     ..Default::default()
                 },
             );
@@ -1311,6 +1328,9 @@ pub fn remove(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRemoveReport> {
     let op = row.operator_id;
+    // Before the record is read (review REV4-1), as in `add`.
+    // `addons::remove` takes it before it reads the row.
+    let _relay = crate::relay_lock::hold(ctx, op);
     if row.state == AddonState::Promoted {
         return Err(WizardError::Validation(
             "this address is the relay's own address now; it goes when the relay is deleted".into(),

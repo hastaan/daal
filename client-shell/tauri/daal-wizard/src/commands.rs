@@ -195,8 +195,12 @@ pub const E_ADDRESS_MOVE_UNDONE: &str = "E_ADDRESS_MOVE_UNDONE";
 /// or an L3 off the server's own address). `<note>` is the GitHub
 /// note's outcome (`written`, `unconfirmed`, `not_written`,
 /// `not_signed`; `-` with no GitHub switch on); `<mirrors>` is
-/// `mirrors_ok`, `mirrors_short`, `mirrors_none` (`-` when no file
-/// names a refresh address). Both are `not_tried` when the move could
+/// `mirrors_ok`, `mirrors_short`, `mirrors_unconfirmed`, `mirrors_none`,
+/// counting only refresh addresses the files name (`-` when no file
+/// names a refresh address). `written` and `mirrors_ok` are sent only
+/// when the shared rule (`carriers_verdict`) says the update is
+/// confirmed out; otherwise a write or upload that went through is sent
+/// as `unconfirmed` or `mirrors_unconfirmed` (D-C2). Both are `not_tried` when the move could
 /// neither finish nor be put back and the update step never ran. A
 /// build before lane 2G wrote only the first three words.
 pub const E_ROTATION_NOT_RECORDED: &str = "E_ROTATION_NOT_RECORDED";
@@ -665,7 +669,8 @@ pub struct KeptAddressSummary {
     /// button: the update naming the current address is confirmed out,
     /// or the address is one nobody's file names.
     pub safe_to_release: bool,
-    /// What the person waits for: `github` | `refresh` | `none`.
+    /// What the person waits for: `pack` | `github` | `refresh` | `none`
+    /// (the first step to take; see `carriers_verdict`).
     pub wait_on: String,
     /// A give-back of this address was tried and failed (`kept` keeps
     /// its reason). The card shows the failed line for it.
@@ -2069,64 +2074,655 @@ fn kept_files_mirrors(row_mirrors_in_pack: &str, files_mirrors: Option<&[String]
     }
 }
 
+/// What the GitHub note says about the update for the current pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteCarrier {
+    /// The switch is not on.
+    Off,
+    /// The note for the current pack went out with the pack inside.
+    Confirmed,
+    /// Not confirmed now; a later note write can confirm it.
+    Pending,
+    /// The note names the download address and the signed pack is not
+    /// seen there (lead answer Q2 of 2026-12-09). Putting the file there,
+    /// then "Send the update", confirms it: the send writes the note again
+    /// and looks at the address. Its word is `pack`.
+    WaitsOnPack,
+    /// The note names no download address or another one, and the signed
+    /// pack is already seen at the current one (review WAIT-PACK-SEEN). The
+    /// file step is done; "Send the update" writes the note again naming
+    /// the current address, which confirms it. Its word is `refresh`, not
+    /// `github`: the app-open pass does not write again a note already
+    /// written this week for the current pack, so `github` could loop.
+    WaitsOnSend,
+    /// No note write in the app can confirm it; only new files help.
+    /// See [`note_carrier_of`].
+    Never,
+}
+
+/// What the last note write did for the relay's current pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteWrote {
+    /// It went through, for the current pack, with the pack inside.
+    PackInside,
+    /// It went through, for the current pack, with only a document that
+    /// names the pack address (D-B). `seen`: that address is the current
+    /// download address and the signed pack is seen there (Q2). A phone
+    /// reads the note and fetches the address, as from an R2 or Pages
+    /// document.
+    PackNotInside { seen: bool },
+    /// Nothing that confirms: it failed, may have failed, was for
+    /// another pack, is too old for phones to find, or the row does not
+    /// say whether the pack rode inside (a build before that fact).
+    NotConfirmed,
+}
+
+/// The note carrier, shared by the move and the card.
+///
+/// Never, when no step in the app can confirm it:
+/// - the signed pack is past its end date (KEPT-PACK-EXPIRED). This is
+///   read BEFORE a confirmed write: a phone refuses a pack past its end
+///   date, so a note that carried it brings nothing;
+/// - people on the relay cannot open the note (`people_before`: their
+///   file is from before the switch; `people_behind`: an older people
+///   generation). They learn nothing from it, and only a new file each
+///   brings both counts to 0 (review K-5, GB-8; lead decision D-P6 (1));
+/// - the note went out without the pack inside, only naming the
+///   download address, and no step in the app can put the file there
+///   (`PackFacts::note_may`). When a step can, the note waits on the
+///   file (`WaitsOnPack`), and with the file seen it is confirmed (Q2).
+///   When the file is seen but the note names no address or another one,
+///   it waits on a send that writes it again (`WaitsOnSend`);
+/// - the pack is too big to sign beside, or the signed pack is not at
+///   the app's path: the app-open pass writes no note with this pack
+///   until the file is back (review K-3).
+pub(crate) fn note_carrier_of(
+    d: &crate::addon_notes::NotesDetail,
+    wrote: NoteWrote,
+    pack: &SignedPackNow,
+    facts: &PackFacts,
+) -> NoteCarrier {
+    if pack.expired {
+        return NoteCarrier::Never;
+    }
+    if d.people_before > 0 || d.people_behind > 0 {
+        return NoteCarrier::Never;
+    }
+    match wrote {
+        NoteWrote::PackInside | NoteWrote::PackNotInside { seen: true } => return NoteCarrier::Confirmed,
+        // `seen: false` with the file seen: the note names no address or
+        // another one (review WAIT-PACK-SEEN).
+        NoteWrote::PackNotInside { seen: false } if facts.note_may && facts.file_seen => {
+            return NoteCarrier::WaitsOnSend
+        }
+        NoteWrote::PackNotInside { seen: false } if facts.note_may => return NoteCarrier::WaitsOnPack,
+        NoteWrote::PackNotInside { seen: false } => return NoteCarrier::Never,
+        NoteWrote::NotConfirmed => {}
+    }
+    if d.sign_code == "pack_too_big" || !pack.at_hand() {
+        return NoteCarrier::Never;
+    }
+    NoteCarrier::Pending
+}
+
+/// The relay's signed pack at the app's path, read and hashed once for
+/// one verdict (review RR2-5). The Relays page judges every kept entry,
+/// and a pack can be near the phone's 8 MiB cap; four reads per entry
+/// was disk and CPU the page waited on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SignedPackNow {
+    /// The file at the app's path has the recorded hash.
+    pub matches: bool,
+    /// A file is there with another hash (`signed_pack_changed`): "Send
+    /// the update" refuses to sign.
+    pub changed: bool,
+    /// It matches and its end date has passed (KEPT-PACK-EXPIRED).
+    /// Phones refuse it, so nothing that carries it confirms anything. A
+    /// missing or changed file has no known end date and reads as not
+    /// expired.
+    pub expired: bool,
+    /// Its size in bytes, when it matches.
+    pub size: u64,
+}
+
+impl SignedPackNow {
+    /// At the app's path and not past its end date: a note write or a
+    /// send can carry it.
+    pub fn at_hand(&self) -> bool {
+        self.matches && !self.expired
+    }
+
+    /// At hand and within the phone's size cap (review W-4): the person
+    /// can put it at the download address and a phone takes it there.
+    pub fn hands_over(&self) -> bool {
+        self.at_hand() && self.size <= crate::freshness::PHONE_PACK_MAX_BYTES
+    }
+}
+
+/// Read [`SignedPackNow`] for relay `operator_id` whose recorded hash is
+/// `want` (empty: no signed pack recorded, nothing is at hand).
+pub(crate) fn signed_pack_now(ctx: &WizardCtx, operator_id: i64, want: &str) -> SignedPackNow {
+    if want.is_empty() {
+        return SignedPackNow::default();
+    }
+    let path = crate::freshness::default_signed_pack_path(ctx, operator_id);
+    let Ok(body) = std::fs::read(&path) else {
+        return SignedPackNow::default();
+    };
+    let found = {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(&body))
+    };
+    if !found.eq_ignore_ascii_case(want.trim()) {
+        return SignedPackNow {
+            changed: true,
+            ..Default::default()
+        };
+    }
+    let now = (ctx.clock)();
+    SignedPackNow {
+        matches: true,
+        changed: false,
+        expired: crate::relay_identity::signed_pack_expires_at(&path).is_some_and(|end| end <= now),
+        size: body.len() as u64,
+    }
+}
+
+/// [`signed_pack_now`] for the relay's recorded hash.
+fn signed_pack_of(ctx: &WizardCtx, operator_id: i64) -> SignedPackNow {
+    let want = ctx
+        .db
+        .get(operator_id)
+        .ok()
+        .and_then(|r| r.signed_sbp_sha256)
+        .unwrap_or_default();
+    signed_pack_now(ctx, operator_id, &want)
+}
+
+/// What the refresh addresses phones ask say about the update for the
+/// current pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RefreshCarrier {
+    /// Phones ask at least one refresh address ([`polled_refresh_urls`]).
+    pub on: bool,
+    /// Every address phones ask brings the pack (the Google channel with
+    /// the pack inside, or an R2 or Pages address with the pack seen at
+    /// the download address) and took the document at or after the
+    /// signing.
+    pub confirmed: bool,
+    /// Every address phones ask may bring the pack, and "Send the update"
+    /// uploads to them.
+    pub can_confirm: bool,
+    /// `can_confirm`, an R2 or Pages address is asked, and the signed pack
+    /// is not seen at the download address (D-P5): the one step left with
+    /// work outside the app is to put the file there.
+    pub pack_missing: bool,
+}
+
+/// THE RULE for an old address kept after a move (decisions D-A, D-B and
+/// D-P4 of 2026-12-09). The move, the card, the give-back and the
+/// not-recorded error all decide by it, so they cannot disagree.
+///
+/// The update is confirmed out only when EVERY carrier that is on is
+/// confirmed: people's files differ, and a person whose file reaches
+/// only the unconfirmed carrier is cut off if the address goes. With no
+/// carrier on, nothing is confirmed.
+///
+/// The wait word names the first step the person should take (D-P5):
+/// `none` when some carrier that is on can never be confirmed by a step
+/// in the app (then only new files help); else `pack` when the file is
+/// missing at the download address (for a refresh address or for a note
+/// that names it, Q2); else `github` when the note is not confirmed and
+/// the app-open pass writes it again; else `refresh` (also for a note
+/// that a send must write again to name the current download address,
+/// review WAIT-PACK-SEEN). Each word has one condition, its step clears
+/// it, and no step sets another word's condition, so following the words
+/// ends at safe.
+pub(crate) fn carriers_verdict(note: NoteCarrier, refresh: RefreshCarrier) -> (bool, &'static str) {
+    let note_on = note != NoteCarrier::Off;
+    if !note_on && !refresh.on {
+        return (false, "none");
+    }
+    let note_ok = !note_on || note == NoteCarrier::Confirmed;
+    let refresh_ok = !refresh.on || refresh.confirmed;
+    if note_ok && refresh_ok {
+        return (true, "none");
+    }
+    let note_never = note == NoteCarrier::Never;
+    let refresh_never = refresh.on && !refresh.confirmed && !refresh.can_confirm;
+    let wait = if note_never || refresh_never {
+        "none"
+    } else if (!refresh_ok && refresh.pack_missing) || note == NoteCarrier::WaitsOnPack {
+        // Before `github`: it is the only word with work outside the
+        // app, and its step ends in "send the update", which also writes
+        // the note and looks at the download address.
+        "pack"
+    } else if !note_ok && note != NoteCarrier::WaitsOnSend {
+        "github"
+    } else {
+        "refresh"
+    };
+    (false, wait)
+}
+
+/// Which refresh addresses bring the pack itself to a phone (D-B,
+/// D-P4, P7 c). Shared by the card and the move.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PackFacts {
+    /// Addresses that bring the pack now.
+    pub bringing: Vec<String>,
+    /// Addresses a step in the app can make bring the pack.
+    pub may_bring: Vec<String>,
+    /// The configured R2 and Pages addresses (their documents only name
+    /// the download address).
+    pub pointers: Vec<String>,
+    /// The signed pack was seen at the current download address (D-P2).
+    pub file_seen: bool,
+    /// A note that only names the download address can be made to bring
+    /// the pack (Q2): the address is set and usable, its last answer did
+    /// not rule it out, a send can sign again, and the app can hand the
+    /// file over.
+    pub note_may: bool,
+}
+
+/// [`PackFacts`] from the stored rows.
+///
+/// - The Google channel brings the pack when its last upload's facts
+///   are fresh (their time is the row's last upload), say the pack rode
+///   inside, and name the current pack. It may bring it when the signed
+///   pack is at hand and the last upload did not show that the current
+///   pack does not fit.
+/// - An R2 or Pages address brings the pack when the pack is seen at the
+///   download address (hash and address match) and the element recorded
+///   that address's last upload (`event_at`) for the current pack
+///   (`doc_sha`). All of them may bring it
+///   when the download address is set, usable by a phone, did not
+///   answer as an address no phone can use, and the app can hand the
+///   file over (at hand, within the phone's size cap) or it is there
+///   already.
+/// - Nothing brings a pack past its end date.
+///
+/// `pack` is [`signed_pack_now`] for `row`'s hash, read once by the
+/// caller (review RR2-5).
+pub(crate) fn pack_facts(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    row: &crate::operator_db::OperatorRow,
+    eps: &[crate::operator_db::FreshnessEndpointRow],
+    pack: &SignedPackNow,
+) -> PackFacts {
+    let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+    let mut f = PackFacts {
+        pointers: eps
+            .iter()
+            .filter(|e| crate::freshness::is_pointer_kind(&e.kind))
+            .map(|e| e.public_base_url.clone())
+            .collect(),
+        ..Default::default()
+    };
+    if sha.is_empty() || pack.expired {
+        return f;
+    }
+    let at_hand = pack.at_hand();
+    let google = crate::addon_google::pack_upload_facts(ctx, operator_id);
+    let seen = ctx.db.pack_seen(operator_id).ok().flatten();
+    let pack_url = row.freshness_pack_url.as_str();
+    // Only at an address a phone can use (review S-2): an element stored
+    // by a build whose rule was looser says nothing a phone can follow.
+    f.file_seen = seen.as_ref().is_some_and(|p| {
+        !p.pack_seen.is_empty()
+            && p.pack_seen.eq_ignore_ascii_case(&sha)
+            && !p.url.is_empty()
+            && p.url == pack_url
+            && crate::freshness::pack_address_usable(pack_url)
+    });
+    // A last answer that says no step in the app can make the file seen
+    // here: the host redirects (phones follow none), or the helper
+    // refused the address. `wrong_answer` (401, 403, 451, a 304) is not
+    // one of them (review H-1): a host can turn public access on, and the
+    // next send or app-open look clears it. A helper that cannot look at
+    // all (an older helper, review REV-4) rules the address out only
+    // while the file is not seen (review RR2-2): a seen file needs no
+    // look, and a send records the documents that make it count.
+    let unusable = seen.as_ref().is_some_and(|p| {
+        p.url == pack_url
+            && (matches!(p.word.as_str(), "redirect" | "bad_address")
+                || (p.word == "helper_too_old" && !f.file_seen))
+    });
+    // The app can hand the file over only when a phone takes its size
+    // (review W-4): a pack over the phone's cap answers `too_big` again.
+    let hands_over = pack.hands_over();
+    // "Send the update" refuses to sign when the file at the app's path
+    // is no longer the signed pack (`signed_pack_changed`), so no send
+    // can upload: a word that asks for one would loop.
+    let send_refused = pack.changed;
+    let address_may =
+        !pack_url.is_empty() && crate::freshness::pack_address_usable(pack_url) && !unusable && !send_refused;
+    let pointer_may = address_may && (hands_over || f.file_seen);
+    // A note is signed again only with the pack at hand, so a seen file
+    // alone is not enough for it.
+    f.note_may = address_may && hands_over;
+    for e in eps {
+        if e.kind == crate::freshness::KIND_APPSSCRIPT {
+            let (at, handed, inside) = google.clone().unwrap_or_default();
+            let fresh = at > 0 && at == e.last_publish_at_unix;
+            let handed_current = !handed.is_empty() && handed.eq_ignore_ascii_case(&sha);
+            let brings = fresh && inside && handed_current;
+            // Fresh, handed the current pack, not inside: it does not fit.
+            let does_not_fit = fresh && handed_current && !inside;
+            if brings {
+                f.bringing.push(e.public_base_url.clone());
+            }
+            // Only with the pack at hand (review W-1): a send with no pack
+            // uploads nothing to the channel alone, and beside R2 or Pages
+            // it uploads an empty container. Either way it cannot confirm,
+            // even when an earlier upload carried the pack.
+            if at_hand && !does_not_fit {
+                f.may_bring.push(e.public_base_url.clone());
+            }
+        } else if crate::freshness::is_pointer_kind(&e.kind) {
+            // The element recorded this row's last upload, and those
+            // documents name the current pack (review REV-1). Upload time
+            // at or after the signing does not prove it: a clock that
+            // moved back, or a pack row put back, signs at or before it.
+            let doc_current = seen.as_ref().is_some_and(|p| {
+                p.event_at > 0 && p.event_at == e.last_publish_at_unix && p.doc_sha.eq_ignore_ascii_case(&sha)
+            });
+            if f.file_seen && doc_current {
+                f.bringing.push(e.public_base_url.clone());
+            }
+            if pointer_may {
+                f.may_bring.push(e.public_base_url.clone());
+            }
+        }
+    }
+    f
+}
+
+/// The refresh addresses phones of this relay may ask (reviews GB-2,
+/// RR-1; lead decision D-P6 (3)): the ones the files name, and, once
+/// phones can read a document (the files name a refresh address or the
+/// note is on):
+/// - every configured one when the kinds meet the floor, because then
+///   every document signed since names them all (`freshness`, the
+///   mirror set) and a phone that reads one adopts that set;
+/// - every configured or removed one whose last upload is recent enough
+///   that its document may still verify on a phone. A phone keeps an
+///   address it adopted, and the document stays up when the floor is
+///   lost or the address is removed. So taking an address away does not
+///   make an old address safe until that document has expired.
+fn polled_refresh_urls(
+    named: &[String],
+    note_on: bool,
+    eps: &[crate::operator_db::FreshnessEndpointRow],
+    removed: &[crate::operator_db::RemovedRefresh],
+    now: i64,
+) -> Vec<String> {
+    let mut out = named.to_vec();
+    if !note_on && named.is_empty() {
+        return out;
+    }
+    let mut kinds: Vec<&str> = eps.iter().map(|e| e.kind.as_str()).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let floor = crate::freshness::meets_mirror_floor(&kinds);
+    // An `at` in the future (a clock that moved back) reads as recent.
+    let recent = |at: i64| at > 0 && now.saturating_sub(at) <= crate::freshness::MIRROR_DOCUMENT_MAX_LIFE_SECS;
+    let mut add = |u: &str| {
+        if !u.is_empty() && !out.iter().any(|o| o == u) {
+            out.push(u.to_string());
+        }
+    };
+    for e in eps {
+        if floor || recent(e.last_publish_at_unix) {
+            add(&e.public_base_url);
+        }
+    }
+    for r in removed {
+        if recent(r.at) {
+            add(&r.removed_refresh);
+        }
+    }
+    out
+}
+
+/// The marker pushed when it is not known which addresses phones ask. It
+/// is in no list of addresses that bring the pack, so it never confirms.
+const ASKED_NOT_KNOWN: &str = "refresh addresses not readable";
+
+/// [`polled_refresh_urls`] from the stored rows.
+fn polled_now(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    named: &[String],
+    note_on: bool,
+    eps: &[crate::operator_db::FreshnessEndpointRow],
+) -> Vec<String> {
+    // The strict read (review R2R-4): a column that is not a JSON array
+    // hides what was removed, so it takes the marker branch.
+    match ctx.db.removed_refresh_addresses_strict(operator_id) {
+        Ok(removed) => polled_refresh_urls(named, note_on, eps, &removed, (ctx.clock)()),
+        Err(_) => {
+            // Not known what was removed: read it as one removed address
+            // phones may ask, which never confirms (the safe side). No
+            // `?`: in a move an error here would undo it.
+            let mut out = polled_refresh_urls(named, note_on, eps, &[], (ctx.clock)());
+            if note_on || !named.is_empty() {
+                out.push(String::from(ASKED_NOT_KNOWN));
+            }
+            out
+        }
+    }
+}
+
+/// The configured endpoints, and whether they could be read. A failed
+/// read pushes the never-confirms marker into the asked set when phones
+/// can read a document at all (review R2R-4 (4)).
+fn endpoints_now(ctx: &WizardCtx, operator_id: i64) -> (Vec<crate::operator_db::FreshnessEndpointRow>, bool) {
+    match ctx.db.list_freshness_endpoints(operator_id) {
+        Ok(v) => (v, true),
+        Err(_) => (Vec::new(), false),
+    }
+}
+
+/// Whether "Send the update" uploads, as `freshness::publish` decides: the
+/// kinds meet the floor and the pack has an address, or the Google
+/// channel is the only refresh address (its container carries the
+/// pack). Otherwise the card must not send the person there.
+fn publish_uploads(eps: &[crate::operator_db::FreshnessEndpointRow], pack_url: &str) -> bool {
+    let mut kinds: Vec<&str> = eps.iter().map(|e| e.kind.as_str()).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    (crate::freshness::meets_mirror_floor(&kinds) && !pack_url.is_empty()) || kinds == [crate::freshness::KIND_APPSSCRIPT]
+}
+
+/// The refresh carrier, shared by the move and the card.
+///
+/// D-B2: a phone asks the addresses in order (ordinary ones first, the
+/// Google channel last), takes the FIRST document that verifies and
+/// stops there (core/refresh/relaypack_refresh.go 1081-1129). A document
+/// that names a pack address is always usable; a failed fetch of that
+/// address ends the refresh (927-939), and an older document that still
+/// verifies ends it as unchanged (919-925). So ONE asked address that
+/// does not bring the pack (an R2 or Pages pointer whose file is not
+/// seen, or a removed address whose last document stays up) can stop a
+/// phone before any address that holds the pack. And every asked
+/// address must have taken the update: one that did not still serves the
+/// old document.
+fn refresh_carrier(polled: &[String], facts: &PackFacts, uploads: bool, took: impl Fn(&str) -> bool) -> RefreshCarrier {
+    let on = !polled.is_empty();
+    let all_bring = polled.iter().all(|u| facts.bringing.contains(u));
+    let all_may = polled.iter().all(|u| facts.may_bring.contains(u));
+    let can_confirm = on && all_may && uploads;
+    RefreshCarrier {
+        on,
+        confirmed: on && all_bring && polled.iter().all(|u| took(u)),
+        can_confirm,
+        pack_missing: can_confirm && !facts.file_seen && polled.iter().any(|u| facts.pointers.contains(u)),
+    }
+}
+
+/// The two carriers as the stored rows say now, for one kept address
+/// whose files named `files_mirrors` (see [`kept_files_mirrors`]), kept
+/// while the GitHub switch was on when `note_was_on`. The third value:
+/// the verdict may rest on the file seen at the download address, so
+/// the give-back looks again (L3): an R2 or Pages address is among the
+/// asked ones, or the note counts by the file seen there (Q2).
+fn carriers_now(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    files_mirrors: Option<&[String]>,
+    note_was_on: bool,
+) -> (NoteCarrier, RefreshCarrier, bool) {
+    match RelayNow::read(ctx, operator_id) {
+        Some(now) => carriers_of(ctx, operator_id, &now, files_mirrors, note_was_on),
+        None => (NoteCarrier::Off, RefreshCarrier::default(), false),
+    }
+}
+
+/// The relay's row and its signed pack, read once for every verdict of
+/// one card (review RR2-5-PER-ENTRY): the pack is hashed once per card,
+/// not once per kept address.
+pub(crate) struct RelayNow {
+    row: crate::operator_db::OperatorRow,
+    pack: SignedPackNow,
+}
+
+impl RelayNow {
+    fn read(ctx: &WizardCtx, operator_id: i64) -> Option<Self> {
+        let row = ctx.db.get(operator_id).ok()?;
+        let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+        let pack = signed_pack_now(ctx, operator_id, &sha);
+        Some(RelayNow { row, pack })
+    }
+}
+
+/// [`carriers_now`] from a [`RelayNow`] already read.
+fn carriers_of(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    now_read: &RelayNow,
+    files_mirrors: Option<&[String]>,
+    note_was_on: bool,
+) -> (NoteCarrier, RefreshCarrier, bool) {
+    let row = &now_read.row;
+    let pack = now_read.pack;
+    let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+    let (eps, eps_read) = endpoints_now(ctx, operator_id);
+    let facts = pack_facts(ctx, operator_id, row, &eps, &pack);
+    let mut note_by_seen = false;
+    let note = match crate::addon_notes::ready_gittag_detail(ctx, operator_id) {
+        // KEPT-SWITCH-REMOVED: files made while the switch was on name
+        // the note, and nothing writes it now.
+        None if note_was_on => NoteCarrier::Never,
+        None => NoteCarrier::Off,
+        Some(d) => {
+            // Phones find a note only in its own week or the next (review
+            // GB-6; lead decision D-P6 (2)); an older one is found by
+            // nobody. The next app-open pass writes it again.
+            let findable = d.epoch.saturating_add(1) >= crate::addon_notes::epoch_at((ctx.clock)());
+            let for_current = !sha.is_empty()
+                && findable
+                && d.last_error.is_empty()
+                && d.carried_document
+                && !d.carried_pack_sha.is_empty()
+                && d.carried_pack_sha.eq_ignore_ascii_case(&sha);
+            // `carried_pack_inside` absent (a row of an older build) is
+            // not confirmed: the next write records it, and the app-open
+            // pass makes that write (`addon_notes::due`).
+            // A note that only names the download address brings the
+            // pack when it names the CURRENT download address and the
+            // pack is seen there (Q2). `carried_pack_url` absent (a row
+            // of an older build) names no address: not seen.
+            let names_seen = facts.file_seen
+                && !d.carried_pack_url.is_empty()
+                && d.carried_pack_url == row.freshness_pack_url;
+            let wrote = match (for_current, d.carried_pack_inside) {
+                (true, Some(true)) => NoteWrote::PackInside,
+                (true, Some(false)) => NoteWrote::PackNotInside { seen: names_seen },
+                _ => NoteWrote::NotConfirmed,
+            };
+            let c = note_carrier_of(&d, wrote, &pack, &facts);
+            note_by_seen = c == NoteCarrier::Confirmed && wrote == NoteWrote::PackNotInside { seen: true };
+            c
+        }
+    };
+    let named = kept_files_mirrors(&row.freshness_mirrors_in_pack, files_mirrors);
+    let note_on = note != NoteCarrier::Off;
+    let mut polled = polled_now(ctx, operator_id, &named, note_on, &eps);
+    if !eps_read && (note_on || !named.is_empty()) {
+        polled.push(String::from(ASKED_NOT_KNOWN));
+    }
+    let signed_at = row.signed_sbp_at_unix.unwrap_or(i64::MAX);
+    let now = (ctx.clock)();
+    let refresh = refresh_carrier(&polled, &facts, publish_uploads(&eps, &row.freshness_pack_url), |u| {
+        // The update is out at `u` only while the document of its last
+        // upload lives (S-1): nothing uploads again by itself.
+        !sha.is_empty()
+            && eps.iter().any(|e| {
+                e.public_base_url == u
+                    && e.last_publish_ok
+                    && e.last_publish_at_unix >= signed_at
+                    && (0..crate::freshness::MIRROR_DOCUMENT_TTL_SECS).contains(&now.saturating_sub(e.last_publish_at_unix))
+            })
+    });
+    let pointer_asked = polled.iter().any(|u| facts.pointers.contains(u));
+    (note, refresh, pointer_asked || note_by_seen)
+}
+
 /// Whether the update that names the relay's CURRENT pack is confirmed
 /// out, so an old address kept after a move can be given back
-/// (design-2G A2). Either is enough:
-///
-/// - the GitHub note: the switch is on, its last write went through, it
-///   carried a document, and that document was for the current pack
-///   (`carried_pack_sha`; '' on a row written by an older build reads as
-///   not confirmed until the next write);
-/// - a refresh address people's files name (`files_mirrors`, see
-///   [`kept_files_mirrors`]) took a document at or after the time the
-///   current pack was signed. A refresh address that is configured but
-///   in nobody's file confirms nothing: nobody polls it (review G-3).
+/// (design-2G A2, by [`carriers_verdict`]), for files that named
+/// `files_mirrors` and with the switch as it is now.
 ///
 /// Confirmed means the update is out where phones look, not that every
 /// phone has read it. That is why the card still leaves the give-back
 /// to the person.
+#[cfg(test)]
 pub(crate) fn update_confirmed_out(ctx: &WizardCtx, operator_id: i64, files_mirrors: Option<&[String]>) -> bool {
-    let Ok(row) = ctx.db.get(operator_id) else { return false };
-    let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
-    if sha.is_empty() {
-        return false;
-    }
-    if let Some(d) = crate::addon_notes::ready_gittag_detail(ctx, operator_id) {
-        if d.last_error.is_empty()
-            && d.carried_document
-            && !d.carried_pack_sha.is_empty()
-            && d.carried_pack_sha.eq_ignore_ascii_case(&sha)
-        {
-            return true;
-        }
-    }
-    let named = kept_files_mirrors(&row.freshness_mirrors_in_pack, files_mirrors);
-    if !named.is_empty() {
-        let signed_at = row.signed_sbp_at_unix.unwrap_or(i64::MAX);
-        if let Ok(eps) = ctx.db.list_freshness_endpoints(operator_id) {
-            if eps.iter().any(|e| {
-                e.last_publish_ok && e.last_publish_at_unix >= signed_at && named.contains(&e.public_base_url)
-            }) {
-                return true;
-            }
-        }
-    }
-    false
+    let (note, refresh, _) = carriers_now(ctx, operator_id, files_mirrors, false);
+    carriers_verdict(note, refresh).0
 }
 
-/// The card's view of the kept addresses of one relay.
+/// [`carriers_verdict`] for one kept entry, from the stored rows.
+fn kept_verdict(ctx: &WizardCtx, operator_id: i64, k: &crate::operator_db::KeptAddress) -> (bool, &'static str, bool) {
+    let (note, refresh, pointer_asked) = carriers_now(ctx, operator_id, k.files_mirrors.as_deref(), k.note_on);
+    let (confirmed, wait) = carriers_verdict(note, refresh);
+    (confirmed, wait, pointer_asked)
+}
+
+/// [`kept_verdict`] from a [`RelayNow`] already read (`None`: the row
+/// could not be read, which reads as no carrier, as in [`carriers_now`]).
+fn kept_verdict_of(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    now_read: Option<&RelayNow>,
+    k: &crate::operator_db::KeptAddress,
+) -> (bool, &'static str, bool) {
+    let (note, refresh, pointer_asked) = match now_read {
+        Some(n) => carriers_of(ctx, operator_id, n, k.files_mirrors.as_deref(), k.note_on),
+        None => (NoteCarrier::Off, RefreshCarrier::default(), false),
+    };
+    let (confirmed, wait) = carriers_verdict(note, refresh);
+    (confirmed, wait, pointer_asked)
+}
+
+/// The card's view of the kept addresses of one relay. It never calls
+/// the helper (L4): the Relays page must not wait on the network.
 pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<KeptAddressSummary>> {
     let kept = ctx.db.kept_addresses(operator_id)?;
     if kept.is_empty() {
         return Ok(Vec::new());
     }
+    // One read of the row and the pack for the whole card (RR2-5).
+    let now_read = RelayNow::read(ctx, operator_id);
     Ok(kept
         .into_iter()
         .map(|k| {
-            let files = k.files_mirrors.as_deref();
+            let (confirmed, wait, _) = kept_verdict_of(ctx, operator_id, now_read.as_ref(), &k);
             KeptAddressSummary {
-                safe_to_release: kept_is_safe(&k.kept, update_confirmed_out(ctx, operator_id, files)),
-                wait_on: kept_wait_on(ctx, operator_id, files).to_string(),
+                safe_to_release: kept_is_safe(&k.kept, confirmed),
+                wait_on: kept_wait_on(&k.kept, wait).to_string(),
                 ip: k.ip,
                 fip_id: k.fip_id,
                 kept: k.kept,
@@ -2150,30 +2746,15 @@ fn kept_is_safe(kept: &str, confirmed: bool) -> bool {
     matches!(kept, "leaked_new" | "release_failed") || (confirmed && kept != "undo_failed")
 }
 
-/// What the person waits for before a kept address is safe. `refresh`
-/// only while a refresh address the files name is still configured:
-/// "Publish now" reaches only configured ones, so when all the named
-/// ones were replaced it can never confirm, and the person needs a new
-/// file for each person instead (review RR-2).
-fn kept_wait_on(ctx: &WizardCtx, operator_id: i64, files_mirrors: Option<&[String]>) -> &'static str {
-    if crate::addon_notes::ready_gittag_detail(ctx, operator_id).is_some() {
-        return "github";
-    }
-    let named = ctx
-        .db
-        .get(operator_id)
-        .map(|r| kept_files_mirrors(&r.freshness_mirrors_in_pack, files_mirrors))
-        .unwrap_or_default();
-    let reachable = !named.is_empty()
-        && ctx
-            .db
-            .list_freshness_endpoints(operator_id)
-            .map(|eps| eps.iter().any(|e| named.contains(&e.public_base_url)))
-            .unwrap_or(false);
-    if reachable {
-        "refresh"
-    } else {
+/// What the person waits for before a kept address is safe: the word of
+/// [`carriers_verdict`], except for `undo_failed`. No note and no
+/// publish makes that one safe (only a later move does), so its line
+/// must not say "wait" or "Publish now"; it asks for new files.
+fn kept_wait_on(kept: &str, wait: &'static str) -> &'static str {
+    if kept == "undo_failed" {
         "none"
+    } else {
+        wait
     }
 }
 
@@ -2196,6 +2777,10 @@ pub struct ReleaseAddressResult {
 /// card lists as still reserved, without touching the relay. Works on a
 /// relay that is still running (the teardown path never runs here).
 pub fn release_address(ctx: &WizardCtx, operator_id: i64, address: &str) -> Result<ReleaseAddressResult> {
+    // The left list is read, then written after the provider answers
+    // (review REV4-1): a rebuild beside it adds the addresses it leaves
+    // there, and this write would drop them, still billing and unseen.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id)?;
     let listed = ctx.db.unreleased_addresses(operator_id)?;
     let address = address.trim();
@@ -2287,6 +2872,9 @@ pub fn release_kept_address(
     address: &str,
     anyway: bool,
 ) -> Result<ReleaseAddressResult> {
+    // The kept list is read, then written after the provider answers: a
+    // move beside it could add an entry this write drops (H3-RACE).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let address = address.trim();
     let kept = ctx.db.kept_addresses(operator_id)?;
     let Some(entry) = kept.iter().find(|k| !address.is_empty() && k.ip == address).cloned() else {
@@ -2326,11 +2914,44 @@ pub fn release_kept_address(
             still_billing: still_billing(ctx),
         });
     }
-    if !kept_is_safe(&entry.kept, update_confirmed_out(ctx, operator_id, entry.files_mirrors.as_deref())) && !anyway {
-        return Err(coded(
+    let still_needed = || {
+        coded(
             E_ADDRESS_STILL_NEEDED,
             "the update that names the new address is not confirmed out; nothing was changed",
-        ));
+        )
+    };
+    if !anyway {
+        let (confirmed, _, rests_on_seen) = kept_verdict(ctx, operator_id, &entry);
+        if !kept_is_safe(&entry.kept, confirmed) {
+            return Err(still_needed());
+        }
+        // L3 (S-2, S-7, PL-6): the stored facts say safe and they may rest
+        // on the file seen at the download address (an R2 or Pages
+        // address is asked, or the note counts by it, Q2), a fact that
+        // may be days old. A give-back cannot be taken back, so look once more. Only
+        // a fresh `yes` goes on; any other word refuses, and a look with
+        // no answer (`network`) leaves the stored fact as it was. The
+        // look only updates the fact; the answer comes from the rule on
+        // the facts read again.
+        let by_rule = matches!(entry.kept.as_str(), "not_told" | "not_recorded" | "standby_switch");
+        if by_rule && rests_on_seen {
+            let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+            let word = crate::freshness::look_for_pack(ctx, operator_id, &row.freshness_pack_url, &sha);
+            if word != "yes" {
+                // The look's word rides in the text (review W-3): the card
+                // still says safe when the look had no answer (`network`),
+                // and the screen can tell "could not check" from "the file
+                // is gone". Only the word, never the address.
+                return Err(coded(
+                    E_ADDRESS_STILL_NEEDED,
+                    format!("look={word}: the file at the download address was not seen just now; nothing was changed"),
+                ));
+            }
+            let (confirmed, _, _) = kept_verdict(ctx, operator_id, &entry);
+            if !kept_is_safe(&entry.kept, confirmed) {
+                return Err(still_needed());
+            }
+        }
     }
     if row.cloud_token_keystore_alias.is_empty() {
         return Err(WizardError::EmptyToken);
@@ -2461,6 +3082,13 @@ pub fn relay_destroy_with(
     delete_server: bool,
     delete_own_server: bool,
 ) -> Result<DestroyReport> {
+    // Before the row is read (review LIVE-5). Beside a move, a delete
+    // that read the record first would hand the old address to the
+    // teardown, then write its list of what still bills over the kept
+    // list the move had just added to. The local-only path waits too:
+    // forgetting the relay in the middle of a move would strand what
+    // the move rented.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     if !delete_server {
         // Nothing is asked of any provider: every add-on keeps running
         // (and billing), as the server does. Said in the report.
@@ -2657,11 +3285,9 @@ pub(crate) fn destroy_cloud_resources(
     }
     let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
 
-    let record_path = ctx.staging_dir.join(format!("{operator_id}.record.json"));
-    std::fs::create_dir_all(&ctx.staging_dir)
-        .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
-    std::fs::write(&record_path, record_json.as_bytes())
-        .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
+    // A file of its own: an unlocked check of this relay must not write
+    // over it (review LOCK-REV5-1).
+    let record_path = crate::recipient_book::write_record_staging(ctx, operator_id, &record_json)?;
 
     let res = ctx.cli.run_decommission(DecommissionArgs {
         record_path: &record_path,
@@ -2943,6 +3569,9 @@ pub fn sign_relaypack_with(
     identity_freshness: crate::relay_identity::Freshness,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<BindResult> {
+    // A new signing changes what every document names: never in the
+    // middle of a move or a send (reviews S-1, H3-RACE).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // Ask the relay who it is BEFORE any key material is read: this is
     // the step that can fail for reasons the operator can fix (their
     // address changed, the relay is unreachable), and failing it with
@@ -2997,12 +3626,12 @@ pub fn sign_relaypack_with(
         custody_get(ctx, &row.publisher_priv_keystore_alias)?
     };
 
-    // Stage the OperatorRecord JSON for the subprocess.
-    let record_path = ctx.staging_dir.join(format!("{operator_id}.record.json"));
-    std::fs::create_dir_all(&ctx.staging_dir)
-        .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
-    std::fs::write(&record_path, row.operator_record_json.as_bytes())
-        .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
+    // Stage the OperatorRecord JSON for the subprocess, in a file of its
+    // own. A health check holds no lock, and with a shared name it could
+    // write the record it read before a move over this one, so the pack
+    // would be signed with the old address (review LOCK-REV5-1).
+    let record_path =
+        crate::recipient_book::write_record_staging(ctx, operator_id, &row.operator_record_json)?;
     std::fs::create_dir_all(output_dir)
         .map_err(|e| WizardError::Pricing(format!("mkdir output: {e}")))?;
     let output_path = output_dir.join(format!("{operator_id}.sbp"));
@@ -3227,11 +3856,10 @@ pub fn rotate_recommend(
 ) -> Result<crate::cli_bridge::RotationRecommendation> {
     let row = ctx.db.get(operator_id)?;
     // Stage the OperatorRecord JSON so the CLI subprocess can read it.
-    let record_path = ctx.staging_dir.join(format!("{operator_id}.record.json"));
-    std::fs::create_dir_all(&ctx.staging_dir)
-        .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
-    std::fs::write(&record_path, row.operator_record_json.as_bytes())
-        .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
+    // This holds no relay lock, so it gets a file of its own and never
+    // writes over a locked change's file (review LOCK-REV5-1).
+    let record_path =
+        crate::recipient_book::write_record_staging(ctx, operator_id, &row.operator_record_json)?;
 
     let res = match &input {
         RotateRecommendInput::Explanation(json) => {
@@ -3438,8 +4066,13 @@ pub struct RotateExecuteOutput {
     /// or there was none.
     #[serde(default)]
     pub prior_address_kept: Option<String>,
-    /// Why it was kept: `note_unconfirmed`, `note_not_written`,
-    /// `note_not_signed`, `mirrors_unconfirmed`; '' when not kept.
+    /// Why it was kept, the first carrier not confirmed:
+    /// `note_unconfirmed`, `note_not_written`, `note_not_signed`,
+    /// `note_no_pack` (written, without the pack inside),
+    /// `note_people_need_files` (written with the pack inside, and some
+    /// people cannot open the note), `pack_not_seen` (only the file at
+    /// the download address is missing), `mirrors_unconfirmed`; '' when
+    /// not kept. No screen reads the last two words apart.
     #[serde(default)]
     pub prior_address_kept_why: String,
 }
@@ -3937,6 +4570,10 @@ pub fn rotate_execute(
     input: RotateExecuteInput,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<RotateExecuteOutput> {
+    // One change to this relay at a time (reviews S-1, H3-RACE): a send,
+    // the app-open pass or a give-back running beside the move could
+    // send documents the move then undoes, or lose a kept entry.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // THE UNWIND. Snapshot the stored record before anything touches
     // the provider, and put it back if the rotation does not reach its
     // history commit.
@@ -3953,6 +4590,15 @@ pub fn rotate_execute(
     // recoverable, a record naming an address that routes nowhere is
     // every recipient's connection.
     let before_row = ctx.db.get(operator_id)?;
+    // A delete may have run while this move waited on the lock. When an
+    // address or an add-on still bills, it keeps the row, marked
+    // decommissioned. The server is gone, and a rebuild rung would rent
+    // a new paid server for a deleted relay (review LOCK-REV5-2).
+    if before_row.status == "decommissioned" {
+        return Err(WizardError::Validation(
+            "this relay was deleted, so it cannot move".into(),
+        ));
+    }
     let before = before_row.operator_record_json.clone();
     // The signed state beside the record: an undone address move must
     // leave the pack of the address it keeps as the relay's signed pack,
@@ -3979,6 +4625,7 @@ pub fn rotate_execute(
                 &before,
                 &unwind.note_word,
                 &unwind.mirrors_word,
+                (unwind.confirmed_out, unwind.wait_none),
                 e,
             ))
         }
@@ -4003,7 +4650,7 @@ pub fn rotate_execute(
                 // be put back: both answer, and the old one is listed on
                 // the card so it does not bill unseen.
                 keep_prior_address(ctx, operator_id, &before, &files_mirrors, "undo_failed");
-                return Err(rotation_not_recorded(&input.level, &before, "not_tried", "not_tried", u.err));
+                return Err(rotation_not_recorded(&input.level, &before, "not_tried", "not_tried", (false, true), u.err));
             }
             if let Some((fip, ip)) = &u.leaked {
                 let _ = ctx.db.add_kept_address(
@@ -4052,6 +4699,7 @@ fn keep_prior_address(ctx: &WizardCtx, operator_id: i64, before: &str, files_mir
             fip_id: fip,
             at: (ctx.clock)(),
             files_mirrors: Some(files_mirrors.to_vec()),
+            note_on: crate::addon_notes::ready_gittag_detail(ctx, operator_id).is_some(),
             ..Default::default()
         },
     );
@@ -4112,14 +4760,18 @@ fn address_move_undone(
 /// (review REV2-4): nothing was undone and no history row was written.
 /// Only an L3 moved an address; its previous one is named, because it
 /// is still attached and billing. The two last words say what went out
-/// (NOT-RECORDED-FACTS); the sentence is built from them.
+/// (NOT-RECORDED-FACTS). `verdict` is the shared rule's (confirmed out,
+/// wait word is `none`) for the same event, so the sentence never says
+/// the update went out while the card says it is not confirmed (D-C2).
 fn rotation_not_recorded(
     level: &str,
     before_record: &str,
     note_word: &str,
     mirrors_word: &str,
+    verdict: (bool, bool),
     e: WizardError,
 ) -> WizardError {
+    let (confirmed_out, wait_none) = verdict;
     let (fip, ip) = if level == "L3" {
         (record_floating_ip_id(before_record), record_public_ip(before_record))
     } else {
@@ -4127,8 +4779,16 @@ fn rotation_not_recorded(
     };
     let sentence = if level == "L3" {
         let prev = if !fip.is_empty() {
+            // The card's line turns safe only by the rule. Where it never
+            // will (wait word `none`, or an unfinished move kept as
+            // `undo_failed`), no promise that Daal will say so (CARD-3).
+            let when = if wait_none || note_word == "not_tried" {
+                ""
+            } else {
+                " Give it back on the relay's card when Daal says it is safe."
+            };
             format!(
-                " The previous address (floating IP {fip}, {ip}) was not released: it still answers and is still billing. Give it back on the relay's card when Daal says it is safe."
+                " The previous address (floating IP {fip}, {ip}) was not released: it still answers and is still billing.{when}"
             )
         } else if !ip.is_empty() {
             format!(" The previous address ({ip}) is the server's own and still answers.")
@@ -4137,16 +4797,27 @@ fn rotation_not_recorded(
         };
         let told = if note_word == "not_tried" {
             " The move could not be finished or put back; the relay answers on both addresses."
-        } else if note_word == "written" || mirrors_word == "mirrors_ok" {
+        } else if confirmed_out {
             " The update that names the new address went out."
-        } else if note_word == "unconfirmed" {
+        } else if note_word == "unconfirmed" || mirrors_word == "mirrors_unconfirmed" {
+            // Something may have left, and the rule does not confirm it:
+            // Daal does not know whether people were told (review RR-6).
             " Daal could not confirm that the update went out."
+        } else if mirrors_word == "mirrors_short" {
+            // Some of the refresh addresses the files name took it, so
+            // "no update went out" would be false; the rule does not
+            // confirm it, so "it went out" would say too much.
+            ""
         } else {
-            " No update that names the new address went out."
+            // Nothing reached a carrier people's files use. A refresh
+            // address no file names may have taken it, so this does not
+            // say that no update went out anywhere.
+            " People's apps were not told."
         };
         format!("The address move stands and was not undone.{told} The rotation was not added to the history.{prev}")
     } else {
-        "The relay was changed and its update was published, so nothing was undone. The rotation was not added to the history.".to_string()
+        // Whether its update went out is not known here (review K-7).
+        "The relay was changed, so nothing was undone. The rotation was not added to the history.".to_string()
     };
     coded(
         E_ROTATION_NOT_RECORDED,
@@ -4313,6 +4984,11 @@ struct L3Unwind {
     /// `-` when no file names a refresh address.
     note_word: String,
     mirrors_word: String,
+    /// The shared rule's verdict on the same event ([`carriers_verdict`]):
+    /// the update is confirmed out, and whether its wait word is `none`
+    /// (nothing in the app will ever call the old address safe).
+    confirmed_out: bool,
+    wait_none: bool,
 }
 
 /// What [`unwind_failed_rotation`] could do (design-2G A5, A7).
@@ -4911,6 +5587,7 @@ fn rotate_execute_inner(
                         fip_id: prior_floating_ip_id.clone(),
                         at: (ctx.clock)(),
                         files_mirrors: Some(pack_mirror_urls(&row.freshness_mirrors_in_pack)),
+                        note_on: crate::addon_notes::ready_gittag_detail(ctx, operator_id).is_some(),
                         ..Default::default()
                     },
                 )?;
@@ -5483,23 +6160,123 @@ fn rotate_execute_inner(
             return Err(s.err.unwrap_or(WizardError::Pricing(s.undone)));
         }
     }
+    // The refresh addresses the files people hold name (review G-3): one
+    // replaced since the last signing may take the document, but nobody's
+    // file polls it.
+    let files_mirrors = pack_mirror_urls(&row.freshness_mirrors_in_pack);
+    let files_took = published.took.iter().filter(|u| files_mirrors.contains(u)).count() as i64;
+    let note_outcome = published.note_outcome.clone();
+    let note_reason = published.note_reason.clone();
+
+    // THE KEEP RULE (design-2G D4, L1A-UNCONFIRMED; D-A, D-B and D-B2 of
+    // 2026-12-09). People inside learn the new address only from the
+    // relay's GitHub note or a refresh address. When the relay has such a
+    // way to tell them and the update is not confirmed out, giving the
+    // old address back cuts off everyone still on it, and they cannot be
+    // reached to be told. So the old address is KEPT: it keeps answering,
+    // the card lists it, and only the person gives it back. A skipped
+    // release costs one address; a wrong one cuts people off.
+    //
+    // Confirmed out is decided by `carriers_verdict`, the card's rule,
+    // from this event's own facts: every carrier that is on must be
+    // confirmed, only one that brought the pack itself counts, and one
+    // asked address that does not bring it spoils the refresh side.
+    //
+    // A relay with no way to tell anybody (no switch, no refresh address
+    // anywhere) gives the old address back as before (D5): the sheet
+    // already says every file stops working.
+    // No `?` from here to the keep decision: a document may have left,
+    // and an error now would undo the move. A row that cannot be read
+    // reads as no upload, endpoints that cannot be read as an asked
+    // address that never confirms (R2R-4 (4)).
+    let row_now = ctx.db.get(operator_id).ok();
+    let pack_url_now = row_now.as_ref().map(|r| r.freshness_pack_url.clone()).unwrap_or_default();
+    let pack_now = signed_pack_of(ctx, operator_id);
+    let (eps_now, eps_read) = endpoints_now(ctx, operator_id);
+    // What may bring the pack is read as on the card, after this event's
+    // look wrote its fact (L1). What brings it now is THIS event's own
+    // word (below).
+    let mut facts_now = row_now
+        .as_ref()
+        .map(|r| pack_facts(ctx, operator_id, r, &eps_now, &pack_now))
+        .unwrap_or_default();
+    let note_carrier = if !has_note_switch {
+        NoteCarrier::Off
+    } else {
+        // A note that only names the download address counts when THIS
+        // event's look saw the pack there and the note names the current
+        // address (Q2), as for R2 and Pages below.
+        let seen = published.pack_seen == "yes"
+            && !published.note_pack_url.is_empty()
+            && published.note_pack_url == pack_url_now;
+        let wrote = match (note_outcome.as_str(), published.note_pack_inside) {
+            ("written", true) => NoteWrote::PackInside,
+            ("written", false) => NoteWrote::PackNotInside { seen },
+            _ => NoteWrote::NotConfirmed,
+        };
+        let d = crate::addon_notes::ready_gittag_detail(ctx, operator_id).unwrap_or_default();
+        note_carrier_of(&d, wrote, &pack_now, &facts_now)
+    };
+    let refresh_carrier = {
+        let mut polled = polled_now(ctx, operator_id, &files_mirrors, has_note_switch, &eps_now);
+        if !eps_read && (has_note_switch || !files_mirrors.is_empty()) {
+            polled.push(String::from(ASKED_NOT_KNOWN));
+        }
+        // What brings the pack now is THIS event's own word: the Google
+        // rows it uploaded with the pack inside, and the R2 or Pages rows
+        // it uploaded to when its look saw the pack (D-P4).
+        let facts = &mut facts_now;
+        let expired = pack_now.expired;
+        facts.bringing = if expired {
+            Vec::new()
+        } else {
+            let mut b = published.google_inside.clone();
+            if published.pack_seen == "yes" {
+                b.extend(facts.pointers.iter().cloned());
+            }
+            b
+        };
+        refresh_carrier(&polled, facts, publish_uploads(&eps_now, &pack_url_now), |u| {
+            published.took.iter().any(|t| t == u)
+        })
+    };
+    let (confirmed_out, wait_word) = carriers_verdict(note_carrier, refresh_carrier);
     if ran_publish {
         // From here on a document naming the new pack may have left
         // the device: no later error may undo the move.
         unwind.published = true;
         // What went out, for the error of a move that stands with no
-        // history row (NOT-RECORDED-FACTS).
-        unwind.note_word = if has_note_switch {
-            published.note_outcome.clone()
-        } else {
+        // history row (NOT-RECORDED-FACTS), from the same verdict as the
+        // keep rule and the card (review D-C2): `written` and
+        // `mirrors_ok` ("it went out") only when the update is confirmed
+        // out. Otherwise what was raw good news becomes `unconfirmed` and
+        // `mirrors_unconfirmed` ("it may not have gone out"). The refresh
+        // word counts only the addresses the files name (review RR-6).
+        unwind.confirmed_out = confirmed_out;
+        unwind.wait_none = !confirmed_out && wait_word == "none";
+        unwind.note_word = if !has_note_switch {
             String::new()
+        } else if note_outcome == "written" && !confirmed_out {
+            "unconfirmed".into()
+        } else {
+            note_outcome.clone()
         };
         unwind.mirrors_word = if pack_has_mirrors || prior_pack_had_mirrors {
-            if published.mirrors_floor > 0 && published.mirrors_ok >= published.mirrors_floor {
+            if confirmed_out && !files_mirrors.is_empty() {
+                // Every address the files name took it (the rule).
                 "mirrors_ok".into()
-            } else if published.mirrors_ok >= 1 {
+            } else if published.mirrors_floor > 0 && files_took >= published.mirrors_floor {
+                // Enough took it, and the rule still says not confirmed
+                // (a pointer, or an asked address that did not take it).
+                "mirrors_unconfirmed".into()
+            } else if !files_mirrors.is_empty() && files_mirrors.iter().all(|u| published.took.contains(u)) {
+                // NOT-RECORDED-SHORT-WORD (RR-5): every address the files
+                // name took it; only the rule (a pointer, an address the
+                // floor counted) does not confirm. Not "short".
+                "mirrors_unconfirmed".into()
+            } else if files_took >= 1 {
                 "mirrors_short".into()
-            } else if published.mirrors_may_hold {
+            } else if published.held.iter().any(|u| files_mirrors.contains(u)) {
                 // Sent with no answer: one may hold it (review G-8).
                 "mirrors_unconfirmed".into()
             } else {
@@ -5509,44 +6286,31 @@ fn rotate_execute_inner(
             String::new()
         };
     }
-    let note_outcome = published.note_outcome;
-    let note_reason = published.note_reason;
-
-    // THE KEEP RULE (design-2G D4, L1A-UNCONFIRMED). People inside learn
-    // the new address only from the relay's GitHub note or a refresh
-    // address. When the relay has such a way to tell them and the update
-    // is not confirmed out, giving the old address back cuts off everyone
-    // still on it, and they cannot be reached to be told. So the old
-    // address is KEPT: it keeps answering, the card lists it, and only
-    // the person gives it back. Confirmed out: the note was written, or
-    // at least one refresh address took the document. A skipped release
-    // costs one address; a wrong one cuts people off.
-    //
-    // A relay with no way to tell anybody (no switch, no refresh address
-    // anywhere) gives the old address back as before (D5): the sheet
-    // already says every file stops working.
-    //
-    // A refresh address confirms only when the files people hold name it
-    // (review G-3): one replaced since the last signing took the
-    // document, but nobody's file polls it.
-    let files_mirrors = pack_mirror_urls(&row.freshness_mirrors_in_pack);
-    let files_took = published.took.iter().any(|u| files_mirrors.contains(u));
-    let confirmed_out = note_outcome == "written" || files_took;
     let has_carrier = has_note_switch || pack_has_mirrors || prior_pack_had_mirrors;
     let keep_old = input.level == "L3"
         && !prior_floating_ip_id.is_empty()
         && prior_floating_ip_id != l3_new_fip_id
         && has_carrier
         && !confirmed_out;
+    // The first carrier that is not confirmed.
     let keep_why = if !keep_old {
         ""
-    } else {
+    } else if note_carrier != NoteCarrier::Off && note_carrier != NoteCarrier::Confirmed {
         match note_outcome.as_str() {
             "unconfirmed" => "note_unconfirmed",
-            "not_written" => "note_not_written",
             "not_signed" => "note_not_signed",
-            _ => "mirrors_unconfirmed",
+            // Written with the pack inside, and still people cannot
+            // open it (`people_before`, `people_behind`).
+            "written" if published.note_pack_inside => "note_people_need_files",
+            // Written, but the note only names the pack address (D-B).
+            "written" => "note_no_pack",
+            _ => "note_not_written",
         }
+    } else if wait_word == "pack" {
+        // Only the file at the download address is missing (D-P5).
+        "pack_not_seen"
+    } else {
+        "mirrors_unconfirmed"
     };
 
     let now = (ctx.clock)();
@@ -5639,6 +6403,7 @@ fn rotate_execute_inner(
                 fip_id: prior_floating_ip_id.clone(),
                 at: now,
                 files_mirrors: Some(files_mirrors.clone()),
+                note_on: has_note_switch,
                 ..Default::default()
             },
         );
@@ -5777,25 +6542,32 @@ struct RotatePublish {
     /// See `RotateExecuteOutput::note_outcome`.
     note_outcome: String,
     note_reason: String,
+    /// The note written in this event held the signed pack itself (D-B).
+    note_pack_inside: bool,
+    /// The download address the note's document names ('' when none):
+    /// with the pack not inside, a phone fetches the pack there (Q2).
+    note_pack_url: String,
     /// The pack names refresh addresses (or the files people hold do)
     /// and the update did not reach enough of them. The rotation decides
     /// by rung whether this is a warning or undoes the move.
     shortfall: Option<Shortfall>,
-    /// How many refresh addresses confirmed they took the document (the
-    /// report's `succeeded`); 0 when no upload ran. One is enough for
-    /// the rotation to call the update confirmed out (design-2G D4).
-    mirrors_ok: i64,
     /// The public addresses of the refresh addresses that took the
-    /// document. Only those the files people hold name confirm the
-    /// update (review G-3).
+    /// document. Only those the files people hold name count (review
+    /// G-3, RR-6), and only those that bring the pack confirm (D-B).
     took: Vec<String>,
-    /// A refresh address may hold the document although none confirmed
-    /// (design-2G D3): kept apart from `mirrors_ok`, because it keeps the
-    /// move but never gives the old address back.
-    mirrors_may_hold: bool,
-    /// The floor the report compared `mirrors_ok` to (0 when no upload
-    /// ran).
+    /// The public addresses of the refresh addresses that may hold the
+    /// document although they did not confirm it (design-2G D3): kept
+    /// apart from `took`, because such an address never confirms.
+    held: Vec<String>,
+    /// The floor the report compared the count of `took` to (0 when no
+    /// upload ran).
     mirrors_floor: i64,
+    /// What this event's look at the download address answered
+    /// (`PublishReport::pack_seen`; '' not looked).
+    pack_seen: String,
+    /// The public addresses of the Google channel rows that took the
+    /// document with the signed pack inside (KEPT-GOOGLE-FIT).
+    google_inside: Vec<String>,
 }
 
 /// A refresh-address shortfall of one rotation.
@@ -5968,10 +6740,23 @@ fn publish_freshness_after_rotate(
     };
     out.note_outcome = outcome.to_string();
     out.note_reason = reason.clone();
-    out.mirrors_ok = report.succeeded;
+    out.note_pack_inside = report.gittag_write.as_ref().is_some_and(|w| w.ok && w.pack_inside);
+    out.note_pack_url = report
+        .gittag_write
+        .as_ref()
+        .filter(|w| w.ok)
+        .map(|w| w.pack_url.clone())
+        .unwrap_or_default();
     out.took = report.results.iter().filter(|r| r.ok).map(|r| r.url.clone()).collect();
-    out.mirrors_may_hold = report.mirrors_may_hold;
+    out.held = report.results.iter().filter(|r| !r.ok && r.may_hold).map(|r| r.url.clone()).collect();
     out.mirrors_floor = report.min_mirrors;
+    out.pack_seen = report.pack_seen.clone();
+    out.google_inside = report
+        .results
+        .iter()
+        .filter(|r| r.ok && r.pack_inside && r.kind == crate::freshness::KIND_APPSSCRIPT)
+        .map(|r| r.url.clone())
+        .collect();
     if has_note_switch && outcome != "written" {
         let code = match outcome {
             "unconfirmed" => "note_write_unconfirmed",
@@ -6142,6 +6927,9 @@ pub fn rotate_revert(
     ctx: &WizardCtx,
     operator_id: i64,
 ) -> Result<crate::operator_db::SignedSbpRow> {
+    // It changes the signed pack: never in the middle of a move or a send
+    // (review S-1).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // The id the revert leaves goes on the list of earlier packs first:
     // made by a re-sign, it is in no history row, and people holding it
     // would be named in no later document (review W1B-CUST-3).
@@ -7207,6 +7995,146 @@ mod tests {
         assert!(list_operators(&ctx).unwrap().is_empty());
         assert!(ctx.custody.get(&cloud_alias(id)).is_err());
         assert!(!calls[0].record_path.exists(), "staged record swept");
+    }
+
+    /// Review LIVE-5: a delete pressed during a move waits for the move.
+    /// The teardown then gets the record the move made: the new address
+    /// and its floating IP. Before, the delete read the record first and
+    /// handed the old one over. The move also keeps the old address, but
+    /// this test does not see the kept list: the teardown's answer is
+    /// canned by the mock (review LIVE6-1).
+    #[test]
+    fn a_relay_delete_beside_a_move_waits_and_tears_down_what_the_move_made() {
+        let (mut ctx, _dir, mock) =
+            ctx_with_mock(1_700_000_000, Arc::new(MockRunner::new(test_pricing())));
+        let id = provisioned_relay(&ctx);
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["floating_ip_id"] = "fip-old".into();
+        ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+        let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut ctx);
+
+        // The move puts the relay on a new floating address and keeps
+        // the old one, as an L3 does.
+        let the_move = |c: &WizardCtx, rec: &mut serde_json::Value| {
+            rec["public_ip"] = "198.51.100.77".into();
+            rec["floating_ip_id"] = "fip-new".into();
+            let kept = crate::operator_db::KeptAddress {
+                kept: "pack_not_seen".into(),
+                ip: "203.0.113.9".into(),
+                fip_id: "fip-old".into(),
+                ..Default::default()
+            };
+            c.db.add_kept_address(id, kept).unwrap();
+        };
+        let (res, read_during_the_move) =
+            crate::relay_lock::beside_a_move::run_with(&ctx, &gate, id, the_move, move |c| {
+                relay_destroy(c, id, true)
+            });
+        let calls = mock.decommission_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "exactly one decommission");
+        let sent: serde_json::Value = serde_json::from_str(&calls[0].record_json).unwrap();
+        assert!(
+            !read_during_the_move,
+            "the delete read the record while a move held the relay: {}",
+            sent["public_ip"]
+        );
+        assert_eq!(
+            (sent["public_ip"].as_str(), sent["floating_ip_id"].as_str()),
+            (Some("198.51.100.77"), Some("fip-new")),
+            "the teardown gets the record the move made"
+        );
+        assert!(
+            calls[0].release_addresses,
+            "a delete always asks for the addresses to be given back"
+        );
+        assert!(res.unwrap().local_removed);
+    }
+
+    /// Review LOCK-REV5-1. The relay list runs a health check that holds
+    /// no lock. One that read the row before a move committed stages
+    /// that old record while the move's re-sign, under the lock, is
+    /// about to hand its own staged record to the signer. With one
+    /// shared file name the signer read the health check's copy and
+    /// signed the pack with the old address.
+    #[test]
+    fn an_unlocked_health_check_never_changes_the_record_a_held_signing_reads() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["public_ip"] = "203.0.113.9".into();
+        ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+        let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut ctx);
+
+        // The health check reads the row, then stops at its first
+        // custody read.
+        let (reached, go) = gate.arm();
+        let c = ctx.clone();
+        let health = std::thread::spawn(move || crate::relay_health::relay_health(&c, id, true));
+        reached
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the health check reached custody");
+
+        // The move holds the relay and commits its new address.
+        let the_move = crate::relay_lock::hold(&ctx, id);
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["public_ip"] = "198.51.100.77".into();
+        ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+
+        // When the signer has staged its record, the health check goes
+        // on and stages its own. It then waits until the signing is
+        // done, so its file is still there when the signer reads.
+        let (staged_tx, staged_rx) = channel::<()>();
+        let (done_tx, done_rx) = channel::<()>();
+        let health_staged = Arc::new(AtomicBool::new(false));
+        let seen = health_staged.clone();
+        *mock.bind_hook.lock().unwrap() = Some(Box::new(move || {
+            go.send(()).unwrap();
+            let ok = staged_rx.recv_timeout(Duration::from_secs(10)).is_ok();
+            seen.store(ok, Ordering::SeqCst);
+        }));
+        *mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+            let _ = staged_tx.send(());
+            let _ = done_rx.recv_timeout(Duration::from_secs(10));
+        }));
+        let signed = sign_relaypack(
+            &ctx,
+            id,
+            crate::phase::RELAYPACK_PHASE,
+            &ctx.staging_dir,
+            "",
+            &mut |_| {},
+        );
+        let _ = done_tx.send(());
+        drop(the_move);
+        let health = health.join().unwrap();
+
+        assert!(
+            health_staged.load(Ordering::SeqCst),
+            "the health check staged its record while the signing ran"
+        );
+        assert!(health.is_ok(), "the health check: {:?}", health.err());
+        assert!(signed.is_ok(), "the signing: {:?}", signed.err());
+        let calls = mock.bind_calls.lock().unwrap().clone();
+        let sent: serde_json::Value =
+            serde_json::from_str(&calls.last().unwrap().record_json).unwrap_or_default();
+        assert_eq!(
+            sent["public_ip"].as_str(),
+            Some("198.51.100.77"),
+            "the signing under the move's lock got the record a health check read before the move"
+        );
+        let left: Vec<_> = std::fs::read_dir(&ctx.staging_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(&format!("{id}.record.")))
+            .collect();
+        assert!(left.is_empty(), "staged records left behind: {left:?}");
     }
 
     #[test]
@@ -9992,7 +10920,10 @@ mod tests {
                     released.iter().all(|r| !r.starts_with("fip-new ")),
                     "the new address was given back after the note sent phones to it: {released:?}"
                 );
-                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                // Review GB-2: the note names the R2 and Pages addresses,
+                // which phones then ask first: the old address is kept.
+                assert!(released.is_empty(), "{released:?}");
+                assert_eq!(kept_of(&ctx, id), kept("not_told"));
                 assert_eq!(ctx.db.list_signed_sbps_history(id).unwrap().len(), 1);
                 assert!(
                     out.warnings.iter().any(|w| w.contains("reached only 0 of 2")),
@@ -10275,7 +11206,13 @@ mod tests {
                 let out = out.unwrap();
                 assert_eq!(out.note_outcome, "written");
                 assert_eq!(codes(&out), vec![("mirrors_skipped".to_string(), "no_pack_url".to_string())]);
-                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                // Review GB-2: the note's document names the R2 and Pages
+                // addresses, phones that read it ask them first, and they
+                // hold only pointers. The old address is kept, and only
+                // new files make it safe.
+                assert!(released.is_empty(), "{released:?}");
+                assert_eq!(kept_of(&ctx, id), kept("not_told"));
+                assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "none");
             }
         }
     }
@@ -10283,7 +11220,9 @@ mod tests {
     /// Review R-ROT-2, the rotation half (the runner half is in
     /// cli_bridge): one of two mirrors took the document, no note switch.
     /// The move is kept with a warning, the new address is not given
-    /// back, and the mirror that took it is recorded as ok.
+    /// back, and the mirror that took it is recorded as ok. Since D-B
+    /// (2026-12-09) the old address is kept too: R2 holds only a pointer
+    /// to a file Daal cannot see.
     #[test]
     fn an_l3_one_mirror_took_is_kept_with_a_warning() {
         let (ctx, _dir, mock) = l3_ctx();
@@ -10297,10 +11236,8 @@ mod tests {
         let out = l3(&ctx, "fip-new").unwrap();
         assert_eq!(out.note_outcome, "");
         assert_eq!(codes(&out), vec![("mirrors_short".to_string(), String::new())]);
-        assert_eq!(
-            mock.release_fip_calls.lock().unwrap().clone(),
-            vec!["fip-old 203.0.113.5".to_string()]
-        );
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
         let rows = ctx.db.list_freshness_endpoints(id).unwrap();
         let ok: Vec<(String, bool)> = rows.iter().map(|r| (r.kind.clone(), r.last_publish_ok)).collect();
         assert!(ok.contains(&("r2".to_string(), true)), "{ok:?}");
@@ -10338,7 +11275,8 @@ mod tests {
     /// L3 is undone and the error says so. With a note that went out the
     /// move is kept, and a warning says the refresh addresses got
     /// nothing. Before the fix both ran the silent skip: no warning, the
-    /// old address released.
+    /// old address released. Since D-A (2026-12-09) the old address is
+    /// kept too: the files that reach only those addresses were not told.
     #[test]
     fn an_l3_whose_new_pack_drops_the_refresh_addresses_is_not_silent() {
         for with_note in [false, true] {
@@ -10369,9 +11307,34 @@ mod tests {
                     codes(&out),
                     vec![("mirrors_skipped".to_string(), "too_few_providers".to_string())]
                 );
-                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                assert!(released.is_empty(), "{released:?}");
+                assert_eq!(kept_of(&ctx, id), kept("not_told"));
+                assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
             }
         }
+    }
+
+    /// Review LOCK-REV5-2. A move that waited for a delete must not run
+    /// on the row the delete kept as decommissioned. A rebuild would
+    /// rent a new server for a relay the person deleted.
+    #[test]
+    fn a_move_on_a_deleted_relay_is_refused_before_it_costs_anything() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        ctx.db
+            .mark_decommissioned_with_unreleased(id, L3_NOW, &["203.0.113.9".to_string()])
+            .unwrap();
+        let before = ctx.db.get(id).unwrap().operator_record_json;
+        let err = l4(&ctx, id).expect_err("a move on a deleted relay");
+        assert!(
+            matches!(&err, WizardError::Validation(m) if m.contains("deleted")),
+            "{err:?}"
+        );
+        assert_eq!(*mock.provision_calls.lock().unwrap(), 0, "no new server");
+        assert!(mock.decommission_calls.lock().unwrap().is_empty());
+        let row = ctx.db.get(id).unwrap();
+        assert_eq!(row.status, "decommissioned");
+        assert_eq!(row.operator_record_json, before);
     }
 
     fn l4(ctx: &WizardCtx, id: i64) -> Result<RotateExecuteOutput> {
@@ -10444,12 +11407,18 @@ mod tests {
         *mock.bind_writes_pack.lock().unwrap() = true;
         let id = make_provisioned_op(&ctx);
         stage_two_freshness_mirrors(&ctx, id);
+        // Signed once, so the files people hold name both (review RR-6).
+        sign_first(&ctx, &mock, id);
         TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
         let err = l4(&ctx, id).expect_err("the insert failed");
         TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
         let s = err.to_string();
-        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L4 - - - mirrors_ok: "), "{s}");
+        // R2 and Pages took it, and they hold only a pointer: the shared
+        // rule does not confirm it, so the word is not `mirrors_ok`
+        // (D-C2). The sentence does not say it was published (K-7).
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L4 - - - mirrors_unconfirmed: "), "{s}");
         assert!(!s.contains("address move"), "{s}");
+        assert!(!s.contains("published"), "{s}");
     }
 
     /// Review R-ROT-6 / W1B-ROT-1. Once the publish step returned, a
@@ -10690,8 +11659,14 @@ mod tests {
                 .with_server_types(&["cx22", "cax11", "vc2-1c-1gb"])
                 .with_bind_result(bind),
         );
-        ctx_with_mock(1_700_000_000, mock)
+        // After the times the card tests write as upload times
+        // (1_700_000_100 to 1_700_000_300): on the card an upload took the
+        // update only when it is in the past and under 72 hours old (S-1).
+        ctx_with_mock(L3_NOW, mock)
     }
+
+    /// The clock of [`l3_ctx`].
+    const L3_NOW: i64 = 1_700_000_400;
 
     /// THE ANSWER EVERY RELAY IN THE FIELD GIVES, until the human
     /// re-releases the box artifact and reprovisions.
@@ -13156,16 +14131,21 @@ mod tests {
         for stage in [(Some(true), Some(false)), (None, None)] {
             let (ctx, _dir, mock) = l3_ctx();
             let id = mirror_relay(&ctx, &mock);
+            // A helper that can look and finds no file (review REV-4: the
+            // default fake has no `pack-look`, which reads `none`).
+            let _look = look_helper(&ctx, &mock, id);
             mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
             *mock.publish_freshness_fail_stage.lock().unwrap() = stage;
             let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("{stage:?}: {e}"));
             let released = mock.release_fip_calls.lock().unwrap().clone();
             assert!(released.is_empty(), "{stage:?}: {released:?}");
             assert_eq!(kept_of(&ctx, id), kept("not_told"), "{stage:?}");
-            assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+            assert_eq!(out.prior_address_kept_why, "pack_not_seen");
             assert!(codes(&out).iter().any(|(c, _)| c == "mirrors_short"), "{:?}", out.warnings);
             let card = kept_address_summaries(&ctx, id).unwrap();
-            assert_eq!(card[0].wait_on, "refresh");
+            // R2 and Pages confirm only with the pack seen at the
+            // download address (D-P4): the first step is the file.
+            assert_eq!(card[0].wait_on, "pack");
             assert!(!card[0].safe_to_release);
         }
     }
@@ -13198,6 +14178,9 @@ mod tests {
         for rc in [-1, 1] {
             let (ctx, _dir, mock) = l3_ctx();
             let id = mirror_relay(&ctx, &mock);
+            // A helper that can look and finds no file (review REV-4: the
+            // default fake has no `pack-look`, which reads `none`).
+            let _look = look_helper(&ctx, &mock, id);
             *mock.publish_freshness_error.lock().unwrap() = Some((rc, String::new()));
             let out = l3(&ctx, "fip-new");
             let released = mock.release_fip_calls.lock().unwrap().clone();
@@ -13205,7 +14188,7 @@ mod tests {
                 let out = out.unwrap_or_else(|e| panic!("killed: {e}"));
                 assert!(released.is_empty(), "{released:?}");
                 assert_eq!(kept_of(&ctx, id), kept("not_told"));
-                assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+                assert_eq!(out.prior_address_kept_why, "pack_not_seen");
             } else {
                 let err = out.expect_err("exit 1 with no result sent nothing");
                 assert!(err.to_string().starts_with(E_ADDRESS_MOVE_UNDONE), "{err}");
@@ -13237,19 +14220,27 @@ mod tests {
         set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase(),"last_error":"network"}));
         assert!(!update_confirmed_out(&ctx, id, None), "the last write failed");
         set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase()}));
+        assert!(!update_confirmed_out(&ctx, id, None), "a row from before carried_pack_inside (D-B)");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase(),"carried_pack_inside":false}));
+        assert!(!update_confirmed_out(&ctx, id, None), "a note that only names the pack address (D-B)");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase(),"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
         assert!(update_confirmed_out(&ctx, id, None));
+        // Review GB-6: phones find a note in its own week or the next.
+        let week = crate::addon_notes::epoch_at((ctx.clock)());
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":week - 1}));
+        assert!(update_confirmed_out(&ctx, id, None), "last week's note");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":week - 2}));
+        assert!(!update_confirmed_out(&ctx, id, None), "a note two weeks old: no phone finds it");
 
-        // The mirror rule, on a relay with no switch.
-        let id2 = make_provisioned_op(&ctx);
-        stage_two_freshness_mirrors(&ctx, id2);
-        ctx.db.record_signed_sbp(id2, &sha, "rp-c", 1_700_000_100).unwrap();
+        // The refresh rule, on a relay with no switch: the Google
+        // channel, which brings the pack (D-B).
+        let (id2, _, ep) = card_relay(&ctx, "not_told", &[]);
         ctx.db
-            .set_freshness_mirrors_in_pack(id2, r#"["r2=https://r2.example.com/f.json","ghpages=https://o.github.io/r/f.json"]"#)
+            .set_freshness_mirrors_in_pack(id2, &serde_json::json!([format!("appsscript={GOOGLE_URL}")]).to_string())
             .unwrap();
-        let ep = ctx.db.list_freshness_endpoints(id2).unwrap()[0].id;
-        ctx.db.record_freshness_publish(ep, 1_700_000_099, true, 0, "", "u").unwrap();
+        google_took(&ctx, id2, ep, 1_700_000_099, true);
         assert!(!update_confirmed_out(&ctx, id2, None), "took a document before the pack was signed");
-        ctx.db.record_freshness_publish(ep, 1_700_000_100, true, 0, "", "u").unwrap();
+        google_took(&ctx, id2, ep, 1_700_000_100, true);
         assert!(update_confirmed_out(&ctx, id2, None));
     }
 
@@ -13312,7 +14303,7 @@ mod tests {
         crate::addons::set_detail(
             &ctx,
             row.id,
-            &serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha}),
+            &serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}),
         )
         .unwrap();
         assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "released");
@@ -13579,7 +14570,8 @@ mod tests {
             let (ctx, _dir, mock) = l3_ctx();
             let _seen = sign_freshness_helper(&mock);
             let id = if refresh_only {
-                mirror_relay(&ctx, &mock)
+                // The Google channel: R2 and Pages never confirm (D-B).
+                google_relay(&ctx, &mock, false)
             } else {
                 let id = signed_note_relay(&ctx, &mock);
                 gh_key(&ctx);
@@ -13590,15 +14582,19 @@ mod tests {
             let row = ctx.db.get(id).unwrap();
             let sha = row.signed_sbp_sha256.clone().unwrap();
             if refresh_only {
-                let at = row.signed_sbp_at_unix.unwrap() + 1;
+                // At the signing, which is the clock: an upload time in the
+                // future does not count as taken (S-1).
+                let at = row.signed_sbp_at_unix.unwrap();
                 for e in ctx.db.list_freshness_endpoints(id).unwrap() {
-                    ctx.db.record_freshness_publish(e.id, at, true, 0, "", "u").unwrap();
+                    google_took(&ctx, id, e.id, at, true);
                 }
             } else {
                 let sw = crate::addon_notes::note_switch(&ctx, id).unwrap();
                 let mut d = sw.detail.clone();
                 d["carried_document"] = serde_json::json!(true);
                 d["carried_pack_sha"] = serde_json::json!(sha);
+                d["carried_pack_inside"] = serde_json::json!(true);
+                d["epoch"] = serde_json::json!(crate::addon_notes::epoch_at((ctx.clock)()));
                 crate::addons::set_detail(&ctx, sw.id, &d).unwrap();
             }
             assert!(update_confirmed_out(&ctx, id, None), "refresh_only={refresh_only}: the old pack is out");
@@ -13639,21 +14635,19 @@ mod tests {
     }
 
     /// CUT (review G-3). A refresh address confirms the update only when
-    /// the files people hold name it. The relay's refresh addresses were
-    /// replaced after the last signing: the new ones take the document,
-    /// nobody polls them, and the old address is kept, not given back.
+    /// the files people hold name it. The relay's refresh address was
+    /// replaced after the last signing: the new one takes the document,
+    /// nobody polls it, and the old address is kept, not given back.
+    /// (The Google channel since D-B: R2 and Pages never confirm.)
     #[test]
     fn a_refresh_address_in_nobodys_file_confirms_nothing() {
+        const OLD: &str = "https://script.google.com/macros/s/AKfy-old/exec?k=old";
         for replaced in [false, true] {
             let (ctx, _dir, mock) = l3_ctx();
-            let id = mirror_relay(&ctx, &mock);
-            assert!(!pack_mirror_urls(&ctx.db.get(id).unwrap().freshness_mirrors_in_pack).is_empty());
+            let id = google_relay(&ctx, &mock, false);
             if replaced {
                 ctx.db
-                    .set_freshness_mirrors_in_pack(
-                        id,
-                        r#"["r2=https://old-r2.example.com/f.json","ghpages=https://old.github.io/r/f.json"]"#,
-                    )
+                    .set_freshness_mirrors_in_pack(id, &serde_json::json!([format!("appsscript={OLD}")]).to_string())
                     .unwrap();
             }
             let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("replaced={replaced}: {e}"));
@@ -13674,10 +14668,7 @@ mod tests {
             // "Publish now" cannot confirm, so the card asks for new
             // files, not for a publish (review RR-2).
             assert_eq!(card[0].wait_on, "none");
-            assert_eq!(
-                ctx.db.kept_addresses(id).unwrap()[0].files_mirrors.as_deref(),
-                Some(&["https://old-r2.example.com/f.json".to_string(), "https://old.github.io/r/f.json".to_string()][..])
-            );
+            assert_eq!(ctx.db.kept_addresses(id).unwrap()[0].files_mirrors.as_deref(), Some(&[OLD.to_string()][..]));
         }
     }
 
@@ -13687,23 +14678,16 @@ mod tests {
     #[test]
     fn the_card_counts_only_refresh_addresses_the_files_name() {
         let (ctx, _dir, _mock) = l3_ctx();
-        let id = make_provisioned_op(&ctx);
-        stage_two_freshness_mirrors(&ctx, id);
-        let sha = "c".repeat(64);
-        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[]);
         ctx.db
-            .set_freshness_mirrors_in_pack(id, r#"["r2=https://r2.example.com/f.json","ghpages=https://o.github.io/r/f.json"]"#)
+            .set_freshness_mirrors_in_pack(id, &serde_json::json!([format!("appsscript={GOOGLE_URL}")]).to_string())
             .unwrap();
-        let eps = ctx.db.list_freshness_endpoints(id).unwrap();
-        let r2 = eps.iter().find(|e| e.kind == "r2").unwrap();
-        let other = eps.iter().find(|e| e.kind != "r2").unwrap();
-        let files = vec![r2.public_base_url.clone()];
-        ctx.db.record_freshness_publish(other.id, 1_700_000_200, true, 0, "", "u").unwrap();
-        assert!(!update_confirmed_out(&ctx, id, Some(&files)), "an address in nobody's file");
+        let other = vec!["https://script.google.com/macros/s/AKfy-old/exec?k=old".to_string()];
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        assert!(!update_confirmed_out(&ctx, id, Some(&other)), "an address in nobody's file");
         assert!(update_confirmed_out(&ctx, id, None), "an older entry: the current pack names it");
         assert!(!update_confirmed_out(&ctx, id, Some(&[])), "files that name no refresh address");
-        ctx.db.record_freshness_publish(r2.id, 1_700_000_200, true, 0, "", "u").unwrap();
-        assert!(update_confirmed_out(&ctx, id, Some(&files)));
+        assert!(update_confirmed_out(&ctx, id, Some(&[GOOGLE_URL.to_string()])));
     }
 
     /// Review G-8. A move that stands with no history row, on a relay
@@ -13720,6 +14704,9 @@ mod tests {
         TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
         let s = err.to_string();
         assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - mirrors_unconfirmed: "), "{s}");
+        // Review RR-6: Daal does not know whether it went out.
+        assert!(s.contains("The address move stands and was not undone. Daal could not confirm that the update went out. The rotation"), "{s}");
+        assert!(!s.contains("No update"), "{s}");
         assert_eq!(kept_of(&ctx, id), kept("not_recorded"));
     }
 
@@ -13835,5 +14822,2521 @@ mod tests {
         // The GitHub row keeps its two words.
         let row = crate::addon_notes::note_switch(&ctx, id).unwrap();
         assert_eq!(crate::addon_notes::sign_code_of(&row), "sign_failed");
+    }
+
+    // ---------------------------------------------------------------
+    // Every carrier that is on must be confirmed (D-A, 2026-12-09), and
+    // only a carrier that brings the pack itself confirms (D-B).
+    // ---------------------------------------------------------------
+
+    const GOOGLE_URL: &str = "https://script.google.com/macros/s/AKfy-test/exec?k=abc";
+
+    /// The Google update channel as a refresh address of relay `id`, with
+    /// its write key.
+    fn google_channel(ctx: &WizardCtx, id: i64) {
+        use crate::addons::{AddonKind, AddonState};
+        crate::freshness::set_appsscript_endpoint(ctx, id, GOOGLE_URL).unwrap();
+        let a = crate::addons::insert(
+            ctx,
+            &crate::addons::NewAddon {
+                operator_id: id,
+                kind: Some(AddonKind::Google),
+                state: Some(AddonState::Ready),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let alias = crate::addons::secret_alias(a, AddonKind::Google);
+        custody_put(ctx, &alias, &[7u8; 32]).unwrap();
+        crate::addons::set_secret_alias(ctx, a, &alias).unwrap();
+    }
+
+    /// A relay on fip-old whose only refresh address is the Google
+    /// channel, signed once as `rp-first` (so the files people hold name
+    /// it), with a GitHub note switch when `with_note`.
+    fn google_relay(ctx: &WizardCtx, mock: &MockRunner, with_note: bool) -> i64 {
+        *mock.bind_writes_pack.lock().unwrap() = true;
+        let id = make_provisioned_op(ctx);
+        assert_eq!(id, 1);
+        put_on_floating_ip(ctx, id, "fip-old", "203.0.113.5");
+        google_channel(ctx, id);
+        if with_note {
+            note_switch_on(ctx, id);
+        }
+        sign_first(ctx, mock, id);
+        assert_eq!(pack_mirror_urls(&ctx.db.get(id).unwrap().freshness_mirrors_in_pack), vec![GOOGLE_URL.to_string()]);
+        id
+    }
+
+    /// D-A, test 1. The note went out with the pack, the Google channel
+    /// the files name refused it: people whose file reaches only the
+    /// channel are not told, so the old address is kept, and the card
+    /// waits on the refresh side. "Publish now" that reaches the channel
+    /// makes it safe.
+    #[test]
+    fn a_move_with_only_the_note_confirmed_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = google_relay(&ctx, &mock, true);
+        gh_key(&ctx);
+        mock.publish_freshness_fail.lock().unwrap().push("appsscript".into());
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(true), Some(true));
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "written");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back while the refresh side is not told");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert!(!card[0].safe_to_release);
+        assert_eq!(card[0].wait_on, "refresh");
+        assert!(release_kept_address(&ctx, id, "203.0.113.5", false).is_err());
+
+        mock.publish_freshness_fail.lock().unwrap().clear();
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+    }
+
+    /// D-A, test 2. The converse: the Google channel took it, the note
+    /// surely was not written. Kept; the card waits on GitHub.
+    #[test]
+    fn a_move_with_only_the_refresh_side_confirmed_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = note_helper_answer(
+            &mock,
+            1,
+            serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":false}),
+        );
+        let id = google_relay(&ctx, &mock, true);
+        gh_key(&ctx);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "not_written");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back while the note is not told");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "note_not_written");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert!(!card[0].safe_to_release);
+        assert_eq!(card[0].wait_on, "github");
+    }
+
+    /// D-A, test 3. Both carriers confirmed: given back, as today.
+    #[test]
+    fn a_move_with_both_carriers_confirmed_gives_the_old_address_back() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = google_relay(&ctx, &mock, true);
+        gh_key(&ctx);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "written");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().clone(), vec!["fip-old 203.0.113.5".to_string()]);
+        assert!(kept_of(&ctx, id).is_empty());
+        assert_eq!(out.prior_address_kept_why, "");
+    }
+
+    /// D-A, test 5, and D-B for the Google channel: no switch, the files
+    /// name the channel. It took the update: given back, as today. It may
+    /// hold it (no answer): kept, and "Publish now" can confirm it.
+    #[test]
+    fn a_google_channel_relay_with_no_switch_moves_as_before() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _id = google_relay(&ctx, &mock, false);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().clone(), vec!["fip-old 203.0.113.5".to_string()]);
+
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = google_relay(&ctx, &mock, false);
+        mock.publish_freshness_fail.lock().unwrap().push("appsscript".into());
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(true), Some(false));
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert!(!card[0].safe_to_release);
+        assert_eq!(card[0].wait_on, "refresh");
+    }
+
+    /// D-B, CUT. The note went out, but without the pack inside: its
+    /// document names the pack address, where the person uploads the file
+    /// by hand (here the pack file is not the signed one when the note is
+    /// built, so it cannot ride). That confirms nothing: the old address is
+    /// kept, and the card asks for new files.
+    #[test]
+    fn a_move_whose_note_only_names_the_pack_address_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        crate::freshness::set_pack_url(&ctx, id, "https://packs.example.com/operator-1.sbp").unwrap();
+        let pack = crate::freshness::default_signed_pack_path(&ctx, id);
+        let out = rotate_execute(
+            &ctx,
+            id,
+            RotateExecuteInput {
+                level: "L3".into(),
+                reason: "ip burned".into(),
+                new_floating_ip_id: Some("fip-new".into()),
+                ..Default::default()
+            },
+            &mut |ev| {
+                if ev.step == "sign_freshness_done" {
+                    std::fs::write(&pack, b"not the signed pack").unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(out.note_outcome, "written");
+        let d = crate::addon_notes::ready_gittag_detail(&ctx, id).unwrap();
+        assert_eq!(d.carried_pack_inside, Some(false));
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back on a note that only points at a file");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "note_no_pack");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert!(!card[0].safe_to_release);
+        assert_eq!(card[0].wait_on, "none");
+    }
+
+    /// D-B, CUT. Refresh addresses on R2 and GitHub Pages hold only a
+    /// document that names the pack address, where the person uploads
+    /// the file by hand. They took the update, and still the old address
+    /// is kept while the file is not seen at the download address. While
+    /// the look finds no file there, "Send the update" alone never makes
+    /// it safe; the card names the file (D-P5).
+    #[test]
+    fn an_r2_and_pages_relay_keeps_the_old_address_and_never_turns_safe() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        // A helper that can look and finds no file (review REV-4: the
+        // default fake has no `pack-look`, which reads `none`).
+        let _look = look_helper(&ctx, &mock, id);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back on a pointer to a file nobody checked");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "pack_not_seen");
+        for _ in 0..2 {
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert!(!card[0].safe_to_release);
+            assert_eq!(card[0].wait_on, "pack");
+            let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+            assert_eq!(r.succeeded, 2);
+        }
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+
+        // Files that name only an R2 address, or only a Pages address
+        // (an older pack): the same.
+        for url in ["https://r2.example.com/f.json", "https://o.github.io/r/f.json"] {
+            let mut k = ctx.db.kept_addresses(id).unwrap();
+            k[0].files_mirrors = Some(vec![url.to_string()]);
+            ctx.db.set_kept_addresses(id, &k).unwrap();
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert!(!card[0].safe_to_release, "{url}");
+            assert_eq!(card[0].wait_on, "pack", "{url}");
+        }
+    }
+
+    /// KEPT-GOOGLE-POINTER and KEPT-GOOGLE-FIT (P7 c): the Google channel
+    /// brings the pack only when its last upload carried the current pack
+    /// inside, as the helper said at upload time. A file that was missing
+    /// at the upload and is back later does not count (`refresh`: one
+    /// send fixes it); a pack the helper said does not fit can never
+    /// count (`none`).
+    #[test]
+    fn the_google_upload_records_whether_the_pack_rode_inside() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = google_relay(&ctx, &mock, false);
+        let facts = |ctx: &WizardCtx| {
+            let row = ctx.db.get(id).unwrap();
+            let eps = ctx.db.list_freshness_endpoints(id).unwrap();
+            pack_facts(ctx, id, &row, &eps, &signed_pack_of(ctx, id))
+        };
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(facts(&ctx).bringing, vec![GOOGLE_URL.to_string()]);
+        // The file was missing at an upload (beside a floor of other
+        // kinds, the event uploads without it): the container carried no
+        // pack. As `fold_upload` records such an upload:
+        let ep = ctx.db.list_freshness_endpoints(id).unwrap()[0].id;
+        let at = (ctx.clock)();
+        ctx.db.record_freshness_publish(ep, at, true, 0, "", "u").unwrap();
+        crate::addon_google::record_pack_upload(&ctx, id, at, "", false);
+        // The file is at hand now, with no new signing: still a pointer
+        // until one send.
+        let f = facts(&ctx);
+        assert!(f.bringing.is_empty(), "judged by the upload, not by the file now");
+        assert_eq!(f.may_bring, vec![GOOGLE_URL.to_string()]);
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: "not_told".into(),
+                    ip: "203.0.113.5".into(),
+                    fip_id: "fip-x".into(),
+                    at: 1,
+                    files_mirrors: Some(vec![GOOGLE_URL.to_string()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "refresh"));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (true, "none"));
+        // The helper says the pack did not fit: never.
+        *mock.publish_freshness_google_inside.lock().unwrap() = Some(Some(false));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let f = facts(&ctx);
+        assert!(f.bringing.is_empty() && f.may_bring.is_empty(), "{f:?}");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"));
+        // A helper before the member: not inside, and may bring again.
+        *mock.publish_freshness_google_inside.lock().unwrap() = Some(None);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "refresh"));
+    }
+
+    /// A relay on fip-new whose current pack (small, at hand) names the
+    /// Google channel, with one kept old address of kind `kind` whose
+    /// files named `files`. Returns (id, pack sha, the channel's row id).
+    fn card_relay(ctx: &WizardCtx, kind: &str, files: &[&str]) -> (i64, String, i64) {
+        use sha2::Digest;
+        let id = make_provisioned_op(ctx);
+        put_on_floating_ip(ctx, id, "fip-new", "198.51.100.8");
+        let bytes = b"a small signed pack".to_vec();
+        let sha = hex::encode(sha2::Sha256::digest(&bytes));
+        std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+        std::fs::write(crate::freshness::default_signed_pack_path(ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        google_channel(ctx, id);
+        let ep = crate::freshness::set_appsscript_endpoint(ctx, id, GOOGLE_URL).unwrap();
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: kind.into(),
+                    ip: "203.0.113.5".into(),
+                    fip_id: "fip-old".into(),
+                    at: 1,
+                    files_mirrors: Some(files.iter().map(|s| s.to_string()).collect()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (id, sha, ep)
+    }
+
+    /// The Google channel's row `ep` took an upload at `at` (or refused
+    /// it), and that upload carried the current pack inside, as
+    /// `fold_upload` records it (KEPT-GOOGLE-POINTER).
+    fn google_took(ctx: &WizardCtx, id: i64, ep: i64, at: i64, ok: bool) {
+        ctx.db.record_freshness_publish(ep, at, ok, 0, if ok { "" } else { "refused" }, if ok { "u" } else { "" }).unwrap();
+        if ok {
+            let sha = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap_or_default();
+            crate::addon_google::record_pack_upload(ctx, id, at, &sha, true);
+        }
+    }
+
+    /// The GitHub switch on, its row as a write left it.
+    fn note_row(ctx: &WizardCtx, id: i64, detail: serde_json::Value) {
+        if crate::addon_notes::note_switch(ctx, id).is_none() {
+            note_switch_on(ctx, id);
+        }
+        let row = crate::addon_notes::note_switch(ctx, id).unwrap();
+        crate::addons::set_detail(ctx, row.id, &detail).unwrap();
+    }
+
+    /// D-A, test 6. The address a standby switch left is judged by the
+    /// same rule (the switch itself decides nothing; it lists the address
+    /// with the files' refresh addresses). Note confirmed, channel not:
+    /// not safe, wait on refresh; channel confirmed, note not: wait on
+    /// GitHub; both: safe.
+    #[test]
+    fn the_address_a_standby_switch_left_follows_the_same_rule() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha, ep) = card_relay(&ctx, "standby_switch", &[GOOGLE_URL]);
+        let good = serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())});
+        note_row(&ctx, id, good.clone());
+        ctx.db.record_freshness_publish(ep, 1_700_000_200, false, 0, "refused", "").unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "refresh"));
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        let mut bad = good.clone();
+        bad["last_error"] = "network".into();
+        note_row(&ctx, id, bad);
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "github"));
+        note_row(&ctx, id, good);
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+        // An `undo_failed` entry is never made safe by the update, and its
+        // line asks for new files rather than a wait or a publish.
+        let mut k = ctx.db.kept_addresses(id).unwrap();
+        k[0].kept = "undo_failed".into();
+        ctx.db.set_kept_addresses(id, &k).unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"));
+    }
+
+    /// The `refresh` line sends the person to "Publish now". It is true
+    /// only when that publish can confirm the update. With an R2 address
+    /// beside the channel it never can (D-B2, review GB-2): every
+    /// document names the R2 address, phones ask it before the channel,
+    /// and it holds only a pointer. With or without a pack address.
+    #[test]
+    fn the_card_sends_to_publish_now_only_when_it_would_upload() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        ctx.db.record_freshness_publish(ep, 1_700_000_200, false, 0, "refused", "").unwrap();
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "refresh", "the channel alone");
+        crate::freshness::add_endpoint(
+            &ctx,
+            id,
+            crate::freshness::FreshnessEndpointInput {
+                kind: "r2".into(),
+                public_url: "https://r2.example.com/f.json".into(),
+                account_id: "acc".into(),
+                bucket: "buck".into(),
+                object_key: "f.json".into(),
+                access_key_id: "AKIA_TEST".into(),
+                secret_access_key: "shhh".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "none", "no pack address: no upload");
+        crate::freshness::set_pack_url(&ctx, id, "https://packs.example.com/operator-1.sbp").unwrap();
+        // The R2 address is asked first, and it brings the pack only when
+        // the file is seen at the download address (D-P4): the first step
+        // is the file.
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "pack", "the R2 address is asked first");
+        google_took(&ctx, id, ep, 1_700_000_300, true);
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "pack"), "the channel took it");
+    }
+
+    /// D-A, test 7: every combination, the expectation written from the
+    /// rule, not from the code. The rule: the carriers that are on are
+    /// the note (switch on) and the refresh addresses phones ask: the
+    /// ones the files name, and every configured one once phones read
+    /// any document (the files name one, or the note is on), because
+    /// every document names them (review GB-2). Safe only when at least
+    /// one is on and every one that is on is confirmed. The note is
+    /// confirmed when its last write for the current pack went through
+    /// with the pack inside. The refresh side is confirmed when every
+    /// asked address brings the pack and took the update less than 72
+    /// hours ago (S-1). The Google channel brings it when its upload
+    /// carried it inside; an R2 address only when the pack was seen at
+    /// the download address (D-P4); a removed address never (D-B2). Not
+    /// safe: `none` when a carrier that is on can never be confirmed (an
+    /// asked address no send can make bring the pack), else `pack` when
+    /// the file is not seen at the download address and an R2 address
+    /// is asked, else `github` when the note is not confirmed, else
+    /// `refresh` (D-P5).
+    #[test]
+    fn every_combination_of_carriers_follows_the_rule() {
+        const GONE: &str = "https://gone.example.com/f.json";
+        const R2: &str = "https://r2.example.com/f.json";
+        let mut cases = 0;
+        for switch in [false, true] {
+            for named in ["none", "google", "google_and_gone", "gone", "google_and_r2"] {
+                for r2_configured in [false, true] {
+                    for note in ["confirmed", "not_written", "unconfirmed", "names"] {
+                        for took in [true, false] {
+                            for seen in [false, true] {
+                                for old in [false, true] {
+                            if seen && !r2_configured {
+                                continue;
+                            }
+                            cases += 1;
+                            let files: Vec<&str> = match named {
+                                "none" => vec![],
+                                "google" => vec![GOOGLE_URL],
+                                "google_and_gone" => vec![GOOGLE_URL, GONE],
+                                "google_and_r2" => vec![GOOGLE_URL, R2],
+                                _ => vec![GONE],
+                            };
+                            let (mut ctx, _dir, _mock) = l3_ctx();
+                            let at = 1_700_000_200;
+                            if old {
+                                // The last upload is 73 hours old: its
+                                // document has expired.
+                                let now = at + 73 * 3600;
+                                ctx.clock = Arc::new(move || now);
+                            }
+                            let (id, sha, ep) = card_relay(&ctx, "not_told", &files);
+                            if r2_configured {
+                                add_r2(&ctx, id);
+                                let r2 = r2_row(&ctx, id);
+                                ctx.db.record_freshness_publish(r2.id, at, took, 0, "", "u").unwrap();
+                                if seen {
+                                    ctx.db
+                                        .set_pack_seen(
+                                            id,
+                                            &crate::operator_db::PackSeen {
+                                                pack_seen: sha.clone(),
+                                                url: "https://packs.example.com/operator-1.sbp".into(),
+                                                at,
+                                                event_at: at,
+                                                doc_sha: sha.clone(),
+                                                word: "yes".into(),
+                                            },
+                                        )
+                                        .unwrap();
+                                }
+                            }
+                            if switch {
+                                let mut d = serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())});
+                                match note {
+                                    "not_written" => d["last_error"] = "invalid_token".into(),
+                                    "unconfirmed" => d["last_error"] = "network".into(),
+                                    // Q2: the note names the download address
+                                    // without the pack inside.
+                                    "names" => {
+                                        d["carried_pack_inside"] = false.into();
+                                        d["carried_pack_url"] = "https://packs.example.com/operator-1.sbp".into();
+                                    }
+                                    _ => {}
+                                }
+                                note_row(&ctx, id, d);
+                            }
+                            google_took(&ctx, id, ep, at, took);
+
+                            let mut configured = vec![GOOGLE_URL];
+                            if r2_configured {
+                                configured.push(R2);
+                            }
+                            let mut asked = files.clone();
+                            if switch || !files.is_empty() {
+                                for u in &configured {
+                                    if !asked.contains(u) {
+                                        asked.push(u);
+                                    }
+                                }
+                            }
+                            let note_on = switch;
+                            let refresh_on = !asked.is_empty();
+                            // Q2: a note that names the download address
+                            // counts while the pack is seen there. With no
+                            // download address (no R2 here) no step can put
+                            // the file there.
+                            let note_names = note == "names";
+                            let note_ok = note == "confirmed" || (note_names && r2_configured && seen);
+                            let note_never = note_names && !r2_configured;
+                            let note_waits_pack = note_names && r2_configured && !seen;
+                            let brings = |u: &&str| *u == GOOGLE_URL || (*u == R2 && r2_configured && seen);
+                            let may = |u: &&str| *u == GOOGLE_URL || (*u == R2 && r2_configured);
+                            let refresh_ok = asked.iter().all(brings) && took && !old;
+                            let can_confirm = refresh_on && asked.iter().all(may);
+                            let pack_missing = can_confirm && asked.contains(&R2) && !seen;
+                            let want_safe =
+                                (note_on || refresh_on) && (!note_on || note_ok) && (!refresh_on || refresh_ok);
+                            let want_wait = if want_safe {
+                                None
+                            } else if !note_on && !refresh_on {
+                                Some("none")
+                            } else if (note_on && note_never) || (refresh_on && !refresh_ok && !can_confirm) {
+                                Some("none")
+                            } else if (refresh_on && !refresh_ok && pack_missing) || (note_on && note_waits_pack) {
+                                Some("pack")
+                            } else if note_on && !note_ok {
+                                Some("github")
+                            } else {
+                                Some("refresh")
+                            };
+                            let case = format!(
+                                "switch={switch} named={named} r2={r2_configured} note={note} took={took} seen={seen} old={old}"
+                            );
+                            let card = kept_address_summaries(&ctx, id).unwrap();
+                            assert_eq!(card[0].safe_to_release, want_safe, "{case}");
+                            // Rule 6: new confirmed implies confirmed at 2f4a550.
+                            if want_safe {
+                                assert!(old_confirmed(&ctx, id, Some(&files.iter().map(|s| s.to_string()).collect::<Vec<_>>())), "{case}: old rule");
+                            }
+                            assert_eq!(update_confirmed_out(&ctx, id, Some(&files.iter().map(|s| s.to_string()).collect::<Vec<_>>())), want_safe, "{case}");
+                            if let Some(w) = want_wait {
+                                assert_eq!(card[0].wait_on, w, "{case}");
+                            }
+                            if !want_safe {
+                                let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+                                assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{case}: {e}");
+                            }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 480);
+    }
+
+    /// An R2 refresh address of relay `id`, beside what it has.
+    fn add_r2(ctx: &WizardCtx, id: i64) {
+        crate::freshness::set_pack_url(ctx, id, "https://packs.example.com/operator-1.sbp").unwrap();
+        crate::freshness::add_endpoint(
+            ctx,
+            id,
+            crate::freshness::FreshnessEndpointInput {
+                kind: "r2".into(),
+                public_url: "https://r2.example.com/f.json".into(),
+                account_id: "acc".into(),
+                bucket: "buck".into(),
+                object_key: "f.json".into(),
+                access_key_id: "AKIA_TEST".into(),
+                secret_access_key: "shhh".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    /// Review RR-6. The fifth word counts only the refresh addresses the
+    /// files name: the relay's refresh addresses were replaced since the
+    /// last signing, the new ones took the update, and nobody's file
+    /// polls them. Before, the word was `mirrors_ok` ("it went out").
+    #[test]
+    fn a_not_recorded_move_counts_only_refresh_addresses_the_files_name() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        ctx.db
+            .set_freshness_mirrors_in_pack(id, r#"["r2=https://old-r2.example.com/f.json","ghpages=https://old.github.io/r/f.json"]"#)
+            .unwrap();
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+        let err = l3(&ctx, "fip-new").expect_err("the insert failed");
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+        let s = err.to_string();
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - mirrors_none: "), "{s}");
+        assert!(!s.contains("went out."), "{s}");
+        assert!(s.contains("People's apps were not told."), "{s}");
+        assert_eq!(kept_of(&ctx, id), kept("not_recorded"));
+    }
+
+    // ---------------------------------------------------------------
+    // Repair round 1 (2026-12-09): D-B2, D-C2, CARD-3, CARD-4, review
+    // GB-2, GB-6 and K-5.
+    // ---------------------------------------------------------------
+
+    /// D-B2 (reviews GB-1, K-1), the move. The files name the Google
+    /// channel AND an R2 address, and both took the update. A phone asks
+    /// R2 first, takes its pointer and stops when the pack is not there:
+    /// it never reaches the channel. So the old address is kept, and no
+    /// "Publish now" can make it safe.
+    #[test]
+    fn a_move_whose_files_name_google_and_r2_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        *mock.bind_writes_pack.lock().unwrap() = true;
+        let id = make_provisioned_op(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+        google_channel(&ctx, id);
+        add_r2(&ctx, id);
+        sign_first(&ctx, &mock, id);
+        // A helper that can look and finds no file (review REV-4: the
+        // default fake has no `pack-look`, which reads `none`).
+        let _look = look_helper(&ctx, &mock, id);
+        let named = pack_mirror_urls(&ctx.db.get(id).unwrap().freshness_mirrors_in_pack);
+        assert!(named.contains(&GOOGLE_URL.to_string()) && named.len() == 2, "{named:?}");
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back while R2 holds only a pointer");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        // The pack is not seen at the download address: the first step
+        // is the file (D-P5).
+        assert_eq!(out.prior_address_kept_why, "pack_not_seen");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "pack"));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert!(!kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+    }
+
+    /// Review GB-2 (b), the move. The files name only the Google
+    /// channel; an R2 address was added after the signing. Every document
+    /// since names it, and a phone that read one asks it first. Kept.
+    #[test]
+    fn a_move_after_an_r2_address_was_added_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = google_relay(&ctx, &mock, false);
+        // A helper that can look and finds no file (review REV-4: the
+        // default fake has no `pack-look`, which reads `none`).
+        let _look = look_helper(&ctx, &mock, id);
+        add_r2(&ctx, id);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back while phones may ask R2");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "pack_not_seen");
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "pack");
+    }
+
+    /// D-C2 (reviews GB-3, K-2) and CARD-3 (GB-4, K-4). The not-recorded
+    /// error takes its words and its sentence from the shared rule: never
+    /// "went out" while the card says not confirmed, and no promise that
+    /// Daal will say it is safe where the card's word is `none`.
+    #[test]
+    fn a_not_recorded_move_says_what_the_shared_rule_says() {
+        let fail = |ctx: &WizardCtx| {
+            TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+            let err = l3(ctx, "fip-new").expect_err("the insert failed");
+            TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+            err.to_string()
+        };
+        const PROMISE: &str = "when Daal says it is safe";
+
+        // (a) The note went out with the pack; the Google channel the
+        // files name refused it.
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = google_relay(&ctx, &mock, true);
+        gh_key(&ctx);
+        mock.publish_freshness_fail.lock().unwrap().push("appsscript".into());
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(true), Some(true));
+        let s = fail(&ctx);
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 unconfirmed mirrors_none: "), "{s}");
+        assert!(s.contains("Daal could not confirm that the update went out."), "{s}");
+        assert!(!s.contains("The update that names the new address went out."), "{s}");
+        assert!(s.contains(PROMISE), "the card waits on Publish now: {s}");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "refresh"));
+
+        // (b) R2 and Pages took it, no switch: pointers, and the pack is
+        // not seen at the download address. The card can turn safe once
+        // it is (word `pack`), so the clause stays.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        // A helper that can look and finds no file (review REV-4: the
+        // default fake has no `pack-look`, which reads `none`).
+        let _look = look_helper(&ctx, &mock, id);
+        let s = fail(&ctx);
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - mirrors_unconfirmed: "), "{s}");
+        assert!(s.contains("Daal could not confirm that the update went out."), "{s}");
+        assert!(s.contains(PROMISE), "{s}");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "pack"));
+
+        // (c) The note went out without the pack inside.
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        crate::freshness::set_pack_url(&ctx, id, "https://packs.example.com/operator-1.sbp").unwrap();
+        let pack = crate::freshness::default_signed_pack_path(&ctx, id);
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+        let err = rotate_execute(
+            &ctx,
+            id,
+            RotateExecuteInput {
+                level: "L3".into(),
+                reason: "ip burned".into(),
+                new_floating_ip_id: Some("fip-new".into()),
+                ..Default::default()
+            },
+            &mut |ev| {
+                if ev.step == "sign_freshness_done" {
+                    std::fs::write(&pack, b"not the signed pack").unwrap();
+                }
+            },
+        )
+        .expect_err("the insert failed");
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+        let s = err.to_string();
+        assert_eq!(crate::addon_notes::ready_gittag_detail(&ctx, id).unwrap().carried_pack_inside, Some(false));
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 unconfirmed -: "), "{s}");
+        assert!(!s.contains("The update that names the new address went out."), "{s}");
+        assert!(!s.contains(PROMISE), "{s}");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"));
+
+        // Confirmed: the note went out with the pack, nothing else is on.
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        let s = fail(&ctx);
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 written -: "), "{s}");
+        assert!(s.contains("The update that names the new address went out."), "{s}");
+        assert!(s.contains(PROMISE), "{s}");
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+
+        // The unfinished move: entry `undo_failed`, never safe by the rule.
+        let e = rotation_not_recorded("L3", &ctx.db.get(id).unwrap().operator_record_json, "not_tried", "not_tried", (false, true), WizardError::Pricing("x".into()));
+        assert!(!e.to_string().contains(PROMISE), "{e}");
+    }
+
+    /// A relay on fip-new whose only carrier is the GitHub note (no
+    /// refresh address anywhere), its current pack small and at hand, with
+    /// one kept old address whose files named none. Returns (id, sha).
+    fn note_only_card_relay(ctx: &WizardCtx) -> (i64, String) {
+        use sha2::Digest;
+        let id = make_provisioned_op(ctx);
+        put_on_floating_ip(ctx, id, "fip-new", "198.51.100.8");
+        let bytes = b"a small signed pack".to_vec();
+        let sha = hex::encode(sha2::Sha256::digest(&bytes));
+        std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+        std::fs::write(crate::freshness::default_signed_pack_path(ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: "not_told".into(),
+                    ip: "203.0.113.5".into(),
+                    fip_id: "fip-old".into(),
+                    at: 1,
+                    files_mirrors: Some(Vec::new()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (id, sha)
+    }
+
+    /// CARD-4 (reviews GB-5, K-3). A note-only relay whose note is not
+    /// confirmed: while the signed pack is at the app's path, the next
+    /// write can carry it (`github`). When the file is gone, no note in
+    /// the app carries it until it is back, so the word is `none`.
+    #[test]
+    fn a_note_only_relay_whose_pack_is_gone_asks_for_new_files() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_only_card_relay(&ctx);
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)()),"last_error":"network"}));
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "github"));
+        let path = crate::freshness::default_signed_pack_path(&ctx, id);
+        std::fs::write(&path, b"another file").unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"), "another file");
+        std::fs::remove_file(&path).unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"), "no file");
+        // The filler of a note written while the file was gone: the same.
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","filler_reason":"signed_pack_changed","epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "none");
+    }
+
+    /// Review K-5 (GB-8). People who cannot open the note learn nothing
+    /// from it: those with a file from before the switch, and those of an
+    /// older people generation. While any are on the row the note is
+    /// never confirmed, and the line asks for new files, which is what
+    /// brings both counts to 0.
+    #[test]
+    fn a_note_some_people_cannot_open_does_not_make_the_old_address_safe() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_only_card_relay(&ctx);
+        let good = serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())});
+        note_row(&ctx, id, good.clone());
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+        for (k, n) in [("people_before", 2), ("people_behind", 1)] {
+            let mut d = good.clone();
+            d[k] = n.into();
+            note_row(&ctx, id, d);
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"), "{k}");
+            let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+            assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{k}: {e}");
+        }
+    }
+
+    /// Review K-5, the move. A note-only relay whose note goes out with
+    /// the pack, while two people hold a file from before the switch:
+    /// the old address is kept, not given back.
+    #[test]
+    fn a_move_on_a_note_some_people_cannot_open_keeps_the_old_address() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        let sw = crate::addon_notes::note_switch(&ctx, id).unwrap();
+        let mut d = sw.detail.clone();
+        d["people_before"] = 2.into();
+        crate::addons::set_detail(&ctx, sw.id, &d).unwrap();
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "written");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "given back while people cannot open the note");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "note_people_need_files");
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "none");
+    }
+
+    // ---------------------------------------------------------------
+    // Repair round 2 (2026-12-09): review RR-1. A refresh address phones
+    // adopted stays asked while its last document can verify, even when
+    // the floor is lost or the address is removed.
+    // ---------------------------------------------------------------
+
+    /// The R2 refresh address of relay `id`, as stored.
+    fn r2_row(ctx: &WizardCtx, id: i64) -> crate::operator_db::FreshnessEndpointRow {
+        ctx.db.list_freshness_endpoints(id).unwrap().into_iter().find(|e| e.kind == "r2").unwrap()
+    }
+
+    /// Review RR-1, the rule itself. Once phones can read a document, a
+    /// configured address uploaded to within the document's life is
+    /// asked even below the floor (b), and so is a removed one (a, c).
+    /// After that life, or when phones read no document, neither is.
+    #[test]
+    fn a_refresh_address_stays_asked_while_its_last_document_can_verify() {
+        let ep = |kind: &str, url: &str, at: i64| crate::operator_db::FreshnessEndpointRow {
+            id: 1,
+            operator_id: 1,
+            kind: kind.into(),
+            position: 0,
+            public_base_url: url.into(),
+            account_id: String::new(),
+            bucket: String::new(),
+            key_prefix: String::new(),
+            gh_owner: String::new(),
+            gh_repo: String::new(),
+            gh_path_prefix: String::new(),
+            gh_branch: String::new(),
+            secret_alias: String::new(),
+            created_unix: 0,
+            last_publish_at_unix: at,
+            last_publish_ok: true,
+            last_publish_status: 0,
+            last_publish_detail: String::new(),
+            last_published_url: String::new(),
+        };
+        let life = crate::freshness::MIRROR_DOCUMENT_MAX_LIFE_SECS;
+        let now = 1_800_000_000;
+        const R2: &str = "https://r2.example.com/f.json";
+        const PAGES: &str = "https://o.github.io/r/f.json";
+        let r2_recent = vec![ep("r2", R2, now - 3600)];
+        assert_eq!(polled_refresh_urls(&[], true, &r2_recent, &[], now), vec![R2.to_string()], "below the floor, recent");
+        let r2_old = vec![ep("r2", R2, now - life - 1)];
+        assert!(polled_refresh_urls(&[], true, &r2_old, &[], now).is_empty(), "below the floor, expired");
+        let never = vec![ep("r2", R2, 0)];
+        assert!(polled_refresh_urls(&[], true, &never, &[], now).is_empty(), "never uploaded");
+        let gone = |at: i64| vec![crate::operator_db::RemovedRefresh { removed_refresh: PAGES.into(), at }];
+        assert_eq!(polled_refresh_urls(&[], true, &[], &gone(now - life), now), vec![PAGES.to_string()], "removed, recent");
+        assert!(polled_refresh_urls(&[], true, &[], &gone(now - life - 1), now).is_empty(), "removed, expired");
+        assert!(polled_refresh_urls(&[], false, &r2_recent, &gone(now), now).is_empty(), "phones read no document");
+        assert_eq!(
+            polled_refresh_urls(&[GOOGLE_URL.to_string()], false, &r2_recent, &gone(now), now),
+            vec![GOOGLE_URL.to_string(), R2.to_string(), PAGES.to_string()],
+            "the files name one"
+        );
+    }
+
+    /// Review RR-1 (a), the card. The files name the Google channel, an
+    /// R2 address was added later and took a document: kept, `none`.
+    /// The person removes the R2 address. Its document stays up and
+    /// phones that adopted it stop there, so the card stays not safe
+    /// and the plain give-back is refused until that document expired.
+    #[test]
+    fn removing_a_refresh_address_does_not_make_the_old_address_safe() {
+        let (mut ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        add_r2(&ctx, id);
+        let r2 = r2_row(&ctx, id);
+        ctx.db.record_freshness_publish(r2.id, 1_700_000_200, true, 0, "", "u").unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "pack"));
+        crate::freshness::delete_endpoint(&ctx, r2.id).unwrap();
+        assert!(ctx.db.list_freshness_endpoints(id).unwrap().iter().all(|e| e.kind != "r2"));
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"), "R2 just removed");
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        // The removed address survives a write of the kept list.
+        let k = ctx.db.kept_addresses(id).unwrap();
+        ctx.db.set_kept_addresses(id, &k).unwrap();
+        assert!(!kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release, "after a kept-list write");
+        // Past the life of its last document no phone takes it: the
+        // phone goes on to the channel, which took the update.
+        let later = 1_700_000_200 + crate::freshness::MIRROR_DOCUMENT_MAX_LIFE_SECS + 1;
+        ctx.clock = Arc::new(move || later);
+        // The channel's own document of that time has expired too (S-1):
+        // one more send, and the card is safe.
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "refresh"));
+        google_took(&ctx, id, ep, later, true);
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release, "the R2 document expired");
+    }
+
+    /// Review RR-1 (b), the card. The kinds fall under the floor while a
+    /// configured R2 address still holds a recent pointer: not safe.
+    #[test]
+    fn an_r2_address_below_the_floor_with_a_recent_document_keeps_the_card_unsafe() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_only_card_relay(&ctx);
+        let good = serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())});
+        note_row(&ctx, id, good);
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release, "the note alone");
+        add_r2(&ctx, id);
+        let kinds: Vec<String> = ctx.db.list_freshness_endpoints(id).unwrap().into_iter().map(|e| e.kind).collect();
+        assert!(!crate::freshness::meets_mirror_floor(&kinds.iter().map(String::as_str).collect::<Vec<_>>()), "{kinds:?}");
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release, "R2 never uploaded to");
+        let r2 = r2_row(&ctx, id);
+        ctx.db.record_freshness_publish(r2.id, 1_700_000_000, true, 0, "", "u").unwrap();
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"));
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+    }
+
+    /// Review RR-1 (c), the move. A note-only relay had an R2 address
+    /// that took a document, and the person removed it before the move.
+    /// The note goes out with the pack, yet phones that adopted R2 ask
+    /// it first: the old address is kept. Without an upload there, the
+    /// same move gives it back as before.
+    #[test]
+    fn a_move_after_a_refresh_address_was_removed_keeps_the_old_address() {
+        for uploaded in [true, false] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _seen = sign_freshness_helper(&mock);
+            let id = signed_note_relay(&ctx, &mock);
+            gh_key(&ctx);
+            add_r2(&ctx, id);
+            let r2 = r2_row(&ctx, id);
+            if uploaded {
+                ctx.db.record_freshness_publish(r2.id, 1_700_000_000, true, 0, "", "u").unwrap();
+            }
+            crate::freshness::delete_endpoint(&ctx, r2.id).unwrap();
+            let out = l3(&ctx, "fip-new").unwrap();
+            assert_eq!(out.note_outcome, "written", "uploaded={uploaded}");
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            if uploaded {
+                assert!(released.is_empty(), "given back while phones may ask the removed R2: {released:?}");
+                assert_eq!(kept_of(&ctx, id), kept("not_told"));
+                assert_eq!(kept_address_summaries(&ctx, id).unwrap()[0].wait_on, "none");
+            } else {
+                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                assert!(kept_of(&ctx, id).is_empty());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // The pack seen at the download address (PACK-FETCH, decisions D-P1
+    // to D-P7 of 2026-12-09).
+    // ---------------------------------------------------------------
+
+    /// What the fake helper's `pack-look` answers.
+    #[derive(Clone, Debug)]
+    enum Look {
+        /// The relay's current signed pack (its hash read at the call).
+        Seen,
+        /// Another file.
+        Other,
+        /// No file: one of the helper's words.
+        Word(&'static str),
+        /// The helper dies with no answer.
+        Dies,
+    }
+
+    /// A fake helper that knows only `pack-look`, answering for relay
+    /// `id` what `answer` holds at the time of the call. `hook` runs at
+    /// each look, before the answer.
+    fn look_helper_with(
+        ctx: &WizardCtx,
+        mock: &MockRunner,
+        id: i64,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) -> Arc<std::sync::Mutex<Look>> {
+        let answer = Arc::new(std::sync::Mutex::new(Look::Word("not_found")));
+        let a2 = answer.clone();
+        let db = ctx.db.clone();
+        let mut hook = hook;
+        *mock.addon_reply.lock().unwrap() = Some(Box::new(move |args, _| {
+            if args.first().map(String::as_str) != Some("pack-look") {
+                return Err(crate::cli_bridge::BridgeError::SubprocessFailed {
+                    rc: 2,
+                    stderr: format!("unknown subcommand {:?}\n", args.first().cloned().unwrap_or_default()),
+                });
+            }
+            if let Some(h) = hook.as_mut() {
+                h();
+            }
+            let out = match a2.lock().unwrap().clone() {
+                Look::Seen => {
+                    let sha = db.get(id).unwrap().signed_sbp_sha256.unwrap_or_default();
+                    serde_json::json!({"ok":true,"sha256":sha,"size":100})
+                }
+                Look::Other => serde_json::json!({"ok":true,"sha256":"c".repeat(64),"size":5}),
+                Look::Word(w) => serde_json::json!({"ok":false,"reason":w}),
+                Look::Dies => {
+                    return Err(crate::cli_bridge::BridgeError::SubprocessFailed { rc: -1, stderr: String::new() })
+                }
+            };
+            Ok(out.to_string().into_bytes())
+        }));
+        answer
+    }
+
+    fn look_helper(ctx: &WizardCtx, mock: &MockRunner, id: i64) -> Arc<std::sync::Mutex<Look>> {
+        look_helper_with(ctx, mock, id, None)
+    }
+
+    fn set_look(a: &Arc<std::sync::Mutex<Look>>, l: Look) {
+        *a.lock().unwrap() = l;
+    }
+
+    /// How many times the helper was asked to look.
+    fn looks(mock: &MockRunner) -> usize {
+        mock.addon_calls.lock().unwrap().iter().filter(|a| a.first().map(String::as_str) == Some("pack-look")).count()
+    }
+
+    fn card_of(ctx: &WizardCtx, id: i64) -> (bool, String) {
+        let c = kept_address_summaries(ctx, id).unwrap();
+        (c[0].safe_to_release, c[0].wait_on.clone())
+    }
+
+    /// THE RULE AT 2f4a550, in this test's own words, for the hard
+    /// requirement (rule 6): the update was confirmed out when the GitHub
+    /// note's last write went through and carried a document for the
+    /// current pack, or when some refresh address the files named took a
+    /// document at or after the signing. A new "confirmed" must imply
+    /// this.
+    fn old_confirmed(ctx: &WizardCtx, id: i64, files: Option<&[String]>) -> bool {
+        let row = ctx.db.get(id).unwrap();
+        let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+        if sha.is_empty() {
+            return false;
+        }
+        if let Some(d) = crate::addon_notes::ready_gittag_detail(ctx, id) {
+            if d.last_error.is_empty()
+                && d.carried_document
+                && !d.carried_pack_sha.is_empty()
+                && d.carried_pack_sha.eq_ignore_ascii_case(&sha)
+            {
+                return true;
+            }
+        }
+        let named: Vec<String> = match files {
+            Some(f) => f.to_vec(),
+            None => pack_mirror_urls(&row.freshness_mirrors_in_pack),
+        };
+        let signed_at = row.signed_sbp_at_unix.unwrap_or(i64::MAX);
+        ctx.db.list_freshness_endpoints(id).unwrap().iter().any(|e| {
+            e.last_publish_ok && e.last_publish_at_unix >= signed_at && named.contains(&e.public_base_url)
+        })
+    }
+
+    /// The card says safe only where the rule at 2f4a550 also said safe.
+    fn assert_old_rule_holds(ctx: &WizardCtx, id: i64, case: &str) {
+        for k in ctx.db.kept_addresses(id).unwrap() {
+            let (confirmed, _, _) = kept_verdict(ctx, id, &k);
+            if confirmed {
+                assert!(old_confirmed(ctx, id, k.files_mirrors.as_deref()), "{case}: new confirmed, old not");
+            }
+        }
+    }
+
+    /// An R2 and Pages relay moved once while the file was not at the
+    /// download address: the old address is kept and waits on `pack`.
+    fn pointer_relay(ctx: &WizardCtx, mock: &MockRunner) -> (i64, Arc<std::sync::Mutex<Look>>) {
+        let id = mirror_relay(ctx, mock);
+        let look = look_helper(ctx, mock, id);
+        let out = l3(ctx, "fip-new").unwrap();
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(kept_of(ctx, id), kept("not_told"));
+        assert_eq!(out.prior_address_kept_why, "pack_not_seen");
+        assert_eq!(card_of(ctx, id), (false, "pack".to_string()));
+        (id, look)
+    }
+
+    /// From [`pointer_relay`]: the file is put in place and the update
+    /// sent. Safe.
+    fn pointer_relay_safe(ctx: &WizardCtx, mock: &MockRunner) -> (i64, Arc<std::sync::Mutex<Look>>) {
+        let (id, look) = pointer_relay(ctx, mock);
+        set_look(&look, Look::Seen);
+        let r = crate::freshness::publish(ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "yes");
+        assert_eq!(card_of(ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(ctx, id, "pointer relay, safe");
+        (id, look)
+    }
+
+    /// D-P4: an R2 or Pages address brings the pack while the pack is
+    /// seen: same hash, same address, and the element recorded the
+    /// address's last upload. Each of the three going stale makes it not
+    /// seen, with no extra write.
+    #[test]
+    fn a_pointer_brings_the_pack_only_while_it_is_seen() {
+        // A new signing.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay_safe(&ctx, &mock);
+        ctx.db.record_signed_sbp(id, &"d".repeat(64), "rp-x", L3_NOW).unwrap();
+        assert!(!card_of(&ctx, id).0, "a new signing");
+        // A changed download address: the file must be put there.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay_safe(&ctx, &mock);
+        crate::freshness::set_pack_url(&ctx, id, "https://packs2.example.com/operator-1.sbp").unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "a changed address");
+        // An upload the element did not record: its document may name
+        // another address.
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay_safe(&ctx, &mock);
+        ctx.clock = Arc::new(|| L3_NOW + 10);
+        let r2 = r2_row(&ctx, id);
+        ctx.db.record_freshness_publish(r2.id, L3_NOW + 5, true, 0, "", "u").unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()), "an upload not recorded");
+        // The listing looked at nothing.
+        assert_eq!(looks(&mock), 2, "the move's look and the send's look only");
+    }
+
+    /// S-1: on the card an address took the update only while the
+    /// document of its last upload lives (72 hours). For a pointer with
+    /// the pack seen and for the Google channel alike. One send clears it.
+    #[test]
+    fn took_ends_when_the_document_expires() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay_safe(&ctx, &mock);
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+
+        let (mut ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        assert!(card_of(&ctx, id).0);
+        let later = 1_700_000_200 + 73 * 3600;
+        ctx.clock = Arc::new(move || later);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        google_took(&ctx, id, ep, later, true);
+        assert!(card_of(&ctx, id).0);
+    }
+
+    /// D-P5: the word names the first step, and never a step that
+    /// cannot work.
+    #[test]
+    fn the_wait_word_names_the_first_step() {
+        // File seen, and an endpoint added after the last send: `refresh`.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay_safe(&ctx, &mock);
+        google_channel(&ctx, id);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        // No download address: `none`.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay(&ctx, &mock);
+        crate::freshness::set_pack_url(&ctx, id, "").unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "no download address");
+        // An address no phone can use: `none`.
+        crate::freshness::set_pack_url(&ctx, id, "https://packs.example.com/a b.sbp").unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "an unusable address");
+        // The pack neither at hand nor seen: the app cannot hand it over.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay(&ctx, &mock);
+        std::fs::remove_file(crate::freshness::default_signed_pack_path(&ctx, id)).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "no pack at hand");
+        // A removed address phones may still ask: `none`.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _) = pointer_relay(&ctx, &mock);
+        ctx.db
+            .add_removed_refresh(
+                id,
+                crate::operator_db::RemovedRefresh { removed_refresh: "https://gone.example.com/f.json".into(), at: L3_NOW },
+            )
+            .unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "a removed address");
+        // After a redirect answer the step cannot work at this address:
+        // `none`. After the address changes, `pack` again.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Word("redirect"));
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "redirect");
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "after a redirect");
+        crate::freshness::set_pack_url(&ctx, id, "https://packs2.example.com/operator-1.sbp").unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "a new address");
+        // too_big stays `pack`: the right file there works.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Word("too_big"));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "too big");
+    }
+
+    /// D-P5: following the words in turn ends at safe, with no word twice.
+    #[test]
+    fn following_the_wait_words_ends_at_safe() {
+        for with_note in [false, true] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let (id, look) = pointer_relay(&ctx, &mock);
+            let good = |ctx: &WizardCtx| {
+                let sha = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap();
+                serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())})
+            };
+            if with_note {
+                let mut bad = good(&ctx);
+                bad["last_error"] = "network".into();
+                note_row(&ctx, id, bad);
+            }
+            let mut said: Vec<String> = Vec::new();
+            for _ in 0..4 {
+                let (safe, word) = card_of(&ctx, id);
+                if safe {
+                    break;
+                }
+                assert!(!said.contains(&word), "with_note={with_note}: {word} twice: {said:?}");
+                said.push(word.clone());
+                match word.as_str() {
+                    "pack" => {
+                        set_look(&look, Look::Seen);
+                        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+                    }
+                    "github" => note_row(&ctx, id, good(&ctx)),
+                    "refresh" => {
+                        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+                    }
+                    other => panic!("with_note={with_note}: a word with no step: {other} after {said:?}"),
+                }
+            }
+            assert!(card_of(&ctx, id).0, "with_note={with_note}: not safe after {said:?}");
+            assert_eq!(said[0], "pack", "with_note={with_note}: the file comes first");
+            assert_old_rule_holds(&ctx, id, "followed the words");
+        }
+    }
+
+    /// D-P3: a move on a relay whose file is already at the download
+    /// address gives the old address back at once.
+    #[test]
+    fn a_move_with_the_file_in_place_gives_the_old_address_back() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Seen);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(out.prior_address_kept.is_none(), "{:?}", out.prior_address_kept_why);
+        assert!(kept_of(&ctx, id).is_empty());
+        assert!(mock.release_fip_calls.lock().unwrap()[0].starts_with("fip-old "));
+        assert!(old_confirmed(&ctx, id, None), "the rule at 2f4a550 also gave it back");
+        assert_eq!(looks(&mock), 1);
+    }
+
+    /// The file is not there after the move (the usual case: the pack is
+    /// new): kept, why `pack_not_seen`, word `pack`.
+    #[test]
+    fn a_move_with_the_file_not_in_place_keeps_it() {
+        for answer in [Look::Word("not_found"), Look::Other, Look::Word("wrong_answer")] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            let look = look_helper(&ctx, &mock, id);
+            set_look(&look, answer.clone());
+            let out = l3(&ctx, "fip-new").unwrap();
+            assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "{answer:?}");
+            assert_eq!(kept_of(&ctx, id), kept("not_told"), "{answer:?}");
+            // `wrong_answer` (a 403 from a bucket not public yet) keeps
+            // `pack` too (review H-1): the host can be fixed.
+            assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "{answer:?}");
+            assert_eq!(out.prior_address_kept_why, "pack_not_seen", "{answer:?}");
+        }
+    }
+
+    /// D-P3: a failed look never fails or undoes a move.
+    #[test]
+    fn a_failed_look_does_not_undo_a_move() {
+        for answer in [Look::Word("network"), Look::Dies] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            let look = look_helper(&ctx, &mock, id);
+            set_look(&look, answer.clone());
+            let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("{answer:?}: {e}"));
+            assert!(out.warnings.is_empty(), "{answer:?}: {:?}", out.warnings);
+            assert_eq!(kept_of(&ctx, id), kept("not_told"), "{answer:?}");
+            assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "{answer:?}");
+        }
+        // The default fake helper has no `pack-look`: the same.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        l3(&ctx, "fip-new").unwrap();
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+    }
+
+    /// L2: the app-open pass looks while a kept address waits on the file,
+    /// and only when a look can change the card.
+    #[test]
+    fn the_app_open_pass_looks_while_a_kept_address_waits_on_the_pack() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Seen);
+        let n = looks(&mock);
+        // The move looked a moment ago: not again within 10 minutes.
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (0, n));
+        ctx.clock = Arc::new(|| L3_NOW + 700);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (1, n + 1));
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the pass");
+        // Nothing waits now: no look.
+        ctx.clock = Arc::new(|| L3_NOW + 1400);
+        crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(looks(&mock), n + 1);
+
+        // Not after the address changed: no document names the new one.
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Seen);
+        crate::freshness::set_pack_url(&ctx, id, "https://packs2.example.com/operator-1.sbp").unwrap();
+        ctx.clock = Arc::new(|| L3_NOW + 700);
+        let n = looks(&mock);
+        crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(looks(&mock), n, "the address changed");
+
+        // Not on documents older than 72 hours: no phone takes them.
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (_id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Seen);
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        let n = looks(&mock);
+        crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(looks(&mock), n, "the documents expired");
+
+        // An event stopped after its upload, before its look (the app was
+        // killed during the notes): the element is recorded, never looked.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        let mut e = ctx.db.pack_seen(id).unwrap().unwrap();
+        e.pack_seen.clear();
+        e.word.clear();
+        e.at = 0;
+        ctx.db.set_pack_seen(id, &e).unwrap();
+        set_look(&look, Look::Seen);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(rep.packs_seen, 1);
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+    }
+
+    /// L3: a plain give-back that rests on the file seen looks again, and
+    /// goes on only on a fresh `yes`.
+    #[test]
+    fn the_give_back_needs_a_fresh_yes() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay_safe(&ctx, &mock);
+        let calls0 = mock.release_fip_calls.lock().unwrap().len();
+        // No answer: refused, the fact unchanged, no release call.
+        let before = ctx.db.pack_seen(id).unwrap();
+        for answer in [Look::Word("network"), Look::Dies] {
+            set_look(&look, answer.clone());
+            let n = looks(&mock);
+            let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+            // The look's word rides in the text (review W-3), never the
+            // address.
+            let want = match answer {
+                Look::Word(w) => format!("{E_ADDRESS_STILL_NEEDED}: look={w}: "),
+                _ => format!("{E_ADDRESS_STILL_NEEDED}: look=helper: "),
+            };
+            assert!(e.to_string().starts_with(&want), "{answer:?}: {e}");
+            assert!(!e.to_string().contains("packs.example.com"), "{e}");
+            assert_eq!(looks(&mock), n + 1, "{answer:?}");
+            assert_eq!(ctx.db.pack_seen(id).unwrap(), before, "{answer:?}");
+            assert_eq!(mock.release_fip_calls.lock().unwrap().len(), calls0, "{answer:?}");
+        }
+        let calls_before = mock.release_fip_calls.lock().unwrap().len();
+        // Another file there now: refused, and the card says so.
+        set_look(&look, Look::Other);
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()));
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), calls_before);
+        // The file back, sent, and a fresh yes: released.
+        set_look(&look, Look::Seen);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let n = looks(&mock);
+        let r = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap();
+        assert_eq!(r.code, "released");
+        assert_eq!(looks(&mock), n + 1);
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), calls_before + 1);
+
+        // `anyway`: no look.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        let n = looks(&mock);
+        release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+        assert_eq!(looks(&mock), n);
+        // `leaked_new` and `release_failed`: released with no look.
+        for kind in ["leaked_new", "release_failed"] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let (id, look) = pointer_relay_safe(&ctx, &mock);
+            set_look(&look, Look::Word("network"));
+            let mut k = ctx.db.kept_addresses(id).unwrap();
+            k[0].kept = kind.into();
+            ctx.db.set_kept_addresses(id, &k).unwrap();
+            let n = looks(&mock);
+            assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "released", "{kind}");
+            assert_eq!(looks(&mock), n, "{kind}");
+        }
+        // `undo_failed`: refused as today, with no look.
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay_safe(&ctx, &mock);
+        let mut k = ctx.db.kept_addresses(id).unwrap();
+        k[0].kept = "undo_failed".into();
+        ctx.db.set_kept_addresses(id, &k).unwrap();
+        let n = looks(&mock);
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        assert_eq!(looks(&mock), n);
+    }
+
+    /// L4: the Relays page never waits on the network.
+    #[test]
+    fn the_listing_never_calls_the_helper() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        let n = mock.addon_calls.lock().unwrap().len();
+        for _ in 0..3 {
+            kept_address_summaries(&ctx, id).unwrap();
+        }
+        assert_eq!(mock.addon_calls.lock().unwrap().len(), n);
+    }
+
+    /// Rule 6, the hard requirement: wherever the new rule confirms, on
+    /// the card or at the move, the rule at 2f4a550 confirmed too. The
+    /// table test `every_combination_of_carriers_follows_the_rule` checks
+    /// the card in every combination; this one walks the pack-seen paths.
+    #[test]
+    fn new_confirmed_implies_confirmed_at_2f4a550() {
+        // The card, every state the pointer relay passes through.
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        assert_old_rule_holds(&ctx, id, "kept");
+        for answer in [Look::Other, Look::Word("not_found"), Look::Seen] {
+            set_look(&look, answer.clone());
+            crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+            assert_old_rule_holds(&ctx, id, &format!("after {answer:?}"));
+        }
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_old_rule_holds(&ctx, id, "documents expired");
+        // The move: a give-back happens only where the old rule confirms.
+        for answer in [Look::Seen, Look::Other, Look::Word("network")] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            let look = look_helper(&ctx, &mock, id);
+            set_look(&look, answer.clone());
+            l3(&ctx, "fip-new").unwrap();
+            if !mock.release_fip_calls.lock().unwrap().is_empty() {
+                assert!(old_confirmed(&ctx, id, None), "{answer:?}");
+            }
+        }
+    }
+
+    /// KEPT-SWITCH-REMOVED (GB-7, RR-3): an address kept while the GitHub
+    /// switch was on stays unsafe when the switch goes later, whatever the
+    /// refresh side says: files made then name the note. An entry without
+    /// the fact reads the switch as it is now.
+    #[test]
+    fn a_switch_removed_after_the_keep_never_confirms_the_note() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()), "no fact: as today");
+        let mut k = ctx.db.kept_addresses(id).unwrap();
+        k[0].note_on = true;
+        ctx.db.set_kept_addresses(id, &k).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "the switch is gone");
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        // The switch on again and its note confirmed: safe.
+        let sha = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap();
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert!(card_of(&ctx, id).0);
+    }
+
+    /// KEPT-SWITCH-REMOVED, the move: the kept entry says whether the
+    /// switch was on.
+    #[test]
+    fn a_kept_entry_records_whether_the_switch_was_on() {
+        let (ctx, _dir, mock) = l3_ctx();
+        // The note write fails: kept.
+        let _seen = note_helper_answer(
+            &mock,
+            1,
+            serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":true}),
+        );
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        l3(&ctx, "fip-new").unwrap();
+        let k = ctx.db.kept_addresses(id).unwrap();
+        assert_eq!(k.len(), 1);
+        assert!(k[0].note_on);
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        l3(&ctx, "fip-new").unwrap();
+        assert!(!ctx.db.kept_addresses(id).unwrap()[0].note_on);
+    }
+
+    /// NOT-RECORDED-SHORT-WORD (RR-5): every address the files name took
+    /// the update and the rule does not confirm (an R2 address added
+    /// since, which the floor counts): `mirrors_unconfirmed`, not
+    /// `mirrors_short`.
+    #[test]
+    fn a_not_recorded_move_whose_named_addresses_all_took_is_not_short() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = google_relay(&ctx, &mock, false);
+        add_r2(&ctx, id);
+        mock.publish_freshness_fail.lock().unwrap().push("r2".into());
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(true), Some(true));
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+        let err = l3(&ctx, "fip-new").expect_err("the insert failed");
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+        let s = err.to_string();
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - mirrors_unconfirmed: "), "{s}");
+    }
+
+    /// KEPT-PACK-EXPIRED (RR-6): a pack past its end date confirms
+    /// nothing, a note already confirmed for it included. Both refresh
+    /// lists are empty for it. A missing file reads as before.
+    #[test]
+    fn a_pack_past_its_end_date_confirms_nothing() {
+        use std::io::Write;
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        // A real small pack: a zip whose manifest names its end date,
+        // before the clock (L3_NOW is November 2023).
+        let opt = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zw.start_file("manifest.json", opt).unwrap();
+        zw.write_all(br#"{"bundle":{"id":"b-old","expires_at":"2023-01-01T00:00:00Z"}}"#).unwrap();
+        let bytes = zw.finish().unwrap().into_inner();
+        let sha = {
+            use sha2::Digest;
+            hex::encode(sha2::Sha256::digest(&bytes))
+        };
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &sha, "rp-old", 1_700_000_100).unwrap();
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let row = ctx.db.get(id).unwrap();
+        let eps = ctx.db.list_freshness_endpoints(id).unwrap();
+        let f = pack_facts(&ctx, id, &row, &eps, &signed_pack_of(&ctx, id));
+        assert!(f.bringing.is_empty() && f.may_bring.is_empty(), "{f:?}");
+        // The same pack with an end date after the clock: safe.
+        let opt = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zw.start_file("manifest.json", opt).unwrap();
+        zw.write_all(br#"{"bundle":{"id":"b-new","expires_at":"2030-01-01T00:00:00Z"}}"#).unwrap();
+        let bytes = zw.finish().unwrap().into_inner();
+        let sha = {
+            use sha2::Digest;
+            hex::encode(sha2::Sha256::digest(&bytes))
+        };
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &sha, "rp-new", 1_700_000_100).unwrap();
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert!(card_of(&ctx, id).0);
+    }
+
+    /// Review REV-1: the documents of the last upload must name the
+    /// CURRENT pack. A re-signing dated at or before that upload (a clock
+    /// that moved back, a re-sign in the same second, a pack row put
+    /// back) leaves documents that name the older pack. A phone reads
+    /// one, fetches the download address, gets the new file, sees a hash
+    /// that does not match and stops. So the file seen there brings
+    /// nothing until the next send.
+    #[test]
+    fn a_pointer_counts_only_for_documents_that_name_the_current_pack() {
+        use sha2::Digest;
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay_safe(&ctx, &mock);
+        let last = r2_row(&ctx, id).last_publish_at_unix;
+        let bytes = b"the pack signed again".to_vec();
+        let new_sha = hex::encode(sha2::Sha256::digest(&bytes));
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &new_sha, "rp-back", last - 1).unwrap();
+        set_look(&look, Look::Seen);
+        ctx.clock = Arc::new(move || last + 700);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(rep.packs_seen, 0, "a look cannot change the card");
+        // Even with the new file seen there, the card is not safe.
+        assert_eq!(crate::freshness::look_for_pack(&ctx, id, "https://packs.example.com/operator-1.sbp", &new_sha), "yes");
+        let (safe, word) = card_of(&ctx, id);
+        assert!(!safe, "documents naming the older pack brought the new one");
+        // The file is seen; only a send that names it is missing.
+        assert_eq!(word, "refresh");
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        // One send writes documents that name it: safe.
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the send");
+    }
+
+    /// A signed pack whose copy at the app's path changed: "Send the
+    /// update" refuses (`signed_pack_changed`), so the card must not ask
+    /// for a send. Before, a seen file with an expired document read
+    /// `refresh`, and each send was refused.
+    #[test]
+    fn a_changed_pack_copy_does_not_ask_for_a_send() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay_safe(&ctx, &mock);
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), b"not the signed pack").unwrap();
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.blocked_reason, "signed_pack_changed");
+    }
+
+    /// Review H-1: a 403 (a bucket whose public access is not on yet, a
+    /// bot wall) erases the seen fact but keeps the word `pack`: turning
+    /// access on works, and the app-open pass looks again 10 minutes on.
+    #[test]
+    fn a_refused_look_keeps_the_word_pack_and_the_pass_looks_again() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Word("wrong_answer"));
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "wrong_answer");
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()));
+        let n = looks(&mock);
+        set_look(&look, Look::Seen);
+        ctx.clock = Arc::new(|| L3_NOW + 700);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (1, n + 1));
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the pass");
+    }
+
+    /// Review REV-4: a helper without `pack-look` can never make the file
+    /// seen, so the card does not ask for the file (`none`). It keeps a
+    /// fact seen before. A helper that knows the verb clears it.
+    #[test]
+    fn a_helper_that_cannot_look_does_not_ask_for_the_file() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        *mock.addon_reply.lock().unwrap() = None;
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "helper_too_old");
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Seen);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        // A seen fact stays seen with an old helper.
+        *mock.addon_reply.lock().unwrap() = None;
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "helper_too_old");
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        // A helper that knows the verb but has no answer clears the word.
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Word("network"));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(ctx.db.pack_seen(id).unwrap().unwrap().word, "");
+    }
+
+    /// Review W-4: a signed pack over the phone's cap answers `too_big` at
+    /// any download address, so the card does not ask for it there.
+    #[test]
+    fn a_pack_over_the_phones_cap_is_not_asked_for() {
+        use sha2::Digest;
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        let big = vec![7u8; (crate::freshness::PHONE_PACK_MAX_BYTES + 1) as usize];
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &big).unwrap();
+        ctx.db.record_signed_sbp(id, &hex::encode(sha2::Sha256::digest(&big)), "rp-big", L3_NOW).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "too big");
+        let small = vec![7u8; 1000];
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &small).unwrap();
+        ctx.db.record_signed_sbp(id, &hex::encode(sha2::Sha256::digest(&small)), "rp-small", L3_NOW).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "fits");
+    }
+
+    /// Review W-1: the Google channel may bring the pack only while the
+    /// signed pack is at hand. An earlier upload with the pack inside does
+    /// not count once its document expired: a send with no pack uploads
+    /// nothing to the channel alone, so `refresh` would loop.
+    #[test]
+    fn the_google_channel_may_bring_the_pack_only_with_it_at_hand() {
+        let (mut ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        assert!(card_of(&ctx, id).0);
+        std::fs::remove_file(crate::freshness::default_signed_pack_path(&ctx, id)).unwrap();
+        let later = 1_700_000_200 + 73 * 3600;
+        ctx.clock = Arc::new(move || later);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.blocked_reason, "no_pack_url", "the send uploads nothing");
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+    }
+
+    /// KEPT-PACK-EXPIRED, the note alone (review W-2): no refresh address,
+    /// so only the note's clause decides. A note confirmed for a pack past
+    /// its end date confirms nothing; the same note for a pack still in
+    /// date does.
+    #[test]
+    fn a_note_for_a_pack_past_its_end_date_confirms_nothing() {
+        use std::io::Write;
+        for (end, want_safe) in [("2023-01-01T00:00:00Z", false), ("2030-01-01T00:00:00Z", true)] {
+            let (ctx, _dir, _mock) = l3_ctx();
+            let id = make_provisioned_op(&ctx);
+            put_on_floating_ip(&ctx, id, "fip-new", "198.51.100.8");
+            let opt = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zw.start_file("manifest.json", opt).unwrap();
+            zw.write_all(format!(r#"{{"bundle":{{"id":"b","expires_at":"{end}"}}}}"#).as_bytes()).unwrap();
+            let bytes = zw.finish().unwrap().into_inner();
+            let sha = {
+                use sha2::Digest;
+                hex::encode(sha2::Sha256::digest(&bytes))
+            };
+            std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+            std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &bytes).unwrap();
+            ctx.db.record_signed_sbp(id, &sha, "rp-n", 1_700_000_100).unwrap();
+            ctx.db
+                .add_kept_address(
+                    id,
+                    crate::operator_db::KeptAddress {
+                        kept: "not_told".into(),
+                        ip: "203.0.113.5".into(),
+                        fip_id: "fip-old".into(),
+                        at: 1,
+                        files_mirrors: Some(Vec::new()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+            assert!(ctx.db.list_freshness_endpoints(id).unwrap().is_empty());
+            let want = if want_safe { (true, "none".to_string()) } else { (false, "none".to_string()) };
+            assert_eq!(card_of(&ctx, id), want, "end {end}");
+            assert_old_rule_holds(&ctx, id, end);
+        }
+    }
+
+    /// R2R-4 (3) and R2R-8 (2): a column that is not a JSON array hides
+    /// what was removed. With the note on, the card is not safe and asks
+    /// for new files.
+    #[test]
+    fn a_column_that_is_not_an_array_never_confirms() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert!(card_of(&ctx, id).0);
+        let kept = ctx.db.kept_addresses(id).unwrap();
+        ctx.db.with_conn(|c| {
+            c.execute("UPDATE operators SET unreleased_addresses_json = '{\"x\":1}' WHERE id = ?1", rusqlite::params![id])
+                .unwrap()
+        });
+        // The lenient readers see no kept address now; the strict one
+        // refuses. Judged directly, the entry the card had is not safe.
+        assert!(ctx.db.removed_refresh_addresses_strict(id).is_err());
+        let (confirmed, wait, _) = kept_verdict(&ctx, id, &kept[0]);
+        assert_eq!((confirmed, wait), (false, "none"));
+    }
+
+    /// R2R-4 (4): endpoints that cannot be read count as an asked address
+    /// that never confirms, on the card and at the move.
+    #[test]
+    fn endpoints_that_cannot_be_read_never_confirm() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        note_row(&ctx, id, serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,"carried_pack_inside":true,"epoch":crate::addon_notes::epoch_at((ctx.clock)())}));
+        assert!(card_of(&ctx, id).0);
+        ctx.db.with_conn(|c| c.execute("ALTER TABLE freshness_endpoints RENAME TO freshness_endpoints_gone", []).unwrap());
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+    }
+
+    /// R2R-4 (1), (2): a removed entry whose time is missing or not a
+    /// number still counts as asked.
+    #[test]
+    fn a_removed_address_with_no_time_counts_as_asked() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        assert!(card_of(&ctx, id).0);
+        for gone in [r#"{"removed_refresh":"https://gone.example.com/f.json"}"#, r#"{"removed_refresh":"https://gone.example.com/f.json","at":"soon"}"#] {
+            let kept = serde_json::to_value(&ctx.db.kept_addresses(id).unwrap()[0]).unwrap();
+            let col = format!("[{kept},{gone}]");
+            ctx.db.with_conn(|c| {
+                c.execute("UPDATE operators SET unreleased_addresses_json = ?2 WHERE id = ?1", rusqlite::params![id, col])
+                    .unwrap()
+            });
+            assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "{gone}");
+        }
+    }
+
+    /// L1: an event that uploads to R2 or Pages looks, and stores what it
+    /// saw about the address its documents name.
+    #[test]
+    fn an_event_that_uploads_looks_and_stores_what_it_saw() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Seen);
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "yes");
+        let e = ctx.db.pack_seen(id).unwrap().unwrap();
+        let row = ctx.db.get(id).unwrap();
+        assert_eq!(e.url, row.freshness_pack_url);
+        assert!(e.pack_seen.eq_ignore_ascii_case(row.signed_sbp_sha256.as_deref().unwrap()));
+        assert_eq!((e.word.as_str(), e.at, e.event_at), ("yes", L3_NOW, L3_NOW));
+        // Each answer, in the report and in the store.
+        for (answer, word, stored) in [
+            (Look::Other, "different", Some("c".repeat(64))),
+            (Look::Word("not_found"), "not_found", Some(String::new())),
+            (Look::Word("too_big"), "too_big", Some(String::new())),
+        ] {
+            set_look(&look, answer);
+            let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+            assert_eq!(r.pack_seen, word);
+            assert_eq!(Some(ctx.db.pack_seen(id).unwrap().unwrap().pack_seen), stored, "{word}");
+        }
+    }
+
+    /// L1: a network error, or a helper that cannot look, leaves a seen
+    /// fact as it was.
+    #[test]
+    fn a_network_error_does_not_erase_a_seen_fact() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay_safe(&ctx, &mock);
+        let before = ctx.db.pack_seen(id).unwrap().unwrap();
+        for (answer, word) in [(Look::Word("network"), "network"), (Look::Dies, "helper")] {
+            set_look(&look, answer);
+            let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+            assert_eq!(r.pack_seen, word);
+            let e = ctx.db.pack_seen(id).unwrap().unwrap();
+            assert_eq!((e.pack_seen.as_str(), e.at, e.word.as_str()), (before.pack_seen.as_str(), before.at, "yes"), "{word}");
+            assert!(card_of(&ctx, id).0, "{word}");
+        }
+    }
+
+    /// L1: no look when no R2 or Pages address is uploaded to: the
+    /// Google channel alone carries the pack itself.
+    #[test]
+    fn an_event_that_does_not_upload_does_not_look() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = google_relay(&ctx, &mock, false);
+        let _look = look_helper(&ctx, &mock, id);
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "");
+        assert_eq!(looks(&mock), 0);
+        assert_eq!(ctx.db.pack_seen(id).unwrap(), None);
+    }
+
+    /// L1: a look that fails never fails the event or its count.
+    #[test]
+    fn a_failed_look_never_fails_the_event() {
+        for answer in [Look::Dies, Look::Word("network"), Look::Word("helper_too_old")] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            let look = look_helper(&ctx, &mock, id);
+            set_look(&look, answer.clone());
+            let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap_or_else(|e| panic!("{answer:?}: {e}"));
+            assert_eq!(r.blocked_reason, "", "{answer:?}");
+            assert!(r.succeeded >= r.min_mirrors, "{answer:?}: {r:?}");
+        }
+    }
+
+    /// L1 (a): the element records the event before the look, so an
+    /// event that stops before the look (here the look itself sees the
+    /// element) still names its upload time.
+    #[test]
+    fn an_event_records_itself_before_the_look() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        let db = ctx.db.clone();
+        let at_look = Arc::new(std::sync::Mutex::new(None));
+        let a2 = at_look.clone();
+        let _look = look_helper_with(
+            &ctx,
+            &mock,
+            id,
+            Some(Box::new(move || {
+                *a2.lock().unwrap() = db.pack_seen(id).unwrap();
+            })),
+        );
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let e = at_look.lock().unwrap().clone().expect("recorded before the look");
+        assert_eq!(e.event_at, L3_NOW);
+        assert_eq!(e.url, ctx.db.get(id).unwrap().freshness_pack_url);
+    }
+
+    /// KEPT-GOOGLE-REMOVED (P7 a): a Google URL replaced by another is
+    /// remembered as a removed refresh address.
+    #[test]
+    fn a_replaced_google_address_is_remembered() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _, ep) = card_relay(&ctx, "not_told", &[GOOGLE_URL]);
+        google_took(&ctx, id, ep, 1_700_000_200, true);
+        crate::freshness::set_appsscript_endpoint(&ctx, id, "https://script.google.com/macros/s/other/exec").unwrap();
+        let gone = ctx.db.removed_refresh_addresses(id).unwrap();
+        assert_eq!(gone.len(), 1);
+        // The later of the last upload and the row's making (the clock).
+        assert_eq!((gone[0].removed_refresh.as_str(), gone[0].at), (GOOGLE_URL, L3_NOW));
+        assert!(!card_of(&ctx, id).0);
+    }
+
+    /// R2R-2: an upload whose row write changes nothing (the row went
+    /// while the upload ran) remembers the address as removed at that
+    /// time, so the card cannot call it safe.
+    #[test]
+    fn an_upload_whose_row_is_gone_is_remembered_as_removed() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        set_look(&look, Look::Seen);
+        // R2's row is removed during the upload: the trigger deletes it
+        // at the upload's write, which then changes no row.
+        ctx.db.with_conn(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER r2_gone BEFORE UPDATE ON freshness_endpoints WHEN old.kind = 'r2' \
+                 BEGIN DELETE FROM freshness_endpoints WHERE id = old.id; SELECT RAISE(IGNORE); END;",
+            )
+            .unwrap()
+        });
+        let r2 = r2_row(&ctx, id).public_base_url;
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert!(ctx.db.list_freshness_endpoints(id).unwrap().iter().all(|e| e.kind != "r2"));
+        let gone = ctx.db.removed_refresh_addresses(id).unwrap();
+        assert!(gone.iter().any(|e| e.removed_refresh == r2 && e.at == L3_NOW), "{gone:?}");
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+    }
+
+    /// R2R-3: a removal while the clock is days ahead drops nothing; set
+    /// back, the removed address still counts and an older entry stays.
+    #[test]
+    fn a_clock_ahead_at_a_removal_drops_nothing() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay_safe(&ctx, &mock);
+        let other = "https://older.example.com/f.json";
+        ctx.db
+            .add_removed_refresh(
+                id,
+                crate::operator_db::RemovedRefresh { removed_refresh: other.into(), at: L3_NOW - 100 * 3600 },
+            )
+            .unwrap();
+        ctx.clock = Arc::new(|| L3_NOW + 5 * 24 * 3600);
+        crate::freshness::delete_endpoint(&ctx, r2_row(&ctx, id).id).unwrap();
+        ctx.clock = Arc::new(|| L3_NOW);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let gone = ctx.db.removed_refresh_addresses(id).unwrap();
+        assert!(gone.iter().any(|e| e.removed_refresh == other), "{gone:?}");
+    }
+
+    /// R2R-8 (1): when the removed address cannot be remembered, the
+    /// endpoint is not deleted.
+    #[test]
+    fn a_removal_that_cannot_be_remembered_keeps_the_endpoint() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay_safe(&ctx, &mock);
+        ctx.db.with_conn(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER no_removed BEFORE UPDATE OF unreleased_addresses_json ON operators WHEN new.unreleased_addresses_json LIKE '%removed_refresh%' BEGIN SELECT RAISE(ABORT, 'no'); END;",
+            )
+            .unwrap()
+        });
+        let r2 = r2_row(&ctx, id);
+        assert!(crate::freshness::delete_endpoint(&ctx, r2.id).is_err());
+        assert!(ctx.db.list_freshness_endpoints(id).unwrap().iter().any(|e| e.id == r2.id));
+        assert!(card_of(&ctx, id).0, "nothing changed");
+    }
+
+    // ---------------------------------------------------------------
+    // Repair 2 of the pack check (reviews RR2-1 to RR2-5) and the lead's
+    // answer Q2 of 2026-12-09.
+    // ---------------------------------------------------------------
+
+    /// Review RR2-1: a send with a helper that has no `pack-look` stores
+    /// `helper_too_old`, and the card reads `none`. After the app is
+    /// updated, the app-open pass looks again by itself, and the card turns
+    /// safe with no step by the person. Past 72 hours it reads `refresh`,
+    /// a step that works, not `none`.
+    #[test]
+    fn an_updated_helper_clears_the_old_helper_word_at_app_open() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        *mock.addon_reply.lock().unwrap() = None;
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "helper_too_old");
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        // Still the old helper at app open: it fails on this device, the
+        // fact and the word stay.
+        ctx.clock = Arc::new(|| L3_NOW + 700);
+        let before = ctx.db.pack_seen(id).unwrap();
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(rep.packs_seen, 0);
+        assert_eq!(ctx.db.pack_seen(id).unwrap(), before);
+        // The app is updated: the next pass looks.
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Seen);
+        let n = looks(&mock);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (1, n + 1));
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the updated helper looked");
+
+        // The same, with the documents expired: the pass still looks, and
+        // the word becomes the step that works.
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay(&ctx, &mock);
+        *mock.addon_reply.lock().unwrap() = None;
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let look = look_helper(&ctx, &mock, id);
+        set_look(&look, Look::Seen);
+        crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the send");
+    }
+
+    /// Review RR2-2: `helper_too_old` rules the address out only while the
+    /// file is not seen. A seen file whose documents expired reads
+    /// `refresh` after a look by an old helper, and a send (old helper
+    /// still) makes it safe.
+    #[test]
+    fn an_old_helper_does_not_hide_a_send_that_works() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, _look) = pointer_relay_safe(&ctx, &mock);
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        *mock.addon_reply.lock().unwrap() = None;
+        let row = ctx.db.get(id).unwrap();
+        let word = crate::freshness::look_for_pack(
+            &ctx,
+            id,
+            &row.freshness_pack_url,
+            &row.signed_sbp_sha256.clone().unwrap_or_default(),
+        );
+        assert_eq!(word, "helper_too_old");
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "helper_too_old");
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "a send with an old helper");
+    }
+
+    /// Review RR2-4, the floor half of W-1: Google beside R2 and Pages, the
+    /// signed pack no longer at hand, the documents expired. A send would
+    /// upload an empty container to the channel, so the word is `none`
+    /// before and after it, never `refresh`.
+    #[test]
+    fn google_beside_pointers_with_no_pack_at_hand_does_not_ask_for_a_send() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        google_channel(&ctx, id);
+        set_look(&look, Look::Seen);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()), "Google and pointers, all sent");
+        assert_old_rule_holds(&ctx, id, "all sent");
+        std::fs::remove_file(crate::freshness::default_signed_pack_path(&ctx, id)).unwrap();
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "no pack at hand, expired");
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "after a send");
+        assert_old_rule_holds(&ctx, id, "after a send");
+    }
+
+    /// Review RR2-5: the pack is read and hashed once per verdict, and
+    /// every fact the verdicts use is the one the four separate reads gave
+    /// before (at hand, past its end date, changed, within the phone's
+    /// cap). The verdict functions read only these facts, so equal facts
+    /// give equal verdicts.
+    #[test]
+    fn reading_the_pack_once_gives_the_facts_four_reads_gave() {
+        use sha2::Digest;
+        use std::io::Write;
+        // The rules as they stood before this repair, one read each.
+        fn old(ctx: &WizardCtx, id: i64) -> (bool, bool, bool, bool) {
+            let want = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap_or_default();
+            let path = crate::freshness::default_signed_pack_path(ctx, id);
+            let matches = !want.is_empty()
+                && matches!(
+                    crate::freshness::check_signed_pack(&path, &want),
+                    crate::freshness::SignedPackCheck::Matches
+                );
+            let at_hand = matches
+                && crate::relay_identity::signed_pack_expires_at(&path).is_none_or(|end| end > (ctx.clock)());
+            let expired = matches
+                && crate::relay_identity::signed_pack_expires_at(&path).is_some_and(|end| end <= (ctx.clock)());
+            let changed = !want.is_empty()
+                && matches!(
+                    crate::freshness::check_signed_pack(&path, &want),
+                    crate::freshness::SignedPackCheck::Changed { .. }
+                );
+            let hands_over = at_hand
+                && std::fs::metadata(&path).is_ok_and(|m| m.len() <= crate::freshness::PHONE_PACK_MAX_BYTES);
+            (at_hand, expired, changed, hands_over)
+        }
+        let zip_with = |end: &str| {
+            let opt = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zw.start_file("manifest.json", opt).unwrap();
+            zw.write_all(format!(r#"{{"bundle":{{"id":"b","expires_at":"{end}"}}}}"#).as_bytes()).unwrap();
+            zw.finish().unwrap().into_inner()
+        };
+        let (ctx, _dir, _mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+        let path = crate::freshness::default_signed_pack_path(&ctx, id);
+        let sha = |b: &[u8]| hex::encode(sha2::Sha256::digest(b));
+        let big = vec![7u8; (crate::freshness::PHONE_PACK_MAX_BYTES + 1) as usize];
+        let cases: Vec<(&str, Option<Vec<u8>>, Option<String>)> = vec![
+            ("no hash recorded, a file", Some(b"x".to_vec()), None),
+            ("hash recorded, no file", None, Some("a".repeat(64))),
+            ("matches, no end date", Some(b"a small pack".to_vec()), Some(sha(b"a small pack"))),
+            ("matches, in date", Some(zip_with("2030-01-01T00:00:00Z")), None),
+            ("matches, past its end date", Some(zip_with("2023-01-01T00:00:00Z")), None),
+            ("another file", Some(b"another file".to_vec()), Some(sha(b"the signed one"))),
+            ("over the phone's cap", Some(big.clone()), Some(sha(&big))),
+        ];
+        for (case, file, want) in cases {
+            let _ = std::fs::remove_file(&path);
+            if let Some(b) = &file {
+                std::fs::write(&path, b).unwrap();
+            }
+            let want = want.unwrap_or_else(|| file.as_deref().map(sha).unwrap_or_default());
+            if case.starts_with("no hash") {
+                ctx.db.with_conn(|c| c.execute("UPDATE operators SET signed_sbp_sha256 = NULL WHERE id = ?1", [id]).unwrap());
+            } else {
+                ctx.db.record_signed_sbp(id, &want, "rp", 1_700_000_100).unwrap();
+            }
+            let now = signed_pack_of(&ctx, id);
+            assert_eq!((now.at_hand(), now.expired, now.changed, now.hands_over()), old(&ctx, id), "{case}");
+        }
+    }
+
+    /// A helper that answers the note verbs as [`note_helper`] does and
+    /// `pack-look` for relay `id` as the returned cell says.
+    fn note_and_look_helper(ctx: &WizardCtx, mock: &MockRunner, id: i64) -> Arc<std::sync::Mutex<Look>> {
+        let _ = note_helper(mock, None, None);
+        let mut notes = mock.addon_reply.lock().unwrap().take().unwrap();
+        let answer = look_helper(ctx, mock, id);
+        let mut look = mock.addon_reply.lock().unwrap().take().unwrap();
+        *mock.addon_reply.lock().unwrap() = Some(Box::new(move |args, stdin| {
+            if args.first().map(String::as_str) == Some("pack-look") {
+                look(args, stdin)
+            } else {
+                notes(args, stdin)
+            }
+        }));
+        answer
+    }
+
+    const NOTE_PACK_URL: &str = "https://packs.example.com/operator-1.sbp";
+
+    /// A note-only relay (no refresh address), whose current pack is small
+    /// and at hand, with one kept address; the note's last write named the
+    /// download address without the pack inside (`detail` is merged over
+    /// a good row of that kind).
+    fn note_names_relay(ctx: &WizardCtx, detail: serde_json::Value) -> (i64, String) {
+        let (id, sha) = note_only_card_relay(ctx);
+        crate::freshness::set_pack_url(ctx, id, NOTE_PACK_URL).unwrap();
+        let mut d = serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha,
+            "carried_pack_inside":false,"carried_pack_url":NOTE_PACK_URL,"epoch":crate::addon_notes::epoch_at((ctx.clock)())});
+        for (k, v) in detail.as_object().unwrap() {
+            d[k] = v.clone();
+        }
+        note_row(ctx, id, d);
+        (id, sha)
+    }
+
+    fn seen_at(ctx: &WizardCtx, id: i64, sha: &str, url: &str) {
+        ctx.db
+            .set_pack_seen(
+                id,
+                &crate::operator_db::PackSeen {
+                    pack_seen: sha.into(),
+                    url: url.into(),
+                    at: (ctx.clock)(),
+                    word: "yes".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    /// Lead answer Q2 of 2026-12-09: a GitHub note that only names the
+    /// download address brings the pack while the pack is seen there,
+    /// under the pointers' fact (current hash, current address). Not seen:
+    /// not confirmed, and the word is `pack` while the file step can work.
+    /// Seen for an older signing, or at another address, or a note that
+    /// names another address: not confirmed.
+    #[test]
+    fn a_note_that_names_the_download_address_counts_while_the_pack_is_seen() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        // Not seen: never confirms; the file step works, so `pack`.
+        let (id, sha) = note_names_relay(&ctx, serde_json::json!({}));
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "not seen");
+        assert_old_rule_holds(&ctx, id, "not seen");
+        // Seen: confirmed, and the rule at 2f4a550 confirmed too.
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()), "seen");
+        assert!(old_confirmed(&ctx, id, Some(&[] as &[String])), "the rule at 2f4a550 confirmed a written note");
+        // Seen for an older signing.
+        seen_at(&ctx, id, &"e".repeat(64), NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "seen for another pack");
+        // Seen at another address.
+        seen_at(&ctx, id, &sha, "https://other.example.com/operator-1.sbp");
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()), "seen at another address");
+        // Seen at the current address, but the note names another one:
+        // the file step is done, a send writes the note again (review
+        // WAIT-PACK-SEEN), so `refresh`, not `pack`.
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) =
+            note_names_relay(&ctx, serde_json::json!({"carried_pack_url":"https://old.example.com/operator-1.sbp"}));
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()), "the note names another address");
+        // A row of an older build names no address.
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_names_relay(&ctx, serde_json::json!({"carried_pack_url":""}));
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()), "no address recorded");
+        assert_old_rule_holds(&ctx, id, "no address recorded");
+        // A new signing after the note: the note is for another pack.
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_names_relay(&ctx, serde_json::json!({}));
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert!(card_of(&ctx, id).0);
+        let bytes = b"the next signed pack".to_vec();
+        let next = {
+            use sha2::Digest;
+            hex::encode(sha2::Sha256::digest(&bytes))
+        };
+        std::fs::write(crate::freshness::default_signed_pack_path(&ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &next, "rp-next", 1_700_000_200).unwrap();
+        assert!(!card_of(&ctx, id).0, "a new signing");
+        // No step can put the file there: `none`.
+        for (case, url) in [("no download address", ""), ("a local address", "https://100.100.1.2/operator-1.sbp")] {
+            let (ctx, _dir, _mock) = l3_ctx();
+            let (id, _) = note_names_relay(&ctx, serde_json::json!({}));
+            ctx.db.set_freshness_pack_url(id, url).unwrap();
+            assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "{case}");
+        }
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, _) = note_names_relay(&ctx, serde_json::json!({}));
+        std::fs::remove_file(crate::freshness::default_signed_pack_path(&ctx, id)).unwrap();
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()), "no pack at hand");
+    }
+
+    /// Review S-2: a stored seen element at an address no phone can use (an
+    /// earlier build's rule let 100.64.0.0/10 through) does not make the
+    /// note, or an R2 address, bring the pack. No step can put a file there
+    /// a phone takes, so `none`.
+    #[test]
+    fn a_seen_file_at_an_address_no_phone_can_use_counts_for_nothing() {
+        const LOCAL: &str = "https://100.100.1.2/operator-1.sbp";
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_names_relay(&ctx, serde_json::json!({"carried_pack_url":LOCAL}));
+        ctx.db.set_freshness_pack_url(id, LOCAL).unwrap();
+        seen_at(&ctx, id, &sha, LOCAL);
+        assert_eq!(card_of(&ctx, id), (false, "none".to_string()));
+        let row = ctx.db.get(id).unwrap();
+        let eps = ctx.db.list_freshness_endpoints(id).unwrap();
+        assert!(!pack_facts(&ctx, id, &row, &eps, &signed_pack_of(&ctx, id)).file_seen);
+        // The same element at a usable address counts.
+        let (ctx, _dir, _mock) = l3_ctx();
+        let (id, sha) = note_names_relay(&ctx, serde_json::json!({}));
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+    }
+
+    /// Review RR2-5-PER-ENTRY: the card reads the row and the pack once
+    /// for all its kept addresses, and each entry gets the verdict a read
+    /// of its own gives.
+    #[test]
+    fn one_read_per_card_gives_each_entry_its_own_verdict() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = pointer_relay(&ctx, &mock);
+        let r2 = r2_row(&ctx, id).public_base_url;
+        for (n, files, note_on, kind) in [
+            (1, Some(vec![]), false, "not_told"),
+            (2, Some(vec![r2.clone()]), false, "not_told"),
+            (3, None, false, "not_told"),
+            (4, Some(vec!["https://gone.example.com/f.json".to_string()]), false, "not_told"),
+            (5, Some(vec![]), true, "not_told"),
+            (6, Some(vec![]), false, "undo_failed"),
+            (7, Some(vec![]), false, "leaked_new"),
+        ] {
+            ctx.db
+                .add_kept_address(
+                    id,
+                    crate::operator_db::KeptAddress {
+                        kept: kind.into(),
+                        ip: format!("203.0.113.{}", 100 + n),
+                        fip_id: format!("fip-{n}"),
+                        at: 1,
+                        files_mirrors: files,
+                        note_on,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let check = |ctx: &WizardCtx, case: &str| -> Vec<(bool, String)> {
+            let card = kept_address_summaries(ctx, id).unwrap();
+            let kept = ctx.db.kept_addresses(id).unwrap();
+            assert_eq!(card.len(), kept.len(), "{case}");
+            for (c, k) in card.iter().zip(&kept) {
+                let (confirmed, wait, _) = kept_verdict(ctx, id, k);
+                assert_eq!(c.ip, k.ip);
+                assert_eq!(
+                    (c.safe_to_release, c.wait_on.as_str()),
+                    (kept_is_safe(&k.kept, confirmed), kept_wait_on(&k.kept, wait)),
+                    "{case}: {}",
+                    k.ip
+                );
+            }
+            card.into_iter().map(|c| (c.safe_to_release, c.wait_on)).collect()
+        };
+        let a = check(&ctx, "not seen");
+        set_look(&look, Look::Seen);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        let b = check(&ctx, "seen");
+        assert_ne!(a, b, "the states differ, so the check compared something");
+        ctx.clock = Arc::new(|| L3_NOW + 73 * 3600);
+        check(&ctx, "documents expired");
+        std::fs::remove_file(crate::freshness::default_signed_pack_path(&ctx, id)).unwrap();
+        check(&ctx, "no pack at hand");
+    }
+
+    /// Review WAIT-PACK-SEEN, end to end: the file is already seen at the
+    /// download address, but the note names another address. The word is
+    /// `refresh`, and following it (one send, nothing else) ends at safe.
+    #[test]
+    fn a_note_naming_another_address_beside_a_seen_file_asks_for_a_send() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = note_names_e2e_relay(&ctx, &mock);
+        let sha = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap();
+        let row = crate::addon_notes::note_switch(&ctx, id).unwrap();
+        let mut v = row.detail.clone();
+        v["carried_pack_url"] = "https://old.example.com/operator-1.sbp".into();
+        crate::addons::set_detail(&ctx, row.id, &v).unwrap();
+        seen_at(&ctx, id, &sha, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (false, "refresh".to_string()));
+        assert_old_rule_holds(&ctx, id, "before the send");
+        set_look(&look, Look::Seen);
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "yes");
+        assert_eq!(crate::addon_notes::ready_gittag_detail(&ctx, id).unwrap().carried_pack_url, NOTE_PACK_URL);
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the send");
+    }
+
+    /// A relay with only the GitHub note, whose pack (70 000 bytes) does
+    /// not fit the note, so the note names the download address; one kept
+    /// address. One send ran and its look found no file there.
+    fn note_names_e2e_relay(ctx: &WizardCtx, mock: &MockRunner) -> (i64, Arc<std::sync::Mutex<Look>>) {
+        use sha2::Digest;
+        let id = make_provisioned_op(ctx);
+        put_on_floating_ip(ctx, id, "fip-new", "198.51.100.8");
+        // Over the note's 64 KiB, under the phone's 8 MiB.
+        let bytes = vec![9u8; 70_000];
+        let sha = hex::encode(sha2::Sha256::digest(&bytes));
+        std::fs::create_dir_all(&ctx.staging_dir).unwrap();
+        std::fs::write(crate::freshness::default_signed_pack_path(ctx, id), &bytes).unwrap();
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        crate::freshness::set_pack_url(ctx, id, NOTE_PACK_URL).unwrap();
+        note_switch_on(ctx, id);
+        gh_key(ctx);
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: "not_told".into(),
+                    ip: "203.0.113.5".into(),
+                    fip_id: "fip-old".into(),
+                    at: 1,
+                    files_mirrors: Some(Vec::new()),
+                    note_on: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let look = note_and_look_helper(ctx, mock, id);
+        let r = crate::freshness::publish(ctx, id, &mut |_| {}).unwrap();
+        let d = crate::addon_notes::ready_gittag_detail(ctx, id).unwrap();
+        assert_eq!((d.carried_pack_inside, d.carried_pack_url.as_str()), (Some(false), NOTE_PACK_URL));
+        assert_eq!(r.pack_seen, "not_found", "the send looked");
+        assert_eq!(card_of(ctx, id), (false, "pack".to_string()));
+        assert_old_rule_holds(ctx, id, "not there yet");
+        (id, look)
+    }
+
+    /// Q2, end to end on a relay with only the GitHub note: the pack does
+    /// not fit the note, so the note names the download address. The send
+    /// looks there (L1). Following the word `pack` (put the file there,
+    /// send) ends at safe, and a plain give-back looks again (L3).
+    #[test]
+    fn following_pack_on_a_note_that_names_the_address_ends_at_safe() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let (id, look) = note_names_e2e_relay(&ctx, &mock);
+        // The person puts the file there and sends.
+        set_look(&look, Look::Seen);
+        let r = crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(r.pack_seen, "yes");
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "seen");
+        // L3: the give-back looks again; another file there refuses it.
+        set_look(&look, Look::Other);
+        let n = looks(&mock);
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(&format!("{E_ADDRESS_STILL_NEEDED}: look=different: ")), "{e}");
+        assert_eq!(looks(&mock), n + 1);
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(card_of(&ctx, id), (false, "pack".to_string()));
+        set_look(&look, Look::Seen);
+        crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+        assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "released");
+    }
+
+    /// Q2 at the move: the note names the download address without the
+    /// pack inside. THIS event's look decides, as for R2 and Pages: the
+    /// file there gives the old address back at once (where the rule at
+    /// 2f4a550 did too); no file keeps it.
+    #[test]
+    fn a_move_whose_note_names_the_address_follows_its_own_look() {
+        for (answer, given_back) in [(Look::Seen, true), (Look::Word("not_found"), false), (Look::Word("network"), false)] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _ = sign_freshness_helper(&mock);
+            let id = signed_note_relay(&ctx, &mock);
+            let look = note_and_look_helper(&ctx, &mock, id);
+            set_look(&look, answer.clone());
+            gh_key(&ctx);
+            crate::freshness::set_pack_url(&ctx, id, NOTE_PACK_URL).unwrap();
+            let pack = crate::freshness::default_signed_pack_path(&ctx, id);
+            let out = rotate_execute(
+                &ctx,
+                id,
+                RotateExecuteInput {
+                    level: "L3".into(),
+                    reason: "ip burned".into(),
+                    new_floating_ip_id: Some("fip-new".into()),
+                    ..Default::default()
+                },
+                &mut |ev| {
+                    // The pack cannot ride inside the note (see
+                    // a_move_whose_note_only_names_the_pack_address_keeps_the_old_address).
+                    if ev.step == "sign_freshness_done" {
+                        std::fs::write(&pack, b"not the signed pack").unwrap();
+                    }
+                },
+            )
+            .unwrap_or_else(|e| panic!("{answer:?}: {e}"));
+            assert_eq!(out.note_outcome, "written", "{answer:?}");
+            assert_eq!(looks(&mock), 1, "{answer:?}: the move looked once");
+            let released = !mock.release_fip_calls.lock().unwrap().is_empty();
+            assert_eq!(released, given_back, "{answer:?}");
+            if given_back {
+                assert!(kept_of(&ctx, id).is_empty(), "{answer:?}");
+                assert!(old_confirmed(&ctx, id, None), "{answer:?}: the rule at 2f4a550 gave it back too");
+            } else {
+                assert_eq!(kept_of(&ctx, id), kept("not_told"), "{answer:?}");
+                assert_eq!(out.prior_address_kept_why, "note_no_pack", "{answer:?}");
+            }
+        }
+    }
+
+    /// Q2, L2: after the send that found no file, the person puts the file
+    /// at the download address without sending. The app-open pass looks
+    /// (10 minutes on), and the card turns safe.
+    #[test]
+    fn the_app_open_pass_looks_for_a_note_that_names_the_address() {
+        let (mut ctx, _dir, mock) = l3_ctx();
+        let (id, look) = note_names_e2e_relay(&ctx, &mock);
+        set_look(&look, Look::Seen);
+        let n = looks(&mock);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (0, n), "not within 10 minutes");
+        ctx.clock = Arc::new(|| L3_NOW + 700);
+        let rep = crate::addon_notes::tick(&ctx).unwrap();
+        assert_eq!((rep.packs_seen, looks(&mock)), (1, n + 1));
+        assert_eq!(card_of(&ctx, id), (true, "none".to_string()));
+        assert_old_rule_holds(&ctx, id, "after the pass");
     }
 }

@@ -375,6 +375,10 @@ func sha256Hex(b []byte) string {
 type Backend struct {
 	cfg  Config
 	slot string
+	// inside says whether the last container Put built carried the
+	// pack (KEPT-GOOGLE-FIT). Put runs once per backend per publish,
+	// never in parallel.
+	inside bool
 }
 
 // Config configures one Backend.
@@ -413,7 +417,8 @@ func (b *Backend) PublicURL() string { return b.cfg.ExecURL }
 
 // Put publishes one signed freshness document.
 func (b *Backend) Put(ctx context.Context, doc []byte) error {
-	blob, err := b.Container(doc)
+	b.inside = false
+	blob, inside, err := b.container(doc)
 	if err != nil {
 		return freshness.NotSent(err)
 	}
@@ -421,9 +426,16 @@ func (b *Backend) Put(ctx context.Context, doc []byte) error {
 	if err != nil {
 		return freshness.NotSent(err)
 	}
+	b.inside = inside
 	_, err = b.cfg.Network.Post(ctx, b.cfg.ExecURL, b.cfg.WriteKey, seq, blob)
 	return err
 }
+
+// PackInside says whether the container of the last Put carried the
+// pack (freshness.PackCarrier). The app reads it instead of guessing
+// from the pack's size whether it fit (KEPT-GOOGLE-FIT): a pack that is
+// left out leaves a container that only names the download address.
+func (b *Backend) PackInside() bool { return b.inside }
 
 // Container is the container Put sends for doc: with the pack when it
 // fits, without it when it does not and the document names an address
@@ -435,19 +447,30 @@ func (b *Backend) Put(ctx context.Context, doc []byte) error {
 // pack that does not fit is ErrPackTooLarge and no pack at all is
 // ErrNotesOnlyNeedsPack, and nothing is sent.
 func (b *Backend) Container(doc []byte) ([]byte, error) {
+	blob, _, err := b.container(doc)
+	return blob, err
+}
+
+// container is Container that also says whether the pack is inside.
+func (b *Backend) container(doc []byte) ([]byte, bool, error) {
 	d, err := readDoc(doc)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	notesOnly := strings.TrimSpace(d.CurrentSignedURL) == ""
 	if notesOnly && len(b.cfg.Pack) == 0 {
-		return nil, ErrNotesOnlyNeedsPack
+		return nil, false, ErrNotesOnlyNeedsPack
 	}
+	inside := len(b.cfg.Pack) > 0
 	blob, err := Build(b.slot, doc, b.cfg.Pack, b.cfg.StandbyKey)
 	if errors.Is(err, ErrPackTooLarge) && !notesOnly {
+		inside = false
 		blob, err = Build(b.slot, doc, nil, b.cfg.StandbyKey)
 	}
-	return blob, err
+	if err != nil {
+		return nil, false, err
+	}
+	return blob, inside, nil
 }
 
 // ErrNotesOnlyNeedsPack: a document with no pack address was given to

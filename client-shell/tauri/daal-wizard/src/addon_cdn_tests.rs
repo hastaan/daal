@@ -57,6 +57,8 @@ struct Helper {
     token_check: Option<std::result::Result<Value, (i32, String)>>,
     provision_fail: Option<(i32, String)>,
     door_fail: Option<(i32, String)>,
+    /// The operator record each cdn-door call was given.
+    door_records: Vec<Value>,
     /// Answers of cdn-test in order; the last one repeats.
     tests: Vec<Value>,
     remove_incomplete: bool,
@@ -133,6 +135,7 @@ fn fx() -> Fx {
                 let at = args.iter().position(|a| a == "--operator-record").expect("--operator-record");
                 let op: Value = serde_json::from_str(&std::fs::read_to_string(&args[at + 1]).unwrap()).unwrap();
                 assert_eq!(op["server_id"], "123", "the relay's own record reaches the management call");
+                h.door_records.push(op.clone());
                 assert!(args.windows(2).any(|w| w[0] == "--priv-key" && w[1] == "-"));
                 assert!(!stdin.is_empty(), "the signing key travels on stdin");
                 fail(&h.door_fail)?;
@@ -534,6 +537,35 @@ fn the_plain_fallback_flag_is_signed() {
     assert!(p.plain_fallback);
 }
 
+/// Review LOCK-REV-C2: a fallback switch made while the check is on the
+/// network stays in the detail the screen reads. Before, the check wrote
+/// back the detail it read at its start, so the screen showed the old
+/// switch while the packs carried the new one.
+#[test]
+fn a_fallback_switch_during_a_check_is_kept() {
+    let mut f = fx();
+    let op = with_token(&f);
+    built(&f, op);
+    let id = list(&f.ctx, op).unwrap()[0].id;
+    let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut f.ctx);
+
+    // The check stops at its first key read, after its row read.
+    let (reached, go) = gate.arm();
+    let c = f.ctx.clone();
+    let check = std::thread::spawn(move || {
+        posture(&c, CdnPostureInput { operator_id: op, test: true }, &mut |_| {})
+    });
+    reached.recv_timeout(std::time::Duration::from_secs(10)).expect("the check started");
+    set_plain_fallback(&f.ctx, CdnPlainFallbackInput { operator_id: op, allow: true }, &mut noop()).unwrap();
+    go.send(()).unwrap();
+    let p = check.join().unwrap().unwrap();
+
+    assert_eq!(get(&f.ctx, id).unwrap().detail["plain_fallback"], true, "the switch is kept");
+    assert!(p.plain_fallback, "the answer shows the switch as it is now");
+    assert_eq!(p.last_test_ok, Some(true), "the check's own result is saved");
+    assert_eq!(get(&f.ctx, id).unwrap().detail["last_test_ok"], true);
+}
+
 #[test]
 fn remove_signs_without_the_route_first_then_takes_it_down_and_forgets_the_key() {
     let f = fx();
@@ -815,4 +847,156 @@ fn adding_a_person_opens_a_door_that_waited() {
     crate::recipient_book::recipient_provision(&f.ctx, op, &who, "Bahar").unwrap();
     assert_eq!(verbs(&f), ["cdn-door", "cdn-test"]);
     assert_eq!(get(&f.ctx, row.id).unwrap().detail[DOOR_WAITS], false);
+}
+
+/// A built way in whose door waited, one person on the relay, and a
+/// relay that now lets the door open. The helper's log is empty.
+fn a_door_ready_to_open(f: &Fx) -> i64 {
+    let op = with_token(f);
+    f.helper.lock().unwrap().door_fail = Some((5, "cdn-door: nobody on it yet\n".into()));
+    assert_eq!(built(f, op).detail[DOOR_WAITS], true);
+    let who = daal_recipient_addr::encode(&[0x44u8; 32]);
+    crate::recipient_book::recipient_provision(&f.ctx, op, &who, "Bahar").unwrap();
+    let mut h = f.helper.lock().unwrap();
+    h.door_fail = None;
+    h.calls.clear();
+    h.door_records.clear();
+    op
+}
+
+/// Review LOCK-REV3-1: the card's check opens a door that waited, and
+/// the door call reads the relay's record. Beside a move it waits for
+/// the move, so the relay is asked with the new address. Before, it sent
+/// the old one and then marked the door open, and nothing tried again.
+#[test]
+fn a_waiting_door_opened_beside_a_move_gets_the_new_address() {
+    let mut f = fx();
+    let op = a_door_ready_to_open(&f);
+    let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut f.ctx);
+    let (res, read_during_the_move) =
+        crate::relay_lock::beside_a_move::run(&f.ctx, &gate, op, "198.51.100.99", move |c| {
+            posture(
+                c,
+                CdnPostureInput {
+                    operator_id: op,
+                    test: true,
+                },
+                &mut |_| {},
+            )
+        });
+    let ips: Vec<Value> = f
+        .helper
+        .lock()
+        .unwrap()
+        .door_records
+        .iter()
+        .map(|r| r["public_ip"].clone())
+        .collect();
+    assert!(
+        !read_during_the_move,
+        "the door call read the record while a move held the relay: {ips:?}"
+    );
+    assert_eq!(
+        ips,
+        ["198.51.100.99"],
+        "the door is opened on the address the move made"
+    );
+    assert!(!res.unwrap().door_waits);
+}
+
+/// Review LOCK-REV3-1: a fallback switch written while the door's first
+/// test runs is kept. Before, the door wrote back the detail it read
+/// before the test, and the screen showed the old switch while the packs
+/// carried the new one.
+#[test]
+fn a_fallback_switch_during_the_doors_first_test_is_kept() {
+    let f = fx();
+    let op = a_door_ready_to_open(&f);
+    let id = list(&f.ctx, op).unwrap()[0].id;
+    // The switch lands during the test, as it would during the seconds a
+    // real test takes.
+    let mut inner = f.mock.addon_reply.lock().unwrap().take().unwrap();
+    let c = f.ctx.clone();
+    let mut first = true;
+    *f.mock.addon_reply.lock().unwrap() = Some(Box::new(move |args: &[String], stdin: &[u8]| {
+        if args[0] == "cdn-test" && std::mem::take(&mut first) {
+            set_detail_field(&c, id, "plain_fallback", Value::Bool(true)).unwrap();
+        }
+        inner(args, stdin)
+    }));
+
+    let p = posture(
+        &f.ctx,
+        CdnPostureInput {
+            operator_id: op,
+            test: true,
+        },
+        &mut noop(),
+    )
+    .unwrap();
+    let d = get(&f.ctx, id).unwrap().detail;
+    assert_eq!(verbs(&f), ["cdn-door", "cdn-test", "cdn-posture"]);
+    assert_eq!(
+        d["plain_fallback"], true,
+        "the switch made during the test is kept"
+    );
+    assert!(p.plain_fallback, "the answer shows the switch as it is now");
+    assert_eq!(d[DOOR_WAITS], false);
+    assert_eq!(d["last_test_ok"], true, "the door's own test is saved");
+}
+
+/// Each helper run stages its front in a file of its own (review
+/// LOCK-REV5-1). posture's check holds no lock. With one shared name it
+/// could write over, or remove on drop, the front a locked door step
+/// hands its helper.
+#[test]
+fn two_runs_on_one_relay_stage_two_files() {
+    let f = fx();
+    let held = Staged::write(&f.ctx, 7, &serde_json::json!({"origin_path": "/new"})).unwrap();
+    let check = Staged::write(&f.ctx, 7, &serde_json::json!({"origin_path": "/old"})).unwrap();
+    assert_ne!(held.0, check.0, "two runs share one staged file");
+    drop(check);
+    let left: Value = serde_json::from_str(&std::fs::read_to_string(&held.0).unwrap()).unwrap();
+    assert_eq!(
+        left["origin_path"], "/new",
+        "the other run changed this run's file"
+    );
+    let p = held.0.clone();
+    drop(held);
+    assert!(!p.exists(), "a run's file goes when it is done");
+}
+
+/// Review LIVE6-2: the door opened while posture waited for the relay
+/// (here a move clears it, as an add on another path would). posture
+/// reads the row again under the lock and runs the check and the test
+/// asked for. Without that read it took the door as just opened and
+/// skipped the test.
+#[test]
+fn a_door_opened_while_the_check_waited_still_gets_its_test() {
+    let mut f = fx();
+    let op = a_door_ready_to_open(&f);
+    let id = list(&f.ctx, op).unwrap()[0].id;
+    let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut f.ctx);
+    let opened = move |c: &WizardCtx, _: &mut Value| {
+        set_detail_field(c, id, DOOR_WAITS, Value::Bool(false)).unwrap();
+    };
+    let (res, _) =
+        crate::relay_lock::beside_a_move::run_with(&f.ctx, &gate, op, opened, move |c| {
+            posture(
+                c,
+                CdnPostureInput {
+                    operator_id: op,
+                    test: true,
+                },
+                &mut |_| {},
+            )
+        });
+    let p = res.unwrap();
+    let v = verbs(&f);
+    assert!(!v.contains(&"cdn-door".to_string()), "{v:?}");
+    assert!(
+        v.contains(&"cdn-test".to_string()),
+        "the test asked for ran: {v:?}"
+    );
+    assert!(!p.door_waits);
 }

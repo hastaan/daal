@@ -32,7 +32,7 @@ Words in ‹…› are for the owner to fill in.
    that the operator's name server can see a question for a name under
    your own domain. It is not a test name and the person does not start
    it: Daal asks by itself whenever it cannot connect
-   (`core/refresh/carrier_dns.go`). "Test the backup update routes" asks
+   (`core/refresh/carrier_dns.go`). "Update test" asks
    the same name. Wave 4 adds a run of the backup update routes to the
    network test, with its own sentence (item CARRIER-CONSENT). Lane 6D
    checks the wording against the wave 4 screen.
@@ -71,7 +71,7 @@ Words in ‹…› are for the owner to fill in.
 
 - هر وقت دال نتواند وصل شود، خودش دنبال آدرس تازه می‌گردد. در این حالت DNS اپراتورتان می‌تواند ببیند که این گوشی اسمی را از دامنهٔ خودِ ‹نام› پرسیده است.
 
-- «تست شبکه» و «تست راه‌های پشتیبان به‌روزرسانی» را وقتی می‌گیرید که دال وصل نیست. در آن چند دقیقه گوشی شما مستقیم به چند سایت شناخته‌شده و به سرور آزمایشی سر می‌زند. «تست راه‌های پشتیبان به‌روزرسانی» همان اسمِ بند قبل را هم می‌پرسد. اگر با این کار راحت نیستید، این تست‌ها را نگیرید؛ چیزی در دال عوض نمی‌شود.
+- «تست شبکه» و «تست به‌روزرسانی» را وقتی می‌گیرید که دال وصل نیست. در آن چند دقیقه گوشی شما مستقیم به چند سایت شناخته‌شده و به سرور آزمایشی سر می‌زند. «تست به‌روزرسانی» همان اسمِ بند قبل را هم می‌پرسد. اگر با این کار راحت نیستید، این تست‌ها را نگیرید؛ چیزی در دال عوض نمی‌شود.
 
 ## چه چیزهایی به دست ‹نام› می‌رسد
 
@@ -134,10 +134,10 @@ Length of the test: ‹length›.
 - When Daal cannot connect it looks for a new address by itself. Your
   operator's name server can then see that this phone asked for a name
   under ‹name›'s own domain.
-- You run "Network test" and "Test the backup update routes" while Daal
+- You run "Network test" and "Update test" while Daal
   is not connected. For those few minutes your phone goes directly to a
-  few well-known sites and to the test server. "Test the backup update
-  routes" also asks for the name of the point before this one. If you
+  few well-known sites and to the test server. "Update test"
+  also asks for the name of the point before this one. If you
   are not comfortable with that, do not run these tests. Nothing in Daal
   changes.
 
@@ -207,8 +207,8 @@ owner. By sending the app to a person, the publisher undertakes:
 | Daal looks for a new address by itself, and the operator's name server sees a name under the publisher's own domain | `core/refresh/carrier_dns.go:1-12` (the resolver the network gave the phone; six names under the publisher's zone) and `:26-28` (asked only while no route is up); `bundle/go/bundle/update_note.go`, `DNSNoteNames`; threat model 3.1 |
 | The two tests run while Daal is not connected | `netTest.consent.before`, `files.check.connected` |
 | The phone goes to a few known names and the test relay | `netTest.consent.connectsTo`, `netTest.consent.resolver`; `specs/field-probe-v2.md` probe list |
-| "Test the backup update routes" asks the same name, not a test name | `specs/update-ladder-v2.md` §4.2 (the DNS reader asks the phone's own resolver for the real note name); threat model 3.1; item CARRIER-CONSENT is the wave 4 sentence for the network test |
-| The report is locked, and what it leaves out | `netTest.consent.leaves`; `bundle/go/fieldreport/report.go:13-14` |
+| "Update test" asks the same name, not a test name | `specs/update-ladder-v2.md` §4.2 (the DNS reader asks the phone's own resolver for the real note name); threat model 3.1; item CARRIER-CONSENT is the wave 4 sentence for the network test |
+| The report is locked, and what it leaves out | `netTest.summary.privacy` ("Only {name} can open the report."; the screen no longer lists what the report leaves out since CALM-TEXT (2026-12-09)); `bundle/go/fieldreport/report.go:13-14` |
 | Daal sends nothing by itself | `docs/security/project-security-principles.md` |
 | Access can be closed at once | `pub.people.relay_only.confirm.body` |
-| Persian quotes «تست شبکه», «تست راه‌های پشتیبان به‌روزرسانی», «ارسال گزارش» | `netTest.title`, `files.check.action`, `netTest.send` in `client-ui/src/i18n/d2/d2-extra.fa.json` |
+| Persian quotes «تست شبکه», «تست به‌روزرسانی», «ارسال گزارش» | `netTest.title`, `files.check.action`, `netTest.send` in `client-ui/src/i18n/d2/d2-extra.fa.json` |

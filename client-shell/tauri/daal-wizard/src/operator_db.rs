@@ -200,6 +200,77 @@ pub struct KeptAddress {
     /// list is used then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_mirrors: Option<Vec<String>>,
+    /// The relay's GitHub note switch was on when the address was kept
+    /// (KEPT-SWITCH-REMOVED, reviews GB-7, RR-3). Some files made then
+    /// name the note. If the switch is gone later, those people learn
+    /// nothing from it and the note side can never be confirmed. False
+    /// (absent) on an entry of an older build: the switch as it is now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note_on: bool,
+}
+
+/// A refresh address the person removed while its last document may
+/// still verify on a phone (review RR-1). Removing an address leaves
+/// that document up, and a phone that adopted the address asks it
+/// before the Google channel and the note, takes the old document and
+/// stops there. So for a while it still counts as an address phones
+/// ask. Kept as an object element of `operators.unreleased_addresses_json`
+/// (no migration). It has no `kept`, `ip` or `fip_id`, so a build before
+/// this one skips it, and both lists of addresses ignore it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemovedRefresh {
+    /// The public address the person removed.
+    pub removed_refresh: String,
+    /// The last upload attempt there, in unix seconds. A document there
+    /// was signed no later than this.
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// What the last look at a relay's download address found (decision
+/// D-P2 of 2026-12-09). Kept as an object element of
+/// `operators.unreleased_addresses_json`, at most one per relay (no
+/// migration). A build before this one skips it and drops it at its next
+/// write, which reads as "not seen". Absent, or any part that does not
+/// match the relay's current pack, address and upload, reads as not seen
+/// (`commands::pack_facts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PackSeen {
+    /// The SHA-256 the last answered look found at `url`; '' when it
+    /// found no file there.
+    pub pack_seen: String,
+    /// The download address that look asked.
+    #[serde(default)]
+    pub url: String,
+    /// When that look answered, unix seconds; 0 when none has.
+    #[serde(default)]
+    pub at: i64,
+    /// The `now` of the last event whose upload step ran with this
+    /// download address: the time it wrote to each endpoint row's
+    /// `last_publish_at_unix`. The documents of those uploads name `url`.
+    #[serde(default)]
+    pub event_at: i64,
+    /// The signed pack the documents of that event name: the event's
+    /// bundle hash (review REV-1). The documents count for the current
+    /// pack only when this equals it. Absent ('') reads as another pack.
+    #[serde(default)]
+    pub doc_sha: String,
+    /// The word of the last answered look (`yes`, `different`,
+    /// `not_found`, `too_big`, `redirect`, `wrong_answer`,
+    /// `bad_address`), or `helper_too_old` when the helper cannot look
+    /// (the seen fact is then left as it was); '' when none answered.
+    #[serde(default)]
+    pub word: String,
+}
+
+/// The column of [`OperatorDb`] that holds four kinds of element; see
+/// `OperatorDb::read_column`.
+#[derive(Debug, Default)]
+struct Column {
+    left: Vec<String>,
+    kept: Vec<KeptAddress>,
+    removed: Vec<RemovedRefresh>,
+    pack_seen: Option<PackSeen>,
 }
 
 /// `OperatorRow` mirrors a row of the `operators` table.
@@ -1122,12 +1193,13 @@ impl OperatorDb {
         status: i64,
         detail: &str,
         published_url: &str,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         // last_published_url is only advanced on success: it means
         // "recipients can fetch this", and a failed upload proves the
-        // opposite.
-        if ok {
+        // opposite. The rows changed are returned: 0 means the endpoint
+        // was removed while the upload ran (review R2R-2).
+        let n = if ok {
             conn.execute(
                 "UPDATE freshness_endpoints
                     SET last_publish_at_unix = ?2, last_publish_ok = 1,
@@ -1135,7 +1207,7 @@ impl OperatorDb {
                         last_published_url = ?4
                   WHERE id = ?1",
                 params![endpoint_id, at_unix, status, published_url],
-            )?;
+            )?
         } else {
             conn.execute(
                 "UPDATE freshness_endpoints
@@ -1143,9 +1215,9 @@ impl OperatorDb {
                         last_publish_status = ?3, last_publish_detail = ?4
                   WHERE id = ?1",
                 params![endpoint_id, at_unix, status, detail],
-            )?;
-        }
-        Ok(())
+            )?
+        };
+        Ok(n)
     }
 
     /// Point an endpoint row at its custody alias. Separate from the
@@ -2165,17 +2237,25 @@ impl OperatorDb {
         Ok(())
     }
 
-    /// The raw column, read as (left addresses, kept addresses).
+    /// The raw column, read as its four kinds of element.
     ///
-    /// One JSON array holds both (design-2G D6, no migration): a string
-    /// is an address left reserved after its server went; an object with
-    /// string `kept`, `ip` and `fip_id` is an old address a relay still
-    /// answers on after an address move. Anything else is skipped, and a
-    /// column that is not an array reads as two empty lists. An app
-    /// built before this wave parses the column as a list of strings,
-    /// fails on a mixed array and shows nothing: it then releases
-    /// nothing either, which is the safe side.
-    fn address_lists(conn: &rusqlite::Connection, operator_id: i64) -> Result<(Vec<String>, Vec<KeptAddress>)> {
+    /// One JSON array holds them all (design-2G D6, no migration):
+    /// - a string is an address left reserved after its server went;
+    /// - an object with string `kept`, `ip` and `fip_id` is an old address
+    ///   a relay still answers on after an address move ([`KeptAddress`]);
+    /// - an object with a string `removed_refresh` is a refresh address the
+    ///   person removed ([`RemovedRefresh`]);
+    /// - an object with a string `pack_seen` is what the last look at the
+    ///   download address found ([`PackSeen`]), at most one.
+    ///
+    /// Anything else is dropped at the next write. A column that is not
+    /// an array reads as empty here (`strict` false) or as an error
+    /// (`strict` true). An app built before this wave parses the column as
+    /// a list of strings, fails on a mixed array and shows nothing: it
+    /// then releases nothing either, which is the safe side. A build
+    /// before the pack-seen fact skips that element and drops it on its
+    /// next write, which reads as "not seen".
+    fn read_column(conn: &rusqlite::Connection, operator_id: i64, strict: bool) -> Result<Column> {
         let j: Option<String> = conn
             .query_row(
                 "SELECT unreleased_addresses_json FROM operators WHERE id = ?1",
@@ -2184,37 +2264,66 @@ impl OperatorDb {
             )
             .optional()?;
         let j = j.ok_or(DbError::NotFound(operator_id))?;
-        let items: Vec<serde_json::Value> = serde_json::from_str(&j).unwrap_or_default();
-        let mut left = Vec::new();
-        let mut kept: Vec<KeptAddress> = Vec::new();
+        let items: Vec<serde_json::Value> = match serde_json::from_str(&j) {
+            Ok(v) => v,
+            Err(e) if strict => {
+                return Err(DbError::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )))
+            }
+            Err(_) => Vec::new(),
+        };
+        let mut col = Column::default();
         for v in items {
             match v {
-                serde_json::Value::String(a) => left.push(a),
+                serde_json::Value::String(a) => col.left.push(a),
                 serde_json::Value::Object(_) => {
                     let is_str = |k: &str| v.get(k).is_some_and(serde_json::Value::is_string);
                     if is_str("kept") && is_str("ip") && is_str("fip_id") {
                         if let Ok(k) = serde_json::from_value::<KeptAddress>(v) {
-                            kept.retain(|e| e.fip_id != k.fip_id);
-                            kept.push(k);
+                            col.kept.retain(|e| e.fip_id != k.fip_id);
+                            col.kept.push(k);
+                        }
+                    } else if is_str("removed_refresh") {
+                        // R2R-4: an entry whose `at` is missing or not a
+                        // number still counts. Its time is not known, so
+                        // it reads as asked (i64::MAX is always recent).
+                        let url = v["removed_refresh"].as_str().unwrap_or_default().to_string();
+                        let at = v.get("at").and_then(serde_json::Value::as_i64).unwrap_or(i64::MAX);
+                        col.removed.retain(|e| e.removed_refresh != url);
+                        col.removed.push(RemovedRefresh { removed_refresh: url, at });
+                    } else if is_str("pack_seen") {
+                        if let Ok(p) = serde_json::from_value::<PackSeen>(v) {
+                            col.pack_seen = Some(p);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        Ok((left, kept))
+        Ok(col)
     }
 
-    fn write_address_lists(
-        conn: &rusqlite::Connection,
-        operator_id: i64,
-        left: &[String],
-        kept: &[KeptAddress],
-    ) -> Result<()> {
+    /// THE ONE WRITER of the column (review R2R-5). Every write goes
+    /// through here, so no writer can drop a kind of element it does not
+    /// know about.
+    fn write_column(conn: &rusqlite::Connection, operator_id: i64, col: &Column) -> Result<()> {
         let mut items: Vec<serde_json::Value> =
-            left.iter().map(|a| serde_json::Value::String(a.clone())).collect();
-        for k in kept {
+            col.left.iter().map(|a| serde_json::Value::String(a.clone())).collect();
+        for k in &col.kept {
             if let Ok(v) = serde_json::to_value(k) {
+                items.push(v);
+            }
+        }
+        for r in &col.removed {
+            if let Ok(v) = serde_json::to_value(r) {
+                items.push(v);
+            }
+        }
+        if let Some(p) = &col.pack_seen {
+            if let Ok(v) = serde_json::to_value(p) {
                 items.push(v);
             }
         }
@@ -2227,6 +2336,89 @@ impl OperatorDb {
             return Err(DbError::NotFound(operator_id));
         }
         Ok(())
+    }
+
+    fn address_lists(conn: &rusqlite::Connection, operator_id: i64) -> Result<(Vec<String>, Vec<KeptAddress>)> {
+        let c = Self::read_column(conn, operator_id, false)?;
+        Ok((c.left, c.kept))
+    }
+
+    fn write_address_lists(
+        conn: &rusqlite::Connection,
+        operator_id: i64,
+        left: &[String],
+        kept: &[KeptAddress],
+    ) -> Result<()> {
+        let mut c = Self::read_column(conn, operator_id, false)?;
+        c.left = left.to_vec();
+        c.kept = kept.to_vec();
+        Self::write_column(conn, operator_id, &c)
+    }
+
+    /// Refresh addresses this relay's person removed (review RR-1). The
+    /// caller decides which may still serve a document phones take.
+    pub fn removed_refresh_addresses(&self, operator_id: i64) -> Result<Vec<RemovedRefresh>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(Self::read_column(&conn, operator_id, false)?.removed)
+    }
+
+    /// [`Self::removed_refresh_addresses`], failing when the column is not
+    /// a JSON array (review R2R-4): then nobody knows what was removed,
+    /// and the reader must take the never-confirms side.
+    pub fn removed_refresh_addresses_strict(&self, operator_id: i64) -> Result<Vec<RemovedRefresh>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(Self::read_column(&conn, operator_id, true)?.removed)
+    }
+
+    /// How many removed refresh addresses the column keeps. The newest by
+    /// `at` stay. The 96 hours are judged by the readers alone, never
+    /// here: a clock that is wrong at the write must not drop an address
+    /// that still counts (review R2R-3).
+    pub const REMOVED_REFRESH_KEPT: usize = 8;
+
+    /// Remember one removed refresh address. An entry for the same
+    /// address is replaced, keeping the later `at`. At most
+    /// [`Self::REMOVED_REFRESH_KEPT`] entries stay, the newest by `at`.
+    pub fn add_removed_refresh(&self, operator_id: i64, entry: RemovedRefresh) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let mut c = Self::read_column(&conn, operator_id, false)?;
+        let mut entry = entry;
+        if let Some(old) = c.removed.iter().find(|e| e.removed_refresh == entry.removed_refresh) {
+            entry.at = entry.at.max(old.at);
+        }
+        c.removed.retain(|e| e.removed_refresh != entry.removed_refresh);
+        c.removed.push(entry);
+        c.removed.sort_by(|a, b| b.at.cmp(&a.at));
+        c.removed.truncate(Self::REMOVED_REFRESH_KEPT);
+        Self::write_column(&conn, operator_id, &c)
+    }
+
+    /// Forget one removed refresh address (the Google channel's slot was
+    /// cleared: an empty container stops no phone).
+    pub fn drop_removed_refresh(&self, operator_id: i64, url: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let mut c = Self::read_column(&conn, operator_id, false)?;
+        let before = c.removed.len();
+        c.removed.retain(|e| e.removed_refresh != url);
+        if c.removed.len() == before {
+            return Ok(());
+        }
+        Self::write_column(&conn, operator_id, &c)
+    }
+
+    /// What the last look at the download address found (D-P2). None
+    /// when no look was stored, or an older build dropped it.
+    pub fn pack_seen(&self, operator_id: i64) -> Result<Option<PackSeen>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(Self::read_column(&conn, operator_id, false)?.pack_seen)
+    }
+
+    /// Replace the pack-seen element (one per relay).
+    pub fn set_pack_seen(&self, operator_id: i64, p: &PackSeen) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let mut c = Self::read_column(&conn, operator_id, false)?;
+        c.pack_seen = Some(p.clone());
+        Self::write_column(&conn, operator_id, &c)
     }
 
     /// Addresses still reserved (and billing) after the server went.
@@ -4337,5 +4529,97 @@ mod moved_path_tests {
         }
         assert!(db.unreleased_addresses(a).unwrap().is_empty());
         assert!(db.kept_addresses(a).unwrap().is_empty());
+    }
+
+    /// R2R-5: every writer of the column keeps every kind of element.
+    #[test]
+    fn every_writer_keeps_every_kind_of_element() {
+        let db = OperatorDb::open_in_memory().unwrap();
+        let a = db.insert_pre_provision("{}", "ab", "k1", "hetzner", "t1", 1).unwrap();
+        let seen = PackSeen { pack_seen: "e".repeat(64), url: "https://p.example.com/x.sbp".into(), at: 5, event_at: 4, doc_sha: "e".repeat(64), word: "yes".into() };
+        let gone = RemovedRefresh { removed_refresh: "https://gone.example.com/f.json".into(), at: 9 };
+        let k = KeptAddress { kept: "not_told".into(), ip: "203.0.113.5".into(), fip_id: "12".into(), at: 7, note_on: true, ..Default::default() };
+        db.set_unreleased_addresses(a, &["198.51.100.1".to_string()]).unwrap();
+        db.add_kept_address(a, k.clone()).unwrap();
+        db.add_removed_refresh(a, gone.clone()).unwrap();
+        db.set_pack_seen(a, &seen).unwrap();
+        let all = |db: &OperatorDb| {
+            (
+                db.unreleased_addresses(a).unwrap(),
+                db.kept_addresses(a).unwrap(),
+                db.removed_refresh_addresses(a).unwrap(),
+                db.pack_seen(a).unwrap(),
+            )
+        };
+        let want = (vec!["198.51.100.1".to_string()], vec![k.clone()], vec![gone.clone()], Some(seen.clone()));
+        assert_eq!(all(&db), want);
+        db.set_unreleased_addresses(a, &["198.51.100.1".to_string()]).unwrap();
+        assert_eq!(all(&db), want, "the left list's writer");
+        db.set_kept_addresses(a, &[k.clone()]).unwrap();
+        assert_eq!(all(&db), want, "the kept list's writer");
+        db.add_removed_refresh(a, gone.clone()).unwrap();
+        assert_eq!(all(&db), want, "the removed list's writer");
+        db.drop_removed_refresh(a, "https://other.example.com/f.json").unwrap();
+        assert_eq!(all(&db), want, "a drop of nothing");
+        db.set_pack_seen(a, &seen).unwrap();
+        assert_eq!(all(&db), want, "the pack fact's writer");
+        db.drop_removed_refresh(a, &gone.removed_refresh).unwrap();
+        assert!(db.removed_refresh_addresses(a).unwrap().is_empty());
+        assert_eq!(db.pack_seen(a).unwrap(), Some(seen));
+        assert_eq!(db.kept_addresses(a).unwrap(), vec![k]);
+    }
+
+    /// D-P2: a column from 2f4a550 has no pack fact, which reads as not
+    /// seen; a kept entry with no `note_on` reads false.
+    #[test]
+    fn an_older_column_reads_no_pack_seen() {
+        let db = OperatorDb::open_in_memory().unwrap();
+        let a = db.insert_pre_provision("{}", "ab", "k1", "hetzner", "t1", 1).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE operators SET unreleased_addresses_json = ?2 WHERE id = ?1",
+                params![a, r#"["a",{"kept":"not_told","ip":"203.0.113.5","fip_id":"12","at":7},{"removed_refresh":"https://g.example.com/f.json","at":3}]"#],
+            )
+            .unwrap();
+        assert_eq!(db.pack_seen(a).unwrap(), None);
+        assert!(!db.kept_addresses(a).unwrap()[0].note_on);
+        // A pack element with fields missing reads as nothing seen.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE operators SET unreleased_addresses_json = ?2 WHERE id = ?1",
+                params![a, r#"[{"pack_seen":""}]"#],
+            )
+            .unwrap();
+        let p = db.pack_seen(a).unwrap().unwrap();
+        assert_eq!((p.pack_seen.as_str(), p.url.as_str(), p.event_at), ("", "", 0));
+    }
+
+    /// R2R-3 and R2R-8 (3): the column keeps the eight newest removed
+    /// addresses by time, whatever the clock says at the write; the same
+    /// address keeps its later time.
+    #[test]
+    fn the_removed_list_keeps_the_newest_and_never_drops_by_clock() {
+        let db = OperatorDb::open_in_memory().unwrap();
+        let a = db.insert_pre_provision("{}", "ab", "k1", "hetzner", "t1", 1).unwrap();
+        let add = |u: &str, at: i64| {
+            db.add_removed_refresh(a, RemovedRefresh { removed_refresh: u.into(), at }).unwrap()
+        };
+        // An entry far in the past still stays: no clock judges the write.
+        add("https://old.example.com/f.json", 1);
+        assert_eq!(db.removed_refresh_addresses(a).unwrap().len(), 1);
+        for i in 0..9 {
+            add(&format!("https://r{i}.example.com/f.json"), 100 + i);
+        }
+        let list = db.removed_refresh_addresses(a).unwrap();
+        assert_eq!(list.len(), OperatorDb::REMOVED_REFRESH_KEPT);
+        assert!(list.iter().all(|e| e.at >= 101), "{list:?}");
+        // The same address again with an earlier time keeps the later one.
+        add("https://r8.example.com/f.json", 2);
+        let list = db.removed_refresh_addresses(a).unwrap();
+        assert_eq!(list.iter().find(|e| e.removed_refresh.starts_with("https://r8.")).unwrap().at, 108);
     }
 }
