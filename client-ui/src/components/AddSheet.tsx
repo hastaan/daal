@@ -59,6 +59,7 @@ import { errorText } from '../lib/errorText';
 import { pasteItems, usableClipboard, type PasteItem } from '../lib/pasteItems';
 import PasteList, { openWithSystem, refusalText, type PastePhase } from './PasteList';
 import { importLink } from '../lib/pasteImport';
+import { releaseOpenedFile } from '../recipient/openedFile';
 
 /** Kept for callers of the old two-tab sheet. */
 export type Tab = 'paste' | 'file';
@@ -149,11 +150,21 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
     const [confirmClose, setConfirmClose] = useState(false);
     const lastHanded = useRef<string>('');
     const alive = useRef(true);
+    // The copy "Choose a file" made in staging (Android), '' for none. It
+    // holds a person's connection secrets, so it goes once the sheet is
+    // done with it, not at some later launch (review 2C-R1).
+    const pickedCopy = useRef<string>('');
+    const releasePicked = () => {
+        if (pickedCopy.current) releaseOpenedFile(pickedCopy.current);
+        pickedCopy.current = '';
+    };
     useEffect(() => {
         alive.current = true;
         return () => {
             alive.current = false;
+            releasePicked();
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // What the paste holds, item by item (lib/pasteItems.ts). Two or
@@ -213,13 +224,13 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
 
     /** A staged path (picked, or handed over by Android): sniff, unlock
      *  if needed, preview and import, with no tap in between. */
-    const readFile = async (path: string, back: Stage, opened = false) => {
+    const readFile = async (path: string, back: Stage) => {
         setError(null);
-        // Android hands shared text that holds no Daal file over as a
-        // `.txt` (ANDROID lane). The person used Share, not Paste: the
-        // advice says what to share instead.
+        // Text that holds no Daal file arrives as an empty `.txt`. Daal
+        // is no longer offered in the share menu for text (decision 3),
+        // so the advice is the paste one.
         if (/\.txt$/i.test(path)) {
-            setError(t(opened ? 'add.detect.unknown_shared' : 'add.detect.unknown'));
+            setError(t('add.detect.unknown'));
             setStage(back);
             return;
         }
@@ -251,16 +262,25 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // Device custody opens a sealed file with this phone's key;
             // the plaintext path is read once and used for both calls.
             const target = sealed ? await Sbpx.import(path) : path;
+            let v: ImportVerdict | null;
             let preview: PreviewedBundle | null = null;
             try {
-                preview = await contract.previewBundle(target);
-            } catch (e) {
-                // A preview that refuses is the same refusal the import
-                // would give: say it now.
-                if (unsafeError(errText(e))) throw e;
-                preview = null;
+                try {
+                    preview = await contract.previewBundle(target);
+                } catch (e) {
+                    // A preview that refuses is the same refusal the import
+                    // would give: say it now.
+                    if (unsafeError(errText(e))) throw e;
+                    preview = null;
+                }
+                v = parseVerdict(await contract.importSbp(target));
+            } finally {
+                // The unsealed file is the connection file in plain. The
+                // engine keeps its own copy for a trust question, so it
+                // goes now, whatever the answer (review 2C-R1).
+                if (target !== path) releaseOpenedFile(target);
+                if (path === pickedCopy.current) releasePicked();
             }
-            const v = parseVerdict(await contract.importSbp(target));
             await settle(v, preview, sealed ? 'sealed_file' : 'file');
         } catch (e) {
             fail(e, back);
@@ -274,7 +294,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
 
     // A file Android handed over: straight to the check.
     useEffect(() => {
-        if (openedPath) void readFile(openedPath, { at: 'choose' }, true);
+        if (openedPath) void readFile(openedPath, { at: 'choose' });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [openedPath]);
 
@@ -287,6 +307,10 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // cannot open; stage_picked_file copies it into the app's
             // staging dir and returns a real path. A no-op on desktop.
             const staged = await PickedFile.stage(picked);
+            // Only a copy Daal made is ever removed: on a desktop the
+            // path is the person's own file.
+            releasePicked();
+            if (staged !== picked) pickedCopy.current = staged;
             await readFile(staged, { at: 'choose' });
         } catch (e) {
             setError(friendlyError(t, errText(e)));

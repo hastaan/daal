@@ -9,8 +9,12 @@
 # had been red. A scheduled run turns that into a notification on the day.
 #
 # GitHub Actions was abandoned in mid-2026 because the account's queue was
-# throttled. If runs sit queued indefinitely again, the fallback is the
-# local timer in tools/ci/ — do not simply delete this file.
+# throttled. If runs sit queued for days again, run the same gate on the
+# laptop by hand (`tools/heavy.sh bash tools/hooks/pre-push`) until the
+# queue moves. There is no local timer; do not simply delete this file.
+#
+# Two more jobs run only at night (and by hand): the whole rig, and the
+# engine's tests under the race detector. They are too long for a push.
 name: gate
 
 on:
@@ -24,8 +28,10 @@ on:
 permissions:
   contents: read
 
+# The event is part of the group: a night run has the same ref as a push to
+# main, and a push must not cancel the full rig (a cancelled run is not red).
 concurrency:
-  group: gate-${{ github.ref }}
+  group: gate-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,7 +44,9 @@ jobs:
         with:
           go-version: "1.26.x"
           cache-dependency-path: "**/go.sum"
-      - uses: dtolnay/rust-toolchain@stable
+      # The Rust version is pinned, so a nightly run cannot go red because
+      # a new stable came out. The laptop builds with 1.89.0 too.
+      - uses: dtolnay/rust-toolchain@1.89.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: client-shell/tauri
@@ -87,6 +95,8 @@ jobs:
           mkdir -p dist-release/relay-v1.6.0
           gh release download relay-v1.6.0 --repo "$GITHUB_REPOSITORY" --dir dist-release/relay-v1.6.0
           chmod +x dist-release/relay-v1.6.0/*-linux-amd64
+      # Also what `./daal test` loads for the naive side-probe test in core:
+      # the same libcronet.so, at the version core's go.mod pins.
       - name: Rig dependencies (libcronet for the naive family)
         run: go mod download
         working-directory: test-rigs/worldbox/labclient
@@ -95,3 +105,64 @@ jobs:
         working-directory: client-ui
       - name: Gate
         run: bash tools/hooks/pre-push
+
+  # The whole rig: every censor scenario on all seven families, the
+  # pinned-release lifecycle, rotation, the standby, the CDN and Google
+  # worlds (44 worlds today). About 35 minutes at 2 worlds at a time on
+  # the laptop; a standard runner also fits 2 at a time (one world per
+  # 6 GB of memory), plus the builds. Its report is kept for 14 days.
+  e2e-full:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: "**/go.sum"
+      - name: Tools the rig shells out to
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables iproute2 util-linux openssl
+      - name: Allow unprivileged user namespaces (end-to-end rig)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo chmod 0666 /dev/net/tun || true
+      - name: Published relay artefacts (end-to-end rig)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist-release/relay-v1.6.0
+          gh release download relay-v1.6.0 --repo "$GITHUB_REPOSITORY" --dir dist-release/relay-v1.6.0
+          chmod +x dist-release/relay-v1.6.0/*-linux-amd64
+      - name: Rig dependencies (libcronet for the naive family)
+        run: go mod download
+        working-directory: test-rigs/worldbox/labclient
+      # Exit 77 (the runner cannot host the rig) is a failure here too.
+      - name: Rig, every world
+        run: ./daal e2e full
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-full-report
+          path: test-rigs/worldbox/out/e2e/*/report.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The engine runs routes, switches, probes and refreshes at once; a data
+  # race there is found by the race detector or by a family at random.
+  # Default tags only: under -tags singbox a race inside the upstream
+  # sing-mux library fires (backlog MP-41). See `./daal race`.
+  race:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: "**/go.sum"
+      - name: Engine tests under the race detector
+        run: ./daal race

@@ -69,7 +69,7 @@ import type { MenuItem } from '../design/primitives';
 import { useDensity } from '../design/DensityProvider';
 import { useDeveloperMode } from '../lib/devMode';
 import { formatAgo } from '../lib/format';
-import { useOpenedFileSheet } from '../recipient/openedFile';
+import { useOpenedFileSheet, useReleaseOpenedFile } from '../recipient/openedFile';
 import type { AddStep } from '../components/AddSheet';
 import type { SectionId } from '../shell/Sidebar';
 import {
@@ -150,6 +150,8 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     const [openName, setOpenName] = useState<string | null>(null);
     // A file Android handed to Daal while this page is open.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
+    // UX-16: the staged copy goes as soon as the add sheet is done with it.
+    useReleaseOpenedFile(openedPath);
     const dev = useDeveloperMode();
     const toast = useToast();
     const [checking, setChecking] = useState(false);

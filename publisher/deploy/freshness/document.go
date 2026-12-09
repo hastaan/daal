@@ -93,8 +93,8 @@ const padBucket = 2048
 // comfortably under 2 KiB together with everything else). A
 // publisher who has rotated more than MaxSupersedes times since a
 // recipient last refreshed has a recipient that is months stale and
-// is past what a freshness document can fix; that recipient falls
-// through to the bootstrap-pointer layer.
+// is past what a freshness document can fix; that recipient needs a
+// new file; nothing else reaches it.
 const MaxSupersedes = 16
 
 // defaultClockSkew is the tolerance applied to not_after. A

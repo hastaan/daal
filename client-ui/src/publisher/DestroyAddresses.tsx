@@ -8,8 +8,10 @@
 // money and — when a release failed — offers the same delete again.
 // Never a command line: provider text stays under Details.
 
-import { Button } from '../design/primitives';
-import type { AddressOutcome } from './wizardCommands';
+import { Button, Disclosure } from '../design/primitives';
+import { isolate } from '../lib/format';
+import type { AddressOutcome, KeptAddressSummary } from './wizardCommands';
+import { useConfirm } from './ui';
 
 export function addressLineKey(code: AddressOutcome['code']): string {
     switch (code) {
@@ -121,6 +123,131 @@ export function UnreleasedAddresses({
             ) : (
                 <div style={{ ...LINE, color: 'var(--muted)' }}>{t('pub.relays.destroy.addr.earlier_try')}</div>
             )}
+        </div>
+    );
+}
+
+/** The line of one kept old address (design-2G S1). `failed`: a
+ *  give-back was tried and failed; the entry keeps its reason (G-10). */
+export function keptLineKey(kept: string, failed = false): string {
+    if (failed) return 'pub.relays.kept.failed_line';
+    switch (kept) {
+        case 'leaked_new':
+            return 'pub.relays.kept.spare';
+        case 'release_failed':
+            return 'pub.relays.kept.failed_line';
+        default:
+            // not_told, not_recorded, undo_failed, standby_switch, and a
+            // word from a newer app: an old address that still answers.
+            return 'pub.relays.kept.old';
+    }
+}
+
+/** An old address people may still be on. A spare one nobody's file
+ *  names, or one whose give-back failed, has no update to wait for. */
+function isOldAddress(k: KeptAddressSummary): boolean {
+    return k.kept !== 'leaked_new' && k.kept !== 'release_failed';
+}
+
+/** The wait line of a kept address that is not safe to give back. */
+export function keptWaitKey(waitOn: string): string {
+    if (waitOn === 'github' || waitOn === 'refresh') return `pub.relays.kept.wait.${waitOn}`;
+    return 'pub.relays.kept.wait.none';
+}
+
+/**
+ * Old addresses an address move kept answering (design-2G S1). Each
+ * still costs money. The wizard says whether giving one back is safe;
+ * when it is not, the button asks first, because giving it back cuts
+ * off everyone still on it. Never shows a left address: those are
+ * `UnreleasedAddresses`.
+ */
+export function KeptAddresses({
+    t,
+    kept,
+    canAct,
+    busy,
+    onGiveBack,
+}: {
+    t: (k: string) => string;
+    kept: KeptAddressSummary[];
+    /** A working relay: the give-back runs only there. */
+    canAct: boolean;
+    /** The address being given back now, '' for none. */
+    busy: string;
+    onGiveBack: (ip: string, anyway: boolean) => void;
+}) {
+    const confirm = useConfirm();
+    if (kept.length === 0) return null;
+    // One state line for the block: the first old address's. A spare
+    // address has no update to wait for.
+    const first = kept.find(isOldAddress);
+    const state = first ? (first.safe_to_release ? 'pub.relays.kept.safe' : keptWaitKey(first.wait_on)) : '';
+    const ask = async (ip: string) => {
+        const yes = await confirm.ask({
+            title: t('pub.relays.kept.anyway.title'),
+            body: t('pub.relays.kept.anyway.body'),
+            confirmLabel: t('pub.relays.kept.give_back_anyway'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+        });
+        if (yes) onGiveBack(ip, true);
+    };
+    return (
+        <div style={{ display: 'grid', gap: 6 }} data-testid="kept-addresses">
+            {kept.map((k) => (
+                <div key={k.fip_id || k.ip} style={{ display: 'grid', gap: 6 }} data-kept={k.kept}>
+                    <div style={{ ...LINE, color: k.kept === 'release_failed' || k.failed ? 'var(--red)' : 'var(--fg)' }}>
+                        {t(keptLineKey(k.kept, k.failed)).replace('{ip}', isolate(k.ip))}
+                    </div>
+                    {k === first && (
+                        <div
+                            style={{ ...LINE, color: k.safe_to_release ? 'var(--muted)' : 'var(--gold)' }}
+                            data-testid="kept-state"
+                        >
+                            {t(state)}
+                        </div>
+                    )}
+                    {canAct && (
+                        <div>
+                            {k.safe_to_release ? (
+                                <Button
+                                    size="sm"
+                                    disabled={busy !== ''}
+                                    dataButton="kept-give-back"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onGiveBack(k.ip, false);
+                                    }}
+                                >
+                                    {busy === k.ip ? t('pub.relays.kept.giving') : t('pub.relays.kept.give_back')}
+                                </Button>
+                            ) : (
+                                <Button
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={busy !== ''}
+                                    dataButton="kept-give-back-anyway"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        void ask(k.ip);
+                                    }}
+                                >
+                                    {busy === k.ip ? t('pub.relays.kept.giving') : t('pub.relays.kept.give_back_anyway')}
+                                </Button>
+                            )}
+                        </div>
+                    )}
+                </div>
+            ))}
+            {/* It explains why an OLD address was kept; for a spare one
+                nobody's file names it would be false (review G-9). */}
+            {first && (
+                <Disclosure summary={t('ui.details')} dataButton="kept-details">
+                    <div style={{ ...LINE, color: 'var(--muted)' }}>{t('pub.relays.kept.details')}</div>
+                </Disclosure>
+            )}
+            {confirm.node}
         </div>
     );
 }

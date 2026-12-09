@@ -70,6 +70,13 @@ type PublishResult struct {
 	Micro       string `json:"micro"`
 	Full        string `json:"full"`
 	FullBucket  int    `json:"full_bucket"`
+	// TagTried: this run got as far as the request that creates the
+	// tag. Phones find a note by its tag only (the commit and the
+	// branch alone reach nobody), so on a failure false is a fact:
+	// nothing a phone can read was written. True on a failure means
+	// the tag may exist although the answer was lost. False with
+	// already_published or epoch_written: this run wrote nothing.
+	TagTried bool `json:"tag_tried"`
 }
 
 // ErrSeqBehind: Seq is not above the highest seq in the repository.
@@ -309,6 +316,10 @@ func (c *Client) Publish(ctx context.Context, in PublishInput) (PublishResult, e
 
 	// 6. The tag.
 	name := bundle.GitNoteTag(in.Seq, p.micro)
+	// Set before the request: from here a failure may still have
+	// left the tag behind (the answer can be lost after GitHub
+	// applied it). Every earlier return leaves it false.
+	p.res.TagTried = true
 	if err := c.createTag(ctx, in.Owner, in.Repo, name, commit, p.tree); err != nil {
 		return p.res, err
 	}
@@ -450,10 +461,26 @@ func (c *Client) commitFiles(ctx context.Context, owner, repo, branch, parent st
 // createTag makes refs/tags/<name> point at commit. If the name exists
 // already (a retry whose answer was lost), it is accepted when it holds
 // the same files.
+//
+// When the request gets no answer, or an answer GitHub could not
+// finish (a 5xx), the tag is read back once: GitHub may have applied
+// the write before the answer was lost. Finding it on our commit (or a
+// commit with the same files) is a success. Not finding it proves
+// nothing, since the lost request may still land, so then the first
+// error stands and the caller reports the tag as tried.
 func (c *Client) createTag(ctx context.Context, owner, repo, name, commit, tree string) error {
 	_, _, err := c.call(ctx, "write the tag", http.MethodPost, repoPath(owner, repo, "/git/refs"),
 		map[string]any{"ref": "refs/tags/" + name, "sha": commit}, nil, PermContents)
-	if err == nil || !IsKind(err, KindConflict) {
+	if err == nil {
+		return nil
+	}
+	if IsKind(err, KindNetwork) || IsKind(err, KindGitHub) {
+		if c.tagHolds(ctx, owner, repo, name, commit, tree) {
+			return nil
+		}
+		return err
+	}
+	if !IsKind(err, KindConflict) {
 		return err
 	}
 	var ref struct {
@@ -474,4 +501,26 @@ func (c *Client) createTag(ctx context.Context, owner, repo, name, commit, tree 
 		}
 	}
 	return ErrTagTaken
+}
+
+// tagHolds reads refs/tags/<name> once and reports whether it points at
+// commit, or at a commit with the same tree. Any failure is false.
+func (c *Client) tagHolds(ctx context.Context, owner, repo, name, commit, tree string) bool {
+	var ref struct {
+		Object struct {
+			SHA  string `json:"sha"`
+			Type string `json:"type"`
+		} `json:"object"`
+	}
+	if _, _, err := c.call(ctx, "read the tag", http.MethodGet, repoPath(owner, repo, "/git/ref/tags/"+url.PathEscape(name)), nil, &ref, ""); err != nil {
+		return false
+	}
+	if ref.Object.SHA == commit {
+		return true
+	}
+	if ref.Object.Type != "commit" || ref.Object.SHA == "" {
+		return false
+	}
+	t, err := c.commitTree(ctx, owner, repo, ref.Object.SHA)
+	return err == nil && t == tree
 }

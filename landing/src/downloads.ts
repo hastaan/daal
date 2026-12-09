@@ -5,8 +5,8 @@
 // __RELEASE_SIZES__, populated from one of two sources at build time:
 //   1. local `dist-release/v<VERSION>/<filename>` (Linux/Android artifacts
 //      we built on the dev machine)
-//   2. `gh release view v<VERSION>` (Win/Mac/iOS artifacts uploaded by
-//      AppVeyor)
+//   2. `gh release view v<VERSION>` (artifacts uploaded to the release
+//      by hand; AppVeyor was removed in wave 2)
 //
 // We resolve sizes at BUILD time (not runtime) so the deployed landing
 // page never reaches a GitHub API endpoint — important because the API

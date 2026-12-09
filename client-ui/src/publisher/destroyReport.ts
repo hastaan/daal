@@ -79,6 +79,9 @@ export function releaseResultKey(code: ReleaseAddressResult['code']): string {
             return 'pub.relays.release.not_daal';
         case 'still_attached':
             return 'pub.relays.release.still_attached';
+        // A kept address the person reserved: off the relay, still billed.
+        case 'detached_only':
+            return 'pub.relays.kept.result.detached_only';
         default:
             return 'pub.relays.release.release_failed';
     }

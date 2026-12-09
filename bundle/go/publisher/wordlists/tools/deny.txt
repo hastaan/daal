@@ -1,0 +1,1987 @@
+# Words taken out of the candidate pool by hand, one per line: word, then why.
+# build.py skips these. "close to X" means the word differs from X by one
+# easily confused sound, and X was the better word to keep.
+# Two common spellings (joined, with a space, or with a half-space), or two
+# spellings that differ by a letter.
+خوشرو two spellings
+خوشخو two spellings
+خوشنام two spellings
+خوشدل two spellings
+خوشبین two spellings
+خوشقول two spellings
+خوشبو two spellings
+نیکنام two spellings
+باادب two spellings
+باوقار two spellings
+باشکوه two spellings
+باارزش two spellings
+بادوام two spellings
+دلشاد two spellings
+دلخوش two spellings
+دلنشین two spellings
+پیشرو two spellings
+پیشگام two spellings
+آبپز two spellings
+آبراه two spellings
+نیمکره two spellings
+خوشامد three spellings
+سنباده two spellings (also written with mim)
+تنبک two spellings (also written with mim)
+سمبوسه two spellings (also written with nun)
+پیژامه two spellings
+کروسان two spellings
+شنیسل two spellings
+باقلوا two spellings
+دلمه two spellings
+بالش two spellings (also with a final te)
+تشک two spellings (also with dal)
+جغرافی two spellings
+ویولن three spellings
+ادکلن two spellings
+# Unpleasant, clinical, or easy to misread as an order or a warning
+روده unpleasant
+نخاع clinical
+طحال clinical
+کالبد reads as a dead body
+چرت also means nonsense
+اخم a frown
+پیری old age as a burden
+لاغر can be rude
+آقا also used for a leader
+سکوت reads as an order
+توجه reads as an order
+دقت reads as a warning
+آهسته reads as an order
+سریع reads as an order
+صبر reads as an order (wait)
+تکرار reads as an order
+پرداخت reads as an order (pay)
+دریافت an app button word
+گزینش also the name of a state screening
+نگهدار reads as an order (hold)
+آگاهی also the name of a police office
+هنوز a function word
+عقب reads as an order
+جلو reads as an order
+بیرون reads as an order
+نیم a number word
+نصف a number word
+واحد a number word
+آخر a function word
+# A double ye has an older spelling with a hamza seat that many older
+# people still write, so every word with one is out.
+دایی older spelling with hamza
+لالایی older spelling with hamza
+طلایی older spelling with hamza
+بینایی older spelling with hamza
+شنوایی older spelling with hamza
+بویایی older spelling with hamza
+چشایی older spelling with hamza
+زیبایی older spelling with hamza
+دانایی older spelling with hamza
+دارایی older spelling with hamza
+کاکایی older spelling with hamza
+دمپایی older spelling with hamza
+روشویی older spelling with hamza
+# Other spelling and sound traps
+یاس without its hamza the word for despair is written the same
+یاسی built on a word that reads as despair
+خشنود two spellings
+دنبه two spellings
+بوم the everyday way to say بام sounds the same
+# Struck on the first full read of the draft list
+آویختن also means to hang a person
+اقوام also means ethnic groups
+بخیه medical stitches
+ختمی reads like the word for a funeral gathering
+ژامبون pork, a food many avoid for faith
+پاچه used in rude idioms
+پادو demeaning job word
+تیمار reads like the start of the word for asylum
+# Struck on the second half of the full read
+سلسله also means a ruling dynasty
+صحیح means correct, sounds like an answer in the word check
+مطابق means matching, sounds like an answer in the word check
+متفاوت means different, sounds like an answer in the word check
+مختلف means different, sounds like an answer in the word check
+مشابه means similar, sounds like an answer in the word check
+شباهت means likeness, sounds like an answer in the word check
+یکسان means identical, sounds like an answer in the word check
+همسان means identical, sounds like an answer in the word check
+برابر means equal, sounds like an answer in the word check
+واقعی means real, sounds like an answer in the word check
+معتمد means trusted, sounds like an answer in the word check
+مقبول means accepted, sounds like an answer in the word check
+قبولی means acceptance, sounds like an answer in the word check
+موفق means successful, sounds like a result
+مقایسه means compare, reads as an instruction
+سلام a greeting, not heard as a check word on the phone
+ممنون a thank you, not heard as a check word on the phone
+شدن helper verb, heard as part of a sentence
+بودن helper verb, heard as part of a sentence
+نمودن helper verb, heard as part of a sentence
+شماره means number, confusing when reading word one, word two
+نقطه also the full stop when reading text aloud
+ویرگول the comma when reading text aloud
+فاصله also the space when reading text aloud
+هجا means syllable, confusing when spelling a word out
+واژگان means vocabulary, confusing in a word check
+کلمه means word, confusing in a word check
+واژه means word, confusing in a word check
+حرف means letter, confusing in a word check
+لغت means word, confusing in a word check
+عدد means number
+سطر means line of text
+کلید the app talks about keys
+ویرایش app word, edit
+نگارش app word, version
+نسخه app word, version
+کوپن ration coupon, a hard memory for many
+کشکول dervish bowl, a religious object
+میراث inheritance, follows a death
+نامزد also an election candidate
+یادبود memorial for someone who died
+ماگ new loan word, older people may not know it
+کاربلد also written as two words
+یکدلی also written with a half space
+همتیمی also written with a half space
+همبازی also written with a half space
+همدوره also written with a half space
+همخانه also written with a half space
+همگروه also written with a half space
+همکلاس also written with a half space
+همقدم also written with a half space
+همصدا also written with a half space
+همفکر also written with a half space
+همزبان also written with a half space
+همرنگ also written with a half space
+همنوا also written with a half space
+همسفره also written with a half space
+همجوار also written with a half space
+همسو also written with a half space
+همپا also written with a half space
+آفرین praise said in talk, not heard as a check word on the phone
+سپاس a thank you, not heard as a check word on the phone
+اعتماد means trust, sounds like an answer in the word check
+ایمن means safe, sounds like a result
+رسمی means official, sounds like a result
+پادزهر antidote, brings poison to mind
+پایان means the end, reads as an instruction
+آغاز means start, reads as an instruction
+بازگشت means go back, a button word
+برگشت means go back, a button word
+پاسخ means answer, confusing in a word check
+پرسش means question, confusing in a word check
+تنظیم app word, settings
+برنامه app word, the usual word for an app
+نشانی app word, address
+گواهی app word, certificate
+کنسول consul or console, two meanings and an embassy word
+تشکر a thank you, not heard as a check word on the phone
+# Struck when reading the words that came in after the first review
+اجتماع also a political gathering
+تصحیح means correction, sounds like an answer in the word check
+موافق means agreed, sounds like an answer in the word check
+واقعیت means reality, sounds like an answer in the word check
+متشکر a thank you, not heard as a check word on the phone
+خورشت also written and said without the last letter
+دستبند also means handcuffs
+رابطه can mean an affair
+سازش a political word for giving in
+سرخس also the name of a town
+شمارش means counting
+غلتیدن has a second common spelling
+غلتک has a second common spelling
+همزمان also written with a half space
+همسخن also written with a half space
+کلیپ new loan word, older people may not know it
+تبار descent, close to talk about ethnic groups
+شیبدار also written with a half space
+ظریف also the family name of a well known politician
+مفصل has two readings with different meanings
+پفیلا a brand name
+گلستان also the name of a province
+# Struck on the second read of the first half
+ابتدا means first of all, heard as part of a sentence
+بسیار means very, heard as part of a sentence
+زیاد means a lot, heard as part of a sentence
+خلاصه means in short, a filler word in talk
+راستی means by the way, a filler word in talk
+خوب means good or OK, sounds like an answer in the word check
+حقیقت means truth, sounds like an answer in the word check
+پیدا means found, sounds like a result
+احسنت praise said in talk, not heard as a check word on the phone
+تبریک congratulations, not heard as a check word on the phone
+جمله means sentence, confusing in a word check
+رقم means digit
+امسال means this year, changes meaning with the date
+پارسال means last year, changes meaning with the date
+اسکنر app word, scanning a code
+اشتراک app word, subscription
+راهنما app word, help
+پیغام app word, message
+اقلیم used in the name of a political region
+رولت also a gambling game
+اسکواش new loan word, older people may not know it
+اسکوتر new loan word, older people may not know it
+اسپرسو new loan word, older people may not know it
+پنکیک new loan word, older people may not know it
+جکوزی new loan word, older people may not know it
+دونات new loan word, older people may not know it
+بولینگ new loan word, older people may not know it
+بیسبال new loan word, older people may not know it
+باوفا also written as two words
+باهوش also written as two words
+باسواد also written as two words
+بخارپز also written with a half space
+پایبند also written with a half space
+پررنگ also written with a half space
+پرمهر also written with a half space
+پرسشگر also written with a half space
+همسال also written with a half space
+همیاری also written with a half space
+اعتبار means validity, sounds like an answer in the word check
+همیار also written with a half space
+باکلان rare bird name, many people do not know it
+دلیجه rare bird name, many people do not know it
+سبزقبا rare bird name, many people do not know it
+قاقم rare animal name, many people do not know it
+کاسکو rare bird name, many people do not know it
+کالجوش a dish known only in some regions
+بزمجه also used as an insult
+# Struck because the word sounds the same as two other list words said together
+
+# --- Second round: struck after the native-reading review. ---
+بشاش has a rude or alarming second reading
+جونده has a rude or alarming second reading
+پلیسه has a rude or alarming second reading
+ببر has two readings with different meanings
+جوی has two readings with different meanings
+دوران has two readings with different meanings
+رویه has two readings with different meanings
+شوید has two readings with different meanings
+گزیده has two readings with different meanings
+کمیت has two readings with different meanings
+نیا has two readings with different meanings
+خودرو has two readings with different meanings
+محقق has two readings with different meanings
+پرچین has two readings with different meanings
+سبیل has two readings with different meanings
+کرت has two readings with different meanings
+کلون has two readings with different meanings
+شمردن a number or counting word, or sounds like one
+درصد a number or counting word, or sounds like one
+مجموع a number or counting word, or sounds like one
+سرجمع a number or counting word, or sounds like one
+چرتکه a number or counting word, or sounds like one
+نودل a number or counting word, or sounds like one
+دوتار a number or counting word, or sounds like one
+هفته a number or counting word, or sounds like one
+هفتگی a number or counting word, or sounds like one
+سرآغاز means the start or the end, reads as an instruction
+نهایت means the start or the end, reads as an instruction
+پایانه means the start or the end, reads as an instruction
+بلند heard as an order or a remark on the call (louder, slowly, quiet)
+آرام heard as an order or a remark on the call (louder, slowly, quiet)
+آهستگی heard as an order or a remark on the call (louder, slowly, quiet)
+بررسی means check, accept, fine, complete or fitting; sounds like an answer in the word check
+پذیرش means check, accept, fine, complete or fitting; sounds like an answer in the word check
+سالم means check, accept, fine, complete or fitting; sounds like an answer in the word check
+تکمیل means check, accept, fine, complete or fitting; sounds like an answer in the word check
+متناسب means check, accept, fine, complete or fitting; sounds like an answer in the word check
+رضایت means check, accept, fine, complete or fitting; sounds like an answer in the word check
+آشنا means someone known or a stranger; sounds like the result of the check
+غریبه means someone known or a stranger; sounds like the result of the check
+ممکن means maybe, there is, the best; heard as part of a sentence
+موجود means maybe, there is, the best; heard as part of a sentence
+بهترین means maybe, there is, the best; heard as part of a sentence
+همیشه a filler or function word, heard as part of a sentence
+همواره a filler or function word, heard as part of a sentence
+هنگام a filler or function word, heard as part of a sentence
+میان a filler or function word, heard as part of a sentence
+مقابل a filler or function word, heard as part of a sentence
+درون a filler or function word, heard as part of a sentence
+جهت a filler or function word, heard as part of a sentence
+حوالی a filler or function word, heard as part of a sentence
+اطراف a filler or function word, heard as part of a sentence
+پشت a filler or function word, heard as part of a sentence
+بابا a filler or function word, heard as part of a sentence
+آدم a filler or function word, heard as part of a sentence
+داشتن a filler or function word, heard as part of a sentence
+خواستن a filler or function word, heard as part of a sentence
+لحظه how people say wait a moment
+دقیقه how people say wait a moment
+لفظ a word about words or text, confusing in a word check
+سخن a word about words or text, confusing in a word check
+نوشتار a word about words or text, confusing in a word check
+الفبا a word about words or text, confusing in a word check
+اصطلاح a word about words or text, confusing in a word check
+پوزش a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+عافیت a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+شاباش a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+سلامت a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+قدردان a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+خوشبخت a greeting, thanks, sorry or cheer; not heard as a check word on the phone
+کوخ a word of poverty (hut, shack)
+آلونک a word of poverty (hut, shack)
+گلزار the usual name of a martyrs' graveyard
+منقل tied to opium or drink
+سرخوش tied to opium or drink
+شهد rare, and one letter from the word for martyr
+سحابی also a political family name or news site
+تابناک also a political family name or news site
+گلرنگ a brand name
+شیرازه rare, and a city name plus one vowel
+مغرب a prayer time and a country name
+قاعده also the everyday word for a woman's period
+قبا an old robe tied to clerics
+دودمان means dynasty
+طویله a common insult
+گوساله a common insult
+بلبل has a childish or crude second sense
+مالیدن has a childish or crude second sense
+امروزی comes from today, or means next, last, recently, date; moves with the date
+آینده comes from today, or means next, last, recently, date; moves with the date
+گذشته comes from today, or means next, last, recently, date; moves with the date
+تازگی comes from today, or means next, last, recently, date; moves with the date
+تاریخ comes from today, or means next, last, recently, date; moves with the date
+آنتن what people say about a bad line (no signal, busy, no sound)
+مشغول what people say about a bad line (no signal, busy, no sound)
+صدا what people say about a bad line (no signal, busy, no sound)
+گیرنده an app word (recipient, add, access)
+افزودن an app word (recipient, add, access)
+دسترس an app word (recipient, add, access)
+شلوغ the everyday word for street unrest
+نگهبان in the name of a state council
+سالگرد often a death anniversary
+بورس stock market, recalls lost savings
+عیال a dated word for wife
+چاودار rare, regional or technical; many relatives do not know it
+کلزا rare, regional or technical; many relatives do not know it
+سرخدار rare, regional or technical; many relatives do not know it
+پنیرک rare, regional or technical; many relatives do not know it
+کاکوتی rare, regional or technical; many relatives do not know it
+کاسبرگ rare, regional or technical; many relatives do not know it
+خاکبرگ rare, regional or technical; many relatives do not know it
+تیهو rare, regional or technical; many relatives do not know it
+قرقی rare, regional or technical; many relatives do not know it
+کیلکا rare, regional or technical; many relatives do not know it
+وجین rare, regional or technical; many relatives do not know it
+شلتوک rare, regional or technical; many relatives do not know it
+کاریز rare, regional or technical; many relatives do not know it
+دشتبان rare, regional or technical; many relatives do not know it
+ریسنده rare, regional or technical; many relatives do not know it
+ساج rare, regional or technical; many relatives do not know it
+مقرنس rare, regional or technical; many relatives do not know it
+تذهیب rare, regional or technical; many relatives do not know it
+سرستون rare, regional or technical; many relatives do not know it
+گلمیخ rare, regional or technical; many relatives do not know it
+چینه rare, regional or technical; many relatives do not know it
+آوند rare, regional or technical; many relatives do not know it
+چگالی rare, regional or technical; many relatives do not know it
+دوزیست rare, regional or technical; many relatives do not know it
+رسانا rare, regional or technical; many relatives do not know it
+هنجار rare, regional or technical; many relatives do not know it
+جستار rare, regional or technical; many relatives do not know it
+کلمپه rare, regional or technical; many relatives do not know it
+باسلوق rare, regional or technical; many relatives do not know it
+حواصیل rare, regional or technical; many relatives do not know it
+مقنی a trade or household word of an older Iran; hard to read aloud today
+متقال a trade or household word of an older Iran; hard to read aloud today
+قپان a trade or household word of an older Iran; hard to read aloud today
+قیطان a trade or household word of an older Iran; hard to read aloud today
+بنکدار a trade or household word of an older Iran; hard to read aloud today
+بزاز a trade or household word of an older Iran; hard to read aloud today
+دلاک a trade or household word of an older Iran; hard to read aloud today
+سمسار a trade or household word of an older Iran; hard to read aloud today
+سورچی a trade or household word of an older Iran; hard to read aloud today
+گاریچی a trade or household word of an older Iran; hard to read aloud today
+جارچی a trade or household word of an older Iran; hard to read aloud today
+شتربان a trade or household word of an older Iran; hard to read aloud today
+نعلبند a trade or household word of an older Iran; hard to read aloud today
+کجاوه a trade or household word of an older Iran; hard to read aloud today
+فرسنگ a trade or household word of an older Iran; hard to read aloud today
+بوریا a trade or household word of an older Iran; hard to read aloud today
+شوسه a trade or household word of an older Iran; hard to read aloud today
+دوشاب a trade or household word of an older Iran; hard to read aloud today
+زردک a trade or household word of an older Iran; hard to read aloud today
+کرباس a trade or household word of an older Iran; hard to read aloud today
+ململ a trade or household word of an older Iran; hard to read aloud today
+کرنا a trade or household word of an older Iran; hard to read aloud today
+تبلت new loan word, older people may not know it
+تردمیل new loan word, older people may not know it
+کچاپ new loan word, older people may not know it
+ناگت new loan word, older people may not know it
+وافل new loan word, older people may not know it
+راگبی new loan word, older people may not know it
+کریکت new loan word, older people may not know it
+هافبک new loan word, older people may not know it
+دریبل new loan word, older people may not know it
+کیبورد new loan word, older people may not know it
+پرینتر new loan word, older people may not know it
+هدفون new loan word, older people may not know it
+ریموت new loan word, older people may not know it
+همستر new loan word, older people may not know it
+سالمون new loan word, older people may not know it
+بروکلی new loan word, older people may not know it
+پاستا new loan word, older people may not know it
+دارت new loan word, older people may not know it
+لوسیون new loan word, older people may not know it
+زونکن new loan word, older people may not know it
+دیالوگ new loan word, older people may not know it
+آبگینه a word of poems and books; nobody says it at home
+آمیزه a word of poems and books; nobody says it at home
+آرمیدن a word of poems and books; nobody says it at home
+افشره a word of poems and books; nobody says it at home
+انگبین a word of poems and books; nobody says it at home
+خارا a word of poems and books; nobody says it at home
+خنکا a word of poems and books; nobody says it at home
+خویشتن a word of poems and books; nobody says it at home
+دیباچه a word of poems and books; nobody says it at home
+دمساز a word of poems and books; nobody says it at home
+دهلیز a word of poems and books; nobody says it at home
+رهاورد a word of poems and books; nobody says it at home
+زربفت a word of poems and books; nobody says it at home
+زورق a word of poems and books; nobody says it at home
+ژرفا a word of poems and books; nobody says it at home
+سبکبال a word of poems and books; nobody says it at home
+فاخته a word of poems and books; nobody says it at home
+فراخ a word of poems and books; nobody says it at home
+فرحناک a word of poems and books; nobody says it at home
+قرابت a word of poems and books; nobody says it at home
+گلگشت a word of poems and books; nobody says it at home
+مصفا a word of poems and books; nobody says it at home
+مفرغ a word of poems and books; nobody says it at home
+نوباوه a word of poems and books; nobody says it at home
+نگاشتن a word of poems and books; nobody says it at home
+نهفتن a word of poems and books; nobody says it at home
+نیستان a word of poems and books; nobody says it at home
+واحه a word of poems and books; nobody says it at home
+همزاد a word of poems and books; nobody says it at home
+نظاره a word of poems and books; nobody says it at home
+موهبت a word of poems and books; nobody says it at home
+حلاوت a word of poems and books; nobody says it at home
+خرامان a word of poems and books; nobody says it at home
+دلاویز a word of poems and books; nobody says it at home
+شاخسار a word of poems and books; nobody says it at home
+شادکام a word of poems and books; nobody says it at home
+مرغزار a word of poems and books; nobody says it at home
+گرمابه a word of poems and books; nobody says it at home
+سخنور a word of poems and books; nobody says it at home
+زیبنده a word of poems and books; nobody says it at home
+رخسار a word of poems and books; nobody says it at home
+رایحه a word of poems and books; nobody says it at home
+دیرینه a word of poems and books; nobody says it at home
+درازا a word of poems and books; nobody says it at home
+پژواک a word of poems and books; nobody says it at home
+پندار a word of poems and books; nobody says it at home
+پالودن a word of poems and books; nobody says it at home
+پیمودن a word of poems and books; nobody says it at home
+آذرخش a word of poems and books; nobody says it at home
+آبنوس a word of poems and books; nobody says it at home
+بداهه a word of poems and books; nobody says it at home
+تمجید a word of poems and books; nobody says it at home
+ترنم a word of poems and books; nobody says it at home
+توانگر a word of poems and books; nobody says it at home
+چاشت a word of poems and books; nobody says it at home
+روبیدن a word of poems and books; nobody says it at home
+زنگار a word of poems and books; nobody says it at home
+سرشت a word of poems and books; nobody says it at home
+شتافتن a word of poems and books; nobody says it at home
+طلبیدن a word of poems and books; nobody says it at home
+طنین a word of poems and books; nobody says it at home
+غوطه a word of poems and books; nobody says it at home
+فاخر a word of poems and books; nobody says it at home
+فصیح a word of poems and books; nobody says it at home
+کاتب a word of poems and books; nobody says it at home
+کاویدن a word of poems and books; nobody says it at home
+گلگون a word of poems and books; nobody says it at home
+لبالب a word of poems and books; nobody says it at home
+لاجورد a word of poems and books; nobody says it at home
+نیلگون a word of poems and books; nobody says it at home
+هنرکده a word of poems and books; nobody says it at home
+بربط a word of poems and books; nobody says it at home
+گدازه a word of poems and books; nobody says it at home
+بادنما a word of poems and books; nobody says it at home
+صمغ a word of poems and books; nobody says it at home
+آذوقه has a second common spelling
+اوزون has a second common spelling
+باجناق has a second common spelling
+باقلا has a second common spelling
+باتلاق has a second common spelling
+بلوار has a second common spelling
+پیراهن has a second common spelling
+تاس has a second common spelling
+چاقاله has a second common spelling
+چلچراغ has a second common spelling
+چهچه has a second common spelling
+خشنودی has a second common spelling
+دکمه has a second common spelling
+دکترا has a second common spelling
+زولبیا has a second common spelling
+سابیدن has a second common spelling
+سشوار has a second common spelling
+شاقول has a second common spelling
+طارمی has a second common spelling
+طاقچه has a second common spelling
+فناوری has a second common spelling
+قلقلک has a second common spelling
+مایونز has a second common spelling
+محتوا has a second common spelling
+مهمان has a second common spelling
+نردبان has a second common spelling
+هوشیار has a second common spelling
+یقه has a second common spelling
+اصطبل has a second common spelling
+اسفرزه has a second common spelling
+پاتوق has a second common spelling
+جاظرفی usually typed with a half space or as two words
+تنپوش usually typed with a half space or as two words
+شنکش usually typed with a half space or as two words
+کشباف usually typed with a half space or as two words
+پرپشت usually typed with a half space or as two words
+پرشور usually typed with a half space or as two words
+دلخوشی usually typed with a half space or as two words
+دستباف usually typed with a half space or as two words
+دستچین usually typed with a half space or as two words
+دستپخت usually typed with a half space or as two words
+خالدار usually typed with a half space or as two words
+همدل usually typed with a half space or as two words
+همنشین usually typed with a half space or as two words
+آبتنی usually typed with a half space or as two words
+آبنبات usually typed with a half space or as two words
+توسکا mainly a given name today
+فرزانه mainly a given name today
+شایان mainly a given name today
+مینا mainly a given name today
+نازنین mainly a given name today
+یگانه mainly a given name today
+خجسته mainly a given name today
+فرخنده mainly a given name today
+شرشره one of five words of one shape (keep two)
+فرفره one of five words of one shape (keep two)
+کرکره one of five words of one shape (keep two)
+
+# --- Second round: one word of each pair the reviewer heard as alike. ---
+اراده same letters as اداره in another order
+ترتیب same letters as تربیت in another order
+محاسبه same letters as مصاحبه in another order, and a counting word
+همشیره same letters as همشهری in another order
+فراغت same letters as رفاقت in another order
+رونق same letters as روغن in another order
+گرمک same letters as گمرک in another order
+مایه same letters as ماهی in another order
+پاتختی same letters as پایتخت in another order
+پوستین sounds close to پیستون and بوستان
+بندباز same letters as بادبزن in another order
+کمباین sounds close to کمپانی
+متفکر sounds close to متحرک
+یشمی same letters as شیمی in another order
+اژدها sounds close to اشتها
+دودی sounds close to طوطی
+کج sounds close to گچ
+گنجه sounds close to غنچه, and a city name
+سیستم a technical loan word
+ساقه sounds close to شاخه
+شرق sounds close to سرخ, and a newspaper name
+وانیل sounds close to فامیل
+قصیده a word of poems and books
+مشاور sounds close to مسافر
+نیکو sounds close to میگو
+نماد sounds close to نبات
+نشیب sounds close to نسیم
+ماما sounds close to بابا, and a family filler word
+کلبه sounds close to گربه
+گاری sounds close to قالی
+گوارا sounds close to کوالا, and part of a political name
+گرامی sounds close to گلابی, and a greeting word
+خزان sounds close to غزال
+لطیف sounds close to ردیف
+نشاندن sounds close to رساندن
+متین sounds close to مدیر
+مانکن sounds close to بالکن
+کاربرد sounds close to کارمند
+تنگه sounds close to پنکه
+کدو sounds close to پتو
+کرسی sounds close to ترشی
+ویژه sounds close to بیشه
+اشکنه sounds close to اسکله
+پیرایش sounds close to پالایش
+پالایش a technical word
+نورگیر sounds close to نارگیل
+مشاهده sounds close to مسابقه, and means to check by looking
+مصاحبه sounds close to مسابقه
+فلکه sounds close to حلقه
+جلگه sounds close to جرقه
+صحبت sounds close to زحمت, and means talk
+زحمت used in thanks, and sounds close to صحبت
+دوات sounds close to نبات, and a dated word
+آچار sounds close to آجر
+باجه sounds close to بچه
+پنچر sounds close to پنجره
+چنگال sounds close to جنگل
+جویدن sounds close to چیدن
+تپش sounds close to تابش
+بروشور new loan word, older people may not know it
+باریدن sounds close to پریدن
+پایدار sounds close to بیدار
+تلفن sounds close to دلفین, and a word people say about the call
+تلفنچی a trade word of an older Iran
+تیراژ sounds close to تراش
+تایر sounds close to دایره
+توشه sounds close to دوش
+بتونه sounds close to بدنه
+راسته sounds close to رشته
+رسید sounds close to رشد, and also reads as it arrived
+صراف sounds close to زرافه
+ژتون sounds close to زیتون
+شبانه sounds close to صبحانه
+سهم sounds close to شمع
+قطره sounds close to خاطره and قطار
+قضیه sounds close to خزه, and a filler word
+صخره sounds close to صحرا
+والده sounds close to فالوده
+قاچ sounds close to گچ
+کاچی a dish known only in some regions
+قو sounds close to گاو
+قرن sounds close to گران, and a count of years
+گیتار sounds close to قطار
+گلیم sounds close to قلم
+قیافه sounds close to کافه
+کولاک sounds close to کلاغ
+کوچیدن sounds close to کشیدن
+گشودن sounds close to کشیدن
+کاهگل sounds close to کاکل
+دهقان sounds close to دکان
+کوزه sounds close to کیسه
+موزیک sounds close to ماژیک and موسیقی
+موچین sounds close to ماشین
+آزمون sounds close to آسمان, and means a test
+چروک sounds close to چراغ
+گلشن sounds close to گلچین, and a name
+کانون sounds close to کامیون and کانال
+امکان sounds close to امتحان, and a filler word
+امتحان means test or try, reads as an instruction
+افتخار sounds close to استخر
+فندق sounds close to صندوق
+چوبین sounds close to چوپان
+نوساز sounds close to نوزاد
+شگفت sounds close to شکفتن
+دلکش sounds close to دلگشا
+دلگشا sounds close to دلکش
+نارنج sounds close to نارنگی
+بازیکن sounds close to بازیگر
+توضیح sounds close to توصیف, and means explain
+فلاش sounds close to فلاسک
+ترانه sounds close to پروانه
+شاطر sounds close to چتر
+تعارف same consonants as تعریف
+کتیرا same consonants as کتری
+مرسوم same consonants as مراسم
+نشست same consonants as نشاسته, and reads as a verb
+معاشرت same consonants as مشورت
+پیشینه same consonants as پیشانی
+فروزان mainly a given name today
+رینگ same consonants as رنگی
+خویش same consonants as خوشی
+مترو same consonants as موتور
+آگاه same consonants as آگهی, and sounds like a result
+منظومه same consonants as منظم
+بورانی same consonants as بریانی
+کوهی same consonants as کاهو
+علوم same consonants as علمی
+موبایل same consonants as مبل, and a word people say about the call
+نوبت same consonants as نبات, and reads as your turn
+کلاسیک same consonants as کالسکه
+دریاچه a cut-off line turns it into دریا
+دفترچه a cut-off line turns it into دفتر
+درختچه a cut-off line turns it into درخت
+دیگچه a cut-off line turns it into دیگ
+حوضچه a cut-off line turns it into حوض
+پیازچه a cut-off line turns it into پیاز
+ترب a cut-off تربچه sounds like it
+ماهیچه a cut-off line turns it into ماهی
+خرمالو a cut-off line turns it into خرما
+قباله a dated legal word
+صداقت means truthfulness, sounds like an answer in the word check
+سوپاپ a cut-off line turns it into سوپ
+پاکی a cut-off پاکیزه sounds like it
+رسا a word of poems and books
+مدیریت a cut-off line turns it into مدیر
+شخص a filler word, and a cut-off شخصیت sounds like it
+شخصیت an abstract word, and starts like شخص
+مرمریت a cut-off line turns it into مرمر
+گرانیت a cut-off line turns it into گران
+کاوشگر a cut-off line turns it into کاوش
+سفالگر a cut-off line turns it into سفال
+دانشجو a cut-off line turns it into دانش
+هنرجو a cut-off line turns it into هنر
+خریدار a cut-off line turns it into خرید
+سالمند old age, struck like پیری
+کهنسال old age, struck like پیری
+گردونه a cut-off line turns it into گردو
+سکونت a cut-off line turns it into سکو
+وفادار a cut-off line turns it into وفا
+گاومیش a cut-off line turns it into گاو
+گچبری a cut-off line turns it into گچ
+یاد a cut-off یادگار sounds like it, and a filler word
+نعل a cut-off نعلبکی sounds like it
+قلمدان a cut-off line turns it into قلم
+نمکدان a cut-off line turns it into نمک
+نمکین a cut-off line turns it into نمک
+یخدان a cut-off line turns it into یخ
+قنداق a cut-off line turns it into قند
+نیاکان a word of poems and books
+کار a filler word, and the start of many other words
+سنگین a cut-off line turns it into سنگ
+آهنین a cut-off line turns it into آهن
+
+# --- Second round: struck while reading every candidate aloud for say.txt. ---
+باگت new loan word, older people may not know it
+تند reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+تازه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+غرب political, religious or about hijab or money trouble
+حیوان rude, crude or used as an insult
+چشم reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پیر a sad word (old age, illness, loss)
+فرد reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نتیجه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+دوقلو reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مهمانی has a second common spelling, or is usually typed with a half space
+عزیز mainly a given name today, or a way to call someone dear
+مانتو political, religious or about hijab or money trouble
+جین reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گشاد rude, crude or used as an insult
+گلدار has a second common spelling, or is usually typed with a half space
+جامه a word of books, an older Iran, a region or a trade; not said at home
+روشن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خط reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جفت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+ثانیه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گاهی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+وسط reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نیمه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نیمروز a word of books, an older Iran, a region or a trade; not said at home
+شامگاه a word of books, an older Iran, a region or a trade; not said at home
+گرم has two readings with different meanings
+صبحدم a word of books, an older Iran, a region or a trade; not said at home
+بوق reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بالگرد a word of books, an older Iran, a region or a trade; not said at home
+بالا reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کنار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سیاحت a word of books, an older Iran, a region or a trade; not said at home
+راهی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نمره reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+حساب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جمع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+تفریق reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+تقسیم reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+صفحه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+عنوان reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جواب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+عالی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بامزه has a second common spelling, or is usually typed with a half space
+سبک has two readings with different meanings
+موفقیت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+راضی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+قانع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خراط a word of books, an older Iran, a region or a trade; not said at home
+شبان a word of books, an older Iran, a region or a trade; not said at home
+شوفر a word of books, an older Iran, a region or a trade; not said at home
+گل has two readings with different meanings
+گرده has two readings with different meanings
+نوا a word of books, an older Iran, a region or a trade; not said at home
+گفتن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گرفتن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خواندن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نوشتن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+یافتن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جستن has two readings with different meanings
+پرسیدن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+ستودن a word of books, an older Iran, a region or a trade; not said at home
+آزمودن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سرودن a word of books, an older Iran, a region or a trade; not said at home
+آسودن a word of books, an older Iran, a region or a trade; not said at home
+بالیدن a word of books, an older Iran, a region or a trade; not said at home
+نهادن a word of books, an older Iran, a region or a trade; not said at home
+سنجیدن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گفتار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خوانش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گذشت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+چیز reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+اسم reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جا reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خدمت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+موضوع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مطلب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+لیست reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نشان reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+علامت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نشانه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پهن has two readings with different meanings
+کامل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+فراوان reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نیک a word of books, an older Iran, a region or a trade; not said at home
+آشکار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+عادی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+عجیب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جالب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+زیر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+درگاه a word of books, an older Iran, a region or a trade; not said at home
+آستانه a word of books, an older Iran, a region or a trade; not said at home
+زودپز has a second common spelling, or is usually typed with a half space
+پشم rude, crude or used as an insult
+دوشاخه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+شارژر new loan word, older people may not know it
+بلندگو reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جاکفشی has a second common spelling, or is usually typed with a half space
+مطبخ a word of books, an older Iran, a region or a trade; not said at home
+زرشک reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+برگر new loan word, older people may not know it
+استیک new loan word, older people may not know it
+لاته new loan word, older people may not know it
+والک a word of books, an older Iran, a region or a trade; not said at home
+کوهسار a word of books, an older Iran, a region or a trade; not said at home
+قمری has two readings with different meanings
+بوف a word of books, an older Iran, a region or a trade; not said at home
+زنجره a word of books, an older Iran, a region or a trade; not said at home
+همنام has a second common spelling, or is usually typed with a half space
+مرسی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+لطف reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خواهش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+میل has two readings with different meanings
+تعداد reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+شمار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پیوسته reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+انتها reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کرجی has two readings with different meanings
+ترن a word of books, an older Iran, a region or a trade; not said at home
+طرف reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+لابی new loan word, older people may not know it
+رباعی a word of books, an older Iran, a region or a trade; not said at home
+خبر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گزارش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کسر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+جذر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مساوی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گوشی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+تلفظ reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+عبارت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نوشته reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+رونوشت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مفهوم reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خوبی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+همدلی has a second common spelling, or is usually typed with a half space
+منظور reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گزینه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نظر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+برتر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بهتر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+ثابت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+امن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+اصالت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کامیاب a word of books, an older Iran, a region or a trade; not said at home
+مجال a word of books, an older Iran, a region or a trade; not said at home
+تیمچه a word of books, an older Iran, a region or a trade; not said at home
+بنه a word of books, an older Iran, a region or a trade; not said at home
+درام new loan word, older people may not know it
+دشتی a word of books, an older Iran, a region or a trade; not said at home
+دید reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گپ reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سنجش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پیشوند reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+حسابی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+شبیه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+شرایط reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+شنونده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گویا reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+لمس reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+وجود reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بنیان a word of books, an older Iran, a region or a trade; not said at home
+گریبان a word of books, an older Iran, a region or a trade; not said at home
+بستان has two readings with different meanings
+برومند a word of books, an older Iran, a region or a trade; not said at home
+گلکار has a second common spelling, or is usually typed with a half space
+کشتکار a word of books, an older Iran, a region or a trade; not said at home
+راهدار a word of books, an older Iran, a region or a trade; not said at home
+گاودار a word of books, an older Iran, a region or a trade; not said at home
+مرغدار a word of books, an older Iran, a region or a trade; not said at home
+پلوپز has a second common spelling, or is usually typed with a half space
+طربناک a word of books, an older Iran, a region or a trade; not said at home
+مساعدت a word of books, an older Iran, a region or a trade; not said at home
+احتمال reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+معلوم reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مشترک reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مشخص reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+معتبر reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مناسب reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+معادل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+دقیق reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+طریق a word of books, an older Iran, a region or a trade; not said at home
+اصیل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مرال a word of books, an older Iran, a region or a trade; not said at home
+شعف a word of books, an older Iran, a region or a trade; not said at home
+مسرت a word of books, an older Iran, a region or a trade; not said at home
+عاطفه mainly a given name today, or a way to call someone dear
+دوجین reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+دیار a word of books, an older Iran, a region or a trade; not said at home
+چاپار a word of books, an older Iran, a region or a trade; not said at home
+میراب a word of books, an older Iran, a region or a trade; not said at home
+جاشو a word of books, an older Iran, a region or a trade; not said at home
+تفاوت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بلندا a word of books, an older Iran, a region or a trade; not said at home
+گفته reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+دیده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+رسیده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+فهمیده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+آزموده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+افزوده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+گشوده a word of books, an older Iran, a region or a trade; not said at home
+ستوده a word of books, an older Iran, a region or a trade; not said at home
+رسته has two readings with different meanings
+بیختن a word of books, an older Iran, a region or a trade; not said at home
+آزمایش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+معدل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پرکار has a second common spelling, or is usually typed with a half space
+پربار has a second common spelling, or is usually typed with a half space
+پرنور has a second common spelling, or is usually typed with a half space
+همگام has a second common spelling, or is usually typed with a half space
+همنوع has a second common spelling, or is usually typed with a half space
+سرراست has a second common spelling, or is usually typed with a half space
+دلار political, religious or about hijab or money trouble
+تست reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+دوبله new loan word, older people may not know it
+فلش new loan word, older people may not know it
+پویش a word of books, an older Iran, a region or a trade; not said at home
+مالش rude, crude or used as an insult
+بانکه a word of books, an older Iran, a region or a trade; not said at home
+مجمعه a word of books, an older Iran, a region or a trade; not said at home
+ردا a word of books, an older Iran, a region or a trade; not said at home
+موقع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نزدیک reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بنر new loan word, older people may not know it
+نیمساز a word of books, an older Iran, a region or a trade; not said at home
+وسطی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+تشی a word of books, an older Iran, a region or a trade; not said at home
+چنگر a word of books, an older Iran, a region or a trade; not said at home
+شارژ reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+پگاه a word of books, an older Iran, a region or a trade; not said at home
+خوانا reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+درخور a word of books, an older Iran, a region or a trade; not said at home
+درنگ a word of books, an older Iran, a region or a trade; not said at home
+ژرف a word of books, an older Iran, a region or a trade; not said at home
+شیوا mainly a given name today, or a way to call someone dear
+طبق has two readings with different meanings
+عیان a word of books, an older Iran, a region or a trade; not said at home
+فراست a word of books, an older Iran, a region or a trade; not said at home
+کلام reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کنایه a word of books, an older Iran, a region or a trade; not said at home
+کومه a word of books, an older Iran, a region or a trade; not said at home
+لفاف a word of books, an older Iran, a region or a trade; not said at home
+مرتبه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نغز a word of books, an older Iran, a region or a trade; not said at home
+نمایه a word of books, an older Iran, a region or a trade; not said at home
+زرنگار a word of books, an older Iran, a region or a trade; not said at home
+انتظار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+اضافه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+باور reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+وجد a word of books, an older Iran, a region or a trade; not said at home
+یافته reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+بایسته a word of books, an older Iran, a region or a trade; not said at home
+پاینده political, religious or about hijab or money trouble
+زاینده a word of books, an older Iran, a region or a trade; not said at home
+آورنده a word of books, an older Iran, a region or a trade; not said at home
+
+# --- Second round: first struck for a spelling clash, read again, struck for meaning. ---
+اعشار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+آمار reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+ارژن a word of books, an older Iran, a region or a trade; not said at home
+پرچ a word of books, an older Iran, a region or a trade; not said at home
+برنده has two readings with different meanings
+بژ new loan word, older people may not know it
+پیشه a word of books, an older Iran, a region or a trade; not said at home
+جان reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+خالی reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+قوش a word of books, an older Iran, a region or a trade; not said at home
+خوش reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+درست reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+زارع a word of books, an older Iran, a region or a trade; not said at home
+زنگ reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سیر has two readings with different meanings
+سرا a word of books, an older Iran, a region or a trade; not said at home
+شروع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+صوت reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سمت has two readings with different meanings
+شرح reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+چلوار a word of books, an older Iran, a region or a trade; not said at home
+سهره a word of books, an older Iran, a region or a trade; not said at home
+تن has two readings with different meanings
+طفل a word of books, an older Iran, a region or a trade; not said at home
+عزم a word of books, an older Iran, a region or a trade; not said at home
+حاصل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+اصل reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+فرجه a word of books, an older Iran, a region or a trade; not said at home
+فهرست reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کوی a word of books, an older Iran, a region or a trade; not said at home
+متن reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+مثل has two readings with different meanings
+مصرع a word of books, an older Iran, a region or a trade; not said at home
+نثر a word of books, an older Iran, a region or a trade; not said at home
+منش a word of books, an older Iran, a region or a trade; not said at home
+نوع reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نام reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+نقل has two readings with different meanings
+نقاره a word of books, an older Iran, a region or a trade; not said at home
+کام a word of books, an older Iran, a region or a trade; not said at home
+گمان reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+کوشک a word of books, an older Iran, a region or a trade; not said at home
+معرق a word of books, an older Iran, a region or a trade; not said at home
+دهه reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+سده reads as an instruction, an answer, a filler, a number, or a word about text, the call or the app
+
+# --- Second round: one word of each pair judged alike by ear from the sound checks. ---
+اختیار sounds close to اختراع
+بالابر sounds close to باربر
+بخشایش sounds close to بخشش
+بیمه sounds close to بینی
+تابه sounds close to تپه
+تبر sounds close to کمر
+تراس sounds close to دراز
+تعمیر sounds close to دبیر
+تنبور sounds close to تمبر
+تنه sounds close to دانه
+تنیدن sounds close to دمیدن
+جوشیدن sounds close to چشیدن
+هلو sounds close to حوله
+خریدن sounds close to خوردن
+خزانه sounds close to هزینه
+خواسته sounds close to هسته
+درشکه sounds close to درشت
+ذرت sounds close to صورت
+روبان sounds close to رمان
+ظاهر sounds close to ساحل
+ساده sounds close to شادی
+سواد sounds close to سبد
+سرمایه sounds close to سرما
+سرنا sounds close to سرمه
+سیرک sounds close to سرکه
+سهام sounds close to سوهان
+سواری sounds close to فواره
+شرجی sounds close to شیرجه
+پیروز sounds close to فیروزه
+پیروزی sounds close to فیروزه
+قلمه sounds close to کلم
+کوله sounds close to قله
+قوی sounds close to قهوه
+قواره sounds close to گهواره
+ننه sounds close to لانه
+ماسه sounds close to مزه
+ماندن sounds close to معدن
+مبدل sounds close to مبادله
+مدال sounds close to میدان
+مدل sounds close to مدیر
+مچ sounds close to موج
+موزون sounds close to میزان
+ناظم sounds close to نسیم
+نامدار sounds close to نمودار
+نم sounds close to نان
+نفر sounds close to نوار
+پند sounds close to پاندا
+پدال sounds close to پدر
+پول sounds close to پلو
+کاردان sounds close to کارتن
+کاشی sounds close to کاسه
+گشتن sounds close to کاشتن
+کاپ sounds close to کف
+کود sounds close to کت
+کشف sounds close to کفش
+کلاس sounds close to گیلاس
+کنف sounds close to کلاف
+گیپور sounds close to کپور
+گیوه sounds close to کیوی
+گریم sounds close to گران
+گونیا sounds close to گونه
+یراق sounds close to ییلاق
+آلوچه a cut-off line makes it sound like آلو
+آهن a cut-off line makes it sound like آهنگ
+اتاقک a cut-off line makes it sound like اتاق
+استوا a cut-off line makes it sound like استوار
+انگیزش a cut-off line makes it sound like انگیزه
+بادگیر a cut-off line makes it sound like باد
+باغبان a cut-off line makes it sound like باغ
+بافت a cut-off line makes it sound like بافتن
+بخش a cut-off line makes it sound like بخشش
+بلورین a cut-off line makes it sound like بلور
+تیزبین a cut-off line makes it sound like تیز
+جد a cut-off line makes it sound like جدید
+جوشش a cut-off line makes it sound like جوش
+جوشکار a cut-off line makes it sound like جوش
+خاکشیر a cut-off line makes it sound like خاک
+دخترک a cut-off line makes it sound like دختر
+دما a cut-off line makes it sound like دماغ
+دوخت a cut-off line makes it sound like دوختن
+راهکار a cut-off line makes it sound like راه
+رنگرز a cut-off line makes it sound like رنگ
+روزانه a cut-off line makes it sound like روز
+ریگزار a cut-off line makes it sound like ریگ
+زیست a cut-off line makes it sound like زیستن
+زین a cut-off line makes it sound like زینت
+ساخت a cut-off line makes it sound like ساختن
+ساختار a cut-off line makes it sound like ساختن
+سر a cut-off line makes it sound like سرما
+سنج a cut-off line makes it sound like سنجد
+سنگلاخ a cut-off line makes it sound like سنگ
+شالوده a cut-off line makes it sound like شال
+شجاعت a cut-off line makes it sound like شجاع
+شمعدان a cut-off line makes it sound like شمع
+شهریه a cut-off line makes it sound like شهر
+صنعتگر a cut-off line makes it sound like صنعت
+غزال a cut-off line makes it sound like غذا
+فرم a cut-off line makes it sound like فرمول
+فن a cut-off line makes it sound like فنر
+فیلم a cut-off line makes it sound like فیل
+قندان a cut-off line makes it sound like قند
+ماش a cut-off line makes it sound like ماشین
+متراژ a cut-off line makes it sound like متر
+مسگر a cut-off line makes it sound like مس
+ملایمت a cut-off line makes it sound like ملایم
+میزان a cut-off line makes it sound like میز
+ناز a cut-off line makes it sound like نازک
+نخ a cut-off line makes it sound like نخل
+نشر a cut-off line makes it sound like نشریه
+نمکزار a cut-off line makes it sound like نمک
+نو a cut-off line makes it sound like نوروز
+حواس a cut-off line makes it sound like هوا
+پا a cut-off line makes it sound like پارک
+پارکت a cut-off line makes it sound like پارک
+پاک a cut-off line makes it sound like پاکت
+پسرک a cut-off line makes it sound like پسر
+پنجه a cut-off line makes it sound like پنجره
+پیچش a cut-off line makes it sound like پیچ
+چاپگر a cut-off line makes it sound like چاپ
+چرخش a cut-off line makes it sound like چرخ
+چنگک a cut-off line makes it sound like چنگ
+کارت a cut-off line makes it sound like کارتن
+کاشت a cut-off line makes it sound like کاشتن
+گستره a cut-off line makes it sound like گسترش
+یخمک a cut-off line makes it sound like یخ
+یخنی a cut-off line makes it sound like یخ
+آش a cut-off line makes it sound like آشپز
+برزن the same letters in another order, or two list words joined: برنز
+خوشی the same letters in another order, or two list words joined: شوخی
+لحیم the same letters in another order, or two list words joined: حلیم
+لپه the same letters in another order, or two list words joined: پله
+حامی the same letters in another order, or two list words joined: ماهی
+مرتفع the same letters in another order, or two list words joined: معرفت
+مکان the same letters in another order, or two list words joined: کمان
+کرانه the same letters in another order, or two list words joined: کناره
+روزمزد the same letters in another order, or two list words joined: روز
+ادیب sounds close to آداب
+ارده sounds close to آرد
+آغل sounds close to عقل
+خلاق sounds close to اخلاق
+ارزیدن sounds close to ورزیدن
+ورزیدن sounds close to ارزیدن
+بردن sounds close to گردن
+برش sounds close to پرش
+برق sounds close to مرغ
+برگه sounds close to برکه
+بلم sounds close to معلم
+بلوک sounds close to بلوط
+بیضی sounds close to دیزی
+تراوش sounds close to تراش
+تره sounds close to طرح
+تولید sounds close to تولد
+تکه sounds close to تپه
+جوهر sounds close to جواهر
+یوز sounds close to حوض
+هرس sounds close to خرس
+خرم sounds close to خرما
+دهستان sounds close to داستان
+دخل sounds close to دهل
+دیدن sounds close to دویدن
+روگذر sounds close to رهگذر
+رویش sounds close to روش
+راش sounds close to روش
+ریل sounds close to ریال
+ساعد sounds close to ساعت
+شن sounds close to شمع
+صحاف sounds close to صاف
+سنتی sounds close to صنعت
+حدس sounds close to عدس
+عصر sounds close to عسل
+فرز sounds close to فلز
+پرش sounds close to فرش
+قالب sounds close to قلب
+قطاب sounds close to کتاب
+قدح sounds close to قطعه
+قول sounds close to قفل
+لوح sounds close to نوه
+لولا sounds close to لوله
+مار sounds close to ماهر
+مایع sounds close to ماهی
+مته sounds close to معده
+مخمر sounds close to مخمل
+مرتب sounds close to مرطوب
+معبر sounds close to مبل
+منطق sounds close to منطقه
+موقت sounds close to موکت
+ناشر sounds close to نشریه
+کدر sounds close to پدر
+چاره sounds close to چهره
+چاه sounds close to چای
+کسب sounds close to کاسب
+کبد sounds close to کمد
+کنکور sounds close to کنتور
+گیره sounds close to گره
+گواش sounds close to گویش
+آفریدن sounds close to آوردن
+آونگ sounds close to آهنگ
+بالین sounds close to باران
+براق sounds close to ورق
+بریدن sounds close to پریدن
+بنیه sounds close to دنیا
+بیعانه sounds close to بهانه
+ماهانه sounds close to بهانه
+پهنه sounds close to بهانه
+دبستان sounds close to تابستان
+تاختن sounds close to پختن
+تافته sounds close to کوفته
+توازن sounds close to تواضع
+توزیع sounds close to تعویض
+جاز sounds close to جواز
+حواله sounds close to حوله
+قلع sounds close to قله
+دباغی sounds close to دماغ
+دنج sounds close to گنج
+رهن sounds close to ران
+رواق sounds close to رفیق
+لغزیدن sounds close to رقصیدن
+رگه sounds close to گره
+ریزه sounds close to زیره
+سانت sounds close to ساعت
+سوسو sounds close to سس
+سوله sounds close to شعله
+شعبه sounds close to شنبه
+شنوا sounds close to شنا
+نشا sounds close to شنا
+عاقل sounds close to عقل
+آرشه sounds close to عرصه
+ارسی sounds close to عرصه
+قلوه sounds close to غرفه
+غریزه sounds close to غلیظ
+فاز sounds close to فضا
+فسیل sounds close to فصل
+قسط sounds close to قصد
+قشر sounds close to قصر
+قلمو sounds close to کلم
+کوره sounds close to قوری
+لاما sounds close to نما
+لکه sounds close to لاک
+مارک sounds close to مالک
+متل sounds close to متر
+مثنوی sounds close to مصنوعی
+مغذی sounds close to مغازه
+مونتاژ sounds close to ممتاز
+نما sounds close to نامه
+ننو sounds close to نان
+هیتر sounds close to هتل
+پاشیدن sounds close to کشیدن
+پستو sounds close to پسته
+پلاژ sounds close to کلاژ
+کلاژ sounds close to پلاژ
+پوشیده sounds close to پیچیده
+کاست sounds close to کاسه
+صید sounds close to صیاد
+آرایه a cut-off line makes it sound like آرایش
+آسان a cut-off line makes it sound like آسانسور
+آهنگری a cut-off line makes it sound like آهنگ
+برداشت a cut-off line makes it sound like برداشتن
+بزرگسال a cut-off line makes it sound like بزرگ
+بند a cut-off line makes it sound like بندر
+بچگی a cut-off line makes it sound like بچه
+تاب a cut-off line makes it sound like تابلو
+تاک a cut-off line makes it sound like تاکسی
+جامعه a cut-off line makes it sound like جام
+جامد a cut-off line makes it sound like جامدادی
+دانش a cut-off line makes it sound like دانشگاه
+درب a cut-off line makes it sound like دربان
+دیسک a cut-off line makes it sound like دیس
+رخت a cut-off line makes it sound like رختخواب
+زاغچه a cut-off line makes it sound like زاغ
+ساخته a cut-off line makes it sound like ساختمان
+سنگچین a cut-off line makes it sound like سنگ
+شناگر a cut-off line makes it sound like شنا
+صبحگاه a cut-off line makes it sound like صبح
+صمیمیت a cut-off line makes it sound like صمیمی
+صورتک a cut-off line makes it sound like صورت
+فرود a cut-off line makes it sound like فرودگاه
+منزلت a cut-off line makes it sound like منزل
+نیزار a cut-off line makes it sound like نی
+ورزشکار a cut-off line makes it sound like ورزش
+پاس a cut-off line makes it sound like پاساژ
+پشمین a cut-off line makes it sound like پشمی
+پمپاژ a cut-off line makes it sound like پمپ
+چرخان a cut-off line makes it sound like چرخ
+کتابچه a cut-off line makes it sound like کتاب
+کوهان a cut-off line makes it sound like کوه
+گرانش a cut-off line makes it sound like گران
+گچکار a cut-off line makes it sound like گچ
+دلبند the same letters in another order, or two list words joined: دل
+رود the same letters in another order, or two list words joined: رودخانه
+دلو sounds close to درو and گلو, and is a rare word
+بلعیدن sounds close to پریدن
+کشاندن sounds close to کشیدن
+پوشاندن sounds close to کشاندن and پوشیدن
+جوز is spelled close to جواز, and is a rare word
+چاپخانه two list words joined: چاپ and خانه
+چایخانه two list words joined: چای and خانه
+شیربرنج two list words joined: شیر and برنج
+عابر sounds close to ابر
+دلیری sounds close to دلیل and گالری
+شلنگ has a second common spelling (شیلنگ)
+
+# --- Second round, last read of the whole list: meaning. ---
+اتراق has a second common spelling (اطراق)
+اخگر a word of books; not said at home
+آکورد new loan word, older people may not know it
+پاورقی a word about text
+پایاب a word of books; not said at home
+پیوستن reads as an app word (join)
+پیوند reads as an app word (link)
+جدید reads as an answer (new), and apps say it about updates
+جلد has two readings with different meanings
+خانم a way to call someone on the phone
+داداش a way to call someone on the phone
+مامان a way to call someone on the phone
+آبجی a way to call someone on the phone
+رایگان reads as an app word (free)
+ربات has a second common spelling (روبات)
+ساربان is said two ways (sArebAn and sArbAn)
+شیشلیک has a second common spelling (ششلیک)
+فرغون has a second common spelling (فرقون)
+کانال reads as an app word (channel)
+کرنر new loan word, older people may not know it
+شوت new loan word, and slang for a person
+مرحله reads as an app word (step) and is said with a number
+مسیر reads as an app word (route)
+نامه close in meaning to the app word for message
+نمایش reads as an app word (show)
+ایجاد reads as an app word (create)
+نگاه reads as an instruction (look)
+اره sounds like the spoken word for yes (آره)
+آلو sounds like the phone greeting (الو)
+قطعه sounds like the spoken phrase for "the call dropped" (قطعه)
+وصله sounds like the spoken phrase for "it is connected" (وصله)
+دیگ sounds like the filler word دیگه
+آخور sounds close to آخر (last), an instruction word
+هسته sounds close to هشت (eight), a number word
+سفر sounds close to صفر (zero), a number word, and to سفره
+بال sounds like the start of بالا (up), a position word, and of بالکن
+زیره sounds like زیر (under), a position word
+کناره sounds like کنار (beside), a position word
+کسوف its first sounds make a rude word
+نی only two sounds, and sounds close to نه (no)
+# --- Second round, last read: one word of each pair judged alike by ear. ---
+پشمی sounds close to پشمک
+رقیق sounds close to رفیق and رقیب
+لنج sounds close to لنز
+مرغدانی sounds close to مرغداری
+معادله sounds close to معامله
+آبدار sounds close to بیدار
+الوان sounds close to الوار and لیوان
+مرور sounds close to بلور
+پیاله sounds close to پیانو
+تومان sounds close to طومار and کمان
+تابیدن sounds close to کوبیدن
+تالاب sounds close to طناب
+کت sounds close to توت
+تیله sounds close to پله
+زیلو sounds close to ضلع
+سالانه sounds close to سالن
+قنات sounds close to قنادی
+طلوع sounds close to پلو
+الک sounds close to لاک
+صفا sounds close to صاف
+آهار sounds close to عیار
+بذر sounds close to زبر with two sounds swapped
+صلح sounds close to شعله, and has the sounds of لثه in another order
+نهر sounds close to نور, and has the sounds of هنر in another order
+رنده sounds close to نرده with two sounds swapped
+نقد sounds close to قند with two sounds swapped
+مرزه sounds close to مزرعه
+ران sounds close to نان
+طرز sounds close to طنز
+پونه sounds close to پوره and پونز
+جانانه sounds close to زنانه
+خرده sounds close to خنده
+دوختن sounds close to دختر
+رفتن sounds close to رفتار
+صبور sounds close to صابون
+کتان sounds close to قطار
+معدن sounds close to مادر and میدان
+کاراته sounds close to کاناپه
+کنگر sounds close to کارگر
+کمان sounds close to کمر
+# --- Second round, last read: a short word that starts a longer list word. ---
+راحت a cut-off line makes it sound like راه
+دل starts too many list words (دلتا, دلخواه, دلسوز)
+شیرموز a cut-off line makes it sound like شیر
+کف starts too many list words (کفش, کفگیر, کفاشی)
+مو only two sounds, and starts many list words
+مس starts too many list words (مثال, مثقال, مسواک) and sounds close to میز
+طعم starts too many list words (تمرین, تمشک, تمیز, تمبر, تماشا)
+بام starts too many list words (بامبو, بامداد, بامیه)
+کش starts کشمش and کشور
+تور starts توربین and توریست
+غار a cut-off line makes قارچ sound like it
+کاسب a cut-off line makes it sound like کاسه
+ماله a cut-off line makes مالک sound like it
+لایه a cut-off line makes لایق sound like it
+نکته a cut-off line makes it sound like نوک
+سازه a cut-off line makes سازگار sound like it
+# --- Second round, last read: the same verb with another ending. ---
+آراسته the same word as آراستن with another ending
+آموخته the same word as آموختن with another ending
+بافته the same word as بافتن with another ending
+پخته the same word as پختن with another ending
+پیچیده the same word as پیچیدن with another ending
+چکیده the same word as چکیدن with another ending
+دانسته the same word as دانستن with another ending
+دوخته the same word as دوختن with another ending
+سپرده the same word as سپردن with another ending
+شسته the same word as شستن with another ending
+فشرده the same word as فشردن with another ending
+کوبیده the same word as کوبیدن with another ending
+# --- Second round, last read: words that came in to fill holes and were struck. ---
+آمدن a helper verb, heard as part of a sentence
+وام about money trouble (a debt)
+آسودگی a cut-off line makes it sound like آسوده
+پخت sounds close to بخت and تخت, and starts پختن
+بخشندگی a cut-off line makes it sound like بخشنده
+بو only two sounds, and starts many list words
+تار sounds close to طرح, and starts تاریخی
+طالع sounds close to طلا, and starts طالبی
+طلب sounds close to طناب and کلم
+طول starts طولانی, and is spelled close to طبل
+کفی sounds close to تافی
+تراشکار a cut-off line makes it sound like تراش
+تناور sounds close to پهناور
+توری a cut-off line makes توریست sound like it
+تکنیک sounds close to پیکنیک
+دواندن sounds close to دویدن
+رانندگی a cut-off line makes it sound like راننده
+راحتی a cut-off line makes it sound like راه
+زیرکانه a cut-off line makes it sound like زیرک
+سکاندار a cut-off line makes it sound like سکان
+شجاعانه a cut-off line makes it sound like شجاع
+تپل sounds close to طبل
+غلات sounds close to قناعت and قیراط
+فروش a cut-off line makes فروشگاه sound like it
+قاره sounds close to قالی and قوری
+قیر a cut-off line makes قیراط sound like it
+محبوبیت a cut-off line makes it sound like محبوب
+محصل spelled close to محصول
+میله sounds close to نیلی, and is spelled close to محله
+هوادار a cut-off line makes it sound like هوا
+وال sounds close to یال
+پراندن sounds close to پریدن
+پرهیز sounds close to پریز
+پرز sounds close to پریز
+کامیونت sounds close to کابینت
+کاسبی a cut-off line makes it sound like کاسه
+کامیابی sounds close to کمیاب
+مانیتور new loan word, older people may not know it
+ژیمناست new loan word, older people may not know it
+دورهمی is also written as two words
+تبدیل sounds close to تبادل
+جیره a word of rationing and hard times
+# --- Third round: struck after the second native reading. ---
+# S1: one sound apart, last sound
+سطح one sound from سطل (last sound only)
+قصد one sound from قصر (last sound only)
+نمد one sound from نمک (last sound only)
+استان one sound from استاد (last sound only)
+تقدیم one sound from تقدیر (last sound only), and close to تقویم
+سنجاق one sound from سنجاب (last sound only)
+کارواش one sound from کاروان (last sound only)
+کنسرت one sound from کنسرو (last sound only)
+کلاف one sound from کلاغ (last sound only)
+حریف one sound from حریر (last sound only)
+ظرف one sound from زرد (last sound only)
+خال one sound from خام, شال, یال; a cut-off خالص
+ناف one sound from نان (last sound only), and close to نفت
+آرم one sound from آرد (last sound only)
+میش one sound from میز (last sound only); موش is the more everyday word
+کادر one sound from کادو (last sound only); کارد is the more everyday word
+عناب one sound from انار and from طناب
+# S1: middle sound
+نارنجی one sound from نارنگی
+قنادی one sound from قناری
+قرار one sound from قطار
+قوطی one sound from قوری
+اداره one sound from اجاره
+اشاره one sound from اجاره
+آرایش one sound from آرامش and from آسایش
+تحویل one sound from تحصیل
+ترمیم one sound from تصمیم
+فوتسال one sound from فوتبال
+لغزان one sound from لرزان
+لغزش one sound from لرزش
+مرطوب one sound from مرغوب, and the same letters as مطلوب with two swapped
+پیشتاز one sound from پیشواز
+خودنویس one sound from خوشنویس
+فروشگاه one sound from فرودگاه
+اجاق one sound from اتاق
+سونا one sound from سویا
+نزاکت one sound from نظافت
+کوچک one sound from کودک, and one ending from کوچه
+خیاطی one sound from خطاطی, and close to حیاط
+تاکستان one sound from تابستان, and a town name
+امتداد one sound from استعداد
+اشتغال one sound from انتقال
+دمیدن one sound from دویدن
+هموار one sound from همکار
+# S1: first sound
+یورتمه one sound from سورتمه, and a rare word
+ژاله one sound from چاله, and mainly a given name today
+دبه one sound from جعبه
+دهان one sound from جهان, and close to بهار
+گرافیک one sound from ترافیک
+دوشیدن one sound from نوشیدن; دوش is on the list
+پاساژ one sound from ماساژ
+تیشه one sound from ریشه and شیشه
+گیشه one sound from شیشه and ریشه
+گام one sound from جام, and means step (an app word)
+کال one sound from شال and یال; a cut-off کالباس
+بخت one sound from تخت and سخت
+چفت one sound from سفت
+چکه one sound from سکه
+ژلاتین one sound from پلاتین
+جلا one sound from طلا, and a bookish word
+جویا one sound from پویا, and mainly a given name today
+# S2: one sound added or dropped
+وزش ورزش with one sound dropped
+وزیدن close to ورزش and ورزیدن; of one root with وزش
+فروتن فروختن with one sound dropped
+چریدن چرخیدن with one sound dropped, and a farm word
+مثقال مثال with one sound added, and an old measure
+نیرو نیمرو with one sound dropped
+سکه سرکه with one sound dropped
+تبادل one soft sound from تعادل
+زراعت one soft sound from ظرافت
+صاعقه one soft sound from سابقه
+همت حکمت with one sound dropped
+آبزی آبی with one sound added, and a school word
+کانی کاسنی with one sound dropped, and a school word
+کاسنی one ending from کاسه, and a herb-shop word
+الوار شلوار with the first sound lost, and close to انبار
+زیستگاه ایستگاه with one sound added at the start
+عایق قایق and لایق with the first sound lost
+عود دود with the first sound lost; a short weak word
+اوج موج with the first sound lost
+ملاقه علاقه with one sound added at the start, and one ending from ملاقات
+# S3: a clipped start leaves another list word
+باتجربه a clipped start leaves تجربه; also written as two words
+باحوصله a clipped start leaves حوصله; also written as two words
+بانمک a clipped start leaves نمک; also written as two words
+نوبهار a clipped start leaves بهار
+نونهال a clipped start leaves نهال
+سرشاخه a clipped start leaves شاخه
+سرشیر a clipped start leaves شیر
+سرفصل a clipped start leaves فصل
+سرمشق a clipped start leaves مشق
+سرچشمه a clipped start leaves چشمه
+سرگروه a clipped start leaves گروه
+سرآشپز a clipped start leaves آشپز
+سردبیر a clipped start leaves دبیر
+آبرنگ a clipped start leaves رنگ
+آبگرمکن a clipped start leaves گرمکن; usually typed with a half space
+دلپسند a clipped start leaves پسند; close to دلپذیر
+یادآور a clipped start leaves داور
+زرورق a clipped start leaves ورق
+گذر a clipped رهگذر or زیرگذر
+متواضع a clipped start leaves تواضع
+متخصص a clipped start leaves تخصص
+متولد a clipped start leaves تولد
+نقاب a clipped start leaves قاب; a mask
+# E1: kept pairs the second reader did not accept by ear
+سیمان sounds close to آسمان when the start is clipped
+آوردن said two ways (Avardan, Avordan); close to وردنه; a helper verb in talk
+بشر sounds close to مشعل
+دکل sounds close to بغل
+بهانه sounds close to بهار; an excuse
+طوسی sounds close to توسعه; also written توسی
+لقب sounds close to رقیب and قلب
+روان sounds close to نوار and لیوان
+شوهر sounds close to شهر as people say it
+عرض sounds like ارز and the filler عرض کنم; close to آرزو and ارزان
+عکاسی sounds close to کاسه when the start is clipped
+غواصی sounds close to قفسه
+لگن sounds close to لنگر; also a bedpan
+مصالح sounds close to مثال
+محوطه sounds close to محبت
+وسیع sounds like a cut-off وسیله
+قیمت sounds close to اقامت; one ending from قیمه
+عهد sounds close to عود; a short weak word
+# E2
+اتو starts اتوبوس, اتوبان, اتومبیل
+درو starts دروگر; has two readings (dero, dar-o)
+پوستر sounds close to پوست and پشتی; a loan word
+خروشان a cut-off line leaves خروس
+اسکیت a cut-off line leaves اسکی
+دیزل one ending from دیزی
+نیمرخ one ending from نیمرو
+خدمه one ending from خدمات
+طبیعی one ending from طبیعت; heard as an answer
+صمیمانه one ending from صمیمی
+لیته one ending from لیتر; a regional word
+سایز one ending from سایه
+دکتر one sound from دختر; used to call someone
+بازدم one ending from بازده; a school word
+بازده one ending from بازدم; a trade word
+قافیه one sound from قافله; a word about text
+پاسبان one sound from پاکبان; an old word for a policeman
+سراشیب same frame as سرازیر
+ارزنده a cut-off line leaves ارزان
+سنجیده a cut-off line leaves سنجد
+فوران same frame as فواره
+مسافت one ending from مسافر
+نفیس sounds close to نظیف; a bookish word
+نظیف sounds close to نفیس; a bookish word
+همسفر همسر with one beat added
+اسانس sounds close to آژانس; a loan word
+مطبوع sounds close to مطلوب
+راندن one ending from راننده
+# R2: two readings
+برس has two readings (bores, beres)
+بره has two readings (barre, bere)
+سرو has two readings (sarv, serv)
+زبر has two readings (zebr, zabar)
+قدمت has two readings (ghedmat, ghadamet)
+گلگیر has two readings (gelgir, golgir)
+عیار has two readings (ayAr, eyAr, ayyAr)
+پرسه has two readings (parse, porse)
+ترد has two readings (tord, tard)
+# H1: heard as part of the call
+انشا sounds like the start of ان‌شاءالله
+چلو one sound from جلو (forward)
+چنگ one sound from جنگ (war)
+کنترل what people say for check it
+شنیدن heard as did you hear
+فهمیدن heard as did you get it
+رسیدن heard as did it arrive
+معمولی heard as an answer (it is ordinary)
+خیالی heard as an answer (it is not real)
+نوین means new, like جدید
+یاری means help (an app word)
+نامیدن sounds like ناامیدن
+مهندس used to call someone
+# H2: sad, a name, or political
+دلتا the name of a covid wave
+گلایل the funeral flower
+تندر a car model and the name of an armed group
+المپیک a proper name
+مسی reads as a footballer's name
+هواخوری the word for prison yard time
+بازرگان the surname of a prime minister
+افرا mainly a given name today
+آلاله mainly a given name today
+درنا mainly a given name today
+# a trade or technical word; many relatives do not know it
+آمپر a trade or technical word; many relatives do not know it
+اریب a trade or technical word; many relatives do not know it
+باسکول a trade or technical word; many relatives do not know it
+بارفیکس a trade or technical word; many relatives do not know it
+پیستون a trade or technical word; many relatives do not know it
+پلان a trade or technical word; many relatives do not know it
+توربین a trade or technical word; many relatives do not know it
+تیرچه a trade or technical word; many relatives do not know it
+دینام a trade or technical word; many relatives do not know it
+زهکش a trade or technical word; many relatives do not know it
+سیلندر a trade or technical word; many relatives do not know it
+شابلون a trade or technical word; many relatives do not know it
+طاقه a trade or technical word; many relatives do not know it
+فیبر a trade or technical word; many relatives do not know it
+گریس a trade or technical word; many relatives do not know it
+ماسوره a trade or technical word; many relatives do not know it
+مضراب a trade or technical word; many relatives do not know it
+ملیله a trade or technical word; many relatives do not know it
+منبت a trade or technical word; many relatives do not know it
+میلگرد a trade or technical word; many relatives do not know it
+نیکل a trade or technical word; many relatives do not know it
+واشر a trade or technical word; many relatives do not know it
+قلمزنی a trade or technical word; many relatives do not know it
+قلمکار a trade or technical word; many relatives do not know it
+زربافت a trade or technical word; many relatives do not know it
+تریکو a trade or technical word; many relatives do not know it
+ولتاژ a trade or technical word; many relatives do not know it
+قرنیز a trade or technical word; many relatives do not know it
+آبکاری a trade or technical word; many relatives do not know it
+آجرپزی a trade or technical word; many relatives do not know it
+زیرسازی a trade or technical word; many relatives do not know it
+رنگرزی a trade or technical word; many relatives do not know it
+# a bookish word or a word of an older Iran; not said in everyday talk
+ارتعاش a bookish word or a word of an older Iran; not said in everyday talk
+ازدحام a bookish word or a word of an older Iran; not said in everyday talk
+اندرونی a bookish word or a word of an older Iran; not said in everyday talk
+انباشتن a bookish word or a word of an older Iran; not said in everyday talk
+آمیخته a bookish word or a word of an older Iran; not said in everyday talk
+برچیدن a bookish word or a word of an older Iran; not said in everyday talk
+پروردن a bookish word or a word of an older Iran; not said in everyday talk
+پیمایش a bookish word or a word of an older Iran; not said in everyday talk
+تپیدن a bookish word or a word of an older Iran; not said in everyday talk
+ترسالی a bookish word or a word of an older Iran; not said in everyday talk
+خسوف a bookish word or a word of an older Iran; not said in everyday talk
+خیزران a bookish word or a word of an older Iran; not said in everyday talk
+دامپرور a bookish word or a word of an older Iran; not said in everyday talk
+رخصت a bookish word or a word of an older Iran; not said in everyday talk
+رمه a bookish word or a word of an older Iran; not said in everyday talk
+رندیدن a bookish word or a word of an older Iran; not said in everyday talk
+زبده a bookish word or a word of an older Iran; not said in everyday talk
+سمندر a bookish word or a word of an older Iran; not said in everyday talk
+صیقل a bookish word or a word of an older Iran; not said in everyday talk
+صیفی a bookish word or a word of an older Iran; not said in everyday talk
+ضلع a bookish word or a word of an older Iran; not said in everyday talk
+فارغ a bookish word or a word of an older Iran; not said in everyday talk
+قرینه a bookish word or a word of an older Iran; not said in everyday talk
+ققنوس a bookish word or a word of an older Iran; not said in everyday talk
+کاهدان a bookish word or a word of an older Iran; not said in everyday talk
+کروی a bookish word or a word of an older Iran; not said in everyday talk
+کهربا a bookish word or a word of an older Iran; not said in everyday talk
+گداختن a bookish word or a word of an older Iran; not said in everyday talk
+گستردن a bookish word or a word of an older Iran; not said in everyday talk
+گنجیدن a bookish word or a word of an older Iran; not said in everyday talk
+گلسنگ a bookish word or a word of an older Iran; not said in everyday talk
+مرتع a bookish word or a word of an older Iran; not said in everyday talk
+مصمم a bookish word or a word of an older Iran; not said in everyday talk
+مفتخر a bookish word or a word of an older Iran; not said in everyday talk
+نبیره a bookish word or a word of an older Iran; not said in everyday talk
+نخبه a bookish word or a word of an older Iran; not said in everyday talk
+نگارگر a bookish word or a word of an older Iran; not said in everyday talk
+نگاره a bookish word or a word of an older Iran; not said in everyday talk
+نگرش a bookish word or a word of an older Iran; not said in everyday talk
+وزغ a bookish word or a word of an older Iran; not said in everyday talk
+ذوزنقه a bookish word or a word of an older Iran; not said in everyday talk
+قوس a bookish word or a word of an older Iran; not said in everyday talk
+طیف a bookish word or a word of an older Iran; not said in everyday talk
+مهیا a bookish word or a word of an older Iran; not said in everyday talk
+نجوا a bookish word or a word of an older Iran; not said in everyday talk
+سرپا a bookish word or a word of an older Iran; not said in everyday talk
+ترنج a bookish word or a word of an older Iran; not said in everyday talk
+زبرجد a bookish word or a word of an older Iran; not said in everyday talk
+مرزنجوش a bookish word or a word of an older Iran; not said in everyday talk
+# a rare thing or a built-up word that nobody says
+شبپره a rare thing or a built-up word that nobody says
+شبرنگ a rare thing or a built-up word that nobody says
+انبرک a rare thing or a built-up word that nobody says
+جاسوزنی a rare thing or a built-up word that nobody says
+جاشمعی a rare thing or a built-up word that nobody says
+جاقلمی a rare thing or a built-up word that nobody says
+جاعینکی a rare thing or a built-up word that nobody says
+رولباسی a rare thing or a built-up word that nobody says
+دمکنی a rare thing or a built-up word that nobody says
+شفتالو a rare thing or a built-up word that nobody says
+شوربا a rare thing or a built-up word that nobody says
+خاگینه a rare thing or a built-up word that nobody says
+بریانی a rare thing or a built-up word that nobody says
+نارون a rare thing or a built-up word that nobody says
+کپور a rare thing or a built-up word that nobody says
+پامچال a rare thing or a built-up word that nobody says
+قرقاول a rare thing or a built-up word that nobody says
+فنچ a rare thing or a built-up word that nobody says
+# a loan word that many older people do not know or cannot read at once
+اتیکت a loan word that many older people do not know or cannot read at once
+استامپ a loan word that many older people do not know or cannot read at once
+بوفالو a loan word that many older people do not know or cannot read at once
+پرتره a loan word that many older people do not know or cannot read at once
+پلیکان a loan word that many older people do not know or cannot read at once
+تراموا a loan word that many older people do not know or cannot read at once
+ترومپت a loan word that many older people do not know or cannot read at once
+دومینو a loan word that many older people do not know or cannot read at once
+ساردین a loan word that many older people do not know or cannot read at once
+ماراتن a loan word that many older people do not know or cannot read at once
+ملودی a loan word that many older people do not know or cannot read at once
+مولکول a loan word that many older people do not know or cannot read at once
+هاکی a loan word that many older people do not know or cannot read at once
+سمینار a loan word that many older people do not know or cannot read at once
+آنتیک a loan word that many older people do not know or cannot read at once
+ارکیده a loan word that many older people do not know or cannot read at once
+# has a second spelling with another letter
+الویه has a second spelling with another letter
+پلیور has a second spelling with another letter
+تکنسین has a second spelling with another letter
+تیوپ has a second spelling with another letter
+روروک has a second spelling with another letter
+سمفونی has a second spelling with another letter
+تافتون has a second spelling with another letter
+حلیم has a second spelling with another letter
+املا has a second spelling with another letter
+# the joined form looks odd; people write it with a half space or as two words
+مینیبوس the joined form looks odd; people write it with a half space or as two words
+تاسکباب the joined form looks odd; people write it with a half space or as two words
+دمپختک the joined form looks odd; people write it with a half space or as two words
+لیموترش the joined form looks odd; people write it with a half space or as two words
+خالخالی the joined form looks odd; people write it with a half space or as two words
+# P2 and T1
+پیچیدن the verb of پیچ; one of the two stays
+تراشیدن the verb of تراش; one of the two stays
+خشکیدن the verb of خشک; one of the two stays
+خندیدن the verb of خنده; a cut-off line leaves خنده
+درخشش three words of one root; درخشان stays
+درخشیدن three words of one root; درخشان stays
+لرزان three words of one root; لرزیدن stays. Also ارزان with one sound added
+لرزش three words of one root; لرزیدن stays
+چینش three words of one root; چیدن and چیدمان stay
+بخشنده three words of one root; بخشش stays
+بخشیدن three words of one root; بخشش stays. Also heard as excuse me
+پارچ one sound from پارک, پارو and قارچ; پارچه is the more everyday word
+قاب sounds close to خواب, the more everyday word
+خام sounds close to خواب, the more everyday word
+کلم sounds close to قلم, the more everyday word
+قلمرو a cut-off line leaves قلم; a word about land and rule
+شمع sounds close to شب, the more everyday word
+# new mix-up pairs in check.py (ch/k, t/r)
+عرصه one sound from عطسه (r against t); a bookish word
+چشیدن one sound from کشیدن (ch against k)
+# --- Third round: one word of each pair shown by the new checks (W-ONE, W-ADD, W-TAIL, W-PREFIX) and judged alike. ---
+آهنی one sound from آهنگ (last sound only)
+انصاف one sound from انسان (last sound only)
+بانو one sound from بازو and زانو; used to call someone
+بوفه one sound from بوته; a loan word
+تیم one sound from تیز (last sound only); a loan word
+لیز one sound from تیز and میز
+تیتر one sound from لیتر; a word about text
+ناب one sound from نان (last sound only) and from خواب
+ساک one sound from خاک and لاک
+جوش one sound from موش and هوش
+دوش sounds close to دوست as people say it (dus); one sound from دود and دوغ
+ذره sounds close to زرد
+صاحب one sound from ساحل (last sound only)
+صاف heard as a remark on the line (it is clear); one sound from ساز
+گاو used as an insult, like گوساله
+سینک one sound from سینی; a loan word
+شام a place name (Syria); one sound from شال
+دام means a trap; starts داماد and دامن
+شیک one sound from شیر (last sound only)
+فیش one sound from فیل (last sound only); about money
+چاپ one sound from چای (last sound only); a word about text
+کاخ one sound from کاج (last sound only)
+کول one sound from کوه; a cut-off کولر
+گوشه a word for where something is; one sound from گوشت
+عرضه one sound from عرشه
+روال one sound from رواج
+تحلیل one sound from تحصیل
+تحول one sound from تحمل
+تضمین one sound from تخمین
+تاریک one sound from باریک; a dark word
+انعام one sound from انار; about money
+بیشه one sound from ریشه and شیشه
+تعویض one sound from تمیز; close to تواضع
+تیرک one sound from زیرک; a rare word
+کپر one sound from کمر; a regional word
+شیوه one sound from میوه and شیشه
+یاور one sound from داور; mainly a given name
+سرآمد one sound from درآمد
+ریه one sound from ریشه; the end of نشریه and نظریه
+زرین one sound from زمین; a bookish word
+شمال a word for where something is; one sound from شغال
+هدف one sound from صدف
+عمیق one sound from عقیق
+نسل one sound from فصل and نخل
+نیکی one sound from نیلی
+ویزا one sound from ویلا; a word about leaving the country
+کوپه one sound from کوچه
+بارکش بارش with one sound added
+بلور one sound from بلوز; بلغور with one sound dropped; close to بلوط
+شعاع شجاع with one sound dropped; a school word
+سرود sounds close to صعود and ثروت
+مات ماست with one sound dropped
+تهویه تهیه with one sound added
+مشاوره one sound from مشاعره
+بهره sounds close to مهره; interest on money
+چتری sounds close to کتری
+بینش a cut-off line leaves بینی
+تسمه a cut-off تصمیم
+خزه a cut-off خزیدن; one sound from مزه
+عصا a cut-off عسل; one sound from اسب
+غزل a cut-off line leaves غذا
+ماهر a cut-off line leaves ماهی
+مزیت a cut-off line leaves مزه
+مواظبت a cut-off line leaves موازی; said at goodbye
+عنابی sounds close to ارابه and انبه
+دامدار sounds close to بامداد
+تندیس sounds close to تدریس
+توفیق sounds close to رفیق
+ثمر sounds close to سبد, صنعت, کمر and سمنو
+حریر sounds close to خرید and حصیر
+نوار sounds close to داور, دیوار and نبات
+سردر sounds close to زرگر
+سرانه sounds close to زنانه
+سرزمین sounds close to زیرزمین
+سرپوش sounds close to زیرپوش
+سرریز sounds close to فراز
+فراز a bookish word; mainly a given name
+فرچه sounds close to سرکه and پارچه
+شانه one sound from دانه and لانه; close to شادی, شاخه and شانس
+کالا sounds close to طلا
+میدان sounds close to مداد
+سررسید the same letters as سردسیر with two swapped
+برچسب a clipped start leaves چسب
+دلچسب a clipped start leaves چسب
+اقبال a clipped استقبال; also a name
+انبه the end of شنبه and پنبه
+گردباد a clipped start leaves باد
+خانه the end of رودخانه, کارخانه, گلخانه, زورخانه and پستخانه; one sound from دانه and لانه
+خوشرنگ a clipped start leaves رنگ
+راه the app word for a route; the end of همراه and شاهراه
+سابقه a clipped مسابقه
+ساز the end of داروساز and کارساز; one sound from گاز
+آبلیمو a clipped start leaves لیمو; usually typed with a half space
+دستمزد a clipped start leaves مزد
+تمیز a clipped start leaves میز; heard as a remark
+متنوع a clipped start leaves نوه
+وزن a clipped گوزن
+# --- Third round: words that came in to fill holes and were struck on reading. ---
+صف one sound from سقف and صافی; starts سفینه
+کپه sounds close to تپه and کته; a rare word
+کوبه one sound from کوچه; a cut-off کوبیدن; a rare word
+سریال spelled close to سرحال; the end of it is ریال
+چترباز a cut-off line leaves چتر; an army word
+ماهور spelled close to محور; a rare word
+نوعروس a clipped start leaves عروس; close to نوروز
+خاله one sound from خامه and چاله; close to قالی and خالص; used to call someone
+دیرک one sound from زیرک; a rare word
+نرد one sound from زرد and نرم
+سرخاب a cut-off line leaves سرخ; an old word
+وزین sounds close to وزنه; a bookish word
+قصابی the end of it is آبی, like گلابی and مرغابی
+نوبر the end of صنوبر; a rare word
+همگانی the app word for public
+هموطن how a speech calls its listeners
+بازرس a state inspector
+بافه a rare farm word
+گلگلی usually typed with a half space
+باعظمت also written as two words
+نورس a rare word
+هلهله a rare word
+سرسرا a bookish word, and one more سر- word
+
+# --- Third round: last strikes after the refill. ---
+سنگتراش sounds like سنگ and تراش said one after the other
+سنگفرش sounds like سنگ and فرش said one after the other
+شترمرغ sounds like شتر and مرغ said one after the other
+مرغابی sounds like مرغ and آبی said one after the other
+بقالی sounds close to بغل; a clipped start leaves قالی
+حومه said two ways (hume, howme); the second is one sound from حوله
+نوک said two ways (nok, nuk); the second is one sound from نور
+حبه one sound from جعبه
+بازبینی a word of offices, and one more باز- word
+قالیچه the small form of قالی
+بندرگاه the same thing as بندر
+محتاط the same root as احتیاط, which stays
+پهلو also means beside
+اتمام means finishing; heard as a result
+شبنشینی the joined form looks odd; people write it with a half space
+دوام sounds close to دوم (second), a number word
+وسعت sounds close to وسط (middle), a position word

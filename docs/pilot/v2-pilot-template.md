@@ -1,3 +1,7 @@
+> **History (2026-12-05).** This template describes an older pilot (two
+> publishers, 14 days, three hosting companies, one of which the app no
+> longer offers). It is not used for the family test. The current plan and
+> result sheet are in `family-test-plan.md`.
 
 **Status:** template (this file is committed; filled copies are
 **NOT** committed — they are private operator records, see

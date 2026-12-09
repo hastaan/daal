@@ -3,12 +3,18 @@
 // Escape or a tap outside close it, until the erase has fired.
 //
 // A Sheet: a bottom sheet on a phone, a centred Modal on a computer.
+//
+// A failed erase is said, never swallowed (UX-26): a person who thinks
+// the phone is clean when it is not is in danger. The page cannot tell
+// "the erase failed" from "it was already erased" (both reject), so the
+// line says the smaller true thing, that Daal could not confirm it, and
+// the sheet stays open with the next step and "Try again".
 
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useContract } from '../contract/ContractProvider';
 import { useDensity } from '../design/DensityProvider';
-import { Button, Disclosure, Input, Sheet } from '../design/primitives';
+import { Button, Input, Sheet } from '../design/primitives';
 import { mix } from '../design/mix';
 
 /** The word typed to confirm. Every language accepts it, so a person
@@ -55,6 +61,8 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
     const [holdSince, setHoldSince] = useState<number | null>(null);
     const [progress, setProgress] = useState(0);
     const [done, setDone] = useState(false);
+    // The engine refused the wipe, or could not be reached.
+    const [failed, setFailed] = useState(false);
     // The wipe fires once. The callers pass a new onClose arrow on every
     // render, which re-runs the hold effect with the same holdSince; without
     // this a re-render after the hold would call panicWipe() again.
@@ -79,22 +87,28 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
                 clearInterval(id);
                 firedRef.current = true;
                 setDone(true);
-                // Fire the engine wipe; close once it returns. The
-                // engine handles the actual key/route shred. A rejection
-                // most often means the engine is already gone with the
-                // data it held, so the dialog closes either way.
-                contract.panicWipe()
-                    .catch(() => { /* already wiped or engine gone */ })
-                    .finally(() => setTimeout(() => onCloseRef.current(), 250));
+                // Fire the engine wipe; close once it is done. The engine
+                // handles the actual key/route shred.
+                wipe();
             }
         }, 50);
         return () => clearInterval(id);
+        // `wipe` reads only refs and the contract.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [holdSince, holdMs, contract]);
 
+    function wipe() {
+        setFailed(false);
+        contract.panicWipe().then(
+            () => setTimeout(() => onCloseRef.current(), 250),
+            () => setFailed(true),
+        );
+    }
+
     // Back, Escape and a tap outside are Cancel; once the wipe has fired
-    // there is nothing to cancel.
+    // there is nothing to cancel. After a failure they close the sheet.
     const close = () => {
-        if (!done) onClose();
+        if (!done || failed) onClose();
     };
 
     const word = eraseWord(t);
@@ -178,7 +192,7 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
                             touchAction: 'none',
                         }}
                     >
-                        {done ? t('settings.panic_wipe.erasing') : t('settings.panic_wipe.erase')}
+                        {done && !failed ? t('settings.panic_wipe.erasing') : t('settings.panic_wipe.erase')}
                     </button>
                     <div
                         aria-live="polite"
@@ -188,17 +202,32 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
                     </div>
                 </div>
 
-                <Disclosure summary={t('settings.erase.locked_q')} icon="help" dataButton="erase-locked-q">
-                    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
-                        {t('settings.emergency.body')}
-                    </p>
-                </Disclosure>
+                {failed && (
+                    <div role="alert" data-testid="erase-failed" style={{ display: 'grid', gap: 6 }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--red)' }}>
+                            {t('settings.panic_wipe.failed')}
+                        </div>
+                        <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
+                            {t(onPhone ? 'settings.panic_wipe.failed_next' : 'settings.panic_wipe.failed_next_desktop')}
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <Button variant="danger" dataButton="erase-retry" onClick={wipe}>
+                                {t('common.retry')}
+                            </Button>
+                            <Button variant="ghost" dataButton="erase-failed-close" onClick={onClose}>
+                                {t('common.close')}
+                            </Button>
+                        </div>
+                    </div>
+                )}
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <Button variant="ghost" dataButton="erase-cancel" onClick={close} disabled={done}>
-                        {t('settings.panic_wipe.cancel')}
-                    </Button>
-                </div>
+                {!failed && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <Button variant="ghost" dataButton="erase-cancel" onClick={close} disabled={done}>
+                            {t('settings.panic_wipe.cancel')}
+                        </Button>
+                    </div>
+                )}
             </div>
         </Sheet>
     );

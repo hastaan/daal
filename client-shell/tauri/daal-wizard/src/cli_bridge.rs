@@ -1656,6 +1656,25 @@ pub struct PublishedMirror {
     pub ok: bool,
     #[serde(default)]
     pub error: String,
+    /// The request that stores the document was sent (design-2G D3).
+    /// None from an older helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<bool>,
+    /// That request got an answer. With `sent` true and `ok` false, an
+    /// answer is a refusal: the mirror did not store the document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered: Option<bool>,
+}
+
+impl PublishedMirror {
+    /// The mirror may hold the document although it did not say so.
+    /// Only two facts rule it out: the request was never sent, or it
+    /// was sent and answered with a refusal. A row without the members
+    /// (an older helper) may hold it: a release decided on that row
+    /// must stay on the side that keeps the old address answering.
+    pub fn may_hold(&self) -> bool {
+        self.ok || !matches!((self.sent, self.answered), (Some(false), _) | (Some(true), Some(true)))
+    }
 }
 
 /// FRP-9 commit 4/8: result shape returned by
@@ -4196,6 +4215,15 @@ pub struct MockRunner {
     /// where a rotation's unwind cannot give back the address it took —
     /// the leak the operator has to be told about by name.
     pub release_fip_error: Mutex<Option<String>>,
+    /// Lane 2G: fail `run_release_fip` with this (exit code, stderr),
+    /// checked before `release_fip_error`.
+    pub release_fip_fail: Mutex<Option<(i32, String)>>,
+    /// Lane 2G: the warnings a release that exited 0 carries ("left
+    /// reserved").
+    pub release_fip_warnings: Mutex<Vec<String>>,
+    /// Lane 2G: the record a release that exited 0 writes back, instead
+    /// of the one it was handed.
+    pub release_fip_record: Mutex<Option<String>>,
     /// Wave 6: make `run_bind_and_sign` fail. The re-sign is the first
     /// step of a rotation that runs AFTER the provider has been mutated,
     /// so it is the seam a test uses to ask what an L3 does when it
@@ -4284,6 +4312,9 @@ pub struct MockRunner {
     pub publish_freshness_fail: Mutex<Vec<String>>,
     /// Fail the whole publish-freshness call: (exit code, stderr).
     pub publish_freshness_error: Mutex<Option<(i32, String)>>,
+    /// The `sent` and `answered` members of every refused row (lane 2G).
+    /// Default (None, None): the shape of a helper before this wave.
+    pub publish_freshness_fail_stage: Mutex<(Option<bool>, Option<bool>)>,
     /// FRP-14: optional canned per-recipient credentials returned
     /// by `run_users_provision`.
     pub users_provision_result: Mutex<Option<UserCredsResult>>,
@@ -4525,6 +4556,9 @@ impl MockRunner {
             bind_result: Mutex::new(None),
             bind_error: Mutex::new(None),
             release_fip_error: Mutex::new(None),
+            release_fip_fail: Mutex::new(None),
+            release_fip_warnings: Mutex::new(Vec::new()),
+            release_fip_record: Mutex::new(None),
             last_priv_key: Mutex::new(None),
             last_subkey_cert_path: Mutex::new(None),
             bind_phases: Mutex::new(Vec::new()),
@@ -4538,6 +4572,7 @@ impl MockRunner {
             reprovision_calls: Mutex::new(Vec::new()),
             publish_freshness_fail: Mutex::new(Vec::new()),
             publish_freshness_error: Mutex::new(None),
+            publish_freshness_fail_stage: Mutex::new((None, None)),
             assign_fip_calls: Mutex::new(Vec::new()),
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
@@ -5267,16 +5302,24 @@ impl CliRunner for MockRunner {
             .iter()
             .map(|m| {
                 let (provider, url) = m.split_once('=').unwrap_or((m.as_str(), ""));
+                let ok = !self
+                    .publish_freshness_fail
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p == provider);
+                let (sent, answered) = if ok {
+                    (None, None)
+                } else {
+                    *self.publish_freshness_fail_stage.lock().unwrap()
+                };
                 PublishedMirror {
                     provider: provider.to_string(),
                     url: url.to_string(),
-                    ok: !self
-                        .publish_freshness_fail
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|p| p == provider),
+                    ok,
                     error: String::new(),
+                    sent,
+                    answered,
                 }
             })
             .collect::<Vec<_>>();
@@ -5433,12 +5476,18 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(format!("{} {}", args.fip_id, args.fip_address));
+        if let Some((rc, stderr)) = self.release_fip_fail.lock().unwrap().clone() {
+            return Err(BridgeError::SubprocessFailed { rc, stderr });
+        }
         if let Some(stderr) = self.release_fip_error.lock().unwrap().clone() {
             return Err(BridgeError::SubprocessFailed { rc: 1, stderr });
         }
+        if let Some(rec) = self.release_fip_record.lock().unwrap().clone() {
+            std::fs::write(args.record_path, rec.as_bytes())?;
+        }
         Ok(ReleaseFipOutcome {
             record_json: std::fs::read_to_string(args.record_path).unwrap_or_default(),
-            warnings: vec![],
+            warnings: self.release_fip_warnings.lock().unwrap().clone(),
         })
     }
 

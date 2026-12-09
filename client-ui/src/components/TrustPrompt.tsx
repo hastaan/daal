@@ -1,10 +1,14 @@
 // TrustPrompt.tsx — "Is this file from {name}?" (spec C3.3a).
 //
 // A file from a publisher this phone has never met is not added until
-// the person answers. The check words come from the engine's verdict:
-// four English words and four Persian words, from DIFFERENT bytes of the
-// key (one set is not a translation of the other), so both stay on
-// screen — the set in the page's language first and large.
+// the person answers. The check words come from the engine's verdict and
+// from nowhere else: four English words and four Persian words for the
+// same key (one set is not a translation of the other), laid out by
+// CheckWords, the page's language first and large.
+//
+// No words, no question (H1): a verdict without two whole sets cannot be
+// checked, so the screen says so and offers only "No", which tells the
+// engine to drop the file. It never fills the grid from the preview.
 //
 // Two answers: "Yes, I know them" (trust) and "No". "Use this file only"
 // (trust this bundle, not the publisher) is behind "Other choices".
@@ -14,7 +18,8 @@ import { useState } from 'react';
 import { useContract } from '../contract/ContractProvider';
 import type { PreviewedBundle, TrustDecision } from '../contract/D2Contract';
 import { useDensity } from '../design/DensityProvider';
-import { Button, Disclosure, FingerprintThumb, Icon } from '../design/primitives';
+import { Button, Disclosure, FingerprintThumb } from '../design/primitives';
+import CheckWords, { checkWordsComplete } from './CheckWords';
 import { effectiveLocale } from '../lib/i18n';
 import { parseVerdict, type TrustResolution } from '../lib/importVerdict';
 
@@ -60,13 +65,7 @@ export default function TrustPrompt({ t, preview, onResolve, locale }: Props) {
         onResolve({ decision, verdict, error });
     };
 
-    const enWords = preview.fingerprintEN.split(/[\s-]+/).filter(Boolean);
-    const faWords = preview.fingerprintFA.split(/[\s-]+/).filter(Boolean);
-    const sets = [
-        { lang: 'fa' as const, words: faWords, label: t('trust.words.fa') },
-        { lang: 'en' as const, words: enWords, label: t('trust.words.en') },
-    ];
-    if (lang === 'en') sets.reverse();
+    const wordsOk = checkWordsComplete(preview.fingerprintEN, preview.fingerprintFA);
     const title = trustTitle(t, preview.publisherName);
 
     return (
@@ -88,12 +87,23 @@ export default function TrustPrompt({ t, preview, onResolve, locale }: Props) {
                 </h2>
                 {preview.fingerprintHex && <FingerprintThumb fingerprint={preview.fingerprintHex} size={48} />}
             </div>
-            <p style={{ color: 'var(--muted)', fontSize: 14, margin: 0 }}>{t('trust.body')}</p>
-            <div style={{ display: 'grid', gap: 12 }}>
-                {sets.map((s, i) => (
-                    <WordSet key={s.lang} words={s.words} rtl={s.lang === 'fa'} large={i === 0} label={s.label} cols={isPhone ? 2 : 4} />
-                ))}
-            </div>
+            {wordsOk ? (
+                <>
+                    <p style={{ color: 'var(--muted)', fontSize: 14, margin: 0 }}>{t('trust.body')}</p>
+                    <CheckWords
+                        en={preview.fingerprintEN}
+                        fa={preview.fingerprintFA}
+                        locale={lang}
+                        labelEn={t('trust.words.en')}
+                        labelFa={t('trust.words.fa')}
+                        testId="trust-words"
+                    />
+                </>
+            ) : (
+                <p data-testid="trust-no-words" style={{ color: 'var(--red)', fontSize: 14, margin: 0 }}>
+                    {t('trust.no_words')}
+                </p>
+            )}
             <div
                 style={{
                     display: 'flex',
@@ -102,9 +112,11 @@ export default function TrustPrompt({ t, preview, onResolve, locale }: Props) {
                     justifyContent: isPhone ? undefined : 'flex-start',
                 }}
             >
-                <Button onClick={() => void choose(0)} block={isPhone} disabled={busy} dataButton="trust-yes">
-                    {t('trust.trust')}
-                </Button>
+                {wordsOk && (
+                    <Button onClick={() => void choose(0)} block={isPhone} disabled={busy} dataButton="trust-yes">
+                        {t('trust.trust')}
+                    </Button>
+                )}
                 <Button
                     variant="secondary"
                     onClick={() => void choose(2)}
@@ -115,61 +127,13 @@ export default function TrustPrompt({ t, preview, onResolve, locale }: Props) {
                     {t('trust.cancel')}
                 </Button>
             </div>
-            <Disclosure summary={t('trust.more')} dataButton="trust-more">
-                <Button variant="secondary" block onClick={() => void choose(1)} disabled={busy} dataButton="trust-once">
-                    {t('trust.once')}
-                </Button>
-            </Disclosure>
-        </div>
-    );
-}
-
-/** A set of check words in even rows (4 across, 2 on a phone), so no
- *  word is ever left alone on a line of its own. The language sits in a
- *  small header row above its words (the globe; its name is the
- *  group's label for screen readers), and both sets share the same
- *  column edges and the same cells — only the text size differs. */
-function WordSet({
-    words,
-    rtl,
-    large,
-    label,
-    cols,
-}: {
-    words: string[];
-    rtl: boolean;
-    large: boolean;
-    label: string;
-    cols: number;
-}) {
-    return (
-        <div role="group" aria-label={label} style={{ display: 'grid', gap: 6 }}>
-            <span aria-hidden style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--muted)', fontSize: 12 }}>
-                <Icon name="globe" size={14} />
-            </span>
-            <span dir={rtl ? 'rtl' : 'ltr'} style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 6 }}>
-            {words.map((w, i) => (
-                <span
-                    key={i}
-                    style={{
-                        textAlign: 'center',
-                        // A check word is never broken inside.
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        background: 'var(--surface-2)',
-                        border: '1px solid var(--line-soft)',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: large ? '7px 4px' : '5px 4px',
-                        fontFamily: rtl ? 'var(--font-fa)' : 'var(--font-body)',
-                        fontSize: large ? 18 : 14,
-                        lineHeight: 1.4,
-                        color: large ? 'var(--fg)' : 'var(--muted)',
-                    }}
-                >
-                    {w}
-                </span>
-            ))}
-            </span>
+            {wordsOk && (
+                <Disclosure summary={t('trust.more')} dataButton="trust-more">
+                    <Button variant="secondary" block onClick={() => void choose(1)} disabled={busy} dataButton="trust-once">
+                        {t('trust.once')}
+                    </Button>
+                </Disclosure>
+            )}
         </div>
     );
 }

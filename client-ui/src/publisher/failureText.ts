@@ -84,6 +84,13 @@ export function failureKey(e: unknown): string {
             return 'pub.rotate.undone';
         case 'E_ROTATION_NOT_RECORDED':
             return rotationFailureKeys(raw)[0].key;
+        // Kept old addresses (design-2G): each refused, nothing changed.
+        case 'E_ADDRESS_IS_KEPT':
+            return 'pub.danger.address.field.fip_kept';
+        case 'E_RELAY_ADDRESSES_FULL':
+            return 'pub.rotate.addresses_full';
+        case 'E_ADDRESS_STILL_NEEDED':
+            return 'pub.relays.kept.still_needed';
         default:
             break;
     }
@@ -98,12 +105,16 @@ export interface FailureLine {
     vars?: Record<string, string>;
 }
 
-/** The two words after `E_ADDRESS_MOVE_UNDONE: `, '' for `-` or when the
- *  tail does not have them (commands.rs `address_move_undone`). */
-function undoneWords(raw: string): { cause: string; reason: string } {
-    const m = /^E_ADDRESS_MOVE_UNDONE: (\S+) (\S+):/.exec(raw);
+/** The words after `E_ADDRESS_MOVE_UNDONE: `, '' for `-` or when the
+ *  tail does not have them (commands.rs `address_move_undone`). The
+ *  third, the id of a new address that could not be given back, is new
+ *  in this build: `leaked` is null when an older app sent two words. */
+function undoneWords(raw: string): { cause: string; reason: string; leaked: string | null } {
+    // No word has a colon, so the first word of the cause's own text
+    // after an older two-word tail is never read as the id.
+    const m = /^E_ADDRESS_MOVE_UNDONE: ([^\s:]+) ([^\s:]+)(?: ([^\s:]+))?:/.exec(raw);
     const word = (s: string | undefined) => (s && s !== '-' ? s : '');
-    return { cause: word(m?.[1]), reason: word(m?.[2]) };
+    return { cause: word(m?.[1]), reason: word(m?.[2]), leaked: m?.[3] === undefined ? null : word(m[3]) };
 }
 
 /** The next step after an undone address move, from its cause and reason
@@ -113,6 +124,11 @@ function undoneNext(cause: string, reason: string): FailureLine[] {
     // Nothing better is known: the inner error was not coded. Details
     // carries its words.
     if (cause === 'error') return [];
+    // A publish that failed on this phone's key store: the sentence of
+    // that code, as when the code arrives alone.
+    if (cause === 'mirrors_blocked' && /^e_[a-z_]+$/.test(reason)) {
+        return [{ key: failureKey(`${reason.toUpperCase()}: `) }];
+    }
     if (cause === 'mirrors_short' || cause === 'mirrors_blocked' || cause === 'mirrors_skipped') {
         const k = mirrorNextKey(cause, reason);
         // A reason word this build does not know: as before this code
@@ -143,13 +159,31 @@ function undoneNext(cause: string, reason: string): FailureLine[] {
 const REBUILD_LEVELS = new Set(['L1', 'L2', 'L4', 'L5', 'L6']);
 
 /** The words after `E_ROTATION_NOT_RECORDED: `: the rung, then the
- *  previous floating IP's id and address of an L3, '' for `-`
- *  (commands.rs `rotation_not_recorded`). */
-function notRecordedWords(raw: string): { level: string; fip: string; address: string } {
-    // \S+ for the address: an IPv6 address has colons but no space.
-    const m = /^E_ROTATION_NOT_RECORDED: (\S+) (\S+) (\S+):/.exec(raw);
+ *  previous floating IP's id and address of an L3, then what went out
+ *  (the note's outcome and the mirrors' word), '' for `-`
+ *  (commands.rs `rotation_not_recorded`). An older app sends only the
+ *  first three: `facts` is false then. */
+function notRecordedWords(raw: string): {
+    level: string;
+    fip: string;
+    address: string;
+    facts: boolean;
+    note: string;
+    mirrors: string;
+} {
+    // \S+ for the address: an IPv6 address has colons but no space. No
+    // other word has a colon, so a sentence after an older three-word
+    // tail is never read as the two new words.
+    const m = /^E_ROTATION_NOT_RECORDED: ([^\s:]+) ([^\s:]+) (\S+)(?: ([^\s:]+) ([^\s:]+))?:/.exec(raw);
     const word = (s: string | undefined) => (s && s !== '-' ? s : '');
-    return { level: word(m?.[1]), fip: word(m?.[2]), address: word(m?.[3]) };
+    return {
+        level: word(m?.[1]),
+        fip: word(m?.[2]),
+        address: word(m?.[3]),
+        facts: m?.[4] !== undefined,
+        note: word(m?.[4]),
+        mirrors: word(m?.[5]),
+    };
 }
 
 /**
@@ -171,16 +205,22 @@ function notRecordedWords(raw: string): { level: string; fip: string; address: s
  */
 export function rotationFailureKeys(raw: string): FailureLine[] {
     if (raw.startsWith('E_ADDRESS_MOVE_UNDONE')) {
-        const { cause, reason } = undoneWords(raw);
-        // Always last: when the give-back of the new address failed, the
-        // wizard still sends this code with the same cause words, and
-        // only Details says that address is still reserved and billing
+        const { cause, reason, leaked } = undoneWords(raw);
+        const head: FailureLine[] = [{ key: 'pub.rotate.undone' }, ...undoneNext(cause, reason)];
+        // This build names the new address that could not be given back
+        // (UNDO-LEAKED), or `-` when it was given back: no check then.
+        if (leaked !== null) {
+            return leaked ? [...head, { key: 'pub.rotate.undone.leaked', vars: { id: leaked } }] : head;
+        }
+        // An older app: when the give-back of the new address failed, it
+        // still sent this code with the same cause words, and only
+        // Details said that address is still reserved and billing
         // (wave-1c handoff item 1). Each blind retry would reserve one
-        // more. So every undone message ends with the check.
-        return [{ key: 'pub.rotate.undone' }, ...undoneNext(cause, reason), { key: 'pub.rotate.undone.check' }];
+        // more. So every such message ends with the check.
+        return [...head, { key: 'pub.rotate.undone.check' }];
     }
     if (raw.startsWith('E_ROTATION_NOT_RECORDED')) {
-        const { level, fip, address } = notRecordedWords(raw);
+        const { level, fip, address, facts, note, mirrors } = notRecordedWords(raw);
         // A rebuild rung: the server and its keys are new, so every file
         // handed out has stopped working whether or not anyone was told
         // (lead decision M5). Only RelayRebuild sends these.
@@ -189,6 +229,23 @@ export function rotationFailureKeys(raw: string): FailureLine[] {
         }
         if (level !== 'L3') {
             return [{ key: 'pub.rotate.not_recorded.other' }, { key: 'pub.rotate.not_recorded.people' }];
+        }
+        if (facts) {
+            // This build says what went out (NOT-RECORDED-FACTS), and a
+            // previous floating address is kept on the relay's card.
+            const prior: FailureLine[] = fip
+                ? [{ key: 'pub.rotate.not_recorded.prior_kept', vars: { address: address || '…', id: fip } }]
+                : address
+                  ? [{ key: 'pub.rotate.not_recorded.prior_own', vars: { address } }]
+                  : [];
+            if (note === 'not_tried') return [{ key: 'pub.rotate.not_recorded.unfinished' }, ...prior];
+            let told = 'pub.rotate.not_recorded.not_told';
+            if (note === 'written' || mirrors === 'mirrors_ok') told = 'pub.rotate.not_recorded.told';
+            // A refresh address was sent the update and gave no answer:
+            // it may hold it (review G-8), so "not told" would be false.
+            else if (note === 'unconfirmed' || mirrors === 'mirrors_unconfirmed') told = 'pub.rotate.not_recorded.people';
+            else if (mirrors === 'mirrors_short') told = 'pub.rotate.warn.mirrors_short';
+            return [{ key: 'pub.rotate.not_recorded.l3' }, { key: told }, ...prior];
         }
         const lines: FailureLine[] = [{ key: 'pub.rotate.not_recorded.l3' }, { key: 'pub.rotate.not_recorded.people' }];
         // The release of the previous address runs only after the history

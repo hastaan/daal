@@ -52,7 +52,8 @@ pub struct RenderedFingerprint {
 }
 
 /// Render a fingerprint into hex + EN words + FA words + a deterministic
-/// visual SVG, byte-identical to `bundle.RenderFingerprint`.
+/// visual SVG, byte-identical to `bundle.RenderFingerprint`. Product code
+/// wants [`render_fingerprint_with_check_words`], which uses the real lists.
 pub fn render_fingerprint(
     fp: &Fingerprint,
     en_wordlist: &[&str],
@@ -70,17 +71,28 @@ pub fn render_fingerprint(
     }
 }
 
+/// Render with the real 2048-word lists of `crate::checkwords`. The words
+/// are the ones the engine shows on the family's trust screen. If the
+/// embedded lists were not usable, both word strings are empty rather
+/// than words from some other list.
+pub fn render_fingerprint_with_check_words(fp: &Fingerprint) -> RenderedFingerprint {
+    let words = crate::checkwords::for_fingerprint(fp.bytes());
+    RenderedFingerprint {
+        hex: fp.hex(),
+        en: words.as_ref().map(|w| w.en.join("-")).unwrap_or_default(),
+        fa: words.as_ref().map(|w| w.fa.join("-")).unwrap_or_default(),
+        visual_data_uri: render_visual(fp.bytes()),
+    }
+}
+
 fn render_words(bytes: &[u8; 32], words: &[&str]) -> String {
     if words.is_empty() {
         return String::new();
     }
-    // Mirrors the bit-extraction in Go.
-    let i0 = ((bytes[0] as usize) << 3) | ((bytes[1] as usize) >> 5);
-    let i1 = ((bytes[1] as usize & 0x1f) << 6) | ((bytes[2] as usize) >> 2);
-    let i2 =
-        ((bytes[2] as usize & 0x03) << 9) | ((bytes[3] as usize) << 1) | ((bytes[4] as usize) >> 7);
-    let i3 = ((bytes[4] as usize & 0x7f) << 4) | ((bytes[5] as usize) >> 4);
-    let indexes = [i0, i1, i2, i3];
+    // The rule of specs/fingerprint-rendering-v1.md, shared with Go. With
+    // a 2048-word list the modulo does nothing; it is kept for callers
+    // that pass short test lists.
+    let indexes = crate::checkwords::indexes(bytes);
     let parts: Vec<&str> = indexes.iter().map(|i| words[i % words.len()]).collect();
     parts.join("-")
 }

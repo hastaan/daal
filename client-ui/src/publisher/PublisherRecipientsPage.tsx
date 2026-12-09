@@ -105,7 +105,10 @@ import { checkHealth, healthFailure, nowUnix } from './relayHealth';
 import { RenewBanner, RenewSheet } from './RenewSheet';
 import { renewBannerText, renewBannerVisible } from './renew';
 import { recipientArtifact } from './wizardCommands';
-import type { BackupStatus, PackArtifact, RelayHealth } from './wizardCommands';
+import type { BackupStatus, Fingerprint, PackArtifact, RelayHealth } from './wizardCommands';
+import CheckWords, { checkWordsComplete } from '../components/CheckWords';
+import { checkWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
+import { useDeveloperMode } from '../lib/devMode';
 import { backupCard } from './backup';
 // After a restore (PB-1 / PB-2).
 import {
@@ -248,6 +251,33 @@ export default function PublisherRecipientsPage({
             setBackupStatus(null);
         }
     }, [backup]);
+    // SD-3: also once on opening, so a relay that was never backed up
+    // says so as soon as it is live, not only after a change.
+    useEffect(() => {
+        void recheckBackup();
+    }, [recheckBackup]);
+    // The relay's check words, from the shell (one rule with the
+    // family's phone). Shown on the send sheet, and once, with a line
+    // that they changed, to a publisher who set up before 0.3.0. No
+    // words when the shell cannot give them: never words from elsewhere.
+    const [checkWords, setCheckWords] = useState<Fingerprint | null>(null);
+    const [wordsSeen, setWordsSeen] = useState(() => checkWordsSeen(operatorId));
+    useEffect(() => {
+        let alive = true;
+        setWordsSeen(checkWordsSeen(operatorId));
+        Wizard.publisherCheckWords(operatorId)
+            .then((w) => {
+                if (alive) setCheckWords(checkWordsComplete(w?.en_words, w?.fa_words) ? w : null);
+            })
+            .catch(() => {
+                if (alive) setCheckWords(null);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [operatorId]);
+    // The plain key file only with developer tools on (PB-21).
+    const devMode = useDeveloperMode();
     // Wave 3 Step 8. `freshTick` is bumped after anything that re-signs
     // the pack, because the freshness panel's headline answer ("can the
     // files people hold repair themselves?") is stamped at sign time and
@@ -1109,13 +1139,19 @@ export default function PublisherRecipientsPage({
     const relayGone = operator?.status === 'rebuild_failed';
     const askRestore = provisioned && settleCard(settle.unsettled) !== 'hidden';
     const backupState = backupCard(backupStatus);
-    const backupStale = backupState === 'stale' || backupState === 'words';
+    // A live relay that was never backed up is asked about too (SD-3).
+    const backupStale =
+        backupState === 'stale' || backupState === 'words' || (backupState === 'never' && provisioned);
+    const wordsNew = provisioned && checkWords !== null && !wordsSeen;
 
     /** One notice at most (spec C7.2 §2), in this order. */
     // The restore question outranks renew: until it is answered nobody
     // gets a new file, and renewing would bring back someone the old
-    // phone may have removed (PB-1).
-    const notice: 'gone' | 'renew' | 'restore' | 'ip' | 'backup' | 'keep' | null = relayGone
+    // phone may have removed (PB-1). The changed words come before the
+    // backup: "Not backed up" shows for every live relay with no backup
+    // (SD-3), and a publisher who reads out the old words gets a "No"
+    // on the family's phone. The words go on "Got it" (review 2C-R3).
+    const notice: 'gone' | 'renew' | 'restore' | 'ip' | 'backup' | 'words' | 'keep' | null = relayGone
         ? 'gone'
         : askRestore
           ? 'restore'
@@ -1123,11 +1159,13 @@ export default function PublisherRecipientsPage({
             ? 'renew'
             : ipRepair
               ? 'ip'
-              : backupStale && onBackup
-                ? 'backup'
-                : keepFailing
-                  ? 'keep'
-                  : null;
+              : wordsNew
+                ? 'words'
+                : backupStale && onBackup
+                  ? 'backup'
+                  : keepFailing
+                    ? 'keep'
+                    : null;
 
     const everyoneExists = sharedArtifact?.exists === true;
 
@@ -1310,17 +1348,60 @@ export default function PublisherRecipientsPage({
                 />
             )}
 
-            {/* D1: a change here made the backup out of date. */}
+            {/* D1: a change here made the backup out of date. SD-3: or
+                there never was one. */}
             {notice === 'backup' && onBackup && (
                 <Notice
                     tone="warn"
                     testId="backup-card"
-                    title={t(backupState === 'words' ? 'pub.backup.badge.stale' : 'pub.backup.badge.stale')}
-                    line={t(backupState === 'words' ? 'pub.backup.card.words' : 'pub.backup.card.stale')}
+                    title={t(backupState === 'never' ? 'pub.backup.badge.never' : 'pub.backup.badge.stale')}
+                    line={t(
+                        backupState === 'never'
+                            ? 'pub.backup.notice.never'
+                            : backupState === 'words'
+                              ? 'pub.backup.card.words'
+                              : 'pub.backup.card.stale',
+                    )}
                     action={
                         <Button size="compact" variant="secondary" onClick={onBackup} dataButton="backup">
-                            {t('pub.more.backup')}
+                            {t(backupState === 'never' ? 'pub.backup.card.make' : 'pub.more.backup')}
                         </Button>
+                    }
+                />
+            )}
+
+            {/* WORDS-mismatch: this relay was set up before the words
+                changed. Shown once, until "Got it". */}
+            {notice === 'words' && checkWords && (
+                <Notice
+                    tone="warn"
+                    testId="check-words-changed"
+                    title={t('pub.words.changed.title')}
+                    line={t('pub.words.changed.line')}
+                    action={
+                        <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+                            <CheckWords
+                                en={checkWords.en_words}
+                                fa={checkWords.fa_words}
+                                locale={locale}
+                                labelEn={t('wiz.keys.en_label')}
+                                labelFa={t('wiz.keys.fa_label')}
+                                size="compact"
+                            />
+                            <div>
+                                <Button
+                                    size="compact"
+                                    variant="secondary"
+                                    onClick={() => {
+                                        markCheckWordsSeen(operatorId);
+                                        setWordsSeen(true);
+                                    }}
+                                    dataButton="words-seen"
+                                >
+                                    {t('pub.words.changed.ok')}
+                                </Button>
+                            </div>
+                        </div>
                     }
                 />
             )}
@@ -1575,24 +1656,29 @@ export default function PublisherRecipientsPage({
                         operatorId={operatorId}
                         reloadToken={freshTick}
                     />
-                    <ListRow
-                        title={t('pub.danger.recovery.title')}
-                        subtitle={t('pub.danger.recovery.body')}
-                        stack
-                        wrapSubtitle
-                        trailing={
-                            <ActionButton
-                                action={action}
-                                k="danger:recovery"
-                                busyLabel={t('pub.fb.saving')}
-                                variant="secondary"
-                                onClick={() => void onSaveRecoveryKey()}
-                                dataButton="recovery-key"
-                            >
-                                {t('pub.danger.recovery.action')}
-                            </ActionButton>
-                        }
-                    />
+                    {/* The plain key file: developer tools only (PB-21,
+                        decision 4). Everyone else uses the encrypted
+                        backup (the page's ⋯ menu). */}
+                    {devMode && (
+                        <ListRow
+                            title={t('pub.danger.recovery.title')}
+                            subtitle={t('pub.danger.recovery.body')}
+                            stack
+                            wrapSubtitle
+                            trailing={
+                                <ActionButton
+                                    action={action}
+                                    k="danger:recovery"
+                                    busyLabel={t('pub.fb.saving')}
+                                    variant="secondary"
+                                    onClick={() => void onSaveRecoveryKey()}
+                                    dataButton="recovery-key"
+                                >
+                                    {t('pub.danger.recovery.action')}
+                                </ActionButton>
+                            }
+                        />
+                    )}
                     {/* Relay-wide (L2). It does NOT invalidate every file:
                         it costs the one route that carries the cover host. */}
                     <ListRow
@@ -2450,6 +2536,7 @@ export default function PublisherRecipientsPage({
                     t={t}
                     name={sendFor === 'everyone' ? '' : sendFor.label}
                     everyone={sendFor === 'everyone'}
+                    words={checkWords}
                     ways={sendFor === 'everyone' ? everyoneWays : personWays(sendFor)}
                     onClose={() => setSendFor(null)}
                 />

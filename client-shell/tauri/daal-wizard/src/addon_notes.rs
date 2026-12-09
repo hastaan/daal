@@ -228,6 +228,13 @@ pub struct NotesDetail {
     pub revealed: bool,
     /// The last gittag write carried a freshness document.
     pub carried_document: bool,
+    /// gittag: the hash of the signed pack the last write that went
+    /// through carried a document for; '' when that note was filler, or
+    /// the row was last written by a build before this field. The relay
+    /// card reads it to say when a kept old address is safe to give back
+    /// (design-2G A2): only a note for the CURRENT pack tells people the
+    /// new address.
+    pub carried_pack_sha: String,
     /// Audiences written under (dnsnote: what removal takes down).
     pub audiences: Vec<String>,
     /// People on the relay when the switch was turned on, still without
@@ -323,7 +330,11 @@ fn run_note(
             format!("the setup helper bundled with this app has no {verb}"),
         ))),
         Err(BridgeError::SubprocessFailed { rc, stderr }) => {
-            Err(NoteFail::Verb { rc, answer: json_in(&stderr).unwrap_or_else(|| json!({})) })
+            Err(NoteFail::Verb {
+                rc,
+                answer: json_in(&stderr).unwrap_or_else(|| json!({})),
+                crashed: crate::freshness::go_helper_crashed(&stderr),
+            })
         }
         Err(e) => Err(NoteFail::Bridge(WizardError::Subprocess(crate::freshness::redact_detail(
             &e.to_string(),
@@ -332,8 +343,9 @@ fn run_note(
 }
 
 enum NoteFail {
-    /// The verb answered with a failure (its JSON, or `{}`).
-    Verb { rc: i32, answer: Value },
+    /// The verb answered with a failure (its JSON, or `{}`). `crashed`:
+    /// the helper's stderr is a Go crash (a panic exits 2 too).
+    Verb { rc: i32, answer: Value, crashed: bool },
     /// The helper could not be asked, or did not know the verb: it wrote
     /// nothing.
     Bridge(WizardError),
@@ -346,7 +358,7 @@ impl NoteFail {
     /// The stable code word kept on the row.
     fn word(&self) -> String {
         match self {
-            NoteFail::Verb { answer, rc } => {
+            NoteFail::Verb { answer, rc, .. } => {
                 let c = s(answer, "code");
                 if c.is_empty() {
                     format!("exit_{rc}")
@@ -367,16 +379,27 @@ impl NoteFail {
     /// be asked. `network`, `github` and an exit with no code word are
     /// unknown (the tag write is the last step, and its answer may be
     /// what was lost), and so is a word a later helper adds.
+    ///
+    /// A helper of this wave also says `tag_tried` on the failure line
+    /// (design-2G D1). `false` is a fact: the request that makes the tag
+    /// was never sent, so nothing reached a phone. `true`, or a line
+    /// without it (an older helper), keeps the rule above: the move must
+    /// stay on the side that keeps the old address answering.
     fn gittag_may_have_written(&self) -> bool {
         match self {
             NoteFail::Bridge(_) => false,
             NoteFail::Unreadable(_) => true,
-            NoteFail::Verb { rc, answer } => {
+            NoteFail::Verb { rc, answer, crashed } => {
                 let code = s(answer, "code");
                 if code.is_empty() {
                     // Exit 2 with no answer is a usage error, before any
-                    // call to GitHub (cli_note_gittag.go).
-                    return *rc != 2;
+                    // call to GitHub (cli_note_gittag.go). A Go panic
+                    // exits 2 with no answer too, and code runs after the
+                    // tag is made (review G-7): unknown, like any crash.
+                    return *rc != 2 || *crashed;
+                }
+                if answer.get("tag_tried").and_then(Value::as_bool) == Some(false) {
+                    return false;
                 }
                 !matches!(
                     code.as_str(),
@@ -421,7 +444,7 @@ fn gittag_err(f: NoteFail) -> WizardError {
 fn dns_err(f: NoteFail) -> WizardError {
     match f {
         NoteFail::Bridge(e) | NoteFail::Unreadable(e) => e,
-        NoteFail::Verb { rc, answer } => {
+        NoteFail::Verb { rc, answer, .. } => {
             let code = s(&answer, "code");
             if rc == 4 || !code.is_empty() {
                 coded(E_DNSNOTE_REFUSED, if code.is_empty() { "refused".into() } else { code })
@@ -648,7 +671,7 @@ pub fn github_connect(
     let creds = json!({ "token": token.as_str() });
     let v = match run_note(ctx, "note-gittag", "check", &creds) {
         Ok(v) => v,
-        Err(NoteFail::Verb { answer, rc }) => {
+        Err(NoteFail::Verb { answer, rc, .. }) => {
             let code = s(&answer, "code");
             match code.as_str() {
                 "invalid_token" | "bad_input" => json!({"verdict": "invalid"}),
@@ -862,7 +885,11 @@ fn container_bytes(doc: &[u8], pack: Option<&[u8]>, key: Option<&str>) -> Vec<u8
 /// pack it names when that fits, and the revealed standby key. Else the
 /// reason the full note is filler (the `filler_reason` words of §6.1).
 /// The first line of B3 that holds wins.
-fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result<Vec<u8>, &'static str> {
+///
+/// Ok carries the pack hash the container was built for beside the
+/// bytes, so the row can say which pack the note carried
+/// (`carried_pack_sha`) and the two cannot differ.
+fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result<(Vec<u8>, String), &'static str> {
     let row = ctx.db.get(op).map_err(|_| "no_signed_pack")?;
     // 1. No signed pack is recorded.
     let want = row
@@ -894,7 +921,7 @@ fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result
             if let Some(p) = &pack {
                 let out = container_bytes(&doc, Some(p), key);
                 if out.len() <= MAX_CONTAINER {
-                    return Ok(out);
+                    return Ok((out, want));
                 }
             }
             if s(&dv, "current_signed_url").is_empty() {
@@ -906,7 +933,7 @@ fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result
             // pack from there.
             let out = container_bytes(&doc, None, key);
             if out.len() <= MAX_CONTAINER {
-                Ok(out)
+                Ok((out, want))
             } else {
                 Err("pack_too_big")
             }
@@ -991,10 +1018,11 @@ fn write_gittag_facts(ctx: &WizardCtx, row: &AddonRow) -> (Result<NotesDetail>, 
             .ok_or_else(|| coded(E_GITHUB_NO_ACCOUNT, "no GitHub key is kept for this relay"))?;
         let (u, audience) = secret(ctx, op)?;
         let reveal = reveal(ctx, op);
-        let (staged, filler_reason) = match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
-            Ok(b) => (Some(stage_container(ctx, op, &b)?), ""),
-            Err(reason) => (None, reason),
-        };
+        let (staged, filler_reason, carried_sha) =
+            match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
+                Ok((b, sha)) => (Some(stage_container(ctx, op, &b)?), "", sha),
+                Err(reason) => (None, reason, String::new()),
+            };
         facts.had_container = staged.is_some();
         facts.filler_reason = filler_reason.to_string();
         let mut seq = d.seq.saturating_add(1).max(1);
@@ -1017,6 +1045,7 @@ fn write_gittag_facts(ctx: &WizardCtx, row: &AddonRow) -> (Result<NotesDetail>, 
             match run_note(ctx, "note-gittag", "publish", &creds) {
                 Ok(v) => {
                     d.carried_document = staged.is_some();
+                    d.carried_pack_sha = carried_sha.clone();
                     d.filler_reason = filler_reason.to_string();
                     d.revealed = reveal.is_some();
                     if !d.audiences.contains(&audience) {
@@ -1392,6 +1421,15 @@ pub(crate) fn note_switch(ctx: &WizardCtx, op: i64) -> Option<AddonRow> {
     addons::list(ctx, op).ok()?.into_iter().find(|r| {
         r.kind == AddonKind::Gittag && matches!(r.state, AddonState::Ready | AddonState::Building)
     })
+}
+
+/// The relay's GitHub switch that is on (`ready`), with its detail.
+pub(crate) fn ready_gittag_detail(ctx: &WizardCtx, op: i64) -> Option<NotesDetail> {
+    addons::list(ctx, op)
+        .ok()?
+        .into_iter()
+        .find(|r| r.kind == AddonKind::Gittag && r.state == AddonState::Ready)
+        .map(|r| detail_of(&r))
 }
 
 /// The code of the last note-document signing kept on a switch's row.

@@ -169,6 +169,39 @@ pub struct RelayIdentityRow {
     pub healed_for: String,
 }
 
+/// An old address a relay still answers on after an address move,
+/// kept as an object element of `operators.unreleased_addresses_json`
+/// (design-2G A2). Only the person gives it back, from the relay's
+/// card; nothing gives it back by itself.
+///
+/// `kept` says why: `not_told` (the update naming the new address was
+/// not confirmed out), `not_recorded` (the move stands with no history
+/// row), `undo_failed` (the move could neither finish nor be put back),
+/// `standby_switch` (the address a switch to the standby left),
+/// `leaked_new` (the NEW address of a move that was put back, which
+/// could not be given back), `release_failed` (a give-back failed; only
+/// written by builds before `failed`, which now keeps the reason).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeptAddress {
+    pub kept: String,
+    pub ip: String,
+    pub fip_id: String,
+    #[serde(default)]
+    pub at: i64,
+    /// A give-back was tried and failed. `kept` keeps its reason, so an
+    /// old address people may still be on is not called safe because a
+    /// give-back once failed (review G-10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// The refresh addresses (public URLs) the files people held named
+    /// when the address was kept. Only these can confirm the update is
+    /// out: a refresh address added later is in nobody's file (review
+    /// G-3). `None` on an entry of an older build: the current pack's
+    /// list is used then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_mirrors: Option<Vec<String>>,
+}
+
 /// `OperatorRow` mirrors a row of the `operators` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorRow {
@@ -2132,9 +2165,17 @@ impl OperatorDb {
         Ok(())
     }
 
-    /// Addresses still reserved (and billing) after the server went.
-    pub fn unreleased_addresses(&self, operator_id: i64) -> Result<Vec<String>> {
-        let conn = self.conn.lock().unwrap();
+    /// The raw column, read as (left addresses, kept addresses).
+    ///
+    /// One JSON array holds both (design-2G D6, no migration): a string
+    /// is an address left reserved after its server went; an object with
+    /// string `kept`, `ip` and `fip_id` is an old address a relay still
+    /// answers on after an address move. Anything else is skipped, and a
+    /// column that is not an array reads as two empty lists. An app
+    /// built before this wave parses the column as a list of strings,
+    /// fails on a mixed array and shows nothing: it then releases
+    /// nothing either, which is the safe side.
+    fn address_lists(conn: &rusqlite::Connection, operator_id: i64) -> Result<(Vec<String>, Vec<KeptAddress>)> {
         let j: Option<String> = conn
             .query_row(
                 "SELECT unreleased_addresses_json FROM operators WHERE id = ?1",
@@ -2143,13 +2184,41 @@ impl OperatorDb {
             )
             .optional()?;
         let j = j.ok_or(DbError::NotFound(operator_id))?;
-        Ok(serde_json::from_str(&j).unwrap_or_default())
+        let items: Vec<serde_json::Value> = serde_json::from_str(&j).unwrap_or_default();
+        let mut left = Vec::new();
+        let mut kept: Vec<KeptAddress> = Vec::new();
+        for v in items {
+            match v {
+                serde_json::Value::String(a) => left.push(a),
+                serde_json::Value::Object(_) => {
+                    let is_str = |k: &str| v.get(k).is_some_and(serde_json::Value::is_string);
+                    if is_str("kept") && is_str("ip") && is_str("fip_id") {
+                        if let Ok(k) = serde_json::from_value::<KeptAddress>(v) {
+                            kept.retain(|e| e.fip_id != k.fip_id);
+                            kept.push(k);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((left, kept))
     }
 
-    /// Replace the list of addresses still reserved for a relay.
-    pub fn set_unreleased_addresses(&self, operator_id: i64, addresses: &[String]) -> Result<()> {
-        let j = serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into());
-        let conn = self.conn.lock().unwrap();
+    fn write_address_lists(
+        conn: &rusqlite::Connection,
+        operator_id: i64,
+        left: &[String],
+        kept: &[KeptAddress],
+    ) -> Result<()> {
+        let mut items: Vec<serde_json::Value> =
+            left.iter().map(|a| serde_json::Value::String(a.clone())).collect();
+        for k in kept {
+            if let Ok(v) = serde_json::to_value(k) {
+                items.push(v);
+            }
+        }
+        let j = serde_json::to_string(&items).unwrap_or_else(|_| "[]".into());
         let n = conn.execute(
             "UPDATE operators SET unreleased_addresses_json = ?2 WHERE id = ?1",
             params![operator_id, j],
@@ -2158,6 +2227,68 @@ impl OperatorDb {
             return Err(DbError::NotFound(operator_id));
         }
         Ok(())
+    }
+
+    /// Addresses still reserved (and billing) after the server went.
+    /// Kept addresses (objects in the same column) are not in this list.
+    pub fn unreleased_addresses(&self, operator_id: i64) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(Self::address_lists(&conn, operator_id)?.0)
+    }
+
+    /// Replace the list of addresses still reserved for a relay. The
+    /// kept addresses in the same column stay as they are.
+    pub fn set_unreleased_addresses(&self, operator_id: i64, addresses: &[String]) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let (_, kept) = Self::address_lists(&conn, operator_id)?;
+        Self::write_address_lists(&conn, operator_id, addresses, &kept)
+    }
+
+    /// Old addresses this relay still answers on (design-2G A2).
+    pub fn kept_addresses(&self, operator_id: i64) -> Result<Vec<KeptAddress>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(Self::address_lists(&conn, operator_id)?.1)
+    }
+
+    /// Replace the kept addresses; the left addresses stay. One entry per
+    /// `fip_id`: a later entry for the same id replaces the earlier one.
+    pub fn set_kept_addresses(&self, operator_id: i64, kept: &[KeptAddress]) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let (left, _) = Self::address_lists(&conn, operator_id)?;
+        let mut out: Vec<KeptAddress> = Vec::new();
+        for k in kept {
+            out.retain(|e| e.fip_id != k.fip_id);
+            out.push(k.clone());
+        }
+        Self::write_address_lists(&conn, operator_id, &left, &out)
+    }
+
+    /// Add or replace one kept address (by `fip_id`), in one statement
+    /// under the connection lock.
+    pub fn add_kept_address(&self, operator_id: i64, entry: KeptAddress) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let (left, mut kept) = Self::address_lists(&conn, operator_id)?;
+        kept.retain(|e| e.fip_id != entry.fip_id);
+        kept.push(entry);
+        Self::write_address_lists(&conn, operator_id, &left, &kept)
+    }
+
+    /// A rebuild deleted the server the kept addresses were attached to:
+    /// each becomes a left address (its `ip`), which the card's "Try
+    /// again" gives back with `release-address`, and the kept list is
+    /// emptied.
+    pub fn move_kept_to_left(&self, operator_id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let (mut left, kept) = Self::address_lists(&conn, operator_id)?;
+        if kept.is_empty() {
+            return Ok(());
+        }
+        for k in kept {
+            if !k.ip.is_empty() && !left.contains(&k.ip) {
+                left.push(k.ip);
+            }
+        }
+        Self::write_address_lists(&conn, operator_id, &left, &[])
     }
 
     /// Record a teardown that killed the server but could not give back
@@ -4149,5 +4280,62 @@ mod moved_path_tests {
         assert!(paths.contains(&kept.to_string_lossy().to_string()));
         assert!(paths.contains(&gone.to_string_lossy().to_string()));
     }
-}
 
+    /// Lane 2G (design-2G A2): kept addresses are objects in the column
+    /// that lists left addresses. Each list is read and written without
+    /// touching the other; a legacy list of strings reads as before; any
+    /// other element is skipped.
+    #[test]
+    fn kept_addresses_share_the_column_with_left_addresses() {
+        let db = OperatorDb::open_in_memory().unwrap();
+        let a = db.insert_pre_provision("{}", "ab", "k1", "hetzner", "t1", 1).unwrap();
+        // A legacy column: strings only.
+        db.set_unreleased_addresses(a, &["198.51.100.1".to_string()]).unwrap();
+        assert_eq!(db.unreleased_addresses(a).unwrap(), vec!["198.51.100.1".to_string()]);
+        assert!(db.kept_addresses(a).unwrap().is_empty());
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE operators SET unreleased_addresses_json = ?2 WHERE id = ?1",
+                params![
+                    a,
+                    r#"["a",{"kept":"not_told","ip":"203.0.113.5","fip_id":"12","at":7},7,{"kept":1},"b"]"#
+                ],
+            )
+            .unwrap();
+        }
+        assert_eq!(db.unreleased_addresses(a).unwrap(), vec!["a".to_string(), "b".to_string()]);
+        let kept = db.kept_addresses(a).unwrap();
+        assert_eq!(
+            kept,
+            vec![KeptAddress { kept: "not_told".into(), ip: "203.0.113.5".into(), fip_id: "12".into(), at: 7, ..Default::default() }]
+        );
+        // Writing the left list keeps the object.
+        db.set_unreleased_addresses(a, &["c".to_string()]).unwrap();
+        assert_eq!(db.kept_addresses(a).unwrap(), kept);
+        assert_eq!(db.unreleased_addresses(a).unwrap(), vec!["c".to_string()]);
+        // Writing the kept list keeps the strings; one entry per id.
+        let second = KeptAddress { kept: "release_failed".into(), ip: "203.0.113.5".into(), fip_id: "12".into(), at: 9, ..Default::default() };
+        db.add_kept_address(a, second.clone()).unwrap();
+        assert_eq!(db.kept_addresses(a).unwrap(), vec![second.clone()]);
+        let other = KeptAddress { kept: "leaked_new".into(), ip: "203.0.113.6".into(), fip_id: "13".into(), at: 9, ..Default::default() };
+        db.set_kept_addresses(a, &[second.clone(), other.clone()]).unwrap();
+        assert_eq!(db.unreleased_addresses(a).unwrap(), vec!["c".to_string()]);
+        assert_eq!(db.kept_addresses(a).unwrap().len(), 2);
+        // A rebuild turns them into left addresses.
+        db.move_kept_to_left(a).unwrap();
+        assert!(db.kept_addresses(a).unwrap().is_empty());
+        assert_eq!(
+            db.unreleased_addresses(a).unwrap(),
+            vec!["c".to_string(), "203.0.113.5".to_string(), "203.0.113.6".to_string()]
+        );
+        // A column that is not an array reads as two empty lists.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("UPDATE operators SET unreleased_addresses_json = '{}' WHERE id = ?1", params![a])
+                .unwrap();
+        }
+        assert!(db.unreleased_addresses(a).unwrap().is_empty());
+        assert!(db.kept_addresses(a).unwrap().is_empty());
+    }
+}

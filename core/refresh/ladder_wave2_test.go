@@ -188,9 +188,11 @@ func TestLadder_DNSPreviousEpochByTheSecondWalk(t *testing.T) {
 	}
 	names, _ := bundle.DNSNoteNames(kit.secret.Secret, e-1, ladderTestZone)
 	ips, _ := bundle.DNSNoteAddresses(sealed, rand.Reader)
+	f.mu.Lock() // the resolver goroutine reads the map under f.mu
 	for i, n := range names {
 		f.records[n] = ips[i]
 	}
+	f.mu.Unlock()
 	r.LadderCarriers = []Carrier{testDNSCarrier(f, nil)}
 
 	res, _ := r.refresh(context.Background(), "rp-1", kindFailure, "net-a")
@@ -215,7 +217,7 @@ func TestDNSCarrier_StopsWhenARouteComesUp(t *testing.T) {
 	t.Cleanup(func() { SetTunnelRequired(false) })
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	c := testDNSCarrier(f, nil)
 	waits := 0
 	c.pace = func(ctx context.Context) error {

@@ -18,6 +18,7 @@ import (
 
 	"daal/bundle-go/bundle"
 	"daal/bundle-go/fieldreport"
+	bundlepublisher "daal/bundle-go/publisher"
 	"daal/bundle-go/relaypackvalidate"
 	"daal/publisher/deploy/cloudflare"
 	"daal/publisher/deploy/freshness"
@@ -192,8 +193,8 @@ type BindResult struct {
 	// BundleSHA256 is hex(sha256(SBPBytes)).
 	BundleSHA256 string
 
-	// FingerprintHex / EN / FA describe the publisher key
-	// (sha256(pub) + per-implementation wordlist mappings).
+	// FingerprintHex / EN / FA describe the publisher key: sha256(pub)
+	// and the four check words of specs/fingerprint-rendering-v1.md.
 	FingerprintHex string
 	FingerprintEN  string
 	FingerprintFA  string
@@ -515,7 +516,7 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 	// ---- 7. Render fingerprint + final result --------------------
 	sum := sha256.Sum256(sbpBytes)
 	bundleSHA := hex.EncodeToString(sum[:])
-	rendered2, _ := bundle.RenderFingerprint(fingerprint, defaultWordlists())
+	rendered2, _ := bundle.RenderFingerprint(fingerprint, bundlepublisher.DefaultWordlists())
 
 	return &BindResult{
 		SBPBytes:        sbpBytes,
@@ -614,26 +615,6 @@ func allowedModifierKindsForPhase(p relaypackvalidate.Phase) map[string]bool {
 		return map[string]bool{}
 	}
 	return modifiers.AllowedKindsAt(rp)
-}
-
-// defaultWordlists returns the 16-word EN+FA placeholders that the
-// FRP-5 wizard ports verbatim. FRP-7.5 lifts both sides to BIP-39 +
-// curated Persian; the same commit will replace this list AND the
-// Rust-side EN_WORDLIST/FA_WORDLIST in publisher_key.rs.
-//
-// Kept small and identical to bundle/go/publisher/keystore.go's
-// defaultWordlists so cross-implementation parity holds at FRP-4b.
-func defaultWordlists() bundle.Wordlists {
-	return bundle.Wordlists{
-		English: []string{
-			"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
-			"india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
-		},
-		Persian: []string{
-			"یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت",
-			"نه", "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده",
-		},
-	}
 }
 
 // ---- the way in through Cloudflare (add-on 2) ----------------------

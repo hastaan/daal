@@ -91,7 +91,9 @@ import {
 import { useDensity } from '../design/DensityProvider';
 import { useBack } from '../lib/useBack';
 import { toFaDigits } from '../lib/i18n';
-import { useConfirm, useDeviceT } from './ui';
+import { useConfirm, useDeviceT, useLocale } from './ui';
+import CheckWords, { checkWordsComplete } from '../components/CheckWords';
+import { markCheckWordsSeen } from '../lib/checkWordsSeen';
 import { readClipboardText } from '../lib/clipboard';
 
 /** Open a URL in the system's default browser (not Custom Tabs). */
@@ -123,6 +125,8 @@ interface Props {
     rootBack?: () => void;
     /** "I have a backup from another phone" on the first step. */
     onRestore?: () => void;
+    /** The done screen's "Make a backup" (SD-3): opens the backup page. */
+    onBackup?: () => void;
 }
 
 /** What the system Back does in the wizard. */
@@ -392,10 +396,13 @@ const STAGE_FAILED = Symbol('stage-failed');
 // storeCloudToken.
 let mockNextId = 1;
 
+// The words of the "key of sevens" in
+// specs/test-vectors/fingerprints/check-words-v1.json: four and four, as
+// a phone shows them. Only the harness uses these.
 const MOCK_FP: Fingerprint = {
     hex: 'aa'.repeat(16),
-    en_words: 'phoenix rescue may sky honest stone river hill',
-    fa_words: 'ققنوس نجات اردیبهشت آسمان درست سنگ رود تپه',
+    en_words: 'flow mighty thrifty picnic',
+    fa_words: 'جهش سفید ملات عطر',
 };
 
 // ---- Component ----
@@ -407,8 +414,10 @@ export default function PublisherWizard({
     onCancel,
     rootBack,
     onRestore,
+    onBackup,
 }: Props) {
     const { density, isRTL } = useDensity();
+    const locale = useLocale();
     const confirm = useConfirm();
     const isPhone = density === 'phone';
     const dt = useDeviceT(t);
@@ -623,13 +632,23 @@ export default function PublisherWizard({
                 setHasStoredToken(state.has_cloud_token);
                 // The old wizard never hydrated the fingerprint, so a
                 // resumed operator was re-offered "Generate keypair"
-                // for a key it already had.
+                // for a key it already had. The words come from the
+                // shell, worked out the way the family's phone does it
+                // (WORDS-mismatch); until they answer, or if they
+                // cannot, the key is known and no words are shown.
                 if (state.publisher_pub_hex) {
                     setFp({
                         hex: state.publisher_pub_hex,
                         en_words: '',
                         fa_words: '',
                     });
+                    Wizard.publisherCheckWords(resumeOperatorId)
+                        .then((w) => {
+                            if (!cancelled) setFp(w);
+                        })
+                        .catch(() => {
+                            /* no words is safer than wrong words */
+                        });
                 }
                 setAlreadyProvisioned(state.is_provisioned);
                 setAlreadySigned(state.has_signed_sbp);
@@ -1670,6 +1689,11 @@ export default function PublisherWizard({
                                     );
                                     if (dbId == null) return;
                                     setOperatorId(dbId);
+                                    // A relay made on this build never had
+                                    // other words: its page must not say
+                                    // they changed, even when the done
+                                    // screen is never shown (review 2C-R4).
+                                    markCheckWordsSeen(dbId);
                                     setHasStoredToken(true);
                                     mark('cloud');
                                     setStepIdx(1);
@@ -2372,9 +2396,9 @@ export default function PublisherWizard({
                                     </h2>
                                     {/* The words the family may be asked to
                                         check when they add the file (C-09,
-                                        H-53). Both sets: one is not a
-                                        translation of the other. */}
-                                    {fp && (fp.en_words || fp.fa_words) && (
+                                        H-53). Both sets name the same key.
+                                        Shown only when both are whole. */}
+                                    {fp && checkWordsComplete(fp.en_words, fp.fa_words) && (
                                         <div
                                             data-testid="wizard-keys"
                                             style={{
@@ -2389,8 +2413,27 @@ export default function PublisherWizard({
                                         >
                                             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>{t('wiz.keys.title')}</div>
                                             <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 }}>{t('wiz.keys.line')}</div>
-                                            {fp.en_words && <WordChips words={fp.en_words} lang="en" label={t('wiz.keys.en_label')} />}
-                                            {fp.fa_words && <WordChips words={fp.fa_words} lang="fa" label={t('wiz.keys.fa_label')} />}
+                                            <WordsShown operatorId={operatorId} />
+                                            <CheckWords
+                                                en={fp.en_words}
+                                                fa={fp.fa_words}
+                                                locale={locale}
+                                                labelEn={t('wiz.keys.en_label')}
+                                                labelFa={t('wiz.keys.fa_label')}
+                                            />
+                                        </div>
+                                    )}
+                                    {/* SD-3: a new relay is in no backup yet.
+                                        Only this phone can manage it. */}
+                                    {operatorId && onBackup && (
+                                        <div
+                                            data-testid="wizard-backup"
+                                            style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'center' }}
+                                        >
+                                            <span style={{ fontSize: 13, color: 'var(--muted)' }}>{t('wiz.build.done.backup')}</span>
+                                            <Button size="compact" variant="secondary" onClick={onBackup} dataButton="wizard-backup">
+                                                {t('pub.backup.card.make')}
+                                            </Button>
                                         </div>
                                     )}
                                     {operatorId && (
@@ -2603,44 +2646,13 @@ function StepStrip({
     );
 }
 
-/** Four check words as chips: the UI's own language first and large. */
-function WordChips({ words, lang, label }: { words: string; lang: 'en' | 'fa'; label: string }) {
-    const list = words.split(/[\s-]+/).filter(Boolean);
-    const { density } = useDensity();
-    // Even rows (4 across, 2 on a phone): no word alone on a line.
-    const cols = density === 'phone' ? 2 : 4;
-    return (
-        <div
-            role="group"
-            aria-label={label}
-            lang={lang}
-            dir={lang === 'fa' ? 'rtl' : 'ltr'}
-            style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}
-        >
-            <span aria-hidden style={{ color: 'var(--muted)', display: 'inline-flex', marginInlineEnd: 2, paddingBlockStart: 6 }}>
-                <Icon name="globe" size={14} />
-            </span>
-            <span style={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(max-content, 1fr))`, gap: 6 }}>
-            {list.map((w, i) => (
-                <span
-                    key={i}
-                    style={{
-                        textAlign: 'center',
-                        whiteSpace: 'nowrap',
-                        padding: '4px 6px',
-                        borderRadius: 'var(--r-pill)',
-                        background: 'var(--surface-3)',
-                        color: 'var(--fg)',
-                        fontSize: 15,
-                        fontFamily: lang === 'fa' ? 'var(--font-fa, var(--font-body))' : 'var(--font-body)',
-                    }}
-                >
-                    {w}
-                </span>
-            ))}
-            </span>
-        </div>
-    );
+/** The done screen showed this relay's words: the relay page then never
+ *  says they changed (lib/checkWordsSeen.ts). Renders nothing. */
+function WordsShown({ operatorId }: { operatorId: number | null }) {
+    useEffect(() => {
+        if (operatorId) markCheckWordsSeen(operatorId);
+    }, [operatorId]);
+    return null;
 }
 
 function Label({ children }: { children: React.ReactNode }) {

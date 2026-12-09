@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPinnedRoute, setPinnedRoute } from './autoConnect';
 import { importOriginOf, recordImportOrigin } from './importOrigin';
 import { clearLocalTraces, forgetPublisher, forgetRoute } from './localTraces';
+import { checkWordsSeen, markCheckWordsSeen } from './checkWordsSeen';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -34,6 +35,16 @@ describe('local traces', () => {
         expect(getPinnedRoute()).toBeNull();
         expect(importOriginOf('aabbccddeeff0011')).toBeUndefined();
         expect(store.get('daal.d2.locale')).toBe('fa');
+    });
+    it('panic wipe forgets which relays had their check words shown', () => {
+        markCheckWordsSeen(3);
+        markCheckWordsSeen(3);
+        markCheckWordsSeen(7);
+        expect(checkWordsSeen(3)).toBe(true);
+        expect(checkWordsSeen(4)).toBe(false);
+        clearLocalTraces();
+        expect(checkWordsSeen(3)).toBe(false);
+        expect(everything()).not.toContain('check_words');
     });
     it('removing a publisher forgets that publisher only', () => {
         recordImportOrigin('aabbcc', 'file');

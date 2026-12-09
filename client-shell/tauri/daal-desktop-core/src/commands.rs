@@ -29,7 +29,7 @@ pub struct VersionInfo {
     pub engine_error: Option<String>,
 }
 
-pub const GUI_VERSION: &str = "0.2.0";
+pub const GUI_VERSION: &str = "0.3.0";
 
 pub fn version_info(state: &AppState) -> VersionInfo {
     VersionInfo {
@@ -59,16 +59,17 @@ pub fn preview_bundle(path: PathBuf) -> Result<PreviewedBundle> {
     let bytes = std::fs::read(&path)?;
     let sbp = bundle_rs::parse_sbp(&bytes)?;
     bundle_rs::verify_bundle(&sbp)?;
+    Ok(previewed(&sbp))
+}
+
+/// What the preview shows of a parsed, verified bundle.
+fn previewed(sbp: &bundle_rs::Sbp) -> PreviewedBundle {
     let fp = bundle_rs::publisher_fingerprint(&sbp.publisher_pub);
-    // Phase 1.5B uses placeholder wordlists for the preview; the
-    // authoritative wordlists live in publisher.DefaultWordlists() on
-    // the Go side and the engine's import_sbp call returns the same
-    // rendered fingerprint, so the UI can switch to those once
-    // the trust prompt is committed.
-    let en = ["alpha", "bravo", "charlie", "delta"];
-    let fa = ["یک", "دو", "سه", "چهار"];
-    let r = bundle_rs::render_fingerprint(&fp, &en, &fa);
-    Ok(PreviewedBundle {
+    // The real check words (specs/fingerprint-rendering-v1.md): the same
+    // words the engine shows on the trust screen and the publisher reads
+    // out. The preview used to make up words from a four-word list.
+    let r = bundle_rs::render_fingerprint_with_check_words(&fp);
+    PreviewedBundle {
         fingerprint_hex: r.hex,
         fingerprint_en: r.en,
         fingerprint_fa: r.fa,
@@ -77,7 +78,7 @@ pub fn preview_bundle(path: PathBuf) -> Result<PreviewedBundle> {
         bundle_id: sbp.manifest.bundle.id.clone(),
         spec_version: sbp.manifest.spec_version,
         route_count: sbp.manifest.routes.len(),
-    })
+    }
 }
 
 /// Hand the .sbp to the engine for persistent import. Returns the
@@ -273,34 +274,6 @@ pub fn set_mode(state: &AppState, mode: &str) -> Result<()> {
 /// and `ssid` may be empty depending on the kind.
 pub fn network_changed(state: &AppState, kind: &str, carrier: &str, ssid: &str) -> Result<String> {
     state.engine.network_changed(kind, carrier, ssid)
-}
-
-/// Phase 2D: unlock the routestore secrets via the Argon2id PIN-vault.
-/// For high-risk-class devices only — the engine returns `-2` for
-/// non-high-risk devices, which we translate to `Ok(())` because
-/// "no unlock required" is a successful outcome at the desktop layer.
-///
-/// The PIN string is held in this function frame for the duration
-/// of the call and never logged, never persisted, never returned.
-pub fn unlock_secrets(state: &AppState, pin: &str) -> Result<UnlockOutcome> {
-    match state.engine.unlock_secrets(pin) {
-        Ok(()) => Ok(UnlockOutcome::Unlocked),
-        Err(crate::errors::DesktopError::EngineReturn(-2)) => Ok(UnlockOutcome::NotRequired),
-        Err(crate::errors::DesktopError::EngineReturn(-1)) => Ok(UnlockOutcome::WrongPin),
-        Err(e) => Err(e),
-    }
-}
-
-/// UnlockOutcome distinguishes "successfully unlocked" from "no PIN
-/// gate required" from "wrong PIN" at the desktop layer. The wrong-PIN
-/// case is intentionally NOT modeled as a Result::Err because the UI
-/// re-prompts and a user-facing soft error is the right surface.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UnlockOutcome {
-    Unlocked,
-    NotRequired,
-    WrongPin,
 }
 
 /// Phase 2D: Toggle the engine's per-session bulk-capable opt-in
@@ -666,5 +639,27 @@ mod auto_connect_tests {
         assert!(!auto_connected(r#"{"connected":"yes"}"#));
         assert!(!auto_connected("not json"));
         assert!(!auto_connected(""));
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::previewed;
+
+    /// The preview shows the key's real check words, the ones the engine
+    /// and the publisher's screen show, never invented ones (RS1).
+    #[test]
+    fn preview_shows_the_real_check_words() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../bundle-rs/tests/fixtures/valid-v1.sbp");
+        let sbp = bundle_rs::parse_sbp(&std::fs::read(path).unwrap()).unwrap();
+        let p = previewed(&sbp);
+        let mut pub_key = [0u8; 32];
+        pub_key.copy_from_slice(&sbp.publisher_pub);
+        let w = bundle_rs::checkwords::for_public_key(&pub_key).unwrap();
+        assert_eq!(p.fingerprint_en, w.en.join("-"));
+        assert_eq!(p.fingerprint_fa, w.fa.join("-"));
+        for word in ["alpha", "bravo", "charlie", "delta"] {
+            assert!(!p.fingerprint_en.split('-').any(|x| x == word));
+        }
     }
 }

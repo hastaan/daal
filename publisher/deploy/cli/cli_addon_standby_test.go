@@ -33,13 +33,42 @@ type fakeStandbyProvider struct {
 	removed   []string
 	removeErr error
 	price     hetzner.StandbyPrice
+	// kept is what the verb passed to KeepFloatingIPs; keepCalls counts
+	// the calls (not logged into box.calls, whose order other tests pin).
+	kept      []string
+	keepCalls int
+}
+
+func (f *fakeStandbyProvider) KeepFloatingIPs(ids []string) {
+	f.keepCalls++
+	f.kept = append([]string{}, ids...)
+}
+
+func (f *fakeStandbyProvider) isKept(id string) bool {
+	for _, k := range f.kept {
+		if k == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeStandbyProvider) log(s string) { f.box.calls = append(f.box.calls, s) }
 
 func (f *fakeStandbyProvider) EnsureStandby(_ context.Context, _ *provider.OperatorRecord) (*hetzner.StandbyResult, error) {
 	f.log("rent")
-	return f.ensure, f.ensureErr
+	if f.ensure == nil || len(f.kept) == 0 {
+		return f.ensure, f.ensureErr
+	}
+	// As the Hetzner adapter: a kept address is not a stray.
+	res := *f.ensure
+	res.Strays = nil
+	for _, s := range f.ensure.Strays {
+		if !f.isKept(s.FloatingIPID) {
+			res.Strays = append(res.Strays, s)
+		}
+	}
+	return &res, f.ensureErr
 }
 
 func (f *fakeStandbyProvider) PromoteStandby(_ context.Context, rec *provider.OperatorRecord) (string, net.IP, error) {
@@ -63,8 +92,15 @@ func (f *fakeStandbyProvider) RemoveStandby(_ context.Context, rec *provider.Ope
 	return true, nil
 }
 
+// StandbyStrays honours the kept list, as the Hetzner adapter does.
 func (f *fakeStandbyProvider) StandbyStrays(_ context.Context, _ *provider.OperatorRecord) ([]provider.StandbyAddress, error) {
-	return f.strays, nil
+	var out []provider.StandbyAddress
+	for _, s := range f.strays {
+		if !f.isKept(s.FloatingIPID) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStandbyProvider) StandbyMonthlyPrice(_ context.Context, loc string) (hetzner.StandbyPrice, error) {

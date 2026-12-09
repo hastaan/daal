@@ -418,9 +418,6 @@ func findUserRow(in map[string]any, key, name string) map[string]any {
 // is no SSH path back in. Skips when the artifact is not in the tree.
 func TestRotationConfigsLoadInRealSingBox(t *testing.T) {
 	bin := singboxBinaryForTest(t)
-	if bin == "" {
-		t.Skip("dist-release sing-box artifact not present; skipping real-parser check")
-	}
 	srv, priv, configPath := threeRecipientServer(t)
 	tmp := filepath.Dir(configPath)
 	certPath := filepath.Join(tmp, "tls-cert.pem")

@@ -457,6 +457,21 @@ fn round_trip_into_an_empty_phone_and_the_keys_still_sign() {
     let a = phone();
     let pop = populate(&a);
     let words = set_words(&a);
+    // A kept old address and a left one share one column (design-2G
+    // A3): both must reach the new phone, or the kept one bills with no
+    // card to give it back from.
+    a.ctx
+        .db
+        .set_unreleased_addresses(pop.live, &["fip-left".to_string()])
+        .unwrap();
+    let kept = crate::operator_db::KeptAddress {
+        kept: "not_told".into(),
+        ip: "198.51.100.40".into(),
+        fip_id: "fip-kept".into(),
+        at: 7,
+        ..Default::default()
+    };
+    a.ctx.db.add_kept_address(pop.live, kept.clone()).unwrap();
     let file = make(&a);
     let a_snap = collect_state(&a.ctx, SecretMode::Strict).unwrap();
 
@@ -492,6 +507,11 @@ fn round_trip_into_an_empty_phone_and_the_keys_still_sign() {
     }
     let row = b.ctx.db.get(pop.live).unwrap();
     assert_eq!(row.helper_ip, "", "the new phone detects its own address");
+    assert_eq!(b.ctx.db.kept_addresses(pop.live).unwrap(), vec![kept]);
+    assert_eq!(
+        b.ctx.db.unreleased_addresses(pop.live).unwrap(),
+        vec!["fip-left".to_string()]
+    );
     assert_eq!(row.nickname, NICK);
     for (alias, v) in &a_snap.secrets {
         assert_eq!(&b.ctx.custody.get(alias).unwrap(), &v[..], "{alias}");

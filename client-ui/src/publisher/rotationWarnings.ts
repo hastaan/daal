@@ -64,8 +64,30 @@ export const MIRROR_WARNING_CODES: readonly string[] = ['mirrors_short', 'mirror
 
 /** The next step for a note warning's reason word, or undefined when the
  *  word names none the screen can say truly. */
+/** The step for a publish that failed on this phone's own key store
+ *  (BLOCKED-REASON-WORD): the reason word is the lower-case code. A
+ *  missing secret here is the relay's own key, so the "refresh address
+ *  key" sentence would be false: say the locked-key sentence instead. */
+export function keyStoreNextKey(reason: string): string | undefined {
+    switch (reason) {
+        case 'e_custody_locked':
+        case 'e_custody_backend':
+        case 'e_custody_wrong_pass':
+        case 'e_legacy_pin_required':
+            return 'pub.rotate.next.e_custody_locked';
+        case 'e_secret_missing':
+            return 'pub.fail.locked';
+        default:
+            return undefined;
+    }
+}
+
 function noteNext(t: (k: string) => string, code: string, reason: string): string | undefined {
     if (reason === 'helper_too_old') return t('pub.addons.err.E_DEPLOY_TOO_OLD');
+    if (code === 'note_not_signed') {
+        const k = keyStoreNextKey(reason);
+        if (k) return t(k);
+    }
     if (reason === 'pack_missing') return t('pub.addons.gittag.pack_missing');
     if (reason === 'pack_too_big') return t('pub.addons.gittag.next.pack_too_big');
     if (code === 'note_not_written') {
@@ -103,6 +125,8 @@ export function mirrorNextKey(code: string, reason: string): string | undefined 
         if (reason === 'pack_too_big') return 'pub.addons.gittag.next.pack_too_big';
         if (reason === 'helper_too_old') return 'pub.addons.err.E_DEPLOY_TOO_OLD';
         if (reason === 'sign_failed') return 'pub.rotate.next.retry';
+        const k = keyStoreNextKey(reason);
+        if (k) return k;
     }
     return undefined;
 }

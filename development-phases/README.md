@@ -103,8 +103,11 @@ The numeric prefix is for filesystem ordering and historical
 continuity, not strict chronology. Read in the list-order above for
 the chronological flow.
 
-**Next up:** smart route selection — wiring `core/internal/selection`
-into the connect path (backlog item B1). Nothing is in flight.
+**Now (2026-12):** the finishing plan, in waves, towards a signed
+family build and a move to a new repository. The current work list, the
+owner's decisions and the queue of phone and account steps are in
+`docs/backlog-finish.md`. The phase files here are history; they are not
+updated for work done after them.
 
 ## Non-Negotiable Principles
 

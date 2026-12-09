@@ -144,7 +144,7 @@ describe('Settings main (C5.1)', () => {
         // Gone from the main list: the chip row, the mode pill, the fake green dot row.
         expect(s).not.toContain('Diagnostics');
         expect(s).not.toContain('Mode ·');
-        expect(s).not.toContain(translate('en', 'settings.emergency.body'));
+        expect(s).not.toContain('PIN screen');
     });
 
     it('no engine words while developer tools are off, on any Settings page', async () => {
@@ -385,7 +385,7 @@ describe('Status (C6)', () => {
 });
 
 describe('Erase confirm (C5.4)', () => {
-    it('the red Erase stays off until the word is typed; Cancel and Back close it; the locked question folds', async () => {
+    it('the red Erase stays off until the word is typed; Cancel and Back close it; no PIN-screen question (decision 22)', async () => {
         let closed = 0;
         const m = await rig.mount(<PanicWipeDialog t={t} onClose={() => closed++} />);
         const body = win.document.body;
@@ -395,9 +395,7 @@ describe('Erase confirm (C5.4)', () => {
         expect(btn(body, 'erase-hold')!.getAttribute('disabled')).not.toBeNull();
         await rig.type(btn(body, 'erase-word'), 'Erase');
         expect(btn(body, 'erase-hold')!.getAttribute('disabled')).toBeNull();
-        expect(text(body)).not.toContain(t('settings.emergency.body'));
-        await rig.click(btn(body, 'erase-locked-q'));
-        expect(text(body)).toContain(t('settings.emergency.body'));
+        expect(btn(body, 'erase-locked-q')).toBeNull();
         await rig.click(btn(body, 'erase-cancel'));
         expect(closed).toBe(1);
         await rig.back();
@@ -459,6 +457,61 @@ describe('Erase confirm (C5.4)', () => {
             });
         }
         expect(wiped).toBe(1);
+    });
+
+    it('a failed erase says so and stays open; Try again asks again; success closes (UX-26)', async () => {
+        let calls = 0;
+        let fail = true;
+        engine({
+            panicWipe: async () => {
+                calls++;
+                if (fail) throw 'engine call returned -1';
+            },
+        });
+        let closed = 0;
+        await rig.mount(<PanicWipeDialog t={t} holdMs={60} onClose={() => closed++} />);
+        const body = win.document.body;
+        await rig.type(btn(body, 'erase-word'), 'erase');
+        await React.act(async () => {
+            btn(body, 'erase-hold')!.dispatchEvent(new FakeEvent('pointerdown'));
+        });
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 400));
+        });
+        await rig.settle(4);
+        expect(calls).toBe(1);
+        expect(closed).toBe(0);
+        expect(byAttr(body, 'data-testid', 'erase-failed')).toBeTruthy();
+        expect(text(body)).toContain(t('settings.panic_wipe.failed'));
+        expect(text(body)).toContain(t('settings.panic_wipe.failed_next'));
+        expect(text(body)).not.toContain(t('settings.panic_wipe.erasing'));
+        fail = false;
+        await rig.click(btn(body, 'erase-retry'));
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 400));
+        });
+        expect(calls).toBe(2);
+        expect(closed).toBe(1);
+    });
+
+    it('after a failed erase, Close closes the sheet', async () => {
+        engine({
+            panicWipe: async () => {
+                throw new Error('gone');
+            },
+        });
+        let closed = 0;
+        await rig.mount(<PanicWipeDialog t={t} holdMs={60} onClose={() => closed++} />);
+        const body = win.document.body;
+        await rig.type(btn(body, 'erase-word'), 'erase');
+        await React.act(async () => {
+            btn(body, 'erase-hold')!.dispatchEvent(new FakeEvent('pointerdown'));
+        });
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 400));
+        });
+        await rig.click(btn(body, 'erase-failed-close'));
+        expect(closed).toBe(1);
     });
 
     it('a computer says "this computer"', async () => {

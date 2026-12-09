@@ -107,6 +107,9 @@ export interface StandbyPromoteResult {
     note_outcome?: string;
     /** The word behind a `note_outcome` other than 'written'. */
     note_reason?: string;
+    /** The pack before the switch named refresh addresses. Absent from
+     *  an older app. */
+    prior_pack_had_refresh_addresses?: boolean;
 }
 export interface StandbyKeyInput {
     operator_id: number;

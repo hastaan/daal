@@ -76,6 +76,25 @@ describe('trustFromVerdict', () => {
         expect(p.publisherName).toBe('Someone');
         expect(p.fingerprintVisualDataUri).toBe('data:image/png;base64,AAA');
     });
+
+    it('never fills a missing engine grid from the preview (H1)', () => {
+        const base = {
+            fingerprintHex: 'ff',
+            fingerprintEN: 'flow mighty thrifty picnic',
+            fingerprintFA: 'جهش سفید ملات عطر',
+            fingerprintVisualDataUri: '',
+            publisherName: 'Someone',
+            bundleId: 'x',
+            specVersion: 5,
+            routeCount: 9,
+        };
+        const noWords = { ...JSON.parse(ENGINE_FIRST_SEEN), HexEN: '', HexFA: undefined };
+        const p = trustFromVerdict(base, parseVerdict(JSON.stringify(noWords))!);
+        expect(p.fingerprintEN).toBe('');
+        expect(p.fingerprintFA).toBe('');
+        // The key the answer is filed under still comes from the verdict.
+        expect(p.fingerprintHex).toHaveLength(64);
+    });
 });
 
 describe('friendlyReason', () => {

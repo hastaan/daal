@@ -116,7 +116,7 @@ func TestEngineHasNoLabInlet(t *testing.T) {
 // Nothing that produces a shippable artefact may build or copy rig code.
 func TestReleaseBuildsDoNotTouchTheRig(t *testing.T) {
 	root := repoRoot(t)
-	scripts := []string{"appveyor.yml"}
+	var scripts []string
 	for _, pat := range []string{"tools/build-*.sh", "tools/release/*.sh", "tools/package*.sh"} {
 		m, _ := filepath.Glob(filepath.Join(root, pat))
 		for _, p := range m {

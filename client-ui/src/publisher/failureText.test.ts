@@ -188,6 +188,13 @@ describe('a failed rotation', () => {
         expect(lines('E_ROTATION_NOT_RECORDED: ???')).toEqual([EN['pub.rotate.not_recorded.other'], EN['pub.rotate.not_recorded.people']]);
     });
 
+    it('a refresh address that may hold the update is never "not told" (review G-8)', () => {
+        const five = (mirrors: string) =>
+            `E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - ${mirrors}: The address move stands and was not undone. Cause: db: not found`;
+        expect(lines(five('mirrors_unconfirmed'))[1]).toBe(EN['pub.rotate.not_recorded.people']);
+        expect(lines(five('mirrors_none'))[1]).toBe(EN['pub.rotate.not_recorded.not_told']);
+    });
+
     it('never promises that people were told', () => {
         expect(EN['pub.rotate.not_recorded.people']).toMatch(/cannot tell whether/);
     });
@@ -217,5 +224,87 @@ describe('a failed rotation', () => {
             expect(EN[k]).not.toContain('—');
             expect(FA[k], `fa ${k}`).toBeTruthy();
         }
+    });
+});
+
+// Design-2G: the tails of this build. The undone move names the new
+// address it could not give back; the not-recorded one says what went
+// out. Tails from an older app keep their lines (above).
+describe('a failed rotation, this build’s tails', () => {
+    const lines = (raw: string) => explainFailure(t, raw).message.split('\n');
+    const undone3 = (cause: string, reason: string, leaked: string, detail = 'inner words') =>
+        `E_ADDRESS_MOVE_UNDONE: ${cause} ${reason} ${leaked}: The address was not changed. ${detail}`;
+
+    it('an undone move whose new address leaked ends with its id, not the general check', () => {
+        expect(lines(undone3('over_budget', '-', 'fip-9902'))).toEqual([
+            EN['pub.rotate.undone'],
+            EN['pub.rotate.undone.over_budget'],
+            EN['pub.rotate.undone.leaked'].replace('{id}', iso('fip-9902')),
+        ]);
+    });
+
+    it('an undone move that gave its new address back has no closing line', () => {
+        expect(lines(undone3('over_budget', '-', '-'))).toEqual([EN['pub.rotate.undone'], EN['pub.rotate.undone.over_budget']]);
+    });
+
+    it('two words (an older app) still end with the check', () => {
+        const raw = 'E_ADDRESS_MOVE_UNDONE: over_budget -: The address was not changed. x';
+        expect(lines(raw).at(-1)).toBe(EN['pub.rotate.undone.check']);
+    });
+
+    it('two words followed by an inner code are not read as an id', () => {
+        const raw = 'E_ADDRESS_MOVE_UNDONE: error -: E_CUSTODY_LOCKED: the key store is locked';
+        expect(lines(raw).at(-1)).toBe(EN['pub.rotate.undone.check']);
+    });
+
+    it('a publish blocked by the key store says the lock sentence (BLOCKED-REASON-WORD)', () => {
+        expect(lines(undone3('mirrors_blocked', 'e_custody_locked', '-'))).toEqual([
+            EN['pub.rotate.undone'],
+            EN['pub.fail.locked'],
+        ]);
+        expect(lines(undone3('mirrors_blocked', 'e_secret_missing', '-'))).toEqual([
+            EN['pub.rotate.undone'],
+            EN['pub.fail.locked'],
+        ]);
+    });
+
+    const nr5 = (fip: string, ip: string, note: string, mirrors: string) =>
+        `E_ROTATION_NOT_RECORDED: L3 ${fip} ${ip} ${note} ${mirrors}: The address move stands. Cause: db: not found`;
+    const prior = EN['pub.rotate.not_recorded.prior_kept']
+        .replace('{address}', iso('203.0.113.5'))
+        .replace('{id}', iso('fip-old'));
+
+    it.each([
+        ['not_tried', 'not_tried', ['pub.rotate.not_recorded.unfinished']],
+        ['written', '-', ['pub.rotate.not_recorded.l3', 'pub.rotate.not_recorded.told']],
+        ['-', 'mirrors_ok', ['pub.rotate.not_recorded.l3', 'pub.rotate.not_recorded.told']],
+        ['unconfirmed', '-', ['pub.rotate.not_recorded.l3', 'pub.rotate.not_recorded.people']],
+        ['not_written', '-', ['pub.rotate.not_recorded.l3', 'pub.rotate.not_recorded.not_told']],
+        ['-', 'mirrors_short', ['pub.rotate.not_recorded.l3', 'pub.rotate.warn.mirrors_short']],
+        ['-', '-', ['pub.rotate.not_recorded.l3', 'pub.rotate.not_recorded.not_told']],
+    ])('not recorded, note %s mirrors %s', (note, mirrors, keys) => {
+        expect(lines(nr5('fip-old', '203.0.113.5', note, mirrors))).toEqual([...keys.map((k) => EN[k]), prior]);
+    });
+
+    it('not recorded, five words with an IPv6 own address', () => {
+        expect(lines(nr5('-', '2001:db8::5', 'written', '-'))).toEqual([
+            EN['pub.rotate.not_recorded.l3'],
+            EN['pub.rotate.not_recorded.told'],
+            EN['pub.rotate.not_recorded.prior_own'].replace('{address}', iso('2001:db8::5')),
+        ]);
+    });
+
+    it('not recorded, a rebuild rung with five words: every file must be renewed', () => {
+        const raw = 'E_ROTATION_NOT_RECORDED: L4 - - - mirrors_ok: The relay was changed. Cause: x';
+        expect(lines(raw)).toEqual([EN['pub.rotate.not_recorded.other'], EN['pub.renew.after_rebuild']]);
+    });
+
+    it.each([
+        ['E_ADDRESS_IS_KEPT: that address is kept', 'pub.danger.address.field.fip_kept'],
+        ['E_RELAY_ADDRESSES_FULL: 4 addresses', 'pub.rotate.addresses_full'],
+        ['E_ADDRESS_STILL_NEEDED: not confirmed out', 'pub.relays.kept.still_needed'],
+    ])('%s has its own sentence', (raw, key) => {
+        expect(failureKey(raw)).toBe(key);
+        expect(EN[key]).toBeTruthy();
     });
 });

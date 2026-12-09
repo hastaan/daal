@@ -1,5 +1,10 @@
 # Daal V1.5 Pilot Consent Template
 
+> **History (2026-12-05).** This template was written in May 2026 for
+> publishers in an older pilot. It is not used for the family test. The
+> current text is `consent-family-test.md`. The Persian below was never
+> reviewed and must not be used.
+
 **Status:** template (committed; signed/filled copies are
 **NOT** committed — they are private personal records, see
 `.gitignore`).

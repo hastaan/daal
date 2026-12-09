@@ -54,7 +54,7 @@ import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useLocale } fr
 import { explainFailure, failureBlock } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { useAccounts } from './addons/accounts';
-import { AddressLines, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
+import { AddressLines, KeptAddresses, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
 import {
     releaseLiveAddresses,
     releaseResultKey,
@@ -954,6 +954,41 @@ export default function RelayListPage({
         [action.run, reload, t],
     );
 
+    /** Give back one kept old address (design-2G S1). `anyway`: the
+     *  person confirmed it may still be needed. The wizard decides again
+     *  whether it is safe; the result shows under the card. */
+    const giveBackKept = useCallback(
+        async (op: OperatorSummary, ip: string, anyway: boolean) => {
+            setReleases((m) => ({ ...m, [op.id]: { results: m[op.id]?.results ?? [], failure: null } }));
+            await action.run(
+                `kept:${op.id}:${ip}`,
+                async () => {
+                    try {
+                        const r = await Wizard.releaseKeptAddress(op.id, ip, anyway);
+                        setReleases((m) => ({
+                            ...m,
+                            [op.id]: { results: [...(m[op.id]?.results ?? []).filter((x) => x.address !== r.address), r], failure: null },
+                        }));
+                        if (r.code === 'release_failed') throw new Error('release_failed');
+                        return r;
+                    } catch (e) {
+                        if (!(e instanceof Error && e.message === 'release_failed')) {
+                            setReleases((m) => ({
+                                ...m,
+                                [op.id]: { results: m[op.id]?.results ?? [], failure: explainFailure(t, e) },
+                            }));
+                        }
+                        throw e;
+                    }
+                },
+                // The line under the card says what happened.
+                { ok: '', fail: t('pub.relays.destroy.addr.retry_failed') },
+            );
+            await reload();
+        },
+        [action.run, reload, t],
+    );
+
     const anyToken = operators.some((o) => o.has_cloud_token === true);
 
     /** A relay is finishable — not openable — until it has a signed
@@ -1023,6 +1058,8 @@ export default function RelayListPage({
         const h = health[op.id] ?? null;
         const look = relayLook(op, h);
         const unreleased = op.unreleased_addresses ?? [];
+        const kept = Array.isArray(op.kept_addresses) ? op.kept_addresses : [];
+        const keptBusy = action.busy?.startsWith(`kept:${op.id}:`) ? action.busy.slice(`kept:${op.id}:`.length) : '';
         const people = t(op.live_recipient_count === 1 ? 'pub.relays.people.one' : 'pub.relays.people').replace(
             '{n}',
             num(locale, op.live_recipient_count),
@@ -1075,7 +1112,7 @@ export default function RelayListPage({
                     }
                     stack={false}
                     dataButton={dead ? undefined : `relay-${op.id}`}
-                    last={last && unreleased.length === 0 && !releases[op.id]}
+                    last={last && unreleased.length === 0 && kept.length === 0 && !releases[op.id]}
                 />
                 {/* D4: a delete that could not release an address Daal
                     reserved — it still costs money, so it stays here. */}
@@ -1087,6 +1124,19 @@ export default function RelayListPage({
                             live={releaseRetryFor(op.status) === 'release_address'}
                             retryBusy={action.busy === `release:${op.id}`}
                             onRetry={releaseRetryFor(op.status) ? () => void retryRelease(op) : undefined}
+                        />
+                    </div>
+                )}
+                {/* Old addresses an address move kept answering: they
+                    cost money until given back, here (design-2G S1). */}
+                {kept.length > 0 && (
+                    <div style={{ paddingBlock: 8 }}>
+                        <KeptAddresses
+                            t={t}
+                            kept={kept}
+                            canAct={op.status === 'provisioned'}
+                            busy={keptBusy}
+                            onGiveBack={(ip, anyway) => void giveBackKept(op, ip, anyway)}
                         />
                     </div>
                 )}

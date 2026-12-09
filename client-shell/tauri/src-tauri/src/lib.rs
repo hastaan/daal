@@ -20,8 +20,9 @@
 
 pub mod recipient;
 mod custody;
-// "Open with Daal" / "Share to Daal" (take_opened_file, the
-// daal://opened-file event) and the text share sheet (share_text).
+// "Open with Daal" (take_opened_file, the daal://opened-file event,
+// release_opened_file once the page is done) and the text share sheet
+// (share_text).
 mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
@@ -1039,11 +1040,6 @@ fn network_changed(
 }
 
 #[tauri::command]
-fn unlock_secrets(state: State<'_, AppState>, pin: String) -> Result<cmd::UnlockOutcome, String> {
-    cmdlog::logged("unlock_secrets", || cmd::unlock_secrets(&state, &pin).map_err(|e| e.to_string()))
-}
-
-#[tauri::command]
 fn set_allow_bulk_capable(state: State<'_, AppState>, allow: bool) -> Result<(), String> {
     cmdlog::logged("set_allow_bulk_capable", || cmd::set_allow_bulk_capable(&state, allow).map_err(|e| e.to_string()))
 }
@@ -1433,6 +1429,19 @@ fn wizard_publisher_keyimport(
     })
 }
 
+/// The check words of a relay's publisher key (UX-28): the send sheet's
+/// line and the words shown again to a publisher who opens the app.
+/// Reads only the public key on the operator row.
+#[tauri::command]
+fn wizard_publisher_check_words(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+) -> Result<Fingerprint, String> {
+    cmdlog::logged("wizard_publisher_check_words", || {
+    wcmd::publisher_check_words(&wstate.0, operator_id).map_err(|e| e.to_string())
+    })
+}
+
 #[tauri::command]
 fn wizard_finalize_pre_provision(
     wstate: State<'_, WizardStateMgr>,
@@ -1576,6 +1585,26 @@ async fn wizard_release_address(
         "wizard_release_address",
         on_blocking_pool(wstate.inner(), move |ctx| {
             wcmd::release_address(ctx, operator_id, &address).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Give back one old address an address move kept (design-2G S1).
+/// `anyway` is the person's confirm on an address that may still be
+/// needed; without it such an address is refused.
+#[tauri::command]
+async fn wizard_release_kept_address(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+    address: String,
+    anyway: bool,
+) -> Result<wcmd::ReleaseAddressResult, String> {
+    cmdlog::result(
+        "wizard_release_kept_address",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            wcmd::release_kept_address(ctx, operator_id, &address, anyway)
+                .map_err(|e| e.to_string())
         })
         .await,
     )
@@ -4388,7 +4417,6 @@ pub fn run() {
             export_diagnostics,
             set_mode,
             network_changed,
-            unlock_secrets,
             set_allow_bulk_capable,
             pointer_rotation_status,
             subscription_add,
@@ -4415,6 +4443,7 @@ pub fn run() {
             wizard_select_profile,
             wizard_publisher_keygen,
             wizard_publisher_keyimport,
+            wizard_publisher_check_words,
             wizard_finalize_pre_provision,
             wizard_list_operators,
             wizard_get_operator_state,
@@ -4424,6 +4453,7 @@ pub fn run() {
             wizard_setup_recovery,
             wizard_setup_remove_server,
             wizard_release_address,
+            wizard_release_kept_address,
             wizard_account_check,
             wizard_account_cleanup,
             wizard_renew_everyone,
@@ -4592,6 +4622,7 @@ pub fn run() {
             wizard_get_sbp_path,
             // UI spec G.1 / G.2: files handed to the app, text share sheet.
             opened::take_opened_file,
+            opened::release_opened_file,
             opened::share_text,
         ])
         .setup(|app| {

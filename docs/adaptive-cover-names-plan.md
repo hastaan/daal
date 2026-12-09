@@ -362,7 +362,7 @@ Net: adaptivity converts "one edit kills the fleet" into "they must change how t
 ## Sources
 
 - Repo: `research/intel-and-some-working-methods.md` (lines 29, 47, 77–83, 113–145), `research/filtering-the-flow.md` (Parts 2 and 4), `research/protocol-level-anatomy.md`, `docs/exotic-transports-plan.md` (lines 69, 71, 88, 238, 772–779), `specs/modifiers/client_desync.md`, `specs/modifiers/tls_fragment.md`, `specs/network-memory-v1.md`, `specs/field-probe-v1.md`, `test-rigs/field-probe/docs/privacy-rules.md`, `core/netmem/hash.go`, `core/netmem/measure.go`, `core/diagnostics/classify.go`, `publisher/deploy/sni/rule.go`, `publisher/deploy/sni/pool.go`, `publisher/deploy/provider/cover_sni.go`, `publisher/deploy/relaypack/client_outbound.go`, `test-rigs/worldbox/scenarios/*.json`, `test-rigs/censor-lab/scenarios/*.json`.
-- sing-box 1.13.12 at `/home/nima/go/pkg/mod/github.com/sagernet/sing-box@v1.13.12`: `common/tls/reality_server.go`, `common/tlsfragment/conn.go`, `option/tls.go`, `route/conn.go`.
+- sing-box 1.13.12 at `$(go env GOMODCACHE)/github.com/sagernet/sing-box@v1.13.12`: `common/tls/reality_server.go`, `common/tlsfragment/conn.go`, `option/tls.go`, `route/conn.go`.
 - Web (all corpus pages are LLM-extracted summaries of net4people threads; treat as leads):
   - [Six-packet cap, stateful NAT, 4-day lifetime of SNI spoofing (net4people #626 summary)](https://corpus.lantern.io/papers/2026-tuleo1-internet-analysis-shutdown/)
   - [SNI blocklist layered on the IP allowlist](https://corpus.lantern.io/findings/2026-lunarcanvas-swift-look-into__iran-sni-blocklist-layered-on-allowlist/)

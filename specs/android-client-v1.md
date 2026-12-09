@@ -6,6 +6,17 @@ Phase 1B deliverable. The Compose tree, `VpnService`, and Daal-core
 integration are described here; the source of truth for behavior is the
 Go core (engine ABI).
 
+> **History note (2026-12-08).** The "Stack", "Screens", "Trust UI
+> invariants" and "Security-level defaults" sections, and the RelayPack
+> screens further down, describe the 2026 Phase 1B design, not the app.
+> The app in this tree is the Tauri shell (`client-shell/tauri/`) with
+> the screens of `client-ui/` and a Kotlin platform plugin
+> (`client-shell/tauri/plugins/daal-platform/android/`). It has no
+> Compose tree and no gomobile AAR (the gomobile files were removed in
+> finish-plan wave 2). It has no PIN (the PIN screen was removed in
+> finish-plan wave 2) and no security levels. Only "Privacy invariants"
+> and the "Threading (binding)" part of "VpnService" are current.
+
 ## Stack
 
 - Kotlin 2.0.x
@@ -87,7 +98,16 @@ Pinned at the source level by `client-ui/src/lib/connectThreading.test.ts`
 
 ## Privacy invariants
 
-- `android:allowBackup="false"` and full-backup excludes everything (`data_extraction_rules.xml`).
+- Android's own backup is off. `tools/patch-android-manifest.sh` sets
+  `android:allowBackup="false"`, `fullBackupContent` rules that exclude
+  everything (Android 11 and older) and `dataExtractionRules` that
+  exclude everything from cloud backup and phone-to-phone transfer
+  (Android 12 and later, where `allowBackup` alone does not stop the
+  transfer). The plugin's own manifest also sets `allowBackup="false"`.
+  `tools/release/build-apk.sh` checks the finished APK. Until wave 2 of
+  the finish plan (2026-12) none of this was set and Android's default
+  (on) applied. Seen on a phone: not yet (release check row R7 in
+  `docs/phone-checklist.md`).
 - No analytics SDK is linked.
 - `INTERNET` is granted to the engine; the UI process never opens its own sockets.
 - `POST_NOTIFICATIONS` is requested only for the foreground notification.

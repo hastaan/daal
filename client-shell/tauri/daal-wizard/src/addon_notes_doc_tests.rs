@@ -765,7 +765,7 @@ fn every_filler_reason_comes_from_the_files() {
     let reason = |key: Option<&str>| container(&f.ctx, op, key).map(|_| ()).unwrap_err();
 
     // "": the full note carries the document, with the pack and a key.
-    let c: Value = serde_json::from_slice(&container(&f.ctx, op, Some("KEY")).unwrap()).unwrap();
+    let c: Value = serde_json::from_slice(&container(&f.ctx, op, Some("KEY")).unwrap().0).unwrap();
     assert!(c.get("pack").is_some() && c["standby_key"] == "KEY");
 
     // no_signed_pack.
@@ -780,7 +780,7 @@ fn every_filler_reason_comes_from_the_files() {
     assert_eq!(reason(None), "signed_pack_changed");
     // With an address the phone fetches it: the note is real, no pack.
     write_doc(&f, op, &sha, PACK_URL, NOW + 3600);
-    let c: Value = serde_json::from_slice(&container(&f.ctx, op, None).unwrap()).unwrap();
+    let c: Value = serde_json::from_slice(&container(&f.ctx, op, None).unwrap().0).unwrap();
     assert!(c.get("pack").is_none());
     std::fs::write(&pack, &good).unwrap();
 
@@ -876,7 +876,7 @@ fn vector_container_is_the_apps_byte_for_byte() {
     let op = relay(&f);
     stage_pack(&f, op, &read(&dir, "pack.sbp"));
     std::fs::write(crate::freshness::note_document_path(&f.ctx, op), read(&dir, "document.json")).unwrap();
-    let got = container(&f.ctx, op, None).expect("the vector's note is real");
+    let got = container(&f.ctx, op, None).expect("the vector's note is real").0;
     let want = trimmed_lf(read(&dir, "container-app.json"));
     assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&want));
 }

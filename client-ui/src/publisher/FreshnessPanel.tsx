@@ -164,7 +164,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
         );
         if (r.ok) {
             setReport(r.value);
-            const written = noteOnly(r.value) ? noteWrittenSince(await readNoteRow(operatorId), startedAt) : null;
+            const written = noteOnly(r.value) ? await noteWrittenBy(r.value, operatorId, startedAt) : null;
             setNoteWritten(written);
             if (r.value.blocked_reason) {
                 action.report('fresh:publish', 'fail', t(blockedKey(r.value)));
@@ -672,6 +672,14 @@ export function blockedKey(report: PublishReport): string {
         return 'pub.addons.gittag.pack_missing';
     }
     return `pub.fresh.blocked.${report.blocked_reason}`;
+}
+
+/** Whether this publish wrote the note. The report says it itself (A10,
+ *  PUB-4); an older app does not, and the row read after it stands in. */
+export async function noteWrittenBy(report: PublishReport, operatorId: number, since: number): Promise<boolean | null> {
+    // '' is no switch on: nothing to say from the report.
+    if (typeof report.note_outcome === 'string' && report.note_outcome !== '') return report.note_outcome === 'written';
+    return noteWrittenSince(await readNoteRow(operatorId), since);
 }
 
 /** The note was written by this publish: the row read after it says the

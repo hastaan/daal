@@ -1,5 +1,14 @@
 # Daal — capability matrix
 
+> **Out of date (noted 2026-12-05).** This matrix was derived on
+> 2026-08-18, before the screen redesign, the publisher's add-ons and
+> accounts, the update ladder and the network test. Read it as history.
+> It is not a list of what works today. What works on which platform:
+> `docs/platform-reality.md` (desktop and iOS carry no traffic). What is
+> left to do: `docs/backlog-finish.md`. The plumbing gate
+> (`tools/check-plumbing.mjs`) checks today's chain from engine to
+> screen.
+
 **What this answers:** "is all the point in their place in terms of backend
 and UI?" For every user-facing capability, this traces the whole chain —
 

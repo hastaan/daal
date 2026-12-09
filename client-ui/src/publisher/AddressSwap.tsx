@@ -79,11 +79,12 @@ import { useState } from 'react';
 import { Addons, Wizard, classifyPublisherError } from './wizardCommands';
 import type { RotateExecuteOutput } from './wizardCommands';
 import type { AddonRow } from './addons/addonTypes';
-import { ListRow, Button, Sheet, Input } from '../design/primitives';
+import { ListRow, Button, Sheet, Input, Disclosure } from '../design/primitives';
 import { coverAfter, gittagRow, noteCover, noteSwitchOn } from './noteCover';
 import type { NoteCover } from './noteCover';
 import type { Locale } from '../lib/i18n';
 import { num } from './ui';
+import { isolate } from '../lib/format';
 import { mirrorsFellShort } from './rotationWarnings';
 import { RotationWarningList } from './RotationWarningList';
 
@@ -444,14 +445,27 @@ export function AddressSwap({
                             got blocked", claiming the burned address is
                             dead when it still answers is the dangerous
                             way to be wrong. */}
-                        <div style={BODY}>
-                            {done.prior_address_still_serves
+                        <div style={BODY} data-testid="address-done-first">
+                            {/* Kept because the update naming the new
+                                address is not confirmed out (design-2G
+                                D4): it still answers and still bills, and
+                                the relay's card lists it. */}
+                            {done.prior_address_kept
+                                ? t('pub.danger.address.done.body_held').replace('{ip}', isolate(done.prior_address_kept))
+                                : done.prior_address_still_serves
                                 ? t('pub.danger.address.done.body_kept').replace(
                                       '{ip}',
                                       done.prior_address_still_serves,
                                   )
                                 : t('pub.danger.address.done.body')}
                         </div>
+                        {done.prior_address_kept && (
+                            <Disclosure summary={t('ui.details')} dataButton="address-held-details">
+                                <div style={{ ...BODY, color: 'var(--muted)' }}>
+                                    {t('pub.danger.address.done.body_held_more')}
+                                </div>
+                            </Disclosure>
+                        )}
                         {/* The self_heal copy used to end "Nothing else
                             to do." It was wrong, and wrong in the
                             direction that costs a family their relay.
@@ -647,7 +661,8 @@ function DoneConsequence({
     const o = consequenceAfter(facts, done, rowAfter, nowUnix, mirrorsNow);
     // The pack is being read again: no sentence yet rather than a wrong one.
     if (o.k === 'reading') return <div data-testid="address-outcome" data-case="reading" />;
-    const kept = !!done.prior_address_still_serves;
+    // The old address still answers: the server's own, or one Daal kept.
+    const kept = !!done.prior_address_still_serves || !!done.prior_address_kept;
     let body: React.ReactNode;
     switch (o.k) {
         case 'self_heal':

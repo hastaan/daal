@@ -36,12 +36,13 @@ import type {
     PublisherCustodyStatus,
 } from './wizardCommands';
 import { Card, Button, Input } from '../design/primitives';
+import { useDeveloperMode } from '../lib/devMode';
 
 interface Props {
     t: (k: string) => string;
     /** Relays known at boot. Used only by the broken-keystore branch,
-     *  which offers to export a recovery key while one is still
-     *  readable. */
+     *  which (with developer tools on) offers to export a plain recovery
+     *  key while one is still readable. */
     operators: OperatorSummary[];
     /** Rendered only when custody is not blocking. */
     children: ReactNode;
@@ -119,6 +120,10 @@ const MONO_SMALL: React.CSSProperties = {
 export default function CustodyGate({ t, operators, children }: Props) {
     // The app's own confirm, not window.confirm (H-29).
     const confirm = useConfirm();
+    // The plain key file is for developers only (PB-21, decision 4): it
+    // is the worst thing to leave on a phone. Everyone else is pointed
+    // to the encrypted backup.
+    const devMode = useDeveloperMode();
     const [status, setStatus] = useState<PublisherCustodyStatus | null>(null);
     const [probeError, setProbeError] = useState<string | null>(null);
 
@@ -331,6 +336,9 @@ export default function CustodyGate({ t, operators, children }: Props) {
         !status.unlocked &&
         classifyPublisherError(status.error) === 'E_CUSTODY_LOCKED';
 
+    // No "Make a backup" here (review 2C-R2): the backup runs the same
+    // probe and refuses while it fails, so the button led to a page that
+    // says a backup cannot be made.
     if (!status.ok && !awaitingPassphrase) {
         return (
             <div style={{ padding: '14px 16px 24px 16px', display: 'grid', gap: 12 }}>
@@ -349,7 +357,7 @@ export default function CustodyGate({ t, operators, children }: Props) {
                         {status.error && (
                             <div style={MONO_SMALL}>{status.error}</div>
                         )}
-                        {operators.length > 0 && (
+                        {operators.length > 0 && devMode && (
                             <>
                                 <div style={LABEL}>
                                     {t('pub.custody.recovery.help')}

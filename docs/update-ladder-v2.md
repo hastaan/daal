@@ -1,6 +1,11 @@
 # Update-carrier ladder v2
 
-Adviser's design, 2026-11-22. No code was changed. This replaces the carrier table in
+**State, 2026-12-05.** Much of this design is now built: see the State column of §2
+and the note at the top of §7. The wire format, the walk, its strikes and the
+person's drill are specified in `specs/update-ladder-v2.md` (§4 notes, §6 notes-only
+documents, §7 the walk). Where this paper and the spec or the code differ, they win.
+
+Adviser's design, 2026-11-22 (no code was changed by the design itself). This replaces the carrier table in
 `docs/blackout-tier-plan.md` §3 ("The carrier ladder") and extends
 `docs/optional-addons-plan.md` §4. It follows the owner's direction: GitHub is not the
 happy assumption; use several pieces of infrastructure the country itself depends on; use
@@ -79,14 +84,14 @@ regimes where there is evidence or a sound reason to expect the carrier to pass.
 | # | Carrier | Note it carries | Reach | Recipient risk | State | Size |
 |---|---|---|---|---|---|---|
 | 0 | Standby address or CDN route already in the pack | none (zero fetch) | R1; R2/R3 only if the relay's range is allowed | none new | built | — |
-| 1 | **Git tag**, read on `github.com` and `raw.githubusercontent.com` | micro in the tag name; full in a file | R1; R2 (`api.github.com` only, 2025); R3 on and off | low: GitHub logs abroad | new | S–M |
-| 2 | **Google front.** Door 1 Apps Script (built). Door 2 AMP cache. Door 3 `proxy.golang.org` (reads the same git tag) | full / full / micro + full | R1; R2 (the one Google address); R3 whenever Google search is open | low: Google logs abroad | door 1 built; doors 2–3 new | M |
-| 3 | **DNS micro-note** through the link's own resolver | micro only (16 bytes, A records) | R1–R3; early R4 | medium: the national resolver logs the name | new | M |
-| 4 | **Global readers of the same tag/package**: jsDelivr (4 hosts), unpkg, `proxy.golang.org` direct, `goproxy.cn`, `goproxy.io`, `registry.npmmirror.com`; upstream npm and PyPI | micro + full | R1; R3 unknown (PyPI seen once) | low | new, readers only | S each |
+| 1 | **Git tag**, read on `github.com` and `raw.githubusercontent.com` | micro in the tag name; full in a file | R1; R2 (`api.github.com` only, 2025); R3 on and off | low: GitHub logs abroad | built (writer and reader) | S–M |
+| 2 | **Google front.** Door 1 Apps Script (built). Door 2 AMP cache. Door 3 `proxy.golang.org` (reads the same git tag) | full / full / micro + full | R1; R2 (the one Google address); R3 whenever Google search is open | low: Google logs abroad | doors 1 and 3 built; door 2 (AMP) not built | M |
+| 3 | **DNS micro-note** through the link's own resolver | micro only (16 bytes, A records) | R1–R3; early R4 | medium: the national resolver logs the name | built (writer and reader) | M |
+| 4 | **Global readers of the same tag/package**: jsDelivr (4 hosts), unpkg, `proxy.golang.org` direct, `goproxy.cn`, `goproxy.io`, `registry.npmmirror.com`; upstream npm and PyPI | micro + full | R1; R3 unknown (PyPI seen once) | low | built: jsDelivr, `proxy.golang.org` direct, `goproxy.cn`, `goproxy.io`; not built: unpkg, npmmirror, npm, PyPI | S each |
 | 5 | Ordinary mirrors: r2, ghpages, ipfs | full | R1 only | low | built | — |
-| 6 | **Domestic pull-through mirrors** of Docker Hub, npm, Go, PyPI (Runflare, Liara, Parspack, ArvanCloud, Hamdocker, Kargadan) | micro + full | R1; R3 if that mirror's egress is allowlisted; R4 reachable but frozen | **high, see §4.6**: logged by operators tied to the state | new, opt-in | M |
-| 7 | **Human courier**: `.sbpx` by email or any app; wrapped 26-character key by any means, SMS and voice included | full / micro | all, R4 included | depends on the channel; wrapped key shows no address | `.sbpx` built; wrap new | S |
-| 8 | Search-engine snippet (the wrapped key on a page Google/Bing index) | micro | R3 crisis mode ("email and basic search") in theory | low | spike only | S–M |
+| 6 | **Domestic pull-through mirrors** of Docker Hub, npm, Go, PyPI (Runflare, Liara, Parspack, ArvanCloud, Hamdocker, Kargadan) | micro + full | R1; R3 if that mirror's egress is allowlisted; R4 reachable but frozen | **high, see §4.6**: logged by operators tied to the state | not built (owner's decision 17: not asked, not built) | M |
+| 7 | **Human courier**: `.sbpx` by email or any app; wrapped 26-character key by any means, SMS and voice included | full / micro | all, R4 included | depends on the channel; wrapped key shows no address | built | S |
+| 8 | Search-engine snippet (the wrapped key on a page Google/Bing index) | micro | R3 crisis mode ("email and basic search") in theory | low | not built | S–M |
 | 9 | DNS tunnel | it is a route, not an update carrier | early R4 | high: sustained, identifying | research spike in `exotic-transports-plan.md` | L |
 
 **Walk order after a route dies** (the C0 failure walk and the person's button; the
@@ -645,6 +650,17 @@ No rung needs Daal to hold a credential that can spend money.
 ---
 
 ## 7. Build order
+
+**As built (2026-12-05).** Waves 1 and 2 below are built and in the tree, except 2D (the
+carriers run of the network test, finish-plan wave 4); the notes code went to
+`bundle/go/bundle/update_note.go` rather than `core/refresh/note.go`. Built: the readers in
+`core/refresh/carrier_gittag.go`, `carrier_goproxy.go`, `carrier_dns.go`, the walk in
+`core/refresh/ladder.go`, the person's drill in `core/refresh/drill.go`; the writers
+under `publisher/deploy/freshness/backends/gittag/` and
+`publisher/deploy/cloudflare/dns_note.go`). Of wave 3, 3B (the DNS note) is built, the
+Go-proxy door of 3A is built, 3D (sealing door 1) is planned for wave 4 of the finish
+plan, and 3C is not built by the owner's decision. Wave 4 is not built. The list below
+is kept as it was planned.
 
 Lanes inside a wave touch disjoint files. C0's remaining work (shell wiring, worldbox
 run) is assumed done first.

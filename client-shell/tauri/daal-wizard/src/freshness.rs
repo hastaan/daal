@@ -715,6 +715,12 @@ pub struct PublishOutcome {
     pub url: String,
     pub ok: bool,
     pub detail: String,
+    /// The mirror may hold the document although it did not say it took
+    /// it (design-2G D3): the request was sent and no answer came, the
+    /// helper is older than these facts, or the helper died with no
+    /// result. Not sent to the screen; the rotation reads it.
+    #[serde(skip)]
+    pub(crate) may_hold: bool,
 }
 
 /// The result of one publish run.
@@ -761,6 +767,20 @@ pub struct PublishReport {
     /// rotation turns it into `note_outcome`.
     #[serde(skip)]
     pub(crate) gittag_write: Option<crate::addon_notes::GittagWrite>,
+    /// At least one mirror row may hold the document (see
+    /// `PublishOutcome::may_hold`). Not sent to the screen.
+    #[serde(skip)]
+    pub(crate) mirrors_may_hold: bool,
+    /// What this event did to the relay's GitHub note, from the write
+    /// itself (`commands::note_outcome_of`): `written`, `unconfirmed`,
+    /// `not_written`, `not_signed`; '' when the relay has no GitHub
+    /// switch on. The screen reads it instead of the row read later
+    /// (PUB-4, second half).
+    #[serde(default)]
+    pub note_outcome: String,
+    /// The word behind a `note_outcome` other than `written`.
+    #[serde(default)]
+    pub note_reason: String,
 }
 
 /// Where the note document of relay `op` is kept (§6.1 B3). Apart from
@@ -1229,6 +1249,17 @@ pub(crate) fn run_event(
     // row whose save failed (review R-ROT-7).
     let written = crate::addon_notes::write_relay_facts(ctx, operator_id);
     report.gittag_write = written.gittag.clone();
+    // What the write did, said on the report itself (PUB-4, second
+    // half): the screen used to read the row again after the publish,
+    // and a row whose save failed would say the older write's outcome.
+    if note_row
+        .as_ref()
+        .is_some_and(|r| r.state == crate::addons::AddonState::Ready)
+    {
+        let (outcome, reason) = crate::commands::note_outcome_of(&report);
+        report.note_outcome = outcome.to_string();
+        report.note_reason = reason;
+    }
     let notes_written = Some((written.written, written.failed));
     Ok(EventOutcome {
         report,
@@ -1323,6 +1354,7 @@ fn fail_upload(
             url: ep.public_base_url.clone(),
             ok: false,
             detail: detail.clone(),
+            may_hold: false,
         });
     }
     on_progress(ProgressEvent {
@@ -1331,6 +1363,37 @@ fn fail_upload(
         ts: String::new(),
         extra: Default::default(),
     });
+}
+
+/// Whether an upload that came back with no readable result may still
+/// have stored the document somewhere (design-2G A1). A helper that did
+/// not start, or did not know the verb, sent nothing. A helper that
+/// exited 1 or more prints its per-mirror result once an upload was
+/// tried, so an error with no result failed before the first upload.
+/// A helper killed by a signal (status -1), or one that exited 0 with a
+/// result that does not read, may have sent to every mirror. So may a
+/// Go helper that crashed: a panic exits 2 with no result, the same
+/// status as a flag error, so its stderr is what tells them apart
+/// (REV2-7).
+fn upload_may_have_left(e: &crate::cli_bridge::BridgeError) -> bool {
+    use crate::cli_bridge::BridgeError;
+    if crate::cli_bridge::verb_unknown(e) {
+        return false;
+    }
+    match e {
+        BridgeError::BinaryMissing | BridgeError::Io(_) => false,
+        BridgeError::SubprocessFailed { rc, stderr } => *rc < 0 || go_helper_crashed(stderr),
+        BridgeError::Parse(_) => true,
+    }
+}
+
+/// Whether a helper's stderr is a Go crash: a panic or a runtime fatal
+/// error, both printed with a goroutine trace. A crash can come in the
+/// middle of the uploads, after a mirror already took the document.
+pub(crate) fn go_helper_crashed(stderr: &str) -> bool {
+    stderr.lines().any(|l| {
+        l.starts_with("panic: ") || l.starts_with("fatal error: ") || l.starts_with("goroutine ")
+    })
 }
 
 /// Fold `publish-freshness`'s answer into the ledger and the report.
@@ -1353,6 +1416,7 @@ fn fold_upload(
     let res = match res {
         Ok(r) => r,
         Err(e) => {
+            let lost = upload_may_have_left(&e);
             let text = e.to_string();
             // A Google-only relay whose pack does not fit the channel's
             // container: the helper stops before any upload and says so
@@ -1361,6 +1425,12 @@ fn fold_upload(
                 report.blocked_reason = "pack_too_big".into();
             }
             fail_upload(ctx, endpoints, now, redact_detail(&text), report, on_progress);
+            if lost {
+                for r in report.results.iter_mut() {
+                    r.may_hold = true;
+                }
+                report.mirrors_may_hold = !endpoints.is_empty();
+            }
             return;
         }
     };
@@ -1372,18 +1442,25 @@ fn fold_upload(
     // rather than papering over with positional matching.
     for ep in endpoints {
         let found = res.published.iter().find(|p| p.provider == ep.kind);
-        let (ok, detail, url) = match found {
+        let (ok, detail, url, may_hold) = match found {
             Some(p) => (
                 p.ok,
                 redact_detail(&p.error),
                 if p.ok { p.url.clone() } else { String::new() },
+                p.may_hold(),
             ),
+            // A result that was read and names no row for this mirror:
+            // the helper did not send to it.
             None => (
                 false,
                 "the publisher tool did not report a result for this provider".to_string(),
                 String::new(),
+                false,
             ),
         };
+        if may_hold {
+            report.mirrors_may_hold = true;
+        }
         let _ = ctx
             .db
             .record_freshness_publish(ep.id, now, ok, 0, &detail, &url);
@@ -1396,6 +1473,7 @@ fn fold_upload(
             url: ep.public_base_url.clone(),
             ok,
             detail,
+            may_hold,
         });
     }
     report.sequence = res.sequence;
@@ -1654,5 +1732,21 @@ mod tests {
             parse_mirrors(r#"["r2=https://a","ghpages=https://b"]"#),
             vec!["r2=https://a".to_string(), "ghpages=https://b".to_string()]
         );
+    }
+
+    /// REV2-7: a Go helper that panics in the middle of the uploads
+    /// exits 2 with no result line, the same status as a flag error.
+    /// The crash may hold, the flag error may not.
+    #[test]
+    fn a_crashed_helper_may_have_sent_the_document() {
+        use crate::cli_bridge::BridgeError;
+        let failed = |rc: i32, stderr: &str| BridgeError::SubprocessFailed { rc, stderr: stderr.into() };
+        let panic = "panic: runtime error: index out of range [3] with length 3\n\ngoroutine 1 [running]:\nmain.publish()\n";
+        assert!(upload_may_have_left(&failed(2, panic)));
+        assert!(upload_may_have_left(&failed(2, "fatal error: concurrent map writes\n\ngoroutine 7 [running]:\n")));
+        assert!(upload_may_have_left(&failed(-1, "")));
+        assert!(!upload_may_have_left(&failed(2, "flag provided but not defined: -x\nUsage of publish-freshness:\n")));
+        assert!(!upload_may_have_left(&failed(1, "publish-freshness: no mirror configured\n")));
+        assert!(!upload_may_have_left(&failed(2, "unknown subcommand \"publish-freshness\"\n")));
     }
 }

@@ -154,23 +154,3 @@ func sanitize(err error) error {
 	}
 	return fmt.Errorf("%s", string(out))
 }
-
-// DefaultWordlists exposes the placeholder wordlists used to render
-// fingerprints. The full BIP-39 and curated Persian lists are V0
-// deliverables and remain test-only here.
-func DefaultWordlists() bundle.Wordlists { return defaultWordlists() }
-
-// defaultWordlists returns minimal placeholder wordlists.
-func defaultWordlists() bundle.Wordlists {
-	return bundle.Wordlists{
-		English: []string{
-			"alpha", "bravo", "charlie", "delta", "echo", "foxtrot",
-			"golf", "hotel", "india", "juliet", "kilo", "lima",
-			"mike", "november", "oscar", "papa",
-		},
-		Persian: []string{
-			"یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت",
-			"نه", "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده",
-		},
-	}
-}

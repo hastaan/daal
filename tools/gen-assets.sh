@@ -26,8 +26,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/client-shared/branding/sources"
 
-# IM7 ships `magick`; IM6 ships `convert`. Prefer IM7 (matches Windows
-# AppVeyor which installs IM7 via Chocolatey).
+# IM7 ships `magick`; IM6 ships `convert`. Prefer IM7.
 if command -v magick >/dev/null 2>&1; then
     CONVERT="magick"
 elif command -v convert >/dev/null 2>&1; then

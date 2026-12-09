@@ -38,8 +38,10 @@
 # entry because the permission was never declared. A confident, impossible
 # instruction.
 #
-# `npm run android:patch` now runs all four and is chained into android:build
-# and android:dev. Keep every one of them idempotent so re-running is free.
+# `npm run android:patch` runs all four and is chained into android:dev;
+# tools/release/build-apk.sh (what `npm run android:build` now runs) runs
+# them before every APK build. Keep every one of them idempotent so
+# re-running is free.
 
 set -euo pipefail
 
@@ -110,7 +112,13 @@ add_line_after_internet \
 #      messengers hand over a URI with no file name in it, typed as the
 #      sender typed it (Daal's own share sheet sends octet-stream).
 #   3. SEND of one file typed application/octet-stream (messenger "Share").
-#   4. SEND of text/plain: a Daal file that was pasted into a chat as text.
+#
+# There is NO SEND of text/plain (decision 3, UX-15, 2026-12-05). With it
+# Daal sat in the share menu of every app, so the name and icon showed
+# whenever the person shared any text at all. Being seen to have the app
+# is itself a risk in Iran. A Daal file sent as text in a chat can still
+# be copied and pasted into Daal's own add screen. The check at the end of this
+# script fails if a text/plain filter comes back.
 #
 # file:// is not listed: no app may send one since Android 7, and the
 # plugin refuses it (it would be read with Daal's own rights).
@@ -151,7 +159,6 @@ block = '\n'.join([
                   + [data('pathPattern', p) for p in patterns]),
     intent_filter('VIEW', [data('scheme', 'content'), data('mimeType', 'application/octet-stream')]),
     intent_filter('SEND', [data('mimeType', 'application/octet-stream')]),
-    intent_filter('SEND', [data('mimeType', 'text/plain')]),
     I + END,
 ])
 
@@ -233,9 +240,118 @@ else
 fi
 grep -qF 'daal/fieldprobe-out/' "$FILE_PATHS" || { echo "FATAL: fieldprobe path missing after patch" >&2; exit 1; }
 
+# Android's own backup is OFF (ANDROID-BACKUP, specs/android-client-v1.md).
+#
+# Android's default is on. Then the system may copy the app's files folder
+# into the person's Google backup, and into a new phone during a
+# phone-to-phone transfer: on a family phone the route database and the
+# key file beside it, on a publisher's phone the relay records and the keys
+# that manage every relay. Those keys leave the phone only through Daal's
+# own sealed backup.
+#
+# Three attributes on <application>, because each covers a different case:
+#   allowBackup="false"        cloud backup and adb backup, every version
+#   fullBackupContent          the rules Android 11 and older read; they
+#                              exclude everything, in case a maker's backup
+#                              tool ignores allowBackup
+#   dataExtractionRules        Android 12 and later. There allowBackup does
+#                              NOT stop a phone-to-phone transfer; only
+#                              these rules do. They exclude everything from
+#                              both the cloud backup and the transfer.
+# The plugin manifest (client-shell/tauri/plugins/daal-platform/android/
+# src/main/AndroidManifest.xml) also sets allowBackup="false", so the value
+# holds even if this script was not run. tools/release/build-apk.sh checks
+# the finished APK.
+RES_XML="$(dirname "$FILE_PATHS")"
+BACKUP_RULES="$RES_XML/daal_backup_rules.xml"
+EXTRACTION_RULES="$RES_XML/daal_data_extraction_rules.xml"
+backup_out="$(python3 - "$MANIFEST" <<'PY'
+import re, sys
+path = sys.argv[1]
+src = open(path, encoding='utf-8').read()
+m = re.search(r'<application\b[^>]*>', src, re.S)
+if not m:
+    sys.stderr.write('FATAL: no <application> tag in %s\n' % path)
+    sys.exit(1)
+tag = m.group(0)
+want = [
+    ('android:allowBackup', 'false'),
+    ('android:fullBackupContent', '@xml/daal_backup_rules'),
+    ('android:dataExtractionRules', '@xml/daal_data_extraction_rules'),
+]
+new_tag = tag
+for name, value in want:
+    pat = re.compile(re.escape(name) + r'\s*=\s*"[^"]*"')
+    if pat.search(new_tag):
+        new_tag = pat.sub('%s="%s"' % (name, value), new_tag, count=1)
+    else:
+        new_tag = new_tag.replace('<application', '<application\n        %s="%s"' % (name, value), 1)
+if new_tag != tag:
+    src = src[:m.start()] + new_tag + src[m.end():]
+    open(path, 'w', encoding='utf-8').write(src)
+    print('changed')
+PY
+)" || exit 1
+[ "$backup_out" = "changed" ] && echo "patched: backup off in $MANIFEST"
+
+# Every domain Android knows, for both lists. path="." is the whole domain.
+backup_excludes='    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="device_file" path="." />
+    <exclude domain="device_database" path="." />
+    <exclude domain="device_sharedpref" path="." />'
+backup_want="<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<!-- Written by tools/patch-android-manifest.sh: edit it there.
+     Android 11 and older: nothing of Daal's is backed up. -->
+<full-backup-content>
+$backup_excludes
+</full-backup-content>"
+extraction_want="<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<!-- Written by tools/patch-android-manifest.sh: edit it there.
+     Android 12 and later: nothing of Daal's goes to a cloud backup or to
+     a new phone in a phone-to-phone transfer. -->
+<data-extraction-rules>
+  <cloud-backup>
+$(printf '%s\n' "$backup_excludes" | sed 's/^/  /')
+  </cloud-backup>
+  <device-transfer>
+$(printf '%s\n' "$backup_excludes" | sed 's/^/  /')
+  </device-transfer>
+</data-extraction-rules>"
+write_if_changed() { # <file> <content>
+  if [ ! -f "$1" ] || [ "$(cat "$1")" != "$2" ]; then
+    printf '%s\n' "$2" > "$1"
+    echo "patched: $1"
+  else
+    echo "already current: $1"
+  fi
+}
+write_if_changed "$BACKUP_RULES" "$backup_want"
+write_if_changed "$EXTRACTION_RULES" "$extraction_want"
+
 # Prove the postcondition rather than trusting the edit.
 for needle in 'android.permission.CAMERA' 'android.hardware.camera' \
-  'daal:open-with BEGIN' 'android.intent.action.SEND' 'android:mimeType="text/plain"' \
-  'android:launchMode="singleTask"'; do
+  'daal:open-with BEGIN' 'android.intent.action.SEND' 'android:mimeType="application/octet-stream"' \
+  'android:launchMode="singleTask"' \
+  'android:allowBackup="false"' \
+  'android:fullBackupContent="@xml/daal_backup_rules"' \
+  'android:dataExtractionRules="@xml/daal_data_extraction_rules"'; do
   grep -qF "$needle" "$MANIFEST" || { echo "FATAL: $needle missing after patch" >&2; exit 1; }
+done
+# Absent, not present: the text share target (decision 3, UX-15), and any
+# second allowBackup that says true.
+if grep -qF 'android:mimeType="text/plain"' "$MANIFEST"; then
+  echo "FATAL: a text/plain filter is in $MANIFEST; Daal must not be in every text share menu (UX-15)" >&2
+  exit 1
+fi
+if grep -qE 'android:allowBackup="true"' "$MANIFEST"; then
+  echo "FATAL: android:allowBackup=\"true\" is in $MANIFEST" >&2
+  exit 1
+fi
+for f in "$BACKUP_RULES" "$EXTRACTION_RULES"; do
+  [ "$(grep -c 'path="\."' "$f")" -ge 9 ] || { echo "FATAL: $f does not exclude every domain" >&2; exit 1; }
 done

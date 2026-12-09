@@ -1,3 +1,11 @@
+//go:build !cshared
+
+// The tag matches rendezvous_gomobile.go: three tests below call
+// EngineDeliverPushPayload, which exists only outside the cshared build.
+// Without it `go vet -tags cshared ./abi` cannot compile this package,
+// and that vet is the one that covers the engine every phone runs.
+// These tests still run in every plain `go test`.
+
 package abi
 
 import (

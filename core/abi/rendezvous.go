@@ -9,13 +9,10 @@ import (
 )
 
 // Phase 3B. Rendezvous priority override + push opt-in setters
-// + persistence helpers. The two ABI surfaces are wired through
-// `rendezvous_export.go` (cshared release symbol) and
-// `rendezvous_gomobile.go` (gomobile facade) per the project's
-// release-surface convention. The push device-token plumbing is
-// gomobile-only and lives in `push_token_gomobile.go`; release
-// builds for Linux/Windows do NOT export it (cshared file is
-// intentionally absent).
+// + persistence helpers. The ABI surface is wired through
+// `rendezvous_export.go` (cshared release symbol). The gomobile
+// facade and its push device-token plumbing were removed in wave 2
+// (decision 31); no release build exports a push-token call.
 //
 // Locked invariants:
 //   - Rendezvous priority override is per-engine, NOT per-

@@ -32,7 +32,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Sheet, StateIcon, Toggle } from '../../design/primitives';
 import { WhatIsThis } from '../Disclosure';
 import { num, useConfirm } from '../ui';
-import { Addons, Wizard } from '../wizardCommands';
+import { Addons } from '../wizardCommands';
 import type { AddonKind, AddonRemoveReport, AddonRow, StandbyPromoteResult } from './addonTypes';
 import { ADDON_COPY, NOTE_KINDS, liveRow } from './addonText';
 import type { AddonCopy } from './addonText';
@@ -92,10 +92,11 @@ interface CodeNotice {
 /**
  * Were people's apps told about a switch to the standby?
  *
- * `priorMirrors`: refresh addresses in the signed pack read just before
- * the switch, that is in the files people hold; null when the read
- * failed. The wizard decides the same way from the same fact
- * (relay_identity.rs, `prior_pack_had_refresh_addresses`).
+ * `priorMirrors`: refresh addresses in the pack before the switch, that
+ * is in the files people hold; null when not known. It comes from the
+ * answer itself (`priorMirrorsOf`), the fact the wizard decides from
+ * (relay_identity.rs, `prior_pack_had_refresh_addresses`); an older app
+ * does not send it, and "not known" then says "could not confirm".
  *
  * With refresh addresses, `refresh_note_published` says whether enough
  * of them took the new pack: those people were told, whatever the
@@ -119,12 +120,12 @@ export function standbyNotTold(
     switch (r.note_outcome) {
         case 'written':
             return null;
-        // not_written is of the first GitHub write only. The switch
-        // writes the note once more afterwards and that answer is not
-        // returned (wave-1c handoff), so it may have gone out.
+        // The switch writes the note once more afterwards, and this
+        // build folds that write into the outcome (STANDBY-SECOND-WRITE):
+        // not_written means neither write carried it.
         case 'unconfirmed':
-        case 'not_written':
             return 'maybe';
+        case 'not_written':
         // '' is no GitHub switch on: with no refresh address either,
         // nothing could tell anyone.
         case '':
@@ -133,6 +134,13 @@ export function standbyNotTold(
         default:
             return before ?? 'maybe';
     }
+}
+
+/** The refresh addresses before the switch as `standbyNotTold` reads
+ *  them: 1 for some, 0 for none, null when the answer does not say. */
+export function priorMirrorsOf(r: Pick<StandbyPromoteResult, 'prior_pack_had_refresh_addresses'>): number | null {
+    const v = r.prior_pack_had_refresh_addresses;
+    return v === true ? 1 : v === false ? 0 : null;
 }
 
 export function AddonsSection({
@@ -296,19 +304,9 @@ export function AddonsSection({
             cancelLabel: t('pub.addons.cancel'),
         });
         if (!yes) return;
-        // The refresh addresses in the files people hold, read before the
-        // switch signs a new pack (standbyNotTold), inside the run so the
-        // buttons are already busy. A failed read is "cannot tell".
-        const prior: { mirrors: number | null } = { mirrors: null };
-        const r = await code.run(async () => {
-            try {
-                const f = await Wizard.freshnessStatus(operatorId);
-                prior.mirrors = Array.isArray(f?.mirrors_in_pack) ? f.mirrors_in_pack.length : null;
-            } catch {
-                prior.mirrors = null;
-            }
-            return Addons.standbyPromote({ operator_id: operatorId });
-        });
+        // Whether the files people hold name refresh addresses comes with
+        // the answer (S3): no read before the switch.
+        const r = await code.run(async () => Addons.standbyPromote({ operator_id: operatorId }));
         reload();
         // What the switch could not tell apps is said on the code sheet,
         // not thrown away (S-17).
@@ -318,7 +316,7 @@ export function AddonsSection({
                 code: r.key,
                 wrapped: r.key_form === 'wrapped',
                 plain: r.plain_key,
-                notice: { notTold: standbyNotTold(r, prior.mirrors), warnings: r.warnings ?? [] },
+                notice: { notTold: standbyNotTold(r, priorMirrorsOf(r)), warnings: r.warnings ?? [] },
             });
     };
 

@@ -104,8 +104,8 @@ client-shell/tauri/src-tauri/icons/64x64.png
 client-shell/tauri/src-tauri/icons/ios/
 
 # Go build outputs. `go build ./<single-main-pkg>` drops a binary into the
-# module root (or CWD). Nothing consumes these — ./daal and appveyor.yml
-# both compile from source into build/. Four were committed by accident;
+# module root (or CWD). Nothing consumes these — ./daal compiles
+# from source into build/. Four were committed by accident;
 # two of those are pre-rename `hydra` fossils that no longer correspond to
 # any module path in this repo.
 bundle/go/bundle-rs-fixtures
@@ -128,8 +128,8 @@ test-rigs/distribution-failure/soak-driver/soak-driver
 test-rigs/worldbox/labclient/labclient
 test-rigs/worldbox/driver/driver
 
-# AppVeyor after_build stages the renamed installers here
-# (appveyor.yml:282-296, :354).
+# The retired AppVeyor jobs (removed in wave 2) staged installers here;
+# kept ignored so an old local copy is never committed.
 release-assets/
 
 # Public CDN root certificates the minter embeds (no keys).

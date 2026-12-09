@@ -559,3 +559,33 @@ describe('the rebuild confirm does not promise repair without new files (S-3)', 
         expect(s).not.toMatch(/on their own|without handing files/);
     });
 });
+
+// Design-2G S2: an old address Daal kept because the update naming the
+// new one is not confirmed out. It still answers and bills, so the sheet
+// never says the old one no longer serves.
+describe('the result when the old address was kept', () => {
+    it('the first line is the kept line with the address, and "no longer serves" is absent', async () => {
+        rotate = out({ prior_address_kept: '198.51.100.40', prior_address_kept_why: 'note_unconfirmed', note_outcome: 'unconfirmed', note_reason: 'network' });
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        const first = tid('address-done-first')?.textContent ?? '';
+        expect(first).toBe(en('pub.danger.address.done.body_held').replace('{ip}', '⁨198.51.100.40⁩'));
+        expect(body().textContent).not.toContain(en('pub.danger.address.done.body'));
+        expect(btn('address-held-details')).toBeTruthy();
+    });
+
+    it('an older app without the member: as before', async () => {
+        rotate = out();
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        expect(tid('address-done-first')?.textContent).toBe(en('pub.danger.address.done.body'));
+        expect(btn('address-held-details')).toBeNull();
+    });
+
+    it('the confirm sheet line about the old address stays short (screen-text rule)', () => {
+        expect(EN['pub.danger.address.confirm.old_ip'].split(/\s+/).length).toBeLessThanOrEqual(12);
+        expect(EN['pub.danger.address.done.body_held'].split(/\s+/).length).toBeLessThanOrEqual(12);
+    });
+});

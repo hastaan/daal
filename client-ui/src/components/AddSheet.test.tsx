@@ -226,6 +226,8 @@ describe('the add sheet: one sheet, three ways in', () => {
             'recipient_sbpx_sniff:/staging/maman.sbp',
             'previewBundle:/staging/maman.sbp',
             'importSbp:/staging/maman.sbp',
+            // The staged copy goes as soon as the import returned (2C-R1).
+            'release_opened_file:/staging/maman.sbp',
         ]);
         const text = m.container.textContent ?? '';
         expect(text).toContain('File added');
@@ -239,6 +241,30 @@ describe('the add sheet: one sheet, three ways in', () => {
         await rig.settle(8);
         expect(calls.filter((c) => c.startsWith('recipient_import_sbpx'))).toHaveLength(1);
         expect(calls).toContain('importSbp:/staging/maman.plain.sbp');
+        expect(m.container.textContent).toContain('File added');
+        // The unsealed plain file and the picked copy are both released
+        // once the import returned (2C-R1).
+        const imp = calls.indexOf('importSbp:/staging/maman.plain.sbp');
+        expect(calls.indexOf('release_opened_file:/staging/maman.plain.sbp')).toBeGreaterThan(imp);
+        expect(calls.indexOf('release_opened_file:/staging/maman.sbp')).toBeGreaterThan(imp);
+    });
+
+    it('a sealed file whose import is refused still releases the plain file (2C-R1)', async () => {
+        sealed = true;
+        verdict = JSON.stringify({ Kind: 3, Reason: 'bundle_signature_invalid' });
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(calls).toContain('release_opened_file:/staging/maman.plain.sbp');
+        expect(m.container.textContent).toContain("This file isn't safe to use");
+    });
+
+    it('a desktop pick (no copy made) is never released: it is the person\'s own file', async () => {
+        picked = '/staging/maman.sbp';
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(calls.some((c) => c.startsWith('release_opened_file'))).toBe(false);
         expect(m.container.textContent).toContain('File added');
     });
 
@@ -353,6 +379,31 @@ describe('the trust question replaces the whole sheet', () => {
         expect(m.onImported).not.toHaveBeenCalled();
     });
 
+    it('no words from the engine: no question, only "No", and the preview\'s words are never used (H1)', async () => {
+        verdict = JSON.stringify({ Kind: 1, Fingerprint: 'ab12', HexEN: '', HexFA: '' });
+        const m = await open();
+        await pasteBundle(m.container);
+        expect(btn(m.container, 'trust-yes')).toBeNull();
+        expect(btn(m.container, 'trust-more')).toBeNull();
+        expect(btn(m.container, 'trust-no')).toBeTruthy();
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(t('trust.no_words'));
+        // The preview's words (this file's fake preview has them) stay off screen.
+        expect(text).not.toContain('phoenix');
+        expect(text).not.toContain('ققنوس');
+        await rig.click(btn(m.container, 'trust-no'));
+        await rig.settle(4);
+        expect(calls).toContain('resolve:ab12:2');
+    });
+
+    it('a short set of words is not a set: no question (H1)', async () => {
+        verdict = JSON.stringify({ Kind: 1, Fingerprint: 'ab12', HexEN: 'phoenix rescue may', HexFA: 'ققنوس نجات اردیبهشت آسمان' });
+        const m = await open();
+        await pasteBundle(m.container);
+        expect(btn(m.container, 'trust-yes')).toBeNull();
+        expect(m.container.textContent).toContain(t('trust.no_words'));
+    });
+
     it('"No" adds nothing and closes the sheet', async () => {
         const m = await open();
         await pasteBundle(m.container);
@@ -375,15 +426,16 @@ describe('a file handed to Daal by Android', () => {
         expect(m.container.textContent).toContain('Is this file from Maman?');
     });
 
-    it('shared text that holds no Daal file gets the share refusal line, and nothing is imported', async () => {
+    it('text that holds no Daal file is refused like a paste, and nothing is imported', async () => {
+        // Daal is no longer in the share menu for text (decision 3); a
+        // text that comes anyway gets the paste advice.
         const m = await open({ openedPath: '/staging/opened/opened-1a2b.txt' });
         await rig.settle(8);
         expect(calls.some((c) => c.startsWith('importSbp'))).toBe(false);
         expect(calls.some((c) => c.startsWith('recipient_sbpx_sniff'))).toBe(false);
         expect(m.container.textContent).toContain("This isn't a Daal file");
-        // They used Share, not Paste: the advice says what to share.
-        expect(m.container.textContent).toContain('Share the whole message, or the file itself.');
-        expect(m.container.textContent).not.toContain('paste again');
+        expect(m.container.textContent).toContain('paste again');
+        expect(m.container.textContent).not.toContain('Share the whole message');
     });
 });
 

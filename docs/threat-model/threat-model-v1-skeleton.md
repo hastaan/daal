@@ -1,5 +1,9 @@
 # Threat Model v1 Skeleton
 
+> **History (2026-12-05).** This skeleton is kept as the record of the
+> first outline. The threat model is `threat-model-v1.md`. Its section 4
+> takes up the ten risk areas listed at the end of this file.
+
 ## Purpose
 
 This skeleton anchors the V0 threat model. It is intentionally incomplete; later V0 work expands it into the reviewed threat-model document.

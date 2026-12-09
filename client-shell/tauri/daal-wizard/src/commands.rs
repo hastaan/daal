@@ -178,20 +178,40 @@ pub const E_FILE_MISSING: &str = "E_FILE_MISSING";
 pub const E_DEPLOY_TOO_OLD: &str = "E_DEPLOY_TOO_OLD";
 /// An address move (L3) failed after the new address landed and was
 /// undone: the relay keeps its old address. The tail is
-/// `<cause> <reason>: The address was not changed. <detail>`, where
-/// `<cause>` is a rotation warning code (`mirrors_short`,
+/// `<cause> <reason> <leaked>: The address was not changed. <detail>`,
+/// where `<cause>` is a rotation warning code (`mirrors_short`,
 /// `mirrors_blocked`, `mirrors_skipped`), `over_budget`, the inner
-/// error's own `E_` code, or `error`, and `<reason>` is the reason word
-/// of that warning code or `-`. The screen names the next step from
-/// the two words, as for the warning with the same code.
+/// error's own `E_` code, or `error`; `<reason>` is the reason word of
+/// that warning code or `-`; `<leaked>` is the hosting company's id of
+/// the NEW address when it could not be given back, else `-` (never an
+/// address). The screen names the next step from the words, as for the
+/// warning with the same code. A build before lane 2G wrote two words.
 pub const E_ADDRESS_MOVE_UNDONE: &str = "E_ADDRESS_MOVE_UNDONE";
 /// A rotation failed after its update was published, so it was not
 /// undone, but no history row was written. The tail is
-/// `<level> <floating-IP id> <address>: <sentence>`; the id and the
-/// address are those of an L3's previous address, still attached and
-/// billing, and `-` when there is none (every other rung, or an L3
-/// off the server's own address).
+/// `<level> <floating-IP id> <address> <note> <mirrors>: <sentence>`;
+/// the id and the address are those of an L3's previous address, still
+/// attached and billing, and `-` when there is none (every other rung,
+/// or an L3 off the server's own address). `<note>` is the GitHub
+/// note's outcome (`written`, `unconfirmed`, `not_written`,
+/// `not_signed`; `-` with no GitHub switch on); `<mirrors>` is
+/// `mirrors_ok`, `mirrors_short`, `mirrors_none` (`-` when no file
+/// names a refresh address). Both are `not_tried` when the move could
+/// neither finish nor be put back and the update step never ran. A
+/// build before lane 2G wrote only the first three words.
 pub const E_ROTATION_NOT_RECORDED: &str = "E_ROTATION_NOT_RECORDED";
+/// A kept old address was asked to be given back before the update that
+/// names the new address was confirmed out, and the person did not
+/// confirm "give it back anyway". Nothing was changed.
+pub const E_ADDRESS_STILL_NEEDED: &str = "E_ADDRESS_STILL_NEEDED";
+/// An address move was asked to land on an old address this relay
+/// still keeps. Refused before the hosting company is touched: a later
+/// undo of that move would give back an address people use.
+pub const E_ADDRESS_IS_KEPT: &str = "E_ADDRESS_IS_KEPT";
+/// The relay already holds four addresses (its current floating
+/// address, its standby and kept old addresses), the most it can bind.
+/// Refused before the hosting company is touched.
+pub const E_RELAY_ADDRESSES_FULL: &str = "E_RELAY_ADDRESSES_FULL";
 /// An optional add-on operation (standby address, Cloudflare, Google
 /// update channel) whose code has not landed yet. Nothing was changed.
 /// Not retryable: only an app update brings it (`addons::not_built`).
@@ -626,6 +646,31 @@ pub struct OperatorSummary {
     /// deleted (D4).
     #[serde(default)]
     pub unreleased_addresses: Vec<String>,
+    /// Old addresses this relay still answers on after an address move,
+    /// which only the person gives back, from the card (design-2G A2).
+    /// Never in `unreleased_addresses`.
+    #[serde(default)]
+    pub kept_addresses: Vec<KeptAddressSummary>,
+}
+
+/// One kept address as the relay card shows it (design-2G A2).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct KeptAddressSummary {
+    pub ip: String,
+    pub fip_id: String,
+    /// Why it is kept: see `operator_db::KeptAddress`.
+    pub kept: String,
+    pub at_unix: i64,
+    /// Computed now by the wizard, and again when the person presses the
+    /// button: the update naming the current address is confirmed out,
+    /// or the address is one nobody's file names.
+    pub safe_to_release: bool,
+    /// What the person waits for: `github` | `refresh` | `none`.
+    pub wait_on: String,
+    /// A give-back of this address was tried and failed (`kept` keeps
+    /// its reason). The card shows the failed line for it.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// `OperatorState` is the full resumable state returned by
@@ -1133,6 +1178,17 @@ pub fn publisher_keyimport(
     let key = publisher_key::import(&raw)?;
     seal_and_store_publisher(ctx, operator_id, &key.priv_bytes, &key.pub_bytes)?;
     Ok(key.fingerprint)
+}
+
+/// The check words of a relay's stored publisher key: the words the
+/// family's phone shows for a file from this relay (UX-28 send sheet,
+/// and a publisher who opens the app again). Reads only the public key
+/// on the operator row, so it needs no key custody and never touches
+/// the signing key. A relay with no key yet is an error, never empty
+/// words that a screen might show as "no words to check".
+pub fn publisher_check_words(ctx: &WizardCtx, operator_id: i64) -> Result<Fingerprint> {
+    let row = ctx.db.get(operator_id)?;
+    Ok(publisher_key::fingerprint_for_pub_hex(&row.publisher_pub_hex)?)
 }
 
 fn seal_and_store_publisher(
@@ -1804,6 +1860,7 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
             people_needing_renewal: ctx.db.count_people_needing_renewal(row.id)?,
             people_needing_answer: crate::restore_settle::count_needing_answer(ctx, row.id)?,
             unreleased_addresses: ctx.db.unreleased_addresses(row.id)?,
+            kept_addresses: kept_address_summaries(ctx, row.id)?,
             id: row.id,
             status: row.status,
             provider: rec.provider,
@@ -1989,11 +2046,144 @@ pub(crate) fn named_server_report(cloud: DecommissionResult) -> Option<DestroyRe
     })
 }
 
+/// The public addresses (URLs) a pack's refresh list names; the list
+/// holds `kind=url` items, as `freshness::mirror_args` writes them.
+pub(crate) fn pack_mirror_urls(mirrors_json: &str) -> Vec<String> {
+    crate::freshness::parse_mirrors_json(mirrors_json)
+        .into_iter()
+        .map(|m| match m.split_once('=') {
+            Some((_, url)) => url.to_string(),
+            None => m,
+        })
+        .filter(|u| !u.is_empty())
+        .collect()
+}
+
+/// The refresh addresses that can confirm the update for one kept
+/// address: the ones the files people held named when it was kept, or,
+/// for an entry of an older build, the current pack's.
+fn kept_files_mirrors(row_mirrors_in_pack: &str, files_mirrors: Option<&[String]>) -> Vec<String> {
+    match files_mirrors {
+        Some(list) => list.to_vec(),
+        None => pack_mirror_urls(row_mirrors_in_pack),
+    }
+}
+
+/// Whether the update that names the relay's CURRENT pack is confirmed
+/// out, so an old address kept after a move can be given back
+/// (design-2G A2). Either is enough:
+///
+/// - the GitHub note: the switch is on, its last write went through, it
+///   carried a document, and that document was for the current pack
+///   (`carried_pack_sha`; '' on a row written by an older build reads as
+///   not confirmed until the next write);
+/// - a refresh address people's files name (`files_mirrors`, see
+///   [`kept_files_mirrors`]) took a document at or after the time the
+///   current pack was signed. A refresh address that is configured but
+///   in nobody's file confirms nothing: nobody polls it (review G-3).
+///
+/// Confirmed means the update is out where phones look, not that every
+/// phone has read it. That is why the card still leaves the give-back
+/// to the person.
+pub(crate) fn update_confirmed_out(ctx: &WizardCtx, operator_id: i64, files_mirrors: Option<&[String]>) -> bool {
+    let Ok(row) = ctx.db.get(operator_id) else { return false };
+    let sha = row.signed_sbp_sha256.clone().unwrap_or_default();
+    if sha.is_empty() {
+        return false;
+    }
+    if let Some(d) = crate::addon_notes::ready_gittag_detail(ctx, operator_id) {
+        if d.last_error.is_empty()
+            && d.carried_document
+            && !d.carried_pack_sha.is_empty()
+            && d.carried_pack_sha.eq_ignore_ascii_case(&sha)
+        {
+            return true;
+        }
+    }
+    let named = kept_files_mirrors(&row.freshness_mirrors_in_pack, files_mirrors);
+    if !named.is_empty() {
+        let signed_at = row.signed_sbp_at_unix.unwrap_or(i64::MAX);
+        if let Ok(eps) = ctx.db.list_freshness_endpoints(operator_id) {
+            if eps.iter().any(|e| {
+                e.last_publish_ok && e.last_publish_at_unix >= signed_at && named.contains(&e.public_base_url)
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The card's view of the kept addresses of one relay.
+pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<KeptAddressSummary>> {
+    let kept = ctx.db.kept_addresses(operator_id)?;
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(kept
+        .into_iter()
+        .map(|k| {
+            let files = k.files_mirrors.as_deref();
+            KeptAddressSummary {
+                safe_to_release: kept_is_safe(&k.kept, update_confirmed_out(ctx, operator_id, files)),
+                wait_on: kept_wait_on(ctx, operator_id, files).to_string(),
+                ip: k.ip,
+                fip_id: k.fip_id,
+                kept: k.kept,
+                at_unix: k.at,
+                failed: k.failed,
+            }
+        })
+        .collect())
+}
+
+/// A kept address nobody's file names (`leaked_new`), or one whose
+/// give-back was already started by an older build (`release_failed`),
+/// is always safe; the others once the update is confirmed out. Except
+/// `undo_failed`: the undo could put the signed pack back while the move
+/// stood, so a note "for the current pack" may be one that went out
+/// before the move and names only the old address (review G-1). It
+/// becomes `not_told` when a later move records its history row. An L3
+/// also lists the address it leaves as `undo_failed` from the record
+/// write until its own history row, for the same reason (review RR-1).
+fn kept_is_safe(kept: &str, confirmed: bool) -> bool {
+    matches!(kept, "leaked_new" | "release_failed") || (confirmed && kept != "undo_failed")
+}
+
+/// What the person waits for before a kept address is safe. `refresh`
+/// only while a refresh address the files name is still configured:
+/// "Publish now" reaches only configured ones, so when all the named
+/// ones were replaced it can never confirm, and the person needs a new
+/// file for each person instead (review RR-2).
+fn kept_wait_on(ctx: &WizardCtx, operator_id: i64, files_mirrors: Option<&[String]>) -> &'static str {
+    if crate::addon_notes::ready_gittag_detail(ctx, operator_id).is_some() {
+        return "github";
+    }
+    let named = ctx
+        .db
+        .get(operator_id)
+        .map(|r| kept_files_mirrors(&r.freshness_mirrors_in_pack, files_mirrors))
+        .unwrap_or_default();
+    let reachable = !named.is_empty()
+        && ctx
+            .db
+            .list_freshness_endpoints(operator_id)
+            .map(|eps| eps.iter().any(|e| named.contains(&e.public_base_url)))
+            .unwrap_or(false);
+    if reachable {
+        "refresh"
+    } else {
+        "none"
+    }
+}
+
 /// PA-1: what giving back one left address did.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ReleaseAddressResult {
     pub address: String,
-    /// `released` | `in_use` | `not_daal` | `still_attached` | `release_failed`.
+    /// `released` | `in_use` | `not_daal` | `still_attached` |
+    /// `release_failed`; for a kept address also `detached_only` (the
+    /// relay dropped it, and the person's own reservation stays).
     pub code: String,
     /// Raw provider text; Details only.
     #[serde(default)]
@@ -2051,6 +2241,176 @@ pub fn release_address(ctx: &WizardCtx, operator_id: i64, address: &str) -> Resu
         code: outcome.code,
         error: outcome.error,
         still_billing: still,
+    })
+}
+
+/// The standby address a record names: (floating-IP id, address).
+fn record_standby_pair(record_json: &str) -> (String, String) {
+    let v = serde_json::from_str::<serde_json::Value>(record_json).unwrap_or_default();
+    let sb = v.get("standby");
+    let get = |k: &str| {
+        sb.and_then(|s| s.get(k))
+            .and_then(|f| f.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    (get("floating_ip_id"), get("ip"))
+}
+
+/// True when a stored (id, address) pair names an address the relay is
+/// using now: its current floating address or its standby. The give-back
+/// of such a pair would make the relay drop an address people connect to.
+fn pair_in_use(record_json: &str, fip_id: &str, ip: &str) -> bool {
+    let cur_fip = record_floating_ip_id(record_json);
+    let cur_ip = record_public_ip(record_json);
+    let (sb_fip, sb_ip) = record_standby_pair(record_json);
+    let same = |a: &str, b: &str| !a.is_empty() && a == b;
+    same(fip_id, &cur_fip) || same(ip, &cur_ip) || same(fip_id, &sb_fip) || same(ip, &sb_ip)
+}
+
+/// Lane 2G `wizard_release_kept_address`: give back one old address the
+/// relay still answers on after an address move (design-2G A4).
+///
+/// Only the person starts this, from the relay's card. Whether it is
+/// safe is computed here again, never taken from the screen: an address
+/// given back while people still connect through it cuts them off, and
+/// they cannot be reached to be told. `anyway` is the person's answer to
+/// the confirm sheet that says so.
+///
+/// The verb is `floating-ip release` with the stored pair: the relay is
+/// told (signed) to drop the address first, then the hosting company
+/// takes it back. `release-address` cannot do this: it refuses an
+/// address that is still attached.
+pub fn release_kept_address(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    address: &str,
+    anyway: bool,
+) -> Result<ReleaseAddressResult> {
+    let address = address.trim();
+    let kept = ctx.db.kept_addresses(operator_id)?;
+    let Some(entry) = kept.iter().find(|k| !address.is_empty() && k.ip == address).cloned() else {
+        return Err(WizardError::Validation(
+            "this address is not one this relay keeps".into(),
+        ));
+    };
+    let still_billing = |ctx: &WizardCtx| -> Vec<String> {
+        let mut out = ctx.db.unreleased_addresses(operator_id).unwrap_or_default();
+        for k in ctx.db.kept_addresses(operator_id).unwrap_or_default() {
+            if !out.contains(&k.ip) {
+                out.push(k.ip);
+            }
+        }
+        out
+    };
+    let drop_entry = |ctx: &WizardCtx| -> Result<()> {
+        let rest: Vec<crate::operator_db::KeptAddress> = ctx
+            .db
+            .kept_addresses(operator_id)?
+            .into_iter()
+            .filter(|k| k.fip_id != entry.fip_id)
+            .collect();
+        ctx.db.set_kept_addresses(operator_id, &rest)?;
+        Ok(())
+    };
+    let row = ctx.db.get(operator_id)?;
+    // The relay uses this address now (a later move landed on it, or it
+    // became the standby): the entry is wrong, and the give-back would
+    // make the relay drop an address people connect to.
+    if pair_in_use(&row.operator_record_json, &entry.fip_id, &entry.ip) {
+        drop_entry(ctx)?;
+        return Ok(ReleaseAddressResult {
+            address: entry.ip.clone(),
+            code: "in_use".into(),
+            error: String::new(),
+            still_billing: still_billing(ctx),
+        });
+    }
+    if !kept_is_safe(&entry.kept, update_confirmed_out(ctx, operator_id, entry.files_mirrors.as_deref())) && !anyway {
+        return Err(coded(
+            E_ADDRESS_STILL_NEEDED,
+            "the update that names the new address is not confirmed out; nothing was changed",
+        ));
+    }
+    if row.cloud_token_keystore_alias.is_empty() {
+        return Err(WizardError::EmptyToken);
+    }
+    let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
+    let helper_ip = require_helper_ip(ctx, operator_id)?;
+    let priv_buf = custody_get(ctx, &row.publisher_priv_keystore_alias)?;
+    std::fs::create_dir_all(&ctx.staging_dir)
+        .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
+    let record_path = ctx
+        .staging_dir
+        .join(format!("{operator_id}.kept.record.json"));
+    std::fs::write(&record_path, row.operator_record_json.as_bytes())
+        .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
+    let res = ctx.cli.run_release_fip(
+        crate::cli_bridge::ReleaseFipArgs {
+            record_path: &record_path,
+            token: token.as_str(),
+            helper_ip: &helper_ip,
+            fip_id: &entry.fip_id,
+            fip_address: &entry.ip,
+        },
+        priv_buf.as_slice(),
+    );
+    let _ = std::fs::remove_file(&record_path);
+    let (code, error) = match res {
+        Ok(outcome) => {
+            // This verb must never move the relay's address: a record
+            // it writes back is kept only when it names the same
+            // current address as the stored one.
+            if !outcome.record_json.is_empty() {
+                let stored = ctx.db.get(operator_id)?.operator_record_json;
+                if record_floating_ip_id(&outcome.record_json) == record_floating_ip_id(&stored)
+                    && record_public_ip(&outcome.record_json) == record_public_ip(&stored)
+                    && outcome.record_json != stored
+                {
+                    let _ = ctx.db.update_record_json(operator_id, &outcome.record_json);
+                }
+            }
+            drop_entry(ctx)?;
+            if outcome.warnings.is_empty() {
+                ("released".to_string(), String::new())
+            } else {
+                // Detached and dropped by the relay, but the person
+                // reserved it themselves, so it stays on their account.
+                ("detached_only".to_string(), outcome.warnings.join("; "))
+            }
+        }
+        Err(e) if crate::cli_bridge::verb_unknown(&e) => {
+            return Err(coded(
+                E_DEPLOY_TOO_OLD,
+                "the setup helper bundled with this app cannot give back an address",
+            ))
+        }
+        Err(crate::cli_bridge::BridgeError::SubprocessFailed { rc: 2, stderr })
+            if stderr.contains("E_ADDRESS_IN_USE") =>
+        {
+            drop_entry(ctx)?;
+            ("in_use".to_string(), String::new())
+        }
+        Err(e @ crate::cli_bridge::BridgeError::SubprocessFailed { rc: 3, .. }) => {
+            return Err(map_rotation_err(e));
+        }
+        Err(e) => {
+            let detail = crate::freshness::redact_detail(&e.to_string());
+            // The reason stays (review G-10): the helper can fail before
+            // the relay was told anything, and then the address still
+            // answers with people on it. Only the line on the card says
+            // the give-back failed.
+            let mut entry = entry.clone();
+            entry.failed = true;
+            let _ = ctx.db.add_kept_address(operator_id, entry);
+            ("release_failed".to_string(), detail)
+        }
+    };
+    Ok(ReleaseAddressResult {
+        address: address.to_string(),
+        code,
+        error,
+        still_billing: still_billing(ctx),
     })
 }
 
@@ -3071,6 +3431,17 @@ pub struct RotateExecuteOutput {
     /// reason, or the sign code. '' otherwise.
     #[serde(default)]
     pub note_reason: String,
+    /// The address the relay moved OFF, when Daal kept it because the
+    /// update naming the new address is not confirmed out (design-2G
+    /// A3). It still answers and bills; the relay's card lists it and
+    /// says when it is safe to give back. None when it was given back,
+    /// or there was none.
+    #[serde(default)]
+    pub prior_address_kept: Option<String>,
+    /// Why it was kept: `note_unconfirmed`, `note_not_written`,
+    /// `note_not_signed`, `mirrors_unconfirmed`; '' when not kept.
+    #[serde(default)]
+    pub prior_address_kept_why: String,
 }
 
 /// A rotation's warnings: the English text older screens show, and
@@ -3359,6 +3730,12 @@ fn rotation_families(rec: &RotateRecordForProvision) -> Vec<String> {
 /// hardware before anyone reasons about this number again.
 const L3_FAST_PATH_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The most addresses a relay binds besides its server's own: the same
+/// number as `maxBoundAddresses` in cmd/daal-relay-mgmt and
+/// publisher/deploy/mgmt/bind_address.go. The current floating address,
+/// the standby and every kept old address count.
+const MAX_BOUND_ADDRESSES: usize = 4;
+
 /// Split out from the call site so the budget rule is testable without
 /// a 15-second test.
 fn l3_budget_exceeded(elapsed: std::time::Duration) -> bool {
@@ -3394,7 +3771,7 @@ thread_local! {
 /// superseded pack keeps connecting. `rotate_execute` already computes
 /// this for its `prior_address_still_serves` output; this is the same
 /// fact, persisted instead of only displayed.
-fn prior_pack_fate(level: &str, prior_address_survives_l3: bool) -> PriorPackFate {
+fn prior_pack_fate(level: &str, prior_address_survives_l3: bool, prior_address_kept: bool) -> PriorPackFate {
     match level {
         // THE DESTROY-AND-REBUILD RUNGS. Every one of these runs
         // reprovision + provision: the server is deleted and a new one
@@ -3408,6 +3785,12 @@ fn prior_pack_fate(level: &str, prior_address_survives_l3: bool) -> PriorPackFat
                 .into(),
         ),
         "L3" if prior_address_survives_l3 => PriorPackFate::StillServes,
+        // Kept, not given back: it answers for now, but the person may
+        // give it back from the card at any time, so a revert may not
+        // lean on it (KEPT-REVERT).
+        "L3" if prior_address_kept => PriorPackFate::Dead(
+            "the address the previous pack names was kept for a while and may have been given back since".into(),
+        ),
         "L3" => PriorPackFate::Dead(
             "the address the previous pack names was handed back to the provider and may already be routing to somebody else's server"
                 .into(),
@@ -3576,6 +3959,8 @@ pub fn rotate_execute(
     // or the next app-open pass signs and sends a note for the pack of
     // the address it just gave back (review R-ROT-1, W1B-CUST-1).
     let signed_before = SignedState::read(ctx, operator_id, &before_row);
+    // The refresh addresses the files people hold name (review G-3).
+    let files_mirrors = pack_mirror_urls(&before_row.freshness_mirrors_in_pack);
     let mut unwind = L3Unwind::default();
     let out = rotate_execute_inner(ctx, operator_id, &input, on_progress, &mut unwind);
     match out {
@@ -3583,12 +3968,28 @@ pub fn rotate_execute(
         // A document naming the new pack may already have left: undoing
         // now would send the phones that read it to an address given
         // back. The move stands and the error says what is missing.
-        Err(e) if unwind.published => Err(rotation_not_recorded(&input.level, &before, e)),
+        Err(e) if unwind.published => {
+            // The release leg never ran: the previous floating address
+            // still answers, and the card lists it (best effort).
+            if input.level == "L3" {
+                keep_prior_address(ctx, operator_id, &before, &files_mirrors, "not_recorded");
+            }
+            Err(rotation_not_recorded(
+                &input.level,
+                &before,
+                &unwind.note_word,
+                &unwind.mirrors_word,
+                e,
+            ))
+        }
         Err(e) => {
             // Only an L3 whose new address landed is undone; any other
             // failure changed nothing that can be put back.
             let undone = !unwind.new_fip_id.is_empty();
-            let err = unwind_failed_rotation(
+            // The inner code is taken now, before the unwind wraps the
+            // error in its own text (UNDO-LEAKED).
+            let inner_code = coded_word(&e);
+            let u = unwind_failed_rotation(
                 ctx,
                 operator_id,
                 &input,
@@ -3597,9 +3998,77 @@ pub fn rotate_execute(
                 &unwind,
                 e,
             );
-            Err(if undone { address_move_undone(&unwind, err) } else { err })
+            if u.stands {
+                // Neither address was given back and the move could not
+                // be put back: both answer, and the old one is listed on
+                // the card so it does not bill unseen.
+                keep_prior_address(ctx, operator_id, &before, &files_mirrors, "undo_failed");
+                return Err(rotation_not_recorded(&input.level, &before, "not_tried", "not_tried", u.err));
+            }
+            if let Some((fip, ip)) = &u.leaked {
+                let _ = ctx.db.add_kept_address(
+                    operator_id,
+                    crate::operator_db::KeptAddress {
+                        kept: "leaked_new".into(),
+                        ip: ip.clone(),
+                        fip_id: fip.clone(),
+                        at: (ctx.clock)(),
+                        ..Default::default()
+                    },
+                );
+            }
+            Err(if undone {
+                address_move_undone(&unwind, inner_code, u.leaked.as_ref().map(|(f, _)| f.as_str()), u.err)
+            } else {
+                u.err
+            })
         }
     }
+}
+
+/// The `E_` code a coded error starts with, when it has one.
+fn coded_word(e: &WizardError) -> Option<String> {
+    let WizardError::Coded(c) = e else { return None };
+    let code = c.split(':').next().unwrap_or("").trim();
+    (code.len() > 2 && code.starts_with("E_") && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+        .then(|| code.to_string())
+}
+
+/// List the floating address a record named before an L3 as kept, with
+/// `why` (best effort: this runs on a failing path, and the error that
+/// follows names the address too). Nothing when the relay was on the
+/// server's own address, which is never given back.
+fn keep_prior_address(ctx: &WizardCtx, operator_id: i64, before: &str, files_mirrors: &[String], why: &str) {
+    let fip = record_floating_ip_id(before);
+    let ip = record_public_ip(before);
+    if fip.is_empty() || ip.is_empty() {
+        return;
+    }
+    let _ = ctx.db.add_kept_address(
+        operator_id,
+        crate::operator_db::KeptAddress {
+            kept: why.into(),
+            ip,
+            fip_id: fip,
+            at: (ctx.clock)(),
+            files_mirrors: Some(files_mirrors.to_vec()),
+            ..Default::default()
+        },
+    );
+}
+
+/// Drop the kept entry of one floating-IP id, if there is one (best
+/// effort: a stale entry is harmless, `pair_in_use` catches it).
+fn drop_kept_entry(ctx: &WizardCtx, operator_id: i64, fip_id: &str) {
+    if fip_id.is_empty() {
+        return;
+    }
+    let Ok(kept) = ctx.db.kept_addresses(operator_id) else { return };
+    if !kept.iter().any(|k| k.fip_id == fip_id) {
+        return;
+    }
+    let rest: Vec<crate::operator_db::KeptAddress> = kept.into_iter().filter(|k| k.fip_id != fip_id).collect();
+    let _ = ctx.db.set_kept_addresses(operator_id, &rest);
 }
 
 /// `-` for an empty token, so the tail of a coded error keeps its
@@ -3614,27 +4083,27 @@ fn token(s: &str) -> &str {
 
 /// The error of an undone address move (review REV2-6, L1): it says
 /// first that the address did not change, under a code the screen maps,
-/// with the cause's code and reason word so the next step can be named.
-fn address_move_undone(unwind: &L3Unwind, err: WizardError) -> WizardError {
+/// with the cause's code and reason word so the next step can be named,
+/// and the id of the new address when it could not be given back
+/// (UNDO-LEAKED; never the address itself).
+fn address_move_undone(
+    unwind: &L3Unwind,
+    inner_code: Option<String>,
+    leaked_fip: Option<&str>,
+    err: WizardError,
+) -> WizardError {
     let detail = err.to_string();
     let (cause, reason) = match &unwind.cause {
         Some((c, r)) => (c.clone(), r.clone()),
-        None => {
-            let code = detail.split(':').next().unwrap_or("");
-            let coded_inner = code.starts_with("E_")
-                && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
-            (
-                if coded_inner { code.to_string() } else { "error".to_string() },
-                String::new(),
-            )
-        }
+        None => (inner_code.unwrap_or_else(|| "error".to_string()), String::new()),
     };
     coded(
         E_ADDRESS_MOVE_UNDONE,
         format!(
-            "{} {}: The address was not changed. {detail}",
+            "{} {} {}: The address was not changed. {detail}",
             token(&cause),
-            token(&reason)
+            token(&reason),
+            token(leaked_fip.unwrap_or(""))
         ),
     )
 }
@@ -3642,8 +4111,15 @@ fn address_move_undone(unwind: &L3Unwind, err: WizardError) -> WizardError {
 /// The error of a rotation that failed after its update was published
 /// (review REV2-4): nothing was undone and no history row was written.
 /// Only an L3 moved an address; its previous one is named, because it
-/// is still attached and billing and the person has to release it.
-fn rotation_not_recorded(level: &str, before_record: &str, e: WizardError) -> WizardError {
+/// is still attached and billing. The two last words say what went out
+/// (NOT-RECORDED-FACTS); the sentence is built from them.
+fn rotation_not_recorded(
+    level: &str,
+    before_record: &str,
+    note_word: &str,
+    mirrors_word: &str,
+    e: WizardError,
+) -> WizardError {
     let (fip, ip) = if level == "L3" {
         (record_floating_ip_id(before_record), record_public_ip(before_record))
     } else {
@@ -3652,22 +4128,35 @@ fn rotation_not_recorded(level: &str, before_record: &str, e: WizardError) -> Wi
     let sentence = if level == "L3" {
         let prev = if !fip.is_empty() {
             format!(
-                " The previous address (floating IP {fip}, {ip}) was not released: it is still attached and billing. Release it in the provider's console."
+                " The previous address (floating IP {fip}, {ip}) was not released: it still answers and is still billing. Give it back on the relay's card when Daal says it is safe."
             )
         } else if !ip.is_empty() {
             format!(" The previous address ({ip}) is the server's own and still answers.")
         } else {
             String::new()
         };
-        format!(
-            "The address move stands and was not undone, because the relay's note or refresh addresses may already name the new address. The rotation was not added to the history.{prev}"
-        )
+        let told = if note_word == "not_tried" {
+            " The move could not be finished or put back; the relay answers on both addresses."
+        } else if note_word == "written" || mirrors_word == "mirrors_ok" {
+            " The update that names the new address went out."
+        } else if note_word == "unconfirmed" {
+            " Daal could not confirm that the update went out."
+        } else {
+            " No update that names the new address went out."
+        };
+        format!("The address move stands and was not undone.{told} The rotation was not added to the history.{prev}")
     } else {
         "The relay was changed and its update was published, so nothing was undone. The rotation was not added to the history.".to_string()
     };
     coded(
         E_ROTATION_NOT_RECORDED,
-        format!("{level} {} {}: {sentence} Cause: {e}", token(&fip), token(&ip)),
+        format!(
+            "{level} {} {} {} {}: {sentence} Cause: {e}",
+            token(&fip),
+            token(&ip),
+            token(note_word),
+            token(mirrors_word)
+        ),
     )
 }
 
@@ -3713,43 +4202,75 @@ impl SignedState {
         }
     }
 
-    /// Put it back when the row names another pack. Best effort per
-    /// part: this runs on a failing path and its error is the caller's.
-    fn restore(&self, ctx: &WizardCtx, operator_id: i64) {
-        let Ok(row) = ctx.db.get(operator_id) else { return };
+    /// Put it back when the row names another pack. Every part is
+    /// tried; Err names the parts that could not be put back (the row,
+    /// the mirror stamp, the identity, one of the three files), so the
+    /// undo can refuse to give an address back while the stored state
+    /// still names it (design-2G A5). The note row's sign code stays
+    /// best effort. Nothing to put back is Ok.
+    fn restore(&self, ctx: &WizardCtx, operator_id: i64) -> std::result::Result<(), String> {
+        let row = ctx.db.get(operator_id).map_err(|e| format!("read the relay: {e}"))?;
         if row.signed_sbp_sha256 == self.sha && row.signed_sbp_relay_pack_id == self.pack_id {
-            return;
+            return Ok(());
         }
+        let mut failed: Vec<&str> = Vec::new();
         for (path, bytes) in &self.files {
-            match bytes {
+            let done = match bytes {
                 Some(b) => {
                     let tmp = path.with_extension("restore.tmp");
-                    if std::fs::write(&tmp, b).and_then(|()| std::fs::rename(&tmp, path)).is_err() {
+                    let r = std::fs::write(&tmp, b).and_then(|()| std::fs::rename(&tmp, path));
+                    if r.is_err() {
                         let _ = std::fs::remove_file(&tmp);
                     }
+                    r.is_ok()
                 }
-                None => {
-                    let _ = std::fs::remove_file(path);
-                }
+                None => match std::fs::remove_file(path) {
+                    Ok(()) => true,
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                },
+            };
+            if !done {
+                failed.push("a signed file");
             }
         }
-        let _ = ctx.db.record_signed_sbp(
-            operator_id,
-            self.sha.as_deref().unwrap_or(""),
-            self.pack_id.as_deref().unwrap_or(""),
-            self.at.unwrap_or(0),
-        );
-        let _ = ctx
+        if ctx
             .db
-            .set_freshness_mirrors_in_pack(operator_id, &self.mirrors_in_pack);
-        let _ = ctx.db.set_relay_identity_committed(
-            operator_id,
-            &self.identity.committed_json,
-            &self.identity.uncommitted_json,
-            self.identity.committed_at_unix,
-        );
+            .record_signed_sbp(
+                operator_id,
+                self.sha.as_deref().unwrap_or(""),
+                self.pack_id.as_deref().unwrap_or(""),
+                self.at.unwrap_or(0),
+            )
+            .is_err()
+        {
+            failed.push("the signed pack row");
+        }
+        if ctx
+            .db
+            .set_freshness_mirrors_in_pack(operator_id, &self.mirrors_in_pack)
+            .is_err()
+        {
+            failed.push("the refresh addresses of the pack");
+        }
+        if ctx
+            .db
+            .set_relay_identity_committed(
+                operator_id,
+                &self.identity.committed_json,
+                &self.identity.uncommitted_json,
+                self.identity.committed_at_unix,
+            )
+            .is_err()
+        {
+            failed.push("the relay identity");
+        }
         if let Some((id, code)) = &self.note_sign_code {
             crate::addon_notes::set_sign_code(ctx, *id, code);
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("could not put back {}", failed.join(", ")))
         }
     }
 }
@@ -3781,6 +4302,33 @@ struct L3Unwind {
     /// it has one: the shortfall's warning code, or `over_budget`. Read
     /// by [`address_move_undone`].
     cause: Option<(String, String)>,
+    /// The record the L3 stored after the swap (naming the new address).
+    /// When the undo cannot put the old record or the old signed pack
+    /// back, this is written again so the stored state agrees on the
+    /// address that stands (design-2G A5).
+    after_record: String,
+    /// The two words the not-recorded error carries (design-2G A6), set
+    /// where `published` is set: the GitHub note's outcome, or `-` with
+    /// no switch on; `mirrors_ok`, `mirrors_short`, `mirrors_none`, or
+    /// `-` when no file names a refresh address.
+    note_word: String,
+    mirrors_word: String,
+}
+
+/// What [`unwind_failed_rotation`] could do (design-2G A5, A7).
+struct Unwound {
+    err: WizardError,
+    /// The new address could not be given back: (fip id, address).
+    leaked: Option<(String, String)>,
+    /// The record or the signed state could not be put back, so nothing
+    /// was given back and the move stands.
+    stands: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the undo cannot put the record back on this thread.
+    static TEST_FAIL_RECORD_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Put a failed rotation back, and say plainly what could not be put
@@ -3792,12 +4340,19 @@ struct L3Unwind {
 /// reservation — recoverable, and far better than the reverse, which is
 /// a record naming an address that is gone.
 ///
+/// The record is put back and read again, then the signed pack is put
+/// back. If either cannot be put back, the new address is NOT given
+/// back: the record or the pack may still name it, and giving it back
+/// would cut off everyone it reaches. The record is then written as it
+/// stood after the move and the answer says the move stands
+/// (UNDO-RESTORE-ERRORS).
+///
 /// The release is best-effort by construction. This runs on a path that
 /// is already failing and the caller's error is the one that matters, so
-/// a failure here does not replace it — it is APPENDED to it. That
-/// matters more than it sounds: the alternative is a silent second
-/// billed address, and the operator's next action (retry) reserves a
-/// third.
+/// a failure here does not replace it. A release that fails is returned
+/// as `leaked` with the id, so the caller lists it as kept and names it
+/// (UNDO-LEAKED): the alternative is a silent second billed address, and
+/// the operator's next action (retry) reserves a third.
 ///
 /// Only L3 has anything to undo. The destroy-and-rebuild rungs deleted
 /// their server before any of the failing steps ran, and no unwind can
@@ -3811,34 +4366,94 @@ fn unwind_failed_rotation(
     signed_before: &SignedState,
     unwind: &L3Unwind,
     err: WizardError,
-) -> WizardError {
-    // 1. The record, only when an address is being given back. A
-    // rebuild rung has deleted the old server by the time it can fail
-    // here and persisted the new one: putting the old record back
-    // would name a server that is gone while the new one keeps billing
-    // (review REV2-3).
-    if !unwind.new_fip_id.is_empty() {
-        if let Ok(after) = ctx.db.get(operator_id) {
-            if after.operator_record_json != before {
-                let _ = ctx.db.update_record_json(operator_id, before);
-            }
-        }
-        // 1b. The signed pack: the pack of the released address must
-        // not stay the relay's signed pack, or the next app-open pass
-        // signs a note for it and sends phones to that address. Before
-        // the cloud, like the record.
-        signed_before.restore(ctx, operator_id);
-    }
-    // 2. The cloud. Nothing to do unless an address actually landed.
+) -> Unwound {
+    let done = |err: WizardError| Unwound { err, leaked: None, stands: false };
+    // Nothing to do unless an address actually landed. A rebuild rung
+    // has deleted the old server by the time it can fail here and
+    // persisted the new one: putting the old record back would name a
+    // server that is gone while the new one keeps billing (review
+    // REV2-3).
     if unwind.new_fip_id.is_empty() {
-        return err;
+        return done(err);
     }
-    let leaked = |detail: String| {
-        WizardError::Pricing(format!(
-            "{err} — and the address this rotation had already taken (floating IP {id}, {addr}) could NOT be given back              ({detail}). It is attached to the relay, still billing, and the record no longer names it: release it in your              provider console before retrying, or the retry will reserve another one.",
+    // 1. The record, read back: the stored record must name the address
+    // the relay keeps before that address's twin is given back.
+    let record_back = (|| -> std::result::Result<(), String> {
+        #[cfg(test)]
+        if TEST_FAIL_RECORD_RESTORE.with(|c| c.get()) {
+            return Err("the record could not be written".into());
+        }
+        let after = ctx.db.get(operator_id).map_err(|e| e.to_string())?;
+        if after.operator_record_json != before {
+            ctx.db
+                .update_record_json(operator_id, before)
+                .map_err(|e| e.to_string())?;
+        }
+        let again = ctx.db.get(operator_id).map_err(|e| e.to_string())?;
+        if again.operator_record_json != before {
+            return Err("the record read back is not the one written".into());
+        }
+        Ok(())
+    })();
+    // 2. The signed pack: the pack of the released address must not stay
+    // the relay's signed pack, or the next app-open pass signs a note for
+    // it and sends phones to that address. Only after the record is back:
+    // a signed state put back over a record that still names the new
+    // address would disagree with it.
+    let state_back = match &record_back {
+        Ok(()) => signed_before.restore(ctx, operator_id),
+        Err(_) => Err("not tried".into()),
+    };
+    // 3. Either could not be put back: GIVE NOTHING BACK. The relay
+    // answers on both addresses, so everyone still connects. The stored
+    // record is pointed at the new address again, so nothing stored
+    // names an address that is gone. The move stands, unfinished.
+    if record_back.is_err() || state_back.is_err() {
+        if !unwind.after_record.is_empty() {
+            let _ = ctx.db.update_record_json(operator_id, &unwind.after_record);
+        }
+        let why = [record_back.err(), state_back.err()]
+            .into_iter()
+            .flatten()
+            .filter(|w| w != "not tried")
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Unwound {
+            err: WizardError::Pricing(format!(
+                "{err} — and the move could not be put back ({why}), so neither address was given back"
+            )),
+            leaked: None,
+            stands: true,
+        };
+    }
+    // LIST FIRST, REMOVE ON SUCCESS (review G-6): from here the new
+    // address is in nobody's record, so an app killed before or during
+    // its give-back leaves it on the card, not billing unseen. Listed
+    // before the old address's entry is dropped.
+    let _ = ctx.db.add_kept_address(
+        operator_id,
+        crate::operator_db::KeptAddress {
+            kept: "leaked_new".into(),
+            ip: unwind.new_public_ip.clone(),
+            fip_id: unwind.new_fip_id.clone(),
+            at: (ctx.clock)(),
+            ..Default::default()
+        },
+    );
+    // The record and the signed pack name the old address again: it is
+    // the relay's current address, not a kept one.
+    drop_kept_entry(ctx, operator_id, &record_floating_ip_id(before));
+    // 4. The cloud.
+    let leaked = |detail: String| Unwound {
+        err: WizardError::Pricing(format!(
+            "{err} — and the address this rotation had already taken (floating IP {id}, {addr}) could NOT be given back \
+             ({detail}). It is attached to the relay, still billing, and the record no longer names it: release it in your \
+             provider console before retrying, or the retry will reserve another one.",
             id = unwind.new_fip_id,
             addr = unwind.new_public_ip,
-        ))
+        )),
+        leaked: Some((unwind.new_fip_id.clone(), unwind.new_public_ip.clone())),
+        stands: false,
     };
 
     let row = match ctx.db.get(operator_id) {
@@ -3891,22 +4506,25 @@ fn unwind_failed_rotation(
         priv_buf.as_slice(),
     );
     let _ = std::fs::remove_file(&release_path);
+    if res.is_ok() {
+        drop_kept_entry(ctx, operator_id, &unwind.new_fip_id);
+    }
     match res {
         Ok(outcome) => {
             if outcome.warnings.is_empty() {
-                err
+                done(err)
             } else {
                 // The CLI released what it could and told us what it
                 // could not — typically "detached but left reserved
                 // because daal-deploy did not create it", which is the
-                // half that bills. Carrying that on the error is the
-                // only way it reaches the operator: the failing path
-                // returns no warnings channel.
-                WizardError::Pricing(format!(
+                // half that bills. That is the person's own address, not
+                // a leak: carried on the error, the only way it reaches
+                // the operator on a failing path.
+                done(WizardError::Pricing(format!(
                     "{err} — while giving back the address this rotation had taken (floating IP {}): {}",
                     unwind.new_fip_id,
                     outcome.warnings.join("; ")
-                ))
+                )))
             }
         }
         Err(e) => leaked(e.to_string()),
@@ -4195,6 +4813,31 @@ fn rotate_execute_inner(
                     "this relay is already on floating IP {fip_id}; re-attaching it would change nothing a censor can see. Leave the field empty to reserve a NEW address, or supply a different id"
                 )));
             }
+            // OLD ADDRESSES THE RELAY STILL KEEPS (design-2G A3, D10).
+            // Both refusals come before the hosting company is touched.
+            let kept = ctx.db.kept_addresses(operator_id)?;
+            // A move onto a kept address could later be undone, and the
+            // undo gives the new address back: here, an address people
+            // still connect through.
+            if !fip_id.is_empty() && kept.iter().any(|k| k.fip_id == fip_id) {
+                let _ = std::fs::remove_file(&record_path);
+                return Err(coded(
+                    E_ADDRESS_IS_KEPT,
+                    "that address is an old one this relay still keeps; nothing was changed",
+                ));
+            }
+            // The relay binds at most four addresses (its own server
+            // address is not one of them). A fifth is refused by the
+            // relay after an address was rented, so count first.
+            let standby = !record_standby_pair(&prior_record_json).0.is_empty();
+            let held = kept.len() + usize::from(standby) + usize::from(!prior_floating_ip_id.is_empty());
+            if held >= MAX_BOUND_ADDRESSES {
+                let _ = std::fs::remove_file(&record_path);
+                return Err(coded(
+                    E_RELAY_ADDRESSES_FULL,
+                    format!("this relay already holds {held} addresses, the most it can; nothing was changed"),
+                ));
+            }
             // THE GUEST-OS HALF (Wave 3c). An L3 is no longer a pure
             // cloud-API operation: attaching a floating IP routes it to
             // the server, but the box does not answer on it until the
@@ -4245,6 +4888,33 @@ fn rotate_execute_inner(
             // path still leaked a billed address.
             unwind.new_fip_id = l3_new_fip_id.clone();
             unwind.new_public_ip = record_public_ip(&updated);
+            unwind.after_record = updated.clone();
+            // LIST FIRST, REMOVE ON SUCCESS (review G-6). From the next
+            // line the record names the new address while the old one
+            // still answers and bills. Nothing else about the move is
+            // stored until its end, so an app killed in between would
+            // leave the old address on no card. It is listed now and
+            // dropped only once it was given back, or the move undone.
+            // It is listed as `undo_failed`, never `not_told`: until the
+            // re-sign writes the new pack row, the row and the note still
+            // carry the old pack, which would read as "confirmed out"
+            // for an address every file still names. An app killed here
+            // would then offer a plain give-back that cuts everyone off
+            // (review RR-1). The history-row step rewrites it to
+            // `not_told` once this move's pack is the one that stands.
+            if !prior_floating_ip_id.is_empty() && prior_floating_ip_id != l3_new_fip_id {
+                ctx.db.add_kept_address(
+                    operator_id,
+                    crate::operator_db::KeptAddress {
+                        kept: "undo_failed".into(),
+                        ip: prior_public_ip.clone(),
+                        fip_id: prior_floating_ip_id.clone(),
+                        at: (ctx.clock)(),
+                        files_mirrors: Some(pack_mirror_urls(&row.freshness_mirrors_in_pack)),
+                        ..Default::default()
+                    },
+                )?;
+            }
             ctx.db.update_record_json(operator_id, &updated)?;
         }
         "L1" | "L2" | "L4" | "L5" | "L6" => {
@@ -4259,6 +4929,11 @@ fn rotate_execute_inner(
                     new_toolbox_profile: trimmed_opt(input.new_toolbox_profile.as_ref()),
                 })
                 .map_err(|e| WizardError::Pricing(e.to_string()))?;
+            // The old server is deleted, so every kept old address is
+            // detached from it and answers nowhere. Each becomes a left
+            // address, which the card's "Try again" gives back with
+            // `release-address` (it works for a detached address).
+            let _ = ctx.db.move_kept_to_left(operator_id);
 
             let rec: RotateRecordForProvision =
                 serde_json::from_str(&updated).map_err(StagingError::from)?;
@@ -4620,6 +5295,8 @@ fn rotate_execute_inner(
                 warning_reasons: warnings.reason,
                 note_outcome: String::new(),
                 note_reason: String::new(),
+                prior_address_kept: None,
+                prior_address_kept_why: String::new(),
             });
         }
         other => {
@@ -4691,29 +5368,18 @@ fn rotate_execute_inner(
     // is why the message says what state the operator is in rather than
     // pretending nothing changed.
     //
-    // THE MESSAGE NAMES THE PRIOR ADDRESS, and that is not decoration.
-    // The swap has already landed: the stored record names the new
-    // address, the pack is signed, and the release leg below is never
-    // reached — so the OLD floating IP is still attached, still
-    // billing, and (deliberately) still serving, because the pack
-    // recipients hold still names it. An operator told only "the budget
-    // was exceeded" has no way to find the address they are paying for.
-    // Retrying reserves a THIRD address, so the id has to be in hand.
+    // The message used to name the prior address and say it stood. It
+    // says only the time now: what stands is decided by the undo that
+    // follows (it may leak the new address, or be unable to put the old
+    // state back), and the error code that wraps it says which.
     if input.level == "L3" && l3_budget_exceeded(started.elapsed()) {
-        let still = if prior_floating_ip_id.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " The previous address (floating IP {prior_floating_ip_id}, {prior_public_ip}) is still attached, still billing and still serving — \
-                 deliberately, because the pack recipients hold still names it — and was NOT released."
-            )
-        };
         unwind.cause = Some(("over_budget".into(), String::new()));
+        // Nothing about what stands: the undo that follows decides that,
+        // and the error's code says it (UNDO-LEAKED).
         return Err(WizardError::Pricing(format!(
-            "the address swap took {}s, over the {}s budget the fast path promises — the new pack was signed but has NOT been made active; check the relay reachable on its new address before retrying.{}",
+            "the address swap took {}s, over the {}s budget",
             started.elapsed().as_secs(),
             L3_FAST_PATH_BUDGET.as_secs(),
-            still,
         )));
     }
 
@@ -4821,9 +5487,67 @@ fn rotate_execute_inner(
         // From here on a document naming the new pack may have left
         // the device: no later error may undo the move.
         unwind.published = true;
+        // What went out, for the error of a move that stands with no
+        // history row (NOT-RECORDED-FACTS).
+        unwind.note_word = if has_note_switch {
+            published.note_outcome.clone()
+        } else {
+            String::new()
+        };
+        unwind.mirrors_word = if pack_has_mirrors || prior_pack_had_mirrors {
+            if published.mirrors_floor > 0 && published.mirrors_ok >= published.mirrors_floor {
+                "mirrors_ok".into()
+            } else if published.mirrors_ok >= 1 {
+                "mirrors_short".into()
+            } else if published.mirrors_may_hold {
+                // Sent with no answer: one may hold it (review G-8).
+                "mirrors_unconfirmed".into()
+            } else {
+                "mirrors_none".into()
+            }
+        } else {
+            String::new()
+        };
     }
     let note_outcome = published.note_outcome;
     let note_reason = published.note_reason;
+
+    // THE KEEP RULE (design-2G D4, L1A-UNCONFIRMED). People inside learn
+    // the new address only from the relay's GitHub note or a refresh
+    // address. When the relay has such a way to tell them and the update
+    // is not confirmed out, giving the old address back cuts off everyone
+    // still on it, and they cannot be reached to be told. So the old
+    // address is KEPT: it keeps answering, the card lists it, and only
+    // the person gives it back. Confirmed out: the note was written, or
+    // at least one refresh address took the document. A skipped release
+    // costs one address; a wrong one cuts people off.
+    //
+    // A relay with no way to tell anybody (no switch, no refresh address
+    // anywhere) gives the old address back as before (D5): the sheet
+    // already says every file stops working.
+    //
+    // A refresh address confirms only when the files people hold name it
+    // (review G-3): one replaced since the last signing took the
+    // document, but nobody's file polls it.
+    let files_mirrors = pack_mirror_urls(&row.freshness_mirrors_in_pack);
+    let files_took = published.took.iter().any(|u| files_mirrors.contains(u));
+    let confirmed_out = note_outcome == "written" || files_took;
+    let has_carrier = has_note_switch || pack_has_mirrors || prior_pack_had_mirrors;
+    let keep_old = input.level == "L3"
+        && !prior_floating_ip_id.is_empty()
+        && prior_floating_ip_id != l3_new_fip_id
+        && has_carrier
+        && !confirmed_out;
+    let keep_why = if !keep_old {
+        ""
+    } else {
+        match note_outcome.as_str() {
+            "unconfirmed" => "note_unconfirmed",
+            "not_written" => "note_not_written",
+            "not_signed" => "note_not_signed",
+            _ => "mirrors_unconfirmed",
+        }
+    };
 
     let now = (ctx.clock)();
 
@@ -4845,7 +5569,7 @@ fn rotate_execute_inner(
     // clean up, so it is not something a revert may lean on.
     let prior_address_survives_l3 =
         input.level == "L3" && prior_floating_ip_id.is_empty() && !prior_public_ip.is_empty();
-    let fate = prior_pack_fate(&input.level, prior_address_survives_l3);
+    let fate = prior_pack_fate(&input.level, prior_address_survives_l3, keep_old);
 
     // Persist the rotation in the V003 history table. One transaction,
     // three statements, this process the only writer — see
@@ -4865,6 +5589,24 @@ fn rotate_execute_inner(
         &format!("{} | {}", input.level, input.reason),
         &fate,
     )?;
+    // An address kept by an undo that could not put things back may be
+    // called safe once this move's update is confirmed out: this move's
+    // update is the first since then that names the address that stands
+    // (review G-1).
+    if let Ok(kept) = ctx.db.kept_addresses(operator_id) {
+        if kept.iter().any(|k| k.kept == "undo_failed") {
+            let kept: Vec<crate::operator_db::KeptAddress> = kept
+                .into_iter()
+                .map(|mut k| {
+                    if k.kept == "undo_failed" {
+                        k.kept = "not_told".into();
+                    }
+                    k
+                })
+                .collect();
+            let _ = ctx.db.set_kept_addresses(operator_id, &kept);
+        }
+    }
 
     // RELEASE THE ADDRESS THE RELAY MOVED OFF — after the commit,
     // never before.
@@ -4883,7 +5625,34 @@ fn rotate_execute_inner(
     // on the result rather than a failed rotation: the pack is signed
     // and committed and undoing that to tidy up a billing resource
     // would be the wrong trade.
-    if input.level == "L3" && !prior_floating_ip_id.is_empty() && prior_floating_ip_id != l3_new_fip_id
+    let mut prior_address_kept: Option<String> = None;
+    if keep_old {
+        // The release leg is skipped. The entry is what makes the
+        // address visible on the card; if it cannot be saved, the
+        // address still answers and only the listing failed, which the
+        // warning says.
+        let saved = ctx.db.add_kept_address(
+            operator_id,
+            crate::operator_db::KeptAddress {
+                kept: "not_told".into(),
+                ip: prior_public_ip.clone(),
+                fip_id: prior_floating_ip_id.clone(),
+                at: now,
+                files_mirrors: Some(files_mirrors.clone()),
+                ..Default::default()
+            },
+        );
+        if let Err(e) = saved {
+            warnings.push(
+                "prior_address_not_released",
+                &prior_floating_ip_id,
+                format!(
+                    "the previous address (floating IP {prior_floating_ip_id}) was kept because the update is not confirmed out, and could not be listed on the relay's card: {e}"
+                ),
+            );
+        }
+        prior_address_kept = Some(prior_public_ip.clone());
+    } else if input.level == "L3" && !prior_floating_ip_id.is_empty() && prior_floating_ip_id != l3_new_fip_id
     {
         let release_path = ctx
             .staging_dir
@@ -4929,6 +5698,9 @@ fn rotate_execute_inner(
                 };
                 match released {
                     Ok(outcome) => {
+                        // Given back: off the card (listed since the
+                        // record moved, review G-6).
+                        drop_kept_entry(ctx, operator_id, &prior_floating_ip_id);
                         // The helper's own words: no code.
                         for w in outcome.warnings {
                             warnings.raw(w);
@@ -4993,6 +5765,8 @@ fn rotate_execute_inner(
         warning_reasons: warnings.reason,
         note_outcome,
         note_reason,
+        prior_address_kept,
+        prior_address_kept_why: keep_why.to_string(),
     })
 }
 
@@ -5007,6 +5781,21 @@ struct RotatePublish {
     /// and the update did not reach enough of them. The rotation decides
     /// by rung whether this is a warning or undoes the move.
     shortfall: Option<Shortfall>,
+    /// How many refresh addresses confirmed they took the document (the
+    /// report's `succeeded`); 0 when no upload ran. One is enough for
+    /// the rotation to call the update confirmed out (design-2G D4).
+    mirrors_ok: i64,
+    /// The public addresses of the refresh addresses that took the
+    /// document. Only those the files people hold name confirm the
+    /// update (review G-3).
+    took: Vec<String>,
+    /// A refresh address may hold the document although none confirmed
+    /// (design-2G D3): kept apart from `mirrors_ok`, because it keeps the
+    /// move but never gives the old address back.
+    mirrors_may_hold: bool,
+    /// The floor the report compared `mirrors_ok` to (0 when no upload
+    /// ran).
+    mirrors_floor: i64,
 }
 
 /// A refresh-address shortfall of one rotation.
@@ -5134,17 +5923,23 @@ fn publish_freshness_after_rotate(
         // list of earlier packs could not be read), so nothing can have
         // left.
         Err(e) => {
-            let reason = if e.to_string().starts_with(E_DEPLOY_TOO_OLD) {
+            let row_code = if e.to_string().starts_with(E_DEPLOY_TOO_OLD) {
                 "helper_too_old"
             } else {
                 "sign_failed"
             };
+            // The reason word the result carries (BLOCKED-REASON-WORD):
+            // a coded failure keeps its code, so the screen can name the
+            // next step (unlock the key store, enter the key again).
+            let reason = publish_failure_word(&e);
+            let reason = reason.as_str();
             // The row says what the result says: its note does not
             // carry the current pack (review R-ROT-10). The app-open
             // pass signs again once the cause is gone. An undone move
-            // puts the row's code back with the pack.
+            // puts the row's code back with the pack. The row keeps its
+            // two words: the GitHub row has no sentence for more.
             if let Some(nr) = crate::addon_notes::note_switch(ctx, operator_id) {
-                crate::addon_notes::set_sign_code(ctx, nr.id, reason);
+                crate::addon_notes::set_sign_code(ctx, nr.id, row_code);
             }
             if has_note_switch {
                 out.note_outcome = "not_signed".into();
@@ -5173,6 +5968,10 @@ fn publish_freshness_after_rotate(
     };
     out.note_outcome = outcome.to_string();
     out.note_reason = reason.clone();
+    out.mirrors_ok = report.succeeded;
+    out.took = report.results.iter().filter(|r| r.ok).map(|r| r.url.clone()).collect();
+    out.mirrors_may_hold = report.mirrors_may_hold;
+    out.mirrors_floor = report.min_mirrors;
     if has_note_switch && outcome != "written" {
         let code = match outcome {
             "unconfirmed" => "note_write_unconfirmed",
@@ -5266,10 +6065,33 @@ fn publish_freshness_after_rotate(
         reason: word,
         text,
         undone,
-        may_have_left: report.succeeded > 0 || matches!(outcome, "written" | "unconfirmed"),
+        // A mirror that may hold the document counts too (design-2G
+        // D3): undoing then would send the phones that read it to an
+        // address given back.
+        may_have_left: report.succeeded > 0
+            || report.mirrors_may_hold
+            || matches!(outcome, "written" | "unconfirmed"),
         err: None,
     });
     Ok(out)
+}
+
+/// The reason word of a publish that failed as a whole: `helper_too_old`
+/// for a helper without `sign-freshness`, the code in lower case for any
+/// other coded error (`e_custody_locked`, `e_secret_missing`…), else
+/// `sign_failed`.
+fn publish_failure_word(e: &WizardError) -> String {
+    let text = e.to_string();
+    if text.starts_with(E_DEPLOY_TOO_OLD) {
+        return "helper_too_old".into();
+    }
+    if let WizardError::Coded(c) = e {
+        let code = c.split(':').next().unwrap_or("").trim();
+        if code.starts_with("E_") && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+            return code.to_ascii_lowercase();
+        }
+    }
+    "sign_failed".into()
 }
 
 /// The publisher's next step after a shortfall word, for the text of an
@@ -6537,6 +7359,39 @@ mod tests {
         assert!(!from_custody.is_empty());
         // Nothing was written to the legacy PIN store.
         assert!(!ctx.keystore.has(&pub_alias(id)));
+    }
+
+    // ---- Check words for a stored key (UX-28, WORDS-mismatch) -------
+
+    #[test]
+    fn check_words_for_a_relay_are_the_words_setup_showed() {
+        let (ctx, _dir) = ctx(1_700_000_000);
+        let id = store_cloud_token(&ctx, "hetzner", "tok", None).unwrap();
+        let fp = publisher_keygen(&ctx, id).unwrap();
+        let again = publisher_check_words(&ctx, id).unwrap();
+        assert_eq!(again, fp, "the send sheet must show the setup screen's words");
+        assert_eq!(again.en_words.split(' ').count(), 4);
+        assert_eq!(again.fa_words.split(' ').count(), 4);
+    }
+
+    #[test]
+    fn check_words_follow_the_shared_vectors() {
+        // specs/test-vectors/fingerprints/check-words-v1.json, "key of
+        // sevens": the words the Go engine shows on the family's phone.
+        let (ctx, _dir) = ctx(1_700_000_000);
+        let id = store_cloud_token(&ctx, "hetzner", "tok", None).unwrap();
+        ctx.db.update_publisher_columns(id, &"07".repeat(32), "alias").unwrap();
+        let fp = publisher_check_words(&ctx, id).unwrap();
+        assert_eq!(fp.en_words, "flow mighty thrifty picnic");
+        assert_eq!(fp.fa_words, "جهش سفید ملات عطر");
+    }
+
+    #[test]
+    fn check_words_refuse_a_relay_with_no_key() {
+        let (ctx, _dir) = ctx(1_700_000_000);
+        let id = store_cloud_token(&ctx, "hetzner", "tok", None).unwrap();
+        assert!(publisher_check_words(&ctx, id).is_err(), "no key: no words, never empty ones");
+        assert!(publisher_check_words(&ctx, id + 99).is_err(), "no such relay");
     }
 
     #[test]
@@ -9182,10 +10037,11 @@ mod tests {
         )
         .expect("a note that cannot be signed must not fail the rotation");
         assert_eq!(ctx.db.list_signed_sbps_history(id).unwrap().len(), 1);
-        assert_eq!(
-            mock.release_fip_calls.lock().unwrap().clone(),
-            vec!["fip-old 203.0.113.5".to_string()]
-        );
+        // Lane 2G (D4): nobody was told, so the old address is KEPT, not
+        // given back (it was given back before this wave).
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(out.prior_address_kept.as_deref(), Some("203.0.113.5"));
+        assert_eq!(out.prior_address_kept_why, "note_not_signed");
         assert!(
             out.warnings.iter().any(|w| w.contains("(pack_too_big)")),
             "{:?}",
@@ -9284,7 +10140,7 @@ mod tests {
             TEST_L3_OVER_BUDGET.with(|c| c.set(false));
             // Review REV2-6: the undone move says it under its own code,
             // with the cause's code and reason word first.
-            let want = if over_budget { "over_budget -" } else { "mirrors_short -" };
+            let want = if over_budget { "over_budget - -" } else { "mirrors_short - -" };
             assert!(
                 err.to_string()
                     .starts_with(&format!("E_ADDRESS_MOVE_UNDONE: {want}: The address was not changed. ")),
@@ -9368,7 +10224,11 @@ mod tests {
                     continue;
                 }
                 let out = out.unwrap_or_else(|e| panic!("{word}: {e}"));
-                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()], "{word}");
+                // Lane 2G (D4): the note is not confirmed out and nothing
+                // else told people, so the old address is kept, never
+                // given back.
+                assert!(released.is_empty(), "{word} {released:?}");
+                assert_eq!(out.prior_address_kept.as_deref(), Some("203.0.113.5"), "{word}");
                 let c = codes(&out);
                 if unclear {
                     assert_eq!(out.note_outcome, "unconfirmed");
@@ -9431,6 +10291,8 @@ mod tests {
         let id = make_provisioned_op(&ctx);
         put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
         stage_two_freshness_mirrors(&ctx, id);
+        // Signed once, so the files people hold name both (review G-3).
+        sign_first(&ctx, &mock, id);
         mock.publish_freshness_fail.lock().unwrap().push("ghpages".into());
         let out = l3(&ctx, "fip-new").unwrap();
         assert_eq!(out.note_outcome, "");
@@ -9492,7 +10354,7 @@ mod tests {
             if !with_note {
                 let err = out.expect_err("nothing can reach the people whose file names the refresh addresses");
                 let s = err.to_string();
-                assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: mirrors_skipped too_few_providers: The address was not changed."), "{s}");
+                assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: mirrors_skipped too_few_providers -: The address was not changed."), "{s}");
                 assert_eq!(released.len(), 1, "{released:?}");
                 assert!(released[0].starts_with("fip-new "), "{released:?}");
                 let row = ctx.db.get(id).unwrap();
@@ -9586,7 +10448,7 @@ mod tests {
         let err = l4(&ctx, id).expect_err("the insert failed");
         TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
         let s = err.to_string();
-        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L4 - -: "), "{s}");
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L4 - - - mirrors_ok: "), "{s}");
         assert!(!s.contains("address move"), "{s}");
     }
 
@@ -9603,10 +10465,15 @@ mod tests {
         let err = l3(&ctx, "fip-new").expect_err("the insert failed");
         TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
         let s = err.to_string();
-        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5: "), "{s}");
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 written -: "), "{s}");
         assert!(s.contains("The address move stands"), "{s}");
+        assert!(s.contains("The update that names the new address went out."), "{s}");
         assert!(s.contains("floating IP fip-old, 203.0.113.5"), "{s}");
         assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        // Lane 2G (A6): the previous address is listed on the card.
+        let kept = ctx.db.kept_addresses(id).unwrap();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!((kept[0].kept.as_str(), kept[0].ip.as_str(), kept[0].fip_id.as_str()), ("not_recorded", "203.0.113.5", "fip-old"));
         let row = ctx.db.get(id).unwrap();
         assert_eq!(row.signed_sbp_relay_pack_id.as_deref(), Some("rp-rotated"));
         assert!(row.operator_record_json.contains("fip-new"));
@@ -12146,5 +13013,827 @@ mod tests {
         assert_eq!(who(true, true, true, false), OneRouteUntilNewFile);
         // "Everyone" is true in exactly one cell.
         assert_eq!(who(true, true, false, false), Everyone);
+    }
+
+    // ---------------------------------------------------------------
+    // Lane 2G: the old address of a move is given back only when the
+    // update naming the new one is confirmed out (design-2G). The tests
+    // marked CUT are paths where a mistake cuts people off.
+    // ---------------------------------------------------------------
+
+    /// `note-gittag publish` fails with this answer; `sign-freshness`
+    /// goes through. Returns every argument list seen.
+    fn note_helper_answer(
+        mock: &MockRunner,
+        rc: i32,
+        answer: serde_json::Value,
+    ) -> Arc<std::sync::Mutex<Vec<Vec<String>>>> {
+        let seen = note_helper(mock, None, None);
+        let inner = mock.addon_reply.lock().unwrap().take().unwrap();
+        let inner = std::sync::Mutex::new(inner);
+        *mock.addon_reply.lock().unwrap() = Some(Box::new(move |args, stdin| {
+            if args.first().map(String::as_str) == Some("note-gittag")
+                && args.get(1).map(String::as_str) == Some("publish")
+            {
+                let _ = (inner.lock().unwrap())(args, stdin);
+                return Err(crate::cli_bridge::BridgeError::SubprocessFailed {
+                    rc,
+                    stderr: format!("{answer}\n"),
+                });
+            }
+            (inner.lock().unwrap())(args, stdin)
+        }));
+        seen
+    }
+
+    fn kept_of(ctx: &WizardCtx, id: i64) -> Vec<(String, String, String)> {
+        ctx.db
+            .kept_addresses(id)
+            .unwrap()
+            .into_iter()
+            .map(|k| (k.kept, k.ip, k.fip_id))
+            .collect()
+    }
+
+    fn kept(why: &str) -> Vec<(String, String, String)> {
+        vec![(why.to_string(), "203.0.113.5".to_string(), "fip-old".to_string())]
+    }
+
+    /// CUT (tests 1, 2). A relay whose only way to tell people is its
+    /// GitHub note: the note write fails. With `tag_tried` true (the
+    /// answer may be lost) and with `tag_tried` false (surely not
+    /// written) the move stands and the old address is KEPT: no release,
+    /// a kept entry, and the result says so.
+    #[test]
+    fn an_l3_whose_note_is_not_confirmed_keeps_the_old_address() {
+        for (tried, outcome, why) in [
+            (true, "unconfirmed", "note_unconfirmed"),
+            (false, "not_written", "note_not_written"),
+        ] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _seen = note_helper_answer(
+                &mock,
+                1,
+                serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":tried}),
+            );
+            let id = signed_note_relay(&ctx, &mock);
+            gh_key(&ctx);
+            let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("{tried}: {e}"));
+            assert_eq!(out.note_outcome, outcome);
+            assert!(
+                mock.release_fip_calls.lock().unwrap().is_empty(),
+                "tag_tried={tried}: the old address was given back while nobody was told"
+            );
+            assert_eq!(kept_of(&ctx, id), kept("not_told"));
+            assert_eq!(out.prior_address_kept.as_deref(), Some("203.0.113.5"));
+            assert_eq!(out.prior_address_kept_why, why);
+            assert_eq!(ctx.db.list_signed_sbps_history(id).unwrap().len(), 1);
+            // The card lists it, not yet safe, waiting on GitHub.
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert_eq!(card.len(), 1);
+            assert!(!card[0].safe_to_release);
+            assert_eq!(card[0].wait_on, "github");
+            // The history row says the old pack's address may be gone.
+            let h = ctx.db.list_signed_sbps_history(id).unwrap();
+            assert!(!h[0].prior_pack_still_serves);
+            assert!(h[0].prior_pack_dead_reason.contains("kept for a while"), "{}", h[0].prior_pack_dead_reason);
+        }
+    }
+
+    /// Test 3. The note went out: the old address is given back after
+    /// the commit, as before, and nothing is kept.
+    #[test]
+    fn an_l3_whose_note_was_written_gives_the_old_address_back() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "written");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().clone(), vec!["fip-old 203.0.113.5".to_string()]);
+        assert!(kept_of(&ctx, id).is_empty());
+        assert_eq!(out.prior_address_kept, None);
+        assert_eq!(out.prior_address_kept_why, "");
+        // The row now says which pack the note carried.
+        let d = crate::addon_notes::ready_gittag_detail(&ctx, id).unwrap();
+        let row = ctx.db.get(id).unwrap();
+        assert_eq!(Some(d.carried_pack_sha.clone()), row.signed_sbp_sha256);
+    }
+
+    /// A relay with refresh addresses only, on fip-old, signed once as
+    /// `rp-first` (so its files name the two refresh addresses, review
+    /// G-3); the next signing answers `rp-rotated`.
+    fn mirror_relay(ctx: &WizardCtx, mock: &MockRunner) -> i64 {
+        *mock.bind_writes_pack.lock().unwrap() = true;
+        let id = make_provisioned_op(ctx);
+        put_on_floating_ip(ctx, id, "fip-old", "203.0.113.5");
+        stage_two_freshness_mirrors(ctx, id);
+        sign_first(ctx, mock, id);
+        id
+    }
+
+    /// Sign the relay once as `rp-first`; the next signing answers
+    /// `rp-rotated`.
+    fn sign_first(ctx: &WizardCtx, mock: &MockRunner, id: i64) {
+        let base = mock.bind_result.lock().unwrap().clone().unwrap();
+        *mock.bind_result.lock().unwrap() = Some(BindResult {
+            relay_pack_id: "rp-first".into(),
+            ..base.clone()
+        });
+        sign_relaypack(ctx, id, crate::phase::RELAYPACK_PHASE, &ctx.staging_dir, "", &mut |_| {}).unwrap();
+        *mock.bind_result.lock().unwrap() = Some(BindResult {
+            relay_pack_id: "rp-rotated".into(),
+            ..base
+        });
+    }
+
+    /// CUT (tests 4, 6). Refresh addresses only, none took the document,
+    /// and each may hold it: sent with no answer, or a row from an older
+    /// helper with no `sent` member. The move stands with a warning (it
+    /// was undone before this wave) and the old address is kept.
+    #[test]
+    fn an_l3_whose_mirrors_may_hold_the_update_stands_and_keeps_the_old_address() {
+        for stage in [(Some(true), Some(false)), (None, None)] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
+            *mock.publish_freshness_fail_stage.lock().unwrap() = stage;
+            let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("{stage:?}: {e}"));
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            assert!(released.is_empty(), "{stage:?}: {released:?}");
+            assert_eq!(kept_of(&ctx, id), kept("not_told"), "{stage:?}");
+            assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+            assert!(codes(&out).iter().any(|(c, _)| c == "mirrors_short"), "{:?}", out.warnings);
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert_eq!(card[0].wait_on, "refresh");
+            assert!(!card[0].safe_to_release);
+        }
+    }
+
+    /// Test 5. Refresh addresses only, and no mirror can hold the
+    /// document: never sent, or sent and refused. The move is undone
+    /// and the NEW address given back; the old one is never touched.
+    #[test]
+    fn an_l3_no_mirror_can_hold_is_undone() {
+        for stage in [(Some(false), Some(false)), (Some(true), Some(true))] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
+            *mock.publish_freshness_fail_stage.lock().unwrap() = stage;
+            let err = l3(&ctx, "fip-new").expect_err("nothing can have left: undone");
+            assert!(err.to_string().starts_with("E_ADDRESS_MOVE_UNDONE: mirrors_short - -: "), "{err}");
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            assert_eq!(released.len(), 1, "{released:?}");
+            assert!(released[0].starts_with("fip-new "), "{released:?}");
+            assert!(kept_of(&ctx, id).is_empty());
+        }
+    }
+
+    /// CUT (test 7). The upload helper killed by a signal (status -1, no
+    /// result) may have sent to every mirror: the move stands and the
+    /// old address is kept. Exit 1 with no result failed before any
+    /// upload: undone, as before.
+    #[test]
+    fn a_killed_upload_keeps_the_move_and_an_exit_without_result_undoes_it() {
+        for rc in [-1, 1] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            *mock.publish_freshness_error.lock().unwrap() = Some((rc, String::new()));
+            let out = l3(&ctx, "fip-new");
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            if rc < 0 {
+                let out = out.unwrap_or_else(|e| panic!("killed: {e}"));
+                assert!(released.is_empty(), "{released:?}");
+                assert_eq!(kept_of(&ctx, id), kept("not_told"));
+                assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+            } else {
+                let err = out.expect_err("exit 1 with no result sent nothing");
+                assert!(err.to_string().starts_with(E_ADDRESS_MOVE_UNDONE), "{err}");
+                assert!(released[0].starts_with("fip-new "), "{released:?}");
+                assert!(kept_of(&ctx, id).is_empty());
+            }
+        }
+    }
+
+    /// Test 12. Safe to give back only when the update for the CURRENT
+    /// pack is out: a note row naming another pack, or one with no
+    /// `carried_pack_sha` (an older build), is not; a mirror that took
+    /// a document after the pack was signed is.
+    #[test]
+    fn update_confirmed_out_needs_the_current_pack() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        let _ = mock;
+        let sha = "c".repeat(64);
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        assert!(!update_confirmed_out(&ctx, id, None));
+        note_switch_on(&ctx, id);
+        let row = crate::addon_notes::note_switch(&ctx, id).unwrap();
+        let set = |v: serde_json::Value| crate::addons::set_detail(&ctx, row.id, &v).unwrap();
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true}));
+        assert!(!update_confirmed_out(&ctx, id, None), "a row of an older build");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":"d".repeat(64)}));
+        assert!(!update_confirmed_out(&ctx, id, None), "another pack");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase(),"last_error":"network"}));
+        assert!(!update_confirmed_out(&ctx, id, None), "the last write failed");
+        set(serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha.to_uppercase()}));
+        assert!(update_confirmed_out(&ctx, id, None));
+
+        // The mirror rule, on a relay with no switch.
+        let id2 = make_provisioned_op(&ctx);
+        stage_two_freshness_mirrors(&ctx, id2);
+        ctx.db.record_signed_sbp(id2, &sha, "rp-c", 1_700_000_100).unwrap();
+        ctx.db
+            .set_freshness_mirrors_in_pack(id2, r#"["r2=https://r2.example.com/f.json","ghpages=https://o.github.io/r/f.json"]"#)
+            .unwrap();
+        let ep = ctx.db.list_freshness_endpoints(id2).unwrap()[0].id;
+        ctx.db.record_freshness_publish(ep, 1_700_000_099, true, 0, "", "u").unwrap();
+        assert!(!update_confirmed_out(&ctx, id2, None), "took a document before the pack was signed");
+        ctx.db.record_freshness_publish(ep, 1_700_000_100, true, 0, "", "u").unwrap();
+        assert!(update_confirmed_out(&ctx, id2, None));
+    }
+
+    /// A relay on fip-new with old address 203.0.113.5 (fip-old) kept.
+    fn relay_with_kept(ctx: &WizardCtx, why: &str) -> i64 {
+        let id = make_provisioned_op(ctx);
+        put_on_floating_ip(ctx, id, "fip-new", "198.51.100.8");
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: why.into(),
+                    ip: "203.0.113.5".into(),
+                    fip_id: "fip-old".into(),
+                    at: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id
+    }
+
+    /// CUT (test 13). The give-back from the card.
+    #[test]
+    fn release_kept_address_follows_the_rule() {
+        // Not safe, not confirmed: refused with no helper call.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "not_told");
+        note_switch_on(&ctx, id);
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert_eq!(kept_of(&ctx, id).len(), 1);
+        // An address it does not keep.
+        assert!(matches!(
+            release_kept_address(&ctx, id, "203.0.113.99", true),
+            Err(WizardError::Validation(_))
+        ));
+        // Anyway: one call with the stored pair; the entry goes.
+        let r = release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+        assert_eq!(r.code, "released");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().clone(), vec!["fip-old 203.0.113.5".to_string()]);
+        assert!(kept_of(&ctx, id).is_empty());
+        assert!(r.still_billing.is_empty());
+
+        // Safe (leaked_new): no `anyway` needed.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+        assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "released");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+
+        // Safe because the note for the current pack is out.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "not_told");
+        let sha = "c".repeat(64);
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_000).unwrap();
+        note_switch_on(&ctx, id);
+        let row = crate::addon_notes::note_switch(&ctx, id).unwrap();
+        crate::addons::set_detail(
+            &ctx,
+            row.id,
+            &serde_json::json!({"owner":"o","repo":"r","carried_document":true,"carried_pack_sha":sha}),
+        )
+        .unwrap();
+        assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "released");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+
+        // The entry names the relay's current address or its standby:
+        // removed, `in_use`, NO helper call.
+        for case in ["current_ip", "current_id", "standby_id", "standby_ip"] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = relay_with_kept(&ctx, "not_told");
+            let mut rec: serde_json::Value =
+                serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+            match case {
+                "current_ip" => rec["public_ip"] = "203.0.113.5".into(),
+                "current_id" => rec["floating_ip_id"] = "fip-old".into(),
+                "standby_id" => rec["standby"] = serde_json::json!({"floating_ip_id":"fip-old","ip":"192.0.2.1"}),
+                _ => rec["standby"] = serde_json::json!({"floating_ip_id":"fip-sb","ip":"203.0.113.5"}),
+            }
+            ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+            let r = release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+            assert_eq!(r.code, "in_use", "{case}");
+            assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "{case}");
+            assert!(kept_of(&ctx, id).is_empty(), "{case}");
+        }
+
+        // The helper refuses with E_ADDRESS_IN_USE: removed, in_use.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        *mock.release_fip_fail.lock().unwrap() =
+            Some((2, "E_ADDRESS_IN_USE: that address is the relay's current address; nothing was changed\n".into()));
+        assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "in_use");
+        assert!(kept_of(&ctx, id).is_empty());
+
+        // Any other failure: the entry stays with its reason, marked
+        // failed (review G-10). The helper may have failed before the
+        // relay was told anything, so people may still be on it: a later
+        // give-back still needs the sheet until the update is out.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "not_told");
+        *mock.release_fip_fail.lock().unwrap() = Some((1, "floating-ip release: unbind: timeout\n".into()));
+        let r = release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+        assert_eq!(r.code, "release_failed");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+        assert!(ctx.db.kept_addresses(id).unwrap()[0].failed);
+        assert_eq!(r.still_billing, vec!["203.0.113.5".to_string()]);
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert!(card[0].failed);
+        assert!(!card[0].safe_to_release, "a failed give-back is not a reason to call it safe");
+        *mock.release_fip_fail.lock().unwrap() = None;
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{e}");
+        // An entry an older build wrote as release_failed stays safe.
+        let (ctx, _dir, _mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "release_failed");
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].safe_to_release);
+
+        // Exit 3: the relay is too old; the entry is unchanged.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        *mock.release_fip_fail.lock().unwrap() = Some((3, "relay too old\n".into()));
+        let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+        assert!(e.to_string().starts_with(E_RELAY_TOO_OLD), "{e}");
+        assert_eq!(kept_of(&ctx, id).len(), 1);
+
+        // The left-reserved warning: detached_only, the entry goes.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        mock.release_fip_warnings
+            .lock()
+            .unwrap()
+            .push("floating IP fip-old was detached but left reserved (daal-deploy did not create it) — it is still on your account and still billing".into());
+        assert_eq!(release_kept_address(&ctx, id, "203.0.113.5", false).unwrap().code, "detached_only");
+        assert!(kept_of(&ctx, id).is_empty());
+
+        // An answer record that names another current address is not
+        // stored: this verb never moves the relay's address.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        let before = ctx.db.get(id).unwrap().operator_record_json;
+        let mut other: serde_json::Value = serde_json::from_str(&before).unwrap();
+        other["public_ip"] = "192.0.2.77".into();
+        *mock.release_fip_record.lock().unwrap() = Some(other.to_string());
+        release_kept_address(&ctx, id, "203.0.113.5", false).unwrap();
+        assert_eq!(ctx.db.get(id).unwrap().operator_record_json, before);
+    }
+
+    /// CUT (test 14). A second move while an address is kept: the kept
+    /// address is in no release call; a fourth address held refuses the
+    /// move before the hosting company is touched, and so does a move
+    /// onto a kept id.
+    #[test]
+    fn a_second_l3_never_touches_a_kept_address() {
+        // Nothing confirmed for the second move either: both are kept.
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = note_helper_answer(
+            &mock,
+            1,
+            serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":true}),
+        );
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        l3(&ctx, "fip-new").unwrap();
+        // Confirmed this time: only the address it moved off goes.
+        let _seen = sign_freshness_helper(&mock);
+        l3(&ctx, "fip-third").unwrap();
+        let released = mock.release_fip_calls.lock().unwrap().clone();
+        assert!(released.iter().all(|r| !r.starts_with("fip-old ")), "{released:?}");
+        assert_eq!(released.len(), 1, "{released:?}");
+        assert!(released[0].starts_with("fip-new "), "{released:?}");
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+
+        // Onto a kept id: refused, no assign.
+        let assigns = mock.assign_fip_calls.lock().unwrap().len();
+        let e = l3(&ctx, "fip-old").unwrap_err();
+        assert!(e.to_string().starts_with(E_ADDRESS_IS_KEPT), "{e}");
+        assert_eq!(mock.assign_fip_calls.lock().unwrap().len(), assigns);
+
+        // Four held (current + standby + two kept): refused, no assign.
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["standby"] = serde_json::json!({"floating_ip_id":"fip-sb","ip":"192.0.2.1"});
+        ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress { kept: "not_told".into(), ip: "192.0.2.9".into(), fip_id: "fip-9".into(), at: 1, ..Default::default() },
+            )
+            .unwrap();
+        let e = l3(&ctx, "fip-fourth").unwrap_err();
+        assert!(e.to_string().starts_with(E_RELAY_ADDRESSES_FULL), "{e}");
+        assert_eq!(mock.assign_fip_calls.lock().unwrap().len(), assigns);
+    }
+
+    /// CUT (test 16). The undo cannot put the record back, or cannot put
+    /// the signed state back: NOTHING is given back, the move stands,
+    /// the error says not recorded with `not_tried not_tried`, and the
+    /// old address is kept as `undo_failed`.
+    #[test]
+    fn an_undo_that_cannot_put_things_back_gives_nothing_back() {
+        for case in ["record", "signed_state"] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _seen = sign_freshness_helper(&mock);
+            // The key first, and one publish: the note for the OLD pack is
+            // out before the move, as on a real relay (review G-1).
+            gh_key(&ctx);
+            let id = signed_note_relay(&ctx, &mock);
+            crate::freshness::publish(&ctx, id, &mut |_| {}).unwrap();
+            let old_sha = ctx.db.get(id).unwrap().signed_sbp_sha256.unwrap();
+            let d = crate::addon_notes::ready_gittag_detail(&ctx, id).unwrap();
+            assert!(d.carried_pack_sha.eq_ignore_ascii_case(&old_sha), "the note for the old pack is out");
+            TEST_L3_OVER_BUDGET.with(|c| c.set(true));
+            if case == "record" {
+                TEST_FAIL_RECORD_RESTORE.with(|c| c.set(true));
+            } else {
+                // A file of the signed state that cannot be put back:
+                // the note document path is a directory.
+                let p = crate::freshness::note_document_path(&ctx, id);
+                let _ = std::fs::remove_file(&p);
+                std::fs::create_dir_all(p.join("x")).unwrap();
+            }
+            let err = l3(&ctx, "fip-new").expect_err("over budget");
+            TEST_L3_OVER_BUDGET.with(|c| c.set(false));
+            TEST_FAIL_RECORD_RESTORE.with(|c| c.set(false));
+            let s = err.to_string();
+            assert!(
+                s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 not_tried not_tried: "),
+                "{case}: {s}"
+            );
+            assert!(
+                mock.release_fip_calls.lock().unwrap().is_empty(),
+                "{case}: an address was given back while the stored state still names it"
+            );
+            assert_eq!(kept_of(&ctx, id), kept("undo_failed"), "{case}");
+            // The stored record names the address that stands.
+            assert!(ctx.db.get(id).unwrap().operator_record_json.contains("fip-new"), "{case}");
+            // CUT (review G-1). The note that is out names only the old
+            // address, so the old address is never called safe, and the
+            // plain give-back is refused.
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert!(!card[0].safe_to_release, "{case}: called safe while every file names only it");
+            let e = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap_err();
+            assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "{case}: {e}");
+            assert!(mock.release_fip_calls.lock().unwrap().is_empty(), "{case}");
+        }
+    }
+
+    /// Review G-1, second half: a later move that records its history
+    /// row turns an `undo_failed` entry into `not_told`, so it can become
+    /// safe once that move's update is out.
+    #[test]
+    fn a_later_move_lets_an_undo_failed_address_become_safe() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        ctx.db
+            .add_kept_address(
+                id,
+                crate::operator_db::KeptAddress {
+                    kept: "undo_failed".into(),
+                    ip: "192.0.2.44".into(),
+                    fip_id: "fip-older".into(),
+                    at: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert_eq!(out.note_outcome, "written");
+        let card = kept_address_summaries(&ctx, id).unwrap();
+        assert_eq!(card.len(), 1, "{card:?}");
+        assert_eq!((card[0].kept.as_str(), card[0].fip_id.as_str()), ("not_told", "fip-older"));
+        assert!(card[0].safe_to_release);
+    }
+
+    /// CUT (review G-6). The old address is on the card from the moment
+    /// the record names the new one, so an app killed in the middle of
+    /// the move leaves it listed; it goes once it was given back.
+    #[test]
+    fn the_old_address_is_listed_while_the_move_runs() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        let during = Arc::new(std::sync::Mutex::new(Vec::<Vec<(String, String, String)>>::new()));
+        let d2 = during.clone();
+        let db = ctx.db.clone();
+        let inner = std::sync::Mutex::new(mock.addon_reply.lock().unwrap().take().unwrap());
+        *mock.addon_reply.lock().unwrap() = Some(Box::new(move |args, stdin| {
+            if args.first().map(String::as_str) == Some("sign-freshness") {
+                let k = db.kept_addresses(1).unwrap().into_iter().map(|k| (k.kept, k.ip, k.fip_id)).collect();
+                d2.lock().unwrap().push(k);
+            }
+            (inner.lock().unwrap())(args, stdin)
+        }));
+        l3(&ctx, "fip-new").unwrap();
+        let seen = during.lock().unwrap().clone();
+        assert!(!seen.is_empty(), "the publish ran");
+        // Listed as `undo_failed` until the history row: never safe
+        // while the row still carries the old pack (review RR-1).
+        assert_eq!(seen[0], kept("undo_failed"), "not listed while the move ran");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().clone(), vec!["fip-old 203.0.113.5".to_string()]);
+        assert!(kept_of(&ctx, id).is_empty(), "given back: off the card");
+
+        // The give-back after the commit fails: the entry stays.
+        let (ctx, _dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        gh_key(&ctx);
+        *mock.release_fip_error.lock().unwrap() = Some("floating-ip release: relay did not answer".into());
+        let out = l3(&ctx, "fip-new").unwrap();
+        assert!(codes(&out).iter().any(|(c, _)| c == "prior_address_not_released"), "{:?}", out.warnings);
+        assert_eq!(kept_of(&ctx, id), kept("not_told"));
+    }
+
+    /// Review RR-1. An app killed right after the record moved to the
+    /// new address, before the re-sign: the row and the note (or the
+    /// refresh addresses) still carry the old pack, which names only the
+    /// old address. The listed entry must not read as safe, and the
+    /// plain give-back must refuse with no helper call.
+    #[test]
+    fn the_old_address_is_not_safe_before_the_resign() {
+        for refresh_only in [false, true] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _seen = sign_freshness_helper(&mock);
+            let id = if refresh_only {
+                mirror_relay(&ctx, &mock)
+            } else {
+                let id = signed_note_relay(&ctx, &mock);
+                gh_key(&ctx);
+                id
+            };
+            // The update for the old pack is out where phones look: the
+            // note carries it, or the refresh addresses took it.
+            let row = ctx.db.get(id).unwrap();
+            let sha = row.signed_sbp_sha256.clone().unwrap();
+            if refresh_only {
+                let at = row.signed_sbp_at_unix.unwrap() + 1;
+                for e in ctx.db.list_freshness_endpoints(id).unwrap() {
+                    ctx.db.record_freshness_publish(e.id, at, true, 0, "", "u").unwrap();
+                }
+            } else {
+                let sw = crate::addon_notes::note_switch(&ctx, id).unwrap();
+                let mut d = sw.detail.clone();
+                d["carried_document"] = serde_json::json!(true);
+                d["carried_pack_sha"] = serde_json::json!(sha);
+                crate::addons::set_detail(&ctx, sw.id, &d).unwrap();
+            }
+            assert!(update_confirmed_out(&ctx, id, None), "refresh_only={refresh_only}: the old pack is out");
+            let checked = std::cell::Cell::new(false);
+            let ctx_ref = &ctx;
+            let mock_ref = &mock;
+            rotate_execute(
+                ctx_ref,
+                id,
+                RotateExecuteInput {
+                    level: "L3".into(),
+                    reason: "ip burned".into(),
+                    new_floating_ip_id: Some("fip-new".into()),
+                    ..Default::default()
+                },
+                &mut |ev| {
+                    if ev.step != "rotate_bind_start" || checked.get() {
+                        return;
+                    }
+                    checked.set(true);
+                    let files = ctx_ref.db.kept_addresses(id).unwrap()[0].files_mirrors.clone();
+                    assert!(
+                        update_confirmed_out(ctx_ref, id, files.as_deref()),
+                        "refresh_only={refresh_only}: the row still carries the old pack, and it reads as out"
+                    );
+                    let card = kept_address_summaries(ctx_ref, id).unwrap();
+                    assert_eq!(card.len(), 1, "refresh_only={refresh_only}");
+                    assert_eq!(card[0].ip, "203.0.113.5");
+                    assert!(!card[0].safe_to_release, "refresh_only={refresh_only}: called safe before the re-sign");
+                    let e = release_kept_address(ctx_ref, id, "203.0.113.5", false).unwrap_err();
+                    assert!(e.to_string().starts_with(E_ADDRESS_STILL_NEEDED), "refresh_only={refresh_only}: {e}");
+                    assert!(mock_ref.release_fip_calls.lock().unwrap().is_empty());
+                },
+            )
+            .unwrap_or_else(|e| panic!("refresh_only={refresh_only}: {e}"));
+            assert!(checked.get(), "the hook ran");
+        }
+    }
+
+    /// CUT (review G-3). A refresh address confirms the update only when
+    /// the files people hold name it. The relay's refresh addresses were
+    /// replaced after the last signing: the new ones take the document,
+    /// nobody polls them, and the old address is kept, not given back.
+    #[test]
+    fn a_refresh_address_in_nobodys_file_confirms_nothing() {
+        for replaced in [false, true] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = mirror_relay(&ctx, &mock);
+            assert!(!pack_mirror_urls(&ctx.db.get(id).unwrap().freshness_mirrors_in_pack).is_empty());
+            if replaced {
+                ctx.db
+                    .set_freshness_mirrors_in_pack(
+                        id,
+                        r#"["r2=https://old-r2.example.com/f.json","ghpages=https://old.github.io/r/f.json"]"#,
+                    )
+                    .unwrap();
+            }
+            let out = l3(&ctx, "fip-new").unwrap_or_else(|e| panic!("replaced={replaced}: {e}"));
+            let released = mock.release_fip_calls.lock().unwrap().clone();
+            if !replaced {
+                assert_eq!(released, vec!["fip-old 203.0.113.5".to_string()]);
+                assert!(kept_of(&ctx, id).is_empty());
+                continue;
+            }
+            assert!(released.is_empty(), "given back while nobody's file names the address that took it: {released:?}");
+            assert_eq!(kept_of(&ctx, id), kept("not_told"));
+            assert_eq!(out.prior_address_kept_why, "mirrors_unconfirmed");
+            // The card: the new refresh addresses took the document after
+            // the signing, and still nobody's file names them.
+            let card = kept_address_summaries(&ctx, id).unwrap();
+            assert!(!card[0].safe_to_release);
+            // No refresh address the files name is configured any more:
+            // "Publish now" cannot confirm, so the card asks for new
+            // files, not for a publish (review RR-2).
+            assert_eq!(card[0].wait_on, "none");
+            assert_eq!(
+                ctx.db.kept_addresses(id).unwrap()[0].files_mirrors.as_deref(),
+                Some(&["https://old-r2.example.com/f.json".to_string(), "https://old.github.io/r/f.json".to_string()][..])
+            );
+        }
+    }
+
+    /// Review G-3, the card: an endpoint added after a kept move (no
+    /// signing since) does not make the old address safe; one the files
+    /// name does. An entry of an older build reads the current pack.
+    #[test]
+    fn the_card_counts_only_refresh_addresses_the_files_name() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        stage_two_freshness_mirrors(&ctx, id);
+        let sha = "c".repeat(64);
+        ctx.db.record_signed_sbp(id, &sha, "rp-c", 1_700_000_100).unwrap();
+        ctx.db
+            .set_freshness_mirrors_in_pack(id, r#"["r2=https://r2.example.com/f.json","ghpages=https://o.github.io/r/f.json"]"#)
+            .unwrap();
+        let eps = ctx.db.list_freshness_endpoints(id).unwrap();
+        let r2 = eps.iter().find(|e| e.kind == "r2").unwrap();
+        let other = eps.iter().find(|e| e.kind != "r2").unwrap();
+        let files = vec![r2.public_base_url.clone()];
+        ctx.db.record_freshness_publish(other.id, 1_700_000_200, true, 0, "", "u").unwrap();
+        assert!(!update_confirmed_out(&ctx, id, Some(&files)), "an address in nobody's file");
+        assert!(update_confirmed_out(&ctx, id, None), "an older entry: the current pack names it");
+        assert!(!update_confirmed_out(&ctx, id, Some(&[])), "files that name no refresh address");
+        ctx.db.record_freshness_publish(r2.id, 1_700_000_200, true, 0, "", "u").unwrap();
+        assert!(update_confirmed_out(&ctx, id, Some(&files)));
+    }
+
+    /// Review G-8. A move that stands with no history row, on a relay
+    /// whose refresh addresses were sent the update and gave no answer:
+    /// the fifth word is `mirrors_unconfirmed`, not `mirrors_none`.
+    #[test]
+    fn a_not_recorded_move_says_a_refresh_address_may_hold_it() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(true), Some(false));
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+        let err = l3(&ctx, "fip-new").expect_err("the insert failed");
+        TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+        let s = err.to_string();
+        assert!(s.starts_with("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 - mirrors_unconfirmed: "), "{s}");
+        assert_eq!(kept_of(&ctx, id), kept("not_recorded"));
+    }
+
+    /// Test 17. The undo's give-back fails: the tail names the NEW
+    /// address's id (never the address), and it is kept as `leaked_new`.
+    /// An inner coded error keeps its code as the cause word.
+    #[test]
+    fn an_undo_that_leaks_says_the_id_and_lists_it() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(false), Some(false));
+        *mock.release_fip_error.lock().unwrap() = Some("floating-ip release: relay did not answer".into());
+        let err = l3(&ctx, "fip-new").unwrap_err();
+        let s = err.to_string();
+        assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: mirrors_short - fip-new: "), "{s}");
+        assert!(!s.split(':').nth(1).unwrap().contains("198.51.100"), "{s}");
+        assert_eq!(
+            kept_of(&ctx, id),
+            vec![("leaked_new".to_string(), "198.51.100.8".to_string(), "fip-new".to_string())]
+        );
+
+        // The left-reserved warning is not a leak.
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = mirror_relay(&ctx, &mock);
+        mock.publish_freshness_fail.lock().unwrap().extend(["r2".to_string(), "ghpages".to_string()]);
+        *mock.publish_freshness_fail_stage.lock().unwrap() = (Some(false), Some(false));
+        mock.release_fip_warnings.lock().unwrap().push("floating IP fip-new was detached but left reserved — still billing".into());
+        let s = l3(&ctx, "fip-new").unwrap_err().to_string();
+        assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: mirrors_short - -: "), "{s}");
+        assert!(s.contains("left reserved"), "{s}");
+        assert!(kept_of(&ctx, id).is_empty());
+
+        // An inner coded error is the cause word (taken before the
+        // unwind wraps it).
+        let undone = address_move_undone(
+            &L3Unwind::default(),
+            coded_word(&coded(E_CUSTODY_LOCKED, "unlock")),
+            None,
+            WizardError::Pricing("x".into()),
+        );
+        assert!(undone.to_string().starts_with("E_ADDRESS_MOVE_UNDONE: E_CUSTODY_LOCKED - -: "), "{undone}");
+    }
+
+    /// Test 18. A move that stands with no history row: five words, and
+    /// the previous address is listed as `not_recorded`.
+    #[test]
+    fn a_move_that_is_not_recorded_says_what_went_out() {
+        for (gittag, want) in [
+            (None, "written -"),
+            (Some(serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":true})), "unconfirmed -"),
+            (Some(serde_json::json!({"ok":false,"verb":"publish","code":"network","tag_tried":false})), "not_written -"),
+        ] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let _seen = match gittag {
+                Some(a) => note_helper_answer(&mock, 1, a),
+                None => sign_freshness_helper(&mock),
+            };
+            let id = signed_note_relay(&ctx, &mock);
+            gh_key(&ctx);
+            TEST_FAIL_HISTORY_INSERT.with(|c| c.set(true));
+            let err = l3(&ctx, "fip-new").expect_err("the insert failed");
+            TEST_FAIL_HISTORY_INSERT.with(|c| c.set(false));
+            let s = err.to_string();
+            assert!(s.starts_with(&format!("E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 {want}: ")), "{s}");
+            assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+            assert_eq!(kept_of(&ctx, id), kept("not_recorded"));
+        }
+    }
+
+    /// Test 19. A rebuild deletes the server the kept addresses were on:
+    /// each becomes a left address the card gives back with "Try again".
+    #[test]
+    fn a_rebuild_turns_kept_addresses_into_left_ones() {
+        let (ctx, _dir, _mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "not_told");
+        l4(&ctx, id).unwrap();
+        assert!(kept_of(&ctx, id).is_empty());
+        assert_eq!(ctx.db.unreleased_addresses(id).unwrap(), vec!["203.0.113.5".to_string()]);
+    }
+
+    /// Test 21. A locked key store stops the publish: the reason word is
+    /// the code, on an undone move and on a kept move's note warning.
+    #[test]
+    fn a_locked_key_store_is_the_reason_word() {
+        let e = coded(E_CUSTODY_LOCKED, "unlock this device's key store to continue");
+        assert_eq!(publish_failure_word(&e), "e_custody_locked");
+        assert_eq!(publish_failure_word(&coded(E_DEPLOY_TOO_OLD, "x")), "helper_too_old");
+        assert_eq!(publish_failure_word(&WizardError::Pricing("x".into())), "sign_failed");
+
+        // Through the rotation's publish step: the key store locks
+        // between the signing and the publish.
+        let (ctx, dir, mock) = l3_ctx();
+        let _seen = sign_freshness_helper(&mock);
+        let id = signed_note_relay(&ctx, &mock);
+        stage_two_freshness_mirrors(&ctx, id);
+        let lock_dir = dir.path().join("locked");
+        {
+            let c = crate::device_custody::FileCustody::session_passphrase(&lock_dir).unwrap();
+            c.unlock(Some("correct horse")).unwrap();
+            let alias = ctx.db.get(id).unwrap().publisher_priv_keystore_alias;
+            c.put(&alias, &ctx.custody.get(&alias).unwrap()).unwrap();
+        }
+        // Opened again: a passphrase is set and the session is locked.
+        let locked = WizardCtx {
+            custody: Arc::new(crate::device_custody::FileCustody::session_passphrase(&lock_dir).unwrap()),
+            ..ctx.clone()
+        };
+        let out = publish_freshness_after_rotate(&locked, id, "", true, true, &mut |_| {}).unwrap();
+        assert_eq!((out.note_outcome.as_str(), out.note_reason.as_str()), ("not_signed", "e_custody_locked"));
+        let sf = out.shortfall.expect("mirrors_blocked");
+        assert_eq!((sf.code, sf.reason.as_str()), ("mirrors_blocked", "e_custody_locked"));
+        // The GitHub row keeps its two words.
+        let row = crate::addon_notes::note_switch(&ctx, id).unwrap();
+        assert_eq!(crate::addon_notes::sign_code_of(&row), "sign_failed");
     }
 }

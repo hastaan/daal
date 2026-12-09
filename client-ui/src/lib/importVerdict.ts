@@ -75,21 +75,20 @@ export function parseVerdict(raw: string): ImportVerdict | null {
  *
  *  The word grid is the whole trust decision: the user reads it aloud
  *  and the publisher confirms it. It therefore has to be the grid the
- *  publisher sees. The engine renders it with the real EN/FA
- *  wordlists and returns it on the verdict, so whenever a verdict
- *  carries words they win over `previewBundle`'s — desktop-core's
- *  `preview_bundle` still renders with four-word PLACEHOLDER lists
- *  (see daal-desktop-core/src/commands.rs), which can never match
- *  what the publisher is reading. `base` supplies the fields the
- *  verdict has no opinion about (publisher name, visual grid). */
+ *  publisher sees, and the verdict is the ONLY source of it: the engine
+ *  renders it with the real lists the publisher's phone uses. A verdict
+ *  without words gives empty words here, never the preview's, and the
+ *  trust screen then refuses to ask (H1, components/TrustPrompt.tsx).
+ *  `base` supplies only the fields the verdict has no opinion about
+ *  (publisher name, visual grid). */
 export function trustFromVerdict(
     base: PreviewedBundle | null,
     v: ImportVerdict,
 ): PreviewedBundle {
     return {
         fingerprintHex: v.Fingerprint || base?.fingerprintHex || '',
-        fingerprintEN: v.HexEN || base?.fingerprintEN || '',
-        fingerprintFA: v.HexFA || base?.fingerprintFA || '',
+        fingerprintEN: v.HexEN || '',
+        fingerprintFA: v.HexFA || '',
         fingerprintVisualDataUri: base?.fingerprintVisualDataUri || '',
         publisherName: base?.publisherName || '',
         bundleId: v.BundleID || base?.bundleId || '',

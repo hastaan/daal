@@ -15,7 +15,7 @@ Snapshots live under per-platform subdirectories:
 test-rigs/snapshots-d2/
 ├── README.md
 ├── fixtures/
-│   └── diagnostics-export-sample.json   # exported diag for CI redaction test
+│   └── diagnostics-export-sample.json   # a real report; rewrite with DAAL_DIAG_SAMPLE_UPDATE=1 tools/check-diagnostics-redaction.sh (the gate also builds a fresh one each run)
 ├── desktop/
 │   ├── connection/
 │   │   ├── EN-light.png

@@ -1,6 +1,12 @@
 # Platform reality — what each platform can actually do
 
 **Compiled 2026-08-18, during the solidify-before-selection wave.**
+
+> **2026-12-05.** The AppVeyor pipeline cited below (`appveyor.yml`) is
+> removed (owner's decision 6, finish plan wave 2). The only CI is
+> `.github/workflows/gate.yml`, which runs the tests and builds no
+> installer. No desktop or iOS bundle is built anywhere. The rest of this
+> page still holds: Android is the only platform that carries traffic.
 Scope: the OWNER PLATFORM lane. This is a self-contained section the
 capability-matrix owner can include verbatim.
 
@@ -8,7 +14,7 @@ Every claim below is backed by a file:line, a build flag read off a real
 artefact, or a test that was run in this working tree. Where something
 was **not** verified against hardware, it says so. Android is the only
 platform this project has ever run on a real device
-(Samsung SM-S931B); everything else on this page is read from source and
+(the publisher test phone); everything else on this page is read from source and
 from built binaries, not from a device.
 
 ---

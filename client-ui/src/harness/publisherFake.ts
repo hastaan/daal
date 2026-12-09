@@ -35,6 +35,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { scenarioFromUrl, type FakeShell, type Scenario } from './scenarios';
 import { refileFake } from '../publisher/refile/refileHarness';
+import { clearCheckWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
 import type {
     AccountCheck,
     ArtifactInfo,
@@ -43,6 +44,7 @@ import type {
     PublisherCustodyStatus,
     RecipientSummary,
     RelayHealth,
+    KeptAddressSummary,
     RestoreUnsettled,
 } from '../publisher/wizardCommands';
 import { runDrive } from './driver';
@@ -301,6 +303,16 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
         case 'mirrors_short':
             warn('only 1 of 2 refresh addresses took the document', 'mirrors_short', 'e_secret_missing');
             break;
+        case 'held':
+            // A relay with a floating address whose note is not
+            // confirmed: the old address is kept (design-2G D4).
+            (base as Record<string, unknown>).prior_address_still_serves = null;
+            (base as Record<string, unknown>).prior_address_kept = '203.0.113.24';
+            (base as Record<string, unknown>).prior_address_kept_why = 'note_unconfirmed';
+            base.note_outcome = 'unconfirmed';
+            base.note_reason = 'network';
+            warn('the GitHub note write failed (network); it may have been written', 'note_write_unconfirmed', 'network');
+            break;
         case 'raw':
             // A warning with no code: shown as the wizard's text.
             warn('release: the provider answered 409 conflict for action 77', '', '');
@@ -308,6 +320,27 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
         default:
     }
     return base;
+}
+
+/** The old addresses an address move kept on the working relay, for
+ *  `?kept=<case>` (design-2G S1). `wait`: the update naming the new
+ *  address is not confirmed out (GitHub). `safe`: it is. Both add one
+ *  spare address an undone move could not give back. */
+export function keptAddresses(f: FakeShell): KeptAddressSummary[] {
+    const kept = f.params?.kept;
+    if (kept !== 'wait' && kept !== 'safe') return [];
+    const at = NOW() - 2 * 3600;
+    return [
+        {
+            ip: '203.0.113.24',
+            fip_id: 'fip-4471',
+            kept: 'not_told',
+            at_unix: at,
+            safe_to_release: kept === 'safe',
+            wait_on: kept === 'safe' ? 'none' : 'github',
+        },
+        { ip: '203.0.113.77', fip_id: 'fip-9902', kept: 'leaked_new', at_unix: at, safe_to_release: true, wait_on: 'none' },
+    ];
 }
 
 /** The error `wizard_rotate_execute` throws for `?move=<case>` when the
@@ -333,6 +366,12 @@ function rotateFailure(f: FakeShell): string {
         // still reserved (commands.rs `unwind_failed_rotation`, `leaked`).
         case 'undone_leaked':
             return 'E_ADDRESS_MOVE_UNDONE: over_budget -: The address was not changed. pricing: the address swap took 31s, over the 15s budget the fast path promises. — and the address this rotation had already taken (floating IP fip-9902, 203.0.113.77) could NOT be given back (relay unreachable). It is attached to the relay, still billing, and the record no longer names it: release it in your provider console before retrying, or the retry will reserve another one.';
+        // This build's tails: the undone move names the id it could not
+        // give back; the not-recorded one says what went out.
+        case 'undone_leaked_id':
+            return 'E_ADDRESS_MOVE_UNDONE: over_budget - fip-9902: The address was not changed. the address swap took 31s, over the 15s budget';
+        case 'not_recorded_told':
+            return "E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24 written -: The address move stands and was not undone. The update that names the new address went out. The rotation was not added to the history. Cause: db: operator 1 not found";
         case 'not_recorded':
             return "E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24: The address move stands and was not undone, because the relay's note or refresh addresses may already name the new address. The rotation was not added to the history. The previous address (floating IP fip-4471, 203.0.113.24) was not released: it is still attached and billing. Release it in the provider's console. Cause: db: operator 1 not found";
         default:
@@ -412,8 +451,24 @@ function qrFrame(i: number, k: number) {
 // ---- verdicts ---------------------------------------------------------
 
 export const FINGERPRINT_HEX = '3f9a1c07d2e84b56a0c3e1f9b7d4205e';
-const WORDS_EN = 'phoenix rescue may sky honest stone river hill';
-const WORDS_FA = 'ققنوس نجات اردیبهشت آسمان درست سنگ رود تپه';
+// Four and four, as a phone shows them (UX-23): the words of the "key of
+// sevens" in specs/test-vectors/fingerprints/check-words-v1.json.
+export const WORDS_EN = 'flow mighty thrifty picnic';
+export const WORDS_FA = 'جهش سفید ملات عطر';
+// Seven letters in both languages, the longest the lists allow: for the
+// layout captures (`words: 'long'`).
+export const WORDS_LONG_EN = 'wingtip workout wrapper yawning';
+export const WORDS_LONG_FA = 'هنرستان هواپیما هواشناس یوزپلنگ';
+
+/** The relay's words as the shell would give them, by `f.words`. */
+export function fakeCheckWords(f: FakeShell): { hex: string; en_words: string; fa_words: string } {
+    const long = f.words === 'long';
+    return {
+        hex: FINGERPRINT_HEX,
+        en_words: long ? WORDS_LONG_EN : WORDS_EN,
+        fa_words: long ? WORDS_LONG_FA : WORDS_FA,
+    };
+}
 
 export function verdictJson(kind: FakeShell['importVerdict']): string {
     switch (kind) {
@@ -423,6 +478,16 @@ export function verdictJson(kind: FakeShell['importVerdict']): string {
                 Fingerprint: FINGERPRINT_HEX,
                 HexEN: WORDS_EN,
                 HexFA: WORDS_FA,
+                BundleID: 'family-relay-1',
+                RouteCount: 4,
+            });
+        case 'trust_no_words':
+            // H1: a first-seen publisher whose verdict carries no words.
+            return JSON.stringify({
+                Kind: 1,
+                Fingerprint: FINGERPRINT_HEX,
+                HexEN: '',
+                HexFA: '',
                 BundleID: 'family-relay-1',
                 RouteCount: 4,
             });
@@ -464,8 +529,15 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         created_at_unix: NOW() - 3 * DAY,
     };
     let identityMade = f.identity === 'made';
+    // Kept old addresses: a give-back removes one, as the wizard does.
+    let kept = keptAddresses(f);
     // "Open with Daal": the path the shell hands over, once.
     let opened = f.opened ?? null;
+    // The relay page says "Your check words changed" only for a relay set
+    // up before 0.3.0: the fake's relays count as seen unless the
+    // scenario asks for that line.
+    if (f.wordsChanged) clearCheckWordsSeen();
+    else markCheckWordsSeen(LIVE_RELAY_ID);
     const op = (a: Args) => Number(a?.operatorId ?? LIVE_RELAY_ID);
     // The fake add-on ledger (optional add-ons).
     type FakeAddon = {
@@ -624,7 +696,25 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
 
     const table: Record<string, (a: Args) => unknown> = {
         // ---- publisher: relays
-        wizard_list_operators: () => operators(f),
+        wizard_list_operators: () =>
+            operators(f).map((o) => (o.id === LIVE_RELAY_ID ? { ...o, kept_addresses: kept } : o)),
+        // A kept address that is not safe needs the person's "anyway".
+        wizard_release_kept_address: async (a) => {
+            await new Promise((r) => setTimeout(r, 400));
+            const entry = kept.find((k) => k.ip === a?.address);
+            if (!entry) throw 'invalid input: that address is not kept for this relay';
+            if (!entry.safe_to_release && !a?.anyway) {
+                throw 'E_ADDRESS_STILL_NEEDED: the update naming the current address is not confirmed out';
+            }
+            kept = kept.filter((k) => k !== entry);
+            return {
+                address: entry.ip,
+                code: 'released',
+                error: '',
+                still_billing: kept.map((k) => k.ip),
+            };
+        },
+        wizard_publisher_check_words: () => fakeCheckWords(f),
         wizard_set_operator_nickname: () => null,
         wizard_get_helper_ip: () => '198.51.100.7',
         wizard_set_helper_ip: () => null,
@@ -928,6 +1018,7 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
             opened = null;
             return p;
         },
+        release_opened_file: () => true,
         share_text: () => null,
     };
     // The network test (lib/netTestCommands.ts) and its publisher half,

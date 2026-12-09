@@ -142,52 +142,83 @@ type postAnswer struct {
 
 // Post sends one update. It tries the front, then plain, and returns
 // the route that carried it.
+//
+// Failures say how far they got, for the publish result's sent and
+// answered (freshness.NotSent, freshness.Refused). Anything before the
+// first request is NotSent. A refusal is marked Refused only when no
+// earlier route ended with no answer: a route whose answer was lost may
+// have stored this very update, so a later refusal does not prove the
+// script lacks it. "stale" is never Refused for the same reason (the
+// script may hold this update from the lost route). When every route
+// ended with no answer the error is left unmarked: the script may hold
+// it. A 5xx, or an answer that is not from Daal's script, is left
+// unmarked too: only a 4xx or the script's own refusal is proof.
 func (n Network) Post(ctx context.Context, execURL string, writeKey []byte, seq uint64, blob []byte) (viaFront bool, err error) {
 	slot, err := slotOf(execURL, writeKey)
 	if err != nil {
-		return false, err
+		return false, freshness.NotSent(err)
 	}
 	body, err := UpdateBody(writeKey, slot, seq, blob)
 	if err != nil {
-		return false, err
+		return false, freshness.NotSent(err)
 	}
 	var last *Failure
+	lost := false // a route ended with no answer
+	refused := func(err error) error {
+		if lost {
+			return err
+		}
+		return freshness.Refused(err)
+	}
 	for _, r := range routes {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, execURL, bytes.NewReader(body))
 		if err != nil {
-			return false, err
+			if lost {
+				return false, last
+			}
+			return false, freshness.NotSent(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := n.client(r).Do(req)
 		if err != nil {
 			last = fail(ReasonUnreachable, "%s: %v", r.name, scrubURL(err.Error()))
+			lost = true
 			continue
 		}
 		raw, rerr := readBounded(resp.Body)
 		resp.Body.Close()
 		if rerr != nil {
 			last = fail(ReasonUnreachable, "%s: %v", r.name, rerr)
+			lost = true
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
+			// Only a 4xx proves the update was turned away. A 5xx
+			// can be an error page sent after the script stored the
+			// update, so it is left unmarked.
+			if resp.StatusCode/100 == 4 {
+				return r.front, refused(fail(ReasonNotDeployed, "HTTP %d", resp.StatusCode))
+			}
 			return r.front, fail(ReasonNotDeployed, "HTTP %d", resp.StatusCode)
 		}
 		var a postAnswer
 		if err := json.Unmarshal(raw, &a); err != nil {
 			// A sign-in page or an editor error: the address is
 			// not a web app open to anyone running this script.
+			// Left unmarked: an error page can also follow a run
+			// that stored the update.
 			return r.front, fail(ReasonNotDeployed, "the answer is not from Daal's script")
 		}
 		if !a.OK {
 			switch a.Error {
 			case "refused":
-				return r.front, fail(ReasonRefused, "the script has a different write key")
+				return r.front, refused(fail(ReasonRefused, "the script has a different write key"))
 			case "stale":
 				return r.front, fail(ReasonStale, "the script already holds update %d", a.Seq)
 			case "full":
-				return r.front, fail(ReasonFull, "the script's store is full")
+				return r.front, refused(fail(ReasonFull, "the script's store is full"))
 			default:
-				return r.front, fail(ReasonNotDeployed, "the script answered %q", a.Error)
+				return r.front, refused(fail(ReasonNotDeployed, "the script answered %q", a.Error))
 			}
 		}
 		return r.front, nil
@@ -384,11 +415,11 @@ func (b *Backend) PublicURL() string { return b.cfg.ExecURL }
 func (b *Backend) Put(ctx context.Context, doc []byte) error {
 	blob, err := b.Container(doc)
 	if err != nil {
-		return err
+		return freshness.NotSent(err)
 	}
 	seq, err := DocSequence(doc)
 	if err != nil {
-		return err
+		return freshness.NotSent(err)
 	}
 	_, err = b.cfg.Network.Post(ctx, b.cfg.ExecURL, b.cfg.WriteKey, seq, blob)
 	return err

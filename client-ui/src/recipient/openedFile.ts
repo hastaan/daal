@@ -1,10 +1,17 @@
-// openedFile.ts — a file handed to Daal by Android ("Open with Daal",
-// "Share to Daal").
+// openedFile.ts — a file handed to Daal by Android ("Open with Daal").
 //
 // The shell stages the file the way stage_picked_file does and keeps its
 // path for the UI:
 //   take_opened_file() -> string | null   the path, once; then null
 //   event "daal://opened-file" { path }    one arriving while Daal runs
+//   release_opened_file({ path }) -> bool  the page is done with it
+//
+// A staged copy may hold a person's connection secrets, and a file left
+// on a seized phone is evidence (UX-16). So the page that showed it
+// releases it as soon as its add sheet closes, is replaced by another
+// file, or the page goes away (`useReleaseOpenedFile`), instead of
+// leaving it until the next launch. The shell removes only files in its
+// own staging folder.
 //
 // One listener for the whole app, and the path goes to ONE page: the
 // most recently mounted subscriber (Home, or Files when it is open).
@@ -102,6 +109,29 @@ async function start() {
     }
 }
 
+/** Ask the shell to remove a staged file now. Never throws: an older
+ *  shell has no such command, and then the next launch clears it. */
+export function releaseOpenedFile(path: string | undefined | null): void {
+    if (!path) return;
+    try {
+        void invoke<unknown>('release_opened_file', { path }).catch(() => {
+            /* an older shell, or a plain browser */
+        });
+    } catch {
+        /* no shell at all */
+    }
+}
+
+/** Release the opened file this page is showing once it stops showing
+ *  it: the sheet closed (path gone), another file took its place, or
+ *  the page unmounted. The same path shown again keeps its file. */
+export function useReleaseOpenedFile(path: string | undefined): void {
+    useEffect(() => {
+        if (!path) return;
+        return () => releaseOpenedFile(path);
+    }, [path]);
+}
+
 /** Receive files handed to Daal while this component is mounted. The
  *  newest mounted caller gets each one; a file that arrived before any
  *  caller mounted is handed to the first one. */
@@ -141,6 +171,14 @@ export function useOpenedFileSheet(sheetOpen: boolean, open: (path: string) => v
         }
         openRef.current(path);
     });
+    // The page goes away with files still waiting: nobody will show
+    // them, so their staged copies go now (review 2C-R1).
+    useEffect(
+        () => () => {
+            for (const p of queue.current.splice(0)) releaseOpenedFile(p);
+        },
+        [],
+    );
     return useMemo(
         () => ({
             /** The sheet reports whether it is in the middle of something. */

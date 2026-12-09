@@ -255,6 +255,7 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
                         // unfinished relay stays resumable from the list.
                         rootBack={view.from === 'list' ? toList : undefined}
                         onRestore={() => setView({ k: 'restore', from: 'wizard' })}
+                        onBackup={() => setView({ k: 'backup' })}
                     />
                 )}
 

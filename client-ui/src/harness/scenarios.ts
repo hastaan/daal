@@ -315,6 +315,8 @@ export interface Scenario {
      *  JSON (`outcome`, `retry_after_s`, `drill`). Absent: the check
      *  answers as an engine without it would. */
     backupCheck?: unknown;
+    /** The erase is refused by the engine (UX-26). */
+    panicWipeFails?: boolean;
     /** Taps on a plain scenario (no fake shell), after the screen that
      *  shell/harnessStart.ts opens has drawn (driver.ts runPlainDrive). */
     steps?: DriveStep[];
@@ -334,7 +336,10 @@ export type DriveStep =
      *  a notice stays up after the next tap, a hand-off waits. */
     | { keep: true | number }
     /** Developer mode on or off for this page from here (driver.ts). */
-    | { dev: boolean };
+    | { dev: boolean }
+    /** Press and keep holding (a pointer down with no release) for `ms`:
+     *  the erase button's five-second hold. */
+    | { hold: string; ms: number };
 
 /** What the fake shell holds, and how to reach the screen. */
 export interface FakeShell {
@@ -352,7 +357,7 @@ export interface FakeShell {
     /** What importing pasted text or a finished QR scan answers
      *  (`partial`: imported, but one way in the file is not usable
      *  on this phone). */
-    importVerdict?: 'imported' | 'partial' | 'trust' | 'refused' | 'changed';
+    importVerdict?: 'imported' | 'partial' | 'trust' | 'trust_no_words' | 'refused' | 'changed';
     /** The engine did not start (`engine_status` says so): Home's first
      *  notice (MUST KEEP 16). */
     engineDown?: boolean;
@@ -363,6 +368,12 @@ export interface FakeShell {
     picked?: string;
     /** The file Android handed over ("Open with Daal"), taken once. */
     opened?: string;
+    /** The relay's check words from the shell (`long`: seven letters
+     *  each, the layout's worst case). */
+    words?: 'normal' | 'long';
+    /** The relay was set up before the words changed: its page shows
+     *  "Your check words changed" once. */
+    wordsChanged?: boolean;
     /** URL parameters other harness fakes read (`backup=stale`). */
     params?: Record<string, string>;
     /** The network test's pretend engine (harness/netTestFake.ts). */
@@ -1297,14 +1308,6 @@ export const SCENARIOS: Scenario[] = [
         connection: { ...CONN_BASE, state: 'disconnected' },
     },
 
-    // --- Vault unlock ---
-    {
-        id: 'vault-locked',
-        title: 'Vault · locked',
-        screen: 'modal',
-        connection: { ...CONN_BASE, state: 'disconnected' },
-    },
-
     // --- Publisher wizard (Phase C) ---
     // The old seven-step wizard is three steps now (C7.8); these ids
     // open the nearest step.
@@ -1506,6 +1509,22 @@ export const SCENARIOS: Scenario[] = [
         connection: { ...CONN_BASE, state: 'disconnected' },
         steps: [{ click: 'btn:erase' }],
     },
+    {
+        // UX-26: the engine refused the erase. The sheet says so, stays
+        // open, and offers "Retry".
+        id: 'settings-erase-failed',
+        title: 'Settings · the erase could not be confirmed',
+        screen: 'settings',
+        initialRoute: '/settings',
+        connection: { ...CONN_BASE, state: 'disconnected' },
+        panicWipeFails: true,
+        steps: [
+            { click: 'btn:erase' },
+            { type: 'btn:erase-word', text: 'erase' },
+            { hold: 'btn:erase-hold', ms: 5600 },
+            { waitFor: 'css:[data-testid="erase-failed"]' },
+        ],
+    },
 
     // --- Publisher, on the fake shell (publisherFake.ts) ---
     ...pub(
@@ -1523,6 +1542,31 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-list-restored',
             title: 'Relay list · just restored from a backup',
         }, { params: { backup: 'notice' } }),
+    // Design-2G S1: old addresses an address move kept, on the card.
+    // build/finish/wave-2/harness-how.md.
+    ...pub(
+        {
+            id: 'pub-relay-kept-wait',
+            title: 'Relay list · a kept old address, not yet safe to give back, and a spare one',
+        }, { params: { kept: 'wait' } }),
+    ...pub(
+        {
+            id: 'pub-relay-kept-wait-confirm',
+            title: 'Relay list · "Give it back anyway" asks first',
+        }, {
+            params: { kept: 'wait' },
+            steps: [
+                { waitFor: 'css:[data-testid="kept-addresses"]' },
+                { click: 'btn:kept-give-back-anyway' },
+                { waitFor: 'css:[data-testid="confirm-body"]' },
+                { sleep: 300 },
+            ],
+        }),
+    ...pub(
+        {
+            id: 'pub-relay-kept-safe',
+            title: 'Relay list · a kept old address that is safe to give back, and a spare one',
+        }, { params: { kept: 'safe' } }),
     ...pub(
         {
             id: 'pub-relay-list-empty',
@@ -1761,6 +1805,21 @@ export const SCENARIOS: Scenario[] = [
         }, { params: { move: 'undone_leaked' }, steps: ADDRESS_FAILED }),
     ...pub(
         {
+            id: 'pub-address-done-held',
+            title: 'Address change · result: the old address was kept, the note is not confirmed',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'held' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-undone-leaked-id',
+            title: 'Address change · failed and undone; the new address could not be given back (its id is named)',
+        }, { params: { move: 'undone_leaked_id' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-not-recorded-told',
+            title: 'Address change · failed but stands, not recorded; the update went out, the previous address is kept',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_recorded_told' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
             id: 'pub-address-not-recorded',
             title: 'Address change · failed but stands, not recorded; the previous address still billing',
         }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_recorded' }, steps: ADDRESS_FAILED }),
@@ -1878,6 +1937,54 @@ export const SCENARIOS: Scenario[] = [
             title: 'Person · the send sheet',
         }, {
         steps: [...OPEN_RELAY, { click: 'btn:person-send', nth: 0 }],
+    }),
+    // Wave 2, lane 2C (build/finish/wave-2/harness-how.md).
+    ...pub(
+        {
+            // UX-28: the send sheet's check words, seven letters each in
+            // both languages (the layout's worst case).
+            id: 'pub-send-words-long',
+            title: 'Person · the send sheet, seven-letter check words',
+        }, {
+        words: 'long',
+        steps: [...OPEN_RELAY, { click: 'btn:person-send', nth: 0 }, { waitFor: 'css:[data-testid="send-words"]' }],
+    }),
+    ...pub(
+        {
+            // WORDS-mismatch: a relay set up before the words changed.
+            id: 'pub-words-changed',
+            title: 'Relay page · "Your check words changed", once',
+        }, {
+        wordsChanged: true,
+        params: { backup: 'last' },
+        steps: [...OPEN_RELAY, { waitFor: 'css:[data-testid="check-words-changed"]' }],
+    }),
+    ...pub(
+        {
+            // SD-3: a live relay that was never backed up.
+            id: 'pub-relay-not-backed-up',
+            title: 'Relay page · not backed up',
+        }, {
+        params: { backup: 'never' },
+        steps: [...OPEN_RELAY, { waitFor: 'css:[data-testid="backup-card"]' }],
+    }),
+    ...pub(
+        {
+            // PB-21: no plain key file without developer tools.
+            id: 'pub-danger-no-plain-key',
+            title: 'Relay page · Danger zone, no plain key file',
+        }, {
+        params: { backup: 'last' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            // PB-21: developer tools on, the plain key file is there.
+            id: 'pub-danger-plain-key-dev',
+            title: 'Relay page · Danger zone, developer tools on',
+        }, {
+        params: { backup: 'last' },
+        steps: [{ dev: true }, ...OPEN_RELAY, { click: 'btn:danger-zone' }, { scroll: 'btn:recovery-key' }],
     }),
     // "New files for everyone" (publisher/refile/): the question, then
     // the list after the files were made, the first one handed over.
@@ -2108,6 +2215,20 @@ export const SCENARIOS: Scenario[] = [
     }),
     ...pub(
         {
+            // SD-3: the done screen's backup line, with the words.
+            id: 'pub-wizard-3-done-backup',
+            title: 'Wizard · 3 relay ready, "not in a backup yet"',
+        }, {
+        relays: 'none',
+        steps: [
+            ...WIZARD_TO_EXTRAS,
+            { click: 'key:wiz.plan.next' },
+            { waitFor: 'key:wiz.build.done.eyebrow' },
+            { scroll: 'css:[data-testid="wizard-backup"]' },
+        ],
+    }),
+    ...pub(
+        {
             id: 'pub-wizard-3-add-first',
             title: 'Wizard · 3 done → "Add the first person"',
         }, {
@@ -2247,12 +2368,21 @@ export const SCENARIOS: Scenario[] = [
     ], { importVerdict: 'trust', picked: 'content://downloads/Maman.sbp' }),
     ...rcp(
         {
-            // Android "Open with Daal" / "Share to Daal" from a
-            // messenger: Home opens the check by itself.
+            // Android "Open with Daal" from a messenger: Home opens the
+            // check by itself.
             id: 'rcp-opened-file',
             title: 'Opened from a messenger · new publisher',
         }, 'connection', [{ waitFor: 'btn:trust-yes' }], {
         importVerdict: 'trust',
+        opened: '/staging/opened/opened-7f3a.sbp',
+    }),
+    ...rcp(
+        {
+            // H1: the engine gave no check words. No question, only "No".
+            id: 'rcp-trust-no-words',
+            title: 'Opened from a messenger · no check words to show',
+        }, 'connection', [{ waitFor: 'btn:trust-no' }], {
+        importVerdict: 'trust_no_words',
         opened: '/staging/opened/opened-7f3a.sbp',
     }),
     ...rcp(
@@ -2266,7 +2396,9 @@ export const SCENARIOS: Scenario[] = [
     ...rcp(
         {
             id: 'rcp-opened-text',
-            title: 'Shared to Daal · text that is not a Daal file',
+            // Daal is no longer in the share menu for text (decision 3);
+            // a text that comes anyway is refused like a paste.
+            title: 'Opened text that is not a Daal file',
         }, 'connection', [{ sleep: 900 }], {
         opened: '/staging/opened/opened-7f3a.txt',
     }),

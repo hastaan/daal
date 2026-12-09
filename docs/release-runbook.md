@@ -1,92 +1,97 @@
-# Release runbook — from this tree to a phone
+# Release runbook: from this tree to a phone
 
-Written 2026-11-19 at the close of the release-ready wave. It is for the
-OWNER: every step here needs something only the owner has (the release
-key, the GitHub account, the cloud account that is billed, the phone).
-Nothing in it has been done yet. Do the steps in order; each one says what
-"pass" looks like, and what to do when it does not.
+A procedure to follow again for each release, by the OWNER and the LEAD.
+Every step needs something only they have: the release key, the APK key
+store, the GitHub account, the billed hosting account, the phones.
 
-Every command is run from the repository root unless it says otherwise:
+Rewritten 2026-12-05 (finish plan, wave 2). The first version walked
+through relay-v1.5.1 as a one-time event; that release and relay-v1.6.0
+are both published and pinned. The next relay release is **relay-v1.7.0**
+(finish plan, wave 3). Where this page says `$TAG`, use the tag being cut.
+
+Run every command from the repository root:
 
 ```
-cd /home/nima/Projects/daal
+cd /path/to/daal
 ```
 
-**The one command that publishes anything is step 8.** Steps 1–7 prepare
-and prove the commit that has to be pushed right after it; nothing before
-step 8 leaves this machine.
+**The keys never live in this folder.** The release key and the APK key
+store are kept outside the project (moved out 2026-12-04). Commands below
+take their paths from you each time: `DAAL_RELEASE_KEY` for the relay
+release key, and the APK script asks for the key store path and its
+password when it runs. Never write a key, a password or a
+`keystore.properties` with a password into a tracked file. A password
+that was ever written into a tracked file stays in the history: change it.
 
-Why the order matters, once: a relay downloads three programs at first
-boot and checks each against a hash and a signature compiled into the app
-(`publisher/deploy/cloudinit/artifacts.go`). The app in this tree speaks a
-newer management protocol than the programs the tree currently pins, so
-until the pin moves **this tree cannot build a working relay at all**, and
-the pre-push hook is red on purpose (`release` world, `STOPPED at
-provision`). The release (step 8) and the pin bump (steps 3–7, 10) fix
-that together.
+The parts:
+
+1. A relay release, and the pin commit that goes with it.
+2. The commit, for reference.
+3. The APK.
+4. A fresh relay.
+5. The phone checklist: `docs/phone-checklist.md`, section "Release
+   check" (it used to be Part 5 of this page).
+
+For the family relays, the order of switches and files is in
+`docs/family-relay-recipe.md`. Follow it; a file made too early can never
+learn where to look for updates.
+
+Why the order of Part 1 matters: a relay downloads three programs at its
+first boot and checks each against a hash and a signature compiled into
+the app (`publisher/deploy/cloudinit/artifacts.go`). The pins and the
+published files must agree, so the upload comes before the push (CI
+downloads the published tag), and a tag that is pinned anywhere is never
+uploaded to again (`tools/release/README.md`, "Rules").
 
 ---
 
-## Part 1 — The release, and the commit that goes with it
+## Part 1: a relay release
 
-### 1. Commit the wave, check the machine
+Skip Part 1 when nothing changed under `cmd/daal-relay-mgmt/`,
+`cmd/daal-relay-health/` or `publisher/deploy/health/` since the last
+release. Then only Part 3 is needed.
 
-The wave itself must be committed before you start, on a branch (not
-`main`), and **not pushed yet**: the pre-push hook fails on it alone, by
-design. It is pushed together with the pin-bump commit in step 10.
-
-```
-git switch -c release-ready-wave
-git add -A
-git status --short             # read it: only source, specs, docs, tests
-git commit -m "Release-ready wave: authenticated bootstrap, token v2 bound to relay and request, honest connect states"
-```
-
-Then:
+### 1. Check the machine and the branch
 
 ```
-go version                     # must print: go version go1.26.8 linux/amd64
-gh auth status                 # must be logged in to the account that owns hastaan/daal
-ls -l release-keys/release.key release-keys/android-device-signing.jks
-git status --short | wc -l     # 0
-git branch --show-current      # release-ready-wave
+TAG=relay-v1.7.0                # the tag you are cutting
+go version                      # the toolchain of the last release: see dist-release/<last tag>/toolchain.txt
+gh auth status                  # logged in to the account that owns the code repository
+git status --short | wc -l      # 0: everything committed
+git branch --show-current       # a release branch, not main
+ls -l "$DAAL_RELEASE_KEY"       # the release key, outside the project folder
 ```
 
-The Go version is part of the result: the same source under another Go
-patch release gives different bytes and therefore different pins. If
-`go version` prints anything else, stop and install go1.26.8, or accept
-that every hash below will differ from the ones proven on 2026-11-19
-(then step 7 is the first proof of those bytes — that is allowed).
+relay-v1.5.1 and relay-v1.6.0 were built with go1.26.8. The same source
+under another Go patch release gives other bytes and so other pins. That
+is allowed, but then step 7 is the only proof those bytes have.
 
-### 2. Stage the candidate (uploads nothing)
+### 2. The release script for this tag
 
-```
-bash tools/release/relay-v1.5.1.sh
-cat dist-release/relay-v1.5.1/toolchain.txt
-sha256sum dist-release/relay-v1.5.1/*-linux-amd64
-```
+Each release has its own script: `tools/release/<tag>.sh`. If
+`tools/release/$TAG.sh` does not exist yet, copy the newest one, change
+`TAG` and `MIRROR_TAG`, and rewrite its "WHAT MOVED" comment. In
+`tools/release/pin-bump.py` set `OLD` to the last pinned tag and `NEW` to
+`$TAG`, and set `RELEASED_FINDINGS` to the rig entries this release
+fixes (empty if none). Commit both. (Wave 3 of the finish plan may turn
+this into one script with a tag argument; if it did, use that and its
+`--help`.)
 
-It builds `daal-relay-health` and `daal-relay-mgmt` from this tree, takes
-`sing-box` 1.13.12 from the checked tarball in `tools/vendor/`, signs all
-three with `release-keys/release.key`, and writes the new pins to
-`dist-release/relay-v1.5.1/artifacts.snippet.go`.
-
-Pass: the script ends with `Staged under …/dist-release/relay-v1.5.1
-(nothing was uploaded)`. With go1.26.8 and no change under
-`cmd/daal-relay-mgmt/`, `cmd/daal-relay-health/` or
-`publisher/deploy/health/` since 2026-11-19, the three hashes are:
+### 3. Stage the candidate (uploads nothing)
 
 ```
-989e848637725005fdac7f1d3fa3d6eeb16992c5e0a68789da96b6b3fde06ea2  sing-box-1.13.12-linux-amd64
-407581d6b583d5d55f477b473087ed6e6cab65e6b9b88a0ba8eb1b196a76d055  daal-relay-health-0.1.0-linux-amd64
-4f13e4538e5299c35ecd648c48754790d3859fac6b03695aecda42354e61f9de  daal-relay-mgmt-0.1.0-linux-amd64
+bash tools/release/$TAG.sh
+cat dist-release/$TAG/toolchain.txt
+sha256sum dist-release/$TAG/*-linux-amd64
 ```
 
-Different hashes for the two `daal-relay-*` files mean the source or the
-toolchain changed since. That is not an error; it means the proof in
-step 7 is the only proof those bytes have.
+Pass: the script ends with `Staged under …/dist-release/$TAG (nothing was
+uploaded)`. It builds `daal-relay-health` and `daal-relay-mgmt` from this
+tree, takes `sing-box` from the checked tarball in `tools/vendor/`, signs
+all three with the key at `DAAL_RELEASE_KEY`, and writes the new pins to
+`dist-release/$TAG/artifacts.snippet.go`.
 
-### 3. Apply the pin bump (edits files; commits nothing)
+### 4. Apply the pin bump (edits files, commits nothing)
 
 ```
 python3 tools/release/pin-bump.py
@@ -94,387 +99,327 @@ gofmt -w publisher/deploy/cloudinit/artifacts.go
 git diff --stat
 ```
 
-What it changes — check each with the command beside it:
+What moves, and how to check it, is in `tools/release/README.md`, "The
+pin bump" (steps 1 to 4 there). The quick check that the pins went in:
 
-| what | where | check |
-|---|---|---|
-| the three pins (hash, signature, download addresses for `relay-v1.5.1` and `relay-v1.5.1-mirror`) | `publisher/deploy/cloudinit/artifacts.go` | `for f in dist-release/relay-v1.5.1/*.sha256; do grep -c "$(cat $f)" publisher/deploy/cloudinit/artifacts.go; done` prints three numbers, none of them 0 |
-| constant flips to `true` | `publisher/deploy/cloudinit/artifacts.go` | `grep -n 'const PinnedMgmtServesOptInFamilies' publisher/deploy/cloudinit/artifacts.go` → `= true` |
-| its mirror flips to `true` | `client-ui/src/publisher/extraFamilies.ts` | `grep -n 'RELEASED_RELAY_SERVES_EXTRA_FAMILIES =' client-ui/src/publisher/extraFamilies.ts` → `= true;` |
-| known-findings entries deleted: `F-002`, `LC-1`, `INT-2`, `F-005` | `test-rigs/worldbox/known-findings.json` | `python3 -c "import json;print([e['id'] for e in json.load(open('test-rigs/worldbox/known-findings.json'))])"` → `['CEN-4']` |
-| every `relay-v1.5.0` → `relay-v1.5.1` | the rig (`run.sh`, `driver/run.go`, `README.md`, `repro/int2-naive-alpn-race.sh`), three Go tests, `.github/workflows/gate.yml` | `git grep -n 'relay-v1\.5\.0' -- test-rigs/worldbox/run.sh test-rigs/worldbox/driver/run.go cmd/daal-relay-mgmt/singbox_mux_test.go publisher/deploy/cloudinit/template_test.go publisher/deploy/providers/hetzner/cover_sni_singbox_test.go .github/workflows/gate.yml` prints nothing |
+```
+for f in dist-release/$TAG/*.sha256; do grep -c "$(cat $f)" publisher/deploy/cloudinit/artifacts.go; done
+```
+
+Pass: three numbers, none of them 0. Also edit the RELEASE COUPLING
+comment in `artifacts.go` by hand for anything this release resolves.
 
 If the script stops with a message, nothing it had not yet written was
-touched: read the message, do not edit around it.
+touched. Read the message; do not edit around it.
 
-Also edit by hand, in `publisher/deploy/cloudinit/artifacts.go`, the
-RELEASE COUPLING comment: the OPT-IN FAMILIES note is resolved by this
-release (write the date).
-
-### 4. Re-pin the cloud-init golden
-
-The rendered cloud-init embeds the pins, so its golden hash moves with
-them. The test prints the new value; this puts it in place:
+### 5. Re-pin the cloud-init golden
 
 ```
 OUT=$(cd publisher/deploy && go test ./cloudinit/ -run TestRender_GoldenSHA256 2>&1)
 OLD=$(printf '%s\n' "$OUT" | sed -n 's/.*want \([0-9a-f]\{64\}\).*/\1/p')
 NEW=$(printf '%s\n' "$OUT" | sed -n 's/.*got \([0-9a-f]\{64\}\) want.*/\1/p')
-echo "old=$OLD new=$NEW"       # both must be 64 hex characters
+echo "old=$OLD new=$NEW"        # both must be 64 hex characters
 sed -i "s/$OLD/$NEW/" publisher/deploy/cloudinit/template_test.go
 (cd publisher/deploy && go test ./cloudinit/)
 ```
 
-Then add one dated comment line above `want` in `TestRender_GoldenSHA256`
-saying why it moved ("2026-MM-DD: relay-v1.5.1 pin bump").
+Add one dated comment line above `want` in `TestRender_GoldenSHA256`
+saying why it moved. Pass: `ok  daal/publisher/deploy/cloudinit`. The
+same run checks every staged file against its pinned signature
+(`TestArtifacts_AllSigsVerifyAgainstPubkey`).
 
-Pass: `ok  daal/publisher/deploy/cloudinit`. With the hashes of step 2 the
-new value is
-`141280b3108d0127d75b83879095857235ae63b8305519712538b928f18de9e4`.
-That same test run also verifies every staged file against its pinned
-signature (`TestArtifacts_AllSigsVerifyAgainstPubkey`).
+### 6. Mark the findings, run the tests
 
-### 5. Mark the findings
-
-In `test-rigs/worldbox/FINDINGS.md`:
-
-* index table "Open": move `F-002`, `F-005` and `REL-1` to the "Fixed"
-  table (status: "fixed — released as relay-v1.5.1, <date>"); update the
-  two counts in the table headings;
-* rows `LC-1`, `INT-2`, `BOOT-1`, `FAM-4`, `LC-3`: replace "rides the
-  re-release" / "fixed in the tree" with "released as relay-v1.5.1";
-* the sections `## REL-1`, `## F-002`, `## F-005`, `## BOOT-1`: add
-  "(released <date>)" to the heading;
-* the "Repo state" line near the top.
-
-In `docs/backlog-post-45.md` §13: tick **TW-1**.
-
-### 6. Unit tests, every module
+Mark what this release fixes in `test-rigs/worldbox/FINDINGS.md` and in
+`docs/backlog-finish.md`. Then:
 
 ```
-./daal test
+tools/heavy.sh --wait-max 900 ./daal test
 ```
 
-Pass: ends without `FAIL`. Two tests exist only for this commit and fail
-on half of it: `TestPinnedMgmtOptInGateMatchesThePin` (pin without the
-constant, or the reverse) and the `extraFamilies` test (the TypeScript
-mirror).
+Pass: ends without `FAIL`.
 
 ### 7. Prove the candidate before anything is uploaded
 
 ```
-./daal e2e full
-./daal e2e full
+tools/heavy.sh --wait-max 900 ./daal e2e full
 ```
 
-The rig's "pinned" box now downloads from `dist-release/relay-v1.5.1/`
-through a lab mirror and verifies the real hashes and the real signature.
+Run it twice. The rig's "pinned" box downloads from `dist-release/$TAG/`
+through a lab mirror and checks the real hashes and the real signature.
 
-Pass, both times:
+Pass, both times: `RESULT: PASS`, exit status 0, no row saying
+`STOPPED`, `release.lifecycle` and `release.all-families` pass for every
+family, and the only `KNOWN` lines are the ones in
+`test-rigs/worldbox/known-findings.json`.
 
-* last lines: `RESULT: PASS — <n> checks; nothing unexpected (1 known
-  finding(s) reproduced, listed above)` and exit status 0;
-* the first table has **no** row saying `STOPPED`; rows `release.lifecycle`
-  and `release.all-families` show `pass` under all seven families;
-* the only `KNOWN` line is `CEN-4`; no `KNOWN [F-002|LC-1|INT-2|F-005]`.
+If it is red: fix the cause, go back to step 3 (a change under the three
+relay folders changes the pins), and repeat. Do not go on.
 
-(Proven on 2026-11-19 on a scratch copy of the tree with exactly steps 3–4
-applied — see `docs/backlog-post-45.md` §13 for the numbers.)
-
-If it is red: fix the cause, go back to step 2 (any change under
-`cmd/daal-relay-mgmt/`, `cmd/daal-relay-health/` or
-`publisher/deploy/health/` changes the pins), and repeat. Do not go on.
-
-### 8. Publish — THE release command
+### 8. Publish: THE release command
 
 ```
-cp dist-release/relay-v1.5.1/artifacts.snippet.go /tmp/snippet.proven.go
-bash tools/release/relay-v1.5.1.sh --upload
-diff /tmp/snippet.proven.go dist-release/relay-v1.5.1/artifacts.snippet.go && echo SAME-BYTES
+cp dist-release/$TAG/artifacts.snippet.go /tmp/snippet.proven.go
+bash tools/release/$TAG.sh --upload
+diff /tmp/snippet.proven.go dist-release/$TAG/artifacts.snippet.go && echo SAME-BYTES
 ```
 
-What it uploads, to the public repository `hastaan/daal`, as two GitHub
-releases with the same six files each — tags **`relay-v1.5.1`** and
-**`relay-v1.5.1-mirror`**:
+It uploads two GitHub releases, `$TAG` and `$TAG-mirror`, each with the
+three programs and their `.sig` files. Nothing else: no source, no key,
+no app. Older tags are not touched and must stay published: relays and
+builds pin them.
+
+Pass: `SAME-BYTES` is printed, and each file downloaded back from both
+tags has the staged hash:
 
 ```
-sing-box-1.13.12-linux-amd64                 sing-box-1.13.12-linux-amd64.sig
-daal-relay-health-0.1.0-linux-amd64          daal-relay-health-0.1.0-linux-amd64.sig
-daal-relay-mgmt-0.1.0-linux-amd64            daal-relay-mgmt-0.1.0-linux-amd64.sig
-```
-
-Nothing else: no source, no key, no app. `relay-v1.5.0` and
-`relay-v1.5.0-mirror` are not touched and must stay published.
-
-Pass: `SAME-BYTES` is printed (the script rebuilds before uploading; the
-rebuilt pins must be the ones step 7 proved). Then check what the world
-now gets:
-
-```
-for f in sing-box-1.13.12-linux-amd64 daal-relay-health-0.1.0-linux-amd64 daal-relay-mgmt-0.1.0-linux-amd64; do
-  for tag in relay-v1.5.1 relay-v1.5.1-mirror; do
-    printf '%s  %s/%s\n' "$(curl -fsSL "https://github.com/hastaan/daal/releases/download/$tag/$f" | sha256sum | cut -d' ' -f1)" "$tag" "$f"
+for f in $(cd dist-release/$TAG && ls *-linux-amd64); do
+  for t in $TAG $TAG-mirror; do
+    printf '%s  %s/%s\n' "$(curl -fsSL "https://github.com/<owner>/<repo>/releases/download/$t/$f" | sha256sum | cut -d' ' -f1)" "$t" "$f"
   done
 done
-cat dist-release/relay-v1.5.1/*.sha256
+cat dist-release/$TAG/*.sha256
 ```
 
-Pass: each downloaded hash equals the staged one for that file, on both
-tags.
+If `SAME-BYTES` is not printed, or a hash differs: **do not push.**
+Nothing pins the tag yet, so it is still safe to find the cause and run
+this step again. After step 10 the tag is frozen for good: new bytes need
+a new tag, never a second upload.
 
-If `SAME-BYTES` is not printed, or a downloaded hash differs: **do not
-push.** Nothing pins the new tag until step 10, so it is still safe to
-find the cause and run this step again. After step 10 the tag is frozen
-for good: a later change of bytes needs a new tag (copy the script, bump
-`TAG`), never a second upload.
+(Finish plan, queue step 11: relay-v1.7.0 also goes to the new code
+repository and to a second host that is not GitHub. Wave 3 writes those
+steps here.)
 
 ### 9. Commit the pin bump
 
 ```
 git add -A
-git status --short             # the files of steps 3–5, nothing else
-git commit -m "Pin relay-v1.5.1: token v2, authenticated bootstrap, /identity, opt-in families on the box"
+git status --short              # the files of steps 2 to 6, nothing else
+git commit -m "Pin $TAG"
 ```
 
-### 10. Push (upload first, push second — CI downloads the published tag)
+### 10. Push (upload first, push second)
 
 ```
-bash tools/hooks/pre-push      # must end: pre-push: all checks passed.
-git push -u origin release-ready-wave
+tools/heavy.sh --wait-max 900 git push -u origin "$(git branch --show-current)"
 ```
 
-Open the pull request, wait for the `gate` workflow to be green, merge.
-
-Pass: the hook prints no `✗`; the rig table has a `release` row with
-`pass` cells, not `STOPPED`.
+The pre-push hook runs the gate. Open the pull request, wait for the
+`gate` workflow to be green, merge.
 
 ---
 
-## Part 2 — What the follow-up commit contains (reference)
+## Part 2: what the pin commit holds (reference)
 
 One commit (step 9). A test or the rig fails on any half of it alone.
 
 | item | file | value comes from |
 |---|---|---|
-| `V15Artifacts`, `V2Artifacts` (hash, signature, two addresses × 3 files) | `publisher/deploy/cloudinit/artifacts.go` | `dist-release/relay-v1.5.1/artifacts.snippet.go`; single values: `cat dist-release/relay-v1.5.1/<file>.sha256` and `cat dist-release/relay-v1.5.1/<file>.sig.hex` |
-| `PinnedMgmtServesOptInFamilies = true` | same file | fixed |
-| `RELEASED_RELAY_SERVES_EXTRA_FAMILIES = true` | `client-ui/src/publisher/extraFamilies.ts` | fixed |
-| delete entries `F-002`, `LC-1`, `INT-2`, `F-005` | `test-rigs/worldbox/known-findings.json` | fixed list; `CEN-4` stays |
-| `relay-v1.5.0` → `relay-v1.5.1` in 8 files | listed in `tools/release/pin-bump.py` (`TAGGED`) | fixed |
-| `want` in `TestRender_GoldenSHA256` | `publisher/deploy/cloudinit/template_test.go` | step 4 |
-| findings and backlog marks | `test-rigs/worldbox/FINDINGS.md`, `docs/backlog-post-45.md` | step 5 |
+| the pins (hash, signature, two addresses for each of three files) | `publisher/deploy/cloudinit/artifacts.go` | `dist-release/$TAG/artifacts.snippet.go` |
+| the rig entries this release fixes, deleted | `test-rigs/worldbox/known-findings.json` | `RELEASED_FINDINGS` in `pin-bump.py` |
+| the old tag replaced by `$TAG` | the files in `TAGGED` of `tools/release/pin-bump.py` | fixed list |
+| `want` in `TestRender_GoldenSHA256` | `publisher/deploy/cloudinit/template_test.go` | step 5 |
+| findings and backlog marks | `test-rigs/worldbox/FINDINGS.md`, `docs/backlog-finish.md` | step 6 |
 
 ---
 
-## Part 3 — Native libraries, APK, signature
+## Part 3: the APK
 
-Do this AFTER step 9. The publisher library inside the APK carries the
-pins; one built before the pin bump provisions relays that cannot be
-managed.
+After a relay release, do this AFTER step 9: the publisher library inside
+the APK carries the pins, and one built before the pin bump sets up
+relays from the old pins.
 
 ### 11. Environment
 
 ```
-export ANDROID_HOME=/home/nima/Android/sdk
-export JAVA_HOME=/home/nima/Android/jdk21
-export ANDROID_NDK_HOME=/home/nima/Android/android-ndk-r27
+export ANDROID_HOME=$HOME/Android/sdk
+export JAVA_HOME=$HOME/Android/jdk21
+export ANDROID_NDK_HOME=$HOME/Android/android-ndk-r27
 export NDK_HOME=$ANDROID_NDK_HOME
 export PATH=$JAVA_HOME/bin:$PATH
 ```
 
-### 12. Rebuild the native libraries
+Stop Gradle daemons after the build (`./gradlew --stop` in
+`client-shell/tauri/src-tauri/gen/android`, or kill the leftover Java
+process). This laptop has frozen under parallel builds.
 
-`npm run android:build` rebuilds none of these. Skipping this step ships
-an old engine and old pins inside a new app.
+### 12. Build with the APK script
 
-```
-bash tools/build-engine-android.sh       # libdaalcore.so + libcronet.so, 3 ABIs, about a minute
-bash tools/build-deploy-android.sh       # libdaal_deploy.so, about 15 s
-bash tools/check-engine-so-manifest.sh
-bash tools/check-deploy-so-manifest.sh
-```
+First, line 1 of `bundle/go/publisher/wordlists/STATUS` says `approved`.
+If it says `candidate`, stop: the owner has not approved the check-word
+lists (decision 5), and a family build waits for that. The script
+refuses too. Only for a test build that no family gets, set
+`DAAL_ALLOW_CANDIDATE_WORDS=1`; the files are then named `...-test-...`.
 
-This is not optional for a release that changes a helper verb or the
-creds JSON the app writes. Wave 1 (2026-11-22) needs all three rebuilt
-together: `users-share-links` ("Links for other apps") exists only in a
-rebuilt `daal-deploy` / `libdaal_deploy.so`, and an older helper answers
-it as an unknown verb (the person sees only "Couldn't make the links");
-`users-pack-sbp[x]` must report `"update_secret"`, or no person is
-recorded as holding the update secret and the standby code stays plain;
-and the engine library must carry the wrapped-code check of
-`engine_standby_key`. On the desktop the same holds for the `daal-deploy`
-binary beside the app.
-
-Pass: both checks end without an error. `check-deploy-so-manifest.sh`
-fails if the library does not contain every hash and signature of
-`artifacts.go` — the thing that goes wrong when this step is skipped. To
-see it yourself:
+Commit first. A release from a tree with uncommitted changes is refused
+(`DAAL_APK_ALLOW_DIRTY=1` overrides it), so the commit id shown in
+Settings names the build. `tools/release/build-apk.sh --dry-run` runs
+every check that needs no compile; run it before the build.
 
 ```
-strings client-shell/tauri/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libdaal_deploy.so \
-  | grep -c "$(cat dist-release/relay-v1.5.1/daal-relay-mgmt-0.1.0-linux-amd64.sha256)"
+tools/heavy.sh --wait-max 900 tools/release/build-apk.sh
 ```
 
-Pass: prints `1` or more.
+`npm run android:build` alone is not a release build: it rebuilds none of
+the native libraries and, with no key store, signs with the Android
+debug key while still calling the file "release". The script
+(`tools/release/build-apk.sh`, finish plan wave 2) does the whole
+sequence and stops at the first thing that is wrong:
 
-### 13. Tell the build which key to sign with
+* it asks for the key store path and its password, and never writes them
+  into the tree;
+* it rebuilds the engine library (`libdaalcore.so`, `libcronet.so`) and
+  the publisher library (`libdaal_deploy.so`) and runs both manifest
+  checks (`tools/check-android-so-manifest.sh`,
+  `tools/check-deploy-so-manifest.sh`);
+* it checks that the merged Android manifest turns Android backup off;
+* it builds one APK per processor (64-bit and 32-bit ARM), not the large
+  universal file;
+* it refuses an APK signed with the debug key, and prints each file's
+  size and SHA-256;
+* it refuses to run while a `keystore.properties` sits in
+  `gen/android`, because that keeps a password in the project folder.
 
-**Only `release-keys/android-device-signing.jks`.** The phone's installed
-Daal is signed with it. An APK signed with any other key — including the
-debug key the build falls back to silently, and
-`gen/android/daal-phase45-test.jks`, which looks right and is not — is
-refused with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and the only way past
-that is to uninstall the app, which **destroys the operator database**:
-the relay records and the keys that manage every relay. Never uninstall.
+Pass: two files in `dist-release/apk/<version>-<commit>/`,
+`daal-<version>-<commit>-arm64.apk` and `daal-<version>-<commit>-arm32.apk`,
+each with its size and SHA-256 printed and written to `SHA256SUMS` there.
+
+`tools/release/build-apk.sh --compile-only` rebuilds the arm64 libraries
+and builds one arm64 APK signed with the key store given (a throwaway
+one is fine; the debug key is refused), checks it, then deletes it.
+Agents use it as a compile check. See `tools/release/build-apk.sh
+--help` for the rest.
+
+Which file to send: the 64-bit ARM file (`arm64-v8a`) fits almost every
+phone from the last eight years. The 32-bit file (`armeabi-v7a`) is only
+for an old phone that refuses the first.
+
+### 13. Check the signature before the file goes anywhere
 
 ```
-cat > client-shell/tauri/src-tauri/gen/android/keystore.properties <<'EOF'
-keyAlias=daal
-password=daaltest
-storeFile=/home/nima/Projects/daal/release-keys/android-device-signing.jks
-EOF
+$ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs <the APK the script printed> | grep 'SHA-256'
 ```
 
-(The file is git-ignored. Without it the release build is signed with the
-Android debug key and still says "release".)
-
-### 14. Build the APK
-
-```
-(cd client-shell/tauri && npm run android:build)
-```
-
-Pass: `Finished 1 APK at: …/app-universal-release.apk` (and an `.aab`).
-
-### 15. Check the signature before the file goes anywhere
-
-```
-APK=client-shell/tauri/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-$ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK" | grep 'SHA-256'
-```
-
-Pass — exactly this digest:
+Pass, exactly:
 
 ```
 Signer #1 certificate SHA-256 digest: 6026ec39c12cedc3112c9693b6cd2e6ba9c502fcb3716ee43261890977bb4796
 ```
 
-Anything else (in particular `c1024abe…`, the debug key): do not install.
-Fix step 13 and rebuild.
+That is the key the phones' Daal is signed with. Anything else (in
+particular `c1024abe…`, the debug key): do not install. An APK signed
+with another key is refused with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
+and the only way past that is to uninstall, which **destroys the
+operator database**: the relay records and the keys that manage every
+relay. Never uninstall the publisher's phone's Daal.
 
-### 16. Install as an UPDATE
+### 14. Install as an UPDATE over real state (SD-2)
+
+Before installing, the phone holds the previous build with real state:
+at least one relay that is live (its page says "Working, as far as this
+phone can tell.") and a person's file imported on the other phone that
+connects.
 
 ```
-adb install -r "$APK"
+adb -s <phone serial> install -r <the APK>
 ```
 
 Pass: `Success`.
 
-* `INSTALL_FAILED_UPDATE_INCOMPATIBLE` → wrong key. Go back to step 15.
+* `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: wrong key. Back to step 13.
   **Do not uninstall.**
-* `INSTALL_FAILED_VERSION_DOWNGRADE` → the installed app has a higher
-  version number. Raise `version` in
-  `client-shell/tauri/src-tauri/tauri.conf.json`, rebuild from step 14.
+* `INSTALL_FAILED_VERSION_DOWNGRADE`: the installed app has a higher
+  version. Raise `VERSION` and `version` in
+  `client-shell/tauri/src-tauri/tauri.conf.json` together, rebuild.
   **Do not uninstall.**
 
-Open the app once. Pass: it opens, and the relays and connections that
-were there before are still listed (they will be dead or refused — the
-old relays are gone; that is expected and is checklist line P3).
+Then, on the phone (release check rows R1 to R4 in
+`docs/phone-checklist.md`):
+
+* the app opens on its existing state: the same relays and people are
+  listed;
+* the version line at the bottom of Settings shows the new version;
+* the live relay's page opens and "Check now" says "Working, as far as
+  this phone can tell.";
+* on the person's phone, the file it already held still connects
+  ("Connected"), with no new file.
+
+If the relay list is empty after the update, stop: do not set anything
+up again, do not uninstall. Keep the phone as it is and capture
+`adb -s <serial> logcat -d`. An empty list after an update happened once
+(a state folder move, SD-1) and the rig cannot see it.
 
 ---
 
-## Part 4 — A fresh relay
+## Part 4: a fresh relay
 
-Every relay must be created new. There is no upgrade path: a relay's
-software and its service files are written once, at first boot, and a
-relay built before step 8 cannot be managed by this app.
+A relay cannot be upgraded. Its programs and service files are written
+once, at its first boot. A relay set up from older pins keeps them for
+its life; to get a new relay release onto it, rebuild it or set up a new
+one, and every person on it needs a new file.
 
-This step rents a server. It bills from the moment it is created until it
-is deleted.
+Setting up a relay rents a server. It bills from the moment it is
+created until it is deleted.
 
-### 17. Clear out what the phone still lists
+### 15. Set it up
 
-In the app: **Relays** → each old relay → remove → **Remove from Daal
-only** (the servers no longer exist). If you are not sure a server is
-gone, look in the cloud provider's console first; "Delete the server too"
-is the choice when it still exists.
+In the app: **Publisher**, **New relay**, the hosting key, a plan.
+Keep the app open and the screen on until it finishes. For a family
+relay, follow `docs/family-relay-recipe.md` from here.
 
-### 18. Provision
+Pass: the setup reaches its finished screen and the relay is listed.
 
-In the app: **Relays → + New relay**, the provider token, a plan and
-region. Leave "More ways to connect" closed for the first relay (line P13
-of the checklist makes a second one with a switch on).
+If you press Cancel during the build, Daal asks "Cancel this setup?" and
+"Cancel and delete" removes the server and everything Daal made for it.
 
-Keep the app open and the screen on until it finishes. If the app is
-killed half-way, **do not simply retry**: look in the provider's console
-first and delete any half-made server and its SSH key, or you pay for two.
+If the app is killed half-way (swiped away, phone restarted), do NOT
+start a new setup from scratch. Open the unfinished relay: the setup
+card checks the hosting account first ("Checking your hosting account…")
+and says what it finds. Choose by what it says:
 
-Pass: the wizard reaches its finished screen and the relay is listed.
-This is the first time the authenticated bootstrap, token v2 and
-`/identity` run against a real server.
+* "A server for this relay is already running and costing money …":
+  "Finish setting up on this server" (no second server is rented), or
+  "Delete this server".
+* "Your server finished setting up while the app was closed.":
+  "Continue" saves it; nothing new is rented.
+* "No server has been rented yet. Starting will rent one.": "Start".
+* "We couldn't check your hosting account, so a server may still be
+  costing money.": fix what it names (internet, key) and "Check again"
+  before anything else.
 
-Known ways to fail, and what each means:
+Still look in the hosting company's console once afterwards: a server
+named for this relay should exist exactly once, or not at all. A killed
+setup followed by a retry is not yet proven to leave at most one server
+(finish plan, wave 5, KILL-RETRY).
+
+Known ways a first setup fails:
 
 | message contains | meaning |
 |---|---|
-| `does not recognise this provisioning secret` | the server downloaded the OLD health program: the app was built before the pin bump, or step 12 was skipped |
-| `artifact verification failed` | the pins in the app do not match what is published: step 8's download check, then step 12 |
-| `401` / `malformed token` on the first recipient | the server runs the old management program: same causes |
+| `does not recognise this provisioning secret` | the server downloaded an older health program: the app was built before the pin bump, or the APK script was not used |
+| `artifact verification failed` | the pins in the app do not match what is published: check step 8's download, then rebuild with step 12 |
+| `401` / `malformed token` on the first person | the server runs an older management program: same causes |
 
-In each case: delete the server (provider console, or the app's "Delete
-the server too"), fix the cause, start again at the step named.
+In each case delete the server (the relay's "Delete the server too", or
+the console), fix the cause, start again.
 
-### 19. First recipient
+### 16. First person
 
-**Recipients → + Add** → your own Daal address (the phone's, or a second
-device's). Save / show the file and import it under **Network → + Add**.
+On the relay: **Add a person**, make their file, send it, import it on
+the other phone. Pass: "File added", and the relay's ways to connect are
+listed (four on a default relay).
 
-Pass: "Imported." and the relay's routes appear (four on a default
-relay).
+### 17. Removing a relay
+
+**Delete the server too** removes the server and what Daal made with it,
+and the result says, add-on by add-on, what was removed and what still
+bills. Then look in the console: no server and no SSH key of this relay
+are left. "Remove from Daal only" is for a server that no longer exists.
 
 ---
 
-## Part 5 — Phone checklist
+## Part 5: the phone checklist
 
-One relay from Part 4, the phone, and the provider's console in a browser
-(to power the server off and on). Tick each line; write down the exact
-words on screen for any line that does not pass. "Freeze" means the app
-stops answering touches or Android shows "isn't responding".
-
-| # | do | pass |
-|---|---|---|
-| **P1** | Tap Connect on a route of the new relay | "Checking the connection…" for a moment, then "You're connected." Open a website: it loads. Not "Reached the server, but the server itself cannot reach the internet" (that would mean the built-in check targets are unreachable from this server — write down the provider and region). |
-| **P2** | Disconnect | "Press to connect." within a second. |
-| **P3** | On **Network**, tap Connect on a route that was on the phone before the update (made by the old app) | Refused in words: "This file was made by an older version of Daal. Ask the person who gave it to you for a new one." Not silence, not "engine call returned -1". |
-| **P4** | Same as P3, but first connect on the new relay and leave it connected | The same sentence appears, and the new route stays connected. |
-| **P5** | Power the server OFF in the provider's console. Tap Connect | "Checking the connection…", then within about 8 seconds "Could not connect on this route. Try another one." No freeze at any point. The headline must NOT fall back to a bare "Press to connect." with no reason. |
-| **P6** | Right away, tap Connect on the same route again (Connection page: the button opens the recovery sheet; use **Network → Connect** on that route) | "This route failed a little while ago, so Daal is giving it a rest. Try another route, or try this one again in a few minutes." |
-| **P7** | Wait until P6's rest is over (5 minutes), tap Connect, and tap the button again while it says "Checking the connection…" | The button reads "Cancel" during the check; after the tap the check stops at once, "Press to connect.", no freeze, no error left behind. |
-| **P8** | Power the server ON, wait a minute, connect (P1 again). Then power it OFF while connected | Within about a minute: "Connection lost. Trying again…". The button offers Disconnect; tapping it stops the retrying and returns to "Press to connect." |
-| **P9** | Power the server ON. Android settings: Private DNS **Off**. Connect on the **naive** route; open a site you have not opened today, by name | The page loads. |
-| **P10** | Still on naive: make a one-minute voice call in any messenger (calls are UDP) | Sound in both directions. Note anything unusual about delay or battery. |
-| **P11** | If you have Tor bridges: **Network → + Add → Add Tor bridges**, connect on tor, Private DNS still off, open a site by name | The page loads (tor may take minutes to connect the first time; the headline stays on "Checking the connection…" meanwhile and Cancel works). |
-| **P12** | Leave naive connected for a day of normal use. Then: `adb logcat -b crash -d > crash.txt; grep -i -c -e libdaalcore -e libcronet crash.txt` | Prints `0`: no crash entry names `libdaalcore.so` or `libcronet.so`. |
-| **P13** | **Relays → + New relay**, open "More ways to connect": the three switches can now be turned on (before the release they were locked with "Not available yet"). Turn one on, provision, add yourself, import | The extra route is in the list and P1 passes on it. Delete this second server afterwards ("Delete the server too") and confirm in the provider's console that it is gone. |
-| **P14** | On the first relay: add a second recipient, then Revoke them | Both succeed; no message containing `401` or `unauthorized`. |
-| **P15** | On the first relay: Danger zone → "Change this relay's disguise" → ↻ Change disguise | It finishes; the result says in words who needs a new file ("Nobody is cut off…", or one of the other verdict sentences) — not "every file you have handed out is dead". Then P1 still passes with the file you already hold, on a route other than the disguised one. |
-| **P16** | After P15: rebuild your own file on the Recipients screen, import it, connect on naive | "You're connected." (the server's certificate followed the new disguise). |
-| **P17** | After P16, import the file from step 19 again (the old one) | Either "Imported." with a list titled "Some ways to connect are not in this file", each line in plain words, or a plain refusal. Whatever appears must be a sentence of the app's — never raw text from inside the file, never a code. Write down what you saw: this line has not been seen on any screen yet. |
-| **P18** | Any time a connect ends with "The network is too slow right now to finish connecting. Try again in a moment." or "Reached the server, but the server itself cannot reach the internet…" | The main button says Connect and a tap tries the SAME route again (it does not open the recovery sheet). Cannot be forced on demand; tick it if it happens. |
-| **P19** | Whole session | The app never froze and Android never offered "Close app / Wait". |
-
-When you are done testing and do not want to keep the relay: remove it
-with **"Delete the server too"** and confirm in the provider's console
-that no server and no SSH key are left.
-
-### What a failed line means
-
-* P1 fails on every route, right after provisioning → Part 4's table.
-* P5 or P7 freezes → the Android threading change does not hold on a real
-  device; capture `adb logcat -d > logcat.txt` and keep the file.
-* P5 ends on a bare "Press to connect." → the service's teardown is still
-  erasing the reason; capture the diagnostics export from the app.
-* P9 loads on Private DNS "Automatic" and not on "Off" → name lookups on
-  naive (FAM-1 / TW-8).
-* P12 shows a crash → INT-1 is not fixed on Android; keep the full
-  `adb logcat -b crash -d` output.
+Moved to `docs/phone-checklist.md`, section "Release check". Run it on
+both phones after every APK that goes to anyone, in English and in
+Persian.

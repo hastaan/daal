@@ -72,14 +72,18 @@ Canonical regressions:
 - `core/abi/lifecycle_test.go::TestLifecycleEventDiagnosticsAbsentBeforeFirstFire`
 - `core/abi/lifecycle_test.go::TestLifecycleEventDoesNotBumpSessionEpoch`
 
-The iOS gomobile artifact (`Libbox.xcframework`) is built with:
+The engine ships only as the C-shared library (`-tags cshared`); on
+Android it is built by `tools/build-engine-android.sh`. The iOS gomobile
+artifact (`Libbox.xcframework`) was to be built with:
 
 ```
 gomobile bind -target=ios -iosversion=15.0 -tags ios \
   -ldflags='-s -w' -o client-ios/Libbox.xcframework ./core/abi
 ```
 
-Documented in `specs/ios-build-v1.md`.
+Documented in `specs/ios-build-v1.md`. Not buildable from this tree
+(2026-12-05): `client-ios/` does not exist here and 26 of the gomobile files
+under `core/abi/` are removed (finish plan wave 2, BD-GOMOBILE).
 
 Phase 3A additions:
 
@@ -130,7 +134,9 @@ Phase 3B additions:
   (high-risk users; hard rule per
   `specs/push-rendezvous-v1.md`). Persists in secrets KV
   under `push_rendezvous_enabled`. Push device-token setting
-  is gomobile-only and NEVER round-trips through cshared.
+  was gomobile-only and NEVER round-trips through cshared. The
+  gomobile facade is removed (finish plan wave 2), so no build sets
+  a push device token today.
 
 `engine_export_diagnostics` widens additively at 3B with:
 `rendezvous_priority: [string]` (always present; the active
@@ -1337,9 +1343,11 @@ caller passes the URL into `subscription_add` once; thereafter it lives
 only in the age-encrypted secret KV under
 `subscription-url:<subscription_id>`.
 
-The "list" affordance is exposed via gomobile (`SubscriptionList()`) and
-the CLI (`daal-core subscription-list`); it is not a part of the C ABI
-surface — every host already iterates a list locally if it needs one.
+The "list" affordance was exposed via gomobile (`SubscriptionList()`,
+removed with the gomobile facade in finish plan wave 2) and is still
+exposed by the CLI (`daal-core subscription-list`); it is not a part of
+the C ABI surface — every host already iterates a list locally if it
+needs one.
 
 ## Surface (Phase 1.5B — 1 added function)
 
@@ -1486,7 +1494,7 @@ Spec details: `specs/tunnel-dialer-v1.md`.
 
 | Build target | How produced | Consumer |
 |---|---|---|
-| `libbox.aar` (gomobile) | `gomobile bind -target=android -tags gomobile ./abi` | `client-android` |
+| ~~`libbox.aar` (gomobile)~~ | removed: the gomobile facade did not compile and nothing built it (finish plan wave 2, BD-GOMOBILE); `client-android` is gone too | none |
 | `libdaalcore.{so,dll,dylib}` | `go build -buildmode=c-shared -tags cshared ./cmd/libdaalcore` | Tauri desktop (Phase 1.5B) |
 | `daal-core` (CLI) | `go build ./cmd/daal-core` | developer testing on Linux/Windows |
 | `daal-soak-engine` (test rig) | `go build -tags soak ./cmd/daal-soak-engine` | Phase 1.5C blackout soak driver |

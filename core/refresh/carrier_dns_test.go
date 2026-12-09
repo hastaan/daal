@@ -144,6 +144,16 @@ func (fx *dnsFixture) publish(t *testing.T, recs map[string]net.IP, e uint64, re
 	}
 }
 
+// publishTo writes the records into a running fake resolver. Its
+// goroutine reads the map under f.mu, so the write takes the same lock
+// (go test -race).
+func (fx *dnsFixture) publishTo(t *testing.T, f *fakeResolver, e uint64, reveal bool) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fx.publish(t, f.records, e, reveal)
+}
+
 func testDNSCarrier(f *fakeResolver, waits *int) *dnsCarrier {
 	return &dnsCarrier{
 		pace: func(ctx context.Context) error {
@@ -162,7 +172,7 @@ func epochNow() uint64 { return bundle.NoteEpochAt(bundle.NoteCarrierDNS, dnsNow
 func TestDNSCarrier_GoodNote_AOnlyResolver(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}, aOnly: true})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	waits := 0
 	c := testDNSCarrier(f, &waits)
 	if !c.Usable(fx.env) {
@@ -201,7 +211,7 @@ func TestDNSCarrier_GoodNote_AOnlyResolver(t *testing.T) {
 func TestDNSCarrier_FillerIsNothingNew(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}})
-	fx.publish(t, f.records, epochNow(), false)
+	fx.publishTo(t, f, epochNow(), false)
 	notes, err := testDNSCarrier(f, nil).Fetch(context.Background(), fx.env)
 	if err != nil || len(notes) != 0 || f.count() != 6 {
 		t.Fatalf("notes %v err %v asked %d", notes, err, f.count())
@@ -211,7 +221,7 @@ func TestDNSCarrier_FillerIsNothingNew(t *testing.T) {
 func TestDNSCarrier_DroppedAnswerIsNothingNew(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}, drop: map[int]bool{3: true}})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	notes, err := testDNSCarrier(f, nil).Fetch(context.Background(), fx.env)
 	if err != nil || len(notes) != 0 {
 		t.Fatalf("notes %v err %v", notes, err)
@@ -244,7 +254,7 @@ func TestDNSCarrier_SinkholeIsNothingNew(t *testing.T) {
 func TestDNSCarrier_RateLimitedIsNothingNew(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}, refuseAt: 2})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	notes, err := testDNSCarrier(f, nil).Fetch(context.Background(), fx.env)
 	if err != nil || len(notes) != 0 || f.count() != 3 {
 		t.Fatalf("notes %v err %v asked %d", notes, err, f.count())
@@ -266,7 +276,7 @@ func TestDNSCarrier_SilentResolverIsAStrike(t *testing.T) {
 func TestDNSCarrier_PreviousEpochNeedsBudget(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}})
-	fx.publish(t, f.records, epochNow()-1, true) // the publisher missed this week
+	fx.publishTo(t, f, epochNow()-1, true) // the publisher missed this week
 	c := testDNSCarrier(f, nil)
 
 	notes, err := c.Fetch(context.Background(), fx.env)
@@ -328,7 +338,7 @@ func TestDNSCarrier_EnvResolverAndEveryoneSkipped(t *testing.T) {
 	// the People one behind it is used.
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	ev := &bundle.UpdateSecret{Audience: bundle.AudienceEveryone}
 	fx.env.Secrets = []*bundle.UpdateSecret{ev, fx.u}
 	fx.env.Resolver = f.addr
@@ -359,7 +369,7 @@ func TestDNSCarrier_Registered(t *testing.T) {
 func TestDNSCarrier_CancelledMidway(t *testing.T) {
 	fx := newDNSFixture(t, bundle.AudiencePeople)
 	f := startResolver(t, &fakeResolver{records: map[string]net.IP{}})
-	fx.publish(t, f.records, epochNow(), true)
+	fx.publishTo(t, f, epochNow(), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := testDNSCarrier(f, nil)
 	n := 0

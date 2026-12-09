@@ -385,6 +385,12 @@ func TestArtifacts_AllSigsVerifyAgainstPubkey(t *testing.T) {
 		dir = filepath.Clean("../../../dist-release/relay-v1.6.0")
 	}
 	if _, err := os.Stat(filepath.Join(dir, V2Artifacts.Artefacts[0].Name)); err != nil {
+		// ./daal test sets DAAL_REQUIRE_RELAY_ARTIFACTS=1 in CI and whenever
+		// dist-release is present. There a missing file fails: a quiet skip
+		// would leave the signatures a relay checks at boot unchecked here.
+		if os.Getenv("DAAL_REQUIRE_RELAY_ARTIFACTS") == "1" {
+			t.Fatalf("release artifacts not staged under %s, and DAAL_REQUIRE_RELAY_ARTIFACTS=1 says this check must run", dir)
+		}
 		t.Skipf("release artifacts not staged under %s", dir)
 	}
 	block, _ := pem.Decode([]byte(DaalReleasePubKeyPEM))

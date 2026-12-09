@@ -5,7 +5,7 @@ package cli
 //
 //	standby price   --token-file (--region R | --record-file F)
 //	                    the monthly price of one Floating IPv4 in the relay's location
-//	standby add     --record-file --token-file --priv-key --helper-ip [--mode sealed|open]
+//	standby add     --record-file --token-file --priv-key --helper-ip [--mode sealed|open] [--keep-fip-id ID]...
 //	                    rent (or adopt what a killed run rented), assign without
 //	                    adopting, bind on the box, check the mgmt pin and the data
 //	                    port over it; rolls back on any failure. Asks the box
@@ -14,10 +14,20 @@ package cli
 //	                    from it (exit 10, E_STANDBY_NEEDS_REBUILD)
 //	standby promote --record-file --token-file
 //	                    the standby becomes the advertised address (record only)
-//	standby remove  --record-file --token-file --priv-key --helper-ip [--skip-unbind]
+//	standby remove  --record-file --token-file --priv-key --helper-ip [--skip-unbind] [--keep-fip-id ID]...
 //	                    unbind on the box, then release every standby of this relay
 //	                    the record does not advertise; the caller has already
 //	                    signed and published a pack without it
+//
+// --keep-fip-id (add and remove, repeatable) names a Floating IP the relay
+// keeps on purpose: an old address left answering after an address move
+// until people's apps learn the new one. It is never taken for a stray,
+// so it is neither released nor adopted as the standby. An old address
+// that was once a promoted standby still carries the standby label, and
+// without this flag the stray sweep below would release it and cut off
+// everyone still connecting through it. The app passes one flag per kept
+// address, and refuses to run add or remove on a helper too old to know
+// the flag. promote and price do not take it (they sweep nothing).
 //
 // Exit status beyond 0/1/2: 3 the relay cannot bind an address at all;
 // 6 a standby could not be given back and is still billing (remove);
@@ -40,7 +50,8 @@ package cli
 //     this relay, and the next add adopts it instead of renting another
 //     (hetzner.EnsureStandby), the next remove releases it, and relay
 //     delete releases it with the relay's other addresses;
-//   - every run sweeps standbys an earlier killed run left (strays).
+//   - every run sweeps standbys an earlier killed run left (strays),
+//     except the ones named with --keep-fip-id.
 
 import (
 	"context"
@@ -83,6 +94,8 @@ type standbyProvider interface {
 	RemoveStandby(ctx context.Context, rec *provider.OperatorRecord, fipID string) (bool, error)
 	StandbyStrays(ctx context.Context, rec *provider.OperatorRecord) ([]provider.StandbyAddress, error)
 	StandbyMonthlyPrice(ctx context.Context, region string) (hetzner.StandbyPrice, error)
+	// KeepFloatingIPs names addresses that are never strays (--keep-fip-id).
+	KeepFloatingIPs(ids []string)
 }
 
 var _ standbyProvider = (*hetzner.Provider)(nil)
@@ -345,6 +358,11 @@ func readStandbyEnv(name string, args []string, stdin io.Reader, stderr io.Write
 	return env, -1
 }
 
+// keepFlag registers --keep-fip-id on fs.
+func keepFlag(fs *flag.FlagSet, into *stringList) {
+	fs.Var(into, "keep-fip-id", "a Floating IP this relay keeps on purpose (an old address still answering); never released or adopted as a stray; repeat once per address")
+}
+
 func (e *standbyEnv) wipe() {
 	if e != nil && e.priv != nil {
 		zeroBytes(e.priv)
@@ -353,13 +371,18 @@ func (e *standbyEnv) wipe() {
 
 func runStandbyAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var mode *string
+	var keep stringList
 	env, rc := readStandbyEnv("standby add", args, stdin, stderr, true, func(fs *flag.FlagSet) {
 		mode = fs.String("mode", provider.StandbySealed, "sealed (the pack carries a commitment) | open (the pack carries the address)")
+		keepFlag(fs, &keep)
 	})
 	if env == nil {
 		return rc
 	}
 	defer env.wipe()
+	// Before anything else: the provider's stray sweep and adoption
+	// must already know the kept addresses.
+	env.sp.KeepFloatingIPs(keep)
 	rec := env.rec
 	m := strings.TrimSpace(*mode)
 	if m != provider.StandbySealed && m != provider.StandbyOpen {
@@ -566,14 +589,17 @@ func runStandbyRemove(ctx context.Context, args []string, stdin io.Reader, stdou
 	pre.SetOutput(io.Discard)
 	skipPre := pre.Bool("skip-unbind", false, "")
 	_ = pre.Parse(filterFlag(args, "skip-unbind"))
+	var keep stringList
 	env, rc := readStandbyEnv("standby remove", args, stdin, stderr, !*skipPre, func(fs *flag.FlagSet) {
 		skipUnbind = fs.Bool("skip-unbind", false,
 			"release without telling the relay to drop the address; only for a relay that is gone or permanently unreachable")
+		keepFlag(fs, &keep)
 	})
 	if env == nil {
 		return rc
 	}
 	defer env.wipe()
+	env.sp.KeepFloatingIPs(keep)
 	rec := env.rec
 	out := newStandbyOut(rec)
 

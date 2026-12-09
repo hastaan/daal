@@ -34,7 +34,6 @@ import type {
     SubscriptionRow,
     ThroughputSnapshot,
     TrustDecision,
-    UnlockResult,
     UriDetectResult,
     UriImportResult,
     VersionInfo,
@@ -422,7 +421,11 @@ export class HarnessContract implements D2Contract {
 
     async setMode(_mode: ConnectionSummary['mode']): Promise<void> { /* no-op */ }
 
-    async panicWipe(): Promise<void> { /* no-op */ }
+    async panicWipe(): Promise<void> {
+        // `panicWipeFails`: the engine refuses, as on a phone where the
+        // erase did not finish (UX-26).
+        if (this.s.panicWipeFails) throw new Error('harness: the erase was refused');
+    }
 
     async exportDiagnostics(): Promise<string> {
         return this.s.rawDiagnosticsJson ?? '{"harness":true}';
@@ -491,8 +494,10 @@ export class HarnessContract implements D2Contract {
     async previewBundle(_path: string): Promise<PreviewedBundle> {
         return {
             fingerprintHex: 'aa'.repeat(16),
-            fingerprintEN: 'phoenix rescue may sky honest stone river hill',
-            fingerprintFA: 'ققنوس نجات اردیبهشت آسمان درست سنگ رود تپه',
+            // Four and four, as a phone shows them (UX-23). The trust
+            // screen never reads these: only the verdict's words count.
+            fingerprintEN: 'flow mighty thrifty picnic',
+            fingerprintFA: 'جهش سفید ملات عطر',
             fingerprintVisualDataUri:
                 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4Ii8+',
             publisherName: 'Pars Relays',
@@ -548,7 +553,6 @@ export class HarnessContract implements D2Contract {
         return '{"network_id":"harness","fresh":true}';
     }
 
-    async unlockSecrets(_pin: string): Promise<UnlockResult> { return 'not_required'; }
     async setAllowBulkCapable(_v: boolean): Promise<void> { /* no-op */ }
 
     async bootstrapStatus(): Promise<BootstrapStatus> {

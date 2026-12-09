@@ -1,0 +1,444 @@
+# Pairs that check.py warns about and that were judged and kept. One pair
+# per line: the two words, then a short note. check.py counts these apart,
+# so a new pair stands out. Remove a line here to make check.py ask again.
+#
+# Who judged: a language model that reads Persian, in all three rounds. It
+# read the two readings side by side. It did not hear them. No human ear
+# has said these pairs aloud yet. "read aloud in round two" is the wording
+# of round two and means the same thing.
+#
+# Lines that end in "For the owner's ear." are the pairs to say aloud first:
+# one sound apart, or one and a half steps apart. SAMPLE.md shows them.
+آبادی آبیاری # round three: two sounds differ
+آبپاش آبکش # round three: two sounds differ
+آبخوری آبغوره # round three: two sounds differ
+آبگوشت گوشت # round three: the short word is the end of the long one, with a whole beat in front
+آبی گلابی # round three: the short word is the end of the long one, with a whole beat in front
+آثار حصار # round three: one letter apart in spelling, said clearly apart
+آثار عصاره # round three: one letter apart in spelling, said clearly apart
+آداب شاداب # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+آرد رعد # read aloud in round two, kept
+آرد کارد # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+آستر آستین # round three: two sounds differ
+آستین ساتن # read aloud in round two, kept
+آهنگ آهنگر # round three: the long word goes on for a whole beat
+آهنگ پیشاهنگ # round three: the short word is the end of the long one, with a whole beat in front
+آهنگ هماهنگ # round three: the short word is the end of the long one, with a whole beat in front
+آهو کاهو # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+ابر عطر # round three: one middle sound differs. For the owner's ear.
+ابراز ابزار # round three: the same letters in another order, said clearly apart
+ابزار بازار # round three: two sounds differ
+اتوبان تابان # read aloud in round two, kept
+اثاثیه اساس # round three: the long word goes on for a whole beat
+احساس اساس # round three: one letter apart in spelling, said clearly apart
+ارجمند انجمن # round three: two sounds differ
+ارزش ریزش # round three: two sounds differ
+ارزش ورزش # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+اسب اسباب # read aloud in round two, kept
+اسب چسب # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+استقامت اقامت # round three: the short word is the end of the long one, with a whole beat in front
+استوار استوانه # round three: two sounds differ
+اسفناج اسفنج # round three: two sounds differ
+اسکله اسکی # round three: the long word goes on for a whole beat
+اسکناس اسکی # round three: the long word goes on for a whole beat
+اصرار افراط # round three: two sounds differ
+اصول عسل # read aloud in round two, kept
+اصول فصول # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+اغذیه تغذیه # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+افسار افسانه # read aloud in round two, kept
+الاکلنگ کلنگ # round three: the short word is the end of the long one, with a whole beat in front
+الگو النگو # round three: one letter apart in spelling, said clearly apart
+امانت عمارت # round three: two sounds differ
+املاک لاک # round three: the short word is the end of the long one, with a whole beat in front
+امید امیدوار # round three: the long word goes on for a whole beat
+امید عمود # read aloud in round two, kept
+انار انبار # round three: one sound more in the middle. For the owner's ear.
+انبار انگور # read aloud in round two, kept
+انجیر انگور # round three: two sounds differ
+انجیر زنجیر # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+اندازه انگیزه # round three: two sounds differ
+انسجام جام # round three: the short word is the end of the long one, with a whole beat in front
+انعطاف انعکاس # round three: two sounds differ
+انگشت انگشتر # round three: the long word goes on for a whole beat
+اوقات سوغات # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+اهرم هرم # round three: one letter apart in spelling, said clearly apart
+اینچ عینک # round three: one letter apart in spelling, said clearly apart
+باد بادام # read aloud in round two, kept
+باد بادبان # round three: the long word goes on for a whole beat
+باد باغ # round three: only the last sound differs. For the owner's ear.
+باد تندباد # round three: the short word is the end of the long one, with a whole beat in front
+بادام باران # round three: two sounds differ
+بادام مدام # round three: two sounds differ
+باران بریان # round three: two sounds differ
+باران دالان # round three: two sounds differ
+باران گران # read aloud in round two, kept
+بارش گالش # read aloud in round two, kept
+بازار بازارچه # round three: the long word goes on for a whole beat
+باطراوت طراوت # round three: the short word is the end of the long one, with a whole beat in front
+باغ باغدار # round three: the long word goes on for a whole beat
+باغ زاغ # round three: only the first sound differs. For the owner's ear.
+باغدار مقدار # round three: two sounds differ
+باله چاله # round three: only the first sound differs. For the owner's ear.
+باله دنباله # round three: the short word is the end of the long one, with a whole beat in front
+بخاری سوخاری # round three: only the first sound differs. For the owner's ear.
+برادر بندر # read aloud in round two, kept
+برج برگ # round three: one letter apart in spelling, said clearly apart
+برج برنج # read aloud in round two, kept
+برشته رشته # round three: the short word is the end of the long one, with a whole beat in front
+برف برگ # round three: only the last sound differs. For the owner's ear.
+برکه سرکه # round three: only the first sound differs. For the owner's ear.
+برگ گرگ # read aloud in round two, kept
+برگ گلبرگ # round three: the short word is the end of the long one, with a whole beat in front
+برنج برنز # round three: one letter apart in spelling, said clearly apart
+بریان گران # round three: two sounds differ
+بز بزرگ # read aloud in round two, kept
+بز نبض # read aloud in round two, kept
+بزرگ بزرگراه # round three: the long word goes on for a whole beat
+بزم نظم # round three: only the first sound differs. For the owner's ear.
+بغل معقول # read aloud in round two, kept
+بلال خلال # round three: only the first sound differs. For the owner's ear.
+بلال دلیل # round three: two sounds differ
+بلوط ملات # read aloud in round two, kept
+بور زنبور # round three: the short word is the end of the long one, with a whole beat in front
+بور نور # round three: only the first sound differs. For the owner's ear.
+بوستان داستان # read aloud in round two, kept
+بهار بهیار # round three: two sounds differ
+بیابان خیابان # round three: only the first sound differs. For the owner's ear.
+بیدار پدر # read aloud in round two, kept
+بیل بیلچه # round three: the long word goes on for a whole beat
+بیل زنبیل # round three: the short word is the end of the long one, with a whole beat in front
+بیل فیل # round three: only the first sound differs. For the owner's ear.
+بینی سینی # round three: only the first sound differs. For the owner's ear.
+پادری پدر # round three: two sounds differ
+پارک پارکینگ # round three: the long word goes on for a whole beat
+پارک پارو # round three: only the last sound differs. For the owner's ear.
+پارو پتو # round three: one and a half steps apart. For the owner's ear.
+پارو جارو # round three: only the first sound differs. For the owner's ear.
+پاشنه کاشانه # read aloud in round two, kept
+پاکت طاقت # round three: two sounds differ
+پاکیزگی پاکیزه # round three: the long word goes on for a whole beat
+پالتو پرتو # round three: two sounds differ
+پایتخت تخت # round three: the short word is the end of the long one, with a whole beat in front
+پایه سایه # round three: only the first sound differs. For the owner's ear.
+پدر پسر # round three: one middle sound differs. For the owner's ear.
+پدر پودر # round three: one letter apart in spelling, said clearly apart
+پرتو پرده # round three: two sounds differ
+پرده پرنده # round three: two sounds differ
+پرده پنبه # read aloud in round two, kept
+پرده نرده # round three: only the first sound differs. For the owner's ear.
+پرگار کارگر # read aloud in round two, kept
+پرنشاط نشاط # round three: the short word is the end of the long one, with a whole beat in front
+پزشک دامپزشک # round three: the short word is the end of the long one, with a whole beat in front
+پسر سپر # round three: the same letters in another order, said clearly apart
+پلاستیک لاستیک # round three: the short word is the end of the long one, with a whole beat in front
+پلک پله # round three: only the last sound differs. For the owner's ear.
+پلک پولک # read aloud in round two, kept
+پلکان پله # round three: the long word goes on for a whole beat
+پلنگ کلنگ # round three: two sounds differ
+پلنگ یوزپلنگ # round three: the short word is the end of the long one, with a whole beat in front
+پلو پله # read aloud in round two, kept
+پله ژله # round three: only the first sound differs. For the owner's ear.
+پناه پهنا # round three: two sounds differ
+پناه سرپناه # round three: the short word is the end of the long one, with a whole beat in front
+پنبه پنکه # round three: one middle sound differs. For the owner's ear.
+پنبه شنبه # round three: only the first sound differs. For the owner's ear.
+پنیر تنور # read aloud in round two, kept
+پنیر فنر # round three: two sounds differ
+پوست دوست # round three: only the first sound differs. For the owner's ear.
+پوشیدن کشیدن # round three: two sounds differ
+پوشیدن نوشیدن # round three: only the first sound differs. For the owner's ear.
+پهنا پهناور # round three: the long word goes on for a whole beat
+پیاده پیانو # round three: two sounds differ
+پیاز نیاز # round three: only the first sound differs. For the owner's ear.
+پیچ پیچک # round three: the long word goes on for a whole beat
+پیچ مارپیچ # round three: the short word is the end of the long one, with a whole beat in front
+تابان کابین # round three: two sounds differ
+تابستان تابش # round three: the long word goes on for a whole beat
+تابلو طبل # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+تافی صافی # round three: only the first sound differs. For the owner's ear.
+تالار دالان # round three: two sounds differ
+تخت سخت # round three: only the first sound differs. For the owner's ear.
+تخصص سس # round three: the short word is the end of the long one, with a whole beat in front
+تصور تصویر # round three: two sounds differ
+تعریف ردیف # round three: two sounds differ
+تعطیل مستطیل # round three: the short word is the end of the long one, with a whole beat in front
+تقاطع طاقت # round three: two sounds differ
+تکلیف لیف # round three: the short word is the end of the long one, with a whole beat in front
+تماشا تماشاچی # round three: the long word goes on for a whole beat
+تنور نور # round three: the short word is the end of the long one, with a whole beat in front
+توت خطوط # round three: the short word is the end of the long one, with a whole beat in front
+توت شاتوت # round three: the short word is the end of the long one, with a whole beat in front
+تیرگی تیره # round three: the long word goes on for a whole beat
+تیره حیرت # round three: the same letters in another order, said clearly apart
+تیره طرح # read aloud in round two, kept
+تیز میز # round three: only the first sound differs. For the owner's ear.
+ثروت صورت # read aloud in round two, kept
+جاده جعبه # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+جاودان ناودان # round three: only the first sound differs. For the owner's ear.
+جرعه گره # round three: one letter apart in spelling, said clearly apart
+جلسه لثه # round three: the short word is the end of the long one, with a whole beat in front
+جماعت جمعیت # round three: two sounds differ
+جنگل جنگلبان # round three: the long word goes on for a whole beat
+جوجه گوجه # round three: one and a half steps apart. For the owner's ear.
+جیب سیب # round three: only the first sound differs. For the owner's ear.
+جیوه میوه # round three: only the first sound differs. For the owner's ear.
+چالاک لاک # round three: the short word is the end of the long one, with a whole beat in front
+چتر شتر # round three: one letter apart in spelling, said clearly apart
+چتر عطر # round three: the short word is the end of the long one, with one sound or one cluster in front. For the owner's ear.
+چراغ چراغانی # round three: the long word goes on for a whole beat
+چرب چرخ # round three: only the last sound differs. For the owner's ear.
+چرب چسب # round three: one middle sound differs. For the owner's ear.
+چلوکباب کباب # round three: the short word is the end of the long one, with a whole beat in front
+چمن چمنزار # round three: the long word goes on for a whole beat
+چمن کمر # round three: two sounds differ
+حالت حیرت # round three: two sounds differ
+حالت علت # round three: one letter apart in spelling, said clearly apart
+حرفه حفره # round three: the same letters in another order, said clearly apart
+حریم هرم # round three: two sounds differ
+حصار حصیر # round three: two sounds differ
+حفره سفره # round three: only the first sound differs. For the owner's ear.
+حلقه علاقه # read aloud in round two, kept
+حنا هوا # round three: one middle sound differs. For the owner's ear.
+خاک خواب # round three: only the last sound differs. For the owner's ear.
+خاک لاک # round three: only the first sound differs. For the owner's ear.
+خانواده خانوار # round three: two sounds differ
+خبره خمره # round three: two sounds differ
+خردل خوردن # round three: two sounds differ
+خرس خروس # read aloud in round two, kept
+خروس دروس # round three: only the first sound differs. For the owner's ear.
+خشت خشک # round three: one letter apart in spelling, said clearly apart
+خشک خشکبار # round three: the long word goes on for a whole beat
+خلال هلال # round three: two sounds differ
+خمیده خمیر # round three: two sounds differ
+خمیده خنده # round three: two sounds differ
+خنده دنده # round three: only the first sound differs. For the owner's ear.
+خنک خوراک # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+خنک قلک # round three: two sounds differ
+خواب خوابگاه # round three: the long word goes on for a whole beat
+خواب رختخواب # round three: the short word is the end of the long one, with a whole beat in front
+خواننده راننده # round three: only the first sound differs. For the owner's ear.
+خوشمزه مزه # round three: the short word is the end of the long one, with a whole beat in front
+خیس دیس # round three: only the first sound differs. For the owner's ear.
+دالان گالن # round three: two sounds differ
+داماد دامن # round three: one and a half steps apart. For the owner's ear.
+دانه دهانه # round three: one letter apart in spelling, said clearly apart
+دانه لانه # round three: only the first sound differs. For the owner's ear.
+دانه مردانه # round three: the short word is the end of the long one, with a whole beat in front
+داور دیوار # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+دراز گراز # round three: two sounds differ
+دراور دلاور # round three: two sounds differ
+دربان دندان # round three: two sounds differ
+دربان دوربین # round three: two sounds differ
+درجه دریچه # round three: two sounds differ
+درس دروس # round three: one letter apart in spelling, said clearly apart
+درس دسر # round three: the same letters in another order, said clearly apart
+دریا دنیا # round three: two sounds differ
+دریل دلیل # round three: two sounds differ
+دریل گوریل # round three: two sounds differ
+دف دفتر # round three: the long word goes on for a whole beat
+دف صدف # round three: the short word is the end of the long one, with a whole beat in front
+دفتر رفتار # round three: one and a half steps apart. For the owner's ear.
+دکان دوگانه # round three: two sounds differ
+دکان سکان # round three: only the first sound differs. For the owner's ear.
+دکلمه عمه # round three: the short word is the end of the long one, with a whole beat in front
+دکور رکورد # round three: two sounds differ
+دلیل شلیل # round three: only the first sound differs. For the owner's ear.
+دنده دونده # round three: one letter apart in spelling, said clearly apart
+دنده نرده # round three: two sounds differ
+دود دودکش # round three: the long word goes on for a whole beat
+دود دوغ # round three: only the last sound differs. For the owner's ear.
+دوغ صندوق # round three: the short word is the end of the long one, with a whole beat in front
+ذهن ظهر # round three: one letter apart in spelling, said clearly apart
+رتبه رطب # round three: two sounds differ
+ردیف رعد # read aloud in round two, kept
+رنگ رنگین # round three: the long word goes on for a whole beat
+رنگ زرنگ # round three: the short word is the end of the long one, with a whole beat in front
+رنگ سنگ # round three: only the first sound differs. For the owner's ear.
+روپوش روکش # round three: two sounds differ
+روز نوروز # round three: the short word is the end of the long one, with a whole beat in front
+روش لواش # read aloud in round two, kept
+ریشه شیشه # round three: only the first sound differs. For the owner's ear.
+زبان زمین # read aloud in round two, kept
+زرد زردآلو # round three: the long word goes on for a whole beat
+زلف گلف # round three: only the first sound differs. For the owner's ear.
+زمین زیرزمین # round three: the short word is the end of the long one, with a whole beat in front
+زنبور زنبیل # round three: two sounds differ
+زیتون ستون # round three: two sounds differ
+زیرک زینت # read aloud in round two, kept
+زینت صنعت # read aloud in round two, kept
+ژله شعله # round three: one letter apart in spelling, said clearly apart
+ساتن ستون # round three: two sounds differ
+ساعت ساعتساز # round three: the long word goes on for a whole beat
+سالاد سالن # round three: two sounds differ
+سالاد فولاد # read aloud in round two, kept
+سالن گالن # round three: only the first sound differs. For the owner's ear.
+سایبان سایه # round three: the long word goes on for a whole beat
+سایه سیاه # read aloud in round two, kept
+سایه همسایه # round three: the short word is the end of the long one, with a whole beat in front
+سبد صعود # read aloud in round two, kept
+سپیده سفید # round three: two sounds differ
+ستون سکان # round three: two sounds differ
+سرما سرمه # round three: two sounds differ
+سرما گرما # round three: only the first sound differs. For the owner's ear.
+سس سوسیس # round three: the long word goes on for a whole beat
+سعادت صنعت # round three: two sounds differ
+سعادت عادت # round three: the short word is the end of the long one, with a whole beat in front
+سماور سمور # round three: one letter apart in spelling, said clearly apart
+سمور مصور # round three: the same letters in another order, said clearly apart
+سنگ سنگک # round three: the long word goes on for a whole beat
+سنگک فندک # round three: two sounds differ
+سوار سوارکار # round three: the long word goes on for a whole beat
+سوار فواره # round three: two sounds differ
+سوتک صورت # round three: two sounds differ
+سیاره صیاد # round three: two sounds differ
+سیاه گیاه # round three: only the first sound differs. For the owner's ear.
+سیب سیخ # round three: only the last sound differs. For the owner's ear.
+سیخ میخ # round three: only the first sound differs. For the owner's ear.
+سیمرغ مرغ # round three: the short word is the end of the long one, with a whole beat in front
+سینما سینی # round three: the long word goes on for a whole beat
+شاخه شوخی # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+شاداب شتاب # read aloud in round two, kept
+شاعر شاعرانه # round three: the long word goes on for a whole beat
+شاعر شال # read aloud in round two, kept
+شاعر شهر # read aloud in round two, kept
+شاعر شیر # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+شال یال # round three: only the first sound differs. For the owner's ear.
+شاهکار شکار # read aloud in round two, kept
+شایستگی شایسته # round three: the long word goes on for a whole beat
+شب شبدر # round three: the long word goes on for a whole beat
+شب شبنم # round three: the long word goes on for a whole beat
+شب لب # round three: only the first sound differs. For the owner's ear.
+شتاب کتاب # round three: only the first sound differs. For the owner's ear.
+شتر شرط # round three: the same letters in another order, said clearly apart
+شتر موتور # round three: only the first sound differs. For the owner's ear.
+شرافت ظرافت # round three: only the first sound differs. For the owner's ear.
+شرط شهرت # round three: one letter apart in spelling, said clearly apart
+شریک شهرک # round three: two sounds differ
+شعله قله # round three: only the first sound differs. For the owner's ear.
+شفق شوق # round three: one letter apart in spelling, said clearly apart
+شقایق قایق # round three: the short word is the end of the long one, with a whole beat in front
+شکار شکارچی # round three: the long word goes on for a whole beat
+شلوار شلوارک # round three: the long word goes on for a whole beat
+شنا شناور # round three: the long word goes on for a whole beat
+شهر شهرک # round three: the long word goes on for a whole beat
+شهر شیر # read aloud in round two, kept
+شهرت شهرک # round three: two sounds differ
+شیر شیرجه # read aloud in round two, kept
+شیر شیرمال # round three: the long word goes on for a whole beat
+شیر شیرینی # read aloud in round two, kept
+صبح صبحانه # round three: the long word goes on for a whole beat
+صحرا صحنه # read aloud in round two, kept
+صنعت صورت # read aloud in round two, kept
+صنعت فنر # round three: two sounds differ
+طبیب کباب # read aloud in round two, kept
+عاقلانه لانه # round three: the short word is the end of the long one, with a whole beat in front
+عبرت عمارت # round three: two sounds differ
+عروس عروسک # round three: the long word goes on for a whole beat
+عقیق قایق # read aloud in round two, kept
+عکس واکس # round three: one letter apart in spelling, said clearly apart
+علف علفزار # round three: the long word goes on for a whole beat
+عمده معده # read aloud in round two, kept
+عمه قابلمه # round three: the short word is the end of the long one, with a whole beat in front
+عناصر عنصر # round three: one letter apart in spelling, said clearly apart
+غذا فضا # round three: only the first sound differs. For the owner's ear.
+غروب قلاب # round three: two sounds differ
+غواص قیاس # round three: one letter apart in spelling, said clearly apart
+فتیله لطیفه # round three: the same letters in another order, said clearly apart
+فصل فصول # round three: one letter apart in spelling, said clearly apart
+فلات فلوت # round three: two sounds differ
+فلات فولاد # read aloud in round two, kept
+فلات ملات # round three: only the first sound differs. For the owner's ear.
+فلافل فلفل # round three: two sounds differ
+فلوت فولاد # round three: two sounds differ
+قاصد قاصدک # round three: the long word goes on for a whole beat
+قالی قله # read aloud in round two, kept; round three: one and a half steps apart. For the owner's ear.
+قایق لایق # round three: only the first sound differs. For the owner's ear.
+قلاب قلب # round three: one letter apart in spelling, said clearly apart
+قلاب گلابی # round three: two sounds differ
+قلب قلم # round three: one letter apart in spelling, said clearly apart
+قند قندیل # round three: the long word goes on for a whole beat
+قیف لیف # round three: only the first sound differs. For the owner's ear.
+کابین کابینت # round three: the long word goes on for a whole beat
+کارآمد کارمند # round three: two sounds differ
+کالری گالری # round three: two sounds differ
+کاوش کاهش # round three: one letter apart in spelling, said clearly apart
+کباب کمیاب # read aloud in round two, kept
+کبک کشک # round three: one middle sound differs. For the owner's ear.
+کتاب کتابدار # round three: the long word goes on for a whole beat
+کته کتیبه # round three: the long word goes on for a whole beat
+کلاه کلوخ # read aloud in round two, kept
+کلاه کوالا # round three: two sounds differ
+کمد کمدی # round three: two sounds differ
+کمد کمر # round three: one letter apart in spelling, said clearly apart
+کودک کودکانه # round three: the long word goes on for a whole beat
+کهن کهنه # round three: two sounds differ
+گاراژ گراز # round three: two sounds differ
+گربه گروه # read aloud in round two, kept
+گردش گردشگر # round three: the long word goes on for a whole beat
+گروه گره # read aloud in round two, kept
+گلف گلو # round three: one letter apart in spelling, said clearly apart
+گنج گنجینه # round three: the long word goes on for a whole beat
+گندم گندمزار # round three: the long word goes on for a whole beat
+گوشت گوشتکوب # round three: the long word goes on for a whole beat
+لب لبریز # round three: the long word goes on for a whole beat
+لب لپ # round three: one letter apart in spelling, said clearly apart
+لزوم نجوم # round three: two sounds differ
+لقمه نغمه # round three: two sounds differ
+لواش لواشک # round three: the long word goes on for a whole beat
+مادر مادرانه # round three: the long word goes on for a whole beat
+مادر مدت # round three: two sounds differ
+مادر مدیر # read aloud in round two, kept
+مادر معابر # round three: one letter apart in spelling, said clearly apart
+مارماهی ماهی # round three: the short word is the end of the long one, with a whole beat in front
+ماهی ماهیگیر # round three: the long word goes on for a whole beat
+متر معطر # round three: one letter apart in spelling, said clearly apart
+مجله محله # round three: one middle sound differs. For the owner's ear.
+مجمع مجموعه # round three: two sounds differ
+محصول محفل # round three: two sounds differ
+محضر مخزن # round three: two sounds differ
+محله مهره # read aloud in round two, kept
+مخروط مغرور # round three: two sounds differ
+مدارس مدرسه # round three: two sounds differ
+مدام مداوم # round three: one letter apart in spelling, said clearly apart
+مدت مدیر # round three: two sounds differ
+مدیر موتور # read aloud in round two, kept
+مراکز مرکز # round three: two sounds differ
+مربا معابر # round three: the same letters in another order, said clearly apart
+مرفه معرفی # round three: one letter apart in spelling, said clearly apart
+مرفه مفرح # round three: the same letters in another order, said clearly apart
+مرمت مرمر # round three: two sounds differ
+مزاح مزه # round three: one letter apart in spelling, said clearly apart
+مزارع مزرعه # round three: two sounds differ
+مزه مژه # round three: one letter apart in spelling, said clearly apart
+مساحت نصیحت # round three: two sounds differ
+مسافر مسافرت # round three: the long word goes on for a whole beat
+مسطح مفرح # round three: two sounds differ
+معجون نجوم # read aloud in round two, kept
+معرفت منفعت # read aloud in round two, kept
+معروف ملوس # read aloud in round two, kept
+معطر موتور # round three: two sounds differ
+مقالات ملاقات # round three: the same letters in another order, said clearly apart
+مقام مقیم # round three: two sounds differ
+مناظر منزل # round three: two sounds differ
+موسیر موش # round three: the long word goes on for a whole beat
+موسیقی موش # round three: the long word goes on for a whole beat
+موش هوش # round three: only the first sound differs. For the owner's ear.
+موکت نکات # round three: two sounds differ
+مویز میز # round three: one letter apart in spelling, said clearly apart
+میخ میخک # round three: the long word goes on for a whole beat
+میخ میز # round three: only the last sound differs. For the owner's ear.
+میز میزبان # read aloud in round two, kept
+ناخدا ناخن # round three: two sounds differ
+ناخدا نخود # read aloud in round two, kept
+ناخن نخود # round three: two sounds differ
+نان نانوا # round three: the long word goes on for a whole beat
+نخود نخودچی # round three: the long word goes on for a whole beat
+نرم نرمش # round three: the long word goes on for a whole beat
+نرم نظم # round three: one middle sound differs. For the owner's ear.
+نعمت نمک # round three: two sounds differ
+وحوش هوش # round three: the short word is the end of the long one, with a whole beat in front
+ورزش ورزشگاه # round three: the long word goes on for a whole beat
+همتا همراه # round three: two sounds differ
+همزن همسر # round three: two sounds differ
+هوا هواکش # round three: the long word goes on for a whole beat
+یخ یخچال # round three: the long word goes on for a whole beat

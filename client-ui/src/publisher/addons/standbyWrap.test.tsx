@@ -214,27 +214,23 @@ describe("the publisher sees which code it is sending", () => {
 
 describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
   // A switch on a relay whose files hold `mirrors` refresh addresses,
-  // answered with this note outcome. `mirrors` null: the read fails.
+  // answered with this note outcome. The answer itself says whether the
+  // files named refresh addresses (S3); `mirrors` null: it does not say
+  // (an older app). Nothing is read before the switch.
   async function switchWith(
     answer: Record<string, unknown>,
     mirrors: number | null,
     t = en,
   ) {
     ledger = [row("ready")];
-    if (mirrors != null) {
-      handlers.wizard_freshness_status = () => ({
-        endpoints: [],
-        distinct_providers: 0,
-        min_mirrors: 0,
-        pack_url: "",
-        mirrors_in_pack: Array.from({ length: mirrors }, (_, i) => `https://m${i}.example.org/f.json`),
-        pack_signed_at_unix: 1,
-      });
-    }
+    handlers.wizard_freshness_status = () => {
+      throw "the switch must not read the status first";
+    };
     handlers.wizard_addon_standby_promote = () => ({
       addon: row("promoted"),
       key: PLAIN,
       warnings: [],
+      ...(mirrors == null ? {} : { prior_pack_had_refresh_addresses: mirrors > 0 }),
       ...answer,
     });
     const m = await rig.mount(
@@ -257,12 +253,12 @@ describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
     expect(told?.textContent).toContain(en("pub.addons.standby.switch.not_told"));
   });
 
-  it("no refresh address, the first GitHub write not_written: may not have been told (T6)", async () => {
-    // The switch writes the note a second time and that answer is not
-    // returned, so "not told" could be false.
+  it("no refresh address, not_written after both writes: not told (STANDBY-SECOND-WRITE)", async () => {
+    // The wizard now folds the second write into the outcome: a write
+    // that may have gone out reads `unconfirmed`, so not_written is no.
     const told = await switchWith({ refresh_note_published: true, note_outcome: "not_written", note_reason: "rate_limited" }, 0);
-    expect(told?.getAttribute("data-told")).toBe("maybe");
-    expect(told?.textContent).toContain(en("pub.addons.standby.switch.maybe_not_told"));
+    expect(told?.getAttribute("data-told")).toBe("no");
+    expect(told?.textContent).toContain(en("pub.addons.standby.switch.not_told"));
   });
 
   it("no refresh address, the GitHub write unconfirmed: may not have been told", async () => {

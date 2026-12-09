@@ -7,15 +7,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions in this file refer to the user-visible app version recorded in
 `VERSION`. The engine ABI version (`daal-core 0.9.0+v3-share`), SBP
-spec version (`4`), and ABI symbol count (`63`) are independent — see
+spec version (`4`), and ABI symbol count (`72`) are independent — see
 `docs/build-and-release.md` for the versioning matrix.
 
-## [0.2.0] — unreleased
+## [0.3.0] — unreleased (the family test build)
 
-Everything since the v0.1.0 tag (2026-05-29). Phase 45 and the FRP-14
-publisher track shipped under the `[0.1.0] — unreleased` heading for three
-months; this section exists so the smart-route-selection work lands somewhere
-that is already true.
+Everything since the v0.1.0 tag (2026-05-29). Every phone build from
+August to December 2026 carried the number 0.2.0, so builds could not be
+told apart; 0.2.0 was never released on its own. The family test build is
+the first to carry 0.3.0, and Settings shows the build's short commit id
+beside it.
+
+### Publisher: accounts, add-ons and update notes
+
+- An Accounts page: one key each for the hosting company, Cloudflare,
+  Google and GitHub, checked when pasted, kept in the phone's key store,
+  carried by the backup and erased by the emergency wipe.
+- "More protection" on each relay: a standby address (a second address,
+  ready if the first is blocked, with a 26-character code to send
+  people), a way in through Cloudflare, and updates through Google.
+- Update notes: "Updates through GitHub" and "Updates through DNS" write
+  sealed notes where a person's phone looks when every ordinary refresh
+  address is blocked. A relay with no update mirror now writes a real
+  note that carries its signed file (wave 1), and the switch says whether
+  the last note was real or empty, and why.
+- People's files carry where to look for notes only when the switch was
+  ready before the file was made; the family recipe
+  (`docs/family-relay-recipe.md`) gives the order.
+- A person's file lives 180 days, and a stored route no longer stops
+  working by date alone.
+- Backup and restore: an encrypted backup of the publisher's relays,
+  people and keys, opened with 12 words written on paper.
+- A setup killed half way is found again: the setup journal and the
+  recovery card check the hosting account before anything new is rented,
+  and Cancel during a setup deletes what it made.
+- An address change keeps the old address when Daal cannot confirm that
+  people's apps were told about the new one (wave 2). The old address
+  keeps answering and costs money; the relay's card on the Relays page
+  lists it, says when it is safe, and gives it back when the publisher
+  presses the button. A switch to the standby lists the address it left
+  the same way.
+- An address change whose update may have reached a refresh address (no
+  answer came) now stands, with a warning, and keeps the old address.
+  Before, it was undone.
+
+### Person's phone
+
+- "Test the backup update routes" checks each place the file can get a
+  new address from, on the current network.
+- "I was sent a code": the standby code moves a file to the standby
+  address.
+- A network test, run only with the person's consent, whose report is a
+  locked file only the publisher can open.
+
+### Safe to hand over (wave 2)
+
+- One script builds the APK (`tools/release/build-apk.sh`): it rebuilds
+  the native libraries, runs their checks, builds one file per
+  processor, refuses the debug key and prints each file's SHA-256.
+- Android's own backup is turned off for the app, so its files are not
+  copied to a Google account or to a new phone.
+- Daal no longer appears in every "share text" menu; it still opens Daal
+  files.
+- The plain, unencrypted key export is only shown with developer tools
+  on; the encrypted backup is the way to keep keys.
+- Check words come from full 2048-word lists, worked out the same way on
+  the publisher's phone and on the family's phone. The same key shows
+  other words than before; compare them again once. The APK script
+  refuses a family build until the owner approves the lists.
+
+### CI
+
+- The AppVeyor pipeline is removed: it built desktop and iOS installers
+  that cannot carry traffic and ran no tests. GitHub Actions
+  (`.github/workflows/gate.yml`) runs the same gate as the pre-push hook
+  on every push to `main`, on every pull request and once a night.
 
 ### Engine / data plane
 

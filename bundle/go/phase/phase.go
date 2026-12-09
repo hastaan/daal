@@ -1,7 +1,7 @@
 // Package phase holds THE canonical RelayPack phase enum and the one
 // constant that says which phase this build ships.
 //
-// WHY THIS PACKAGE EXISTS
+// # WHY THIS PACKAGE EXISTS
 //
 // Before this package there were three independent `type Phase string`
 // declarations — `relaypackvalidate`, `core/internal/selection`, and

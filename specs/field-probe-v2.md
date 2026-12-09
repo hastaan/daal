@@ -2,6 +2,13 @@
 
 ## Status
 
+**Update 2026-12-05.** The Rust and Kotlin parts below are compiled into
+every APK built since 2026-11-20. No paper in the tree records a full run
+of the network test on a phone yet; the first rehearsal on both test
+phones is queue step 9 of `docs/backlog-finish.md` (NT-REHEARSE). The
+publisher-signed target list is still not built (finish plan wave 4,
+CANARY / TARGETS-V3). The text below is as written on 2026-11-20.
+
 Engine side built (2026-11-20): `core/fieldprobe`, `core/abi/fieldprobe*.go`,
 `bundle/go/fieldreport`, `bundle/go/envelope/report.go`, the publisher's
 `daal-deploy report-keygen` / `report-open`, and the Tauri commands

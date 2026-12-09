@@ -71,7 +71,7 @@ import { tapAllowedWithStartProblem, useEngineStartProblem } from '../lib/engine
 import RecoverySheet from '../components/RecoverySheet';
 import { useDeveloperMode } from '../lib/devMode';
 import { isolate } from '../lib/format';
-import { useOpenedFileSheet } from '../recipient/openedFile';
+import { useOpenedFileSheet, useReleaseOpenedFile } from '../recipient/openedFile';
 import type { SectionId } from '../shell/Sidebar';
 import { writeClipboardText } from '../lib/clipboard';
 
@@ -105,6 +105,8 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     const [showAddress, setShowAddress] = useState(false);
     // A file Android handed to Daal: the add sheet opens on it.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
+    // UX-16: the staged copy goes as soon as the add sheet is done with it.
+    useReleaseOpenedFile(openedPath);
     const dev = useDeveloperMode();
     const toast = useToast();
     const [busy, setBusy] = useState(false);

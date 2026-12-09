@@ -125,6 +125,11 @@ pub struct StandbyPromoteResult {
     pub note_outcome: String,
     #[serde(default)]
     pub note_reason: String,
+    /// The files people held before the switch name refresh addresses
+    /// (`PackResigned`). The screen used to read the relay's status
+    /// before the switch for this.
+    #[serde(default)]
+    pub prior_pack_had_refresh_addresses: bool,
 }
 
 /// `wizard_addon_standby_key`: show the key again after the sheet that
@@ -293,6 +298,27 @@ fn run(
         None
     };
     argv.append(&mut args);
+    // KEPT OLD ADDRESSES ARE NOT STRAYS (design-2G A3, G4). `add` and
+    // `remove` give back or adopt every Floating IP labelled as this
+    // relay's standby that the record does not name. An old address kept
+    // after a move off a promoted standby carries that label, and giving
+    // it back cuts off everyone still on it. Each kept id is named, and a
+    // helper that does not know the flag is refused rather than run
+    // without it.
+    let keep: Vec<String> = if matches!(verb, "add" | "remove") {
+        ctx.db
+            .kept_addresses(op)?
+            .into_iter()
+            .map(|k| k.fip_id)
+            .filter(|id| !id.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for id in &keep {
+        argv.push("--keep-fip-id".into());
+        argv.push(id.clone());
+    }
     let req = AddonCliRequest {
         args: argv,
         secret_files: vec![("--token-file", token.as_str())],
@@ -302,7 +328,15 @@ fn run(
     let out = ctx
         .cli
         .run_addon(req, &mut |ev| translate(op, &ev, seen, on_progress))
-        .map_err(map_cli_err)?;
+        .map_err(|e| {
+            if !keep.is_empty() && crate::cli_bridge::flag_not_defined(&e, "keep-fip-id") {
+                return coded(
+                    E_DEPLOY_TOO_OLD,
+                    "the setup helper bundled with this app cannot keep an old address apart from the standby",
+                );
+            }
+            map_cli_err(e)
+        })?;
     drop(staged);
     serde_json::from_slice(&out)
         .map_err(|e| WizardError::Subprocess(format!("standby {verb}: unreadable answer: {e}")))
@@ -1090,6 +1124,12 @@ pub fn promote(
             "this relay's record no longer names its standby address; add it again".into(),
         ));
     }
+    // The refresh addresses the files people hold name, read before the
+    // switch signs a new pack: the address the relay leaves is judged by
+    // these, not by the new pack's, which may name refresh addresses
+    // nobody polls (review RR-3, as G-3 for an address move).
+    let files_mirrors =
+        crate::commands::pack_mirror_urls(&ctx.db.get(op)?.freshness_mirrors_in_pack);
     on_progress(progress(op, "checking", "running", ""));
     let mut seen = Seen::default();
     let out = run(
@@ -1152,9 +1192,41 @@ pub fn promote(
         }),
     )?;
     addons::set_state(ctx, row.id, AddonState::Promoted)?;
+    // The address the relay left still answers and bills, and nothing
+    // gave it back (it never was): list it on the card as kept, so the
+    // person sees it and gives it back when the update is out (A11).
+    // The helper's own line that tells the person to run the release by
+    // hand goes: the card is where that happens now.
+    if !prior_fip.is_empty() {
+        let prior_ip = serde_json::from_str::<Value>(&prior_json)
+            .ok()
+            .and_then(|v| v.get("public_ip").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if !prior_ip.is_empty() {
+            let listed = ctx.db.add_kept_address(
+                op,
+                crate::operator_db::KeptAddress {
+                    kept: "standby_switch".into(),
+                    ip: prior_ip,
+                    fip_id: prior_fip.to_string(),
+                    at: (ctx.clock)(),
+                    files_mirrors: Some(files_mirrors),
+                    ..Default::default()
+                },
+            );
+            if listed.is_ok() {
+                warnings.retain(|w| !w.contains("daal-deploy floating-ip release"));
+            }
+        }
+    }
     // The update notes reveal the key now (addon_notes): the micro note
     // for phones that cannot fetch the new pack. Never fails the switch.
-    let _ = crate::addon_notes::write_relay(ctx, op);
+    // What this second write did is folded into the outcome
+    // (STANDBY-SECOND-WRITE): a note the first write could not carry may
+    // carry it now, and the screen must not say people were not told.
+    let second = crate::addon_notes::write_relay_facts(ctx, op);
+    let (note_outcome, note_reason) =
+        fold_second_write(resigned.note_outcome, resigned.note_reason, second.gittag.as_ref());
     // The row keeps the plain key; what is shown is the code to send.
     let (key, key_form, plain_key) = code_to_send(ctx, op, &key);
     Ok(StandbyPromoteResult {
@@ -1164,9 +1236,31 @@ pub fn promote(
         plain_key,
         refresh_note_published: resigned.refresh_note_published,
         warnings,
-        note_outcome: resigned.note_outcome,
-        note_reason: resigned.note_reason,
+        note_outcome,
+        note_reason,
+        prior_pack_had_refresh_addresses: resigned.prior_pack_had_refresh_addresses,
     })
+}
+
+/// The note outcome of a switch after its second write. An outcome of ''
+/// (no switch on) is never changed. A second write that carried the
+/// document makes it `written`; one that may have, when the first did
+/// not write it, makes it `unconfirmed`; anything else keeps the first.
+fn fold_second_write(
+    first: String,
+    first_reason: String,
+    second: Option<&crate::addon_notes::GittagWrite>,
+) -> (String, String) {
+    if first.is_empty() {
+        return (first, first_reason);
+    }
+    match second {
+        Some(w) if w.ok && w.had_container => ("written".into(), String::new()),
+        Some(w) if w.had_container && w.may_have_written && first != "written" => {
+            ("unconfirmed".into(), w.word.clone())
+        }
+        _ => (first, first_reason),
+    }
 }
 
 pub fn key(

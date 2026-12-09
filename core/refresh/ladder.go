@@ -1,6 +1,6 @@
 // ladder.go — the update ladder after the ordinary mirrors
 // (docs/update-ladder-v2.md §2 "Walk order after a route dies",
-// specs/update-ladder-v2.md §4).
+// specs/update-ladder-v2.md §7).
 //
 // THE WALK. 0 → 5 → 1 → 2 → 4 → 3 → (6 is not built) → the app asks
 // the person for a file or a code.

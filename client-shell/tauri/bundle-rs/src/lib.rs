@@ -16,6 +16,9 @@
 //!   `sbp.rs` had moved to `1 | 2 | 3 | 4`.)
 //! * `render_fingerprint` — hex + EN words + FA words + visual SVG
 //!   data-URI, byte-identical to `bundle.RenderFingerprint`.
+//! * `checkwords` — the four check words of a key from the real
+//!   2048-word lists (specs/fingerprint-rendering-v1.md), the same words
+//!   the Go engine shows.
 //! * `verify_rotation_chain` — placeholder; expanded in Phase 2.
 //! * `verify_revocation` — accepts the signed-revocation-list bytes
 //!   produced by `publisher.BuildSignedRevocationList`.
@@ -35,6 +38,7 @@
 //! `#![forbid(unsafe_code)]` — see `Cargo.toml`.
 
 pub mod canonical;
+pub mod checkwords;
 pub mod errors;
 pub mod fingerprint;
 pub mod manifest;
@@ -43,7 +47,9 @@ pub mod rotation;
 pub mod sbp;
 
 pub use crate::errors::Error;
-pub use crate::fingerprint::{render_fingerprint, Fingerprint, Lang, RenderedFingerprint};
+pub use crate::fingerprint::{
+    render_fingerprint, render_fingerprint_with_check_words, Fingerprint, Lang, RenderedFingerprint,
+};
 #[allow(deprecated)]
 pub use crate::manifest::verify_manifest;
 pub use crate::manifest::{

@@ -1471,6 +1471,10 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 // unbind that FAILS stops the release rather than being logged and
 // stepped over — the address stays reserved (costing money) instead of
 // being handed away while a live box still claims it.
+//
+// Refusals (exit 2, first stderr line "E_ADDRESS_IN_USE:", nothing
+// touched): an id other than the record's with the address the relay is
+// advertised on now, and the relay's standby by id or by address.
 func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("floating-ip release", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -1589,6 +1593,19 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	case id == rec.FloatingIPID:
 		releasedAddr = append(net.IP(nil), rec.PublicIP...)
 	}
+	// Two pairs are refused outright, before any provider or relay call
+	// and whatever --skip-unbind says: another id with the address the
+	// relay is advertised on now, and the relay's standby (by id or by
+	// address). The relay's unbind drops any address it bound, the
+	// current floating address and the standby included, so a wrong
+	// pair would make it drop an address people connect to. The app
+	// keeps old addresses after a move and gives them back later from a
+	// stored (id, address) pair, which is why the check lives here and
+	// not only in the app.
+	if msg := releaseInUse(rec, id, releasedAddr); msg != "" {
+		fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: %s; nothing was changed\n", msg)
+		return 2
+	}
 	if len(releasedAddr) == 0 && !*skipUnbind {
 		fmt.Fprintf(stderr, "floating-ip release: floating IP %s is not the address this record names, so its address is not "+
 			"known here and the relay cannot be told to drop it. Pass --fip-address <addr> (a rotation releasing the PRIOR "+
@@ -1652,6 +1669,25 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprintf(stderr, "floating IP %s was detached but left reserved (daal-deploy did not create it) — it is still on your account and still billing\n", id)
 	}
 	return emitRecord(rec, *recordFile, stdout, stderr)
+}
+
+// releaseInUse says why floating IP id (at addr, when known) must not be
+// released from rec's relay, or "" when it may. Releasing the record's
+// own id is allowed: that path detaches first and moves the record off
+// the address. The text names no address (stderr may be kept).
+func releaseInUse(rec *provider.OperatorRecord, id string, addr net.IP) string {
+	if id != rec.FloatingIPID && len(addr) > 0 && len(rec.PublicIP) > 0 && addr.Equal(rec.PublicIP) {
+		return fmt.Sprintf("the address given is the one this relay is advertised on now, and floating IP %s is not the one the record names for it", id)
+	}
+	if sb := rec.Standby; sb != nil {
+		if sb.FloatingIPID != "" && id == sb.FloatingIPID {
+			return fmt.Sprintf("floating IP %s is this relay's standby address; remove it with `daal-deploy standby remove`", id)
+		}
+		if len(addr) > 0 && len(sb.IP) > 0 && addr.Equal(sb.IP) {
+			return "the address given is this relay's standby address; remove it with `daal-deploy standby remove`"
+		}
+	}
+	return ""
 }
 
 func runFloatingIP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -2276,6 +2312,20 @@ type publishFreshnessResult struct {
 	// the failures — a publish that only reached one provider is
 	// reported as an error, but the operator still needs to see
 	// which one refused.
+	//
+	// Each row also says how far a failed upload got, so the app can
+	// tell a mirror that surely lacks the document from one that may
+	// hold it (freshness.PublishResult):
+	//
+	//	{"provider":"r2","url":"https://…","ok":false,"error":"r2: PUT: …","sent":true,"answered":false}
+	//
+	// sent:false is a failure before the storing request; sent:true
+	// with answered:true is a refusal the mirror answered with;
+	// sent:true with answered:false is no answer heard (the mirror may
+	// hold it). Both members are always written by this helper and are
+	// new: a reader that gets neither (an older helper) must read a
+	// failed row as "may hold". Exit status is unchanged: 1 with this
+	// result on stdout when fewer mirrors than the floor took it.
 	Published []freshness.PublishResult `json:"published"`
 }
 

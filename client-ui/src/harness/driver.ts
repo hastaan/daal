@@ -177,6 +177,15 @@ async function runStep(step: DriveStep): Promise<boolean> {
         el.scrollIntoView({ block: 'start' });
         return true;
     }
+    if ('hold' in step) {
+        const el = await waitFor(step.hold);
+        if (!el) return false;
+        const target = (el.closest(CLICKABLE) as HTMLElement | null) ?? el;
+        const Ev = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+        target.dispatchEvent(new Ev('pointerdown', { bubbles: true }));
+        await sleep(step.ms);
+        return true;
+    }
     if ('type' in step) {
         const el = await waitFor(step.type, step.nth);
         if (!el) return false;

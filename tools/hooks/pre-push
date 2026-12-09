@@ -3,12 +3,10 @@
 #
 # WHY THIS EXISTS
 #
-# There is no per-push CI. `appveyor.yml` has `branches.only` set to version
-# tags, so it is a *release packaging* pipeline: it never sees an ordinary
-# commit, and until 2026-08-17 it had no test_script at all. GitHub Actions was
-# abandoned after the account was rate-throttled (CHANGELOG "GitHub Actions is
-# no longer used"). The net effect was that nothing ran the test suite
-# automatically, ever.
+# This hook is the gate. GitHub Actions (.github/workflows/gate.yml) runs
+# this same file on every push to main, every pull request and every night,
+# so the two cannot drift. Until 2026-11 there was no per-push CI at all, and
+# nothing ran the test suite automatically, ever.
 #
 # That is not theoretical. A 2026-08-17 audit found, all accumulated silently:
 #   * a data race in core/scheduler's Stop()
@@ -21,6 +19,9 @@
 # INSTALL
 #
 #   git config core.hooksPath tools/hooks
+#
+# A clone does not carry this setting; `./daal doctor` and `./daal test`
+# warn when it is missing.
 #
 # (Repo-relative, so it is version-controlled and every clone can opt in with
 # one command. .git/hooks/ cannot be tracked.)
@@ -46,6 +47,11 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 
+# Tell ./daal this is a gate run: a missing tool that would drop a whole
+# group of tests (cargo, the Android JVM script, the engine for the ABI
+# count) is then a failure, not a warning.
+export DAAL_GATE=1
+
 fail=0
 step() {
   local name="$1"; shift
@@ -64,6 +70,13 @@ echo "pre-push: running the suite (bypass: git push --no-verify)"
 # cannot drift. See the header of ./daal.
 step "daal test"        ./daal test
 
+# Static invariants: the engine exports exactly EXPECTED_ABI calls (counted
+# in build/test/libdaalcore.so, the engine `./daal test` just built; with
+# DAAL_GATE=1 no cargo there is a failure, so that engine is always built),
+# core and bundle never import the publisher, the version pins. It ran in no
+# gate before 2026-12.
+step "daal release-check" ./daal release-check
+
 # go vet across every module. `./daal test` does not vet, and vet was red in
 # four modules for an unknown length of time.
 vet_all() {
@@ -81,11 +94,36 @@ vet_all() {
   # core's real data plane and its tests only compile under `singbox`
   # (`./daal test` runs them; this vets them).
   (cd core && go vet -tags singbox ./... ) || rc=1
+  # `cshared` is the tag every shipped engine is built with (the phone's
+  # libdaalcore.so). Until 2026-12 no gate vetted it, and a test file that
+  # did not compile under it hid every other finding there.
+  (cd core && CGO_ENABLED=1 go vet -tags cshared ./... ) || rc=1
   return $rc
 }
 step "go vet (all modules)" vet_all
 
-step "cargo test (daal-wizard)" bash -c 'cd client-shell/tauri/daal-wizard && cargo test --quiet'
+# gofmt over every Go file of ours, new files included. third_party/ holds
+# upstream copies and keeps upstream formatting.
+# A file deleted but not yet committed is still listed by git; skip it.
+# (With an if, not `[[ ]] &&`: a deleted last file would leave the loop
+# with status 1 and fail the step with no file named.)
+# A file gofmt cannot parse fails the step too.
+gofmt_all() {
+  local bad rc=0
+  bad="$(git ls-files -co --exclude-standard -- '*.go' ':!:third_party/**' ':!:**/node_modules/**' \
+           | while IFS= read -r f; do if [[ -f "$f" ]]; then printf '%s\0' "$f"; fi; done \
+           | xargs -0 -r gofmt -l)" || rc=1
+  [[ -z "$bad" && $rc -eq 0 ]] && return 0
+  if [[ -n "$bad" ]]; then
+    echo "  not gofmt-clean (fix with: gofmt -w <file>):"
+    printf '    %s\n' $bad
+  fi
+  return 1
+}
+step "gofmt" gofmt_all
+
+# (`./daal test` already runs the daal-wizard cargo tests, with the
+# publisher end-to-end tests; a second run here only cost time.)
 step "tsc + vite build"         bash -c 'cd client-ui && npm run build --silent'
 
 # The TS unit suite. `./daal test` builds client-ui but never runs
@@ -96,26 +134,40 @@ step "tsc + vite build"         bash -c 'cd client-ui && npm run build --silent'
 step "vitest (client-ui)"       bash -c 'cd client-ui && npm test --silent'
 
 # Static gates. Each exits non-zero on a real finding; check-hardcoded-strings
-# now also exits non-zero when its own dependency (ripgrep) is missing, rather
-# than printing OK and scanning nothing.
+# and check-diagnostics-redaction also exit non-zero when a tool they need is
+# missing, rather than printing OK and scanning nothing.
+#
+# A gate listed here that is missing or not executable is a FAILURE. It used
+# to be skipped without a word, so a rename or a lost permission bit removed
+# a check with no red line.
+gate() {
+  local g="$1"
+  case "$g" in
+    *.mjs) if [[ -f "$g" ]]; then step "$(basename "$g")" node "$g"; return; fi ;;
+    *)     if [[ -x "$g" ]]; then step "$(basename "$g")" "./$g"; return; fi ;;
+  esac
+  printf '\n\033[1m▶ %s\033[0m\n' "$(basename "$g")"
+  printf '\033[31m  ✗ %s is missing or not executable: this gate did not run\033[0m\n' "$g"
+  fail=1
+}
 for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh tools/check-tokens.sh tools/check-phase.sh tools/check-deploy-so-manifest.sh tools/check-engine-so-manifest.sh; do
-  [[ -x "$g" ]] && step "$(basename "$g")" "./$g"
+  gate "$g"
 done
-[[ -f tools/check-plumbing.mjs ]] && step "check-plumbing.mjs" node tools/check-plumbing.mjs
+gate tools/check-plumbing.mjs
 
 # One transport family lives in three tables in two languages with no
 # import edge between them (the pack vocabulary, the dial-capability
 # table, and the badge the user reads). The TS mirror drifted twice in
 # Wave 5 alone, and a family missing from it renders as "unhandled"
 # rather than failing, so nothing else notices.
-[[ -f tools/check-family-maturity.mjs ]] && step "check-family-maturity.mjs" node tools/check-family-maturity.mjs
+gate tools/check-family-maturity.mjs
 
 # The box→publisher credential struct is declared three times in two
 # languages with no import edge. Three separate fields have now been
 # silently dropped on that hop (mux_inbound in Wave 2, anytls_password in
 # Wave 5), each costing a whole wave, each invisible because serde and
 # encoding/json both ignore unknown keys. Nothing else can see this seam.
-[[ -f tools/check-creds-mirror.mjs ]] && step "check-creds-mirror.mjs" node tools/check-creds-mirror.mjs
+gate tools/check-creds-mirror.mjs
 
 # The L4/L6 confirm sheets decide whether their own button is pressable
 # from TS mirrors of four Go tables (the toolbox profiles, the region →
@@ -125,7 +177,7 @@ done
 # remove nothing before they delete a server for it, and the region
 # table is what stops the sheet offering a datacentre the provider does
 # not have — reprovision deletes the box before provision finds out.
-[[ -f tools/check-toolbox-profiles.mjs ]] && step "check-toolbox-profiles.mjs" node tools/check-toolbox-profiles.mjs
+gate tools/check-toolbox-profiles.mjs
 
 # Every rung of the rotation ladder is reachable from a screen, and the
 # rungs that DELETE the relay refuse before they delete it. Neither
@@ -133,7 +185,7 @@ done
 # argument, so a gate that checks commands sees one green
 # `wizard_rotate_execute` whether it drives one rung or six — which is
 # how L4, L5 and L6 sat fully coded and callable by nothing.
-[[ -f tools/check-rotation-ladder.mjs ]] && step "check-rotation-ladder.mjs" node tools/check-rotation-ladder.mjs
+gate tools/check-rotation-ladder.mjs
 
 # The QR sender has no camera in CI, so this gate tests everything up to
 # the glass: the vendored QR encoder against an independent one
@@ -142,7 +194,7 @@ done
 # what the screen would display, with frames dropped, back into the real
 # decoder. It needs go + client-ui/node_modules and exits 2 rather than
 # passing quietly if either is missing.
-[[ -f tools/check-qr-send.mjs ]] && step "check-qr-send.mjs" node tools/check-qr-send.mjs
+gate tools/check-qr-send.mjs
 
 # The end-to-end rig, quick mode (~1 minute): a whole Daal world on this
 # machine — the real provisioning verbs against a lab cloud, the real

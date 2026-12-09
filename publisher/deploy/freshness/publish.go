@@ -33,11 +33,80 @@ type Target struct {
 }
 
 // PublishResult is one target's outcome.
+//
+// Sent and Answered say how far a failed upload got, so the caller can
+// tell "this mirror surely does not hold the document" from "it may":
+//
+//	ok                          the mirror took it (sent, answered)
+//	sent:false                  failed before the request that stores it
+//	sent:true,  answered:true   the mirror answered with a refusal
+//	sent:true,  answered:false  no answer heard: the mirror may hold it
+//
+// Both are always written. A reader that gets neither (an older helper)
+// must read a failed row as "may hold".
 type PublishResult struct {
 	Provider Provider `json:"provider"`
 	URL      string   `json:"url"`
 	OK       bool     `json:"ok"`
 	Error    string   `json:"error,omitempty"`
+	Sent     bool     `json:"sent"`
+	Answered bool     `json:"answered"`
+}
+
+// PutStage says how far a failed Put got.
+type PutStage int
+
+const (
+	// PutNotSent: failed before the request that stores the document.
+	PutNotSent PutStage = iota + 1
+	// PutRefused: that request was answered, and the answer was a
+	// refusal. The mirror did not store the document.
+	PutRefused
+)
+
+// PutError is a backend's failed Put with how far it got. A backend
+// that returns any other error is read as "sent, no answer heard", the
+// safe side: the mirror may hold the document.
+type PutError struct {
+	Stage PutStage
+	Err   error
+}
+
+func (e *PutError) Error() string { return e.Err.Error() }
+func (e *PutError) Unwrap() error { return e.Err }
+
+// NotSent marks err as a failure before the storing request was sent.
+// nil stays nil.
+func NotSent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PutError{Stage: PutNotSent, Err: err}
+}
+
+// Refused marks err as a refusal the mirror answered with. nil stays nil.
+func Refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PutError{Stage: PutRefused, Err: err}
+}
+
+// putStage maps a Put error to (sent, answered).
+func putStage(err error) (sent, answered bool) {
+	if err == nil {
+		return true, true
+	}
+	var pe *PutError
+	if errors.As(err, &pe) {
+		switch pe.Stage {
+		case PutNotSent:
+			return false, false
+		case PutRefused:
+			return true, true
+		}
+	}
+	return true, false
 }
 
 // PublishAll uploads body to every target.
@@ -85,7 +154,9 @@ func PublishAll(ctx context.Context, body []byte, targets []Target) ([]PublishRe
 		}
 		seen[t.Provider] = true
 		res := PublishResult{Provider: t.Provider, URL: t.Backend.PublicURL()}
-		if err := t.Backend.Put(ctx, body); err != nil {
+		err := t.Backend.Put(ctx, body)
+		res.Sent, res.Answered = putStage(err)
+		if err != nil {
 			// The error string may carry a provider response body.
 			// It is shown to the operator on their own machine and
 			// never leaves it; the URL is not logged anywhere else.

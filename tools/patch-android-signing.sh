@@ -3,13 +3,29 @@
 # into the Tauri-generated client-shell/tauri/src-tauri/gen/android/app/build.gradle.kts.
 #
 # Tauri's `tauri android init` does not configure a release-signing
-# keystore. We patch the freshly generated file once per CI run to
-# read keystore.properties (also written by CI) and sign the release
-# APK / AAB. When keystore.properties is absent (local dev), the
-# release build falls back to the debug signing config so engineers
-# can still produce installable APKs without secrets.
+# key store. This script patches the freshly generated file so the
+# release build signs with the key store it is given, and with nothing
+# else.
 #
-# This script is idempotent; running it twice is a no-op.
+# Where the key store comes from, first match wins:
+#   1. the environment: DAAL_ANDROID_KEYSTORE (path),
+#      DAAL_ANDROID_KEYSTORE_PASSWORD, DAAL_ANDROID_KEY_ALIAS and, if the
+#      key has its own password, DAAL_ANDROID_KEY_PASSWORD.
+#      tools/release/build-apk.sh sets these, so the path and the password
+#      are never written into the tree.
+#   2. gen/android/keystore.properties (git-ignored; keyAlias, password,
+#      storeFile, optional keyPassword), the older way, kept for CI.
+#
+# With neither, the release build is left UNSIGNED. Until 2026-12-05 it
+# fell back to the Android debug key and still said "release". An APK
+# signed with the wrong key cannot be installed over the publisher's
+# Daal; the only way past that is to uninstall, which destroys the relay
+# records and the keys that manage every relay. An unsigned file cannot
+# be installed at all, so the mistake is seen at once.
+#
+# Idempotent: running it twice is a no-op. A file patched by the older
+# version of this script (marker DAAL_RELEASE_SIGNING without _V2) is
+# upgraded in place.
 
 set -euo pipefail
 
@@ -21,17 +37,15 @@ if [ ! -f "$APP_GRADLE" ]; then
   exit 1
 fi
 
-if grep -q 'DAAL_RELEASE_SIGNING' "$APP_GRADLE"; then
-  echo "patch already applied"
-  exit 0
-fi
-
-# Add Properties import after the existing imports, then inject the
-# signingConfigs and tweak the release buildType to reference it.
 python3 - "$APP_GRADLE" <<'PY'
 import re, sys, pathlib
 p = pathlib.Path(sys.argv[1])
 src = p.read_text()
+orig = src
+
+def die(msg):
+    sys.stderr.write('FATAL: %s (%s)\n' % (msg, p))
+    sys.exit(1)
 
 added = []
 if "java.io.FileInputStream" not in src:
@@ -42,6 +56,43 @@ if added:
     src = "\n".join(added) + "\n" + src
 
 PROPS_DECL = '''
+    // DAAL_RELEASE_SIGNING_V2 — wired by tools/patch-android-signing.sh.
+    // The key store comes from the environment (tools/release/build-apk.sh
+    // sets it, so no path or password is written into the tree) or else
+    // from keystore.properties (git-ignored, the older way, for CI).
+    // With neither, the release build is left UNSIGNED. It never falls
+    // back to the debug key: an APK signed with the wrong key forces an
+    // uninstall on the publisher's phone, and that destroys the relay keys.
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.exists()) {
+        FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+    }
+    fun daalSigning(env: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotEmpty() }
+            ?: (keystoreProperties[prop] as String?)?.takeIf { it.isNotEmpty() }
+    val releaseStoreFile = daalSigning("DAAL_ANDROID_KEYSTORE", "storeFile")
+    val releaseStorePassword = daalSigning("DAAL_ANDROID_KEYSTORE_PASSWORD", "password")
+    val releaseKeyAlias = daalSigning("DAAL_ANDROID_KEY_ALIAS", "keyAlias")
+    val releaseKeyPassword = daalSigning("DAAL_ANDROID_KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
+    val hasReleaseKeystore = releaseStoreFile != null && releaseStorePassword != null && releaseKeyAlias != null
+'''
+
+CREATE_RELEASE = '''        if (hasReleaseKeystore) {
+            create("release") {
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+            }
+        }
+'''
+
+SIGN_LINE = '            if (hasReleaseKeystore) { signingConfig = signingConfigs.getByName("release") }\n'
+
+# The pieces the first version of this script wrote, verbatim, so an
+# already patched file can be upgraded without running `tauri android init`.
+OLD_PROPS_DECL = '''
     // DAAL_RELEASE_SIGNING — wired by tools/patch-android-signing.sh.
     // CI writes keystore.properties before invoking `tauri android build`.
     // Local dev without secrets falls back to the debug signing config
@@ -53,8 +104,7 @@ PROPS_DECL = '''
         keystoreProperties.load(FileInputStream(keystorePropertiesFile))
     }
 '''
-
-CREATE_RELEASE = '''        if (hasReleaseKeystore) {
+OLD_CREATE_RELEASE = '''        if (hasReleaseKeystore) {
             create("release") {
                 keyAlias = keystoreProperties["keyAlias"] as String
                 keyPassword = keystoreProperties["password"] as String
@@ -63,58 +113,38 @@ CREATE_RELEASE = '''        if (hasReleaseKeystore) {
             }
         }
 '''
+OLD_SIGN_LINE = '            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")\n'
 
-# 1. Insert the keystore-properties decl at the top of the android { } block.
-src = re.sub(
-    r'(android\s*\{\s*\n)',
-    r'\1' + PROPS_DECL + '\n',
-    src,
-    count=1,
-)
-
-# 2. If a signingConfigs { } block already exists, merge our `create("release")`
-#    into it. Otherwise, append a fresh signingConfigs block right after the
-#    properties decl.
-if re.search(r'signingConfigs\s*\{', src):
-    src = re.sub(
-        r'(signingConfigs\s*\{\s*\n)',
-        r'\1' + CREATE_RELEASE,
-        src,
-        count=1,
-    )
+if 'DAAL_RELEASE_SIGNING_V2' in src:
+    pass
+elif 'DAAL_RELEASE_SIGNING' in src:
+    for old, new in ((OLD_PROPS_DECL, PROPS_DECL), (OLD_CREATE_RELEASE, CREATE_RELEASE), (OLD_SIGN_LINE, SIGN_LINE)):
+        if src.count(old) != 1:
+            die('an older signing patch is in the file but not in the form this script knows; '
+                'run `tauri android init` again (or remove gen/android) and re-run')
+        src = src.replace(old, new)
 else:
-    SIGN_BLOCK = '    signingConfigs {\n' + CREATE_RELEASE + '    }\n'
-    src = re.sub(
-        r'(// DAAL_RELEASE_SIGNING.*?\n.*?keystoreProperties\.load\(FileInputStream\(keystorePropertiesFile\)\)\s*\n\s*\}\n)',
-        r'\1' + SIGN_BLOCK,
-        src,
-        count=1,
-        flags=re.DOTALL,
-    )
-
-# 3. Hook the release buildType to use the release signing config when present.
-if 'signingConfig = signingConfigs.getByName("release")' not in src:
-    src = re.sub(
-        r'(getByName\("release"\)\s*\{\s*\n)',
-        r'\1            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")\n',
-        src,
-        count=1,
-    )
+    # 1. The key store declarations at the top of the android { } block.
+    src, n = re.subn(r'(android\s*\{\s*\n)', lambda m: m.group(1) + PROPS_DECL + '\n', src, count=1)
+    if n != 1:
+        die('no android { block')
+    # 2. Merge create("release") into an existing signingConfigs { }, or add one.
+    if re.search(r'signingConfigs\s*\{', src):
+        src = re.sub(r'(signingConfigs\s*\{\s*\n)', lambda m: m.group(1) + CREATE_RELEASE, src, count=1)
+    else:
+        anchor = 'val hasReleaseKeystore = releaseStoreFile != null && releaseStorePassword != null && releaseKeyAlias != null\n'
+        src = src.replace(anchor, anchor + '    signingConfigs {\n' + CREATE_RELEASE + '    }\n', 1)
+    # 3. The release buildType signs with it when there is one.
+    src, n = re.subn(r'(getByName\("release"\)\s*\{\s*\n)', lambda m: m.group(1) + SIGN_LINE, src, count=1)
+    if n != 1:
+        die('no release buildType')
 
 # 4. APK size reduction patches.
 #    - isShrinkResources = true: removes unused drawables, layouts, etc.
-#    - packaging block: strip the redundant libdaalcore.so from
-#      assets/resources/ (Tauri's bundle.resources copies it there for
-#      ALL platforms, but on Android we load it via JNI from lib/<abi>/
-#      so the assets copy is dead weight (~15 MB per APK).
-#    - Drop kotlin metadata that's already stripped by proguard.
+#    - packaging block: drop Kotlin metadata that is already stripped.
+#    The desktop engine Tauri copies into assets is kept out by step 5.
 SIZE_PATCH = '''            isShrinkResources = true
             packaging {
-                // Tauri's bundle.resources copies libdaalcore.so into
-                // assets/resources/ for every platform. On Android the
-                // file is loaded via JNI from lib/<abi>/ instead, so
-                // the assets copy is dead weight (~15 MB per APK).
-                resources.excludes.add("assets/resources/libdaalcore.so")
                 resources.excludes.add("META-INF/*.kotlin_module")
                 resources.excludes.add("kotlin-tooling-metadata.json")
                 resources.excludes.add("DebugProbesKt.bin")
@@ -122,16 +152,59 @@ SIZE_PATCH = '''            isShrinkResources = true
             }
 '''
 if 'isShrinkResources = true' not in src:
-    # Insert right after the signingConfig line we added in step 3, inside the release block.
-    src = re.sub(
-        r'(signingConfig = if \(hasReleaseKeystore\)[^\n]*\n)',
-        r'\1' + SIZE_PATCH,
-        src,
-        count=1,
-    )
+    src = src.replace(SIGN_LINE, SIGN_LINE + SIZE_PATCH, 1)
+# A file patched before 2026-12-08 has a line that never worked:
+# packaging.resources.excludes filters Java resources, not assets.
+OLD_ASSET_EXCLUDE = '''                // Tauri's bundle.resources copies libdaalcore.so into
+                // assets/resources/ for every platform. On Android the
+                // file is loaded via JNI from lib/<abi>/ instead, so
+                // the assets copy is dead weight (~15 MB per APK).
+                resources.excludes.add("assets/resources/libdaalcore.so")
+'''
+src = src.replace(OLD_ASSET_EXCLUDE, '', 1)
 
-p.write_text(src)
-print("patched", p)
+# 5. Keep Tauri's bundle.resources out of the APK. Tauri copies them
+#    into assets/resources/ for every platform: the desktop engine
+#    libdaalcore.so for Linux x86-64 (about 12 MB packed, a file no phone
+#    can load) and a README for developers. On Android the engine is
+#    loaded from lib/<abi>/. The family gets the APK as a chat
+#    attachment on a slow line, so every MB counts.
+#    ignoreAssetsPatterns replaces Android's default list, so that list
+#    is repeated here.
+ASSETS_PATCH = '''
+    // DAAL_NO_DESKTOP_ASSETS: wired by tools/patch-android-signing.sh.
+    // Tauri copies bundle.resources (the desktop engine for Linux, about
+    // 12 MB packed, and a README) into assets/resources/; no phone can
+    // load that engine, it uses lib/<abi>/. Kept out of the APK here.
+    // The first entries are Android's default ignore list.
+    androidResources {
+        ignoreAssetsPatterns.addAll(listOf(
+            "!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*",
+            "!CVS", "!thumbs.db", "!picasa.ini", "!*~",
+            "<dir>resources",
+        ))
+    }
+'''
+if 'DAAL_NO_DESKTOP_ASSETS' not in src:
+    src, n = re.subn(r'(android\s*\{\s*\n)', lambda m: m.group(1) + ASSETS_PATCH, src, count=1)
+    if n != 1:
+        die('no android { block')
+
+# Postconditions: the patch is whole, and nothing signs a release with the
+# debug key.
+for needle in ('DAAL_RELEASE_SIGNING_V2', SIGN_LINE, 'create("release")', 'isShrinkResources = true',
+               'DAAL_NO_DESKTOP_ASSETS', '"<dir>resources"'):
+    if needle not in src:
+        die('after the patch, missing: %s' % needle.strip())
+if re.search(r'getByName\("release"\)\s*\{[^}]*signingConfigs\.getByName\("debug"\)', src, re.S) \
+        or 'else signingConfigs.getByName("debug")' in src:
+    die('the release build still names the debug signing config')
+
+if src != orig:
+    p.write_text(src)
+    print("patched", p)
+else:
+    print("patch already applied")
 PY
 
 echo "==> done"
