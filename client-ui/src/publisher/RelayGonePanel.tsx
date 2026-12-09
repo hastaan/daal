@@ -35,13 +35,30 @@
 // apart in the CLI.
 import { useState } from 'react';
 import { Wizard } from './wizardCommands';
-import { failureBlock } from './failureText';
+import { failureKey, failureParts } from './failureText';
 import type { AccountAuditReport } from './wizardCommands';
-import { Button, Card } from '../design/primitives';
+import { Button, Card, Disclosure } from '../design/primitives';
 
 const BODY: React.CSSProperties = { fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 };
 const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 12 };
 const MONO: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 12 };
+
+/** The kind of a leftover in plain words, as data: the auditor's
+ *  kinds (provider/audit.go: server, floating-ip, ssh-key, firewall;
+ *  the harness writes primary_ip and ssh_key). An unknown kind is
+ *  shown as it came. The id goes under Details. */
+const KIND_KEY: Record<string, string> = {
+    server: 'pub.danger.gone.kind.server',
+    'floating-ip': 'pub.danger.gone.kind.address',
+    'primary-ip': 'pub.danger.gone.kind.address',
+    'ssh-key': 'pub.danger.gone.kind.key',
+    firewall: 'pub.danger.gone.kind.firewall',
+};
+
+export function kindLabel(t: (k: string) => string, kind: string): string {
+    const k = KIND_KEY[kind.replace(/_/g, '-')];
+    return k ? t(k) : kind;
+}
 
 export function RelayGonePanel({
     t,
@@ -52,7 +69,7 @@ export function RelayGonePanel({
 }) {
     const [busy, setBusy] = useState(false);
     const [report, setReport] = useState<AccountAuditReport | null>(null);
-    const [err, setErr] = useState<string | null>(null);
+    const [err, setErr] = useState<{ lines: string[]; more: string[]; raw: string } | null>(null);
 
     const run = async () => {
         setBusy(true);
@@ -60,7 +77,12 @@ export function RelayGonePanel({
         try {
             setReport(await Wizard.accountAudit(operatorId));
         } catch (e) {
-            setErr(failureBlock(t, e));
+            const p = failureParts(t, e);
+            // The panel says there is no relay, and what was not reached
+            // is the hosting company: "Daal could not reach the relay."
+            // would be false here (CALM-TEXT design 2 §2.5).
+            const lines = failureKey(e) === 'pub.fail.unreachable' ? [t('pub.fail.generic')] : p.lines;
+            setErr({ lines, more: p.fold, raw: p.raw });
         } finally {
             setBusy(false);
         }
@@ -72,22 +94,24 @@ export function RelayGonePanel({
                 <div style={{ ...BODY, fontWeight: 600, color: 'var(--red)' }}>
                     {t('pub.danger.gone.title')}
                 </div>
-                <div style={BODY}>{t('pub.danger.gone.body')}</div>
+                {/* The next step (floor 3). */}
                 <div style={BODY}>{t('pub.danger.gone.next')}</div>
-                <div style={MUTED}>{t('pub.danger.gone.audit_why')}</div>
+                {/* What may still cost money, beside the button that finds
+                    it (floor 7); the report says the rest once it is in. */}
+                {!report && <div style={BODY}>{t('pub.danger.gone.audit_why')}</div>}
                 <span>
-                    <Button variant="secondary" onClick={() => void run()} disabled={busy}>
+                    <Button variant="secondary" onClick={() => void run()} disabled={busy} dataButton="gone-check">
                         {busy ? t('pub.danger.gone.checking') : t('pub.danger.gone.check')}
                     </Button>
                 </span>
                 {err && (
-                    <div style={{ ...MUTED, color: 'var(--red)', whiteSpace: 'pre-line' }}>
-                        {err}
+                    <div data-testid="gone-error" style={{ ...MUTED, color: 'var(--red)', whiteSpace: 'pre-line' }}>
+                        {err.lines.join('\n')}
                     </div>
                 )}
 
                 {report && (
-                    <div style={{ display: 'grid', gap: 6 }}>
+                    <div data-testid="gone-report" style={{ display: 'grid', gap: 6 }}>
                         {/* THE FIELD THAT DECIDES WHETHER ANY OF THIS
                             MEANS ANYTHING. A resource is an orphan
                             because no server stands behind it; if the
@@ -95,19 +119,32 @@ export function RelayGonePanel({
                             cannot be made about anything, and an empty
                             list would otherwise read as a clean
                             account. */}
-                        {!report.server_list_complete && (
+                        {/* "This list may be incomplete." only over a
+                            list: with nothing found it would name a list
+                            that is not there (RR-03). */}
+                        {!report.server_list_complete && report.resources.length > 0 && (
                             <div style={{ ...BODY, color: 'var(--red)' }}>
                                 {t('pub.danger.gone.incomplete')}
                             </div>
                         )}
                         {report.resources.length === 0 ? (
-                            <div style={BODY}>
-                                {report.server_list_complete
-                                    ? t('pub.danger.gone.nothing')
-                                    : t('pub.danger.gone.nothing_unproven')}
-                            </div>
+                            // "Nothing is left" only when the check could
+                            // read everything: a warning (a list of
+                            // addresses or keys it could not read) or an
+                            // incomplete server list leaves the money line
+                            // in view instead (floor 7).
+                            report.server_list_complete && report.warnings.length === 0 ? (
+                                <div style={BODY}>{t('pub.danger.gone.nothing')}</div>
+                            ) : (
+                                <div style={BODY} data-testid="gone-money">
+                                    {t('pub.danger.gone.audit_why')}
+                                </div>
+                            )
                         ) : (
                             <>
+                                {/* Not "remove these": the check runs
+                                    without any relay's record, so a server
+                                    another relay uses is listed too. */}
                                 <div style={BODY}>{t('pub.danger.gone.found')}</div>
                                 {report.resources.map((r, i) => (
                                     <div
@@ -116,53 +153,75 @@ export function RelayGonePanel({
                                             border: '1px solid var(--line)',
                                             borderRadius: 'var(--radius-md)',
                                             padding: '8px 10px',
-                                            display: 'grid',
-                                            gap: 4,
+                                            display: 'flex',
+                                            flexWrap: 'wrap',
+                                            alignItems: 'baseline',
+                                            gap: 8,
                                         }}
                                     >
-                                        <div style={MONO}>
-                                            {r.kind} {r.id}
-                                            {r.name ? ` · ${r.name}` : ''}
-                                        </div>
-                                        {/* The fact this panel exists
-                                            for: an operator with no
-                                            shell needs to know which
-                                            leftovers charge them, not
-                                            just that leftovers exist.
-                                            Translated, unlike the
-                                            auditor's own evidence
-                                            lines above. */}
+                                        <span style={BODY}>
+                                            {kindLabel(t, r.kind)}
+                                            {r.name ? (
+                                                <>
+                                                    {' · '}
+                                                    <span style={MONO} dir="ltr">
+                                                        {r.name}
+                                                    </span>
+                                                </>
+                                            ) : null}
+                                        </span>
+                                        {/* Which leftovers charge them
+                                            (floor 7), as a chip. */}
                                         {r.billing && (
-                                            <div
-                                                style={{
-                                                    ...BODY,
-                                                    color: 'var(--red)',
-                                                    fontWeight: 600,
-                                                }}
+                                            <span
+                                                data-testid="gone-billing"
+                                                style={{ ...BODY, fontSize: 12, color: 'var(--red)', fontWeight: 600 }}
                                             >
                                                 {t('pub.danger.gone.billing')}
-                                            </div>
+                                            </span>
                                         )}
-                                        {/* Verdict and reason come from
-                                            the auditor in English. They
-                                            are evidence to cross-check
-                                            against the provider
-                                            console, not instructions —
-                                            the instruction is the
-                                            translated sentence above. */}
-                                        {r.reason && <div style={MUTED}>{r.reason}</div>}
-                                        {r.hint && <div style={MUTED}>{r.hint}</div>}
                                     </div>
                                 ))}
                             </>
                         )}
-                        {report.warnings.map((w, i) => (
-                            <div key={i} style={{ ...MUTED, color: 'var(--red)' }}>
+                    </div>
+                )}
+
+                <Disclosure summary={t('ui.details')} dataButton="gone-details">
+                    <div style={{ display: 'grid', gap: 6 }}>
+                        <div style={MUTED}>{t('pub.danger.gone.body')}</div>
+                        {report && !report.server_list_complete && (
+                            <div style={MUTED}>{t('pub.danger.gone.incomplete_why')}</div>
+                        )}
+                        {report && !report.server_list_complete && report.resources.length === 0 && (
+                            <div style={MUTED}>{t('pub.danger.gone.nothing_unproven')}</div>
+                        )}
+                        {/* The auditor's own words, in English: evidence to
+                            check against the hosting company's website. */}
+                        {/* Each leftover's id is here, never on the row. */}
+                        {report?.resources.map((r, i) => (
+                            <div key={`d${i}`} dir="ltr" style={{ ...MUTED, textAlign: 'start' }}>
+                                {[`${r.kind} ${r.id}`, r.reason, r.hint].filter(Boolean).join(' · ')}
+                            </div>
+                        ))}
+                        {report?.warnings.map((w, i) => (
+                            <div key={`w${i}`} dir="ltr" style={{ ...MUTED, textAlign: 'start' }}>
                                 {w}
                             </div>
                         ))}
+                        {err?.more.map((l, i) => (
+                            <div key={`e${i}`} style={{ ...MUTED, whiteSpace: 'pre-line', unicodeBidi: 'plaintext', textAlign: 'start' }}>
+                                {l}
+                            </div>
+                        ))}
+                        {/* The raw text, left to right, as it came. */}
+                        {err?.raw && (
+                            <div dir="ltr" data-raw="true" style={{ ...MUTED, whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere' }}>
+                                {err.raw}
+                            </div>
+                        )}
                     </div>
-                )}
+                </Disclosure>
             </div>
         </Card>
     );

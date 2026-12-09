@@ -323,8 +323,7 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
     } else {
         tone = 'ready';
         headline = t('conn.headline_disconnected');
-        // "4 ways ready · VLESS Reality worked here before": the second
-        // half only when the engine measured it on this network.
+        // "4 ways ready".
         if (state === 'disconnected' && !refusedNow) {
             line = readyLine(t, locale, routes);
             if (line) kinds = readyKinds(t, routes, 4, input.nowMs);

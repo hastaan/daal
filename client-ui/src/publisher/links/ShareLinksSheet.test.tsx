@@ -69,7 +69,8 @@ describe('Links for other apps', () => {
         await flush();
         expect(load).toHaveBeenCalledWith(7, 3);
         expect(tid(m.container, 'share-links-warning')?.textContent).toBe(t('pub.links.warning').replace(/\{name\}/g, 'Bahar'));
-        expect(tid(m.container, 'share-links-for-apps')?.textContent).toBe(t('pub.links.for_apps'));
+        // The app names sit under the one Details, closed.
+        expect(tid(m.container, 'share-links-for-apps')).toBeNull();
         let rows = all(m.container, 'data-testid', 'share-link-row');
         expect(rows.map((r) => r.getAttribute('data-way'))).toEqual(['vless-reality']);
         // The first link needs no protocol title.
@@ -80,8 +81,10 @@ describe('Links for other apps', () => {
         expect(rows.map((r) => r.getAttribute('data-way'))).toEqual(['vless-reality', 'shadowsocks']);
         // The link itself is never printed on the screen: only Copy / QR.
         expect(m.container.textContent).not.toContain('vless://');
-        await rig.click(btn(m.container, 'share-links-left-out-toggle'));
+        await rig.click(btn(m.container, 'share-links-details'));
+        expect(tid(m.container, 'share-links-for-apps')?.textContent).toBe(t('pub.links.for_apps'));
         const left = tid(m.container, 'share-links-left-out')?.textContent ?? '';
+        expect(left).toContain(t('pub.links.left_out'));
         expect(left).toContain(`${t('network.family.naive')}: ${t('pub.links.why.needs_insecure')}`);
         expect(left).toContain(`${t('network.family.hysteria2')}: ${t('pub.links.why.missing_material')}`);
     });
@@ -96,10 +99,11 @@ describe('Links for other apps', () => {
         );
         await flush();
         expect(btn(m.container, 'share-links-more')).toBeNull();
-        await rig.click(btn(m.container, 'share-links-left-out-toggle'));
+        await rig.click(btn(m.container, 'share-links-details'));
         const lines = tid(m.container, 'share-links-left-out')?.childNodes ?? [];
-        expect(lines).toHaveLength(1);
-        expect(lines[0].textContent).toBe(
+        // "No link for:" and then one line.
+        expect(lines).toHaveLength(2);
+        expect(lines[1].textContent).toBe(
             `${['websocket_tls', 'naive', 'tuic', 'anytls'].map((f) => t(`network.family.${f}`)).join(', ')}: ${t('pub.links.why.needs_insecure')}`,
         );
     });

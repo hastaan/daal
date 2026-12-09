@@ -91,7 +91,8 @@ export function recoveryView(rec: SetupRecovery | null): RecoveryView {
         case 'finished_unsaved':
             return {
                 titleKey: 'pub.setup.recover.finished_unsaved',
-                bodyKeys: ['pub.setup.recover.finished_unsaved.body'],
+                // CALM-TEXT: "Continue" rents nothing; the price list says so.
+                bodyKeys: [],
                 buttons: ['continue'],
                 billing: true,
             };
@@ -99,19 +100,23 @@ export function recoveryView(rec: SetupRecovery | null): RecoveryView {
             if (rec.server_origin === 'yours') {
                 return {
                     titleKey: 'pub.setup.recover.yours',
-                    bodyKeys: ['pub.setup.recover.yours.body'],
+                    // The only money line on this card: the list of
+                    // costs is never drawn for the person's own server
+                    // (CALM-TEXT, L12 R2).
+                    bodyKeys: ['pub.setup.cancel.keep_mine.line'],
                     buttons: ['finish_yours'],
                     billing: true,
                 };
             }
-            // "started {date}" only when the journal gave a date.
-            const runningTitle = rec.started_at_unix
-                ? 'pub.setup.recover.server_running'
-                : 'pub.setup.recover.server_running.nodate';
+            // CALM-TEXT: the sentence carries no data; the row under it
+            // names the server, and its address and start date are in
+            // the card's Details (`serverFoldKey`).
+            const runningTitle = 'pub.setup.recover.server_running';
             if (rec.can_finish_here) {
                 return {
                     titleKey: runningTitle,
-                    bodyKeys: ['pub.setup.recover.server_running.body'],
+                    // CALM-TEXT: the two buttons say it.
+                    bodyKeys: [],
                     buttons: ['finish_here', 'delete_server'],
                     billing: true,
                 };
@@ -145,15 +150,55 @@ export function recoveryView(rec: SetupRecovery | null): RecoveryView {
         default:
             return {
                 titleKey: 'pub.setup.recover.unknown',
-                bodyKeys: [checkErrorKey(rec.check_error)],
+                // A cause no retry fixes stays in view (the locked key
+                // store, no access key, an account that refused): the
+                // person must act on it. A retry may fix the rest, so
+                // they are the first line of the card's Details
+                // (`checkErrorFoldKey`).
+                bodyKeys: causeInView(rec.check_error) ? [checkErrorKey(rec.check_error)] : [],
                 buttons: ['check_again', 'delete_whatever'],
                 billing: true,
             };
     }
 }
 
-export function buttonKey(b: RecoveryButton): string {
+/** The label of a button. On the card where the check itself failed
+ *  (`unknown`), "Check again" repeats what failed, so it reads "Try
+ *  again" (pattern 3.4); same button, same press. */
+export function buttonKey(b: RecoveryButton, state?: SetupRecovery['state']): string {
+    if (b === 'check_again' && state === 'unknown') return 'wiz.build.retry';
+    // "Delete the server" is false where the server is already gone
+    // (only a paid address is left): there it says what it deletes.
+    if (b === 'delete_server' && state === 'nothing_billing') return 'pub.setup.recover.btn.delete_whatever';
     return `pub.setup.recover.btn.${b}`;
+}
+
+/** The delete button of the "Cancel this setup?" sheet: "Delete the
+ *  server" where a server is known to be there; otherwise (gone, or not
+ *  known) "Delete what Daal made". Label only; the press is the same. */
+export function cancelDeleteKey(rec: SetupRecovery, plan: CancelPlan): string {
+    if (plan === 'yours_choice') return 'pub.setup.cancel.delete_mine';
+    if (rec.state === 'server_running' || rec.state === 'finished_unsaved') return 'pub.setup.cancel.delete';
+    return 'pub.setup.recover.btn.delete_whatever';
+}
+
+/** Causes "Try again" cannot fix: the card keeps them in view. */
+function causeInView(code: SetupRecovery['check_error']): boolean {
+    return code === 'custody_locked' || code === 'no_token' || code === 'account_unreadable';
+}
+
+/** Why the account could not be checked, for the card's Details: only
+ *  the causes a retry may fix (offline, failed); the others stay in view. */
+export function checkErrorFoldKey(rec: SetupRecovery | null): string | null {
+    if (!rec || rec.state !== 'unknown' || causeInView(rec.check_error)) return null;
+    return checkErrorKey(rec.check_error);
+}
+
+/** The running server's address and start date, for the card's
+ *  Details ("started {date}" only when the journal gave a date). */
+export function serverFoldKey(rec: SetupRecovery | null): string | null {
+    if (!rec || rec.state !== 'server_running' || rec.server_origin === 'yours') return null;
+    return rec.started_at_unix ? 'pub.setup.recover.server_where' : 'pub.setup.recover.server_where.nodate';
 }
 
 /** The handle a person can match against their hosting account. */
@@ -161,19 +206,16 @@ export function serverWhere(rec: SetupRecovery): string {
     return rec.public_ip || rec.server_id || '';
 }
 
-/** The confirm sentence for a destructive button: what goes, and —
- *  for the one that rents again — that a new server is rented. */
-export function confirmKey(b: RecoveryButton): string {
-    switch (b) {
-        case 'delete_and_rebuild':
-            return 'pub.setup.recover.confirm.delete_and_rebuild';
-        case 'delete_and_stop':
-            return 'pub.setup.recover.confirm.delete_and_stop';
-        case 'delete_whatever':
-            return 'pub.setup.recover.confirm.delete_whatever';
-        default:
-            return 'pub.setup.recover.confirm.delete_server';
-    }
+/** The confirm sentence for a destructive button, or null for none.
+ *  The one that rents again always says that it costs money. For the
+ *  others the list on the sheet names every item that goes; only when
+ *  there is no list (`WhatWillGo` draws nothing: no leftovers known)
+ *  does a sentence say what is touched, so the sheet never asks for a
+ *  delete without saying what it deletes. */
+export function confirmKey(b: RecoveryButton, rec?: SetupRecovery | null): string | null {
+    if (b === 'delete_and_rebuild') return 'pub.setup.recover.confirm.delete_and_rebuild';
+    if (rec && rec.leftovers.length > 0) return null;
+    return 'pub.setup.recover.confirm.delete_whatever';
 }
 
 /** What a recovery button led to, so the wizard knows what to show. */

@@ -3,8 +3,8 @@
 // What the recipient holds: one card per file (a publisher who sent
 // ways to connect) with its true state (in use / works here / not
 // working here / resting / not tried here…), how many ways it holds
-// and when it was updated, and the kinds of connection inside
-// ("VLESS Reality ×2", each with a dot for how it does here). A tap
+// and when it was updated (the kinds of connection inside are on the
+// file's sheet, not on the card: CALM-TEXT). A tap
 // opens the file: the one connect action, every way titled by its kind
 // with what Daal measured of it on this network, a tap on a way for
 // what the kind is and "Use only this way", and Check for updates /
@@ -108,12 +108,11 @@ import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotic
 import { EngineStartNotice, FailureBox, NoticeRow, StoreResetNotice } from './PageNotices';
 import { useEngineStartProblem } from '../lib/engineStart';
 import { autoIsUsing, autoVerdictKey, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
-import { chipHereText, chipScoreText, familyHere, localDigits } from '../lib/measured';
+import { chipHereText, chipScoreText, localDigits } from '../lib/measured';
 import { effectiveLocale } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
 import { formatTime } from '../lib/format';
 import {
-    familyTags,
     fileOrder,
     fileState as fileStateOf,
     restingUntilMs,
@@ -825,11 +824,9 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                                 // landed.
                                 key={p.displayName}
                                 t={t}
-                                locale={locale}
                                 p={p}
                                 state={state}
                                 summary={summary}
-                                tags={familyTags(t, routes, activeRouteId, nowMs)}
                                 restingUntil={until !== undefined ? formatTime(locale, new Date(until)) : undefined}
                                 last={i === tree.length - 1}
                                 onOpen={() => setOpenName(p.displayName)}
@@ -1033,7 +1030,6 @@ export function FileSheet({
     }, [pastedFile]);
     const failing = pastedFile ? failingHere(routes, survey, activeRouteId) : [];
     const titles = wayTitles(t, routes, locale);
-    const here = chipHereText(t, locale, familyHere(routes));
     const verified = p.trustLevel === 'trusted' || p.trustLevel === 'pinned';
     const inUse = fileInUse(p, activeRouteId);
     const best = bestRouteOf(p, activeRouteId, nowMs);
@@ -1182,7 +1178,6 @@ export function FileSheet({
                             }}
                         >
                             <span>{t('files.sheet.ways')}</span>
-                            {here && <span style={{ fontWeight: 500 }}>{here}</span>}
                         </div>
                         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                             {routes.map((r, i) => {
@@ -1243,7 +1238,10 @@ export function FileSheet({
                             })}
                         </ul>
                     </div>
-                    <BackupLine t={t} list={backupRoutes} />
+                    {/* Which update sources the file has: developers only
+                        (CALM-TEXT: how updates travel is not a person's
+                        line; the update test in the menu names them). */}
+                    {dev && <BackupLine t={t} list={backupRoutes} />}
                     {dev && (
                         <div data-dev style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                             {p.cells.flatMap((c) => c.families).map((f) => (

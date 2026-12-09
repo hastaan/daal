@@ -15,14 +15,15 @@ export function RotationWarningList({
 }: {
     t: (k: string) => string;
     out: Pick<RotateExecuteOutput, 'warnings' | 'warning_codes' | 'warning_reasons'>;
-    /** The heading; plural-safe ("Not everything finished:"). */
-    titleKey: string;
+    /** The heading; plural-safe ("Not everything finished:"). None:
+     *  no heading. */
+    titleKey?: string;
 }) {
     const lines = rotationWarningLines(t, out);
     if (lines.length === 0) return null;
     return (
         <div data-testid="rotation-warnings" style={{ display: 'grid', gap: 6 }}>
-            <div style={{ ...BODY, color: 'var(--red)' }}>{t(titleKey)}</div>
+            {titleKey && <div style={{ ...BODY, color: 'var(--red)' }}>{t(titleKey)}</div>}
             {lines.map((l, i) => (
                 <div key={i} data-testid="rotation-warning" data-code={l.code || undefined} style={{ display: 'grid', gap: 2 }}>
                     <div

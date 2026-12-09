@@ -49,7 +49,7 @@ async function mountCard(kept: KeptAddressSummary[], calls: [string, boolean][],
 }
 
 describe('the relay card lists kept addresses (S1)', () => {
-    it.each(['github', 'refresh', 'none'])('not safe, waiting on %s: its wait line and only the "anyway" button', async (wait) => {
+    it.each(['pack', 'github', 'refresh', 'none'])('not safe, waiting on %s: its wait line and only the "anyway" button', async (wait) => {
         await mountCard([entry({ wait_on: wait })], []);
         expect(tid('kept-addresses')).toBeTruthy();
         expect(tid('kept-state')?.textContent).toBe(en(`pub.relays.kept.wait.${wait}`));
@@ -57,10 +57,32 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(btn('kept-give-back')).toBeNull();
     });
 
-    it('safe: the safe line and the plain button, which gives it back at once', async () => {
+    it('not safe, waiting on GitHub: the wait line stays beside "Give it back anyway" (lead ruling C, OE2-07 reversed)', async () => {
+        await mountCard([entry({ wait_on: 'github' })], []);
+        expect(tid('kept-state')?.textContent).toBe(en('pub.relays.kept.wait.github'));
+        expect(body().textContent).toContain(en('pub.relays.kept.old').replace('{ip}', '⁨198.51.100.40⁩'));
+        expect(btn('kept-give-back-anyway')?.textContent).toBe(en('pub.relays.kept.give_back_anyway'));
+        // With no button (a relay that is not working) the line stays.
+        await rig.unmountAll();
+        await mountCard([entry({ wait_on: 'github' })], [], false);
+        expect(tid('kept-state')?.textContent).toBe(en('pub.relays.kept.wait.github'));
+    });
+
+    it('waiting on the file at the download address: its own line, never the "new file for each person" line (packseen)', async () => {
+        const { keptWaitKey } = await import('./DestroyAddresses');
+        expect(keptWaitKey('pack')).toBe('pub.relays.kept.wait.pack');
+        expect(keptWaitKey('github')).toBe('pub.relays.kept.wait.github');
+        expect(keptWaitKey('refresh')).toBe('pub.relays.kept.wait.refresh');
+        expect(keptWaitKey('none')).toBe('pub.relays.kept.wait.none');
+        expect(keptWaitKey('a_newer_word')).toBe('pub.relays.kept.wait.none');
+        expect(EN['pub.relays.kept.wait.pack']).not.toBe(EN['pub.relays.kept.wait.none']);
+        expect(EN['pub.relays.kept.wait.pack'].split(/\s+/).length).toBeLessThanOrEqual(12);
+    });
+
+    it('safe: no state line (the button says it), and the plain button gives it back at once', async () => {
         const calls: [string, boolean][] = [];
         await mountCard([entry({ safe_to_release: true, wait_on: 'none' })], calls);
-        expect(tid('kept-state')?.textContent).toBe(en('pub.relays.kept.safe'));
+        expect(tid('kept-state')).toBeNull();
         expect(btn('kept-give-back-anyway')).toBeNull();
         await rig.click(btn('kept-give-back'));
         expect(calls).toEqual([['198.51.100.40', false]]);
@@ -87,20 +109,21 @@ describe('the relay card lists kept addresses (S1)', () => {
     });
 
     it('a failed give-back of an old address keeps its wait line and the sheet (G-10)', async () => {
-        await mountCard([entry({ failed: true })], []);
+        await mountCard([entry({ failed: true, wait_on: 'none' })], []);
         expect(body().textContent).toContain(en('pub.relays.kept.failed_line').replace('{ip}', '⁨198.51.100.40⁩'));
-        expect(tid('kept-state')?.textContent).toBe(en('pub.relays.kept.wait.github'));
+        expect(tid('kept-state')?.textContent).toBe(en('pub.relays.kept.wait.none'));
         expect(btn('kept-give-back-anyway')).toBeTruthy();
         expect(btn('kept-give-back')).toBeNull();
     });
 
-    it('Details about why an old address was kept show only when one is listed (G-9)', async () => {
+    it('no Details fold on the kept rows: the wait line and the confirm say it (CALM-TEXT)', async () => {
         await mountCard([entry({ kept: 'leaked_new', safe_to_release: true, wait_on: 'none' })], []);
         expect(btn('kept-details')).toBeNull();
-        expect(body().textContent).not.toContain(en('pub.relays.kept.details'));
         await rig.unmountAll();
         await mountCard([entry()], []);
-        expect(btn('kept-details')).toBeTruthy();
+        expect(btn('kept-details')).toBeNull();
+        // The cut-off is said by the confirm of "Give it back anyway".
+        expect(en('pub.relays.kept.anyway.body')).toMatch(/cut off/);
     });
 
     it('no buttons on a relay that is not working; the lines stay', async () => {
@@ -127,7 +150,7 @@ describe('the relay card lists kept addresses (S1)', () => {
             'pub.relays.kept.old',
             'pub.relays.kept.spare',
             'pub.relays.kept.failed_line',
-            'pub.relays.kept.safe',
+            'pub.relays.kept.wait.pack',
             'pub.relays.kept.wait.github',
             'pub.relays.kept.wait.refresh',
             'pub.relays.kept.wait.none',
@@ -142,7 +165,10 @@ describe('the relay card lists kept addresses (S1)', () => {
             'pub.danger.address.field.fip_kept',
         ]) {
             expect(EN[k], k).toBeTruthy();
-            expect(EN[k].split(/\s+/).length, k).toBeLessThanOrEqual(12);
+            // The unfinished move names its step, "Close and change it
+            // again." (CALM-TEXT danger-address design 2 §2.3): 13 words,
+            // inside the 14-word line of tools/check-screen-text.mjs.
+            expect(EN[k].split(/\s+/).length, k).toBeLessThanOrEqual(k === 'pub.rotate.not_recorded.unfinished' ? 13 : 12);
         }
         // A confirm sheet: two short lines.
         expect(EN['pub.relays.kept.anyway.body'].split('\n').length).toBe(2);

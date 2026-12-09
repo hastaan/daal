@@ -19,7 +19,7 @@ describe('translate() empty-value fallback', () => {
     });
 
     it('falls back to English rather than rendering empty', () => {
-        const key = 'cap.p.name.note';
+        const key = 'cap.p.name.name';
         const en = (onboardingEn as Record<string, string>)[key];
         expect(en).toBeTruthy();
         // The FA catalogue has this key present-but-empty.

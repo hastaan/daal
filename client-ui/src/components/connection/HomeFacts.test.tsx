@@ -1,13 +1,13 @@
-// The Home facts card, its Details list, the ready chips and the Files
-// pieces, rendered: what reaches the page is only what the engine sent,
+// The Home facts card, its Details fold (why this way, then the ways)
+// and the Files pieces, rendered: what reaches the page is only what the engine sent,
 // no engine id or "r1" reaches a person, and a state disc says what the
 // engine saw.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HomeFactsCard, ReadyChips, TriedList, TryingSteps, WayList } from './HomeFacts';
+import { HomeDetails, HomeFactsCard, TriedList, TryingSteps, WayList } from './HomeFacts';
 import { FileCard, WayRow } from '../files/FileParts';
 import { connectedFacts, triedRows, wayRows } from '../../lib/homeFacts';
-import { familyTags, wayTitles } from '../../lib/fileFacts';
+import { wayTitles } from '../../lib/fileFacts';
 import type { FileState, WayState } from '../../lib/fileFacts';
 import type { PublisherTreeRow, RouteDisplayRow } from '../../contract/D2Contract';
 import { byAttr, byText } from '../../test/miniDom';
@@ -30,11 +30,18 @@ const way = (id: string, over: Partial<RouteDisplayRow> = {}): RouteDisplayRow =
 });
 
 describe('HomeFactsCard', () => {
+    let rig: Rig;
+    beforeAll(() => {
+        rig = createRig();
+    });
+    afterEach(async () => {
+        await rig.unmountAll();
+    });
     it('a bare connected summary draws no card at all', () => {
         const facts = connectedFacts({ t, locale: 'en', conn: { state: 'connected', mode: 'normal' }, throughput: null, pinnedId: null });
         expect(renderToStaticMarkup(<HomeFactsCard t={t} facts={facts} />)).toBe('');
     });
-    it('draws the why line and the rows the engine sent, never a "valid for" row', () => {
+    it('draws the rows the engine sent, never a "valid for" row; why this way is inside Details, not on the face', async () => {
         const facts = connectedFacts({
             t,
             locale: 'en',
@@ -61,12 +68,27 @@ describe('HomeFactsCard', () => {
         });
         const html = renderToStaticMarkup(<HomeFactsCard t={t} facts={facts} />);
         expect(html).toContain('data-testid="home-facts"');
-        expect(html).toContain('data-why="worked_here"');
+        expect(html).not.toContain('fact-why');
         expect(html).toContain('data-testid="fact-network"');
         expect(html).toContain('data-testid="fact-speed"');
         expect(html).toContain('data-testid="fact-quality"');
         expect(html).not.toContain('fact-valid');
         expect(html).not.toContain('r1');
+
+        // The why line is the first line inside the card's own Details,
+        // closed by default; with no ways to list, the fold still holds it.
+        expect(facts.why).toBeTruthy();
+        const m = await rig.mount(
+            <HomeFactsCard t={t} facts={facts}>
+                <HomeDetails t={t} locale="en" ways={[]} why={facts.why} title="Ways on this phone" />
+            </HomeFactsCard>,
+        );
+        expect(byAttr(m.container, 'data-testid', 'fact-why')).toBeNull();
+        await rig.click(byAttr(m.container, 'data-button', 'home-details'));
+        expect(byAttr(m.container, 'data-testid', 'fact-why')?.getAttribute('data-why')).toBe('worked_here');
+    });
+    it('no fold at all with no why and no ways', () => {
+        expect(renderToStaticMarkup(<HomeDetails t={t} locale="en" ways={[]} title="Ways on this phone" />)).toBe('');
     });
 });
 
@@ -86,27 +108,6 @@ describe('WayList (Details)', () => {
         expect(html).toContain('96%');
         expect(html).toContain('In use now');
         expect(html).not.toMatch(/>r[12]</);
-    });
-});
-
-describe('ReadyChips', () => {
-    it('each chip carries its state dot, and its label says "here"', () => {
-        const html = renderToStaticMarkup(
-            <ReadyChips
-                t={t}
-                kinds={[
-                    { name: 'WebSocket TLS', mark: 'good', experimental: false },
-                    { name: 'Hysteria 2', mark: 'bad', experimental: false },
-                    { name: 'MASQUE', mark: 'none', experimental: true },
-                ]}
-                more={0}
-                moreText=""
-            />,
-        );
-        expect(html).toContain('data-testid="ready-kinds"');
-        expect(html).toContain('aria-label="WebSocket TLS · Works here"');
-        expect(html).toContain('aria-label="Hysteria 2 · Not working here"');
-        expect(html).toContain('Experimental');
     });
 });
 
@@ -147,11 +148,9 @@ describe('FileCard', () => {
         renderToStaticMarkup(
             <FileCard
                 t={t}
-                locale="en"
                 p={file([way('r1')])}
                 state={state}
                 summary="1 way"
-                tags={familyTags(t, [way('r1')], null, 0)}
                 last
                 onOpen={() => {}}
             />,
@@ -163,20 +162,19 @@ describe('FileCard', () => {
         expect(card('untried')).not.toContain('data-state="ok"');
         expect(card('untried')).toContain('data-state="none"');
     });
-    it('family tags carry the "here" word in their label', () => {
+    it('draws no family chips on the card (CALM-TEXT, L14): the sheet lists the ways', () => {
         const html = renderToStaticMarkup(
             <FileCard
                 t={t}
-                locale="en"
                 p={file([way('r1', { measured: { grade: 'good', samples: 1, carried: 1, failed: 0 } })])}
                 state="works"
                 summary="1 way"
-                tags={familyTags(t, [way('r1', { measured: { grade: 'good', samples: 1, carried: 1, failed: 0 } })], null, 0)}
                 last
                 onOpen={() => {}}
             />,
         );
-        expect(html).toContain('aria-label="VLESS Reality · Works here"');
+        expect(html).not.toContain('data-family-tag');
+        expect(html).not.toContain('VLESS Reality');
     });
 });
 
@@ -219,6 +217,14 @@ describe('WayRow', () => {
         expect(html).not.toMatch(/>r1</);
         const dev = renderToStaticMarkup(el('good', { dev: <code>r1</code> }));
         expect(dev).toContain('<code>r1</code>');
+    });
+    it('an opened way: one line about the way and the tries, no repeated grade, time, score or hint (CALM-TEXT)', () => {
+        const text = renderToStaticMarkup(el('good')).replace(/<[^>]+>/g, '');
+        expect(text).toContain(t('files.way.facts.tries'));
+        expect(text).toContain('3 of 3 worked');
+        for (const gone of ['On this network', 'Connects in', 'Score', 'won’t switch', "won't switch", 'switches your connection']) {
+            expect(text, gone).not.toContain(gone);
+        }
     });
     it('says it connects now when another way is up', () => {
         expect(renderToStaticMarkup(el('good', { otherConnected: true }))).toContain('Connect with only this way');

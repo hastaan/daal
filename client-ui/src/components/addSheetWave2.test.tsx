@@ -27,11 +27,12 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
 
 let nextId = 0;
+let uriVerdict: string | null = null;
 const fake = {
     uriImport: async (text: string) => {
         calls.push(`uriImport:${text.split('\n')[0]}`);
         nextId++;
-        return { raw: JSON.stringify({ Kind: 0, Fingerprint: 'self', RouteCount: 1 }) };
+        return { raw: uriVerdict ?? JSON.stringify({ Kind: 0, Fingerprint: 'self', RouteCount: 1 }) };
     },
     routesStrict: async () => Array.from({ length: nextId }, (_, i) => ({ routeId: `pasted-${i}` })),
     resolveTrustPrompt: async () => JSON.stringify({ Kind: 0 }),
@@ -71,6 +72,7 @@ beforeEach(() => {
     clip = '';
     calls.length = 0;
     nextId = 0;
+    uriVerdict = null;
 });
 afterEach(async () => {
     await rig.unmountAll();
@@ -176,14 +178,43 @@ describe('the paste list', () => {
 });
 
 describe('the words', () => {
-    it('the check says it takes every one, and keeps the line for those it could not', () => {
+    it('the switch, the unchecked count and the manual-only line have words in both languages', () => {
         for (const cat of [d2En, d2Fa]) {
-            for (const k of ['add.multi.manual_only', 'add.multi.keep_working.help', 'add.multi.unchecked', 'add.multi.unchecked_one', 'files.pasted.group', 'files.pasted.manual_only']) {
+            for (const k of ['add.multi.manual_only', 'add.multi.keep_working', 'add.multi.unchecked', 'add.multi.unchecked_one', 'files.pasted.group', 'files.pasted.manual_only']) {
                 expect(cat[k], k).toBeTruthy();
             }
             expect(cat['add.multi.unchecked']).toContain('{n}');
         }
-        expect(d2En['add.multi.keep_working.help']).toMatch(/every one/);
+        // The switch has no subtitle that explains it (CALM-TEXT).
+        expect(d2En['add.multi.keep_working.help']).toBeUndefined();
         expect(d2Fa['add.multi.manual_only']).not.toMatch(/بزنید/);
+    });
+});
+
+describe('one pasted link the engine refuses', () => {
+    async function addOne() {
+        const m = await rig.mount(<AddSheet t={t} onClose={vi.fn()} onImported={vi.fn()} initialStep="paste" />);
+        await rig.type(btn(m.container, 'paste-box'), VLESS);
+        await rig.click(btn(m.container, 'add-pasted'));
+        for (let i = 0; i < 10; i++) await React.act(async () => new Promise((r) => setTimeout(r, 5)));
+        return m;
+    }
+
+    it('a reason whose line is only a step says the link was not added', async () => {
+        for (const reason of ['', 'endpoint_unauthenticated', 'pack_has_no_credentials', 'something_new']) {
+            uriVerdict = JSON.stringify({ Kind: 3, Reason: reason });
+            const m = await addOne();
+            const text = alerts(m.container).map((n) => n.textContent).join(' ');
+            expect(text, reason).toContain(t('add.multi.refused.other'));
+            expect(text, reason).not.toContain(t('add.err.rejected'));
+            await m.unmount();
+        }
+    });
+
+    it('a reason with its own line keeps it', async () => {
+        uriVerdict = JSON.stringify({ Kind: 3, Reason: 'route_expired' });
+        const m = await addOne();
+        const text = alerts(m.container).map((n) => n.textContent).join(' ');
+        expect(text).toContain(t('add.err.reason.route_expired'));
     });
 });

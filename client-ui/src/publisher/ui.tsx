@@ -218,8 +218,9 @@ export function SendSheet({
     return (
         <MenuSheet
             title={everyone ? t('pub.send.title.everyone') : fill(t('pub.send.title'))}
-            // MUST KEEP 17 / 9: who can open what they are about to send.
-            subtitle={everyone ? t('pub.send.everyone_line') : fill(t('pub.send.only'))}
+            // MUST KEEP 9: what a file for everyone costs. A person's own
+            // file needs no line: the title names whose it is (OE2-10).
+            subtitle={everyone ? t('pub.send.everyone_line') : undefined}
             primaryId="share"
             items={sendItems(t, ways)}
             onClose={onClose}

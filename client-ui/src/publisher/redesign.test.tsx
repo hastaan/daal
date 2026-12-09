@@ -6,8 +6,8 @@
 //  - the app's own confirm sheet in place of window.confirm (H-29);
 //  - the QR sheet: no counters unless developer mode; it draws under
 //    StrictMode (H-39);
-//  - the wizard: it opens on the hosting companies (only Hetzner can be
-//    chosen, the rest say "In development"), the token path once, the
+//  - the wizard: it opens on the hosting companies (only Hetzner, the one
+//    Daal can rent from, is drawn), the token path once, the
 //    cost line, and "Add the first person" at the end.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -54,14 +54,15 @@ afterEach(async () => {
 });
 
 describe('the send sheet (C7.2a)', () => {
-    it('four ways out, the share way first and gold, and who can open it', async () => {
+    it('four ways out, the share way first and gold; the title says whose file it is', async () => {
         const { SendSheet } = await import('./ui');
         const ways = { share: vi.fn(), qr: vi.fn(), copy: vi.fn(), save: vi.fn() };
         let closed = 0;
         const m = await rig.mount(<SendSheet t={t} name="Maman" ways={ways} onClose={() => (closed += 1)} />);
         for (const id of ['share', 'qr', 'copy', 'save']) expect(button(m.container, id), id).not.toBeNull();
-        // MUST KEEP 17.
-        expect(m.container.textContent).toContain("Only Maman's phone can open it.");
+        // The title names whose file it is; no reassurance line under
+        // it (CALM-TEXT OE2-10).
+        expect(m.container.textContent).not.toContain("Only Maman's phone can open it.");
         expect(m.container.textContent).toContain("Send Maman's file");
         // Close first, then act.
         await rig.click(button(m.container, 'save'));
@@ -158,8 +159,12 @@ describe('the app\'s own confirm in place of window.confirm (H-29)', () => {
     });
 
     it('the recovery key keeps MUST KEEP 12 in its confirm', () => {
-        expect(EN['pub.danger.recovery.confirm']).toMatch(/in the clear/);
-        expect(EN['pub.danger.recovery.confirm']).toMatch(/any app with storage access can read it/);
+        // The title says it is not encrypted; the line says where it goes,
+        // that other apps can read it, and that erasing Daal leaves it.
+        expect(EN['pub.danger.recovery.confirm.title']).toMatch(/unencrypted/);
+        expect(EN['pub.danger.recovery.confirm']).toMatch(/Downloads/);
+        expect(EN['pub.danger.recovery.confirm']).toMatch(/other apps can read it/);
+        expect(EN['pub.danger.recovery.confirm']).toMatch(/Erasing Daal leaves it/);
         expect(pageSource).toContain("body: t('pub.danger.recovery.confirm')");
     });
 });
@@ -196,7 +201,7 @@ describe('the wizard (C7.8)', () => {
         expect(wizardSource.includes("t('wiz.provider.vps.tip.body')")).toBe(false);
         expect(wizardSource.includes('tokenHintKey)')).toBe(false);
         for (const cat of [UI_EN, UI_FA]) {
-            // The provider hint keys stay for the provider code path; they are never shown.
+            // Only the guide names the key page (the old provider hint keys are gone).
             const withPath = Object.entries(cat).filter(([k, v]) => k.startsWith('wiz.') && /API.?tokens?/i.test(v) && !k.endsWith('.tokenHint'));
             expect(withPath.map(([k]) => k)).toEqual(['wiz.guide.2']);
         }
@@ -207,7 +212,7 @@ describe('the wizard (C7.8)', () => {
         expect(wizardSource.includes("t('wiz.eyebrow')")).toBe(false);
     });
 
-    it('step 1 opens on the hosting companies: Hetzner chosen, the rest in development and inert', async () => {
+    it('step 1 opens on the hosting companies: Hetzner chosen with its price; the four others as "In development" tiles (lead ruling C, OE2-12 reversed)', async () => {
         const { HostList } = await import('./PublisherWizard');
         const picked: string[] = [];
         let continued = 0;
@@ -231,13 +236,14 @@ describe('the wizard (C7.8)', () => {
         ]);
         const hetzner = button(m.container, 'host-hetzner')!;
         expect(hetzner.getAttribute('aria-checked')).toBe('true');
-        expect(hetzner.textContent).toContain(EN['wiz.host.available']);
         expect(hetzner.textContent).toContain(EN['wiz.host.hetzner.line']);
+        expect(hetzner.textContent).not.toContain('Available');
         for (const id of ['vultr', 'digitalocean', 'linode', 'custom']) {
             const card = button(m.container, `host-${id}`)!;
             expect(card.getAttribute('data-host')).toBe('in-development');
             expect(card.getAttribute('aria-disabled')).toBe('true');
-            expect(card.textContent).toContain(EN['wiz.host.soon']);
+            // The tile name and the tag, nothing else.
+            expect(card.textContent?.endsWith(EN['wiz.host.soon'])).toBe(true);
             // No price and no region for a company Daal cannot rent from.
             expect(card.textContent).not.toMatch(/€|\$|month|Germany|Worldwide/);
             await rig.click(card);
@@ -291,12 +297,17 @@ describe('the wizard (C7.8)', () => {
     });
 
     it('the company strings exist in both languages and the Persian is the house vocabulary', () => {
-        for (const k of ['wiz.host.title', 'wiz.host.intro', 'wiz.host.hetzner.line', 'wiz.host.available', 'wiz.host.soon', 'wiz.host.linode', 'wiz.host.own']) {
+        for (const k of ['wiz.host.title', 'wiz.host.hetzner.line']) {
             expect(EN[k], k).toBeTruthy();
             expect(FA[k], k).toBeTruthy();
         }
-        expect(FA['wiz.host.soon']).toBe('در دست ساخت');
-        expect(FA['wiz.host.intro']).toContain('حساب میزبانی');
+        // The "Available" badge is gone; the "In development" tag is back
+        // on the four tiles (lead ruling C, OE2-12 reversed).
+        expect(EN['wiz.host.available']).toBeUndefined();
+        expect(EN['wiz.host.soon']).toBe('In development');
+        expect(FA['wiz.host.soon']).toBeTruthy();
+        // CALM-TEXT: no intro line under the title.
+        expect(EN['wiz.host.intro']).toBeUndefined();
         // The price range is the cost line's, not a new claim.
         expect(EN['wiz.host.hetzner.line']).toContain('€5–8');
         expect(UI_EN['wiz.step.cloud.line']).toContain('€5–8');
@@ -321,12 +332,13 @@ describe('the wizard (C7.8)', () => {
 describe('copy that must not weaken', () => {
     it('the unfinished badge, the remove choices and the hedge keep their warning', () => {
         expect(EN['pub.relays.status.unfinished']).toMatch(/may cost money/);
-        expect(EN['pub.relays.destroy.local.line']).toMatch(/keeps costing money/);
+        expect(EN['pub.relays.destroy.local.line']).toMatch(/keeps running and costs money/);
         expect(EN['pub.relays.destroy.write_down']).toBe('Write this address down.');
-        expect(EN['pub.relays.destroy.server.line']).toMatch(/loses their connection.*cannot be undone/);
-        expect(EN['pub.health.hedge']).toMatch(/As far as this phone can tell/);
-        expect(EN['pub.people.replace.hint']).toMatch(/old one stops working at once/);
-        expect(EN['pub.recipients.revoke.body']).toBe("{name}'s file will stop working. Nobody else is affected.");
+        expect(EN['pub.relays.destroy.server.line']).toMatch(/loses the connection.*cannot be undone/);
+        expect(EN['pub.health.hedge']).toBe("This phone can't see blocking inside Iran.");
+        // Said by the confirm, before anything happens (floor 1).
+        expect(EN['pub.recipients.rotate.body']).toBe("{name}'s current file stops working.");
+        expect(EN['pub.recipients.revoke.body']).toBe('{name} loses the connection.');
         expect(EN['pub.relays.empty.line']).toBe('About €5–8 a month.');
     });
 

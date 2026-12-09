@@ -1,21 +1,20 @@
 // HomeFacts — what Daal knows about the connection, as short icon rows.
 //
 // Connected: one card under the bird on a phone (beside it on a
-// computer): why this way, the network, live speed, quality. Each row
-// is ONE short line and is drawn only when the engine sent its fact
-// (lib/homeFacts.ts decides; this file draws). A "Details" fold at the
-// bottom of the card lists every way on the device ONCE: its kind, one
-// state disc, one status line, and its score over the last hour as a
-// small bar.
+// computer): the network, live speed, quality. Each row is ONE short
+// line and is drawn only when the engine sent its fact (lib/homeFacts.ts
+// decides; this file draws). A "Details" fold at the bottom of the card
+// holds why Daal uses this way (it explains Daal and offers nothing to
+// do), then every way on the device ONCE: its kind, one state disc, one
+// status line, and its score over the last hour as a small bar.
 //
-// Also here: the step dots under "Trying VLESS Reality · 2 of 4", the
-// kind chips under "Tap to connect" (with the same state dot as the
-// Files tab), and the list of tries under a failed connect, by kind of
-// connection and in plain words.
+// Also here: the step dots under "Trying VLESS Reality · 2 of 4" and
+// the list of tries under a failed connect, by kind of connection and
+// in plain words.
 import type { CSSProperties, ReactNode } from 'react';
 import { Badge, Button, Disclosure, Icon, StateIcon } from '../../design/primitives';
 import type { IconName } from '../../design/primitives';
-import type { ConnectedFacts, ReadyKind, TriedRow, TryingFact, WayRow } from '../../lib/homeFacts';
+import type { ConnectedFacts, TriedRow, TryingFact, WayRow } from '../../lib/homeFacts';
 
 type T = (k: string) => string;
 
@@ -109,32 +108,6 @@ export function FamilyChip({
     );
 }
 
-/** The kinds under "Tap to connect", in the order Daal tries them. */
-export function ReadyChips({ t, kinds, more, moreText }: { t: T; kinds: readonly ReadyKind[]; more: number; moreText: string }) {
-    return (
-        <div
-            data-testid="ready-kinds"
-            style={{ display: 'flex', gap: 6, justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', marginBlockStart: 12, maxWidth: 420 }}
-        >
-            {kinds.map((k, i) => (
-                <FamilyChip
-                    key={k.name}
-                    t={t}
-                    name={k.name}
-                    mark={k.mark}
-                    strong={i === 0 && k.mark === 'good'}
-                    tag={k.experimental ? t('files.way.experimental') : undefined}
-                />
-            ))}
-            {more > 0 && (
-                <Badge tone="neutral" size="sm">
-                    {moreText}
-                </Badge>
-            )}
-        </div>
-    );
-}
-
 function FactRow({
     icon,
     label,
@@ -212,7 +185,7 @@ interface CardProps {
 /** The card of facts while connected. Nothing at all when the engine
  *  sent none of them. */
 export function HomeFactsCard({ t, facts, showWay, title, children, style }: CardProps) {
-    const { way, why, network, speed, quality } = facts;
+    const { way, network, speed, quality } = facts;
     const rows: { id: string; node: (first: boolean) => ReactNode }[] = [];
     if (showWay && way && (way.family || way.routeName)) {
         rows.push({
@@ -268,7 +241,7 @@ export function HomeFactsCard({ t, facts, showWay, title, children, style }: Car
             ),
         });
     }
-    if (!why && rows.length === 0 && !children) return null;
+    if (rows.length === 0 && !children) return null;
     return (
         <section
             className="d2-home-facts"
@@ -295,27 +268,7 @@ export function HomeFactsCard({ t, facts, showWay, title, children, style }: Car
                     {title}
                 </h2>
             )}
-            {why && (
-                <div
-                    data-testid="fact-why"
-                    data-why={why.token}
-                    style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 12,
-                        padding: '12px 0',
-                        fontSize: 14,
-                        lineHeight: 1.45,
-                        color: 'var(--fg)',
-                    }}
-                >
-                    <span aria-hidden style={{ color: 'var(--gold-warm)', display: 'inline-flex', flexShrink: 0, marginBlockStart: 1 }}>
-                        <Icon name="bulb" size={18} />
-                    </span>
-                    <span aria-label={`${t('home.fact.why')}: ${why.text}`}>{why.text}</span>
-                </div>
-            )}
-            {rows.map((r, i) => r.node(i === 0 && !why))}
+            {rows.map((r, i) => r.node(i === 0))}
             {children}
         </section>
     );
@@ -485,20 +438,42 @@ interface DetailsProps {
     t: T;
     locale: string;
     ways: readonly WayRow[];
+    /** Why Daal uses this way: the first line inside the fold. */
+    why?: ConnectedFacts['why'];
     /** "Ways on this phone" / "Ways on this device". */
     title: string;
     check?: WayCheck;
 }
 
-/** The fold at the bottom of the card. Not drawn when it would be
- *  empty. */
-export function HomeDetails({ t, locale, ways, title, check }: DetailsProps) {
-    if (ways.length === 0) return null;
+/** The fold at the bottom of the card: why this way, then the ways.
+ *  Not drawn when it would be empty. */
+export function HomeDetails({ t, locale, ways, why, title, check }: DetailsProps) {
+    if (ways.length === 0 && !why) return null;
     return (
         <div style={{ borderBlockStart: '1px solid var(--line-soft)' }}>
             <Disclosure summary={t('ui.details')} dataButton="home-details">
                 <div style={{ paddingBlockEnd: 12, textAlign: 'start' }}>
-                    <WayList t={t} locale={locale} ways={ways} title={title} check={check} />
+                    {why && (
+                        <div
+                            data-testid="fact-why"
+                            data-why={why.token}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: 12,
+                                padding: '4px 0 12px',
+                                fontSize: 14,
+                                lineHeight: 1.45,
+                                color: 'var(--fg)',
+                            }}
+                        >
+                            <span aria-hidden style={{ color: 'var(--gold-warm)', display: 'inline-flex', flexShrink: 0, marginBlockStart: 1 }}>
+                                <Icon name="bulb" size={18} />
+                            </span>
+                            <span aria-label={`${t('home.fact.why')}: ${why.text}`}>{why.text}</span>
+                        </div>
+                    )}
+                    {ways.length > 0 && <WayList t={t} locale={locale} ways={ways} title={title} check={check} />}
                 </div>
             </Disclosure>
         </div>

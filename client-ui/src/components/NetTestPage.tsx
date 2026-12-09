@@ -2,17 +2,20 @@
 //
 // Four states, each one card, read from the engine's status:
 //
-//   consent  what is tested, what the internet company sees, what
-//            leaves the phone (nothing, unless Send), VPN off and Daal
-//            disconnected, about four minutes; which internet this is
-//            (optional); Start.
-//   running  step n of N, a bar, Cancel. Leaving the app, or this page,
+//   consent  about how long, that the internet company sees it; which
+//            network this is (optional); turn off any VPN (on every
+//            platform, as before this pass); what it touches behind
+//            Details; Start. Who can open the report is said on the
+//            result, beside Send.
+//   running  step n of N, a bar, "Keep Daal open", Cancel. Leaving the app, or this page,
 //            stops the test (the engine keeps what it found). The phone
 //            keeps the screen on meanwhile (FieldProbeWatch.kt).
-//   result   the engine's plain summary (never a name or an address),
-//            "Show everything" (the report as it would be sent), then
-//            Send report, Run again (first for a run that stopped
-//            early) and Delete report. Sending is best done once Daal is
+//   result   the title, the one reason a run stopped, and of the engine's
+//            summary only the lines that say a state (blackout, the
+//            phone blocks it, steps skipped): the findings are for the
+//            sender, inside the report. Who can open it; Details (the
+//            raw report, when there is one); then Send report, Run again
+//            (first for a run that stopped early) and Delete report. Sending is best done once Daal is
 //            connected again, and allowed at once. Run again shows the
 //            consent card over the kept result, which a new run replaces.
 //   after a send: delete it from this phone? (Delete is the default.)
@@ -52,6 +55,14 @@ interface Props {
     /** How often the page asks while a test runs. */
     pollMs?: number;
 }
+
+/** Of the engine's summary, the lines drawn on the result: a state or a
+ *  step, never a finding (the findings are in the report). */
+const RESULT_STATE_LINES: readonly string[] = [
+    'netTest.summary.blackout',
+    'netTest.summary.localBlocked',
+    'netTest.summary.incomplete',
+];
 
 const BODY: React.CSSProperties = { fontSize: 14, lineHeight: 1.6, color: 'var(--fg)', margin: 0 };
 const MUTED: React.CSSProperties = { fontSize: 13, lineHeight: 1.55, color: 'var(--muted)', margin: 0 };
@@ -258,63 +269,10 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                     <span style={BODY}>{t('netTest.again.replaces')}</span>
                                 </div>
                             )}
-                            <p style={BODY}>{fill(t('netTest.consent.intro'), { name })}</p>
                             <ul style={{ margin: 0, paddingInlineStart: 20, display: 'grid', gap: 10, listStyle: 'disc' }}>
                                 <li style={BODY}>{fill(t('netTest.consent.time'), { n: n(plan.minutes) })}</li>
-                                <li style={BODY}>{t('netTest.consent.vpnOff')}</li>
-                                <li style={BODY}>
-                                    {fill(t('netTest.consent.connectsTo'), { name })}
-                                    {plan.names.length > 0 && (
-                                        <span
-                                            dir="ltr"
-                                            data-testid="nettest-names"
-                                            style={{
-                                                display: 'flex',
-                                                flexWrap: 'wrap',
-                                                gap: 6,
-                                                marginBlock: '8px 2px',
-                                            }}
-                                        >
-                                            {plan.names.map((n) => (
-                                                <span
-                                                    key={n}
-                                                    style={{
-                                                        fontFamily: 'var(--font-mono)',
-                                                        fontSize: 12,
-                                                        color: 'var(--fg)',
-                                                        background: 'var(--surface-2)',
-                                                        border: '1px solid var(--line-soft)',
-                                                        borderRadius: 6,
-                                                        padding: '2px 6px',
-                                                    }}
-                                                >
-                                                    {n}
-                                                </span>
-                                            ))}
-                                        </span>
-                                    )}
-                                </li>
-                                <li style={BODY}>{t('netTest.consent.blockedName')}</li>
-                                {plan.publicResolver !== '' && (
-                                    <li style={BODY}>
-                                        {(() => {
-                                            const [before, after] = t('netTest.consent.resolver').split('{resolver}');
-                                            return (
-                                                <>
-                                                    {before}
-                                                    <bdi dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-                                                        {plan.publicResolver}
-                                                    </bdi>
-                                                    {after ?? ''}
-                                                </>
-                                            );
-                                        })()}
-                                    </li>
-                                )}
                                 <li style={BODY}>{t('netTest.consent.seen')}</li>
-                                <li style={BODY}>{fill(t('netTest.consent.leaves'), { name })}</li>
                             </ul>
-                            <p style={MUTED}>{t('netTest.consent.notComfortable')}</p>
 
                             <label style={{ display: 'grid', gap: 6 }}>
                                 <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--fg)' }}>
@@ -344,9 +302,8 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                 </select>
                             </label>
 
-                            {connected && <NoLine text={t('netTest.refused.connected')} testId="nettest-connected" />}
-                            {refusal && <NoLine text={refusal} testId="nettest-refused" />}
-
+                            {/* Drawn on every platform, as before this pass: the engine's own
+                                VPN check is on the phone only, and may miss a VPN there. */}
                             <div
                                 data-testid="nettest-before"
                                 style={{
@@ -364,6 +321,68 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                 </span>
                                 <span style={{ ...BODY, fontWeight: 500 }}>{t('netTest.consent.before')}</span>
                             </div>
+                            {/* What the test touches is data a careful person may look
+                                for; it sits in the one fold, closed by default. */}
+                            <Disclosure summary={t('ui.details')} dataButton="nettest-consent-details">
+                                <ul
+                                    data-testid="nettest-consent-details"
+                                    style={{ margin: 0, paddingInlineStart: 20, display: 'grid', gap: 10, listStyle: 'disc' }}
+                                >
+                                    <li style={BODY}>
+                                        {fill(t('netTest.consent.connectsTo'), { name })}
+                                        {plan.names.length > 0 && (
+                                            <span
+                                                dir="ltr"
+                                                data-testid="nettest-names"
+                                                style={{
+                                                    display: 'flex',
+                                                    flexWrap: 'wrap',
+                                                    gap: 6,
+                                                    marginBlock: '8px 2px',
+                                                }}
+                                            >
+                                                {plan.names.map((n) => (
+                                                    <span
+                                                        key={n}
+                                                        style={{
+                                                            fontFamily: 'var(--font-mono)',
+                                                            fontSize: 12,
+                                                            color: 'var(--fg)',
+                                                            background: 'var(--surface-2)',
+                                                            border: '1px solid var(--line-soft)',
+                                                            borderRadius: 6,
+                                                            padding: '2px 6px',
+                                                        }}
+                                                    >
+                                                        {n}
+                                                    </span>
+                                                ))}
+                                            </span>
+                                        )}
+                                    </li>
+                                    <li style={BODY}>{t('netTest.consent.blockedName')}</li>
+                                    {plan.publicResolver !== '' && (
+                                        <li style={BODY}>
+                                            {(() => {
+                                                const [before, after] = t('netTest.consent.resolver').split('{resolver}');
+                                                return (
+                                                    <>
+                                                        {before}
+                                                        <bdi dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+                                                            {plan.publicResolver}
+                                                        </bdi>
+                                                        {after ?? ''}
+                                                    </>
+                                                );
+                                            })()}
+                                        </li>
+                                    )}
+                                </ul>
+                            </Disclosure>
+
+                            {connected && <NoLine text={t('netTest.refused.connected')} testId="nettest-connected" />}
+                            {refusal && <NoLine text={refusal} testId="nettest-refused" />}
+
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                 <Button
                                     dataButton="nettest-start"
@@ -436,22 +455,44 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                     <Card>
                         <div style={{ display: 'grid', gap: 12 }} data-testid="nettest-result">
                             <h2 style={H2}>{t(status.complete ? 'netTest.result.done' : 'netTest.result.stopped')}</h2>
-                            {abortKey(status.abortReason, status.complete) !== '' && (
-                                <p style={BODY} data-testid="nettest-abort">
-                                    {t(abortKey(status.abortReason, status.complete))}
+                            {/* The reason a run stopped, unless it is the title again. */}
+                            {abortKey(status.abortReason, status.complete) !== '' &&
+                                abortKey(status.abortReason, status.complete) !== 'netTest.aborted.other' && (
+                                    <p style={BODY} data-testid="nettest-abort">
+                                        {t(abortKey(status.abortReason, status.complete))}
+                                    </p>
+                                )}
+                            {/* Of the engine's summary only a state or a step is drawn; the
+                                findings are for the sender and are in the report. */}
+                            {resultLines(status)
+                                .filter((k) => RESULT_STATE_LINES.includes(k))
+                                .map((k) => (
+                                    <p key={k} style={BODY} data-testid="nettest-state-line">
+                                        {t(k)}
+                                    </p>
+                                ))}
+                            {askDelete ? (
+                                <p style={BODY} data-testid="nettest-ask-delete">
+                                    {t('netTest.afterSend.question')}
                                 </p>
+                            ) : (
+                                <>
+                                    {/* Floor 6: who can open what leaves, beside Send. */}
+                                    <p style={MUTED} data-testid="nettest-privacy">
+                                        {fill(t('netTest.summary.privacy'), { name })}
+                                    </p>
+                                    {!connected && (
+                                        <p style={BODY} data-testid="nettest-connect-first">
+                                            {t('netTest.send.whenConnected')}
+                                        </p>
+                                    )}
+                                    {sendProblem && <NoLine text={sendProblem} testId="nettest-send-problem" />}
+                                </>
                             )}
-                            {resultLines(status).length > 0 && (
-                                <ul style={{ margin: 0, paddingInlineStart: 20, display: 'grid', gap: 8, listStyle: 'disc' }}>
-                                    {resultLines(status).map((k) => (
-                                        <li key={k} style={BODY}>
-                                            {t(k)}
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
+                            {/* The one fold of the result: the raw report as the engine wrote
+                                it, drawn only when there is one. */}
                             {status.reportJson !== '' && (
-                                <Disclosure summary={t('netTest.showAll')} dataButton="nettest-show-all">
+                                <Disclosure summary={t('ui.details')} dataButton="nettest-show-all">
                                     <pre
                                         dir="ltr"
                                         data-testid="nettest-report-json"
@@ -476,47 +517,34 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                     </pre>
                                 </Disclosure>
                             )}
-                            <p style={MUTED}>{fill(t('netTest.summary.privacy'), { name })}</p>
-
                             {askDelete ? (
-                                <div style={{ display: 'grid', gap: 10 }} data-testid="nettest-ask-delete">
-                                    <p style={BODY}>{t('netTest.afterSend.question')}</p>
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                        {/* Android cannot tell us whether the share went
-                                            through, so keeping is the safe default: a
-                                            person who backed out must not lose the report. */}
-                                        <Button
-                                            dataButton="nettest-keep"
-                                            disabled={busy !== null}
-                                            onClick={() => setAskDelete(false)}
-                                        >
-                                            {t('netTest.keep')}
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            dataButton="nettest-delete-after"
-                                            disabled={busy !== null}
-                                            onClick={() => void remove()}
-                                        >
-                                            {t('netTest.delete')}
-                                        </Button>
-                                    </div>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                    {/* Android cannot tell us whether the share went
+                                        through, so keeping is the safe default: a
+                                        person who backed out must not lose the report. */}
+                                    <Button
+                                        dataButton="nettest-keep"
+                                        disabled={busy !== null}
+                                        onClick={() => setAskDelete(false)}
+                                    >
+                                        {t('netTest.keep')}
+                                    </Button>
+                                    <Button
+                                        variant="ghost"
+                                        dataButton="nettest-delete-after"
+                                        disabled={busy !== null}
+                                        onClick={() => void remove()}
+                                    >
+                                        {t('netTest.delete')}
+                                    </Button>
                                 </div>
                             ) : (
-                                <>
-                                    {!connected && (
-                                        <p style={BODY} data-testid="nettest-connect-first">
-                                            {fill(t('netTest.send.whenConnected'), { name })}
-                                        </p>
-                                    )}
-                                    <p style={MUTED}>{t('netTest.send.copiesStay')}</p>
-                                    {sendProblem && <NoLine text={sendProblem} testId="nettest-send-problem" />}
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                                        {/* A run that stopped early: trying again comes first. */}
-                                        {canRunAgain(status) && !status.complete && (
-                                            <Button leading="refresh" dataButton="nettest-again" disabled={busy !== null} onClick={runAgain}>
-                                                {t('netTest.again')}
-                                            </Button>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    {/* A run that stopped early: trying again comes first. */}
+                                    {canRunAgain(status) && !status.complete && (
+                                        <Button leading="refresh" dataButton="nettest-again" disabled={busy !== null} onClick={runAgain}>
+                                            {t('netTest.again')}
+                                        </Button>
                                         )}
                                         <Button
                                             leading="share"
@@ -547,7 +575,6 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                             {t('netTest.delete')}
                                         </Button>
                                     </div>
-                                </>
                             )}
                         </div>
                     </Card>

@@ -12,13 +12,14 @@
 //   GitHub     — GithubSheet: an account only for this, the key page,
 //                paste the key, "✓ Connected as <name>". Relays' «Updates
 //                through GitHub» switch writes under it.
-//   The other hosting companies the wizard lists as «در دست ساخت».
+//   The hosting companies still being built are listed only on the
+//   wizard's first screen (CALM-TEXT: a row here had nothing to connect).
 //
 // A relay's «More protection» switch opens the same sheets when the
 // account it needs is not connected yet.
 
 import { useState } from 'react';
-import { Badge, Button, Card, GroupLabel, Icon, ListRow, PageHeader } from '../design/primitives';
+import { Button, Card, GroupLabel, Icon, ListRow, PageHeader } from '../design/primitives';
 import type { IconName } from '../design/primitives/icons';
 import { useBack } from '../lib/useBack';
 import { PageColumn } from './ui';
@@ -26,16 +27,6 @@ import { CloudflareSheet, GithubSheet, GoogleSheet, HetznerSheet } from './addon
 import { useAccounts } from './addons/accounts';
 import type { ServiceId } from './addons/accounts';
 
-/** The hosting companies still being built (PublisherWizard's
- *  CLOUD_PROVIDERS with `available: false`), by their wizard labels. */
-export const SOON_SERVICES = [
-    { id: 'vultr', labelKey: 'wiz.provider.vultr.label' },
-    { id: 'digitalocean', labelKey: 'wiz.provider.do.label' },
-    { id: 'linode', labelKey: 'wiz.host.linode' },
-    { id: 'custom', labelKey: 'wiz.host.own' },
-] as const;
-
-const GROUP_LINE = { margin: '-4px 0 0', fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 } as const;
 
 const ICON: Record<ServiceId, IconName> = { hetzner: 'server', cloudflare: 'shield', google: 'refresh', github: 'key' };
 
@@ -126,32 +117,15 @@ export default function AccountsPage({
         <PageColumn gap={12}>
             <PageHeader title={t('pub.accounts.title')} back={{ label: backLabel, onClick: onBack }} />
 
-            {/* The hosting company: needed, and one is enough. The others
-                are the same kind of thing, still being built. */}
+            {/* The hosting company: needed, and one is enough. */}
             <GroupLabel>{t('pub.accounts.group.hosting')}</GroupLabel>
-            <p style={GROUP_LINE}>{t('pub.accounts.group.hosting.line')}</p>
             <Card style={{ padding: '0 16px' }}>
-                {serviceRow({ id: 'hetzner', label: labelOf.hetzner }, false)}
-                {SOON_SERVICES.map((s, i) => (
-                    <div key={s.id} data-account={s.id} data-connected="soon" style={{ opacity: 0.6 }}>
-                        <ListRow
-                            title={<span dir="auto">{t(s.labelKey)}</span>}
-                            badge={
-                                <Badge tone="neutral" size="sm" icon="clock">
-                                    {t('wiz.host.soon')}
-                                </Badge>
-                            }
-                            stack={false}
-                            last={i === SOON_SERVICES.length - 1}
-                        />
-                    </div>
-                ))}
+                {serviceRow({ id: 'hetzner', label: labelOf.hetzner }, true)}
             </Card>
 
 
             {/* Extras: not needed to run a relay. */}
             <GroupLabel>{t('pub.accounts.group.extra')}</GroupLabel>
-            <p style={GROUP_LINE}>{t('pub.accounts.group.extra.line')}</p>
             <Card style={{ padding: '0 16px' }}>
                 {serviceRow({ id: 'cloudflare', label: labelOf.cloudflare }, false)}
                 {serviceRow({ id: 'google', label: labelOf.google }, false)}

@@ -193,8 +193,8 @@ describe('the relay page', () => {
         const m = await page('never', () => opened++);
         const card = byAttr(m.container, 'data-testid', 'backup-card');
         expect(card).toBeTruthy();
-        expect(card!.textContent).toContain(EN['pub.backup.badge.never']);
-        expect(card!.textContent).toContain(EN['pub.backup.notice.never']);
+        // The title is the state, the button the step (CALM-TEXT 2).
+        expect(card!.textContent).toBe(`${EN['pub.backup.badge.never']}${EN['pub.backup.card.make']}`);
         await rig.click(byAttr(card!, 'data-button', 'backup'));
         expect(opened).toBe(1);
     });
@@ -213,7 +213,8 @@ describe('the relay page', () => {
         const card = byAttr(m.container, 'data-testid', 'check-words-changed');
         expect(card).toBeTruthy();
         expect(card!.textContent).toContain(EN['pub.words.changed.title']);
-        expect(card!.textContent).toContain(EN['pub.words.changed.line']);
+        // Title, the words and "OK": no line (CALM-TEXT).
+        expect(card!.textContent).not.toContain('Use these from now on.');
         expect(words(card!, 'en')).toEqual(['flow', 'mighty', 'thrifty', 'picnic']);
         await rig.click(byAttr(card!, 'data-button', 'words-seen'));
         expect(byAttr(m.container, 'data-testid', 'check-words-changed')).toBeNull();

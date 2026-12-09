@@ -28,7 +28,10 @@ const VERDICTS: Record<RotateTlsNeedsFile, true> = {
     one_route_until_new_file: true,
     everyone: true,
 };
-const key = (v: string) => `pub.danger.rotate_tls.done.verdict.${v}`;
+// CALM-TEXT 2 (X-12): for `one_route_until_new_file` the result draws the
+// confirm's sentence with the count, so that is the verdict's string.
+const key = (v: string) =>
+    v === 'one_route_until_new_file' ? 'pub.danger.rotate_tls.confirm.body' : `pub.danger.rotate_tls.done.verdict.${v}`;
 
 describe('rotate-tls result copy', () => {
     it('has a sentence for every verdict, in English and Persian', () => {
@@ -38,13 +41,16 @@ describe('rotate-tls result copy', () => {
         }
     });
 
-    it('says "everyone needs a new file" in exactly one case', () => {
+    it('says "need a new file to connect" in exactly one case, with the count', () => {
         for (const v of Object.keys(VERDICTS)) {
-            const everyone = /everyone needs a new file/i.test(en[key(v)]);
-            const hameh = /همه (?:به )?فایل تازه (?:لازم|نیاز) دارند/.test(fa[key(v)]);
-            expect(everyone, `en ${v}`).toBe(v === 'everyone');
-            expect(hameh, `fa ${v}`).toBe(v === 'everyone');
+            const cutOff = /needs? a new file to connect/i.test(en[key(v)]);
+            expect(cutOff, `en ${v}`).toBe(v === 'everyone');
         }
+        // The count is the subject (CALM-TEXT 2, D6), in both languages.
+        expect(en[key('everyone')]).toContain('{count}');
+        expect(en[`${key('everyone')}.one`]).toMatch(/^1 person needs a new file to connect/);
+        expect(fa[key('everyone')]).toContain('{count}');
+        expect(fa[`${key('everyone')}.one`]).toBeTruthy();
     });
 
     it('no longer tells the operator that every file is dead', () => {

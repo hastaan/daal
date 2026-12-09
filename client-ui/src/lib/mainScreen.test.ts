@@ -114,7 +114,7 @@ describe('the main screen: a tap connects by itself', () => {
         const p = new Page(new HarnessContract({ stepMs: 0, scenario: scenario([dead('r1'), way('r2'), way('r3')]) }));
         await p.poll();
         const before = p.view();
-        expect(before.headline).toBe('Tap to connect');
+        expect(before.headline).toBe('Connect');
         expect(before.tone).toBe('ready');
         expect(before.primary).toBeUndefined();
         expect(before.plan).toEqual({ kind: 'auto' });
@@ -213,7 +213,7 @@ describe('the main screen: a tap connects by itself', () => {
         expect(p.calls).toEqual(['connectAuto', 'disconnect']);
         await pending;
         await p.poll();
-        expect(p.view().headline).toBe('Tap to connect');
+        expect(p.view().headline).toBe('Connect');
     });
 });
 
@@ -251,7 +251,7 @@ describe('the main screen: no dead ends', () => {
         // No futile Try again; the link is choosing by hand.
         expect(v.primary).toBeUndefined();
         expect(v.link).toBe('choose');
-        expect(v.failure).toMatchObject({ wantsChooser: true, noRetry: true, actionText: 'You can choose one yourself.' });
+        expect(v.failure).toMatchObject({ wantsChooser: true, noRetry: true, actionText: 'Daal does not choose these ways by itself.' });
         // ...and once they have chosen, the tap connects THAT — the
         // automatic failure still on screen is not the pin's.
         const picked = view({ conn: failed('none_usable'), pinnedRaw: 'r2' });
@@ -273,9 +273,9 @@ describe('the main screen: no dead ends', () => {
         const remembered = { verdict: 'all_failed', tried: [] };
         const v = view({ conn: failed('all_cooling_down'), routes: resting, remembered });
         expect(v.detail).toBe('None of the ways in your file worked on this network.');
-        expect(v.failure).toMatchObject({ retryOff: true, restText: 'You can try again in about 3 min.' });
+        expect(v.failure).toMatchObject({ retryOff: true, restText: 'Try again in about 3 min.' });
         // The wait is the one line under the headline.
-        expect(v.line).toBe('You can try again in about 3 min.');
+        expect(v.line).toBe('Try again in about 3 min.');
         // With nothing remembered the engine's own sentence stands, once.
         const bare = view({ conn: failed('all_cooling_down'), routes: resting });
         expect(bare.detail).toBe('Every way failed a little while ago, so Daal is giving them a rest.');
@@ -374,7 +374,7 @@ describe('Home: one headline, one line, at most one button and one link (spec C2
     it('a failure that wants a file links "Add a new file" — never also the chooser', () => {
         const v = base({ conn: failedWith('no_routes') });
         expect(v.link).toBe('add_new_file');
-        expect(v.line).toBe('Add the file you were sent.');
+        expect(v.line).toBe('No file on this phone.');
         expect(base({ conn: failedWith('all_need_new_file') }).link).toBeUndefined();
     });
     it('every action line under a failure is one short line (≤ 60 characters)', () => {
@@ -394,7 +394,7 @@ describe('Home: one headline, one line, at most one button and one link (spec C2
         };
         const v = base({ conn: own });
         expect(v.headline).toBe("Couldn't connect");
-        expect(v.line).toBe("The server can't reach the internet. Tell the person who gave you the file.");
+        expect(v.line).toBe('The server has no internet. Tell whoever sent your file.');
         expect(v.primary).toBe('try_again');
         expect(base({ conn: { ...own, routeCheckCategory: 'path_too_slow' } }).line).toBe('The network is too slow right now.');
     });
@@ -467,7 +467,7 @@ describe('Home says what Daal knows, and nothing it does not', () => {
         auto: auto({ state: 'trying', mode: true, trying: 'r2', index: 2, total: 4, ...over }),
     });
 
-    it('ready: the count, and the kind that carried here only when it was measured here', () => {
+    it('ready: the count alone (which kind did well here is in the drawer rows)', () => {
         const routes = [
             way('r1', { family: 'hysteria2', measured: { grade: 'failing', samples: 2, carried: 0, failed: 2 } }),
             way('r2', { family: 'websocket-tls', measured: { grade: 'good', setupMs: 300, samples: 4, carried: 4, failed: 0 } }),
@@ -475,7 +475,7 @@ describe('Home says what Daal knows, and nothing it does not', () => {
         ];
         const v = view({ conn: { state: 'disconnected', mode: 'normal' }, routes });
         // The kind this build cannot dial is not "ready".
-        expect(v.line).toBe('2 ways ready · WebSocket TLS worked here before');
+        expect(v.line).toBe('2 ways ready');
         // In the engine's order: the kind that carried here first, the
         // one that failed here last.
         expect(v.readyKinds.names).toEqual(['WebSocket TLS', 'Hysteria 2']);

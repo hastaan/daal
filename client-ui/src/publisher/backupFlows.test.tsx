@@ -59,7 +59,7 @@ describe('the backup page, start to end', () => {
         await rig.type(field(1), 'wrong');
         await rig.type(field(2), HARNESS_WORDS[2]);
         await rig.click(button(m.container, 'confirm'));
-        expect(text(m.container)).toContain('That is not word number 2. Look at your paper again.');
+        expect(text(m.container)).toContain('Word 2 is not right.');
         await rig.click(button(m.container, 'show-again'));
         expect(state(m.container)).toBe('words');
         expect(all(byAttr(m.container, 'data-testid', 'backup-words')!, (n) => n.nodeName === 'LI').map(text)).toEqual(shown);
@@ -174,7 +174,8 @@ describe('the restore page, start to end', () => {
             'This phone already has relays: Sahand. Restoring replaces them.',
         );
         expect(button(m.container, 'restore')).toBeNull();
-        expect(text(button(m.container, 'replace')!)).toBe('Replace Sahand with the backup');
+        // CALM-TEXT: the line above names them; the button is the verb.
+        expect(text(button(m.container, 'replace')!)).toBe('Replace and restore');
         await rig.click(button(m.container, 'replace'));
         expect(restore.mock.calls[0][2]).toBe('harness-digest');
         expect(state(m.container)).toBe('done');
@@ -286,7 +287,7 @@ describe('PA-7 rendered: the list delete of a setup on the person\'s own server'
         expect(invoked.filter((c) => c[0] === 'wizard_relay_destroy').map((c) => c[1])).toEqual([
             { operatorId: 6, deleteServer: false, deleteOwnServer: false },
         ]);
-        expect(text(m.container)).toContain('Removed from this phone. Your server was left as it is.');
+        expect(text(m.container)).toContain(t('pub.relays.keep_mine.done'));
     });
 
     it('Delete my server passes it, and only then', async () => {
@@ -453,7 +454,7 @@ describe('repair wave: the backup page and the restore page answer what really h
 
     it('unconfirmed new words and confirmed new words are each said on the page and the card', async () => {
         const { BackupReady } = await import('./BackupPage');
-        const { backupStatusFixture, backupCard, backupCardKey } = await import('./backup');
+        const { backupStatusFixture, backupCard } = await import('./backup');
         const { renderToStaticMarkup } = await import('react-dom/server');
         const base = { words_set: true, last_backup_at_unix: 1_763_460_000 };
         const { DensityProvider } = await import('../design/DensityProvider');
@@ -472,7 +473,8 @@ describe('repair wave: the backup page and the restore page answer what really h
         );
         expect(html).toContain(t('pub.backup.words.changed'));
         expect(backupCard(changed)).toBe('words');
-        expect(t(backupCardKey('words'))).toContain('opens only with the old words');
+        // The page says it in amber; the relay page's notice is title and button.
+        expect(t('pub.backup.words.changed')).toBeTruthy();
     });
 
     it('Back after a restore from the first-run wizard goes to the relays, never to the empty wizard', async () => {
@@ -532,9 +534,9 @@ describe('repair wave: words that read right', () => {
         expect(unfinishedText(t, 1)).toBe('1 setup has not finished. It goes into the backup as it is now.');
         expect(unfinishedText(t, 2)).toBe('2 setups have not finished. They go into the backup as they are now.');
         expect(previewText(t, 0, c)).toContain('It has 1 relay (Bahar) and 1 person.');
-        expect(t('pub.backup.words.body')).toContain('Without these words nobody, not even Daal, can open your backup.');
+        expect(t('pub.backup.words.body')).toBe('Write these words on paper, in this order. They are shown only once.');
         const fa = (await import('../i18n/d2/d2-extra.fa.json')).default as Record<string, string>;
-        expect(fa['pub.backup.words.body']).toContain('حتی دال');
+        expect(fa['pub.backup.words.body']).toBeTruthy();
         expect(fa['pub.backup.share.title']).toBeTruthy();
     });
 
@@ -548,6 +550,6 @@ describe('repair wave: words that read right', () => {
         const lines = healthLines(t, h as never);
         const l = lines.find((x) => x.key === 'pub.health.people_unknown');
         expect(l).toBeTruthy();
-        expect(renderLine(t, l!)).toContain('does not know can still connect through this relay: 2');
+        expect(renderLine(t, l!)).toBe('Unknown people can connect: 2.');
     });
 });

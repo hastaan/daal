@@ -13,7 +13,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { byAttr } from "../../test/miniDom";
+import { all, byAttr } from "../../test/miniDom";
 import type { FakeNode } from "../../test/miniDom";
 import { createRig } from "../../test/rig";
 import type { Rig } from "../../test/rig";
@@ -89,17 +89,16 @@ function row(state: AddonRow["state"]): AddonRow {
   };
 }
 
-const sheetNote = (m: { container: FakeNode }) =>
-  byAttr(
-    tid(m.container, "standby-code-sheet") as FakeNode,
-    "data-form",
-    "wrapped",
-  ) ??
-  byAttr(
-    tid(m.container, "standby-code-sheet") as FakeNode,
-    "data-form",
-    "plain",
-  );
+/** The sheet's form (CALM-TEXT 2: on the sheet itself), and its one
+ *  line under the code: only a wrapped code has one. */
+const sheetNote = (m: { container: FakeNode }) => tid(m.container, "standby-code-sheet") as FakeNode | null;
+/** Whether a node sits inside a closed fold (a <details>). */
+const inFold = (n: FakeNode | null) => {
+  for (let up = n?.parentNode ?? null; up; up = up.parentNode) if (up.nodeName === "DETAILS") return true;
+  return false;
+};
+const formLine = (m: { container: FakeNode }) =>
+  all(sheetNote(m) as FakeNode, (n) => n.nodeName === "P" && n.getAttribute("data-form") != null)[0] ?? null;
 
 describe("the publisher sees which code it is sending", () => {
   it("a wrapped code: one line says it is useless without the person’s file", async () => {
@@ -113,9 +112,8 @@ describe("the publisher sees which code it is sending", () => {
     );
     await rig.click(btn(m.container, "standby-show-key"));
     expect(tid(m.container, "standby-key")?.textContent).toBe(WRAPPED);
-    const note = sheetNote(m);
-    expect(note?.getAttribute("data-form")).toBe("wrapped");
-    expect(note?.textContent).toBe(en("standby.wrap.body"));
+    expect(sheetNote(m)?.getAttribute("data-form")).toBe("wrapped");
+    expect(formLine(m)?.textContent).toBe(en("standby.wrap.body"));
     expect(en("standby.wrap.body")).toMatch(/SMS/);
   });
 
@@ -134,9 +132,9 @@ describe("the publisher sees which code it is sending", () => {
     expect(fallback?.textContent).toContain(en("standby.wrap.fallback"));
     await rig.click(fallback);
     expect(tid(m.container, "standby-key")?.textContent).toBe(PLAIN);
-    const note = sheetNote(m);
-    expect(note?.getAttribute("data-form")).toBe("plain");
-    expect(note?.textContent).toBe(en("pub.addons.standby.key.body"));
+    // A plain code: the title is the whole step, no line under the code.
+    expect(sheetNote(m)?.getAttribute("data-form")).toBe("plain");
+    expect(formLine(m)).toBeNull();
     expect(btn(m.container, "standby-key-plain")).toBeNull();
   });
 
@@ -147,10 +145,11 @@ describe("the publisher sees which code it is sending", () => {
       <AddonsSection t={en} operatorId={1} accounts={NONE} />,
     );
     await rig.click(btn(m.container, "standby-show-key"));
-    const note = sheetNote(m);
-    expect(note?.getAttribute("data-form")).toBe("plain");
-    expect(note?.textContent).toBe(en("pub.addons.standby.key.body"));
+    expect(sheetNote(m)?.getAttribute("data-form")).toBe("plain");
+    expect(formLine(m)).toBeNull();
     expect(m.container.textContent).not.toContain(en("standby.wrap.body"));
+    // The title is the step (floor 7).
+    expect(m.container.textContent).toContain(en("pub.addons.standby.key.title"));
   });
 
   it("a switch shows the form the helper sent", async () => {
@@ -251,6 +250,8 @@ describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
     const told = await switchWith({ refresh_note_published: true, note_outcome: "not_signed", note_reason: "network" }, 0);
     expect(told?.getAttribute("data-told")).toBe("no");
     expect(told?.textContent).toContain(en("pub.addons.standby.switch.not_told"));
+    // Known: in view, never in the fold (floor 3).
+    expect(inFold(told)).toBe(false);
   });
 
   it("no refresh address, not_written after both writes: not told (STANDBY-SECOND-WRITE)", async () => {
@@ -266,6 +267,8 @@ describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
     expect(told?.getAttribute("data-told")).toBe("maybe");
     expect(told?.textContent).toContain(en("pub.addons.standby.switch.maybe_not_told"));
     expect(told?.textContent).not.toContain(en("pub.addons.standby.switch.not_told"));
+    // A guess: under the sheet's one Details (CALM-TEXT 2).
+    expect(inFold(told)).toBe(true);
   });
 
   it("no refresh address and no GitHub switch: nothing could tell anyone", async () => {
@@ -325,7 +328,7 @@ describe("the code sheet reads note_outcome (M3, REV2-10)", () => {
 });
 
 describe("the recipient types either form", () => {
-  it("one line says the code needs their file; the code goes to the engine as typed", async () => {
+  it("no extra line under the help (CALM-TEXT); the code goes to the engine as typed", async () => {
     const typed: string[] = [];
     const m = await rig.mount(
       <StandbyCodeEntry
@@ -336,9 +339,7 @@ describe("the recipient types either form", () => {
         }}
       />,
     );
-    expect(tid(m.container, "standby-code-file-note")?.textContent).toBe(
-      en("standby.wrap.entry_note"),
-    );
+    expect(tid(m.container, "standby-code-file-note")).toBeNull();
     await rig.type(
       btn(m.container, "standby-code-input"),
       "dw08xn-z6se1 kjd95 57say mt9m8",
@@ -348,7 +349,7 @@ describe("the recipient types either form", () => {
   });
 
   it("both lines exist in Persian, without narrated gestures", () => {
-    for (const k of ["standby.wrap.body", "standby.wrap.entry_note", "standby.wrap.fallback"]) {
+    for (const k of ["standby.wrap.body", "standby.wrap.fallback"]) {
       expect(fa(k)).not.toBe(k);
       expect(fa(k)).not.toBe(en(k));
       expect(fa(k)).not.toContain("بزنید");

@@ -354,10 +354,11 @@ describe('verdicts: one plain sentence each, in both languages', () => {
     it('the contract examples say what they should', () => {
         expect(EN[autoVerdictKey('network_down')]).toBe('This phone has no internet right now.');
         // Silence alone cannot tell a dead server from a phone with no
-        // working internet: the sentence names both, and the action
-        // starts with the check that tells them apart — it does not
-        // send the person for a new file they could not receive.
-        expect(EN[autoVerdictKey('relay_unreachable')]).toContain('no working internet');
+        // working internet: the sentence says only what is true on both
+        // paths (the server was not reached, no cause named), and the
+        // action starts with the check that tells them apart — it does
+        // not send the person for a new file they could not receive.
+        expect(EN[autoVerdictKey('relay_unreachable')]).toBe('Daal could not reach the server in your file.');
         expect(EN[autoVerdictActionKey('relay_unreachable')]).toMatch(/^If other apps work, ask for a new file\./);
         expect(EN[autoVerdictActionKey('relay_unreachable')]).toContain('ask for a new file');
         // No sentence promises that trying again "in a moment" helps:
@@ -372,7 +373,7 @@ describe('verdicts: one plain sentence each, in both languages', () => {
         expect(FA['auto.note.udp_blocked_here']).not.toContain('این شبکه جلوی');
         expect(FA[autoVerdictKey('udp_blocked_here')]).not.toContain('این شبکه جلوی');
         expect(EN[autoVerdictActionKey('all_failed')]).toContain('ask for a new file');
-        expect(EN[autoVerdictActionKey('all_need_new_file')]).toContain('new one');
+        expect(EN[autoVerdictActionKey('all_need_new_file')]).toBe('Ask for a new file.');
     });
     it('an unknown code gets the generic sentence — never the code', () => {
         for (const code of ['', 'quantum_interference', 'auto_unavailable', 'moved_on']) {
@@ -538,7 +539,7 @@ describe('none_usable: routes exist and Daal may not choose any of them by itsel
             expect(d['auto.verdict.none_usable.do']).toBeTruthy();
             expect(d['auto.choose_yourself']).toBeTruthy();
         }
-        expect(EN['auto.verdict.none_usable.do']).toBe('You can choose one yourself.');
+        expect(EN['auto.verdict.none_usable.do']).toBe('Daal does not choose these ways by itself.');
         expect(verdictWantsChooser('none_usable')).toBe(true);
         expect(verdictWantsChooser('all_failed')).toBe(false);
     });
@@ -559,7 +560,7 @@ describe('after a pass that failed: the rest', () => {
         expect(v.waitMinutes).toBe(4);
         // The button could do nothing: off, and the wait is said.
         expect(v.retryOff).toBe(true);
-        expect(restText(tr(EN), 'en', v)).toBe('You can try again in about 4 min.');
+        expect(restText(tr(EN), 'en', v)).toBe('Try again in about 4 min.');
         expect(restText(tr(FA), 'fa', v)).toContain('۴');
     });
     it('right after the pass, before any press: every way resting already switches Try again off', () => {
@@ -577,7 +578,7 @@ describe('after a pass that failed: the rest', () => {
         const v = failureToShow(cooling, passed, undefined, now);
         expect(v.resting).toBe(true);
         expect(v.retryOff).toBe(false);
-        expect(restText(tr(EN), 'en', v)).toBe('You can try again in a few minutes.');
+        expect(restText(tr(EN), 'en', v)).toBe('Try again in a few minutes.');
         // Nothing remembered: the engine's own sentence is all there is.
         expect(failureToShow(cooling, undefined, undefined, now).verdict).toBe('all_cooling_down');
         expect(allResting([], now)).toBe(false);

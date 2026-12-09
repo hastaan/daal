@@ -32,10 +32,6 @@ export function nowUnix(): number {
     return Math.floor(Date.now() / 1000);
 }
 
-export function overallKey(o: RelayHealth['overall']): string {
-    return `pub.health.overall.${o}`;
-}
-
 export function serverLineKey(s: RelayHealth['server']): string | null {
     switch (s) {
         case 'running':
@@ -78,8 +74,8 @@ const KNOWN_FAMILIES = new Set([
     'wireguard',
 ]);
 
-/** A way in, by its plain name. Never the protocol token: an unknown
- *  family is described, not quoted. */
+/** A way, by the name every other screen uses (pattern 3.1: way names
+ *  are data). An unknown family is "Another way". */
 export function familyNameKey(family: string): string {
     return KNOWN_FAMILIES.has(family)
         ? `pub.health.family.${family.replace(/-/g, '_')}`
@@ -124,11 +120,14 @@ export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLin
             tone: w.state === 'answers' ? 'good' : w.state === 'not_testable_here' ? 'neutral' : 'bad',
         });
     }
-    if ((h.people_missing ?? 0) > 0) {
-        out.push({ key: 'pub.health.people_missing', n: h.people_missing ?? 0, tone: 'bad' });
+    // The banner's own sentences (X-12): the card leaves one out only
+    // while the banner above shows that same line (HealthPanel).
+    const missing = h.people_missing ?? 0;
+    if (missing > 0) {
+        out.push({ key: missing === 1 ? 'pub.renew.banner.missing_one' : 'pub.renew.banner.missing', n: missing, tone: 'bad' });
     }
     if (h.everyone_missing === true) {
-        out.push({ key: 'pub.health.everyone_missing', tone: 'bad' });
+        out.push({ key: 'pub.renew.banner.everyone_missing', tone: 'bad' });
     }
     // Let in by the relay, unknown to this phone's list: people added on
     // another phone after the backup this list was restored from.
@@ -138,10 +137,12 @@ export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLin
     return out;
 }
 
-export function renderLine(t: (k: string) => string, l: HealthLine): string {
+/** `fmt` writes the number in the reader's digits (the panel passes
+ *  `num` with its locale); without it, plain digits. */
+export function renderLine(t: (k: string) => string, l: HealthLine, fmt: (n: number) => string = String): string {
     return t(l.key)
         .replace('{name}', l.name ?? '')
-        .replace('{n}', String(l.n ?? 0));
+        .replace('{n}', fmt(l.n ?? 0));
 }
 
 /** Why the check itself could not run, in plain words: "Update the app"

@@ -104,14 +104,28 @@ export function NumberedSteps({ items, testId }: { items: StepItem[]; testId?: s
     );
 }
 
-/** One plain line for a failure; the raw text only under Details. */
-export function ErrorNote({ t, error, testId }: { t: (k: string) => string; error: unknown; testId?: string }) {
+/** One plain line for a failure; the raw text only under Details.
+ *  `noFold`: the caller shows the raw text in its card's one fold (one
+ *  fold per card, no nesting); `line` replaces the sentence. */
+export function ErrorNote({
+    t,
+    error,
+    testId,
+    noFold = false,
+    line,
+}: {
+    t: (k: string) => string;
+    error: unknown;
+    testId?: string;
+    noFold?: boolean;
+    line?: string;
+}) {
     const e = addonErrorText(t, error);
     return (
         <div role="alert" data-testid={testId ?? 'addon-error'} data-code={e.code ?? ''} style={{ display: 'grid', gap: 2 }}>
-            <p style={{ ...MUTED, color: 'var(--red)' }}>{e.line}</p>
-            {e.detail && (
-                <WhatIsThis label={t('pub.addons.details')}>
+            <p style={{ ...MUTED, color: 'var(--red)' }}>{line ?? e.line}</p>
+            {e.detail && !noFold && (
+                <WhatIsThis label={t('ui.details')}>
                     <div style={MONO} dir="ltr">
                         {e.detail}
                     </div>

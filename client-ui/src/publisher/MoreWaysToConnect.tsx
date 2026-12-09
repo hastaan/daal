@@ -8,6 +8,8 @@
 // the pin in publisher/deploy/cloudinit/artifacts.go) the section stays
 // visible, every switch is disabled and unticked, and one line says why.
 import { Icon } from '../design/primitives';
+import { num } from './ui';
+import type { Locale } from '../lib/i18n';
 import {
     RELEASED_RELAY_SERVES_EXTRA_FAMILIES,
     extraFamilyOptions,
@@ -24,6 +26,8 @@ export interface MoreWaysToConnectProps {
     selected: readonly string[];
     onChange: (family: string, on: boolean) => void;
     disabled?: boolean;
+    /** The reader's language, for the digits of the count. */
+    locale?: Locale;
     /** Whether the released relay software can serve these at all.
      *  Defaults to the build constant; a parameter only for tests. */
     available?: boolean;
@@ -37,6 +41,7 @@ export function MoreWaysToConnect({
     selected,
     onChange,
     disabled,
+    locale = 'en',
     available = RELEASED_RELAY_SERVES_EXTRA_FAMILIES,
 }: MoreWaysToConnectProps) {
     const options = extraFamilyOptions(profileSlug);
@@ -48,7 +53,7 @@ export function MoreWaysToConnect({
         ? t('wiz.more.summary.unavailable')
         : count === 0
           ? t('wiz.more.summary.off')
-          : t('wiz.more.summary.on').replace('{n}', String(count));
+          : t('wiz.more.summary.on').replace('{n}', num(locale, count));
     return (
         <div
             data-testid="more-ways"
@@ -105,20 +110,10 @@ export function MoreWaysToConnect({
                             fontSize: 12,
                             color: 'var(--muted)',
                             lineHeight: 1.6,
-                            margin: '0 0 8px',
-                        }}
-                    >
-                        {t('wiz.more.intro')}
-                    </p>
-                    <p
-                        style={{
-                            fontSize: 12,
-                            color: 'var(--muted)',
-                            lineHeight: 1.6,
                             margin: '0 0 10px',
                         }}
                     >
-                        {t('wiz.more.newer')}
+                        {t('wiz.more.intro')}
                     </p>
                     {!available && (
                         <p

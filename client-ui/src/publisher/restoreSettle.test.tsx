@@ -79,7 +79,6 @@ const NEW_KEYS = Object.keys(EN).filter(
             'pub.people.state.needs_answer',
             'pub.renew.status.needs_answer',
             'pub.renew.reason.needs_answer',
-            'pub.renew.waiting_line',
             'pub.renew.result.waiting',
             'pub.health.people_unknown',
             'pub.fail.restore_unanswered',
@@ -92,8 +91,9 @@ const NEW_KEYS = Object.keys(EN).filter(
 describe('strings', () => {
     it('every new sentence is in English and Persian, translated, with the same placeholders', () => {
         // 29 before the redesign; the relay-only row's two sentences gave
-        // way to "Unknown person" + the relay name (C7.2).
-        expect(NEW_KEYS.length).toBe(27);
+        // way to "Unknown person" + the relay name (C7.2); CALM-TEXT took
+        // the renew sheet's waiting line (each row says "needs your answer").
+        expect(NEW_KEYS.length).toBe(26);
         for (const k of NEW_KEYS) {
             expect(FA[k], k).toBeTruthy();
             expect(FA[k], k).not.toBe(EN[k]);
@@ -112,8 +112,7 @@ describe('strings', () => {
 
     it('the health line no longer says this phone cannot remove them', () => {
         expect(EN['pub.health.people_unknown']).not.toMatch(/cannot remove/);
-        expect(EN['pub.health.people_unknown']).toContain(EN['pub.people.title']);
-        expect(FA['pub.health.people_unknown']).toContain(FA['pub.people.title']);
+        expect(EN['pub.health.people_unknown']).toBe('Unknown people can connect: {n}.');
     });
 
     it('the sentences the owner asked for, word for word', () => {
@@ -122,14 +121,11 @@ describe('strings', () => {
         expect(EN['pub.restore_settle.until']).toBe('Until you answer, nobody here gets a new file.');
         // The relay-only row is "Unknown person" with the relay's name (C7.2).
         expect(EN['pub.people.unknown']).toBe('Unknown person');
-        // The result after "keep" names the renew button by its label.
-        expect(EN['pub.restore_settle.done.keep']).toContain(EN['pub.renew.action']);
-        expect(FA['pub.restore_settle.done.keep']).toContain(FA['pub.renew.action']);
-        // ...and says first what is true now: her file does not work
-        // until the renew runs and she gets the new one. It never says
-        // she "keeps" access she does not have yet.
-        expect(EN['pub.restore_settle.done.keep'].startsWith("{name}'s file does not work yet.")).toBe(true);
-        expect(FA['pub.restore_settle.done.keep'].startsWith('فایل {name} هنوز کار نمی‌کند.')).toBe(true);
+        // The result after "keep" says what is true now (CALM-TEXT): she
+        // needs a new file. The renew banner under it has the count and
+        // the button (floor 4). It never says she "keeps" access she does
+        // not have yet.
+        expect(EN['pub.restore_settle.done.keep']).toBe('{name} needs a new file');
         expect(EN['pub.restore_settle.done.keep']).not.toMatch(/keeps access/);
         expect(FA['pub.restore_settle.done.keep']).not.toContain('نگه می‌دارد');
     });
@@ -206,7 +202,8 @@ describe('PB-1, the rules', () => {
         expect(fromShell.all_done).toBe(false);
         // Nobody waiting: the report is untouched.
         expect(settleReport(report, [], [])).toBe(report);
-        expect(renewResultKey(report)).toBe('pub.renew.result.all_done');
+        // All made: no line (the rows and their "Send…" are the step).
+        expect(renewResultKey(report)).toBe('');
         // A failure is still called a failure.
         expect(renewResultKey(settleReport(renewFixture(), SARA.people, []))).toBe('pub.renew.result.some_failed');
     });
@@ -388,9 +385,8 @@ describe('the sentences on the screen, in both languages', () => {
                 waiting={SARA.people}
             />,
         );
-        expect(confirm).toContain(cat['pub.renew.confirm.body'].replace('{n}', '1'));
+        expect(confirm).toContain(cat['pub.renew.confirm.body.one']);
         expect(confirm).toContain(cat['pub.renew.status.needs_answer']);
-        expect(confirm).toContain(cat['pub.renew.waiting_line']);
         const result = render(
             <RenewSheet
                 t={t}
@@ -405,7 +401,6 @@ describe('the sentences on the screen, in both languages', () => {
             />,
         );
         expect(result).toContain(cat['pub.renew.result.waiting']);
-        expect(result).not.toContain(cat['pub.renew.result.all_done']);
         expect(result).toContain(cat['pub.renew.reason.needs_answer']);
         // Sara has no file to send: only Maman's row has "Send…".
         expect(result.split('data-button="renew-send"').length - 1).toBe(1);
@@ -558,7 +553,7 @@ describe('the relay page after a restore, mounted', () => {
         await rig.settle(6);
         expect(calls('wizard_restore_answer')).toEqual([{ operatorId: 7, recipientId: 2, keep: true }]);
         expect(byAttr(m.container, 'data-testid', 'restore-question') == null).toBe(true);
-        expect(text(m.container)).toContain("Sara's file does not work yet.");
+        expect(text(m.container)).toContain('Sara needs a new file');
         // Now she is simply missing, and renewing her is what was asked.
         expect(byAttr(m.container, 'data-testid', 'renew-banner') != null).toBe(true);
         expect(calls('wizard_restore_answer').length).toBe(1);

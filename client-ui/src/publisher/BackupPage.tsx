@@ -94,7 +94,7 @@ export function FailureLine({ t, failure }: { t: (k: string) => string; failure:
         <div role="alert" style={{ display: 'grid', gap: 4 }} data-testid="backup-failure">
             <div style={{ ...BODY, color: 'var(--red)' }}>{t(failure.key)}</div>
             {failure.detail && (
-                <WhatIsThis label={t('pub.fb.details')}>
+                <WhatIsThis label={t('ui.details')}>
                     <div dir="ltr" style={MONO}>
                         {failure.detail}
                     </div>
@@ -199,7 +199,7 @@ export function BackupReady({
             <div style={{ display: 'grid', gap: 8 }} data-state="blocked" data-blocked={status.blocked}>
                 <div style={BODY}>{t(blocked)}</div>
                 {status.blocked_detail && (
-                    <WhatIsThis label={t('pub.fb.details')}>
+                    <WhatIsThis label={t('ui.details')}>
                         <div dir="ltr" style={MONO}>
                             {status.blocked_detail}
                         </div>
@@ -232,19 +232,17 @@ export function BackupReady({
         </div>
     );
     const contents = (
-        <Disclosure summary={t('pub.backup.whats_in')} dataButton="backup-contents">
+        <Disclosure summary={t('ui.details')} dataButton="backup-contents">
             <div style={{ display: 'grid', gap: 6 }}>
+                <div style={SUB}>{t('pub.backup.warning.why')}</div>
                 <div style={SUB}>{backupHasText(t, c)}</div>
                 {c.unfinished_setups > 0 && <div style={SUB}>{unfinishedText(t, c.unfinished_setups)}</div>}
-                <div style={SUB}>{t('pub.backup.hasnot')}</div>
             </div>
         </Disclosure>
     );
     return (
         <div style={{ display: 'grid', gap: 12 }} data-state="ready">
-            {first ? (
-                <div style={{ ...BODY, fontSize: 15 }}>{t('pub.backup.lead')}</div>
-            ) : (
+            {first ? null : (
                 <div>
                     {status.last_backup_at_unix > 0 && !status.stale && !status.words_changed ? (
                         <Badge tone="good">
@@ -268,7 +266,6 @@ export function BackupReady({
                 </div>
             )}
             {warning}
-            {contents}
             {(status.share_unconfirmed_at_unix ?? 0) > 0 && onSharedAnswer && (
                 <SharedAsk
                     t={t}
@@ -294,6 +291,7 @@ export function BackupReady({
                     </Button>
                 </div>
             )}
+            {contents}
         </div>
     );
 }

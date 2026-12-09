@@ -170,9 +170,15 @@ describe('«More protection (optional)» while building', () => {
         for (const k of ['standby', 'cdn', 'google']) {
             expect(tid(m.container, `wizard-addon-${k}`)?.getAttribute('data-chosen'), k).toBe('false');
         }
-        expect(tid(m.container, 'wizard-addon-standby-cost')?.textContent).toBe('€3 a month + VAT, on top of the relay');
-        expect(tid(m.container, 'wizard-addon-cdn-cost')?.textContent).toContain(EN['pub.addons.needs.cloudflare']);
-        expect(m.container.textContent).toContain(EN['pub.addons.wizard.intro']);
+        // The same cost words as the relay page; no "needs" (CALM-TEXT 2).
+        expect(tid(m.container, 'wizard-addon-standby-cost')?.textContent).toBe('€3 a month + VAT');
+        expect(tid(m.container, 'wizard-addon-cdn-cost')?.textContent).toBe(EN['pub.addons.cdn.cost']);
+        // No blurb under the step title: it says «(optional)» (CALM-TEXT).
+        expect(EN['pub.addons.wizard.intro']).toBeUndefined();
+        // A row is its title and its cost: nothing under the title.
+        expect(tid(m.container, 'wizard-addon-standby')?.textContent).toBe(
+            `${EN['pub.addons.standby.title']}€3 a month + VAT`,
+        );
         expect(btn(m.container, 'wiz-next')!.textContent).toContain(EN['wiz.plan.next']);
         // Choosing rents nothing.
         await rig.click(btn(m.container, 'wizard-addon-standby-toggle'));

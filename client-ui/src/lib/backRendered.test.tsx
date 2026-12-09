@@ -148,9 +148,10 @@ describe('Back, rendered', () => {
         );
         const radios = all(m.container, (n) => n.getAttribute?.('role') === 'radio');
         await click(radios[1]); // delete the server
-        // The card being chosen names the server it deletes.
+        // The relay is named in the title; the address is drawn only with
+        // "Remove from Daal only", the option that keeps the server (CALM-TEXT 2.2).
         expect(radios[1].getAttribute('aria-checked')).toBe('true');
-        expect(radios[1].textContent).toContain('203.0.113.7');
+        expect(radios[1].textContent).not.toContain('203.0.113.7');
         const go = byAttr(m.container, 'data-button', 'destroy-confirm');
         // The button names the choice (C7.1).
         expect(go?.textContent).toBe(t('pub.relays.destroy.confirm.server_noaddr'));

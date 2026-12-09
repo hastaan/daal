@@ -13,6 +13,7 @@ import type {
     ResourceRef,
 } from './wizardCommands';
 import { WhatIsThis } from './Disclosure';
+import { num, useLocale } from './ui';
 import {
     GROUP_ORDER,
     defaultSelection,
@@ -124,6 +125,7 @@ export function AccountBlock({
     onToggle: (key: string, on: boolean) => void;
     onOpenRelay?: (relayId: number) => void;
 }) {
+    const locale = useLocale();
     const groups = groupItems(acc);
     const err = errorKey(acc.error_code);
     const empty = (acc.items ?? []).length === 0;
@@ -138,7 +140,6 @@ export function AccountBlock({
             {GROUP_ORDER.filter((g) => g !== 'in_use' && groups[g].length > 0).map((g) => (
                 <div key={g} style={{ display: 'grid', gap: 2 }} data-group={g}>
                     <div style={{ ...SUB, fontWeight: 600, color: 'var(--fg)' }}>{t(groupTitleKey(g))}</div>
-                    {g === 'cannot_tell' && <div style={SUB}>{t('pub.account.group.cannot_tell.line')}</div>}
                     {groups[g].map((i) => (
                         <ItemLine
                             key={refKey(i)}
@@ -155,14 +156,14 @@ export function AccountBlock({
                 </div>
             ))}
             {groups.in_use.length > 0 && (
-                <WhatIsThis label={t('pub.account.group.in_use').replace('{n}', String(groups.in_use.length))}>
+                <WhatIsThis label={t('pub.account.group.in_use').replace('{n}', num(locale, groups.in_use.length))}>
                     {groups.in_use.map((i) => (
                         <ItemLine key={refKey(i)} t={t} item={i} />
                     ))}
                 </WhatIsThis>
             )}
             {acc.details.length > 0 && (
-                <WhatIsThis label={t('pub.fb.details')}>
+                <WhatIsThis label={t('ui.details')}>
                     {acc.details.map((d, n) => (
                         <div key={n} dir="ltr" style={MONO}>
                             {d}
@@ -196,6 +197,7 @@ export function AccountCheckSheet({
     load?: () => Promise<AccountCheck>;
     cleanup?: (key: string, items: ResourceRef[]) => Promise<AccountCleanupReport>;
 }) {
+    const locale = useLocale();
     const [stage, setStage] = useState<Stage>({ k: 'loading' });
     const [sel, setSel] = useState<Record<string, Set<string>>>({});
 
@@ -228,7 +230,7 @@ export function AccountCheckSheet({
 
     return (
         <Sheet
-            title={t('pub.account.title')}
+            title={t(stage.k === 'confirm' || stage.k === 'deleting' ? 'pub.setup.recover.confirm.title' : 'pub.account.title')}
             width={600}
             onClose={() => {
                 if (!busy) onClose(changed);
@@ -255,7 +257,9 @@ export function AccountCheckSheet({
                     )}
                     {(stage.k === 'done' || stage.k === 'cleanup_failed' || stage.k === 'failed') && (
                         <Button variant="secondary" onClick={() => void refresh()}>
-                            {t('pub.account.check_again')}
+                            {/* The check itself failed: the button repeats it
+                                (pattern 3.4). After a delete it reads again. */}
+                            {stage.k === 'failed' ? t('wiz.build.retry') : t('pub.account.check_again')}
                         </Button>
                     )}
                     {stage.k !== 'confirm' && stage.k !== 'deleting' && (
@@ -267,14 +271,12 @@ export function AccountCheckSheet({
             }
         >
             <div style={{ display: 'grid', gap: 10 }}>
-                <div style={SUB}>{t('pub.account.rule')}</div>
-
                 {stage.k === 'loading' && <div style={BODY}>{t('pub.account.loading')}</div>}
 
                 {stage.k === 'failed' && (
                     <div style={{ display: 'grid', gap: 6 }}>
                         <div style={{ ...BODY, color: 'var(--red)' }}>{t('pub.account.load_failed')}</div>
-                        <WhatIsThis label={t('pub.fb.details')}>
+                        <WhatIsThis label={t('ui.details')}>
                             <div dir="ltr">{stage.detail}</div>
                         </WhatIsThis>
                     </div>
@@ -311,7 +313,7 @@ export function AccountCheckSheet({
                                                     setStage({ k: 'confirm', check: stage.check, acc, refs })
                                                 }
                                             >
-                                                {t('pub.account.delete_selected').replace('{n}', String(refs.length))}
+                                                {t('pub.account.delete_selected').replace('{n}', num(locale, refs.length))}
                                             </Button>
                                         </div>
                                     )}
@@ -323,7 +325,6 @@ export function AccountCheckSheet({
 
                 {(stage.k === 'confirm' || stage.k === 'deleting') && (
                     <div style={{ display: 'grid', gap: 8 }}>
-                        <div style={BODY}>{t('pub.account.confirm.body')}</div>
                         {stage.acc.items
                             .filter((i) => stage.refs.some((r) => r.kind === i.kind && r.id === i.id))
                             .map((i) => (
@@ -346,7 +347,7 @@ export function AccountCheckSheet({
                             </div>
                         ))}
                         {stage.report.details.length > 0 && (
-                            <WhatIsThis label={t('pub.fb.details')}>
+                            <WhatIsThis label={t('ui.details')}>
                                 {stage.report.details.map((d, n) => (
                                     <div key={n} dir="ltr" style={MONO}>
                                         {d}
@@ -360,7 +361,7 @@ export function AccountCheckSheet({
                 {stage.k === 'cleanup_failed' && (
                     <div style={{ display: 'grid', gap: 6 }}>
                         <div style={{ ...BODY, color: 'var(--red)' }}>{t('pub.account.cleanup_failed')}</div>
-                        <WhatIsThis label={t('pub.fb.details')}>
+                        <WhatIsThis label={t('ui.details')}>
                             <div dir="ltr">{stage.detail}</div>
                         </WhatIsThis>
                     </div>

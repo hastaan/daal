@@ -127,7 +127,6 @@ export function StoreResetNotice({ t, onDismiss }: { t: T; onDismiss: () => void
             t={t}
             tone="warn"
             text={t('store.reset.title')}
-            more={t('store.reset.body')}
             action={
                 <Button size="sm" variant="secondary" onClick={onDismiss} dataButton="store-reset-ok">
                     {t('store.reset.dismiss')}

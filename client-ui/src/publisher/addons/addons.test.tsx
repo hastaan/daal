@@ -98,8 +98,14 @@ function row(kind: AddonRow['kind'], state: AddonRow['state'], detail: Record<st
     };
 }
 
-async function mountSection(accounts: AccountsState, t = en) {
-    return rig.mount(<AddonsSection t={t} operatorId={1} accounts={accounts} />);
+/** Mounts the section and, while every row is off (a closed drawer,
+ *  CALM-TEXT 2), opens the drawer as the person would. `open: false`
+ *  leaves it as drawn. */
+async function mountSection(accounts: AccountsState, t = en, open = true) {
+    const m = await rig.mount(<AddonsSection t={t} operatorId={1} accounts={accounts} />);
+    const d = btn(m.container, 'addons-drawer');
+    if (open && d && d.getAttribute('aria-expanded') !== 'true') await rig.click(d);
+    return m;
 }
 
 describe('«More protection»: three rows, read in five seconds', () => {
@@ -112,8 +118,11 @@ describe('«More protection»: three rows, read in five seconds', () => {
             expect(btn(r, `addon-${kind}-toggle`)?.getAttribute('aria-checked')).toBe('false');
         }
         expect(tid(m.container, 'addon-standby-cost')?.textContent).toBe('€3 a month + VAT');
-        expect(tid(m.container, 'addon-cdn-cost')?.textContent).toBe('Domain about $10 a year · needs Cloudflare');
-        expect(tid(m.container, 'addon-google-cost')?.textContent).toBe('Free · needs Google');
+        // The cost alone: no "needs Cloudflare" (the switch opens that
+        // account's sheet; CALM-TEXT 2, L14).
+        expect(tid(m.container, 'addon-cdn-cost')?.textContent).toBe('Domain about $10 a year');
+        expect(tid(m.container, 'addon-google-cost')?.textContent).toBe('Free');
+        expect(m.container.textContent).not.toContain('needs');
         // Nothing runs on open but reads.
         expect(cmds().filter((c) => c !== 'wizard_addons_list')).toEqual([]);
         // No Details until something is on.
@@ -127,7 +136,7 @@ describe('«More protection»: three rows, read in five seconds', () => {
         expect(m.container.textContent).not.toContain('امکانات اختیاری');
     });
 
-    it('with the accounts connected the "needs" goes away', async () => {
+    it('with the accounts connected the rows read the same', async () => {
         const m = await mountSection(ALL);
         expect(tid(m.container, 'addon-cdn-cost')?.textContent).toBe(en('pub.addons.cdn.cost'));
         expect(tid(m.container, 'addon-google-cost')?.textContent).toBe(en('pub.addons.google.cost'));
@@ -149,7 +158,8 @@ describe('a switch whose account is not connected opens Accounts', () => {
         expect(inputOf('wizard_addon_cdn_build')).toEqual({ operator_id: 1, zone: 'example.com' });
         expect(tid(m.container, 'cloudflare-sheet')).toBeNull();
         expect(tid(m.container, 'addon-cdn')?.getAttribute('data-state')).toBe('ready');
-        expect(tid(m.container, 'addon-cdn-status')?.textContent).toBe(en('pub.addons.state.on'));
+        // A paid row keeps its cost on the «On» line (floor 2).
+        expect(tid(m.container, 'addon-cdn-status')?.textContent).toBe(`${en('pub.addons.state.on')} · ${en('pub.addons.cdn.cost')}`);
     });
 
     it('Google: the sheet adds the one script by hand, checks it, then the switch takes a place in it', async () => {
@@ -160,8 +170,8 @@ describe('a switch whose account is not connected opens Accounts', () => {
         await rig.click(btn(m.container, 'addon-google-toggle'));
         const sheet = tid(m.container, 'google-sheet')!;
         expect(sheet.textContent).toContain(en('pub.accounts.google.warn'));
-        // Account, copy, paste in Apps Script, deploy, paste back.
-        expect(all(tid(m.container, 'google-steps')!, (n) => n.nodeName === 'LI')).toHaveLength(5);
+        // Account, copy, paste in Apps Script, deploy (the field says paste back).
+        expect(all(tid(m.container, 'google-steps')!, (n) => n.nodeName === 'LI')).toHaveLength(4);
         // No OAuth clients in this build: no trace of signing in.
         expect(btn(m.container, 'google-sign-in')).toBeNull();
         expect(m.container.textContent).not.toContain(en('pub.accounts.google.sign_in'));
@@ -210,7 +220,7 @@ describe('a switch whose account is connected just runs', () => {
         const React = await import('react');
         await React.act(async () => finish(ledger[0]));
         await rig.settle();
-        expect(tid(m.container, 'addon-standby-status')?.textContent).toBe(en('pub.addons.state.on'));
+        expect(tid(m.container, 'addon-standby-status')?.textContent).toBe(`${en('pub.addons.state.on')} · €3 a month + VAT`);
         expect(tid(m.container, 'addon-standby-cost')?.textContent).toBe('€3 a month + VAT');
     });
 
@@ -235,9 +245,17 @@ describe('a switch whose account is connected just runs', () => {
         await rig.click(btn(m.container, 'addon-google-toggle'));
         const f = tid(m.container, 'addon-google-failed')!;
         const line = all(f, (x) => x.nodeName === 'P')[0];
-        expect(line.textContent).toBe(`${en('pub.addons.err.E_GOOGLE_CHECK_FAILED')} ${en('pub.addons.google.reason.unreachable')}`);
+        expect(line.textContent).toBe(en('pub.addons.google.reason.unreachable'));
         expect(line.textContent).not.toContain('i/o timeout');
-        expect(f.textContent).toContain(en('pub.addons.details'));
+        // The raw words: in the section's one fold, closed, after the
+        // row's title; the row has no fold of its own (CALM-TEXT).
+        expect(f.textContent).not.toContain('i/o timeout');
+        expect(f.textContent).not.toContain(en('ui.details'));
+        const fold = tid(m.container, 'addons-details')!;
+        expect(fold.textContent).toContain(en('ui.details'));
+        expect(tid(fold, 'addon-google-raw')?.textContent).toContain('i/o timeout');
+        expect(tid(fold, 'addon-google-raw')?.textContent).toContain(en('pub.addons.google.title'));
+        expect(all(fold, (n) => n.nodeName === 'DETAILS')[0]?.getAttribute('open')).toBeFalsy();
         ledger = [row('google', 'ready')];
         await rig.click(btn(m.container, 'addon-google-retry'));
         expect(n).toBe(2);
@@ -308,8 +326,8 @@ describe('Cloudflare on a zone without ECH, and on a relay with nobody yet', () 
         const f = tid(m.container, 'addon-cdn-failed')!;
         expect(byAttr(f, 'data-testid', 'addon-error')?.getAttribute('data-code')).toBe('E_CDN_NO_ECH');
         const line = f.textContent ?? '';
-        expect(line).toContain("Cloudflare isn't hiding the site name for example.com yet (ECH is off).");
-        expect(line).toContain('SSL/TLS → Edge Certificates');
+        expect(line).toContain(en('pub.addons.err.E_CDN_NO_ECH').replace('{zone}', 'example.com'));
+        expect(line).toContain('Edge Certificates');
         expect(line).not.toContain(en('pub.addons.err.other'));
         expect(line).not.toContain('{zone}');
     });
@@ -378,7 +396,7 @@ describe('turning one off asks one sentence first', () => {
         const m = await mountSection(ALL);
         await rig.click(btn(m.container, 'addon-cdn-toggle'));
         expect(tid(m.container, 'confirm-body')?.textContent).toBe(en('pub.addons.off.cdn'));
-        expect(en('pub.addons.off.cdn')).toMatch(/domain keeps billing/);
+        expect(en('pub.addons.off.cdn')).toMatch(/domain costs money until you cancel it/);
         await rig.click(btn(m.container, 'confirm-cancel'));
         expect(cmds()).not.toContain('wizard_addon_remove');
         await rig.click(btn(m.container, 'addon-cdn-toggle'));
@@ -409,17 +427,106 @@ describe('turning one off asks one sentence first', () => {
     });
 });
 
+describe('«More protection» is a closed drawer only while it holds nothing but offers (CALM-TEXT 2)', () => {
+    it('every row off and idle: one closed drawer named «More protection», no row drawn', async () => {
+        const m = await mountSection(NONE, en, false);
+        const d = btn(m.container, 'addons-drawer')!;
+        expect(d.getAttribute('aria-expanded')).toBe('false');
+        expect(d.textContent).toContain(en('pub.addons.title'));
+        expect(tid(m.container, 'addon-standby')).toBeNull();
+        await rig.click(d);
+        // Open: each row's cost is read before its switch (floor 2).
+        for (const kind of ['standby', 'cdn', 'google', 'gittag', 'dnsnote']) expect(tid(m.container, `addon-${kind}-cost`), kind).toBeTruthy();
+    });
+
+    it('a row that is on: the section is drawn open, with no drawer', async () => {
+        ledger = [row('google', 'ready')];
+        const m = await mountSection(ALL, en, false);
+        expect(btn(m.container, 'addons-drawer')).toBeNull();
+        expect(tid(m.container, 'addon-google-status')?.textContent).toBe(en('pub.addons.state.on'));
+    });
+
+    it('an extra of the build wizard that failed: drawn open, with its line and «Try again»', async () => {
+        localStorage.setItem('daal.addons.failed.1', JSON.stringify({ cdn: 'E_CDN_BUILD: boom' }));
+        try {
+            const m = await mountSection(ALL, en, false);
+            expect(btn(m.container, 'addons-drawer')).toBeNull();
+            expect(tid(m.container, 'addon-cdn-failed')).toBeTruthy();
+            expect(btn(m.container, 'addon-cdn-retry')).toBeTruthy();
+        } finally {
+            localStorage.removeItem('daal.addons.failed.1');
+        }
+    });
+
+    it('a relay on its standby address: drawn open, «Show the code» on the row', async () => {
+        ledger = [row('standby', 'promoted')];
+        const m = await mountSection(NONE, en, false);
+        expect(btn(m.container, 'addons-drawer')).toBeNull();
+        expect(btn(tid(m.container, 'addon-standby')!, 'standby-show-key')).toBeTruthy();
+        expect(btn(m.container, 'standby-switch')).toBeNull();
+        // The row says it is in use where «On» would be, not in a fold
+        // (review OE2-16).
+        const st = tid(tid(m.container, 'addon-standby')!, 'addon-standby-status')!;
+        expect(st.getAttribute('data-in-use')).toBe('true');
+        expect(st.textContent).toBe(en('pub.addons.standby.in_use'));
+        expect(tid(m.container, 'addons-details')).toBeNull();
+    });
+
+    it('the first switch on keeps the rows under the same card (review CR-7)', async () => {
+        handlers.wizard_addon_google_on = () => new Promise(() => {});
+        const m = await mountSection(ALL);
+        const card = all(m.container, (n) => n.getAttribute?.('data-addons-card') != null)[0]!;
+        expect(card.getAttribute('data-addons-card')).toBe('drawer');
+        const toggle = btn(m.container, 'addon-google-toggle')!;
+        await rig.click(toggle);
+        // Open now (a row is running): the same card and the same switch.
+        expect(btn(m.container, 'addons-drawer')).toBeNull();
+        expect(card.getAttribute('data-addons-card')).toBe('open');
+        expect(btn(m.container, 'addon-google-toggle')).toBe(toggle);
+    });
+
+    it('turning the last switch off does not shut the drawer under the finger', async () => {
+        ledger = [row('google', 'ready')];
+        handlers.wizard_addon_remove = () => ({ addon_id: 9, removed: true, still_billing: [], by_hand: [], warnings: [] });
+        const m = await mountSection(ALL, en, false);
+        await rig.click(btn(m.container, 'addon-google-toggle'));
+        ledger = [];
+        await rig.click(btn(m.container, 'confirm-yes'));
+        // At rest again: drawn as the drawer, but open.
+        expect(btn(m.container, 'addons-drawer')?.getAttribute('aria-expanded')).toBe('true');
+        expect(btn(m.container, 'addon-google-toggle')?.getAttribute('aria-checked')).toBe('false');
+    });
+});
+
 describe('the standby code shows only when it matters', () => {
-    it('hidden by default; «Details» shows it on request', async () => {
+    it('hidden by default; «Show the code» on the Standby address row shows it on request', async () => {
         ledger = [row('standby', 'ready', { mode: 'sealed' })];
         handlers.wizard_addon_standby_key = () => ({ key: '000G40 R40M3 0E209 185WP 03H2G' });
         const m = await mountSection(NONE);
         expect(tid(m.container, 'standby-key')).toBeNull();
         expect(m.container.textContent).not.toContain('000G40');
         expect(cmds()).not.toContain('wizard_addon_standby_key');
-        expect(tid(m.container, 'addons-details')).toBeTruthy();
+        // The two buttons sit on the row, out of any fold (L7); a ready
+        // standby alone puts nothing in the section's Details.
+        const standbyRow = tid(m.container, 'addon-standby')!;
+        expect(btn(standbyRow, 'standby-switch')).toBeTruthy();
+        expect(btn(standbyRow, 'standby-show-key')).toBeTruthy();
+        expect(tid(m.container, 'addons-details')).toBeNull();
         await rig.click(btn(m.container, 'standby-show-key'));
         expect(tid(m.container, 'standby-key')?.textContent).toBe('000G40 R40M3 0E209 185WP 03H2G');
+    });
+
+    it('«Show the code» that fails: the line is on the Standby address row, the raw text under Details', async () => {
+        ledger = [row('standby', 'ready', { mode: 'sealed' })];
+        handlers.wizard_addon_standby_key = () => {
+            throw 'E_RELAY_UNREACHABLE: dial tcp 198.51.100.7:443: i/o timeout';
+        };
+        const m = await mountSection(NONE);
+        await rig.click(btn(m.container, 'standby-show-key'));
+        const actions = tid(tid(m.container, 'addon-standby')!, 'standby-actions')!;
+        expect(tid(actions, 'addon-error')).toBeTruthy();
+        expect(actions.textContent).not.toContain('i/o timeout');
+        expect(tid(tid(m.container, 'addons-details')!, 'standby-code-raw')?.textContent).toContain('i/o timeout');
     });
 
     it('a switch to the standby asks first, then shows the code to send', async () => {
@@ -474,7 +581,7 @@ describe('the Accounts page', () => {
         handlers.wizard_google_account = () => G_ACCOUNT(false);
     }
 
-    it('lists Hetzner, Cloudflare, Google and the companies still being built', async () => {
+    it('lists Hetzner, Cloudflare, Google; the companies still being built are only on the wizard', async () => {
         shellWith({ connected: false, zone: '' });
         const m = await rig.mount(<AccountsPage t={en} onBack={() => {}} backLabel="Relays" />);
         const acc = (id: string) => byAttr(m.container, 'data-account', id)!;
@@ -482,10 +589,11 @@ describe('the Accounts page', () => {
         expect(tid(m.container, 'account-hetzner-state')?.textContent).toBe('✓ Connected');
         expect(acc('cloudflare').getAttribute('data-connected')).toBe('false');
         expect(acc('google').getAttribute('data-connected')).toBe('false');
+        // CALM-TEXT 2: a row with nothing to connect is not drawn here.
         for (const id of ['vultr', 'digitalocean', 'linode', 'custom']) {
-            expect(acc(id).getAttribute('data-connected')).toBe('soon');
-            expect(acc(id).textContent).toContain(en('wiz.host.soon'));
+            expect(byAttr(m.container, 'data-account', id)).toBeNull();
         }
+        expect(m.container.textContent).not.toContain(en('wiz.host.soon'));
     });
 
     it('Cloudflare: three numbered steps with the pre-filled key page, paste, then ✓ Connected: the one domain', async () => {
@@ -551,7 +659,8 @@ describe('the Accounts page', () => {
         handlers.wizard_addon_cdn_account = () => ({ connected: true, zone: 'example.com', extra: ['Account — Billing', 'Account — Workers Scripts'] });
         await rig.click(btn(m.container, 'cloudflare-connect'));
         expect(tid(m.container, 'cloudflare-connected')?.textContent).toBe('✓ Connected: example.com');
-        const line = 'This key can do more than Daal needs (billing, running code (Workers)). It works, but a narrower key is safer if this phone is lost.';
+        // Under "Details" (CALM-TEXT), still said, then and later.
+        const line = 'This key can do more than Daal needs: billing, running code (Workers). A narrower key is safer.';
         expect(tid(m.container, 'cloudflare-broad')?.textContent).toBe(line);
         expect(tid(m.container, 'cloudflare-verdict')).toBeNull();
         // Reopened from the Accounts page: still said.
@@ -578,7 +687,7 @@ describe('the Accounts page', () => {
         await rig.type(btn(m.container, 'cloudflare-token'), 'short-key');
         await rig.click(btn(m.container, 'cloudflare-connect'));
         expect(tid(m.container, 'cloudflare-verdict')?.textContent).toBe(
-            'This key is missing what Daal needs: DNS (Edit), Origin Rules (Edit). Add it to the key in Cloudflare, or make the key again with «Make the key».',
+            'This key is missing: DNS (Edit), Origin Rules (Edit).',
         );
         expect(tid(m.container, 'cloudflare-connected')).toBeNull();
         expect(btn(m.container, 'cloudflare-token')?.value).toBe('');
@@ -597,7 +706,7 @@ describe('the Accounts page', () => {
         expect(m.container.textContent).toContain(en('wiz.provider.token.paste_failed'));
     });
 
-    it('Google: the script by hand in five steps, checked through Google, then ✓ Connected', async () => {
+    it('Google: the script by hand in four steps, checked through Google, then ✓ Connected', async () => {
         shellWith({ connected: false, zone: '' });
         handlers.wizard_google_account_script = () => ({ code_gs: '// the script', manifest_json: '{}' });
         handlers.wizard_google_account_attach = () => G_ACCOUNT(true);
@@ -605,7 +714,7 @@ describe('the Accounts page', () => {
         expect(tid(m.container, 'account-google-state')?.textContent).toBe(en('pub.accounts.google.line'));
         await rig.click(btn(m.container, 'account-google-connect'));
         const steps = tid(m.container, 'google-steps')!;
-        expect(all(steps, (n) => n.nodeName === 'LI')).toHaveLength(5);
+        expect(all(steps, (n) => n.nodeName === 'LI')).toHaveLength(4);
         for (const b of ['google-signup', 'google-copy-script', 'google-open-editor']) expect(btn(steps, b), b).toBeTruthy();
         expect(steps.textContent).toContain('Execute as: Me');
         expect(steps.textContent).toContain('Who has access: Anyone');
@@ -616,7 +725,9 @@ describe('the Accounts page', () => {
         handlers.wizard_google_account = () => G_ACCOUNT(true);
         await rig.click(btn(m.container, 'google-connect'));
         expect(tid(m.container, 'google-connected')?.textContent).toBe('✓ Connected');
-        expect(m.container.textContent).toContain(en('pub.accounts.google.kept'));
+        // Just connected: no disconnect line, no "what is left" line.
+        expect(tid(m.container, 'google-disconnect-line')).toBeNull();
+        expect(tid(m.container, 'google-left')).toBeNull();
         // The script (and its key) left the page.
         expect(tid(m.container, 'google-script')).toBeNull();
         // No relay was touched.
@@ -638,17 +749,17 @@ describe('the Accounts page', () => {
         expect(tid(m.container, 'google-connected')).toBeTruthy();
     });
 
-    it('Google: Disconnect says the relays keep theirs and the script stays in Google', async () => {
+    it('Google: no line before Disconnect; the script staying in Google is under "Details"', async () => {
         shellWith({ connected: false, zone: '' });
         handlers.wizard_google_account = () => G_ACCOUNT(true);
         handlers.wizard_google_account_disconnect = () => null;
         const m = await rig.mount(<AccountsPage t={en} onBack={() => {}} backLabel="Relays" />);
         expect(tid(m.container, 'account-google-state')?.textContent).toBe('✓ Connected');
         await rig.click(btn(m.container, 'account-google'));
-        const line = tid(m.container, 'google-disconnect-line')?.textContent ?? '';
-        expect(line).toBe(en('pub.accounts.google.disconnect.line'));
-        expect(line).toMatch(/stays in your Google account until you delete it/);
-        expect(fa('pub.accounts.google.disconnect.line')).toContain('script.google.com');
+        expect(tid(m.container, 'google-disconnect-line')).toBeNull();
+        // What stays at Google is one line under "Details" (CALM-TEXT).
+        expect(tid(m.container, 'google-left')?.textContent).toBe(en('pub.accounts.google.left'));
+        expect(en('pub.accounts.google.left')).toMatch(/stays in your Google account until you delete it at script\.google\.com/);
         handlers.wizard_google_account = () => G_ACCOUNT(false);
         await rig.click(btn(m.container, 'google-disconnect'));
         expect(cmds()).toContain('wizard_google_account_disconnect');
@@ -695,7 +806,8 @@ describe('the Accounts page', () => {
         const steps = tid(m.container, 'hetzner-steps')!;
         expect(all(steps, (n) => n.nodeName === 'LI')).toHaveLength(3);
         // The wizard's own words for the account and the key.
-        expect(steps.textContent).toContain(en('wiz.guide.1'));
+        // OE2-13: step 1 is the sign-up link alone.
+        expect(steps.textContent).not.toContain('Make a Hetzner account');
         expect(steps.textContent).toContain(en('wiz.guide.2'));
         expect(steps.textContent).toContain('Read & Write');
         for (const b of ['hetzner-signup', 'hetzner-project', 'hetzner-token-page']) expect(btn(steps, b), b).toBeTruthy();
@@ -729,15 +841,15 @@ describe('the Accounts page', () => {
         expect(tid(m.container, 'addon-error')).toBeNull();
     });
 
-    it('Hetzner: Disconnect says the relays keep working, and forgets only the account key', async () => {
+    it('Hetzner: connected is the state and the buttons; Disconnect forgets only the account key', async () => {
         shellWith({ connected: false, zone: '' });
         hosting({ connected: true, account: true });
         handlers.wizard_hosting_account_disconnect = () => null;
         const m = await rig.mount(<AccountsPage t={en} onBack={() => {}} backLabel="Relays" />);
         expect(tid(m.container, 'account-hetzner-state')?.textContent).toBe('✓ Connected');
         await rig.click(btn(m.container, 'account-hetzner'));
-        expect(tid(m.container, 'hetzner-disconnect-line')?.textContent).toBe(en('pub.accounts.hz.disconnect.line'));
-        expect(en('pub.accounts.hz.disconnect.line')).toMatch(/does not stop your relays/);
+        expect(tid(m.container, 'hetzner-disconnect-line')).toBeNull();
+        expect(btn(m.container, 'hetzner-disconnect')).not.toBeNull();
         hosting({ connected: true, account: false });
         await rig.click(btn(m.container, 'hetzner-disconnect'));
         expect(calls.find((c) => c.cmd === 'wizard_hosting_account_disconnect')?.args).toEqual({ provider: 'hetzner' });
@@ -750,7 +862,7 @@ describe('the Accounts page', () => {
         const m = await rig.mount(<AccountsPage t={en} onBack={() => {}} backLabel="Relays" />);
         await rig.click(btn(m.container, 'account-hetzner'));
         expect(tid(m.container, 'hetzner-connected')).not.toBeNull();
-        expect(m.container.textContent).toContain(en('pub.accounts.hz.relay_only'));
+        expect(tid(m.container, 'hetzner-disconnect-line')).toBeNull();
         expect(btn(m.container, 'hetzner-disconnect')).toBeNull();
     });
 

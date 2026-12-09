@@ -275,7 +275,6 @@ export default function RestorePage({
                     <div style={{ display: 'grid', gap: 12 }}>
                         {flow.step === 'pick' && (
                             <div style={{ display: 'grid', gap: 10 }} data-state="pick">
-                                <div style={BODY}>{t('pub.restore.pick')}</div>
                                 <div>
                                     <Button disabled={busy} onClick={() => void choose()} data-button="choose">
                                         {t('pub.restore.pick.go')}

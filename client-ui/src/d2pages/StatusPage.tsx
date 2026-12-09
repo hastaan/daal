@@ -2,8 +2,8 @@
 //
 // What a person sees: a short summary (connection, the way in use, how
 // many ways work, no internet when that is so), one button that copies
-// a report for whoever helps them, and a closed fold "For someone
-// helping you" with the numbers that mean something. Everything raw
+// a report for whoever helps them, and a closed fold "Details" with
+// the numbers that mean something. Everything raw
 // (bucket, throughput, network test, scheduler/stats/bootstrap JSON,
 // the whole diagnostics blob) is in a Developer tools card that renders
 // only in developer mode.
@@ -230,7 +230,7 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
             </div>
 
             {foldHasContent && (
-            <Disclosure variant="card" icon="help" summary={t('ui.helper_fold')} dataButton="helper-fold">
+            <Disclosure variant="card" icon="help" summary={t('ui.details')} dataButton="helper-fold">
                 <div style={{ display: 'grid', gap: 0 }}>
                     {overall !== 'neutral' && (
                         <InfoRow

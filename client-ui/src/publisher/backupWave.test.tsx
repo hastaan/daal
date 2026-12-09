@@ -19,7 +19,6 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import {
     backupCard,
-    backupCardKey,
     backupFailure,
     backupHasText,
     backupStatusFixture,
@@ -118,10 +117,9 @@ describe('D1 the relay list card', () => {
         expect(backupCard(backupStatusFixture())).toBe('never');
         expect(backupCard(backupStatusFixture({ last_backup_at_unix: 5, stale: true }))).toBe('stale');
         expect(backupCard(backupStatusFixture({ last_backup_at_unix: 5 }))).toBe('last');
-        expect(EN[backupCardKey('never')]).toBe(
-            'Only this phone can manage your relays. If you lose it, nobody can add or remove people. Make a backup.',
-        );
-        expect(EN[backupCardKey('stale')]).toBe('Your backup is out of date. It does not have your latest changes.');
+        // CALM-TEXT 2: the notice is its title and "Make a backup"; no line.
+        expect(EN['pub.backup.notice.never']).toBeUndefined();
+        expect(EN['pub.backup.card.stale']).toBeUndefined();
     });
 
     it('one badge on the list header, a tap opens Backup; nothing when it is current (C7.1)', () => {
@@ -149,9 +147,11 @@ describe('D1 the backup page', () => {
                     <BackupReady t={t} status={s} busy={false} savedWords={false} onCreateWords={() => {}} onMake={() => {}} />
                 </DensityProvider>,
             );
-            // What it holds is one tap away ("What's in it", C7.6)…
-            expect(html).toContain(t('pub.backup.whats_in'));
+            // What it holds is one tap away, under "Details" (C7.6, CALM-TEXT)…
+            expect(html).toContain('data-button="backup-contents"');
+            expect(html).toContain(`<span>${t('ui.details')}</span>`);
             expect(html).not.toContain(backupHasText(t, s.contents));
+            expect(html).not.toContain(t('pub.backup.warning.why'));
             // …the warning is not (MUST KEEP 5).
             expect(html).toContain(t('pub.backup.warning'));
             expect(html).toContain(t('pub.backup.badge.done').split('{date}')[0]);
@@ -175,7 +175,7 @@ describe('D1 the backup page', () => {
         expect(html).toContain('data-button="create-words"');
         expect(html).not.toContain('data-button="save-downloads"');
         expect(html.match(/data-button="(create-words|save-downloads|save-share)"/g)).toHaveLength(1);
-        expect(html).toContain(EN['pub.backup.lead']);
+        // CALM-TEXT: no lead line; the warning stays visible (floor 7).
         expect(html).toContain(EN['pub.backup.warning']);
     });
 
@@ -205,8 +205,8 @@ describe('D1 the backup page', () => {
         for (const a of ['autoCapitalize="off"', 'autoCorrect="off"', 'spellcheck="false"', 'dir="ltr"', 'autoComplete="off"']) {
             expect(confirm).toContain(a);
         }
-        expect(confirm).toContain('Type word number 2');
-        expect(confirm).toContain('That is not word number 5. Look at your paper again.');
+        expect(confirm).toContain('>Word 2<');
+        expect(confirm).toContain('Word 5 is not right.');
         expect(confirm).toContain('data-button="show-again"');
     });
 
@@ -263,10 +263,10 @@ describe('D1 the words', () => {
 describe('D1/D2 refusals: one plain sentence each, nothing raw outside Details', () => {
     const codes: [string, string][] = [
         ['E_BACKUP_NOT_A_BACKUP', 'This file is not a Daal backup.'],
-        ['E_BACKUP_DAMAGED', 'This backup file is damaged or incomplete. Try another copy of it.'],
-        ['E_BACKUP_NEWER', 'This backup was made by a newer version of Daal. Update the app, then try again.'],
-        ['E_BACKUP_WORDS_INVALID', 'One of the words is not right. Check each word against your paper.'],
-        ['E_BACKUP_WRONG_WORDS', 'These words do not open this backup. It may have been made with other words.'],
+        ['E_BACKUP_DAMAGED', 'This backup file is damaged. Try another copy.'],
+        ['E_BACKUP_NEWER', 'Update Daal to open this backup.'],
+        ['E_BACKUP_WORDS_INVALID', 'One of the words is not right.'],
+        ['E_BACKUP_WRONG_WORDS', 'These words do not open this backup.'],
         ['E_RESTORE_WOULD_REPLACE', 'Something changed on this phone. Look again before replacing.'],
         ['E_RESTORE_STATE_CHANGED', 'Something changed on this phone. Look again before replacing.'],
         ['E_RESTORE_UNFINISHED', 'The restore did not finish.'],
@@ -351,17 +351,22 @@ describe('D2 restore preview and replace', () => {
         );
         for (const k of ['title', 'newkey', 'ok']) expect(closed).toContain(EN[`pub.restore.oldphone.${k}`]);
         expect(closed).toContain(EN['pub.restore.warn.line'].replace(/'/g, '&#x27;'));
-        expect(EN['pub.restore.warn.line']).toMatch(/manage your relays and make files your family trusts/);
-        expect(closed).not.toContain(EN['pub.restore.oldphone.body1']);
-        // "What to do" holds the rest.
+        expect(EN['pub.restore.warn.line']).toBe('It can still manage your relays and make files your people trust.');
+        expect(closed).not.toContain(EN['pub.restore.oldphone.body3']);
+        // "Details" (closed by default, last) holds the rest (CALM-TEXT).
+        expect(closed).toContain(`<span>${EN['ui.details']}</span>`);
+        // "OK" sits below the fold (L12, R7).
+        expect(closed.indexOf('data-button="restore-what"')).toBeLessThan(closed.indexOf('data-button="new-key"'));
+        expect(closed.indexOf('data-button="new-key"')).toBeLessThan(closed.indexOf('data-button="understand"'));
         const html = renderToStaticMarkup(
             <DensityProvider>
                 <RestoreNoticeCard t={tEn} notice={restoreNoticeFixture()} onEnterKey={() => {}} onDismiss={() => {}} whatOpen />
             </DensityProvider>,
         );
-        for (const k of ['title', 'body1', 'body2', 'body3', 'newkey', 'ok']) expect(html).toContain(EN[`pub.restore.oldphone.${k}`]);
+        for (const k of ['title', 'body3', 'newkey', 'ok']) expect(html).toContain(EN[`pub.restore.oldphone.${k}`]);
         expect(html).not.toContain(EN['pub.restore.oldphone.body4']);
-        expect(EN['pub.restore.oldphone.body3']).toContain('Daal cannot change that key yet.');
+        // The files fact is in the visible line now (PS-1); the fold says what stops them.
+        expect(EN['pub.restore.oldphone.body3']).toContain('Only a new relay and new files do.');
         const refresh = renderToStaticMarkup(
             <DensityProvider>
                 <RestoreNoticeCard t={tFa} notice={restoreNoticeFixture({ has_refresh_keys: true })} onEnterKey={() => {}} onDismiss={() => {}} whatOpen />
@@ -394,9 +399,9 @@ describe('D2 restore preview and replace', () => {
         ]);
         // Only relays whose key was taken are checked.
         expect(check.mock.calls).toEqual([[1], [2]]);
-        expect(keyLineText(tEn, r.lines[0])).toBe('A: the new key works, and the relay is working.');
+        expect(keyLineText(tEn, r.lines[0])).toBe('A: key changed. The relay is working.');
         // No "See below" with nothing below it.
-        expect(keyLineText(tEn, r.lines[1])).toBe('B: the new key works. The relay is only partly working; open it to see why.');
+        expect(keyLineText(tEn, r.lines[1])).toBe('B: key changed. The relay is only partly working.');
         expect(r.refused.vultr.message).toBe(EN['pub.restore.newkey.rejected']);
         expect(r.refused.vultr.message).not.toContain('E_HOSTING');
         expect(r.refused.vultr.detail).toContain('401');
@@ -409,9 +414,7 @@ describe('D2 restore preview and replace', () => {
         });
         const r = await saveNewKeys(tEn, notice, { hetzner: 'k' }, { replaceKey, check: vi.fn() });
         expect(r.lines).toEqual([]);
-        expect(r.refused.hetzner.message).toBe(
-            'This key opens a hosting account that does not have Bahar. The key this phone had is still in use. Make the new key in the account that has your relays.',
-        );
+        expect(r.refused.hetzner.message).toBe('This key opens an account without Bahar. Nothing was changed.');
     });
 
     it('the notice says changes after the backup day are not in it', () => {
@@ -420,7 +423,7 @@ describe('D2 restore preview and replace', () => {
                 <RestoreNoticeCard t={tEn} notice={restoreNoticeFixture()} onEnterKey={() => {}} onDismiss={() => {}} whatOpen />
             </DensityProvider>,
         );
-        expect(html).toContain('Changes made on the old phone after that day are not in it.');
+        expect(html).toContain('If you removed someone after that day, remove them again.');
     });
 });
 
@@ -483,7 +486,7 @@ describe('D3 Back decisions', () => {
         // The relay row is gone and the screen leaves only through Done.
         expect(wizardBack({ building: false, stepIdx: 2, hasRootBack: false, leavesOnlyByDone: true })).toBe('done');
         expect(wizardBack({ building: true, stepIdx: 2, hasRootBack: false, busyElsewhere: true })).toBe('refuse');
-        expect(EN['pub.back.setup_running']).toBe('The setup is still running. It is safe to wait here.');
+        expect(EN['pub.back.setup_running']).toBe('Setup is still running.');
     });
 
     it('the publisher pages', () => {
@@ -517,13 +520,11 @@ describe('PA-1 an address left on a live relay', () => {
     });
 
     it('each outcome has its sentence; a failure offers Try again and keeps the raw text under Details', () => {
-        expect(EN[releaseResultKey('released')]).toBe('Given back. It no longer costs money.');
-        expect(EN[releaseResultKey('in_use')]).toBe('Your relay uses this address, so it was kept.');
-        expect(EN[releaseResultKey('not_daal')]).toBe(
-            "Daal did not reserve this address, so it did not remove it. If you do not use it, remove it at your hosting company's website.",
-        );
-        expect(EN[releaseResultKey('still_attached')]).toBe('This address is attached to a server, so it was kept. It still costs money.');
-        expect(EN[releaseResultKey('release_failed')]).toBe('It could not be given back and still costs money.');
+        expect(EN[releaseResultKey('released')]).toBe('Given back.');
+        expect(EN[releaseResultKey('in_use')]).toBe('Kept. Your relay uses it.');
+        expect(EN[releaseResultKey('not_daal')]).toBe("Not Daal's. Still costs money.");
+        expect(EN[releaseResultKey('still_attached')]).toBe('A server uses it. Still costs money.');
+        expect(EN[releaseResultKey('release_failed')]).toBe('Not given back. Still costs money.');
         expect(releaseStillBills([res('a', 'released'), res('b', 'in_use'), res('c', 'not_daal')])).toBe(false);
         expect(releaseStillBills([res('a', 'still_attached')])).toBe(true);
         const html = renderToStaticMarkup(
@@ -539,11 +540,11 @@ describe('PA-1 an address left on a live relay', () => {
         expect(html).toContain(FA['pub.relays.destroy.addr.retry']);
         expect(html.indexOf('provider said 500')).toBeGreaterThan(html.indexOf('<details'));
         expect(html.indexOf('quota locked')).toBeGreaterThan(html.indexOf('<details'));
-        // The card of a live relay now offers the button, and says it
-        // does not touch the relay.
+        // The card of a live relay offers the button; the line that it
+        // "does not use it" went (reassurance, CALM-TEXT).
         const card = renderToStaticMarkup(<UnreleasedAddresses t={tEn} ips={['198.51.100.9']} live onRetry={() => {}} />);
-        expect(card).toContain(EN['pub.relays.release.intro']);
         expect(card).toContain(EN['pub.relays.destroy.addr.retry']);
+        expect(card).toContain('Address 198.51.100.9 still costs money.');
     });
 
     it('a delete report that kept the relay\'s own address is not "still costs money"', () => {
@@ -566,7 +567,7 @@ describe('PA-3 another server with the relay\'s name', () => {
             expect(html.indexOf('4242')).toBeGreaterThan(html.indexOf('<details'));
         }
         expect(EN['pub.relays.destroy.other_server']).toBe(
-            "Your hosting account still has a server with this relay's name. Daal did not delete it.",
+            "A server with this relay's name is still at your hosting company.",
         );
         // The wizard's cancel / recovery report shows it instead of
         // "the server was NOT deleted".
@@ -613,7 +614,7 @@ describe('PA-7 the list delete of an unfinished setup asks first', () => {
         calls.length = 0;
         await keepMine(6, (id, d, o) => Wizard.relayDestroy(id, d, o));
         expect(calls[0]).toEqual(['wizard_relay_destroy', { operatorId: 6, deleteServer: false, deleteOwnServer: false }]);
-        expect(EN['pub.relays.keep_mine.done']).toBe('Removed from this phone. Your server was left as it is.');
+        expect(EN['pub.relays.keep_mine.done']).toBe('Removed from Daal');
     });
 
     it('a setup still running: no delete at all', async () => {
@@ -685,16 +686,3 @@ describe('forgetting an unfinished relay', () => {
         }
     });
 });
-
-import { buildStageKey } from './PublisherWizard';
-
-describe('the build step label', () => {
-    it('does not say a server is rented when the setup runs on one that exists', () => {
-        expect(buildStageKey('provision', 'wiz.build.stage.provision', false)).toBe('wiz.build.stage.provision');
-        expect(buildStageKey('provision', 'wiz.build.stage.provision', true)).toBe('wiz.build.stage.provision.existing');
-        expect(buildStageKey('sign', 'wiz.build.stage.sign', true)).toBe('wiz.build.stage.sign');
-        expect((enMain as Record<string, string>)['wiz.build.stage.provision.existing']).not.toMatch(/rent/i);
-        expect((faMain as Record<string, string>)['wiz.build.stage.provision.existing']).not.toContain('اجاره');
-    });
-});
-

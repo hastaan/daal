@@ -155,6 +155,12 @@ for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh t
 done
 gate tools/check-plumbing.mjs
 
+# Screen text stays short (docs/style/screen-text.md): a visible string of
+# at most 14 English words, 30 inside a closed fold, Persian two more. The
+# keys over the limit today are listed as debt in
+# tools/screen-text-budget.json; that list may only shrink.
+gate tools/check-screen-text.mjs
+
 # One transport family lives in three tables in two languages with no
 # import edge between them (the pack vocabulary, the dial-capability
 # table, and the badge the user reads). The TS mirror drifted twice in

@@ -106,7 +106,7 @@ export function QrErrorBlock({
             <div data-testid="qr-error" style={{ display: 'grid', gap: 6 }}>
                 <div style={{ fontSize: 13, color: 'var(--red)' }}>{t('qr.send.error.title')}</div>
                 <div style={{ fontSize: 12 }}>{qrErrorBody(t, artifact, error)}</div>
-                <WhatIsThis label={t('pub.fb.details')}>
+                <WhatIsThis label={t('ui.details')}>
                     <div
                         dir="ltr"
                         style={{

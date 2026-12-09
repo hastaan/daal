@@ -189,7 +189,7 @@ describe("the file's backup routes", () => {
 
     it('are named in plain words, in a fixed order', () => {
         expect(backupRoutesOf(both)).toEqual(['gittag', 'dns']);
-        expect(t('files.backup.line').replace('{list}', backupNames(t, backupRoutesOf(both)))).toBe('Backup update routes: GitHub, DNS');
+        expect(t('files.backup.line').replace('{list}', backupNames(t, backupRoutesOf(both)))).toBe('Updates: GitHub, DNS');
         expect(backupRoutesOf(none)).toEqual([]);
         expect(drillRouteOf(both)).toBe('r1');
         expect(drillRouteOf(none)).toBeUndefined();

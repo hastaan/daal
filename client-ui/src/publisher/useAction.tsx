@@ -24,7 +24,27 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, IconButton, StateIcon } from '../design/primitives';
 import { WhatIsThis } from './Disclosure';
+import { explainFailure, failureKey } from './failureText';
 import type { Failure } from './failureText';
+
+/** A failure as the toast glues it after the action's own line. `glue`
+ *  replaces the reason there: '' for none (the general "Something went
+ *  wrong." adds nothing; Details has the raw text), or the one step of
+ *  a locked Daal (L5: the line before it already says what failed). */
+export interface ActionFailure extends Failure {
+    glue?: string;
+}
+
+/** The explainer both publisher pages hand to `useAction`. */
+export function actionExplain(t: (k: string) => string): (e: unknown) => ActionFailure {
+    return (e) => {
+        const f = explainFailure(t, e);
+        const k = failureKey(e);
+        if (k === 'pub.fail.generic') return { ...f, glue: '' };
+        if (k === 'pub.fail.locked') return { ...f, glue: t('pub.rotate.next.e_custody_locked') };
+        return f;
+    };
+}
 
 export interface ActionOutcome {
     /** Increments per outcome, so two identical results in a row are
@@ -66,7 +86,7 @@ export class ActionController {
     private seq = 0;
 
     /** `explain` turns a thrown value into plain words + raw detail. */
-    constructor(private explain: (e: unknown) => Failure) {}
+    constructor(private explain: (e: unknown) => ActionFailure) {}
 
     getState = (): ActionState => this.state;
 
@@ -122,8 +142,15 @@ export class ActionController {
                     seq: ++this.seq,
                     key,
                     kind: 'fail',
-                    message: `${opts.fail} ${why.message}`,
-                    detail: why.detail,
+                    message:
+                        why.glue === undefined
+                            ? `${opts.fail} ${why.message}`
+                            : why.glue
+                              ? `${opts.fail} ${why.glue}`
+                              : opts.fail,
+                    // The fold lines (L9's "Someone else may control
+                    // it", rotation history) first, then the raw text.
+                    detail: why.more ? [why.more, why.detail].filter(Boolean).join('\n') : why.detail,
                 },
             });
             return { ran: true, ok: false };
@@ -141,7 +168,7 @@ export interface Action extends ActionState {
     dismiss: () => void;
 }
 
-export function useAction(explain: (e: unknown) => Failure): Action {
+export function useAction(explain: (e: unknown) => ActionFailure): Action {
     // The explainer closes over `t`, which changes identity with the
     // language; the controller must not be rebuilt (and lose its lock)
     // when it does.

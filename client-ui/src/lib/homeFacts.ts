@@ -326,18 +326,13 @@ function bestHere(routes: readonly RouteDisplayRow[]): RouteDisplayRow | undefin
     return best;
 }
 
-/** The one line under "Tap to connect": how many ways automatic connect
- *  will try, and which kind carried on this network before — only when
- *  the engine measured one here (the route list carries `measured` only
- *  for the network the phone is on). */
+/** The one line under "Connect": how many ways automatic connect will
+ *  try. Which way did well here is in the drawer's rows, not here. */
 export function readyLine(t: T, locale: string, routes: readonly RouteDisplayRow[] | undefined): string | undefined {
     if (!routes || routes.length === 0) return undefined;
     const usable = routes.filter(counted);
     if (usable.length === 0) return undefined;
-    const count = t(usable.length === 1 ? 'home.ready.one' : 'home.ready.n').replace('{n}', localDigits(usable.length, locale));
-    const best = bestHere(usable);
-    const fam = best ? familyLabel(t, best) : undefined;
-    return fam ? `${count} · ${t('home.ready.worked').replace('{family}', fam)}` : count;
+    return t(usable.length === 1 ? 'home.ready.one' : 'home.ready.n').replace('{n}', localDigits(usable.length, locale));
 }
 
 /** How a kind did on this network, for its chip's dot: some carried
@@ -355,9 +350,9 @@ export interface ReadyKind {
     setupMs?: number;
 }
 
-/** The kinds of connection on this device, each once: the chips under
- *  "Tap to connect". In the order the engine will try them — the kinds
- *  that carried here first, the ones that failed here last (the
+/** The kinds of connection on this device, each once (Home draws the
+ *  phone's drawer of ways when there is one). In the order the engine
+ *  will try them — the kinds that carried here first, the ones that failed here last (the
  *  engine's own order: core/abi/connect_auto.go), experimental after
  *  them. At most `max`; `more` counts the rest. A kind this app cannot
  *  name is left out of the chips (the count in the line still has it). */

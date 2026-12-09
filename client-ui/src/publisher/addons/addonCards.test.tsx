@@ -4,7 +4,7 @@
 // field, and every string they use, driven through the real command
 // wrappers (wizardCommands.ts) against a fake shell.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { byAttr } from '../../test/miniDom';
+import { all, byAttr } from '../../test/miniDom';
 import type { FakeNode } from '../../test/miniDom';
 import { createRig } from '../../test/rig';
 import type { Rig } from '../../test/rig';
@@ -101,7 +101,7 @@ describe('what a failure says', () => {
         const old = 'E_STANDBY_NEEDS_REBUILD: E_STANDBY_NEEDS_REBUILD: this relay\'s software binds a second address where the relay\'s own traffic could leave from it; Nothing was rented (the relay advertises: bind-address)';
         const r = errs.addonErrorText(en, old);
         expect(r.code).toBe('E_STANDBY_NEEDS_REBUILD');
-        expect(r.line).toBe('This relay is too old for a standby address. Set up a new relay to use it.');
+        expect(r.line).toBe(en('pub.addons.err.E_STANDBY_NEEDS_REBUILD'));
         expect(r.line).not.toContain('bind-address');
         expect(r.detail).toContain('Nothing was rented');
         const rf = errs.addonErrorText(fa, old);
@@ -109,10 +109,11 @@ describe('what a failure says', () => {
         expect(rf.line).toContain('آدرس یدکی');
         expect(rf.line).not.toContain('بزنید');
         expect(rf.line).not.toMatch(/[A-Za-z]/);
-        // The Google check's tail names its reason.
+        // The Google check's reason has its own sentence: it stands alone
+        // (CALM-TEXT); with no known reason, the general Google line.
         const g = errs.addonErrorText(en, 'E_GOOGLE_CHECK_FAILED: not_deployed: the script did not answer');
-        expect(g.line).toContain(en('pub.addons.err.E_GOOGLE_CHECK_FAILED'));
-        expect(g.line).toContain(en('pub.addons.google.reason.not_deployed'));
+        expect(g.line).toBe(en('pub.addons.google.reason.not_deployed'));
+        expect(errs.addonErrorText(en, 'E_GOOGLE_CHECK_FAILED: nonsense').line).toBe(en('pub.addons.err.E_GOOGLE_CHECK_FAILED'));
     });
 
     it('money is in the reader\'s digits', () => {
@@ -186,11 +187,19 @@ describe('the add-ons outside their sheets', () => {
         ];
         const m = await rig.mount(<AddonOutcomeLines t={en} outcomes={outcomes} />);
         const s = tid(m.container, 'destroy-addons')!.textContent;
-        expect(s).toContain('Standby address: goes with the relay.');
-        expect(s).toContain(`${en('pub.addons.cdn.title')}: could not be removed yet`);
-        expect(s).toContain(`${en('pub.addons.google.title')}: left running.`);
+        expect(s).toContain(en('pub.addons.outcome.with_relay').replace('{name}', en('pub.addons.standby.title')));
+        expect(s).toContain(en('pub.addons.outcome.failed').replace('{name}', en('pub.addons.cdn.title')));
+        expect(s).toContain(en('pub.addons.outcome.left').replace('{name}', en('pub.addons.google.title')));
+        // The relay is kept (floor 3) and something may still cost (floor 7).
+        expect(s).toContain('The relay stays in Daal');
+        expect(s).toContain('stop any cost');
+        // The hosting company's words: data, under the one Details.
         expect(s).toContain('origin_certificate: 500');
-        expect(addonOutcomeLine(fa, outcomes[0])).toBe(`${FA['pub.addons.standby.title']}: همراه رله حذف می‌شود.`);
+        const fold = all(tid(m.container, 'destroy-addons')!, (n) => n.nodeName === 'DETAILS')[0];
+        expect(fold?.textContent).toContain('origin_certificate: 500');
+        expect(fold?.getAttribute('open')).toBeFalsy();
+        expect(all(fold!, (n) => n.nodeName === 'SUMMARY')[0]?.textContent).toBe(en('ui.details'));
+        expect(addonOutcomeLine(fa, outcomes[0])).toBe(FA['pub.addons.outcome.with_relay'].replace('{name}', FA['pub.addons.standby.title']));
         const n = await rig.mount(<AddonOutcomeLines t={en} outcomes={undefined} />);
         expect(tid(n.container, 'destroy-addons')).toBeNull();
     });
@@ -218,9 +227,9 @@ describe('the add-ons outside their sheets', () => {
     it('an import line for a route that needs a newer app', () => {
         const lines = unavailableLines(en, { Unavailable: [{ Reason: 'needs_newer_app', Family: 'websocket-tls' }] } as never);
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toContain('needs a newer version of the app');
+        expect(lines[0]).toContain('update Daal to use it');
         const faLines = unavailableLines(fa, { Unavailable: [{ Reason: 'needs_newer_app', Family: 'websocket-tls' }] } as never);
-        expect(faLines[0]).toContain('نسخهٔ تازه‌تر برنامه');
+        expect(faLines[0]).toContain('دال را به‌روز کنید');
     });
 
     it('the recipient types a code: each answer has its own line, and an accepted one clears the field', async () => {
@@ -340,12 +349,12 @@ describe('the strings', () => {
         // Cloudflare sees the traffic.
         expect(EN['pub.accounts.cf.sees']).toMatch(/who connects/);
         expect(FA['pub.accounts.cf.sees']).toContain('Cloudflare می‌بیند');
-        // A domain keeps billing.
-        expect(EN['pub.addons.off.cdn']).toMatch(/keeps billing/);
+        // A domain keeps costing money.
+        expect(EN['pub.addons.off.cdn']).toMatch(/costs money until you cancel it/);
         expect(FA['pub.addons.off.cdn']).toContain('هزینهٔ دامنه');
         // Every line of a row is short.
         for (const k of ['standby', 'cdn', 'google']) {
-            for (const f of ['title', 'line', 'cost']) {
+            for (const f of ['title', 'cost']) {
                 expect(EN[`pub.addons.${k}.${f}`].length, `${k}.${f}`).toBeLessThanOrEqual(90);
             }
         }

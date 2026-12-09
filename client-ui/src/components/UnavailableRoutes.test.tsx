@@ -28,7 +28,7 @@ describe('UnavailableRoutes', () => {
         expect(html).toContain('tuic');
         expect(html).toContain('naive');
         expect(html.match(/<li/g)).toHaveLength(2);
-        expect(html).toContain('Ask for a new file');
+        expect(html).toContain('ask for a new file');
     });
     it('renders in Persian', () => {
         const html = renderToStaticMarkup(<UnavailableRoutes t={tr(fa)} verdict={partial} />);

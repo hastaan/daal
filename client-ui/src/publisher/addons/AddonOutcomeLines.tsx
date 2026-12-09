@@ -40,7 +40,7 @@ export function AddonOutcomeLines({ t, outcomes }: { t: (k: string) => string; o
                 </p>
             ))}
             {errors.length > 0 && (
-                <WhatIsThis label={t('pub.addons.details')}>
+                <WhatIsThis label={t('ui.details')}>
                     {errors.map((o) => (
                         <div key={o.addon_id} style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }} dir="ltr">
                             {o.error}

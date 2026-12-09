@@ -35,7 +35,8 @@ import {
     type SessionStatus,
 } from './sessionStatus';
 import { normalizeFrameText, parseFrameLines } from './frames';
-import { friendlyError } from '../lib/importVerdict';
+import { errorParts } from '../lib/importVerdict';
+import { RawDetails } from '../components/RawDetails';
 import { Button, ProgressRing } from '../design/primitives';
 import { useDeveloperMode } from '../lib/devMode';
 
@@ -85,6 +86,9 @@ export default function RecipientImport({ t, onVerdict, onProgress, onUsePaste }
     const [mode, setMode] = useState<Mode>('camera');
     const [status, setStatus] = useState<SessionStatus | null>(null);
     const [error, setError] = useState<string | null>(null);
+    /** The message as it came, when `error` is the general sentence:
+     *  under "Details" in the error panel. */
+    const [errorRaw, setErrorRaw] = useState<string | null>(null);
     /** Set when the shell/UI contract itself is broken — a build bug,
      *  not a user problem, and it gets its own copy. */
     const [contractBroken, setContractBroken] = useState(false);
@@ -172,7 +176,9 @@ export default function RecipientImport({ t, onVerdict, onProgress, onUsePaste }
             // `illegal base64 data at input byte 7` ends up shown in
             // English, in a Latin string, inside a Farsi RTL panel,
             // with no next action attached.
-            setError(friendlyError(t, e instanceof Error ? e.message : String(e)));
+            const p = errorParts(t, e instanceof Error ? e.message : String(e));
+            setError(p.text);
+            setErrorRaw(p.raw);
         },
         [t],
     );
@@ -216,11 +222,29 @@ export default function RecipientImport({ t, onVerdict, onProgress, onUsePaste }
         if (id) await Recipient.cancel(id).catch(() => {});
     };
 
+    // One line above the camera, by state (CALM-TEXT): the stall line
+    // while the scan is stalled; nothing while a camera refusal, the
+    // "cannot scan" panel or the error panel already says what is true;
+    // else the one instruction.
+    const camRefused = mode === 'camera' && ['denied', 'blocked', 'none', 'busy', 'unavailable'].includes(camState);
+    const stallShown = stalled && !doneRef.current && !contractBroken;
+    const ledeShown = !camRefused && !contractBroken && !error;
     return (
         <div>
-            <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px', textAlign: 'center' }}>
-                {t('scan.lede')}
-            </p>
+            {stallShown ? (
+                <p
+                    data-testid="scan-stalled"
+                    style={{ color: 'var(--amber)', fontSize: 14, margin: '0 0 14px', textAlign: 'center' }}
+                >
+                    {t('scan.stall.title')}
+                </p>
+            ) : (
+                ledeShown && (
+                    <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px', textAlign: 'center' }}>
+                        {t('scan.lede')}
+                    </p>
+                )
+            )}
 
             {dev && (
                 <div role="tablist" style={tabRow()}>
@@ -291,14 +315,6 @@ export default function RecipientImport({ t, onVerdict, onProgress, onUsePaste }
                         />
                     )}
 
-                    {stalled && !doneRef.current && (
-                        <p
-                            data-testid="scan-stalled"
-                            style={{ margin: '12px 0 0', fontSize: 14, color: 'var(--amber)', textAlign: 'center' }}
-                        >
-                            {t('scan.stall.title')}
-                        </p>
-                    )}
                     {dev && stalled && !doneRef.current && (
                         <Panel tone="warn">
                             {remaining == null || remaining === 0
@@ -320,6 +336,15 @@ export default function RecipientImport({ t, onVerdict, onProgress, onUsePaste }
                     {error && !contractBroken && (
                         <Panel tone="danger" title={t('scan.err.title')}>
                             {error}
+                            {errorRaw && <RawDetails t={t} raw={errorRaw} dataButton="scan-error-raw" />}
+                            {/* The camera loop has stopped: the way on. */}
+                            {mode === 'camera' && onUsePaste && (
+                                <div style={{ marginTop: 10 }}>
+                                    <Button variant="link" onClick={onUsePaste} dataButton="scan-error-use-paste">
+                                        {t('add.choose.paste')}
+                                    </Button>
+                                </div>
+                            )}
                         </Panel>
                     )}
                 </>
@@ -679,11 +704,6 @@ function CameraLane({
                     <p style={{ margin: '0 0 10px', fontSize: 14, color: 'var(--fg)' }}>
                         {t(`scan.cam.${r.key}.title`)}
                     </p>
-                    {dev && (
-                        <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--muted)' }}>
-                            {t(`scan.cam.${r.key}.body`)}
-                        </p>
-                    )}
                     <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                         {r.retry && (
                             <Button variant="secondary" onClick={() => void start()} dataButton="scan-retry">

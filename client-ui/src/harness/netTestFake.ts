@@ -22,6 +22,9 @@ export interface NetTestFake {
     relayEveryone?: boolean;
     /** Publisher: what opening the picked report answers. */
     reportOpen?: 'ok' | 'not_ours' | 'not_a_report';
+    /** For `done` and `aborted`: the engine's summary keys, in place of
+     *  the default list. */
+    summary?: string[];
 }
 
 export const NET_PLAN = {
@@ -125,9 +128,9 @@ export function netTestCommands(f: NetTestFake, publisherId: string): Record<str
             state: done ? 'done' : 'aborted',
             net_kind: 'cellular',
             report: SAMPLE_REPORT,
-            summary: done
-                ? DONE_SUMMARY
-                : ['netTest.summary.googleGithubOpen', 'netTest.summary.incomplete', 'netTest.summary.privacy'],
+            summary:
+                f.summary ??
+                (done ? DONE_SUMMARY : ['netTest.summary.googleGithubOpen', 'netTest.summary.incomplete', 'netTest.summary.privacy']),
             complete: done,
             abort_reason: done ? '' : abort,
             has_test_relay: true,

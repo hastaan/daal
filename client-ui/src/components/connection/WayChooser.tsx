@@ -112,7 +112,8 @@ export default function WayChooser({
         // Home's "Manual" badge says, i.e. the saved pick, or else the way
         // the engine is holding because the person picked it. One line
         // under the list at most: a saved pick that is not in force yet
-        // says "from the next time", otherwise the one hint.
+        // says "from the next time"; while a way is picked, the one hint;
+        // on Automatic, nothing.
         const selectedId = pinned?.routeId ?? nowOwn?.routeId ?? null;
         const pendingPick =
             running && pinned && (engineAuto || pinned.routeId !== running.routeId)
@@ -124,7 +125,7 @@ export default function WayChooser({
                 t={t}
                 selectedId={selectedId}
                 routes={routes}
-                note={pendingPick ?? (hasList ? t('auto.chooser.advanced_hint') : undefined)}
+                note={pendingPick ?? (hasList && selectedId !== null ? t('auto.chooser.advanced_hint') : undefined)}
                 onPick={onPick}
                 onBackToAuto={onBackToAuto}
                 onManage={onManage}
@@ -202,6 +203,9 @@ function ChoiceList({
     note?: string;
     framed: boolean;
 }) {
+    // Every way from one file: its name on every row would say the same
+    // thing four times.
+    const oneFile = routes !== undefined && routes.length > 0 && routes.every((r) => r.publisherId === routes[0].publisherId);
     return (
                 <div
                     style={{
@@ -217,15 +221,11 @@ function ChoiceList({
                 >
                     <ChoiceRow
                         label={t('auto.chooser.automatic')}
-                        sub={t('auto.chooser.automatic_hint')}
                         selected={selectedId === null}
                         onClick={onBackToAuto}
                     />
                     {routes !== undefined && routes.length > 0 && (
                         <>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)', marginBlockStart: 6 }}>
-                                {t('auto.chooser.advanced')}
-                            </div>
                             {routes.map((r) => {
                                 const w = wayTitle(t, r, routes);
                                 // Under the kind: which file and the way's own
@@ -233,7 +233,11 @@ function ChoiceList({
                                 // network, with the Files tab's disc (only
                                 // when the engine graded it); its time to
                                 // connect here at the end.
-                                const sub = [groupName(t, r), pastedHere(r) ? pastedName(r) : w.nickname].filter(Boolean).join(sep());
+                                // The file's name only when the ways come from
+                                // more than one file.
+                                const sub = [oneFile ? undefined : groupName(t, r), pastedHere(r) ? pastedName(r) : w.nickname]
+                                    .filter(Boolean)
+                                    .join(sep());
                                 const g = r.measured?.grade;
                                 const gradeLine = gradeText(t, r.measured);
                                 return (

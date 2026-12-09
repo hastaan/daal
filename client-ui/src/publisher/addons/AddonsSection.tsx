@@ -3,7 +3,10 @@
 // (docs/optional-addons-plan.md, X3; owner review
 // 2026-11-21: "Hetzner setup is very straightforward", make these so).
 //
-// Three rows: a title, ONE short line, the cost, a switch. Daal decides
+// Rows: a title, the cost, a switch (CALM-TEXT: no line under the
+// title; the section has one «Details» fold, last). With every row off
+// and idle the section is one closed drawer named «More protection»
+// (CALM-TEXT 2); in every other state it is drawn open. Daal decides
 // everything else (the standby is always sealed, no plain fallback, ECH
 // as the zone allows); none of it is a choice here.
 //
@@ -14,11 +17,11 @@
 //                                takes a place in it
 //   switch on                  → «Setting up…», then «On», or one plain
 //                                failure line with «Try again»
-//   switch off                 → one sentence naming what is given back
-//                                or keeps billing, then it runs
+//   switch off                 → a confirm (one sentence where something
+//                                is given back or keeps billing), then it runs
 //
 // The standby code shows only after a switch to the standby, or from
-// «Details».
+// «Show the code» on the Standby address row.
 //
 // The two update-note switches (GitHub, DNS) write by themselves from
 // then on; their row says when the last write went through, or that it
@@ -29,24 +32,24 @@
 // the CLI and the Rust layer; this UI never asks for them.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Sheet, StateIcon, Toggle } from '../../design/primitives';
+import { Button, Icon, Sheet, StateIcon, Toggle } from '../../design/primitives';
 import { WhatIsThis } from '../Disclosure';
 import { num, useConfirm } from '../ui';
 import { Addons } from '../wizardCommands';
 import type { AddonKind, AddonRemoveReport, AddonRow, StandbyPromoteResult } from './addonTypes';
 import { ADDON_COPY, NOTE_KINDS, liveRow } from './addonText';
 import type { AddonCopy } from './addonText';
-import { classifyAddonError } from './addonErrors';
+import { addonErrorText, classifyAddonError } from './addonErrors';
 import { CloudflareSheet, GithubSheet, GoogleSheet, githubPermissionList } from './AccountSheets';
 import { useDensity } from '../../design/DensityProvider';
-import { accountConnected, useAccounts } from './accounts';
+import { useAccounts } from './accounts';
 import type { AccountsState } from './accounts';
 import { BODY, ErrorNote, MONO, MUTED, copyText, useRun } from './addonUi';
 import { formatAgo } from '../../lib/format';
 import type { NotesDetail } from './addonTypes';
 import { NOTE_FILLER_REASONS } from './addonTypes';
 import { addonNeed, clearAddonFailure, failedAddons, onNotesWritten, runAddon, waitsForPerson } from './wizardAddons';
-import { noteReadable, noteWriteFailed } from '../noteCover';
+import { notePeopleCount, noteReadable, noteWriteFailed } from '../noteCover';
 
 export interface AddonsSectionProps {
     t: (key: string) => string;
@@ -63,6 +66,10 @@ export interface AddonsSectionProps {
     /** The relay has a file for everyone: the note switches never reach
      *  it, and people get new files one by one from their own menu. */
     everyoneFile?: boolean;
+    /** The people on the relay (the page's live count): the note rows'
+     *  count line takes its number from the same helper as the address
+     *  sheet (noteCover `notePeopleCount`). 0 when not known. */
+    people?: number;
 }
 
 /** What a row is doing now, beyond what the ledger says. */
@@ -150,6 +157,7 @@ export function AddonsSection({
     accounts: given,
     onNewFiles,
     everyoneFile = false,
+    people = 0,
 }: AddonsSectionProps) {
     const [rows, setRows] = useState<AddonRow[]>([]);
     const [generation, setGeneration] = useState(0);
@@ -261,7 +269,7 @@ export function AddonsSection({
         if (ask) {
             const yes = await confirm.ask({
                 title: t('pub.addons.off.title').replace('{name}', t(copy.titleKey)),
-                body: t(copy.offKey),
+                body: copy.offKey ? t(copy.offKey) : null,
                 confirmLabel: t('pub.addons.off.go'),
                 cancelLabel: t('pub.addons.cancel'),
                 danger: true,
@@ -324,7 +332,63 @@ export function AddonsSection({
     const promoted = rows.some((r) => r.kind === 'standby' && r.state === 'promoted');
     const cdn = liveRow(rows, 'cdn');
     const nameHidden = cdn?.state === 'ready' && cdn.detail?.name_hidden === true;
-    const details = standby?.state === 'ready' || promoted || nameHidden;
+    // The people added one by one get the note updates; the file for
+    // everyone never does. Said once, in the fold, while a note switch is
+    // on or turning on (it was a line on each note row before CALM-TEXT).
+    const notEveryone =
+        everyoneFile && NOTE_KINDS.some((k) => liveRow(rows, k) != null || phases[k]?.k === 'running');
+    // The raw text of a failed row, after its title: data for whoever
+    // helps, in the section's one fold (the row draws its line only).
+    const raws = ADDON_COPY.flatMap((c) => {
+        const p = phases[c.kind];
+        if (p?.k !== 'failed') return [];
+        const raw = addonErrorText(t, p.error).detail;
+        return raw ? [{ kind: c.kind, title: t(c.titleKey), raw }] : [];
+    });
+    // The helper's code word for an empty note, as data (NoteCarries).
+    const signCodes = NOTE_KINDS.flatMap((k) => {
+        const row = liveRow(rows, k);
+        const p = phases[k] ?? { k: 'idle' };
+        if (row?.state !== 'ready' || p.k === 'running' || p.k === 'stopping' || p.k === 'failed') return [];
+        const word = noteCarriesOf(k, row.detail as NotesDetail)?.signCode;
+        return word ? [{ kind: k, word }] : [];
+    });
+    // A failed «Show the code» or switch: its line is on the Standby
+    // address row, its raw text here with the others.
+    const codeRaw = code.error != null ? addonErrorText(t, code.error).detail : '';
+    const details = nameHidden || notEveryone || raws.length > 0 || signCodes.length > 0 || !!codeRaw;
+
+    // At rest: no row on, nothing running or failed, not on the standby
+    // address. The section then holds only five offers and is one closed
+    // drawer (CALM-TEXT 2, keep A). In every other state it is drawn open,
+    // and once open in a visit it stays open until the page is left.
+    const atRest =
+        ADDON_COPY.every((c) => liveRow(rows, c.kind) == null && (phases[c.kind]?.k ?? 'idle') === 'idle') && !promoted;
+    const [opened, setOpened] = useState(false);
+    useEffect(() => {
+        if (!atRest) setOpened(true);
+    }, [atRest]);
+
+    // The two standby buttons and a failed press's line sit on the
+    // Standby address row (L7), under the same conditions as before.
+    const standbyActions =
+        standby?.state === 'ready' || promoted || code.error != null ? (
+            <div data-testid="standby-actions" style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+                {(standby?.state === 'ready' || promoted) && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {standby?.state === 'ready' && (
+                            <Button size="sm" variant="secondary" onClick={() => void switchToStandby()} disabled={code.busy} dataButton="standby-switch">
+                                {t('pub.addons.standby.switch')}
+                            </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => void showCode()} disabled={code.busy} dataButton="standby-show-key">
+                            {t('pub.addons.standby.key.show')}
+                        </Button>
+                    </div>
+                )}
+                {code.error != null && <ErrorNote t={t} error={code.error} noFold />}
+            </div>
+        ) : null;
 
     const afterConnect = (kind: AddonKind | undefined, acc: AccountsState) => {
         setOpen(null);
@@ -332,60 +396,117 @@ export function AddonsSection({
         if (kind) void turnOn(kind, acc);
     };
 
+    const body = (
+        <>
+            {ADDON_COPY.map((c, i) => (
+                <ProtectRow
+                    key={c.kind}
+                    t={t}
+                    copy={c}
+                    row={liveRow(rows, c.kind)}
+                    phase={phases[c.kind] ?? { k: 'idle' }}
+                    needsStandby={c.kind === 'dnsnote' && !standby && !promoted}
+                    everyoneFile={everyoneFile}
+                    people={people}
+                    onNewFiles={onNewFiles}
+                    onFixKey={(acct) => setOpen(acct === 'github' ? { k: 'github', newKey: true } : { k: 'cloudflare' })}
+                    first={i === 0}
+                    disabled={operatorId == null}
+                    onToggle={(on) => void (on ? turnOn(c.kind) : turnOff(c.kind, true))}
+                    onRetry={() => retry(c.kind)}
+                    actions={c.kind === 'standby' ? standbyActions : null}
+                    inUse={c.kind === 'standby' && promoted && !standby}
+                />
+            ))}
+            {details && (
+                <div data-testid="addons-details" style={{ borderTop: '1px solid var(--line)', padding: '10px 0' }}>
+                    <WhatIsThis label={t('ui.details')} dataButton="addons-details">
+                        <div style={{ display: 'grid', gap: 10, paddingTop: 6 }}>
+                            {notEveryone && (
+                                <p data-testid="addons-not-everyone" style={MUTED}>
+                                    {t('pub.addons.notes.not_everyone')}
+                                </p>
+                            )}
+                            {codeRaw && (
+                                <div data-testid="standby-code-raw" style={MONO} dir="ltr">
+                                    {codeRaw}
+                                </div>
+                            )}
+                            {nameHidden && (
+                                <p data-testid="cdn-name-hidden" style={MUTED}>
+                                    {t('pub.addons.cdn.name_hidden')}
+                                </p>
+                            )}
+                            {raws.map((r) => (
+                                <div key={r.kind} data-testid={`addon-${r.kind}-raw`} style={{ display: 'grid', gap: 2 }}>
+                                    <span style={{ ...MUTED, fontWeight: 600 }}>{r.title}</span>
+                                    <div style={MONO} dir="ltr">
+                                        {r.raw}
+                                    </div>
+                                </div>
+                            ))}
+                            {signCodes.map((c) => (
+                                <span
+                                    key={c.kind}
+                                    data-testid={`addon-${c.kind}-sign-code`}
+                                    dir="ltr"
+                                    style={{ ...MONO, fontSize: 12, color: 'var(--muted)', justifySelf: 'start' }}
+                                >
+                                    {c.word}
+                                </span>
+                            ))}
+                        </div>
+                    </WhatIsThis>
+                </div>
+            )}
+        </>
+    );
+
     return (
         <section data-testid={`addons-${variant}`} style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
-            <h2 style={H2}>{t('pub.addons.title')}</h2>
+            {/* One card holds the rows in both states, so a switch keeps
+                its focus when the first one turns on (review CR-7): at rest
+                the card's header is the drawer, otherwise the title sits
+                above the card and the rows are always drawn. */}
+            {atRest ? null : <h2 style={H2}>{t('pub.addons.title')}</h2>}
             <div
+                data-addons-card={atRest ? 'drawer' : 'open'}
                 style={{
+                    width: '100%',
                     background: 'var(--surface)',
                     border: '1px solid var(--line-soft)',
                     borderRadius: 'var(--r-card)',
                     padding: '0 16px',
                 }}
             >
-                {ADDON_COPY.map((c, i) => (
-                    <ProtectRow
-                        key={c.kind}
-                        t={t}
-                        copy={c}
-                        row={liveRow(rows, c.kind)}
-                        phase={phases[c.kind] ?? { k: 'idle' }}
-                        connected={c.needs == null || accountConnected(accounts, c.needs)}
-                        needsStandby={c.kind === 'dnsnote' && !standby && !promoted}
-                        everyoneFile={everyoneFile}
-                        onNewFiles={onNewFiles}
-                        onFixKey={(acct) => setOpen(acct === 'github' ? { k: 'github', newKey: true } : { k: 'cloudflare' })}
-                        first={i === 0}
-                        disabled={operatorId == null}
-                        onToggle={(on) => void (on ? turnOn(c.kind) : turnOff(c.kind, true))}
-                        onRetry={() => retry(c.kind)}
-                    />
-                ))}
-                {details && (
-                    <div data-testid="addons-details" style={{ borderTop: '1px solid var(--line)', padding: '10px 0' }}>
-                        <WhatIsThis label={t('pub.addons.details')} dataButton="addons-details">
-                            <div style={{ display: 'grid', gap: 10, paddingTop: 6 }}>
-                                {promoted && !standby && <p style={MUTED}>{t('pub.addons.standby.in_use')}</p>}
-                                {(standby?.state === 'ready' || promoted) && (
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                        {standby?.state === 'ready' && (
-                                            <Button size="sm" variant="secondary" onClick={() => void switchToStandby()} disabled={code.busy} dataButton="standby-switch">
-                                                {t('pub.addons.standby.switch')}
-                                            </Button>
-                                        )}
-                                        <Button size="sm" variant="ghost" onClick={() => void showCode()} disabled={code.busy} dataButton="standby-show-key">
-                                            {t('pub.addons.standby.key.show')}
-                                        </Button>
-                                    </div>
-                                )}
-                                {code.error != null && <ErrorNote t={t} error={code.error} />}
-                                {nameHidden && (
-                                    <p data-testid="cdn-name-hidden" style={MUTED}>
-                                        {t('pub.addons.cdn.name_hidden')}
-                                    </p>
-                                )}
-                            </div>
-                        </WhatIsThis>
+                {atRest ? (
+                    <button
+                        type="button"
+                        aria-expanded={opened}
+                        data-button="addons-drawer"
+                        onClick={() => setOpened(!opened)}
+                        style={DRAWER}
+                    >
+                        <span style={DRAWER_TITLE}>{t('pub.addons.title')}</span>
+                        <span
+                            aria-hidden
+                            style={{
+                                display: 'inline-flex',
+                                color: 'var(--muted)',
+                                transition: 'transform var(--t-fast)',
+                                transform: opened ? 'rotate(180deg)' : 'none',
+                            }}
+                        >
+                            <Icon name="chevronDown" size={20} />
+                        </span>
+                    </button>
+                ) : null}
+                {(!atRest || opened) && (
+                    <div
+                        data-testid="addons-rows"
+                        style={atRest ? { borderTop: '1px solid var(--line)', paddingBottom: 16 } : undefined}
+                    >
+                        {body}
                     </div>
                 )}
             </div>
@@ -434,7 +555,6 @@ function ProtectRow({
     copy,
     row,
     phase,
-    connected,
     first,
     disabled,
     onToggle,
@@ -442,7 +562,10 @@ function ProtectRow({
     onNewFiles,
     needsStandby = false,
     everyoneFile = false,
+    people = 0,
     onFixKey,
+    actions = null,
+    inUse = false,
 }: {
     t: (key: string) => string;
     copy: AddonCopy;
@@ -451,36 +574,60 @@ function ProtectRow({
     needsStandby?: boolean;
     /** The relay has a file for everyone (notes never reach it). */
     everyoneFile?: boolean;
+    /** The people on the relay, for the count line; 0 when not known. */
+    people?: number;
     /** Open the account's sheet to take a new key. */
     onFixKey?: (account: 'github' | 'cloudflare') => void;
     row: AddonRow | null;
     phase: Phase;
-    /** The account it needs is connected (or it needs none). */
-    connected: boolean;
     first: boolean;
     disabled: boolean;
     onToggle: (on: boolean) => void;
     onRetry: () => void;
+    /** Buttons that belong to this row (the standby's two, L7). */
+    actions?: React.ReactNode;
+    /** The relay now runs on this row's address (the standby, promoted). */
+    inUse?: boolean;
 }) {
     const titleId = `addon-${copy.kind}-title`;
     const busy = phase.k === 'running' || phase.k === 'stopping';
     const checked = phase.k === 'running' || (phase.k !== 'stopping' && row != null);
     // The same words on or off: the cost never loses its "+ VAT".
     const cost = t(copy.costKey);
+    // Rows that cost money keep their cost on the «On» line too; a free
+    // row that is on does not say "Free".
+    const paid = copy.kind === 'standby' || copy.kind === 'cdn';
     const { isRTL } = useDensity();
-    const needList = [
-        !connected && copy.needs ? t(`pub.addons.needs.${copy.needs}`) : '',
-        needsStandby ? t('pub.addons.needs.standby') : '',
-    ].filter(Boolean);
-    const needs = needList.join(' · ');
     const isNote = NOTE_KINDS.includes(copy.kind);
     // People had files when the switch went on: they need new ones. Read
     // from the row, so the line comes back on the next visit too.
-    const newFiles = isNote && row?.state === 'ready' && Number(row.detail?.people_before ?? 0) > 0;
+    const before = Number(row?.detail?.people_before ?? 0);
+    const newFiles = isNote && row?.state === 'ready' && before > 0;
+    // One line for the people who need a file (CALM-TEXT): with `newFiles`
+    // it carries the number of the helper the address sheet uses, and
+    // NoteCarries does not draw its own.
+    const behind = isNote && row?.state === 'ready' ? (noteCarriesOf(copy.kind, row.detail as NotesDetail)?.behind ?? 0) : 0;
+    const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
     // A refused GitHub write names what GitHub said.
     const failLine = phase.k === 'failed' && copy.kind === 'gittag' ? gittagRefusalLine(t, phase.error, isRTL) : undefined;
+    // The standby is the one extra Daal rents: an unfinished or failed
+    // step with no code of its own may have left an address that costs
+    // money (finding SH-2).
+    const isStandby = copy.kind === 'standby';
+    const failedGeneric = phase.k === 'failed' && (!phase.error || addonErrorText(t, phase.error).generic);
+    const standbyFailLine =
+        isStandby && phase.k === 'failed' && failedGeneric
+            ? t(phase.op === 'off' ? 'pub.addons.standby.unfinished.off' : 'pub.addons.standby.unfinished.on')
+            : undefined;
     const state =
         phase.k === 'idle' || phase.k === 'billing' ? (row ? row.state : 'off') : phase.k;
+    // The «On» line: on and idle. The cost then sits on it (paid rows),
+    // not on a line of its own under the title.
+    const onLine = !busy && phase.k !== 'failed' && row?.state === 'ready' && !waitsForPerson(row);
+    // What follows «On» is a problem (review OE2-15): no green tick then.
+    const onProblem =
+        onLine &&
+        ((copy.kind === 'dnsnote' && needsStandby) || (isNote && noteInlineProblem(copy.kind, row.detail as NotesDetail)));
 
     return (
         <div
@@ -495,10 +642,11 @@ function ProtectRow({
                     <span id={titleId} style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>
                         {t(copy.titleKey)}
                     </span>
-                    <span style={MUTED}>{t(copy.lineKey)}</span>
-                    <span data-testid={`addon-${copy.kind}-cost`} style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-                        {needs ? `${cost} · ${needs}` : cost}
-                    </span>
+                    {!onLine && (
+                        <span data-testid={`addon-${copy.kind}-cost`} style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
+                            {cost}
+                        </span>
+                    )}
                 </span>
                 <Toggle
                     checked={checked}
@@ -516,36 +664,62 @@ function ProtectRow({
                 </div>
             )}
 
-            {!busy && phase.k !== 'failed' && row?.state === 'ready' && !waitsForPerson(row) && (
-                <div data-testid={`addon-${copy.kind}-status`} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <StateIcon state="ok" size={16} />
-                    <span style={{ ...MUTED, color: 'var(--green)', fontWeight: 600 }}>{t('pub.addons.state.on')}</span>
+            {onLine && (
+                <div data-testid={`addon-${copy.kind}-status`} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {!onProblem && <StateIcon state="ok" size={16} />}
+                    <span style={{ ...MUTED, color: onProblem ? 'var(--fg)' : 'var(--green)', fontWeight: 600 }}>
+                        {t('pub.addons.state.on')}
+                    </span>
+                    {/* «On · €3 a month + VAT», «On · Updated 2 hours ago»,
+                        «On · Last update empty»: one line. */}
+                    {paid && (
+                        <span style={MUTED}>
+                            {' · '}
+                            <span data-testid={`addon-${copy.kind}-cost`}>{cost}</span>
+                        </span>
+                    )}
+                    {copy.kind === 'dnsnote' && needsStandby ? (
+                        <span data-testid={`addon-${copy.kind}-needs-standby`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                            {' · '}
+                            {t('pub.addons.needs.standby')}
+                        </span>
+                    ) : (
+                        isNote && <NoteStatus t={t} kind={copy.kind} detail={row.detail as NotesDetail} part="inline" />
+                    )}
                 </div>
             )}
 
-            {/* A note switch writes by itself: how the last write went. */}
+            {/* The relay runs on the standby address: its state, where «On»
+                would be (review OE2-16). */}
+            {inUse && !busy && phase.k !== 'failed' && row == null && (
+                <div data-testid={`addon-${copy.kind}-status`} data-in-use="true">
+                    <span style={{ ...MUTED, color: 'var(--fg)', fontWeight: 600 }}>{t('pub.addons.standby.in_use')}</span>
+                </div>
+            )}
+
+            {/* A note switch writes by itself: a refused key says so here,
+                with its button; anything else is on the «On» line. */}
             {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
-                <NoteStatus t={t} kind={copy.kind} detail={row.detail as NotesDetail} onFix={onFixKey} />
+                <NoteStatus t={t} kind={copy.kind} detail={row.detail as NotesDetail} onFix={onFixKey} part="block" />
             )}
             {!busy && phase.k !== 'failed' && row?.state === 'ready' && isNote && (
-                <NoteCarries t={t} kind={copy.kind} detail={row.detail as NotesDetail} />
+                <NoteCarries t={t} kind={copy.kind} detail={row.detail as NotesDetail} hideBehind={newFiles} people={people} />
             )}
 
             {!busy && phase.k !== 'failed' && newFiles && (
                 <div data-testid={`addon-${copy.kind}-new-files`} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
-                    <p style={MUTED}>{t(everyoneFile ? 'pub.addons.notes.new_files_each' : `pub.addons.${copy.kind}.new_files`)}</p>
+                    <p data-testid={`addon-${copy.kind}-behind`} style={{ ...MUTED, color: 'var(--amber)' }}>
+                        {behindLine(t, locale, before, behind, people)}
+                    </p>
                     {onNewFiles && !everyoneFile && (
                         <Button size="sm" variant="secondary" onClick={onNewFiles} dataButton={`addon-${copy.kind}-new-files`}>
                             {t('pub.refile.menu')}
                         </Button>
                     )}
+                    {/* A relay with a file for everyone has no button here:
+                        the step is the menu of each person (review PV-02),
+                        and the count says enough (lead ruling B). */}
                 </div>
-            )}
-
-            {isNote && everyoneFile && (row != null || phase.k === 'running') && (
-                <p data-testid={`addon-${copy.kind}-not-everyone`} style={MUTED}>
-                    {t('pub.addons.notes.not_everyone')}
-                </p>
             )}
 
             {/* Set up and signed; the relay's door opens with the first
@@ -554,20 +728,6 @@ function ProtectRow({
                 <p data-testid={`addon-${copy.kind}-waits`} style={MUTED}>
                     {t('pub.addons.cdn.waits_person')}
                 </p>
-            )}
-
-            {!busy && phase.k !== 'failed' && (row?.state === 'building' || row?.state === 'removing') && (
-                <Failed t={t} line={t(`pub.addons.state.${row.state}`)} onRetry={onRetry} kind={copy.kind} />
-            )}
-
-            {phase.k === 'failed' && (
-                <Failed
-                    t={t}
-                    error={phase.error}
-                    line={failLine ?? (phase.error ? undefined : t('pub.addons.state.removing'))}
-                    onRetry={onRetry}
-                    kind={copy.kind}
-                />
             )}
 
             {phase.k === 'billing' &&
@@ -584,6 +744,36 @@ function ProtectRow({
                         </p>
                     ),
                 )}
+
+            {/* An unfinished step found on a later visit. In the billing
+                state the amber line above says it: only «Try again». */}
+            {!busy && phase.k !== 'failed' && (row?.state === 'building' || row?.state === 'removing') && (
+                <Failed
+                    t={t}
+                    line={
+                        phase.k === 'billing'
+                            ? undefined
+                            : isStandby
+                              ? t(row.state === 'removing' ? 'pub.addons.standby.unfinished.off' : 'pub.addons.standby.unfinished.on')
+                              : t(`pub.addons.state.${row.state}`)
+                    }
+                    buttonOnly={phase.k === 'billing'}
+                    onRetry={onRetry}
+                    kind={copy.kind}
+                />
+            )}
+
+            {phase.k === 'failed' && (
+                <Failed
+                    t={t}
+                    error={phase.error}
+                    line={failLine ?? standbyFailLine ?? (phase.error ? undefined : t('pub.addons.state.removing'))}
+                    onRetry={onRetry}
+                    kind={copy.kind}
+                />
+            )}
+
+            {actions}
         </div>
     );
 }
@@ -627,20 +817,34 @@ export function gittagRefusalLine(t: (k: string) => string, e: unknown, rtl: boo
     return t('pub.accounts.github.verdict.missing_permission').replace('{list}', list);
 }
 
-/** «Updated 2 hours ago», or «Could not update. Daal will try again.»
- *  when the last try did not go through for a reason that may pass. A
- *  refused key, or an account that is gone, will never pass by itself:
- *  that says what is wrong, in amber, with a way to give a new key. */
+/** The words for a refused key on the row, where the button under the
+ *  line is the step (CALM-TEXT 2): the line does not say it again. */
+const NOTE_REFUSED_SHORT: Record<string, string> = {
+    'pub.addons.err.E_GITTAG_REFUSED': 'pub.addons.gittag.refused',
+    'pub.addons.err.E_DNSNOTE_REFUSED': 'pub.addons.dnsnote.refused',
+};
+
+/** On the «On» line (`part="inline"`): «· Updated 2 hours ago», or what
+ *  is wrong with the last update in its place: «· Last update not sent»
+ *  when the last try did not go through for a reason that may pass,
+ *  «· Last update empty» / «· Last update incomplete» for a GitHub note
+ *  that did not carry the relay's file. On a line of its own
+ *  (`part="block"`): a refused key, or an account that is gone, will
+ *  never pass by itself: that says what is wrong, in amber, with a way to
+ *  give a new key. */
 export function NoteStatus({
     t,
     kind,
     detail,
     onFix,
+    part,
 }: {
     t: (k: string) => string;
     kind: AddonKind;
     detail: NotesDetail | undefined;
     onFix?: (account: 'github' | 'cloudflare') => void;
+    /** inline: the fragment on the «On» line; block: a refused key. */
+    part: 'inline' | 'block';
 }) {
     // The reader's words follow the catalogue `t` reads (as money() does).
     const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
@@ -649,27 +853,60 @@ export function NoteStatus({
     const failed = noteWriteFailed(detail);
     if (!failed && ok <= 0) return null;
     const act = failed ? NOTE_ACT_CODES[code] : undefined;
-    if (act) {
-        const fix = act.fix;
+    if (part === 'inline') {
+        if (act) return null;
+        if (failed) {
+            return (
+                <span data-testid={`addon-${kind}-note`} data-note="retry" style={MUTED}>
+                    {' · '}
+                    {t(`pub.addons.${kind}.retry`)}
+                </span>
+            );
+        }
+        // A GitHub note that did not carry the relay's file says so in
+        // place of the time (an update that carried nothing helps nobody).
+        const st = noteCarriesOf(kind, detail);
+        const wrongKey = st?.lineKey ?? (st?.carries === 'key_only' ? 'pub.addons.gittag.key_only' : null);
+        if (wrongKey) {
+            return (
+                <span data-testid={`addon-${kind}-note`} data-note={st?.carries} style={{ ...MUTED, color: 'var(--amber)' }}>
+                    {' · '}
+                    {t(wrongKey)}
+                </span>
+            );
+        }
         return (
-            <div data-testid={`addon-${kind}-note`} data-note="act" data-code={code} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
-                <p style={{ ...MUTED, color: 'var(--amber)' }}>{t(act.key)}</p>
-                {onFix && fix && (
-                    <Button size="sm" variant="secondary" onClick={() => onFix(fix)} dataButton={`addon-${kind}-fix-key`}>
-                        {fix === 'github' ? t('pub.accounts.github.new_key') : t('pub.addons.notes.fix')}
-                    </Button>
-                )}
-            </div>
+            <span data-testid={`addon-${kind}-note`} data-note="updated" style={MUTED}>
+                {' · '}
+                {t(`pub.addons.${kind}.updated`).replace('{when}', formatAgo(locale, Date.now() - ok * 1000))}
+            </span>
         );
     }
-    const line = failed
-        ? t(`pub.addons.${kind}.retry`)
-        : t(`pub.addons.${kind}.updated`).replace('{when}', formatAgo(locale, Date.now() - ok * 1000));
+    if (!act) return null;
+    const fix = act.fix;
+    const withButton = !!(onFix && fix);
+    const key = withButton ? (NOTE_REFUSED_SHORT[act.key] ?? act.key) : act.key;
     return (
-        <p data-testid={`addon-${kind}-note`} data-note={failed ? 'retry' : 'updated'} style={MUTED}>
-            {line}
-        </p>
+        <div data-testid={`addon-${kind}-note`} data-note="act" data-code={code} style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+            <p style={{ ...MUTED, color: 'var(--amber)' }}>{t(key)}</p>
+            {withButton && (
+                <Button size="sm" variant="secondary" onClick={() => onFix!(fix!)} dataButton={`addon-${kind}-fix-key`}>
+                    {fix === 'github' ? t('pub.accounts.github.new_key') : t('pub.addons.notes.fix')}
+                </Button>
+            )}
+        </div>
     );
+}
+
+/** The fragment NoteStatus draws after «On» says something is wrong
+ *  («Last update not sent», «Last update empty», «… incomplete»). */
+export function noteInlineProblem(kind: AddonKind, detail: NotesDetail | undefined): boolean {
+    const ok = Number(detail?.last_ok_at_unix ?? 0);
+    const failed = noteWriteFailed(detail);
+    if (!failed && ok <= 0) return false;
+    if (failed) return NOTE_ACT_CODES[String(detail?.last_error ?? '').toLowerCase()] == null;
+    const st = noteCarriesOf(kind, detail);
+    return !!(st?.lineKey ?? (st?.carries === 'key_only' ? 'key_only' : null));
 }
 
 /** A note older than this reaches no phone, for a row with no week
@@ -689,7 +926,25 @@ export const GITTAG_NOTE_READABLE_SECONDS = 14 * 24 * 60 * 60;
  *  key. Beside a real note: how many people hold a file too old to open
  *  it (rule B7). Nothing is shown before the first write went through,
  *  nor for a GitHub note too old for a phone to find. */
-export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kind: AddonKind; detail: NotesDetail | undefined }) {
+/** What the last note that went through carries, as data; null when
+ *  the row says nothing about it (see NoteCarries). */
+export interface NoteCarriesState {
+    carries: 'real' | 'key_only' | 'filler';
+    /** The filler reason word, '' for a real note. */
+    reason: string;
+    /** The line's key: only an empty GitHub note has one (CALM-TEXT). */
+    lineKey: string | null;
+    /** The bundled helper cannot sign at all: only an app update helps. */
+    tooOld: boolean;
+    /** The next step the row can name truly. */
+    nextKey: string | null;
+    /** The helper's code word, data for the section fold. */
+    signCode: string;
+    /** People who hold a file too old to open the note. */
+    behind: number;
+}
+
+export function noteCarriesOf(kind: AddonKind, detail: NotesDetail | undefined): NoteCarriesState | null {
     const ok = Number(detail?.last_ok_at_unix ?? 0);
     if (ok <= 0) return null;
     // Phones no longer read a note this old, whatever it held. The "Last
@@ -702,7 +957,7 @@ export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kin
     if (noteWriteFailed(detail)) return null;
     let real: boolean;
     let carries: 'real' | 'key_only' | 'filler';
-    let line: string;
+    let lineKey: string | null = null;
     let reason = '';
     // The bundled helper cannot sign at all: trying again never helps,
     // only an app update does (rule B5).
@@ -720,7 +975,6 @@ export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kin
         if (detail?.carried_document === true) {
             real = true;
             carries = 'real';
-            line = t('pub.addons.gittag.real');
         } else {
             const r = String(detail?.filler_reason ?? '');
             // A row from an older build has no reason: say only that
@@ -735,30 +989,77 @@ export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kin
             if (detail?.revealed === true) {
                 real = true;
                 carries = 'key_only';
-                line = t('pub.addons.gittag.key_only');
             } else {
                 real = false;
                 carries = 'filler';
-                line = t(
+                lineKey =
                     tooOld || (detail?.sign_code === 'pack_missing' && reason === 'sign_failed')
                         ? 'pub.addons.gittag.filler.unknown'
-                        : `pub.addons.gittag.filler.${reason}`,
-                );
+                        : `pub.addons.gittag.filler.${reason}`;
             }
         }
     } else if (kind === 'dnsnote') {
+        // A DNS note says nothing on the row: «On · Updated …» is the
+        // good state, and a DNS note with nothing to send is normal.
         real = detail?.revealed === true;
         carries = real ? 'real' : 'filler';
-        line = t(real ? 'pub.addons.dnsnote.real' : 'pub.addons.dnsnote.nothing_yet');
     } else {
         return null;
     }
     const behind = real ? Math.max(0, Math.floor(Number(detail?.people_behind ?? 0))) : 0;
+    const signCode = reason === 'sign_failed' && detail?.sign_code ? String(detail.sign_code) : '';
+    return { carries, reason, lineKey, tooOld, nextKey, signCode, behind };
+}
+
+/** «{n} people need a new file.», with the number of the helper the
+ *  address sheet uses (noteCover `notePeopleCount`), so the row and the
+ *  sheet never differ: exact where the two groups cannot overlap,
+ *  otherwise «Up to {n} …». `people` 0 (not known): the bounds of the
+ *  two numbers alone. */
+export function behindLine(t: (k: string) => string, locale: 'fa' | 'en', before: number, behind: number, people: number): string {
+    const b = Math.max(0, Math.floor(before) || 0);
+    const h = Math.max(0, Math.floor(behind) || 0);
+    let p = notePeopleCount({ before: b, behind: h }, people);
+    if (!p) {
+        const lo = Math.max(b, h);
+        const hi = b + h;
+        p = { n: hi, exact: lo >= hi };
+    }
+    if (p.n === 1) return t('pub.addons.notes.behind.one');
+    return t(p.exact ? 'pub.addons.notes.behind' : 'pub.addons.notes.behind.unsure').replace('{n}', num(locale, p.n));
+}
+
+/** What the last note that went through carries, read from the row
+ *  (specs/update-ladder-v2.md §6.1). A GitHub write has two parts: the
+ *  full note (a signed document, or filler) and the micro note in the
+ *  tag (the standby key once revealed). What it carried is said on the
+ *  «On» line (NoteStatus); here, under it, at most one step (an app too
+ *  old, a lost file, a file too big) and the count line: how many people
+ *  hold a file too old to open a real note (rule B7), unless the row
+ *  draws that count itself (`hideBehind`). The wrapper keeps its data
+ *  attributes. Nothing is shown before the first write went through, nor
+ *  for a GitHub note too old for a phone to find. The helper's code word
+ *  is in the section fold. */
+export function NoteCarries({
+    t,
+    kind,
+    detail,
+    hideBehind = false,
+    people = 0,
+}: {
+    t: (k: string) => string;
+    kind: AddonKind;
+    detail: NotesDetail | undefined;
+    hideBehind?: boolean;
+    /** The people on the relay, for the count line; 0 when not known. */
+    people?: number;
+}) {
+    const st = noteCarriesOf(kind, detail);
+    if (!st) return null;
+    const { carries, reason, tooOld, nextKey } = st;
+    const behind = hideBehind ? 0 : st.behind;
     // The reader's digits follow the catalogue `t` reads (as NoteStatus).
     const locale = /[؀-ۿ]/.test(t('pub.addons.title')) ? 'fa' : 'en';
-    // A GitHub note that should carry the update and does not is a
-    // problem; a DNS note with nothing to send yet is the normal state.
-    const tone = carries === 'filler' && kind === 'gittag' ? 'var(--amber)' : undefined;
     return (
         <div
             data-testid={`addon-${kind}-carries`}
@@ -766,7 +1067,6 @@ export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kin
             data-reason={reason || undefined}
             style={{ display: 'grid', gap: 2 }}
         >
-            <p style={{ ...MUTED, ...(tone ? { color: tone } : {}) }}>{line}</p>
             {tooOld && (
                 <p data-testid={`addon-${kind}-too-old`} style={{ ...MUTED, color: 'var(--amber)' }}>
                     {t('pub.addons.err.E_DEPLOY_TOO_OLD')}
@@ -777,43 +1077,40 @@ export function NoteCarries({ t, kind, detail }: { t: (k: string) => string; kin
                     {t(nextKey)}
                 </p>
             )}
-            {/* The helper's code word, for whoever helps the publisher;
-                a code, never prose (shapes-1B.md). justifySelf keeps it
-                beside the sentence on the reading side in Persian too. */}
-            {reason === 'sign_failed' && detail?.sign_code ? (
-                <span
-                    data-testid={`addon-${kind}-sign-code`}
-                    dir="ltr"
-                    style={{ ...MONO, fontSize: 12, color: 'var(--muted)', justifySelf: 'start' }}
-                >
-                    {String(detail.sign_code)}
-                </span>
-            ) : null}
             {behind > 0 && (
                 <p data-testid={`addon-${kind}-behind`} style={{ ...MUTED, color: 'var(--amber)' }}>
-                    {behind === 1 ? t('pub.addons.notes.behind.one') : t('pub.addons.notes.behind').replace('{n}', num(locale, behind))}
+                    {behindLine(t, locale, 0, behind, people)}
                 </p>
             )}
         </div>
     );
 }
 
+/** One red line and «Try again». The raw text is in the section's one
+ *  fold, never in a fold of the row's own. `buttonOnly`: an amber line
+ *  above already says what is wrong. */
 function Failed({
     t,
     kind,
     error,
     line,
     onRetry,
+    buttonOnly = false,
 }: {
     t: (k: string) => string;
     kind: AddonKind;
     error?: unknown;
     line?: string;
     onRetry: () => void;
+    buttonOnly?: boolean;
 }) {
     return (
         <div data-testid={`addon-${kind}-failed`} style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
-            {line ? <p style={{ ...MUTED, color: 'var(--red)' }}>{line}</p> : <ErrorNote t={t} error={error} />}
+            {buttonOnly ? null : line ? (
+                <p style={{ ...MUTED, color: 'var(--red)' }}>{line}</p>
+            ) : (
+                <ErrorNote t={t} error={error} noFold />
+            )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <Button size="sm" variant="secondary" onClick={onRetry} dataButton={`addon-${kind}-retry`}>
                     {t('pub.addons.try_again')}
@@ -823,9 +1120,10 @@ function Failed({
     );
 }
 
-/** The standby code: after a switch, or from Details. A wrapped code
- *  opens only with the person's own file, so the sheet says it may go by
- *  SMS, a call or a messenger; a plain one keeps the earlier wording.
+/** The standby code: after a switch, or from «Show the code» on the
+ *  Standby address row. The title is the step («Send this code to
+ *  everyone»). A wrapped code opens only with the person's own file, so
+ *  the sheet adds that it may go by SMS or a call.
  *  Beside a wrapped code, one quiet action shows the plain one, with the
  *  plain code's caution: for a person whose phone cannot open the
  *  wrapped form (an older build, or a file not imported yet). */
@@ -863,7 +1161,7 @@ function CodeSheet({
     };
     return (
         <Sheet title={t('pub.addons.standby.key.title')} onClose={onClose} width={440}>
-            <div data-testid="standby-code-sheet" style={{ display: 'grid', gap: 12 }}>
+            <div data-testid="standby-code-sheet" data-form={wrapped ? 'wrapped' : 'plain'} style={{ display: 'grid', gap: 12 }}>
                 <div
                     data-testid="standby-key"
                     dir="ltr"
@@ -879,27 +1177,46 @@ function CodeSheet({
                         {t('pub.addons.share')}
                     </Button>
                 </div>
-                <p style={BODY} data-form={wrapped ? 'wrapped' : 'plain'}>
-                    {t(wrapped ? 'standby.wrap.body' : 'pub.addons.standby.key.body')}
+                {/* The title is the step; a wrapped code adds only that SMS
+                    or a call is fine. */}
+                {wrapped && (
+                    <p style={BODY} data-form="wrapped">
+                        {t('standby.wrap.body')}
+                    </p>
+                )}
+                <p data-testid="standby-key-where" style={BODY}>
+                    {t('pub.addons.standby.key.where')}
                 </p>
-                {notice?.notTold && (
-                    <div data-testid="standby-not-told" data-told={notice.notTold}>
-                        <p style={{ ...BODY, color: 'var(--amber)' }}>
-                            {t(notice.notTold === 'maybe' ? 'pub.addons.standby.switch.maybe_not_told' : 'pub.addons.standby.switch.not_told')}
-                        </p>
+                {/* Known: apps were not told. In view (floor 3). */}
+                {notice?.notTold === 'no' && (
+                    <div data-testid="standby-not-told" data-told="no">
+                        <p style={{ ...BODY, color: 'var(--amber)' }}>{t('pub.addons.standby.switch.not_told')}</p>
                     </div>
                 )}
-                {/* What the switch could not do is said even when people
-                    were told (S-17): refresh addresses added since the
-                    last signing may still have refused the pack. */}
-                {notice && notice.warnings.length > 0 && (
-                    <div data-testid="standby-warnings" style={{ display: 'grid', gap: 4 }}>
-                        {notice.warnings.map((w, i) => (
-                            <p key={i} dir="ltr" style={{ ...MUTED, textAlign: 'start' }}>
-                                {w}
-                            </p>
-                        ))}
-                    </div>
+                {/* A guess (apps may not know) and what the switch could not
+                    do, raw, under the sheet's one Details. Raw warnings are
+                    kept even when people were told (S-17): refresh
+                    addresses added since the last signing may still have
+                    refused the pack. */}
+                {notice && (notice.notTold === 'maybe' || notice.warnings.length > 0) && (
+                    <WhatIsThis label={t('ui.details')} dataButton="standby-warnings-details">
+                        <div style={{ display: 'grid', gap: 4 }}>
+                            {notice.notTold === 'maybe' && (
+                                <p data-testid="standby-not-told" data-told="maybe" style={{ ...MUTED, textAlign: 'start' }}>
+                                    {t('pub.addons.standby.switch.maybe_not_told')}
+                                </p>
+                            )}
+                            {notice.warnings.length > 0 && (
+                                <div data-testid="standby-warnings" style={{ display: 'grid', gap: 4 }}>
+                                    {notice.warnings.map((w, i) => (
+                                        <p key={i} dir="ltr" style={{ ...MUTED, textAlign: 'start' }}>
+                                            {w}
+                                        </p>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </WhatIsThis>
                 )}
                 {wrapped && plain && (
                     <div>
@@ -925,6 +1242,31 @@ function CodeSheet({
         </Sheet>
     );
 }
+
+/** The drawer's header at rest: the look of a card Disclosure's header. */
+const DRAWER: React.CSSProperties = {
+    appearance: 'none',
+    width: '100%',
+    minHeight: 56,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    padding: '14px 0',
+    background: 'transparent',
+    border: 0,
+    color: 'var(--fg)',
+    cursor: 'pointer',
+    textAlign: 'start',
+};
+
+const DRAWER_TITLE: React.CSSProperties = {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: 'var(--font-display)',
+    fontSize: 16,
+    fontWeight: 500,
+    lineHeight: 1.3,
+};
 
 const H2: React.CSSProperties = {
     fontFamily: 'var(--font-display)',

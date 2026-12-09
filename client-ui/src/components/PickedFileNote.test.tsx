@@ -28,13 +28,15 @@ describe('sealedCustody: how the sheet knows', () => {
 describe('PickedFileNote', () => {
     it('sealed + this phone can open it: ONLY "opens by itself" — no PIN anywhere', () => {
         const s = text(renderToStaticMarkup(<PickedFileNote t={tr(EN)} sealed custody="ready" />));
-        expect(s).toBe("This file is sealed for this phone. Daal opens it by itself, with this phone's own key.");
+        expect(s).toBe(EN['add.file.sealed_auto']);
+        expect(s).toBe('This file is for this phone.');
         expect(s).not.toMatch(/PIN|passphrase|enter/i);
     });
     it('sealed + Daal locked: ONLY "unlock first" — no promise that it opens by itself', () => {
         const s = text(renderToStaticMarkup(<PickedFileNote t={tr(EN)} sealed custody="locked" />));
-        expect(s).toContain('Daal is locked right now');
-        expect(s).toContain('Unlock Daal first');
+        expect(s).toBe(EN['add.file.sealed_locked']);
+        expect(s).toContain('Daal is locked.');
+        expect(s).toContain('Unlock it');
         expect(s).not.toMatch(/by itself|automatically/i);
     });
     it('sealed + custody could not be asked: says it is sealed and promises nothing', () => {
@@ -72,12 +74,12 @@ describe('the add sheet speaks plainly (PH-27)', () => {
         expect(EN['add.choose.paste']).toBe('Paste text');
         expect(EN['add.choose.scan']).toBe('Scan a code');
     });
-    it('no protocol list outside the "What can I paste?" disclosure', () => {
+    it('no protocol list anywhere on the add sheet (the "What can I paste?" fold is gone, CALM-TEXT)', () => {
         const outside = [
             'add.title', 'add.choose.file', 'add.choose.paste', 'add.choose.scan', 'add.paste_placeholder',
             'add.working', 'add.done', 'add.done.from', 'add.done.connect', 'add.done.later', 'add.refused.title',
             'add.detect.ok', 'add.detect.subscription', 'add.detect.uri', 'add.detect.unknown',
-            'add.paste_help.title',
+            'add.multi.placeholder',
         ];
         for (const k of outside) {
             for (const d of [EN, FA]) {
@@ -85,9 +87,7 @@ describe('the add sheet speaks plainly (PH-27)', () => {
                 expect(d[k], k).not.toMatch(PROTOCOL);
             }
         }
-        // ...where the kinds of link ARE listed, for whoever asks.
-        expect(EN['add.paste_help.title']).toBe('What can I paste?');
-        expect(EN['add.paste_help.body']).toMatch(/vless:\/\//);
-        expect(FA['add.paste_help.body']).toMatch(/vless:\/\//);
+        expect(EN['add.paste_help.title']).toBeUndefined();
+        expect(EN['add.multi.help.body']).toBeUndefined();
     });
 });

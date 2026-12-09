@@ -3,7 +3,7 @@
 // shows the wizard's warnings by code in the reader's language (L7).
 // Driven through the real command wrappers against a fake shell.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { byAttr } from '../test/miniDom';
+import { all, byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
 import { createRig } from '../test/rig';
 import type { Rig } from '../test/rig';
@@ -37,7 +37,7 @@ afterEach(async () => {
 
 const { translate } = await import('../lib/i18n');
 const { AddressSwap, consequenceAfter, consequenceBefore } = await import('./AddressSwap');
-const { noteCover, noteReadable } = await import('./noteCover');
+const { noteCover, noteReadable, notePeopleCount } = await import('./noteCover');
 const { rotationWarningLines, KNOWN_WARNING_CODES } = await import('./rotationWarnings');
 const en = (k: string) => translate('en', k);
 const EN = srcEn as Record<string, string>;
@@ -82,7 +82,7 @@ beforeEach(() => {
     };
 });
 
-async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyoneFile?: boolean; googleOnly?: boolean; onDone?: () => void; fa?: boolean } = {}) {
+async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyoneFile?: boolean; googleOnly?: boolean; onDone?: () => void; fa?: boolean; canReserve?: boolean; live?: number } = {}) {
     return rig.mount(
         <AddressSwap
             t={props.fa ? (k: string) => translate('fa', k) : en}
@@ -90,9 +90,9 @@ async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyone
             operatorId={1}
             relayLabel="Family relay"
             currentFloatingIpId={props.fip ?? 'fip-1'}
-            canReserve
+            canReserve={props.canReserve ?? true}
             mirrorsInPack={props.mirrorsInPack ?? 0}
-            liveRecipients={3}
+            liveRecipients={props.live ?? 3}
             everyoneFile={props.everyoneFile}
             googleOnly={props.googleOnly}
             now={() => NOW}
@@ -109,42 +109,115 @@ async function openSheet() {
     await rig.click(btn('address-change'));
     await rig.settle();
 }
+/** Opens the sheet's one "Details" fold (closed by default). */
+async function openDetails(id = 'address-details') {
+    expect(btn(id)?.getAttribute('aria-expanded'), id).toBe('false');
+    await rig.click(btn(id));
+    await rig.settle();
+}
+const n = (k: string, v: number) => en(k).replace('{n}', String(v));
 
 describe('the confirm sheet: three cases (L6)', () => {
     it('refresh addresses in the pack: the self-heal sentence', async () => {
         await mountSwap({ mirrorsInPack: 2 });
         await openSheet();
         expect(tid('address-consequence')?.getAttribute('data-case')).toBe('self_heal');
+        // Not Google alone: apps update once the new file is at the
+        // download address, the disguise sheet's line (PV-14).
+        expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.rotate_tls.confirm.body_fresh'));
+    });
+
+    it('refresh addresses through Google alone: apps find the new address themselves (PV-14)', async () => {
+        await mountSwap({ mirrorsInPack: 1, googleOnly: true });
+        await openSheet();
         expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.address.confirm.self_heal'));
     });
 
-    it('no refresh address, a real GitHub note: who is covered, and the people behind', async () => {
+    it('no refresh address, a real GitHub note: the number is a ceiling when the two counts may overlap (DA-1, L10)', async () => {
+        // 1 before the switch, 2 behind, 3 on the relay: between 2 and 3.
         ledger = [gittag({ ...REAL, people_before: 1, people_behind: 2 })];
-        await mountSwap();
+        // A first move: the old address still answers.
+        await mountSwap({ fip: '', everyoneFile: true });
         await openSheet();
         const c = tid('address-consequence')!;
         expect(c.getAttribute('data-case')).toBe('note');
-        expect(c.textContent).toContain(en('pub.danger.address.confirm.note_heal'));
-        expect(c.textContent).not.toContain(en('pub.danger.address.confirm.no_self_heal'));
-        expect(tid('address-note-behind')?.textContent).toBe(en('pub.danger.address.note_behind').replace('{n}', '2'));
+        expect(c.textContent).toBe(`${n('pub.danger.address.confirm.note_heal', 3)} ${en('pub.danger.address.note_everyone')}`);
+        // "Up to": never the amber count element.
+        expect(tid('address-note-behind')).toBeNull();
+        expect(EN['pub.danger.address.confirm.note_heal']).toMatch(/^Up to \{n\} /);
+        await openDetails();
+        expect(body().textContent).toContain(en('pub.danger.address.note_who'));
     });
 
-    it('one person behind has its own sentence', async () => {
+    it('the same with the number known: the exact count, as the count line (DA-1, L10)', async () => {
+        // 1 before, 2 behind, 2 on the relay: the two groups overlap, 2 exactly.
+        ledger = [gittag({ ...REAL, people_before: 1, people_behind: 2 })];
+        await mountSwap({ fip: '', everyoneFile: true, live: 2 });
+        await openSheet();
+        expect(tid('address-note-behind')?.textContent).toBe(n('pub.danger.address.note_behind', 2));
+        expect(tid('address-consequence')?.textContent).toBe(
+            `${n('pub.danger.address.note_behind', 2)} ${en('pub.danger.address.note_everyone')}`,
+        );
+    });
+
+    it('the same on a later move: the number of people who may lose the connection', async () => {
         ledger = [gittag({ ...REAL, people_before: 0, people_behind: 1 })];
         await mountSwap();
         await openSheet();
-        expect(tid('address-note-behind')?.textContent).toBe(en('pub.danger.address.note_behind.one'));
+        expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.address.confirm.no_self_heal.one'));
+        expect(tid('address-note-behind')?.textContent).toBe(en('pub.danger.address.confirm.no_self_heal.one'));
+        await rig.unmountAll();
+        // A ceiling says "may" too.
+        ledger = [gittag({ ...REAL, people_before: 1, people_behind: 2 })];
+        await mountSwap();
+        await openSheet();
+        expect(tid('address-note-behind')?.textContent).toBe(n('pub.danger.address.confirm.no_self_heal', 3));
+        expect(EN['pub.danger.address.confirm.note_some_cut']).toBeUndefined();
     });
 
-    it('nobody before the switch and nobody behind: everyone added one by one is covered', async () => {
+    it('a GitHub row that does not cover everyone, with nobody on the relay: the zero line, never "Up to 0" (DA2-2)', async () => {
+        ledger = [gittag({ ...REAL, people_before: 2, people_behind: 1 })];
+        await mountSwap({ live: 0, everyoneFile: true });
+        await openSheet();
+        expect(tid('address-consequence')?.getAttribute('data-case')).toBe('note');
+        expect(tid('address-consequence')?.textContent).toBe(
+            `${en('pub.danger.address.confirm.count_none')} ${en('pub.danger.address.note_everyone')}`,
+        );
+        expect(tid('address-note-behind')).toBeNull();
+        await openDetails();
+        expect(body().textContent).not.toContain(en('pub.danger.address.note_who'));
+    });
+
+    it('the number: exact where the counts allow it, else a ceiling, never above the people on the relay', () => {
+        expect(notePeopleCount({ before: 1, behind: 2 }, 2)).toEqual({ n: 2, exact: true });
+        expect(notePeopleCount({ before: 1, behind: 2 }, 3)).toEqual({ n: 3, exact: false });
+        expect(notePeopleCount({ before: 1, behind: 2 }, 9)).toEqual({ n: 3, exact: false });
+        expect(notePeopleCount({ before: 0, behind: 2 }, 9)).toEqual({ n: 2, exact: true });
+        expect(notePeopleCount({ before: 4, behind: 0 }, 9)).toEqual({ n: 4, exact: true });
+        // Counts that do not fit the people on the relay (an older build's
+        // row): the ceiling, never an exact number (PV-11).
+        expect(notePeopleCount({ before: 5, behind: 1 }, 3)).toEqual({ n: 3, exact: false });
+        expect(notePeopleCount({ before: 5, behind: 0 }, 3)).toEqual({ n: 3, exact: false });
+        expect(notePeopleCount({ before: 3, behind: 0 }, 3)).toEqual({ n: 3, exact: true });
+        // Counts not known (no row read): everyone on the relay, as a ceiling.
+        expect(notePeopleCount({ before: 0, behind: 0 }, 3)).toEqual({ n: 3, exact: false });
+        // Nobody on the relay: no number at all.
+        expect(notePeopleCount({ before: 2, behind: 1 }, 0)).toBeNull();
+    });
+
+    it('nobody before the switch and nobody behind: only the file for everyone is left to say', async () => {
         ledger = [gittag(REAL)];
         await mountSwap({ everyoneFile: true });
         await openSheet();
         const c = tid('address-consequence')!;
-        expect(c.textContent).toContain(en('pub.danger.address.confirm.note_heal_all'));
-        expect(tid('address-note-behind')).toBeNull();
         // The file for everyone never reads the note.
-        expect(c.textContent).toContain(en('pub.danger.address.note_everyone'));
+        expect(c.textContent).toBe(en('pub.danger.address.note_everyone'));
+        expect(tid('address-note-behind')).toBeNull();
+        await rig.unmountAll();
+        // Without a file for everyone: apps manage alone.
+        await mountSwap();
+        await openSheet();
+        expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.address.confirm.note_heal_all'));
     });
 
     it('when the screen cannot tell, the old no-self-heal sentence stays', async () => {
@@ -162,7 +235,7 @@ describe('the confirm sheet: three cases (L6)', () => {
             await mountSwap();
             await openSheet();
             expect(tid('address-consequence')?.getAttribute('data-case'), why).toBe('no_self_heal');
-            expect(tid('address-consequence')?.textContent, why).toBe(en('pub.danger.address.confirm.no_self_heal'));
+            expect(tid('address-consequence')?.textContent, why).toBe(n('pub.danger.address.confirm.no_self_heal', 3));
             await rig.unmountAll();
         }
         // A row that cannot be read is "cannot tell" too.
@@ -177,8 +250,47 @@ describe('the confirm sheet: three cases (L6)', () => {
     it('a first move with nothing to tell people does not say the files stop working (S-8)', async () => {
         await mountSwap({ fip: '' });
         await openSheet();
-        expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.address.confirm.no_self_heal_kept'));
-        expect(EN['pub.danger.address.confirm.no_self_heal_kept']).not.toMatch(/stops working/);
+        expect(tid('address-note-behind')?.textContent).toBe(n('pub.danger.address.note_behind', 3));
+        expect(EN['pub.danger.address.note_behind']).not.toMatch(/stops working|lose/);
+        await openDetails();
+        expect(body().textContent).toContain(en('pub.danger.address.confirm.old_ip_primary'));
+    });
+
+    it('where Daal rents the address: the cost is in view, the optional fields under a closed Details', async () => {
+        await mountSwap();
+        await openSheet();
+        // Floor 2: pressing the button rents an address.
+        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
+        const inputs = () => all(body(), (x) => x.nodeName === 'INPUT');
+        expect(inputs()).toHaveLength(0);
+        expect(body().textContent).not.toContain(en('pub.danger.address.field.fip_help'));
+        await openDetails();
+        expect(inputs()).toHaveLength(2);
+        expect(body().textContent).toContain(en('pub.danger.address.confirm.old_ip'));
+        expect(body().textContent).toContain(en('pub.danger.address.field.fip_help'));
+        expect(body().textContent).toContain(en('pub.danger.address.field.reason'));
+    });
+
+    it('where Daal cannot rent one: the id field stays in view, no cost line, its help under Details', async () => {
+        await mountSwap({ canReserve: false });
+        await openSheet();
+        expect(tid('address-cost')).toBeNull();
+        expect(all(body(), (x) => x.nodeName === 'INPUT')).toHaveLength(1);
+        expect(body().textContent).toContain(en('pub.danger.address.field.fip'));
+        // Empty field: nothing to move onto.
+        expect(btn('address-change-go')?.getAttribute('disabled')).not.toBeNull();
+        await openDetails();
+        expect(body().textContent).toContain(en('pub.danger.address.field.fip_help_manual'));
+    });
+
+    it('nobody holds a file: the zero line, and one person has its own count', async () => {
+        await mountSwap({ live: 0 });
+        await openSheet();
+        expect(tid('address-consequence')?.textContent).toBe(en('pub.danger.address.confirm.count_none'));
+        await rig.unmountAll();
+        await mountSwap({ live: 1 });
+        await openSheet();
+        expect(tid('address-note-behind')?.textContent).toBe(en('pub.danger.address.confirm.no_self_heal.one'));
     });
 
     it('the move cannot be pressed before the GitHub row has answered', async () => {
@@ -225,7 +337,7 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         expect(tid('address-consequence')?.getAttribute('data-case')).toBe('no_self_heal');
         await rig.click(btn('address-change-go'));
         expect(tid('address-outcome')?.getAttribute('data-case')).toBe('no_self_heal');
-        expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.done.no_self_heal'));
+        expect(tid('address-outcome')?.textContent).toBe(n('pub.danger.address.note_behind', 3));
         expect(tid('address-outcome')?.textContent).not.toContain(en('pub.danger.address.done.self_heal'));
     });
 
@@ -239,8 +351,13 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         await rig.settle();
         const o = tid('address-outcome')!;
         expect(o.getAttribute('data-case')).toBe('note_written');
-        expect(o.textContent).toContain(en('pub.danger.address.done.note_heal'));
-        expect(tid('address-note-behind')?.textContent).toBe(en('pub.danger.address.note_behind').replace('{n}', '3'));
+        // 1 before, 3 behind, 3 on the relay: exactly 3 (DA-1, L10).
+        expect(o.textContent).toBe(n('pub.danger.address.note_behind', 3));
+        expect(tid('address-note-behind')?.textContent).toBe(n('pub.danger.address.note_behind', 3));
+        // People must act, so where the old address went is in view.
+        expect(tid('address-done-first')?.textContent).toBe(en('pub.danger.address.done.body'));
+        await openDetails('address-done-details');
+        expect(body().textContent).toContain(en('pub.danger.address.note_who'));
     });
 
     it('note not written: no promise, and the coded warning in plain words with its next step', async () => {
@@ -257,13 +374,35 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         await rig.click(btn('address-change-go'));
         expect(tid('address-outcome')?.getAttribute('data-case')).toBe('note_pending');
         expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.done.note_pending'));
+        // The next step is in view; what went wrong is under Details.
         const w = tid('rotation-warning')!;
         expect(w.getAttribute('data-code')).toBe('note_not_written');
-        expect(w.textContent).toContain(en('pub.rotate.warn.note_not_written'));
-        expect(w.textContent).toContain(en('pub.addons.err.E_GITTAG_REFUSED'));
-        // The raw English is not on the screen.
-        expect(tid('rotation-warnings')?.textContent).not.toContain('missing_permission');
-        expect(tid('rotation-warnings')?.textContent).toContain(en('pub.danger.address.done.warnings'));
+        expect(w.textContent).toBe(en('pub.addons.err.E_GITTAG_REFUSED'));
+        expect(body().textContent).not.toContain(en('pub.rotate.warn.note_not_written'));
+        // The raw English is not on the screen, and there is no heading.
+        expect(body().textContent).not.toContain('missing_permission');
+        await openDetails('address-done-details');
+        expect(tid('rotation-warning-more')?.textContent).toBe(en('pub.rotate.warn.note_not_written'));
+    });
+
+    it('"Daal tries again" is under Details; an address that still costs money is in view', async () => {
+        ledger = [gittag(REAL)];
+        rotate = out({
+            note_outcome: 'unconfirmed',
+            warnings: ['the note write is not confirmed', 'release failed'],
+            warning_codes: ['note_write_unconfirmed', 'prior_address_not_released'],
+            warning_reasons: ['network', 'fip-77'],
+        });
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        expect(body().textContent).not.toContain(en('pub.rotate.next.retry'));
+        const w = tid('rotation-warning')!;
+        expect(w.getAttribute('data-code')).toBe('prior_address_not_released');
+        expect(w.textContent).toBe(en('pub.rotate.warn.prior_address_not_released').replace('{id}', '\u2068fip-77\u2069'));
+        await openDetails('address-done-details');
+        expect(body().textContent).toContain(en('pub.rotate.next.retry'));
+        expect(body().textContent).toContain(en('pub.rotate.warn.note_write_unconfirmed'));
     });
 
     it('with refresh addresses, "published" only when no refresh address fell short', async () => {
@@ -272,8 +411,10 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         await openSheet();
         await rig.click(btn('address-change-go'));
         expect(tid('address-outcome')?.getAttribute('data-case')).toBe('self_heal_short');
-        expect(tid('address-outcome')?.textContent).not.toContain(en('pub.danger.address.done.self_heal'));
+        expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.done.self_heal_short'));
         expect(tid('rotation-warning-next')?.textContent).toBe(en('pub.rotate.next.e_secret_missing'));
+        // The state line says it: the warning's own sentence is not drawn again.
+        expect(tid('rotation-warning-more')).toBeNull();
         await rig.unmountAll();
         rotate = out();
         await mountSwap({ mirrorsInPack: 2 });
@@ -290,12 +431,15 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         expect(EN['pub.danger.address.done.self_heal_google']).not.toMatch(/download address|Keep files working/);
     });
 
-    it('a first move with no cover: the old address still answers, the files never learn the new one', async () => {
+    it('a first move with no cover: the count in view, the old address that still answers under Details', async () => {
         rotate = out({ prior_address_still_serves: '203.0.113.24' });
-        await mountSwap({ fip: '' });
+        await mountSwap({ fip: '', everyoneFile: true });
         await openSheet();
         await rig.click(btn('address-change-go'));
-        expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.done.no_self_heal_kept'));
+        expect(tid('address-outcome')?.textContent).toBe(`${n('pub.danger.address.note_behind', 3)} ${en('pub.danger.address.note_everyone')}`);
+        expect(tid('address-done-first')).toBeNull();
+        await openDetails('address-done-details');
+        expect(tid('address-done-first')?.textContent).toBe(en('pub.danger.address.done.body_kept').replace('{ip}', '\u2068203.0.113.24\u2069'));
     });
 
     it('the pure rules', () => {
@@ -353,7 +497,7 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         await rig.click(btn('address-change-go'));
         await rig.settle();
         expect(tid('address-outcome')?.getAttribute('data-case')).toBe('no_self_heal');
-        expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.done.no_self_heal'));
+        expect(tid('address-outcome')?.textContent).toBe(n('pub.danger.address.note_behind', 3));
         expect(tid('address-outcome')?.textContent).not.toContain(en('pub.danger.address.done.self_heal'));
     });
 
@@ -385,15 +529,29 @@ describe('the result follows what happened (L6, S-2, S-8)', () => {
         await rig.settle();
         const o = tid('address-outcome')!;
         expect(o.getAttribute('data-case')).toBe('note_written');
-        // The counts are unknown: never "everyone you added one by one".
-        expect(o.textContent).toContain(en('pub.danger.address.done.note_heal'));
+        // The counts are unknown: never "everyone you added one by one";
+        // the ceiling of the people on the relay.
+        expect(o.textContent).toContain(n('pub.danger.address.done.note_heal', 3));
+        expect(tid('address-note-behind')).toBeNull();
         expect(o.textContent).not.toContain(en('pub.danger.address.done.note_heal_all'));
         expect(consequenceAfter({ mirrors: 0, row: null }, out({ note_outcome: 'written' }), null, NOW).k).toBe('note_written');
     });
 
-    it('the count of people behind is in Persian digits in Persian (REV2-13)', async () => {
-        ledger = [gittag({ ...REAL, people_before: 1, people_behind: 3 })];
-        await mountSwap({ fa: true });
+    it('note written with nobody on the relay: no people line, no "Up to 0" (DA2-2)', async () => {
+        ledger = [gittag({ ...REAL, people_before: 2, people_behind: 1 })];
+        rotate = out({ note_outcome: 'written' });
+        await mountSwap({ live: 0 });
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        const o = tid('address-outcome')!;
+        expect(o.getAttribute('data-case')).toBe('note_written');
+        expect(o.textContent).toBe('');
+        expect(body().textContent).not.toContain(en('pub.danger.address.note_who'));
+    });
+
+    it('the count of people is in Persian digits in Persian (REV2-13)', async () => {
+        await mountSwap({ fa: true, fip: '' });
         await openSheet();
         const line = tid('address-note-behind')!.textContent ?? '';
         expect(line).toContain('۳');
@@ -432,7 +590,7 @@ describe('a failed move says what stands (M1, M2)', () => {
         );
     }
 
-    it('undone for a locked key store: not changed, then the unlock sentence, then the raw words', async () => {
+    it('undone for a locked Daal: not changed, the step and the money line in view; the raw words under Details (OW-11, L5)', async () => {
         const raw = 'E_ADDRESS_MOVE_UNDONE: E_CUSTODY_LOCKED -: The address was not changed. E_CUSTODY_LOCKED: unlock first';
         handlers.wizard_rotate_execute = () => {
             throw raw;
@@ -443,7 +601,25 @@ describe('a failed move says what stands (M1, M2)', () => {
         await rig.click(btn('address-change-go'));
         await rig.settle();
         const text = tid('address-error')?.textContent ?? '';
-        expect(text).toBe(`${en('pub.rotate.undone')}\n${en('pub.fail.locked')}\n${en('pub.rotate.undone.check')}\n\n${raw}`);
+        // No retry can fix a locked Daal: its step stays in view (L5).
+        // "Not changed" is the title, not a red line (OE2-03).
+        expect(text).toBe(`${en('pub.rotate.next.e_custody_locked')}\n${en('pub.rotate.undone.check')}`);
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(body().textContent).not.toContain(en('pub.rotate.undone'));
+        expect(body().textContent).not.toContain(en('pub.danger.address.confirm.title').replace('{relay}', 'Family relay'));
+        // The raw words are under Details, with the confirm's own lines.
+        expect(body().textContent).not.toContain('unlock first');
+        expect(body().textContent).not.toContain(en('pub.fail.locked'));
+        // After a failed press the cost line is not drawn again (L11).
+        expect(tid('address-cost')).toBeNull();
+        // A second press cannot fix a lock: no button that rents again,
+        // and the other button closes (ADDR-UNDONE-BUTTON, CT-R4).
+        expect(btn('address-change-go')).toBeNull();
+        expect(btn('address-change-cancel')?.textContent).toBe(en('common.close'));
+        await openDetails();
+        expect(tid('address-error-more')).toBeNull();
+        expect(byAttr(body(), 'data-raw', 'true')?.textContent).toBe(raw);
+        expect(byAttr(body(), 'data-raw', 'true')?.getAttribute('dir')).toBe('ltr');
         expect(tid('address-outcome')).toBeNull();
         // Nothing changed: the page has nothing to re-read.
         expect(done).toBe(0);
@@ -460,10 +636,16 @@ describe('a failed move says what stands (M1, M2)', () => {
         await rig.click(btn('address-change-go'));
         await rig.settle();
         const text = tid('address-error')?.textContent ?? '';
-        expect(text.startsWith(en('pub.rotate.not_recorded.l3'))).toBe(true);
-        expect(text).toContain('203.0.113.5');
-        expect(text).toContain('fip-old');
-        expect(text.endsWith(raw)).toBe(true);
+        // What may not have happened, and the old address that still costs money.
+        expect(text).toBe(
+            `${en('pub.rotate.not_recorded.people')}\n${en('pub.rotate.not_recorded.prior_fip').replace('{address}', '\u2068203.0.113.5\u2069')}`,
+        );
+        // The change stands: the title says so.
+        expect(body().textContent).toContain(en('pub.danger.address.done.title'));
+        expect(body().textContent).not.toContain(en('pub.danger.address.confirm.title').replace('{relay}', 'Family relay'));
+        await openDetails();
+        expect(tid('address-error-more')?.textContent).toBe(en('pub.rotate.not_recorded.l3'));
+        expect(byAttr(body(), 'data-raw', 'true')?.textContent).toBe(raw);
         expect(done).toBe(1);
         // The move is made: no second press (it would reserve one more
         // address), and no question about a move that already happened.
@@ -472,16 +654,189 @@ describe('a failed move says what stands (M1, M2)', () => {
         expect(btn('address-change-cancel')?.textContent).toBe(en('common.close'));
     });
 
-    it('an ordinary failure leaves the sheet as it was, so the person can try again', async () => {
+    it('undone, and the new address could not be given back: that line stays in view (floor 7)', async () => {
+        const raw = 'E_ADDRESS_MOVE_UNDONE: over_budget - fip-9902: The address was not changed. took 31s';
         handlers.wizard_rotate_execute = () => {
-            throw 'E_RELAY_UNREACHABLE: dial tcp: i/o timeout';
+            throw raw;
         };
         await mountFailing(() => {});
         await openSheet();
         await rig.click(btn('address-change-go'));
         await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(
+            en('pub.rotate.undone.leaked').replace('{id}', '\u2068fip-9902\u2069'),
+        );
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        // Nothing moved: the confirm's count line is not drawn under
+        // "Address not changed" (lead ruling B). The cost line was read
+        // before the first press; the red line says the money now (L11).
+        expect(tid('address-consequence')).toBeNull();
+        expect(tid('address-cost')).toBeNull();
+        await openDetails();
+        expect(tid('address-error-more')?.textContent).toBe(en('pub.rotate.undone.over_budget'));
+    });
+
+    it('a move that did not finish: a result title, not the confirm question (lead ruling B)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 not_tried not_tried: The address move did not finish. Cause: x';
+        };
+        await mountFailing(() => {});
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(body().textContent).toContain(en('pub.danger.address.unfinished.title'));
+        expect(body().textContent).not.toContain(en('pub.danger.address.confirm.title').replace('{relay}', 'Family relay'));
+        expect(EN['pub.danger.address.unfinished.title'].split(/\s+/).length).toBeLessThanOrEqual(4);
+        expect(tid('address-error')?.textContent).toBe(
+            `${en('pub.rotate.not_recorded.unfinished')}\n${en('pub.rotate.not_recorded.prior_kept').replace('{address}', '\u2068203.0.113.5\u2069')}`,
+        );
+        // The sheet's own button is disabled here, so the line says the
+        // one next step (floor 3, R4).
+        expect(btn('address-change-go')?.getAttribute('disabled')).not.toBeNull();
+        // The step names the button that works ("Close"), not the one
+        // switched off (design 2 §2.3), and no pronoun points at a title
+        // that names a change, not the address (OWN-4).
+        expect(en('pub.rotate.not_recorded.unfinished')).toBe('Close and try again.');
+        // A problem, so the lines stay red.
+        expect(tid('address-error')?.style.color).toBe('var(--red)');
+        await openDetails();
+        expect(tid('address-error-more')?.textContent).toBe(en('pub.danger.address.done.body_held_more'));
+    });
+
+    it('a move that stands is a result: its lines in the ordinary colour, where to give the old address back under Details', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_ROTATION_NOT_RECORDED: L3 fip-old 203.0.113.5 written -: The address move stands. Cause: x';
+        };
+        await mountFailing(() => {});
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(body().textContent).toContain(en('pub.danger.address.done.title'));
+        expect(tid('address-error')?.textContent).toBe(
+            en('pub.rotate.not_recorded.prior_kept').replace('{address}', '\u2068203.0.113.5\u2069'),
+        );
+        expect(tid('address-error')?.style.color).toBe('var(--fg)');
+        await openDetails();
+        const more = all(body(), (x) => x.getAttribute?.('data-testid') === 'address-error-more').map((x) => x.textContent);
+        expect(more).toEqual([en('pub.rotate.not_recorded.l3'), en('pub.rotate.not_recorded.told'), en('pub.danger.address.done.body_held_more')]);
+    });
+
+    it('a failure with no code, the press sent no address id: the sheet\'s own two lines (L2)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'hetzner: assign floating ip: 503 service unavailable';
+        };
+        await mountFailing(() => {});
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.rotate.undone.check'));
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(body().textContent).not.toContain(en('pub.fail.generic'));
+        expect(tid('address-cost')).toBeNull();
+        await openDetails();
+        expect(tid('address-error-more')).toBeNull();
+        expect(byAttr(body(), 'data-raw', 'true')?.textContent).toBe('hetzner: assign floating ip: 503 service unavailable');
+        // The button is still the retry.
         expect(btn('address-change-go')?.getAttribute('disabled') ?? null).toBeNull();
+    });
+
+    it('a failure with no code after the person typed an address id: no money line, Daal rented nothing (L2, DA2-3)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'dial tcp 198.51.100.9:443: i/o timeout';
+        };
+        await mountFailing(() => {});
+        await openSheet();
+        await openDetails();
+        const input = all(body(), (x) => x.nodeName === 'INPUT')[0];
+        await rig.type(input, 'fip-555');
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        // The title says it; no red line is left, and no money line.
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(tid('address-error')).toBeNull();
+        // Daal rented nothing, so the line about money is not on the
+        // failure; the cost line of the button stays (PV-10).
+        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
+        // "Daal could not reach the relay." is the cause, under Details.
+        expect(tid('address-error-more')?.textContent).toBe(en('pub.fail.unreachable'));
+    });
+
+    it('undone because the server shows a different key: that sentence in view, why under Details (L9, DA2-1)', async () => {
+        const raw = 'E_ADDRESS_MOVE_UNDONE: E_RELAY_KEYS_CHANGED - -: The address was not changed. E_RELAY_KEYS_CHANGED: reality key differs';
+        handlers.wizard_rotate_execute = () => {
+            throw raw;
+        };
+        await mountFailing(() => {});
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.relay_keys_changed'));
+        // A retry cannot fix a changed key: the button that rents again
+        // goes, and its cost line with it (ADDR-UNDONE-BUTTON, CT-R4).
+        expect(btn('address-change-go')).toBeNull();
+        expect(tid('address-cost')).toBeNull();
+        expect(EN['pub.relay_keys_changed']).toBe('This server shows a different key. Rebuild it, then give people new files.');
+        await openDetails();
+        expect(tid('address-error-more')?.textContent).toBe(en('pub.relay_keys_changed.more'));
+    });
+
+    it('the row: title, one line, the one-word button at the end of the title line, named for a screen reader', async () => {
+        await mountSwap();
+        const b = btn('address-change')!;
+        expect(b.textContent).toBe(en('pub.danger.address.action'));
+        expect(b.getAttribute('aria-label')).toBe(en('pub.danger.address.title'));
+    });
+
+    it('an ordinary failure keeps the button, so the person can try again; the count line goes (lead ruling B)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_RELAY_UNREACHABLE: dial tcp: i/o timeout';
+        };
+        await mountFailing(() => {});
+        await openSheet();
         expect(tid('address-consequence')).not.toBeNull();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(btn('address-change-go')?.getAttribute('disabled') ?? null).toBeNull();
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(tid('address-consequence')).toBeNull();
+        await openDetails();
+        expect(body().textContent).not.toContain(en('pub.danger.address.note_who'));
+    });
+
+    it('not changed, apps that would update by themselves: the download-address line is not drawn (lead ruling B)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_ADDRESS_MOVE_UNDONE: over_budget - -: The address was not changed. took 31s';
+        };
+        await rig.mount(
+            <AddressSwap
+                t={en}
+                operatorId={1}
+                relayLabel="Family relay"
+                currentFloatingIpId="fip-1"
+                canReserve
+                mirrorsInPack={2}
+                liveRecipients={3}
+                now={() => NOW}
+                runMgmt={async (fn, setErr, onRaw) => {
+                    setErr(null);
+                    try {
+                        await fn();
+                        return true;
+                    } catch (e) {
+                        onRaw?.(e);
+                        setErr(String(e));
+                        return false;
+                    }
+                }}
+                onDone={() => {}}
+            />,
+        );
+        await openSheet();
+        expect(body().textContent).toContain(en('pub.danger.rotate_tls.confirm.body_fresh'));
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(body().textContent).not.toContain(en('pub.danger.rotate_tls.confirm.body_fresh'));
     });
 });
 
@@ -518,9 +873,12 @@ describe('warning codes (L7)', () => {
         await mountSwap();
         await openSheet();
         await rig.click(btn('address-change-go'));
-        const w = tid('rotation-warning')!;
+        // Raw text is under Details.
+        expect(body().textContent).not.toContain('release: 409 conflict');
+        await openDetails('address-done-details');
+        const w = byAttr(body(), 'data-raw', 'true')!;
         expect(w.textContent).toBe('release: 409 conflict');
-        expect(byAttr(w, 'data-raw', 'true')?.getAttribute('dir')).toBe('ltr');
+        expect(w.getAttribute('dir')).toBe('ltr');
     });
 
     it('next steps by reason: pack_missing and helper_too_old are never "try again"', () => {
@@ -542,21 +900,23 @@ describe('warning codes (L7)', () => {
         // It is also the next step on the address result sheet.
         expect(EN['pub.fresh.skipped.no_pack_url']).not.toMatch(/above/);
         expect(EN['pub.fresh.skipped.no_pack_url']).toContain(`“${EN['pub.keep.title']}”`);
-        // The switch helps files made after it, not the ones already out.
-        expect(EN['pub.keep.what']).toMatch(/get a file after that/);
+        // That paragraph left the page in CALM-TEXT (pub.keep.what).
+        expect(EN['pub.keep.what']).toBeUndefined();
     });
 
-    it('the warnings title is plural-safe (S-20)', () => {
-        expect(EN['pub.danger.address.done.warnings']).not.toMatch(/^One thing/);
-        expect(EN['pub.danger.rebuild.done.warnings']).not.toMatch(/^One thing/);
+    it('the warnings title is plural-safe (S-20); neither result sheet has one (CALM-TEXT)', () => {
+        expect(EN['pub.danger.address.done.warnings']).toBeUndefined();
+        expect(EN['pub.danger.rebuild.done.warnings']).toBeUndefined();
     });
 });
 
 describe('the rebuild confirm does not promise repair without new files (S-3)', () => {
-    it('by_hand_fresh says every person needs a new file', () => {
-        const s = EN['pub.danger.rebuild.confirm.by_hand_fresh'];
-        expect(s).toMatch(/every person needs a new file/);
-        expect(s).not.toMatch(/on their own|without handing files/);
+    it('its count line says each person needs a new file, on every path (CALM-TEXT: one line for both)', () => {
+        expect(EN['pub.danger.rebuild.confirm.by_hand_fresh']).toBeUndefined();
+        for (const k of ['pub.danger.rebuild.confirm.count', 'pub.danger.rebuild.confirm.count.one']) {
+            expect(EN[k]).toMatch(/needs a new file/);
+            expect(EN[k]).not.toMatch(/on their own|without handing files/);
+        }
     });
 });
 
@@ -572,7 +932,24 @@ describe('the result when the old address was kept', () => {
         const first = tid('address-done-first')?.textContent ?? '';
         expect(first).toBe(en('pub.danger.address.done.body_held').replace('{ip}', '⁨198.51.100.40⁩'));
         expect(body().textContent).not.toContain(en('pub.danger.address.done.body'));
-        expect(btn('address-held-details')).toBeTruthy();
+        await openDetails('address-done-details');
+        expect(body().textContent).toContain(en('pub.danger.address.done.body_held_more'));
+        expect(body().textContent).not.toContain(en('pub.danger.address.done.body'));
+    });
+
+    it('kept, and Daal could not list it: the warning is not drawn again (DA-4)', async () => {
+        rotate = out({
+            prior_address_kept: '198.51.100.40',
+            warnings: ['the old address fip-40 was not released'],
+            warning_codes: ['prior_address_not_released'],
+            warning_reasons: ['fip-40'],
+        });
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        expect(tid('rotation-warning')).toBeNull();
+        await openDetails('address-done-details');
+        expect(byAttr(body(), 'data-raw', 'true')?.textContent).toBe('the old address fip-40 was not released');
     });
 
     it('an older app without the member: as before', async () => {
@@ -580,12 +957,130 @@ describe('the result when the old address was kept', () => {
         await mountSwap();
         await openSheet();
         await rig.click(btn('address-change-go'));
+        // People need a file, so where the old address went is in view,
+        // and nothing is left for Details.
         expect(tid('address-done-first')?.textContent).toBe(en('pub.danger.address.done.body'));
-        expect(btn('address-held-details')).toBeNull();
+        expect(btn('address-done-details')).toBeNull();
     });
 
     it('the confirm sheet line about the old address stays short (screen-text rule)', () => {
         expect(EN['pub.danger.address.confirm.old_ip'].split(/\s+/).length).toBeLessThanOrEqual(12);
         expect(EN['pub.danger.address.done.body_held'].split(/\s+/).length).toBeLessThanOrEqual(12);
+    });
+});
+
+describe('the result names the step when people need a file (floor 4, RR-01)', () => {
+    // No "New files for everyone" on this result: the move keeps the
+    // relay's keys, so that flow would answer "already done" and hand out
+    // the files made before the move, with the old address.
+    it('a count of people: the per-person step under the count, Close alone', async () => {
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-note-behind')?.textContent).toBe(n('pub.danger.address.note_behind', 3));
+        expect(tid('address-done-step')?.textContent).toBe(en('pub.danger.rotate_tls.done.step'));
+        expect(btn('address-change-renew')).toBeNull();
+        expect(body().textContent).not.toContain(en('pub.renew.action'));
+        expect(btn('address-change-close')).not.toBeNull();
+    });
+
+    it('"Up to {n}" when the counts are unknown: the step too', async () => {
+        handlers.wizard_addons_list = () => {
+            throw 'E_NOT_BUILT';
+        };
+        rotate = out({ note_outcome: 'written' });
+        await mountSwap();
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-outcome')?.getAttribute('data-case')).toBe('note_written');
+        expect(tid('address-outcome')?.textContent).toBe(n('pub.danger.address.done.note_heal', 3));
+        expect(tid('address-done-step')?.textContent).toBe(en('pub.danger.rotate_tls.done.step'));
+        expect(btn('address-change-renew')).toBeNull();
+    });
+
+    it('only the file for everyone needs replacing: its own line, no per-person step', async () => {
+        await mountSwap({ live: 0, everyoneFile: true });
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-outcome')?.textContent).toBe(en('pub.danger.address.note_everyone'));
+        expect(tid('address-done-step')).toBeNull();
+        expect(btn('address-change-renew')).toBeNull();
+    });
+
+    it('nobody needs a file: no step, Close alone', async () => {
+        await mountSwap({ live: 0 });
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-done-step')).toBeNull();
+        expect(btn('address-change-renew')).toBeNull();
+        expect(btn('address-change-close')).not.toBeNull();
+    });
+
+    it('apps update by themselves: no step', async () => {
+        handlers.wizard_freshness_status = () => ({ mirrors_in_pack: ['https://m.example/a'] });
+        await mountSwap({ mirrorsInPack: 1, googleOnly: true });
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-outcome')?.getAttribute('data-case')).toBe('self_heal');
+        expect(tid('address-done-step')).toBeNull();
+    });
+});
+
+describe('the confirm sheet outside its fold (CR-8, PV-10)', () => {
+    it('the current id typed under Details: why the button is off stays in view when the fold closes', async () => {
+        await mountSwap({ fip: 'fip-1' });
+        await openSheet();
+        await openDetails();
+        const input = all(body(), (x) => x.nodeName === 'INPUT')[0];
+        await rig.type(input, 'fip-1');
+        await rig.settle();
+        expect(btn('address-change-go')?.getAttribute('disabled')).not.toBeNull();
+        expect(body().textContent).toContain(en('pub.danger.address.field.fip_same'));
+        await rig.click(btn('address-details'));
+        await rig.settle();
+        expect(btn('address-details')?.getAttribute('aria-expanded')).toBe('false');
+        expect(body().textContent).toContain(en('pub.danger.address.field.fip_same'));
+    });
+
+    it('a coded refusal that rented nothing keeps the cost line before the button (PV-10)', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_RELAY_TOO_OLD: the relay cannot bind an address';
+        };
+        const { failureBlock } = await import('./failureText');
+        await rig.mount(
+            <AddressSwap
+                t={en}
+                operatorId={1}
+                relayLabel="Family relay"
+                currentFloatingIpId="fip-1"
+                canReserve
+                mirrorsInPack={0}
+                liveRecipients={3}
+                now={() => NOW}
+                runMgmt={async (fn, setErr, onRaw) => {
+                    setErr(null);
+                    try {
+                        await fn();
+                        return true;
+                    } catch (e) {
+                        onRaw?.(e);
+                        setErr(failureBlock(en, e));
+                        return false;
+                    }
+                }}
+                onDone={() => {}}
+            />,
+        );
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.rotate.too_old'));
+        expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
     });
 });

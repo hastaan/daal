@@ -340,7 +340,7 @@ describe('mainScreenView: one line under the headline', () => {
         expect(v.detail).toBe('This phone has no internet right now.');
         expect(v.headline).toBe('No internet');
         expect(v.line).toBe('Check Wi-Fi or mobile data.');
-        expect(v.failure?.actionText).toBe('Check your Wi-Fi or mobile data, then try again.');
+        expect(v.failure?.actionText).toBe('Check Wi-Fi or mobile data.');
         expect(v.failure?.noRetry).toBe(false);
         expect(v.failure?.retryOff).toBe(false);
     });
@@ -393,7 +393,7 @@ describe('family chips on the Connections page', () => {
     });
     it('the old percentage is said as what it is: a score, not a success rate', () => {
         expect(chipScoreText(t, 'en', 60)).toBe(
-            'Score 60 out of 100. It goes down after failures in a row and while a way is resting. It is not a success rate.',
+            'Score 60 of 100. It drops after failures. It is not a success rate.',
         );
         expect(chipScoreText(t, 'en', 60)).not.toContain('%');
         expect(chipScoreText(t, 'en', undefined)).toBeUndefined();

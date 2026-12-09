@@ -40,8 +40,25 @@ adds visible words must say why nothing shorter is true.
 
 ## Known debt
 
-The publisher sheets written in wave 1 and its closing rounds (change the
-address, "Keep files working", the GitHub row under "More protection", the
-rebuild and disguise sheets, the standby code sheet, rotation warnings) are
-over these limits. They are cut in a pass of their own; see
-`docs/backlog-finish.md`, row CALM-TEXT.
+Brought up to date on 2026-12-09, at the end of the CALM-TEXT pass
+(`docs/backlog-finish.md`, rows CALM-TEXT and CALM-TEXT-RUN). The wave 1
+sheets named here before are cut. `tools/check-screen-text.mjs` runs in
+the pre-push hook: no visible English string is over 14 words and none in
+a fold over 30. Its debt and exception lists in
+`tools/screen-text-budget.json` are empty; a few strings over 14 words
+are allowed only inside a fold, each named in its fold list.
+
+Still open:
+
+- Whole screens. `tools/screen-words.mjs` counts every harness scenario.
+  About 50 English and 60 Persian are still over 60 visible words without
+  buttons. Most are a sheet counted with the page behind it, developer
+  tools or an opened "Details". The heaviest a person sees are the address
+  change and disguise sheets and the relay page with the GitHub row in a
+  problem state.
+- Persian. Values written in this pass by a stand-in for the Persian
+  editor wait for the editor's re-read, together with the Persian values
+  that are longer than their English (rule 9).
+- Lines that can only go with a change in what the app does (a button in
+  place of a step sentence, one exact count of people) stay until that
+  change is built.

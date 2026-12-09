@@ -8,7 +8,7 @@
 // money and — when a release failed — offers the same delete again.
 // Never a command line: provider text stays under Details.
 
-import { Button, Disclosure } from '../design/primitives';
+import { Button } from '../design/primitives';
 import { isolate } from '../lib/format';
 import type { AddressOutcome, KeptAddressSummary } from './wizardCommands';
 import { useConfirm } from './ui';
@@ -86,7 +86,6 @@ export function UnreleasedAddresses({
     ips,
     onRetry,
     retryBusy,
-    live,
 }: {
     t: (k: string) => string;
     ips: string[];
@@ -105,7 +104,6 @@ export function UnreleasedAddresses({
                     {addressLineText(t, 'release_failed', ip)}
                 </div>
             ))}
-            {live && <div style={{ ...LINE, color: 'var(--muted)' }}>{t('pub.relays.release.intro')}</div>}
             {onRetry ? (
                 <div>
                     <Button
@@ -151,7 +149,9 @@ function isOldAddress(k: KeptAddressSummary): boolean {
 
 /** The wait line of a kept address that is not safe to give back. */
 export function keptWaitKey(waitOn: string): string {
-    if (waitOn === 'github' || waitOn === 'refresh') return `pub.relays.kept.wait.${waitOn}`;
+    // `pack`: the relay's new file is not yet at the download address
+    // (packseen). Not the `none` line: that names the costliest step.
+    if (waitOn === 'pack' || waitOn === 'github' || waitOn === 'refresh') return `pub.relays.kept.wait.${waitOn}`;
     return 'pub.relays.kept.wait.none';
 }
 
@@ -182,7 +182,11 @@ export function KeptAddresses({
     // One state line for the block: the first old address's. A spare
     // address has no update to wait for.
     const first = kept.find(isOldAddress);
-    const state = first ? (first.safe_to_release ? 'pub.relays.kept.safe' : keptWaitKey(first.wait_on)) : '';
+    // A safe address has no state line: its button says "Give it back".
+    // Every wait line stays beside "Give it back anyway": it is the only
+    // thing that says why the address is not safe (lead ruling C, OE2-07
+    // reversed).
+    const state = first && !first.safe_to_release ? keptWaitKey(first.wait_on) : '';
     const ask = async (ip: string) => {
         const yes = await confirm.ask({
             title: t('pub.relays.kept.anyway.title'),
@@ -200,11 +204,8 @@ export function KeptAddresses({
                     <div style={{ ...LINE, color: k.kept === 'release_failed' || k.failed ? 'var(--red)' : 'var(--fg)' }}>
                         {t(keptLineKey(k.kept, k.failed)).replace('{ip}', isolate(k.ip))}
                     </div>
-                    {k === first && (
-                        <div
-                            style={{ ...LINE, color: k.safe_to_release ? 'var(--muted)' : 'var(--gold)' }}
-                            data-testid="kept-state"
-                        >
+                    {k === first && state !== '' && (
+                        <div style={{ ...LINE, color: 'var(--gold)' }} data-testid="kept-state">
                             {t(state)}
                         </div>
                     )}
@@ -240,13 +241,6 @@ export function KeptAddresses({
                     )}
                 </div>
             ))}
-            {/* It explains why an OLD address was kept; for a spare one
-                nobody's file names it would be false (review G-9). */}
-            {first && (
-                <Disclosure summary={t('ui.details')} dataButton="kept-details">
-                    <div style={{ ...LINE, color: 'var(--muted)' }}>{t('pub.relays.kept.details')}</div>
-                </Disclosure>
-            )}
             {confirm.node}
         </div>
     );

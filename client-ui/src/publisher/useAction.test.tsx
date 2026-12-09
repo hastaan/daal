@@ -6,7 +6,8 @@
 // failure is said in plain words with the raw error one tap away.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ActionButton, ActionController, ActionToast } from './useAction';
+import { ActionButton, ActionController, ActionToast, actionExplain } from './useAction';
+import enCatalog from '../i18n/d2/d2-extra.en.json';
 import type { ActionOutcome } from './useAction';
 
 const explain = (e: unknown) => ({ message: 'PLAIN WHY.', detail: String(e) });
@@ -103,6 +104,39 @@ describe('ActionController', () => {
         expect(o?.detail).toBe('context deadline exceeded');
         // A failed action must not leave the screen locked.
         expect(c.getState().busy).toBeNull();
+    });
+
+    it('the glued toast: no "Something went wrong." after the action\'s line; a lock adds only its step (L5)', async () => {
+        const EN = enCatalog as Record<string, string>;
+        const tt = (k: string) => EN[k] ?? k;
+        const c = new ActionController(actionExplain(tt));
+        await c.run('save', async () => {
+            throw 'something nobody classified';
+        }, { ok: null, fail: 'The file was not saved.' });
+        expect(c.getState().outcome?.message).toBe('The file was not saved.');
+        expect(c.getState().outcome?.detail).toBe('something nobody classified');
+        await c.run('save', async () => {
+            throw 'E_CUSTODY_LOCKED: locked';
+        }, { ok: null, fail: 'The file was not saved.' });
+        expect(c.getState().outcome?.message).toBe(`The file was not saved. ${EN['pub.rotate.next.e_custody_locked']}`);
+        // Any other reason is glued as before.
+        await c.run('save', async () => {
+            throw 'context deadline exceeded';
+        }, { ok: null, fail: 'The file was not saved.' });
+        expect(c.getState().outcome?.message).toBe(`The file was not saved. ${EN['pub.fail.unreachable']}`);
+    });
+
+    it('a failure with fold lines keeps them in the toast\'s Details, before the raw text (CR-10, L9)', async () => {
+        const EN = enCatalog as Record<string, string>;
+        const tt = (k: string) => EN[k] ?? k;
+        const c = new ActionController(actionExplain(tt));
+        await c.run('save', async () => {
+            throw 'E_RELAY_KEYS_CHANGED: host key mismatch';
+        }, { ok: null, fail: 'The file was not saved.' });
+        const o = c.getState().outcome;
+        expect(o?.message).not.toContain(EN['pub.relay_keys_changed.more']);
+        expect(o?.detail?.split('\n')[0]).toBe(EN['pub.relay_keys_changed.more']);
+        expect(o?.detail).toContain('host key mismatch');
     });
 
     it('two identical results in a row are two results', async () => {

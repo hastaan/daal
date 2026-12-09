@@ -14,10 +14,13 @@ import {
     DESTRUCTIVE,
     buttonKey,
     cancelBodyKey,
+    cancelDeleteKey,
+    checkErrorFoldKey,
     cancelPlan,
     confirmKey,
     kindKey,
     recoveryView,
+    serverFoldKey,
     serverWhere,
 } from './setupRecovery';
 import type { RecoveryButton } from './setupRecovery';
@@ -56,7 +59,8 @@ export function WhatWillGo({ t, rec }: { t: (k: string) => string; rec: SetupRec
                     <span style={MONO} dir="ltr">
                         {l.name || l.id}
                     </span>{' '}
-                    <span style={{ ...SUB, color: l.billing ? 'var(--red)' : 'var(--muted)' }}>
+                    {/* On its own line under the name, so a long name never breaks it. */}
+                    <span style={{ ...SUB, display: 'block', color: l.billing ? 'var(--red)' : 'var(--muted)' }}>
                         {l.billing ? t('pub.account.billing.yes') : t('pub.account.billing.no')}
                     </span>
                 </li>
@@ -91,16 +95,39 @@ export function DeleteOutcome({
                 </div>
             )}
             <AddressLines t={t} addresses={report.addresses ?? []} onRetry={onRetry} retryBusy={busy} />
-            {(report.warnings ?? []).length > 0 && (
-                <WhatIsThis label={t('pub.fb.details')}>
-                    {report.warnings.map((w, i) => (
-                        <div key={i} dir="ltr" style={MONO}>
-                            {w}
-                        </div>
-                    ))}
-                </WhatIsThis>
-            )}
         </div>
+    );
+}
+
+/** The one "Details" of a card or sheet (CALM-TEXT): a plain line
+ *  first when there is one (why the account could not be checked), then
+ *  a failed press's raw text, a delete's warnings and the check's own
+ *  raw lines. Nothing when there is nothing to show. */
+export function RawDetails({
+    t,
+    lines,
+    lead,
+}: {
+    t: (k: string) => string;
+    lines: readonly string[];
+    /** A sentence in the reader's language, drawn as prose above the raw lines. */
+    lead?: string | null;
+}) {
+    const shown = lines.filter((l) => l.trim() !== '');
+    if (shown.length === 0 && !lead) return null;
+    return (
+        <WhatIsThis label={t('ui.details')}>
+            {lead && (
+                <div style={SUB} data-testid="details-lead">
+                    {lead}
+                </div>
+            )}
+            {shown.map((l, i) => (
+                <div key={i} dir="ltr" style={MONO}>
+                    {l}
+                </div>
+            ))}
+        </WhatIsThis>
     );
 }
 
@@ -160,16 +187,7 @@ export function SetupRecoveryCard({
                         </Button>
                     </div>
                 )}
-                {error && (
-                    <div style={{ display: 'grid', gap: 4 }}>
-                        <div style={{ ...SUB, color: 'var(--red)' }}>{error.message}</div>
-                        {error.detail && (
-                            <WhatIsThis label={t('pub.fb.details')}>
-                                <div dir="ltr">{error.detail}</div>
-                            </WhatIsThis>
-                        )}
-                    </div>
-                )}
+                {error && <div style={{ ...SUB, color: 'var(--red)' }}>{error.message}</div>}
                 {!onDone && view.buttons.length > 0 && (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         {view.buttons.map((b, i) => (
@@ -180,7 +198,7 @@ export function SetupRecoveryCard({
                                 disabled={busy}
                                 onClick={() => press(b)}
                             >
-                                {t(buttonKey(b))}
+                                {t(buttonKey(b, rec?.state))}
                             </Button>
                         ))}
                         {onReview && (rec?.state === 'none' || rec?.state === 'nothing_billing') && (
@@ -190,15 +208,14 @@ export function SetupRecoveryCard({
                         )}
                     </div>
                 )}
-                {rec && rec.details.length > 0 && (
-                    <WhatIsThis label={t('pub.fb.details')}>
-                        {rec.details.map((d, i) => (
-                            <div key={i} dir="ltr" style={MONO}>
-                                {d}
-                            </div>
-                        ))}
-                    </WhatIsThis>
-                )}
+                <RawDetails
+                    t={t}
+                    lead={(() => {
+                        const k = checkErrorFoldKey(rec) ?? serverFoldKey(rec);
+                        return k ? fill(t, k, rec) : null;
+                    })()}
+                    lines={[error?.detail ?? '', ...(outcome?.warnings ?? []), ...(rec?.details ?? [])]}
+                />
             </div>
             {confirming && rec && (
                 <Sheet
@@ -218,13 +235,16 @@ export function SetupRecoveryCard({
                                     onButton(b);
                                 }}
                             >
-                                {t(buttonKey(confirming))}
+                                {t(buttonKey(confirming, rec.state))}
                             </Button>
                         </span>
                     }
                 >
                     <div style={{ display: 'grid', gap: 8 }}>
-                        <div style={BODY}>{fill(t, confirmKey(confirming), rec)}</div>
+                        {(() => {
+                            const k = confirmKey(confirming, rec);
+                            return k ? <div style={BODY}>{fill(t, k, rec)}</div> : null;
+                        })()}
                         <WhatWillGo t={t} rec={rec} />
                         <div style={{ ...SUB, color: 'var(--red)' }}>{t('pub.setup.recover.confirm.final')}</div>
                     </div>
@@ -298,9 +318,7 @@ export function CancelSetupSheet({
                         <Button variant="danger" disabled={busy} onClick={onDelete} data-button="delete">
                             {busy
                                 ? t('pub.relays.destroy.working.server')
-                                : plan === 'yours_choice'
-                                  ? t('pub.setup.cancel.delete_mine')
-                                  : t('pub.setup.cancel.delete')}
+                                : t(cancelDeleteKey(rec, plan))}
                         </Button>
                     )}
                 </span>
@@ -312,14 +330,8 @@ export function CancelSetupSheet({
                 {!gone && <WhatWillGo t={t} rec={rec} />}
                 {plan === 'yours_choice' && <div style={SUB}>{t('pub.setup.cancel.keep_mine.line')}</div>}
                 {outcome && <DeleteOutcome t={t} report={outcome} onRetry={onDelete} busy={busy} />}
-                {error && (
-                    <div style={{ display: 'grid', gap: 4 }}>
-                        <div style={{ ...SUB, color: 'var(--red)' }}>{error.message}</div>
-                        <WhatIsThis label={t('pub.fb.details')}>
-                            <div dir="ltr">{error.detail}</div>
-                        </WhatIsThis>
-                    </div>
-                )}
+                {error && <div style={{ ...SUB, color: 'var(--red)' }}>{error.message}</div>}
+                <RawDetails t={t} lines={[error?.detail ?? '', ...(outcome?.warnings ?? [])]} />
             </div>
         </Sheet>
     );

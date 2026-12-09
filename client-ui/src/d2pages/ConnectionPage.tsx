@@ -59,7 +59,7 @@ import {
 } from '../lib/autoConnect';
 import { failureDetailsShown, homeBadges, mainScreenView, retryTarget, runMainTap } from '../lib/mainScreen';
 import { connectedFacts, rateText, triedRows, wayRows } from '../lib/homeFacts';
-import { HomeDetails, HomeFactsCard, ReadyChips, TriedList, TryingSteps, WayList } from '../components/connection/HomeFacts';
+import { HomeDetails, HomeFactsCard, TriedList, TryingSteps, WayList } from '../components/connection/HomeFacts';
 import WhyThisRoute from '../components/connection/WhyThisRoute';
 import RouteHealthBars from '../components/connection/RouteHealthBars';
 import PointerBanner from '../components/connection/PointerBanner';
@@ -561,9 +561,12 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
               }
             : undefined;
     const waysTitle = t(isPhone ? 'home.details.ways' : 'home.details.ways_device');
-    // No fold that opens onto nothing.
+    // No fold that opens onto nothing. Why Daal uses this way is the
+    // fold's first line, not a line on the card's face.
     const details =
-        showFacts && allWays.length > 0 ? <HomeDetails t={t} locale={locale} ways={allWays} title={waysTitle} check={wayCheck} /> : null;
+        showFacts && (allWays.length > 0 || facts.why) ? (
+            <HomeDetails t={t} locale={locale} ways={allWays} why={facts.why} title={waysTitle} check={wayCheck} />
+        ) : null;
     const failureRows = failure ? triedRows(t, failure.tried, routes) : [];
 
     // One notice at most: Daal did not start > the saved files were
@@ -652,7 +655,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
 
     const helperFold = dev ? (
         <div data-dev style={{ inlineSize: '100%', maxWidth: 'var(--content-max)', marginBlockStart: 24 }}>
-            <Disclosure summary={t('ui.helper_fold')} variant="card" icon="help" dataButton="helper-fold">
+            <Disclosure summary={t('settings.dev.title')} variant="card" icon="help" dataButton="helper-fold">
                 <div style={{ display: 'grid', gap: 12, fontSize: 13, color: 'var(--muted)', textAlign: 'start' }}>
                     <div>{view.detail}</div>
                     {view.connectedNoteKey && <div>{t(view.connectedNoteKey)}</div>}
@@ -740,14 +743,6 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 </p>
             )}
             {view.trying && !view.holding && <TryingSteps fact={view.trying} />}
-            {view.readyKinds.tags.length > 0 && (
-                <ReadyChips
-                    t={t}
-                    kinds={view.readyKinds.tags}
-                    more={view.readyKinds.more}
-                    moreText={`+${locale === 'fa' ? toFaDigits(String(view.readyKinds.more)) : view.readyKinds.more}`}
-                />
-            )}
             {badges.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginBlockStart: 12 }}>
                     {badges.map((b) =>
@@ -788,7 +783,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 </div>
             )}
             {/* Phone, ready: every way here and how it did, folded away
-                under the chips (the computer shows it as its right
+                under the line (the computer shows it as its right
                 column). */}
             {!isDesktop && !showFacts && !failure && view.readyKinds.tags.length > 0 && allWays.length > 0 && (
                 <div

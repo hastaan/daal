@@ -39,12 +39,12 @@
 import { useState } from 'react';
 import { useDensity } from '../../design/DensityProvider';
 import { Button, Input, Sheet, Textarea } from '../../design/primitives';
-import { useDeviceT } from '../ui';
+import { WhatIsThis } from '../Disclosure';
 import { useSecureScreen } from '../useSecureScreen';
 import { Addons, Wizard } from '../wizardCommands';
 import type { CdnTokenCheck, GithubCheck } from './addonTypes';
 import type { GithubState, GoogleState } from './accounts';
-import { classifyAddonError } from './addonErrors';
+import { addonErrorText, classifyAddonError } from './addonErrors';
 import { BODY, ErrorNote, MONO, MUTED, NumberedSteps, copyText, openExternal, useRun } from './addonUi';
 import { readClipboardText } from '../../lib/clipboard';
 
@@ -209,7 +209,6 @@ export function HetznerSheet({
     const [refused, setRefused] = useState(false);
     const [pasteFailed, setPasteFailed] = useState(false);
     const { busy, error, setError, run } = useRun();
-    const dt = useDeviceT(t);
 
     const connect = async () => {
         const typed = token;
@@ -252,14 +251,6 @@ export function HetznerSheet({
                 {done || connected ? (
                     <>
                         <Connected testId="hetzner-connected" text={t('pub.accounts.connected')} />
-                        <p style={MUTED}>
-                            {t(done || account ? 'pub.accounts.hz.kept' : 'pub.accounts.hz.relay_only')}
-                        </p>
-                        {!done && account && onDisconnected && (
-                            <p data-testid="hetzner-disconnect-line" style={MUTED}>
-                                {t('pub.accounts.hz.disconnect.line')}
-                            </p>
-                        )}
                         <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}>
                             {!done && account && onDisconnected ? (
                                 <Button variant="ghost" onClick={() => void disconnect()} disabled={busy} dataButton="hetzner-disconnect">
@@ -280,7 +271,8 @@ export function HetznerSheet({
                             testId="hetzner-steps"
                             items={[
                                 {
-                                    text: t('wiz.guide.1'),
+                                    // CALM-TEXT: the step is its button, as on Cloudflare.
+                                    text: '',
                                     action: {
                                         label: t('wiz.provider.signup'),
                                         url: HETZNER_SIGNUP_URL,
@@ -327,7 +319,6 @@ export function HetznerSheet({
                                 </Button>
                             </div>
                             {pasteFailed && <p style={{ ...MUTED, color: 'var(--red)' }}>{t('wiz.provider.token.paste_failed')}</p>}
-                            <p style={MUTED}>{dt('wiz.provider.token.kept')}</p>
                         </div>
                         {refused && (
                             <p data-testid="hetzner-refused" style={{ ...MUTED, color: 'var(--red)' }}>
@@ -419,12 +410,18 @@ export function CloudflareSheet({
                 {shown != null ? (
                     <>
                         <Connected testId="cloudflare-connected" text={t('pub.accounts.connected_to').replace('{name}', shown)} />
-                        {broad && (
-                            <p data-testid="cloudflare-broad" style={MUTED}>
-                                {t('pub.accounts.cf.broad').replace('{list}', broad)}
+                        {/* CALM-TEXT: what the company sees, and a key that
+                            can do more than Daal needs, under "Details". */}
+                        <WhatIsThis label={t('ui.details')} dataButton="cloudflare-details">
+                            <p data-testid="cloudflare-sees" style={{ ...MUTED, margin: 0 }}>
+                                {t('pub.accounts.cf.sees')}
                             </p>
-                        )}
-                        <p style={MUTED}>{t('pub.accounts.cf.sees')}</p>
+                            {broad && (
+                                <p data-testid="cloudflare-broad" style={{ ...MUTED, margin: 0 }}>
+                                    {t('pub.accounts.cf.broad').replace('{list}', broad)}
+                                </p>
+                            )}
+                        </WhatIsThis>
                         <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}>
                             {done == null && onDisconnected ? (
                                 <Button variant="ghost" onClick={() => void disconnect()} disabled={busy} dataButton="cloudflare-disconnect">
@@ -445,7 +442,8 @@ export function CloudflareSheet({
                             testId="cloudflare-steps"
                             items={[
                                 {
-                                    text: t('pub.accounts.cf.step.1'),
+                                    // CALM-TEXT: the step is its button.
+                                    text: '',
                                     action: {
                                         label: t('pub.accounts.cf.step.1.action'),
                                         url: CLOUDFLARE_SIGNUP_URL,
@@ -461,7 +459,7 @@ export function CloudflareSheet({
                                     },
                                 },
                                 {
-                                    text: t('pub.accounts.cf.step.3'),
+                                    text: '',
                                     action: {
                                         label: t('pub.accounts.cf.step.3.action'),
                                         url: cloudflareTokenUrl(),
@@ -508,8 +506,19 @@ export function CloudflareSheet({
                                 {refusal(check)}
                             </p>
                         )}
-                        {error != null && <ErrorNote t={t} error={error} />}
-                        <p style={MUTED}>{t('pub.accounts.cf.sees')}</p>
+                        {error != null && <ErrorNote t={t} error={error} noFold />}
+                        {/* The sheet's one fold (CALM-TEXT): what the
+                            company sees, and a failure's raw text. */}
+                        <WhatIsThis label={t('ui.details')} dataButton="cloudflare-form-details">
+                            <p data-testid="cloudflare-sees" style={{ ...MUTED, margin: 0 }}>
+                                {t('pub.accounts.cf.sees')}
+                            </p>
+                            {error != null && addonErrorText(t, error).detail && (
+                                <div style={MONO} dir="ltr">
+                                    {addonErrorText(t, error).detail}
+                                </div>
+                            )}
+                        </WhatIsThis>
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                             <Button
                                 onClick={() => void connect()}
@@ -651,13 +660,16 @@ export function GoogleSheet({
                 {connected ? (
                     <>
                         <Connected testId="google-connected" text={t('pub.accounts.connected')} />
-                        <p style={MUTED}>{t('pub.accounts.google.kept')}</p>
-                        <p style={{ ...MUTED, color: 'var(--amber)' }}>{t('pub.accounts.google.warn')}</p>
-                        {!done && onDisconnected && (
-                            <p data-testid="google-disconnect-line" style={MUTED}>
-                                {t('pub.accounts.google.disconnect.line')}
+                        <WhatIsThis label={t('ui.details')} dataButton="google-details">
+                            <p data-testid="google-warn" style={{ ...MUTED, margin: 0 }}>
+                                {t('pub.accounts.google.warn')}
                             </p>
-                        )}
+                            {!done && onDisconnected && (
+                                <p data-testid="google-left" style={{ ...MUTED, margin: 0 }}>
+                                    {t('pub.accounts.google.left')}
+                                </p>
+                            )}
+                        </WhatIsThis>
                         <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}>
                             {!done && onDisconnected ? (
                                 <Button variant="ghost" onClick={() => void disconnect()} disabled={busy} dataButton="google-disconnect">
@@ -686,9 +698,10 @@ export function GoogleSheet({
                                     },
                                 },
                                 {
-                                    text: t('pub.accounts.google.hand.1'),
+                                    // CALM-TEXT: the step is its button.
+                                    text: '',
                                     extra: (
-                                        <div style={{ marginTop: 6 }}>
+                                        <div>
                                             <Button size="sm" variant="secondary" leading="copy" onClick={() => void copy()} disabled={busy} dataButton="google-copy-script">
                                                 {copied ? t('pub.addons.copied') : t('pub.accounts.google.hand.1.action')}
                                             </Button>
@@ -700,7 +713,6 @@ export function GoogleSheet({
                                     action: { label: t('pub.accounts.google.hand.2.action'), url: APPS_SCRIPT_NEW_URL, dataButton: 'google-open-editor' },
                                 },
                                 { text: t('pub.accounts.google.hand.3') },
-                                { text: t('pub.accounts.google.hand.4') },
                             ]}
                         />
                         {script != null && (
@@ -741,10 +753,12 @@ export function GoogleSheet({
                             </div>
                             {pasteFailed && <p style={{ ...MUTED, color: 'var(--red)' }}>{t('wiz.provider.token.paste_failed')}</p>}
                         </div>
-                        <p data-testid="google-warn" style={{ ...MUTED, color: 'var(--amber)' }}>
-                            {t('pub.accounts.google.warn')}
-                        </p>
                         {failure}
+                        <WhatIsThis label={t('ui.details')} dataButton="google-details">
+                            <p data-testid="google-warn" style={{ ...MUTED, margin: 0 }}>
+                                {t('pub.accounts.google.warn')}
+                            </p>
+                        </WhatIsThis>
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                             <Button onClick={() => void connect()} disabled={busy || url.trim() === ''} dataButton="google-connect">
                                 {busy ? t('pub.accounts.checking') : t('pub.accounts.connect')}
@@ -843,21 +857,24 @@ export function GithubSheet({
                             testId="github-connected"
                             text={login ? t('pub.accounts.github.connected_as').replace('{name}', login) : t('pub.accounts.connected')}
                         />
-                        <p style={MUTED}>{t('pub.accounts.github.kept')}</p>
-                        {broad && (
-                            <p data-testid="github-broad" style={MUTED}>
-                                {t('pub.accounts.github.broad').replace('{list}', broad)}
-                            </p>
-                        )}
                         {until && (
                             <p data-testid="github-expires" style={{ ...MUTED, color: 'var(--amber)' }}>
                                 {t('pub.accounts.github.expires').replace('{date}', until)}
                             </p>
                         )}
-                        {done == null && onDisconnected && (
-                            <p data-testid="github-disconnect-line" style={MUTED}>
-                                {t('pub.accounts.github.disconnect.line')}
-                            </p>
+                        {(broad || (done == null && onDisconnected)) && (
+                            <WhatIsThis label={t('ui.details')} dataButton="github-details">
+                                {broad && (
+                                    <p data-testid="github-broad" style={{ ...MUTED, margin: 0 }}>
+                                        {t('pub.accounts.github.broad').replace('{list}', broad)}
+                                    </p>
+                                )}
+                                {done == null && onDisconnected && (
+                                    <p data-testid="github-left" style={{ ...MUTED, margin: 0 }}>
+                                        {t('pub.accounts.github.left')}
+                                    </p>
+                                )}
+                            </WhatIsThis>
                         )}
                         <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -909,7 +926,6 @@ export function GithubSheet({
                                         dataButton: 'github-token-page',
                                     },
                                 },
-                                { text: t('pub.accounts.github.step.3') },
                             ]}
                         />
                         <div style={{ display: 'grid', gap: 6 }}>

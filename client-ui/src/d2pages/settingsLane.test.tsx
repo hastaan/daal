@@ -389,7 +389,9 @@ describe('Erase confirm (C5.4)', () => {
         let closed = 0;
         const m = await rig.mount(<PanicWipeDialog t={t} onClose={() => closed++} />);
         const body = win.document.body;
-        expect(text(body)).toContain('Erases your files, keys and history on this phone. This cannot be undone.');
+        // Floor 2, visible: "This cannot be undone." The title names the device.
+        expect(text(body)).toContain(t('settings.panic_wipe.confirm.body'));
+        expect(text(body)).toContain('This cannot be undone.');
         expect(btn(body, 'erase-hold')!.getAttribute('disabled')).not.toBeNull();
         await rig.type(btn(body, 'erase-word'), 'eras');
         expect(btn(body, 'erase-hold')!.getAttribute('disabled')).not.toBeNull();
@@ -485,6 +487,12 @@ describe('Erase confirm (C5.4)', () => {
         expect(text(body)).toContain(t('settings.panic_wipe.failed'));
         expect(text(body)).toContain(t('settings.panic_wipe.failed_next'));
         expect(text(body)).not.toContain(t('settings.panic_wipe.erasing'));
+        // The warning before the decision is not drawn once the erase was tried.
+        expect(text(body)).not.toContain(t('settings.panic_wipe.confirm.body'));
+        // The word field and the hold button are dead now: not drawn, so
+        // "Try again" is the one way to retry.
+        expect(btn(body, 'erase-word')).toBeNull();
+        expect(btn(body, 'erase-hold')).toBeNull();
         fail = false;
         await rig.click(btn(body, 'erase-retry'));
         await React.act(async () => {
@@ -514,10 +522,11 @@ describe('Erase confirm (C5.4)', () => {
         expect(closed).toBe(1);
     });
 
-    it('a computer says "this computer"', async () => {
+    it('a computer says "this computer" in the title, and the same body', async () => {
         win.innerWidth = 1280;
         await rig.mount(<PanicWipeDialog t={t} onClose={() => {}} />);
-        expect(text(win.document.body)).toContain('on this computer. This cannot be undone.');
+        expect(text(win.document.body)).toContain(t('settings.panic_wipe.confirm.title_desktop'));
+        expect(text(win.document.body)).toContain(t('settings.panic_wipe.confirm.body'));
     });
 });
 

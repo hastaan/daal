@@ -55,13 +55,13 @@ describe('WayChooser', () => {
         // Folded: the routes are not listed.
         expect(html).not.toContain('WebSocket TLS');
     });
-    it('opened: the routes are the ADVANCED choice, named by their kind, never by "r1" or a raw token', () => {
+    it('opened: Automatic, then the routes named by their kind, never by "r1" or a raw token; no heading, no line under Automatic', () => {
         const html = chooser({ open: true });
-        expect(html).toContain('Choose one yourself (advanced)');
-        expect(html.indexOf('Automatic')).toBeLessThan(html.indexOf('Choose one yourself (advanced)'));
+        expect(html).not.toContain('Choose one yourself');
+        expect(html.indexOf('Automatic')).toBeLessThan(html.indexOf(EN['network.family.vless_reality']));
         for (const r of ROUTES) expect(html).toContain(`>${EN[`network.family.${r.family.replace(/-/g, '_')}`]}<`);
-        // The file each comes from is said under it; its "r1" is not.
-        expect(html).toContain('>Pars<');
+        // Every way from one file: its name is not said four times; "r1" never.
+        expect(html).not.toContain('>Pars<');
         for (const r of ROUTES) expect(html).not.toContain(`>${r.routeNickname}<`);
         for (const f of FAMILIES) expect(html).not.toContain(f);
         expect(html).toContain('Open my files');
@@ -115,7 +115,7 @@ describe('WayChooser', () => {
         expect(html).not.toContain('From the next time');
         expect(html).not.toContain('Your choice is used the next time you connect.');
         expect(html.match(/data-note/g)?.length).toBe(1);
-        expect(html).toContain('Daal won&#x27;t switch away from a way you pick.');
+        expect(html).toContain(EN['auto.chooser.advanced_hint']);
         // Connected automatically: Automatic is selected.
         expect(chooser({ bare: true, open: true, running: ROUTES[0], engineAuto: true, busy: true })).toMatch(
             /aria-checked="true"[^>]*>.*?Automatic/s,
@@ -124,7 +124,19 @@ describe('WayChooser', () => {
         const saved = chooser({ bare: true, open: true, running: ROUTES[0], engineAuto: true, pinned: ROUTES[3], busy: true });
         expect(saved).toMatch(/aria-checked="true"[^>]*>.*?Hysteria 2/s);
         expect(saved).toContain('From the next time you connect: only Pars · Hysteria 2');
-        expect(saved).not.toContain('Daal won&#x27;t switch');
+        expect(saved).not.toContain(EN['auto.chooser.advanced_hint']);
+    });
+    it('ways from more than one file: each row says which file', () => {
+        const two = [...ROUTES.slice(0, 2), { ...ROUTES[2], publisherId: 'pub2', publisherName: 'Sina' }];
+        const html = chooser({ open: true, routes: two });
+        expect(html).toContain('>Pars<');
+        expect(html).toContain('>Sina<');
+    });
+    it('the sheet on Automatic: no hint line under the list', () => {
+        const html = chooser({ bare: true, open: true, pinned: null });
+        expect(html).toMatch(/aria-checked="true"[^>]*>.*?Automatic/s);
+        expect(html).not.toContain('data-note');
+        expect(html).not.toContain(EN['auto.chooser.advanced_hint'].replace(/'/g, '&#x27;'));
     });
     it('offers no route list when the list could not be read', () => {
         const html = chooser({ routes: undefined, open: true });

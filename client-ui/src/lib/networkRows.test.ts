@@ -106,7 +106,7 @@ describe('rowAction', () => {
             expect(f[k], k).toBeTruthy();
             expect(f[k], k).not.toBe(e[k]);
         }
-        expect(e['network.load_failed']).toBe('Daal could not read your connections. Try again.');
+        expect(e['network.load_failed']).toBe('Daal could not read your files.');
     });
 });
 
@@ -239,9 +239,7 @@ describe('a switch the service undid: r1 connected, tap r2, r2 carries nothing, 
             expect(f[k], k).toBeTruthy();
             expect(f[k], k).not.toBe(e[k]);
         }
-        expect(e['network.switch_failed_kept']).toBe(
-            'That route could not be used. You are still connected through the other one.',
-        );
+        expect(e['network.switch_failed_kept']).toBe('That way did not work. You are still connected.');
     });
     it('a note about some other route is not this tap\'s answer', () => {
         const p = acceptPending(startPending('r3', T0, connectedOnR1), T0);

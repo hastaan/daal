@@ -2,13 +2,14 @@
 //
 //   WizardAddonsStep — the build wizard's step before «Create my relay»:
 //     the relay page's rows (the standby, Cloudflare, Google, and the two
-//     update-note switches, GitHub and DNS), each a title, one line, its cost and a
+//     update-note switches, GitHub and DNS), each a title, its cost and a
 //     switch, all off. A switch whose account is not connected opens that
 //     account's sheet (Cloudflare, Google) here, then comes back on.
 //     Nothing is rented or set up here: it is only the choice.
 //   WizardAddonsProgress — the finishing screen: each chosen extra as it
 //     is turned on after the relay is built (wizardAddons.ts). A failure
-//     is one plain line (the raw error under Details) and «Try again»;
+//     is one plain line and «Try again» (the raw error under the card's
+//     one Details, after the extra's title);
 //     the relay works either way, and its page offers the same. The
 //     status sits beside the title on a wide screen and under it on a
 //     narrow one, so a long status never squeezes the title.
@@ -16,11 +17,13 @@
 import { useState } from 'react';
 import { Button, StateIcon, Toggle } from '../../design/primitives';
 import { CloudflareSheet, GithubSheet, GoogleSheet } from './AccountSheets';
-import { accountConnected, useAccounts } from './accounts';
+import { useAccounts } from './accounts';
 import type { AccountsState } from './accounts';
 import { ADDON_COPY } from './addonText';
 import type { AddonKind } from './addonTypes';
-import { ErrorNote, MUTED } from './addonUi';
+import { ErrorNote, MONO, MUTED } from './addonUi';
+import { addonErrorText } from './addonErrors';
+import { WhatIsThis } from '../Disclosure';
 import { ADDON_ORDER, addonNeed } from './wizardAddons';
 import type { ApplyState } from './wizardAddons';
 
@@ -30,11 +33,6 @@ const CARD: React.CSSProperties = {
     borderRadius: 'var(--r-card)',
     padding: '0 16px',
 };
-
-/** The cost line in the wizard: the standby says it is extra. */
-function costKey(kind: AddonKind, fallback: string): string {
-    return kind === 'standby' ? 'pub.addons.wizard.standby.cost' : fallback;
-}
 
 export function WizardAddonsStep({
     t,
@@ -69,9 +67,9 @@ export function WizardAddonsStep({
             <div style={CARD}>
                 {ADDON_COPY.map((c, i) => {
                     const on = chosen.includes(c.kind);
-                    const connected = c.needs == null || accountConnected(accounts, c.needs);
-                    const cost = t(costKey(c.kind, c.costKey));
-                    const needs = !connected && c.needs ? t(`pub.addons.needs.${c.needs}`) : '';
+                    // The same cost words as the relay page; a missing
+                    // account is not said: the switch opens its sheet.
+                    const cost = t(c.costKey);
                     const titleId = `wizard-addon-${c.kind}-title`;
                     return (
                         <div
@@ -86,9 +84,8 @@ export function WizardAddonsStep({
                                 <span id={titleId} style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>
                                     {t(c.titleKey)}
                                 </span>
-                                <span style={MUTED}>{t(c.lineKey)}</span>
                                 <span data-testid={`wizard-addon-${c.kind}-cost`} style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-                                    {needs ? `${cost} · ${needs}` : cost}
+                                    {cost}
                                 </span>
                             </span>
                             <Toggle
@@ -154,6 +151,14 @@ export function WizardAddonsProgress({
 }) {
     const kinds = ADDON_ORDER.filter((k) => progress[k] != null);
     if (kinds.length === 0) return null;
+    // The raw text of each failed one, for the card's one fold.
+    const raws = kinds.flatMap((kind) => {
+        const st = progress[kind]!;
+        if (st.k !== 'failed') return [];
+        const raw = addonErrorText(t, st.error).detail;
+        const copy = ADDON_COPY.find((c) => c.kind === kind)!;
+        return raw ? [{ kind, title: t(copy.titleKey), raw }] : [];
+    });
     return (
         <section data-testid="wizard-addons-progress" style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>{t('pub.addons.title')}</div>
@@ -211,7 +216,7 @@ export function WizardAddonsProgress({
                             </div>
                             {st.k === 'failed' && (
                                 <div data-testid={`wizard-addon-${kind}-failed`} style={{ display: 'grid', gap: 4, justifyItems: 'start', paddingInlineStart: 26 }}>
-                                    <ErrorNote t={t} error={st.error} />
+                                    <ErrorNote t={t} error={st.error} noFold />
                                     <Button size="sm" variant="secondary" onClick={() => onRetry(kind)} dataButton={`wizard-addon-${kind}-retry`}>
                                         {t('pub.addons.try_again')}
                                     </Button>
@@ -220,6 +225,20 @@ export function WizardAddonsProgress({
                         </div>
                     );
                 })}
+                {raws.length > 0 && (
+                    <div data-testid="wizard-addons-details" style={{ borderTop: '1px solid var(--line)', padding: '4px 0' }}>
+                        <WhatIsThis label={t('ui.details')} dataButton="wizard-addons-details">
+                            {raws.map((r) => (
+                                <div key={r.kind} style={{ display: 'grid', gap: 2 }}>
+                                    <span style={{ ...MUTED, fontWeight: 600 }}>{r.title}</span>
+                                    <div style={MONO} dir="ltr">
+                                        {r.raw}
+                                    </div>
+                                </div>
+                            ))}
+                        </WhatIsThis>
+                    </div>
+                )}
             </div>
         </section>
     );

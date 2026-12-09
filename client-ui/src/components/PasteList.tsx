@@ -2,7 +2,7 @@
 //
 // One row per item (lib/pasteItems.ts), each with a plain label and, at
 // the far edge of the row, the item's own name ("Server 1", the host):
-//   a way to connect   "Connection link · VLESS"; added with "Add all"
+//   a way to connect   "VLESS link"; added with "Add all"
 //   a WireGuard conf   added with "Add all", and its row says in one line
 //                      that Daal uses it only when the person picks it
 //   a Daal file        added with "Add all"; the same signature,
@@ -11,8 +11,8 @@
 //   a web address      its own "Add": a link copied for another reason
 //                      must not become a subscription because it sat
 //                      next to others
-//   a messenger proxy  "Open in Telegram" / "Open in Signal", and the
-//                      plain fact that it helps only that app
+//   a messenger proxy  "Open in Telegram" / "Open in Signal" (the badge
+//                      and the button say it all; no line)
 //   not understood     one muted line; it never fails the paste
 //
 // Each item is added through the existing commands, one at a time, and
@@ -32,7 +32,8 @@ import { errorText } from '../lib/errorText';
 import { effectiveLocale } from '../lib/i18n';
 import { localDigits } from '../lib/measured';
 import { recordImportOrigin } from '../lib/importOrigin';
-import { friendlyError, parseVerdict } from '../lib/importVerdict';
+import { errorParts, parseVerdict } from '../lib/importVerdict';
+import { RawDetails } from './RawDetails';
 import { importLink } from '../lib/pasteImport';
 import { MAX_ITEMS, ROUTE_KIND_NAME, addable, routeLinkCount, type PasteItem } from '../lib/pasteItems';
 import { checkAllRoutes, surveyRefusedKey, type SurveyReport } from '../lib/routeSurvey';
@@ -47,7 +48,9 @@ type RowState =
     | { at: 'idle' }
     | { at: 'adding' }
     | { at: 'added'; routeIds: string[]; check?: RouteCheck; removed?: boolean }
-    | { at: 'refused'; text: string }
+    /** `raw`: the message as it came when `text` is the general
+     *  sentence; the list's one "Details" fold shows it. */
+    | { at: 'refused'; text: string; raw?: string }
     | { at: 'ask'; preview: PreviewedBundle }
     | { at: 'declined' };
 
@@ -166,7 +169,7 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
      *  as the single-link flow). Resolves with the new route ids. */
     const addLink = async (text: string, known: Set<string>): Promise<RowState> => {
         const r = await importLink(contract, t, text);
-        if (!r.ok) return { at: 'refused', text: r.text };
+        if (!r.ok) return r.raw ? { at: 'refused', text: r.text, raw: r.raw } : { at: 'refused', text: r.text };
         const after = await routeIdsNow();
         const fresh = [...after].filter((id) => !known.has(id));
         fresh.forEach((id) => known.add(id));
@@ -180,14 +183,15 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
             const v = parseVerdict(await contract.importSbpBytes(text));
             const o = importOutcome(t, v, null);
             if (o.kind === 'trust') return { at: 'ask', preview: o.preview };
-            if (o.kind === 'refused') return { at: 'refused', text: o.text };
+            if (o.kind === 'refused') return o.raw ? { at: 'refused', text: o.text, raw: o.raw } : { at: 'refused', text: o.text };
             recordImportOrigin(v?.Fingerprint, 'paste');
             const after = await routeIdsNow();
             const fresh = [...after].filter((id) => !known.has(id));
             fresh.forEach((id) => known.add(id));
             return { at: 'added', routeIds: fresh };
         } catch (e) {
-            return { at: 'refused', text: friendlyError(t, errorText(e)) };
+            const p = errorParts(t, errorText(e));
+            return p.raw ? { at: 'refused', text: p.text, raw: p.raw } : { at: 'refused', text: p.text };
         }
     };
 
@@ -337,7 +341,8 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
                             recordImportOrigin(r.verdict?.Fingerprint || row.preview.fingerprintHex, 'paste');
                             onImported?.();
                             setRow(i, { at: 'added', routeIds: [] });
-                        } else if (o.kind === 'refused') setRow(i, { at: 'refused', text: o.text });
+                        } else if (o.kind === 'refused')
+                            setRow(i, o.raw ? { at: 'refused', text: o.text, raw: o.raw } : { at: 'refused', text: o.text });
                     }}
                 />
             );
@@ -349,10 +354,14 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
     // another connection: it does not count toward the bulk check.
     const checkable = (it: PasteItem) => it.kind === 'route' && !it.manualOnly;
     const addedLinkCount = rows.filter((r, i) => r.at === 'added' && checkable(items[i]) && r.routeIds.length > 0).length;
+    const rawRows = rows.flatMap((r, i) => {
+        if (r.at !== 'refused' || !r.raw) return [];
+        const name = [kindLabel(t, items[i]), itemPreview(items[i])].filter(Boolean).join(' · ');
+        return [{ name, raw: r.raw }];
+    });
 
     return (
         <div style={{ display: 'grid', gap: 12 }} data-testid="paste-list">
-            <div style={{ fontSize: 13, color: 'var(--muted)' }}>{plural(t, 'add.multi.found', items.length)}</div>
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 2 }}>
                 {items.map((it, i) => (
                     <ItemRow key={i} t={t} item={it} state={rows[i]} onAddWeb={(u) => void addWeb(i, u)} onAsk={() => setAsking(i)} />
@@ -367,7 +376,6 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
                             checked={keepWorking}
                             onChange={setKeepWorking}
                             label={t('add.multi.keep_working')}
-                            subtitle={t('add.multi.keep_working.help')}
                             dataButton="paste-keep-working"
                         />
                     )}
@@ -394,6 +402,15 @@ export default function PasteList({ t, items, truncated, onImported, onConnect, 
                             check={check}
                             onCheck={() => void runCheck(false)}
                             onRemove={(ids, unchecked) => void removeFailed(ids, unchecked)}
+                        />
+                    )}
+                    {rawRows.length > 0 && (
+                        // The list's one fold: the raw text of each row whose
+                        // line is the general sentence, beside the row's name.
+                        <RawDetails
+                            t={t}
+                            dataButton="paste-raw"
+                            raw={rawRows.map(({ name, raw }) => (name ? `${name}: ${raw}` : raw)).join('\n')}
                         />
                     )}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -521,7 +538,9 @@ function CheckBlock({
             return (
                 <div style={{ display: 'grid', gap: 8 }}>
                     <div style={muted} data-testid="paste-check-result">
-                        {check.n > 0 ? plural(t, 'add.multi.removed', check.n) : t('add.multi.none_failed')}
+                        {/* Only reached when some failed: none removed means
+                            every removal failed, never "none failed". */}
+                        {check.n > 0 ? plural(t, 'add.multi.removed', check.n) : t('add.err.other')}
                     </div>
                     {uncheckedLine(check.unchecked)}
                 </div>
@@ -630,7 +649,6 @@ function ItemRow({
             )}
             {item.kind === 'messenger' && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 13, color: 'var(--muted)', flex: 1, minWidth: 160 }}>{t(`add.multi.${item.app}.note`)}</span>
                     <Button size="sm" variant="secondary" leading="external" onClick={() => void openWithSystem(item.open)} dataButton={`paste-open-${item.app}`}>
                         {t(`add.multi.${item.app}.open`)}
                     </Button>

@@ -42,6 +42,7 @@ import {
 } from './wizardCommands';
 import { SetupRecoveryCard, CancelSetupSheet } from './SetupRecoveryCard';
 import {
+    DESTRUCTIVE,
     afterRecovery,
     cancelDelete,
     cancelPlan,
@@ -163,7 +164,8 @@ type StepId = 'cloud' | 'plan' | 'extras' | 'build';
 interface StepDef {
     id: StepId;
     titleKey: string;
-    blurbKey: string;
+    /** Only the cloud step has one (CALM-TEXT): the cost, before anything is typed. */
+    blurbKey?: string;
 }
 
 const STEPS: StepDef[] = [
@@ -176,19 +178,16 @@ const STEPS: StepDef[] = [
     {
         id: 'plan',
         titleKey: 'wiz.step.plan.title',
-        blurbKey: 'wiz.step.plan.blurb',
     },
     {
         // «More protection (optional)»: each relay picks its own extras
         // before it is built; they are turned on once it works.
         id: 'extras',
         titleKey: 'wiz.step.extras.title',
-        blurbKey: 'pub.addons.wizard.intro',
     },
     {
         id: 'build',
         titleKey: 'wiz.step.build.title',
-        blurbKey: 'wiz.step.build.blurb',
     },
 ];
 
@@ -223,9 +222,8 @@ function stepIdToIdx(rustStep: string): number {
     }
 }
 
-// Provider IDs and engine-side identifiers — labels, region hints and
-// token hints are looked up via i18n at render time so Persian
-// translations flow through.
+// Provider IDs and engine-side identifiers — labels are looked up via
+// i18n at render time so Persian translations flow through.
 //
 // `defaultServer` is only a seed for the very first render; the plan
 // screen re-syncs it from the live catalogue (see the fetch effect), so
@@ -236,9 +234,7 @@ const CLOUD_PROVIDERS = [
     {
         id: 'hetzner',
         labelKey: 'wiz.provider.hetzner.label',
-        regionKey: 'wiz.provider.hetzner.region',
         defaultServer: 'cpx12',
-        tokenHintKey: 'wiz.provider.hetzner.tokenHint',
         signupUrl: 'https://console.hetzner.cloud/register',
         recommended: true,
         available: true,
@@ -246,9 +242,7 @@ const CLOUD_PROVIDERS = [
     {
         id: 'vultr',
         labelKey: 'wiz.provider.vultr.label',
-        regionKey: 'wiz.provider.vultr.region',
         defaultServer: 'vc2-1c-1gb',
-        tokenHintKey: 'wiz.provider.vultr.tokenHint',
         signupUrl: 'https://www.vultr.com/',
         recommended: false,
         available: false,
@@ -256,9 +250,7 @@ const CLOUD_PROVIDERS = [
     {
         id: 'digitalocean',
         labelKey: 'wiz.provider.do.label',
-        regionKey: 'wiz.provider.do.region',
         defaultServer: 's-1vcpu-1gb',
-        tokenHintKey: 'wiz.provider.do.tokenHint',
         signupUrl: 'https://cloud.digitalocean.com/registrations/new',
         recommended: false,
         available: false,
@@ -266,9 +258,7 @@ const CLOUD_PROVIDERS = [
     {
         id: 'linode',
         labelKey: 'wiz.host.linode',
-        regionKey: 'wiz.provider.linode.region',
         defaultServer: 'g6-nanode-1',
-        tokenHintKey: 'wiz.provider.linode.tokenHint',
         signupUrl: 'https://login.linode.com/signup',
         recommended: false,
         available: false,
@@ -276,9 +266,7 @@ const CLOUD_PROVIDERS = [
     {
         id: 'custom',
         labelKey: 'wiz.host.own',
-        regionKey: 'wiz.provider.custom.region',
         defaultServer: 'custom',
-        tokenHintKey: 'wiz.provider.custom.tokenHint',
         signupUrl: '',
         recommended: false,
         available: false,
@@ -369,13 +357,13 @@ type BuildStage =
     /** Stopped with Cancel; what it removed is read from the log. */
     | 'cancelled';
 
-/** The sub-stages, in execution order, that get a progress line. */
-const BUILD_STAGES: Array<{ id: BuildStage; key: string }> = [
-    { id: 'profile', key: 'wiz.build.stage.profile' },
-    { id: 'keys', key: 'wiz.build.stage.keys' },
-    { id: 'provision', key: 'wiz.build.stage.provision' },
-    { id: 'sign', key: 'wiz.build.stage.sign' },
-    { id: 'share', key: 'wiz.build.stage.share' },
+/** The sub-stages, in execution order; the build step shows their number. */
+const BUILD_STAGES: Array<{ id: BuildStage }> = [
+    { id: 'profile' },
+    { id: 'keys' },
+    { id: 'provision' },
+    { id: 'sign' },
+    { id: 'share' },
 ];
 
 const FAIL_KEY: Partial<Record<BuildStage, string>> = {
@@ -547,7 +535,15 @@ export default function PublisherWizard({
     // if that also fails does this card appear.
     const [helperIpRepair, setHelperIpRepair] = useState<string | null>(null);
 
-    const [error, setError] = useState<string | null>(null);
+    // The red box. Raw text from a command, shown as one plain line with
+    // the raw text under "Details" (CALM-TEXT); `errorPlain` marks a line
+    // that is already a translated sentence (the paste failure).
+    const [error, setErrorText] = useState<string | null>(null);
+    const [errorPlain, setErrorPlain] = useState(false);
+    const setError = (s: string | null) => {
+        setErrorText(s);
+        setErrorPlain(false);
+    };
     const [busy, setBusy] = useState(false);
 
     // D1 — what an interrupted setup left behind. Asked before a resume
@@ -837,7 +833,7 @@ export default function PublisherWizard({
             if (next.leave) setRecoveryLeaving(true);
             if (next.requery) await queryRecovery(opId);
         } catch (e) {
-            setRecoveryError(explainFailure(t, e));
+            setRecoveryError(DESTRUCTIVE.has(b) ? deleteFailure(t, e, recovery) : explainFailure(t, e));
         } finally {
             setRecoveryBusy(false);
         }
@@ -908,10 +904,10 @@ export default function PublisherWizard({
         }
         // The app's own sheet (H-29); the body keeps the money line.
         const yes = await confirm.ask({
-            title: t('wiz.cancel'),
+            title: t('pub.setup.cancel.title'),
             body: t(localCancelKey(rec)),
             confirmLabel: t('wiz.cancel.go'),
-            cancelLabel: t('common.cancel'),
+            cancelLabel: t('pub.setup.cancel.back'),
             danger: true,
         });
         if (!yes) return;
@@ -955,7 +951,7 @@ export default function PublisherWizard({
             );
             setCancelOutcome(report);
         } catch (e) {
-            setCancelError(explainFailure(t, e));
+            setCancelError(deleteFailure(t, e, cancelRec));
         } finally {
             setCancelBusy(false);
         }
@@ -1388,11 +1384,7 @@ export default function PublisherWizard({
         },
         'page',
     );
-    // How far the chain got. On failure `stage` is 'failed', which is
-    // not in BUILD_STAGES — fall back to failedAt so the sub-stages that
-    // DID succeed keep their green light instead of all reverting to
-    // grey (the user needs to see the box was created before the sign
-    // failed, or they will assume they lost it).
+    // How far the chain got: the number on the build step.
     const stageIdx = BUILD_STAGES.findIndex(
         (s) => s.id === (stage === 'failed' || stage === 'cancelled' ? failedAt : stage),
     );
@@ -1401,6 +1393,11 @@ export default function PublisherWizard({
      *  can still choose a different one). */
     const skipKey =
         accountConnected === true && !useOtherKey && !hasStoredToken && operatorId == null;
+
+    /** A failed build step has its own line; the red box stays away. */
+    const errorInBuildCard = step.id === 'build' && stage === 'failed';
+    /** The raw text goes into the build log's "Details" when it is drawn. */
+    const errorRawInLog = step.id === 'build' && buildLog.length > 0 && stage !== 'done';
 
     // ---- Render ----
 
@@ -1453,7 +1450,7 @@ export default function PublisherWizard({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Card>
-                    {!(step.id === 'build' && stage === 'done') && !onHostList && (
+                    {!(step.id === 'build' && stage === 'done') && !onHostList && step.blurbKey && (
                         <p
                             style={{
                                 color: step.id === 'cloud' ? 'var(--fg)' : 'var(--muted)',
@@ -1468,8 +1465,13 @@ export default function PublisherWizard({
                         </p>
                     )}
 
-                    {error && (
+                    {/* One plain line (CALM-TEXT). A failed build step
+                        says what was not made in its own line below, so
+                        the box stays away there; the raw text goes into
+                        the build log's "Details", or a fold of its own. */}
+                    {error && !errorInBuildCard && (
                         <div
+                            data-testid="wizard-error"
                             style={{
                                 background: 'rgba(200,85,61,0.10)',
                                 border: '1px solid rgba(200,85,61,0.40)',
@@ -1477,11 +1479,19 @@ export default function PublisherWizard({
                                 padding: 10,
                                 borderRadius: 'var(--radius-md)',
                                 marginBottom: 10,
-                                fontSize: 12,
+                                fontSize: 13,
+                                lineHeight: 1.5,
                                 wordBreak: 'break-word',
                             }}
                         >
-                            {error}
+                            {errorPlain ? error : explainFailure(t, error).message}
+                            {!errorPlain && !errorRawInLog && (
+                                <div style={{ color: 'var(--muted)' }}>
+                                    <Disclosure summary={t('ui.details')} dataButton="wizard-error-details">
+                                        <RawText text={error} />
+                                    </Disclosure>
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -1544,7 +1554,7 @@ export default function PublisherWizard({
                                     gap: 10,
                                 }}
                             >
-                                {(['wiz.guide.1', 'wiz.guide.2', 'wiz.guide.3'] as const).map((k, i) => (
+                                {(['signup', 'wiz.guide.2'] as const).map((k, i) => (
                                     <li key={k} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                                         <span
                                             aria-hidden
@@ -1565,10 +1575,10 @@ export default function PublisherWizard({
                                             {isRTL ? toFaDigits(String(i + 1)) : i + 1}
                                         </span>
                                         <span style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--fg)', minWidth: 0 }}>
-                                            {t(k)}
+                                            {/* CALM-TEXT: step 1 is its link alone, as on the Accounts sheets. */}
+                                            {k !== 'signup' && t(k)}
                                             {i === 0 && providerDef.signupUrl && (
                                                 <>
-                                                    {' '}
                                                     <Button
                                                         variant="link"
                                                         trailing={<Icon name="external" size={14} />}
@@ -1611,26 +1621,31 @@ export default function PublisherWizard({
                                         } catch {
                                             /* the web view would not read it */
                                         }
-                                        setError(t('wiz.provider.token.paste_failed'));
+                                        setErrorText(t('wiz.provider.token.paste_failed'));
+                                        setErrorPlain(true);
                                     }}
                                 >
                                     {t('ui.paste')}
                                 </Button>
                             </div>
-                            <div
-                                style={{
-                                    fontSize: 13,
-                                    color: 'var(--muted)',
-                                    lineHeight: 1.5,
-                                    marginBottom: 14,
-                                }}
-                            >
-                                {hasStoredToken
-                                    ? t('wiz.provider.token.stored')
-                                    : !useOtherKey && canReuseSaved(savedElsewhere, token, hasStoredToken)
-                                    ? savedKeyLine(t, savedElsewhere!.nickname)
-                                    : dt('wiz.provider.token.kept')}
-                            </div>
+                            {/* CALM-TEXT: a line only when a key is already
+                                saved; the default case says nothing. */}
+                            {hasStoredToken || (!useOtherKey && canReuseSaved(savedElsewhere, token, hasStoredToken)) ? (
+                                <div
+                                    style={{
+                                        fontSize: 13,
+                                        color: 'var(--muted)',
+                                        lineHeight: 1.5,
+                                        marginBottom: 14,
+                                    }}
+                                >
+                                    {hasStoredToken
+                                        ? t('wiz.provider.token.stored')
+                                        : savedKeyLine(t, savedElsewhere!.nickname)}
+                                </div>
+                            ) : (
+                                <div style={{ height: 8 }} />
+                            )}
 
                             {useOtherKey && accountConnected && (
                                 <Button
@@ -1799,7 +1814,7 @@ export default function PublisherWizard({
                                     </div>
                                     <div
                                         style={{
-                                            fontSize: 10,
+                                            fontSize: 13,
                                             color: 'var(--muted)',
                                             marginBottom: 14,
                                             lineHeight: 1.5,
@@ -1885,9 +1900,6 @@ export default function PublisherWizard({
                                                                     },
                                                                 )}
                                                             </div>
-                                                            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                                                                {t('wiz.plan.traffic')}
-                                                            </div>
                                                         </div>
                                                         <div
                                                             style={{
@@ -1932,6 +1944,7 @@ export default function PublisherWizard({
                                 <MoreWaysToConnect
                                     t={t}
                                     profileSlug={toolboxProfile}
+                                    locale={locale}
                                     open={moreWaysOpen}
                                     onToggleOpen={() => setMoreWaysOpen((o) => !o)}
                                     selected={extraFamilies}
@@ -2115,55 +2128,37 @@ export default function PublisherWizard({
                                 </Card>
                             )}
 
-                            {/* Sub-stage checklist. One screen, one chain,
-                                no per-phase buttons — the consent tap
-                                happened on screen 2. */}
-                            <ul
-                                style={{
-                                    listStyle: 'none',
-                                    padding: 0,
-                                    margin: '0 0 14px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 8,
-                                }}
-                            >
-                                {BUILD_STAGES.map((s, i) => {
-                                    const done =
-                                        stage === 'done' ||
-                                        (stageIdx >= 0 && i < stageIdx);
-                                    const active = stage === s.id;
-                                    const failed =
-                                        (stage === 'failed' || stage === 'cancelled') && failedAt === s.id;
-                                    return (
-                                        <li
-                                            key={s.id}
-                                            data-stage={s.id}
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: 10,
-                                                fontSize: 14,
-                                                color: done || active
-                                                    ? 'var(--fg)'
-                                                    : 'var(--muted)',
-                                            }}
-                                        >
-                                            <StateIcon
-                                                // A stopped step is not a failure: grey, not red.
-                                                state={failed ? (stage === 'cancelled' ? 'off' : 'bad') : done ? 'ok' : active ? 'busy' : 'none'}
-                                                size={20}
-                                            />
-                                            <span>{t(buildStageKey(s.id, s.key, !!useExisting))}</span>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+                            {/* How far the build is, as a number (CALM-TEXT):
+                                no stage names; the build log has every stage.
+                                Drawn only while building: the fail line and
+                                the stopped card say where it ended. */}
+                            {building && (
+                                <div
+                                    role="status"
+                                    data-testid="build-progress"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 10,
+                                        fontSize: 14,
+                                        color: 'var(--fg)',
+                                        margin: '0 0 14px',
+                                    }}
+                                >
+                                    <StateIcon state="busy" size={20} />
+                                    <span>
+                                        {fmt(t('wiz.step.label'), {
+                                            n: readerNum(Math.max(stageIdx, 0) + 1),
+                                            total: readerNum(BUILD_STAGES.length),
+                                        })}
+                                    </span>
+                                </div>
+                            )}
 
                             {building && (
                                 <div
                                     style={{
-                                        fontSize: 11,
+                                        fontSize: 13,
                                         color: 'var(--muted)',
                                         marginBottom: 10,
                                         lineHeight: 1.5,
@@ -2234,6 +2229,7 @@ export default function PublisherWizard({
                             {/* The raw log is for someone helping (H-52). */}
                             {buildLog.length > 0 && stage !== 'done' && (
                                 <Disclosure summary={t('ui.details')} dataButton="build-log">
+                                    {error && !errorPlain && <RawText text={error} />}
                                     <EventList events={buildLog} />
                                 </Disclosure>
                             )}
@@ -2254,23 +2250,13 @@ export default function PublisherWizard({
                                         style={{
                                             fontSize: 13,
                                             fontWeight: 600,
-                                            marginBottom: 4,
+                                            marginBottom: 8,
                                         }}
                                     >
                                         {t('wiz.helperip.title')}
                                     </div>
-                                    <p
-                                        style={{
-                                            fontSize: 12,
-                                            color: 'var(--muted)',
-                                            margin: '0 0 10px',
-                                            lineHeight: 1.5,
-                                        }}
-                                    >
-                                        {t('wiz.helperip.body')}
-                                    </p>
-                                    <Label>{t('wiz.helperip.label')}</Label>
                                     <Input
+                                        aria-label={t('wiz.helperip.label')}
                                         value={helperIpRepair}
                                         placeholder={t('wiz.helperip.placeholder')}
                                         invalid={
@@ -2337,6 +2323,11 @@ export default function PublisherWizard({
                                                 'wiz.build.fail.provision',
                                         )}
                                     </p>
+                                    {error && !errorPlain && buildLog.length === 0 && (
+                                        <Disclosure summary={t('ui.details')} dataButton="wizard-error-details">
+                                            <RawText text={error} />
+                                        </Disclosure>
+                                    )}
                                     <div
                                         style={{
                                             display: 'flex',
@@ -2640,7 +2631,7 @@ function StepStrip({
                     whiteSpace: 'nowrap',
                 }}
             >
-                {ready ? t('wiz.step.build.ready') : t(titleKey ?? STEPS[stepIdx]?.titleKey ?? 'wiz.step.cloud.title')}
+                {ready ? null : t(titleKey ?? STEPS[stepIdx]?.titleKey ?? 'wiz.step.cloud.title')}
             </span>
         </div>
     );
@@ -2708,9 +2699,10 @@ function EmptyHint({ children }: { children: React.ReactNode }) {
  *
  * Only the ones Daal can rent from today are choosable. The rest are
  * dimmed, carry "In development" and do nothing when pressed: they are
- * there so a publisher sees what is coming, not a promise of a price or
- * a region. With one company available it is already chosen, so the
- * screen is one tap ("Continue").
+ * there so a publisher sees what is coming (the owner's call of
+ * 2026-11-20; lead ruling C keeps them, name and tag only). With one
+ * company available it is already chosen, so the screen is one tap
+ * ("Continue").
  */
 export function HostList({
     t,
@@ -2728,17 +2720,6 @@ export function HostList({
     const chosenOk = AVAILABLE_PROVIDERS.some((p) => p.id === provider);
     return (
         <div>
-            <p
-                style={{
-                    color: 'var(--muted)',
-                    fontSize: 14,
-                    lineHeight: 1.5,
-                    margin: '0 0 14px',
-                    maxInlineSize: '64ch',
-                }}
-            >
-                {t('wiz.host.intro')}
-            </p>
             <div
                 role="radiogroup"
                 aria-label={t('wiz.host.title')}
@@ -2789,13 +2770,8 @@ export function HostList({
                                 <Icon name="server" size={18} />
                             </span>
                             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
-                                    <span dir="auto" style={{ fontSize: 15, fontWeight: 600, unicodeBidi: 'isolate' }}>
-                                        {t(p.labelKey)}
-                                    </span>
-                                    <Badge tone="good" size="sm" icon={false}>
-                                        {t('wiz.host.available')}
-                                    </Badge>
+                                <span dir="auto" style={{ fontSize: 15, fontWeight: 600, unicodeBidi: 'isolate' }}>
+                                    {t(p.labelKey)}
                                 </span>
                                 {lineKey && (
                                     <span style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.4 }}>
@@ -2935,6 +2911,19 @@ function NavRow({
     );
 }
 
+/** Raw text from a command, under "Details": left to right, as it came. */
+function RawText({ text }: { text: string }) {
+    return (
+        <div
+            dir="ltr"
+            data-raw="true"
+            style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere' }}
+        >
+            {text}
+        </div>
+    );
+}
+
 function EventList({ events: all }: { events: ProgressEvent[] }) {
     const listRef = useRef<HTMLUListElement | null>(null);
     // The health wait is one live line (its latest try), not sixty.
@@ -3020,7 +3009,6 @@ function CancelledCard({
     if (outcome.serverDeleted) {
         removed.push(outcome.ip ? fmt(t('wiz.build.cancelled.server'), { ip: outcome.ip }) : t('wiz.build.cancelled.server_noip'));
     }
-    if (outcome.firewallDeleted) removed.push(t('wiz.build.cancelled.firewall'));
     const status = provisioned
         ? t('wiz.build.cancelled.finished_first')
         : nothingRented
@@ -3032,7 +3020,7 @@ function CancelledCard({
         <div data-testid="build-cancelled" data-outcome={provisioned ? 'provisioned' : nothingRented ? 'nothing' : gone ? 'removed' : 'unsure'} style={{ display: 'grid', gap: 10, margin: '4px 0 12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <StateIcon state={gone || nothingRented ? 'ok' : 'warn'} size={20} />
-                <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>{t('wiz.build.cancelled.title')}</span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>{t(provisioned ? 'wiz.build.cancelled.title.finished' : 'wiz.build.cancelled.title')}</span>
             </div>
             {removed.length > 0 && (
                 <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13, color: 'var(--fg)', lineHeight: 1.6 }}>
@@ -3118,12 +3106,20 @@ export function localCancelKey(rec: SetupRecovery | null): string {
         : 'wiz.cancel.confirm';
 }
 
-/**
- * The label of a build step. When the setup runs on a server that
- * already exists (the person's own, or one a stopped setup left), no
- * server is rented, so the step must not say "Renting".
- */
-export function buildStageKey(id: string, key: string, onExistingServer: boolean): string {
-    return id === 'provision' && onExistingServer ? 'wiz.build.stage.provision.existing' : key;
+/** A delete press that failed with no code (L2): the line says what may
+ *  be left, not the general sentence; the raw text stays under Details.
+ *  When the card has just said the server is gone, "the server may
+ *  still cost money" would be false: say that deleting did not finish.
+ *  A coded failure keeps its own sentence. */
+export function deleteFailure(
+    t: (k: string) => string,
+    e: unknown,
+    rec: SetupRecovery | null,
+): { message: string; detail: string } {
+    const f = explainFailure(t, e);
+    if (classifyPublisherError(e) !== null) return { message: f.message, detail: f.detail };
+    return {
+        message: t(rec?.state === 'nothing_billing' ? 'pub.account.cleanup_failed' : 'wiz.build.cancelled.unsure'),
+        detail: f.detail,
+    };
 }
-

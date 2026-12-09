@@ -55,6 +55,9 @@ export interface NoteCover {
     /** People whose file is of an older people generation: they cannot
      *  open the next note (rule B7). */
     behind: number;
+    /** People whose file is from before the switch went on: the note
+     *  never reaches them (the row's `people_before`). */
+    before: number;
     /** `people_before === 0 && people_behind === 0`: the only state in
      *  which "everyone you added one by one" is true (shapes.md §3). */
     everyone: boolean;
@@ -79,7 +82,7 @@ export function noteCover(row: AddonRow | null, nowUnix: number): NoteCover | nu
     if (!r.exact || !r.readable) return null;
     const behind = Math.max(0, Math.floor(Number(d.people_behind ?? 0)));
     const before = Math.max(0, Math.floor(Number(d.people_before ?? 0)));
-    return { behind, everyone: behind === 0 && before === 0 };
+    return { behind, before, everyone: behind === 0 && before === 0 };
 }
 
 /** The switch is on (the row may still be failing): a rotation will sign
@@ -95,5 +98,31 @@ export function coverAfter(before: NoteCover | null, rowAfter: AddonRow | null):
     if (!d) return before;
     const behind = Math.max(0, Math.floor(Number(d.people_behind ?? before?.behind ?? 0)));
     const pb = Math.max(0, Math.floor(Number(d.people_before ?? 0)));
-    return { behind, everyone: behind === 0 && pb === 0 };
+    return { behind, before: pb, everyone: behind === 0 && pb === 0 };
+}
+
+/** How many people need a new file when a real note does not cover
+ *  everyone (CALM-TEXT, danger-address design 2 §2.1). The people who
+ *  need one are those counted in `before` together with those counted
+ *  in `behind`; the two groups can overlap, so the number is at least
+ *  the larger and at most their sum, and never more than the people on
+ *  the relay. `exact` when those bounds meet; otherwise `n` is the
+ *  ceiling ("Up to {n}"). Null with nobody on the relay: the caller says
+ *  the zero line. Counts that are not known (no row read: both 0) give
+ *  the ceiling of everyone on the relay. Never too low; a row from an
+ *  older build can keep a `people_before` that is too high. */
+export function notePeopleCount(
+    cover: Pick<NoteCover, 'before' | 'behind'>,
+    liveRecipients: number,
+): { n: number; exact: boolean } | null {
+    if (!(liveRecipients > 0)) return null;
+    const before = Math.max(0, Math.floor(Number(cover.before) || 0));
+    const behind = Math.max(0, Math.floor(Number(cover.behind) || 0));
+    if (before + behind === 0) return { n: liveRecipients, exact: false };
+    const lo = Math.max(before, behind);
+    const hi = Math.min(liveRecipients, before + behind);
+    // Exact only where the bounds meet. Counts that do not fit the people
+    // on the relay (lo > hi: an older build's row can keep a too-high
+    // people_before) give the ceiling, never an exact number (PV-11).
+    return { n: hi, exact: lo === hi };
 }

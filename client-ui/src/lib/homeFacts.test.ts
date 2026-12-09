@@ -141,7 +141,7 @@ describe('why this way: only what the engine\'s own record shows', () => {
     });
     it('moved for speed', () => {
         expect(whyFact(t, 'en', up({ auto: auto({ verdict: 'moved_faster', tried: [carried('r1')] }) }), null)?.text).toBe(
-            'Daal moved here because it is faster',
+            'Daal moved to a faster way',
         );
     });
     it('answered first of two tried at once', () => {
@@ -222,7 +222,7 @@ describe('what was tried, in plain words', () => {
         );
         expect(rows.map((r) => [r.family, r.name, r.glyph])).toEqual([
             ['VLESS Reality', 'Rescue 03', 'bad'],
-            ['Other kind', undefined, 'off'],
+            [t('files.fam.unknown'), undefined, 'off'],
         ]);
         expect(JSON.stringify(rows)).not.toMatch(/vless-reality|odd-thing|tcp_connect_timeout/);
     });
@@ -306,7 +306,7 @@ describe('ready: what automatic connect will try, in its order', () => {
             way('r3', { family: 'websocket-tls', measured: { grade: 'good', setupMs: 600, samples: 3, carried: 3, failed: 0 } }),
             way('r4', { family: 'naive' }),
         ];
-        expect(readyLine(t, 'en', routes)).toBe('3 ways ready · WebSocket TLS worked here before');
+        expect(readyLine(t, 'en', routes)).toBe('3 ways ready');
         const k = readyKinds(t, routes, 4, NOW_READY);
         expect(k.tags.map((x) => [x.name, x.mark, x.experimental])).toEqual([
             ['WebSocket TLS', 'good', false],

@@ -15,7 +15,10 @@ let nextId = 0;
 let linkAnswer: (text: string) => { raw?: string; throws?: string };
 /** route id → survey result. */
 let surveyResults: Record<string, string> = {};
+let deleteThrows = false;
 let surveyStart: Record<string, unknown> = { started: true };
+/** A pasted Daal file's import throws this, when set. */
+let fileThrows: string | null = null;
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string, args?: Record<string, unknown>) => {
@@ -47,10 +50,12 @@ const fake = {
     routesStrict: async () => routes.map((r) => ({ ...r })),
     routeDelete: async (id: string) => {
         calls.push(`routeDelete:${id}`);
+        if (deleteThrows) throw new Error('route store is locked');
         routes = routes.filter((r) => r.routeId !== id);
     },
     importSbpBytes: async () => {
         calls.push('importSbpBytes');
+        if (fileThrows) throw new Error(fileThrows);
         routes.push({ routeId: `file-${nextId++}` });
         return JSON.stringify({ Kind: 0, Fingerprint: 'ab12', RouteCount: 1 });
     },
@@ -90,12 +95,14 @@ beforeAll(() => {
 });
 beforeEach(() => {
     calls.length = 0;
+    deleteThrows = false;
     opened.length = 0;
     routes = [{ routeId: 'old-1' }];
     nextId = 0;
     linkAnswer = () => ({});
     surveyResults = {};
     surveyStart = { started: true };
+    fileThrows = null;
 });
 afterEach(async () => {
     await rig.unmountAll();
@@ -180,7 +187,8 @@ describe('one link: no bulk machinery', () => {
     it('a single Telegram proxy is handed to Telegram, never added', async () => {
         const m = await paste(TG);
         expect(btn(m.container, 'add-pasted')).toBeNull();
-        expect(m.container.textContent).toContain(t('add.multi.telegram.note'));
+        // The badge and the button say it all: no line between them.
+        expect(m.container.textContent).toBe(`${t('add.title')}${t('ui.paste')}${t('add.multi.kind.telegram')}${t('add.multi.telegram.open')}`);
         await rig.click(btn(m.container, 'paste-open-telegram'));
         expect(opened).toEqual(['https://t.me/proxy?server=p.example.org&port=443&secret=ee00ff']);
         expect(calls.some((c) => c.startsWith('uriImport'))).toBe(false);
@@ -193,14 +201,16 @@ describe('several items', () => {
         const rows = rowsOf(m.container);
         expect(rows.map((r) => r.getAttribute('data-item'))).toEqual(['unknown', 'route', 'route', 'messenger', 'messenger', 'web']);
         const text = m.container.textContent ?? '';
-        expect(text).toContain('Connection link · VLESS');
-        expect(text).toContain('Connection link · Trojan');
+        expect(text).toContain('VLESS link');
+        expect(text).toContain('Trojan link');
+        // No "Found {n} items" line, no line under a messenger proxy.
+        expect(text).not.toContain('Found');
         expect(text).toContain(t('add.multi.kind.unknown'));
         expect(text).toContain(t('add.multi.signal.open'));
         // The credential of a link is never shown.
         expect(text).not.toContain('u@a.example.org');
         // Only links and files are in "Add all"; the web address waits.
-        expect(btn(m.container, 'paste-add-all')?.textContent).toContain('Add all (2)');
+        expect(btn(m.container, 'paste-add-all')?.textContent).toContain('Add all 2');
     });
 
     it('adds each link once, a result per item, a refused one with its reason, the rest still added', async () => {
@@ -243,6 +253,21 @@ describe('several items', () => {
         expect(calls.filter((c) => c === 'subscriptionAdd')).toHaveLength(1);
     });
 
+    it('an error nothing matches: the row says the general line; the raw text is in the list\'s one closed "Details"', async () => {
+        fileThrows = 'zip: not a valid zip file';
+        const bundle = 'UEsDBBQAAAAIAA' + 'Kx3mQ9vT2bN8pLr4Wc7Zy1Hd6Fg0Js5Ae9Ui2Ok8Tn3Bv7Mq4Xw1Cs6Dp0Ga5Hf9Ej2Il8Ro'.repeat(9);
+        const m = await paste(`${bundle}\n${L1}`);
+        expect(btn(m.container, 'paste-raw')).toBeNull();
+        await rig.click(btn(m.container, 'paste-add-all'));
+        await drain();
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(t('add.multi.state.not_added'));
+        expect(text).toContain(t('add.err.other'));
+        expect(text).not.toContain('not a valid zip');
+        await rig.click(btn(m.container, 'paste-raw'));
+        expect(m.container.textContent).toContain(`${t('add.detect.ok')}: zip: not a valid zip file`);
+    });
+
     it('a Daal file among links goes through the file check', async () => {
         const bundle = 'UEsDBBQAAAAIAA' + 'Kx3mQ9vT2bN8pLr4Wc7Zy1Hd6Fg0Js5Ae9Ui2Ok8Tn3Bv7Mq4Xw1Cs6Dp0Ga5Hf9Ej2Il8Ro'.repeat(9);
         const m = await paste(`${bundle}\n${L1}`);
@@ -277,7 +302,7 @@ describe('bulk: check, then remove only what failed', () => {
         expect(text).toContain(t('add.multi.state.failed'));
         expect(text).toContain(t('add.multi.state.when_used'));
         const remove = btn(m.container, 'paste-remove-failed');
-        expect(remove?.textContent).toContain('Remove the one that did not answer');
+        expect(remove?.textContent).toContain(t('add.multi.remove_failed_one'));
         await rig.click(remove);
         await drain(6);
         expect(calls.filter((c) => c.startsWith('routeDelete'))).toEqual(['routeDelete:pasted-1']);
@@ -303,7 +328,19 @@ describe('bulk: check, then remove only what failed', () => {
         await drain(40);
         expect(calls).toContain('survey:true');
         expect(calls.filter((c) => c.startsWith('routeDelete'))).toEqual(['routeDelete:pasted-0']);
-        expect(m.container.textContent).toContain('Removed the one that did not answer.');
+        expect(byAttr(m.container, 'data-testid', 'paste-check-result')?.textContent).toBe('1 removed');
+    });
+
+    it('failed ways that could not be removed: never "None failed."', async () => {
+        surveyResults = { 'pasted-0': 'not_carrying', 'pasted-1': 'carried', 'pasted-2': 'skipped' };
+        deleteThrows = true;
+        const m = await paste(`${L1}\n${L2}\n${L3}`);
+        await rig.click(btn(m.container, 'paste-keep-working'));
+        await rig.click(btn(m.container, 'paste-add-all'));
+        await drain(40);
+        expect(calls.filter((c) => c.startsWith('routeDelete'))).toEqual(['routeDelete:pasted-0']);
+        expect(byAttr(m.container, 'data-testid', 'paste-check-result')?.textContent).toBe(t('add.err.other'));
+        expect(m.container.textContent).not.toContain(t('add.multi.none_failed'));
     });
 
     it('removes nothing when no route carried: the network itself may be down', async () => {
@@ -329,7 +366,7 @@ describe('bulk: check, then remove only what failed', () => {
         await rig.click(btn(m.container, 'paste-check'));
         await drain();
         expect(byAttr(m.container, 'data-testid', 'paste-check-result')?.textContent).toBe(t('add.multi.none_failed'));
-        expect(byAttr(m.container, 'data-testid', 'paste-unchecked')?.textContent).toBe('2 could not be checked this time and stay. Check again in a while.');
+        expect(byAttr(m.container, 'data-testid', 'paste-unchecked')?.textContent).toBe('2 were not checked.');
         await rig.unmountAll();
 
         surveyResults = { 'old-1': 'carried' };
@@ -344,7 +381,7 @@ describe('bulk: check, then remove only what failed', () => {
 
     it('a WireGuard link is named but not added: the engine cannot import it yet', async () => {
         const m = await paste(`${L1}\n${L2}\n${WG}`);
-        expect(btn(m.container, 'paste-add-all')?.textContent).toContain('Add all (2)');
+        expect(btn(m.container, 'paste-add-all')?.textContent).toContain('Add all 2');
         expect(byAttr(m.container, 'data-testid', 'paste-cannot-add')?.textContent).toBe(t('add.multi.refused.no_match'));
         await rig.click(btn(m.container, 'paste-add-all'));
         await drain();

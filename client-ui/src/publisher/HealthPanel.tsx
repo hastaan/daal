@@ -3,9 +3,11 @@
 //
 // One row (spec C7.2 §3): a badge, the time of the check and a "check
 // now" icon. Under it, always, the hedge (MUST KEEP 7): this phone
-// cannot see blocking inside Iran. Only the checks that FAILED are
-// listed on the card; the full checklist is behind "What was checked"
-// (not "Details": the relay page has a Details card of its own).
+// cannot see blocking inside Iran, so no badge reads as a verdict on
+// Iran (the longer limit is in Details). Only the checks that FAILED are listed on the card, ways
+// that do not answer as one count when there are several, and never a
+// line the renew banner above already says; why, the full checklist and
+// the raw text are behind one "Details" fold (CALM-TEXT pattern §3.4).
 
 import { Badge, Card, Disclosure, IconButton, Icon, StateIcon } from '../design/primitives';
 import type { BadgeTone } from '../design/primitives';
@@ -14,7 +16,7 @@ import type { RelayHealth } from './wizardCommands';
 import type { Failure } from './failureText';
 import { healthIsFresh, healthLines, renderLine } from './relayHealth';
 import type { HealthLine } from './relayHealth';
-import { useDeviceT, useLocale } from './ui';
+import { num, useDeviceT, useLocale } from './ui';
 
 const SUB: React.CSSProperties = { fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 };
 
@@ -28,19 +30,48 @@ const BADGE: Record<RelayHealth['overall'], { tone: BadgeTone; key: string }> = 
 /** At most this many failing lines on the card; the rest are in Details. */
 export const HEALTH_FAILING_MAX = 5;
 
-/** The lines a person must see without opening anything: only failures. */
-export function failingLines(lines: HealthLine[]): HealthLine[] {
-    return lines.filter((l) => l.tone === 'bad').slice(0, HEALTH_FAILING_MAX);
+const PEOPLE_KEYS = new Set(['pub.renew.banner.missing', 'pub.renew.banner.missing_one']);
+const EVERYONE_KEY = 'pub.renew.banner.everyone_missing';
+
+/** True when the renew banner above (its key, `renewBannerText`) already
+ *  shows this line: "Everyone needs a new file." covers both missing
+ *  lines; a people count covers the people line only (the file for
+ *  everyone is not in that count); the everyone line covers itself. */
+export function bannerSays(bannerKey: string | undefined, key: string): boolean {
+    if (!bannerKey) return false;
+    if (bannerKey === 'pub.renew.banner') return PEOPLE_KEYS.has(key) || key === EVERYONE_KEY;
+    if (PEOPLE_KEYS.has(bannerKey)) return PEOPLE_KEYS.has(key);
+    return bannerKey === EVERYONE_KEY && key === EVERYONE_KEY;
+}
+
+/** The lines a person must see without opening anything: only failures,
+ *  without what the banner says, and two or more ways that do not answer
+ *  as one line with their count (Details still names each). */
+export function failingLines(lines: HealthLine[], bannerKey?: string): HealthLine[] {
+    const bad = lines.filter((l) => l.tone === 'bad' && !bannerSays(bannerKey, l.key));
+    const silent = bad.filter((l) => l.key === 'pub.health.way.no_answer').length;
+    const out: HealthLine[] = [];
+    for (const l of bad) {
+        if (silent >= 2 && l.key === 'pub.health.way.no_answer') {
+            if (!out.some((o) => o.key === 'pub.health.ways_no_answer')) {
+                out.push({ key: 'pub.health.ways_no_answer', n: silent, tone: 'bad' });
+            }
+            continue;
+        }
+        out.push(l);
+    }
+    return out.slice(0, HEALTH_FAILING_MAX);
 }
 
 function LineRow({ t, l }: { t: (k: string) => string; l: HealthLine }) {
+    const locale = useLocale();
     return (
         <li style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.5 }}>
             <span style={{ display: 'inline-flex', paddingBlockStart: 1, flexShrink: 0 }}>
                 <StateIcon state={l.tone === 'good' ? 'ok' : l.tone === 'bad' ? 'bad' : 'off'} size={16} />
             </span>
             <span style={{ color: l.tone === 'neutral' ? 'var(--muted)' : 'var(--fg)', fontWeight: l.serious ? 600 : 400 }}>
-                {renderLine(t, l)}
+                {renderLine(t, l, (n) => num(locale, n))}
             </span>
         </li>
     );
@@ -56,6 +87,7 @@ export function HealthPanel({
     now,
     onCheck,
     onRenew,
+    bannerKey,
 }: {
     t: (k: string) => string;
     health: RelayHealth | null;
@@ -67,11 +99,13 @@ export function HealthPanel({
     onCheck: () => void;
     /** Present when people are missing on the server: go to D2. */
     onRenew?: () => void;
+    /** The key of the renew banner above the card, when it shows. */
+    bannerKey?: string;
 }) {
     const locale = useLocale();
     const dt = useDeviceT(t);
     const lines = health ? healthLines(t, health) : [];
-    const failing = health && health.overall !== 'working' ? failingLines(lines) : [];
+    const failing = health && health.overall !== 'working' ? failingLines(lines, bannerKey) : [];
     const stale = health ? !healthIsFresh(health, now) : false;
     const b = health ? BADGE[health.overall] : BADGE.unknown;
     const showRenew = !!onRenew && !!health && ((health.people_missing ?? 0) > 0 || health.everyone_missing === true);
@@ -143,39 +177,38 @@ export function HealthPanel({
                     </div>
                 )}
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 16 }}>
-                    <Disclosure summary={t('pub.health.why')} icon="help" dataButton="health-why">
+                {/* One fold (CALM-TEXT): why this phone cannot tell, the
+                    whole checklist, and the raw text. */}
+                <Disclosure summary={t('ui.details')} dataButton="health-details">
+                    <div style={{ display: 'grid', gap: 8 }}>
                         <div style={SUB}>{t('pub.health.limits')}</div>
-                    </Disclosure>
-                    {(lines.length > 0 || (failed && failed.detail)) && (
-                        <Disclosure summary={t('pub.health.checked')} dataButton="health-details">
-                            <div style={{ display: 'grid', gap: 8 }}>
-                                {health && <div style={SUB}>{dt(`pub.health.overall.${health.overall}`)}</div>}
-                                {lines.length > 0 && (
-                                    <ul style={LIST}>
-                                        {lines.map((l, i) => (
-                                            <LineRow key={i} t={t} l={l} />
-                                        ))}
-                                    </ul>
-                                )}
-                                {failed && failed.detail && (
-                                    <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}>
-                                        {failed.detail}
-                                    </div>
-                                )}
-                                {(health?.details ?? []).map((d, i) => (
-                                    <div
-                                        key={i}
-                                        dir="ltr"
-                                        style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)', wordBreak: 'break-word' }}
-                                    >
-                                        {d}
-                                    </div>
+                        {lines.length > 0 && (
+                            <ul style={LIST}>
+                                {lines.map((l, i) => (
+                                    <LineRow key={i} t={t} l={l} />
                                 ))}
+                            </ul>
+                        )}
+                        {/* L9: the one Details line of a changed key. */}
+                        {lines.some((l) => l.key === 'pub.health.keys_changed') && (
+                            <div style={SUB}>{t('pub.relay_keys_changed.more')}</div>
+                        )}
+                        {failed && failed.detail && (
+                            <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}>
+                                {failed.detail}
                             </div>
-                        </Disclosure>
-                    )}
-                </div>
+                        )}
+                        {(health?.details ?? []).map((d, i) => (
+                            <div
+                                key={i}
+                                dir="ltr"
+                                style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)', wordBreak: 'break-word' }}
+                            >
+                                {d}
+                            </div>
+                        ))}
+                    </div>
+                </Disclosure>
             </div>
         </Card>
     );

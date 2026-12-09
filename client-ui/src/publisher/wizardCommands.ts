@@ -468,7 +468,7 @@ export interface KeptAddressSummary {
     at_unix: number;
     /** Computed by the wizard at list time, and again at the call. */
     safe_to_release: boolean;
-    /** 'github' | 'refresh' | 'none'. */
+    /** 'pack' | 'github' | 'refresh' | 'none'. */
     wait_on: string;
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */
@@ -582,6 +582,12 @@ export interface PublishReport {
      *  an older app: read the row instead. */
     note_outcome?: string;
     note_reason?: string;
+    /** Whether this send saw the relay's signed file at the download
+     *  address (packseen D-P5): '' not looked; 'yes'; 'different';
+     *  'not_found', 'too_big', 'redirect', 'wrong_answer', 'bad_address',
+     *  'network' (the helper's word); 'helper_too_old', 'helper' (the
+     *  app's own). Absent from an older app. */
+    pack_seen?: string;
 }
 
 export interface OperatorState {

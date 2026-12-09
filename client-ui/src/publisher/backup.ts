@@ -38,25 +38,6 @@ export function backupCard(s: BackupStatus | null): BackupCard {
     return 'last';
 }
 
-export function backupCardKey(c: BackupCard): string {
-    switch (c) {
-        case 'never':
-            return 'pub.backup.card.never';
-        case 'stale':
-            return 'pub.backup.card.stale';
-        case 'words':
-            return 'pub.backup.card.words';
-        default:
-            return 'pub.backup.card.last';
-    }
-}
-
-export function backupCardButtonKey(c: BackupCard): string | null {
-    if (c === 'never') return 'pub.backup.card.make';
-    if (c === 'stale' || c === 'words') return 'pub.backup.card.make_new';
-    return null;
-}
-
 /** A date in the phone's own time zone and language. */
 export function dayLabel(unix: number, locale: Locale): string {
     if (!unix) return '';

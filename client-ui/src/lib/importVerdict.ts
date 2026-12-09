@@ -200,25 +200,37 @@ export function unavailableLines(
  *  `illegal base64 data at input byte 7` ended up rendered in English,
  *  in a Latin string, inside a Farsi RTL panel.
  *
- *  Anything unrecognised still falls through unchanged: an untranslated
- *  message the user can quote is better than a generic one that hides
- *  which of a dozen bridge failures occurred. Callers that have a
- *  translated fallback should prefer it. */
-export function friendlyError(t: (k: string) => string, raw: string): string {
-    if (!raw) return raw;
+ *  Anything unrecognised is the one general sentence (`add.err.other`,
+ *  CALM-TEXT pattern 1.6), and `raw` carries the message as it came, so
+ *  the caller can put it under "Details": a person can still quote it,
+ *  but it is not the line they read. `raw` is null when the sentence
+ *  already says everything. */
+export interface ErrorParts {
+    text: string;
+    raw: string | null;
+}
+
+export function errorParts(t: (k: string) => string, raw: string): ErrorParts {
+    if (!raw) return { text: raw, raw: null };
+    const known = (key: string): ErrorParts => ({ text: t(key), raw: null });
     const m = raw.match(/^(Err[A-Z][A-Za-z]+):\s*/);
     if (m) {
         const key = `add.err.${m[1]}`;
         const copy = t(key);
-        if (copy && copy !== key) return copy;
+        if (copy && copy !== key) return { text: copy, raw: null };
     }
-    if (/alias not found/i.test(raw)) return t('add.err.identity_missing');
-    if (/identity not yet created/i.test(raw)) return t('add.err.identity_missing');
-    if (/device custody is locked/i.test(raw)) return t('add.err.custody_locked');
-    if (/not an \.sbpx file/i.test(raw)) return t('add.err.not_envelope');
-    if (/envelope corrupt or not addressed/i.test(raw))
-        return t('add.err.envelope_corrupt');
-    return raw;
+    if (/alias not found/i.test(raw)) return known('add.err.identity_missing');
+    if (/identity not yet created/i.test(raw)) return known('add.err.identity_missing');
+    if (/device custody is locked/i.test(raw)) return known('add.err.custody_locked');
+    if (/not an \.sbpx file/i.test(raw)) return known('add.err.not_envelope');
+    if (/envelope corrupt or not addressed/i.test(raw)) return known('add.err.envelope_corrupt');
+    // The unlock step's own answer (device_custody.rs `wrong passphrase`).
+    if (/wrong passphrase/i.test(raw)) return known('pub.custody.unlock.wrong');
+    return { text: t('add.err.other'), raw };
+}
+
+export function friendlyError(t: (k: string) => string, raw: string): string {
+    return errorParts(t, raw).text;
 }
 
 /** What actually happened when the user answered the trust prompt.
@@ -256,12 +268,21 @@ export function trustFailure(
     t: (k: string) => string,
     r: TrustResolution,
 ): string | null {
+    return trustFailureParts(t, r)?.text ?? null;
+}
+
+/** `trustFailure` with the raw text of a thrown resolve kept beside the
+ *  sentence (for "Details"), when the sentence is the general one. */
+export function trustFailureParts(
+    t: (k: string) => string,
+    r: TrustResolution,
+): ErrorParts | null {
     // Cancel is a choice, not a failure. The engine reports it as
     // Kind 3 / user_cancelled, which must not be shown as an error.
     if (r.decision === 2) return null;
-    if (r.error) return friendlyError(t, r.error);
+    if (r.error) return errorParts(t, r.error);
     if (r.verdict && r.verdict.Kind === KIND_REJECTED) {
-        return friendlyReason(t, r.verdict.Reason || '');
+        return { text: friendlyReason(t, r.verdict.Reason || ''), raw: null };
     }
     return null;
 }

@@ -90,13 +90,15 @@ describe('the reason — the sentence the panel exists to show', () => {
         expect(reasonText(fa, r)).toBe(r.reason);
     });
 
-    it('substitutes the untranslatable fragment the sentence names', () => {
+    // CALM-TEXT: the reason is one short line; the untranslatable
+    // fragment no longer goes into it (the lists under Details say what
+    // was seen). Whatever the catalog holds, no placeholder is printed.
+    it('says the reason without the untranslatable fragment, and never a bare placeholder', () => {
         const blocker = "this relay's software cannot configure an address";
-        const out = reasonText(fa, rec({
-            reason_code: 'address_block_no_swap',
-            reason_detail: blocker,
-        }));
-        expect(out).toContain(blocker);
+        const r = rec({ reason_code: 'address_block_no_swap', reason_detail: blocker });
+        expect(reasonText(en, r)).toBe(en('pub.danger.advice.reason.address_block_no_swap'));
+        expect(reasonText(en, r)).not.toContain(blocker);
+        expect(reasonText(fa, r)).not.toContain('{detail}');
     });
 
     // A code that interpolates nothing gets no detail. Substituting an
