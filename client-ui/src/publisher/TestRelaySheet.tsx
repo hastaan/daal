@@ -21,6 +21,7 @@ import { explainFailure } from './failureText';
 import type { Failure } from './failureText';
 import { fill } from '../lib/netTest';
 import { num, useLocale } from './ui';
+import { countKey } from './backup';
 
 export interface TestRelayApi {
     status(operatorId: number): Promise<TestRelayStatus>;
@@ -110,14 +111,32 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
         else void change(true, false);
     };
 
-    /** "{n} people connect with this relay" / "… and it has a file for everyone". */
+    /** "{n} people have a file from this relay" / "{n} people and the
+     *  file for everyone use this relay" / "This relay has a file for
+     *  everyone": one short line (CALM-TEXT, OE2-25). */
     const inUseLine = () => {
-        const base =
-            people > 0
-                ? fill(t('pub.testRelay.inUse.people'), { n: num(locale, people) })
-                : t('pub.testRelay.inUse.everyone');
-        return people > 0 && status?.everyone_file ? `${base} ${t('pub.testRelay.inUse.andEveryone')}` : base;
+        if (people === 0) return t('pub.testRelay.inUse.everyone');
+        const key = status?.everyone_file ? 'pub.testRelay.inUse.withEveryone' : 'pub.testRelay.inUse.people';
+        return fill(countKey(t, key, people), { n: num(locale, people) });
     };
+
+    /** The sheet's one "Details" (CALM-TEXT): a failure's raw text
+     *  first, then what the test relay is. Above the buttons in every
+     *  state (pattern section 2). */
+    const details = (
+        <Disclosure summary={t('ui.details')} dataButton="test-relay-what">
+            <div style={{ display: 'grid', gap: 8 }}>
+                {failure?.detail && (
+                    <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
+                        {failure.detail}
+                    </div>
+                )}
+                <p style={SUB}>{t('pub.testRelay.line')}</p>
+                <p style={SUB}>{t('pub.testRelay.what.files')}</p>
+                <p style={SUB}>{t('pub.testRelay.what.untrusted')}</p>
+            </div>
+        </Disclosure>
+    );
 
     return (
         <Sheet title={t('pub.testRelay.title')} width={480} onClose={() => !busy && onClose()}>
@@ -129,8 +148,9 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                         </Badge>
                     </div>
                 )}
-                <p style={BODY}>{t('pub.testRelay.line')}</p>
-                {!on && (
+                {/* At the second ask the box keeps only the count: the
+                    cost line was read one tap before (CALM-TEXT). */}
+                {!on && (!confirming || (status && inUse)) && (
                     <div
                         data-testid="test-relay-separate"
                         style={{
@@ -147,7 +167,7 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                             <StateIcon state="warn" size={16} />
                         </span>
                         <span style={{ display: 'grid', gap: 4 }}>
-                            <span style={{ ...BODY, fontWeight: 500 }}>{t('pub.testRelay.cost')}</span>
+                            {!confirming && <span style={{ ...BODY, fontWeight: 500 }}>{t('pub.testRelay.cost')}</span>}
                             {status && inUse && (
                                 <span style={{ ...SUB, color: 'var(--amber)' }} data-testid="test-relay-in-use">
                                     {inUseLine()}
@@ -157,16 +177,19 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                     </div>
                 )}
 
+                {/* With nobody on the relay the badge is the whole result
+                    (CALM-TEXT). */}
                 {done && (
                     <div data-testid="test-relay-done" style={{ display: 'grid', gap: 8 }}>
                         {done.is_test_relay ? (
                             <>
-                                <p style={BODY}>
-                                    {done.people_to_send > 0
-                                        ? fill(t('pub.testRelay.done.people'), { n: num(locale, done.people_to_send) })
-                                        : t('pub.testRelay.done.nobody')}
-                                </p>
-                                {done.everyone_file_kept && <p style={SUB}>{t('pub.testRelay.done.everyoneKept')}</p>}
+                                {done.people_to_send > 0 && (
+                                    <p style={BODY}>
+                                        {fill(countKey(t, 'pub.testRelay.done.people', done.people_to_send), {
+                                            n: num(locale, done.people_to_send),
+                                        })}
+                                    </p>
+                                )}
                             </>
                         ) : (
                             <p style={BODY}>{t('pub.testRelay.done.off')}</p>
@@ -177,19 +200,13 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                 {failure && (
                     <div role="alert" style={{ display: 'grid', gap: 6 }}>
                         <p style={{ ...SUB, color: 'var(--red)' }}>{failure.message}</p>
-                        {failure.detail && (
-                            <Disclosure summary={t('pub.fb.details')}>
-                                <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
-                                    {failure.detail}
-                                </div>
-                            </Disclosure>
-                        )}
                     </div>
                 )}
 
                 {confirming && !on ? (
                     <div data-testid="test-relay-confirm" style={{ display: 'grid', gap: 10 }}>
                         <p style={BODY}>{t('pub.testRelay.confirm')}</p>
+                        {details}
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <Button
                                 variant="danger"
@@ -205,6 +222,8 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                         </div>
                     </div>
                 ) : (
+                    <>
+                    {details}
                     <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
                         {!on ? (
                             <Button
@@ -231,14 +250,8 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                             </>
                         )}
                     </div>
+                    </>
                 )}
-                <Disclosure summary={t('pub.what')} icon="help" dataButton="test-relay-what">
-                    <div style={{ display: 'grid', gap: 8 }}>
-                        <p style={SUB}>{t('pub.testRelay.what.key')}</p>
-                        <p style={SUB}>{t('pub.testRelay.what.files')}</p>
-                        <p style={SUB}>{t('pub.testRelay.what.untrusted')}</p>
-                    </div>
-                </Disclosure>
             </div>
         </Sheet>
     );

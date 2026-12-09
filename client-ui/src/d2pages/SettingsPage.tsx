@@ -484,13 +484,7 @@ function AdvancedPage({
                                 </span>
                             }
                             title={t('netTest.title')}
-                            subtitle={t(
-                                netTest.kind === 'result'
-                                    ? 'netTest.row.ready'
-                                    : netTest.kind === 'running'
-                                      ? 'netTest.row.running'
-                                      : 'netTest.row.sub',
-                            )}
+                            subtitle={netTest.kind === 'running' ? t('netTest.row.running') : undefined}
                             wrapSubtitle
                             badge={
                                 netTest.kind === 'result' ? (

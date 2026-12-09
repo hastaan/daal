@@ -425,3 +425,56 @@ func TestContainerNotesOnlyNeverDropsThePack(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 }
+
+// KEPT-GOOGLE-FIT: each upload's row says whether the pack rode inside
+// the container, so the app does not have to guess from the pack's size.
+// Other backends leave the member out.
+func TestPublishAllSaysWhetherThePackRodeInside(t *testing.T) {
+	f := appsscripttest.New()
+	defer f.Close()
+	url := byHand(t, f)
+	mk := func(pack []byte) *appsscript.Backend {
+		be, err := appsscript.New(appsscript.Config{ExecURL: url, WriteKey: key(), Pack: pack, Network: f.Network()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return be
+	}
+	other := &memBackend{url: "https://o.github.io/r/f.json"}
+	small := []byte("a small pack")
+	be := mk(small)
+	max := be.PackMax(doc(20, small))
+	big := make([]byte, max+1)
+	cases := []struct {
+		name string
+		pack []byte
+		want bool
+	}{
+		{"fits", small, true},
+		{"too big, left out", big, false},
+		{"no pack", nil, false},
+	}
+	for i, c := range cases {
+		res, err := freshness.PublishAll(context.Background(), doc(uint64(21+i), c.pack), []freshness.Target{
+			{Provider: freshness.ProviderGHPages, Backend: other},
+			{Provider: freshness.ProviderAppsScript, Backend: mk(c.pack)},
+		})
+		if err != nil || len(res) != 2 {
+			t.Fatalf("%s: %+v %v", c.name, res, err)
+		}
+		if res[0].PackInside != nil {
+			t.Fatalf("%s: a pages row carries pack_inside", c.name)
+		}
+		if res[1].PackInside == nil || *res[1].PackInside != c.want {
+			t.Fatalf("%s: pack_inside = %v, want %v", c.name, res[1].PackInside, c.want)
+		}
+		b, _ := json.Marshal(res[0])
+		if strings.Contains(string(b), "pack_inside") {
+			t.Fatalf("%s: %s", c.name, b)
+		}
+		b, _ = json.Marshal(res[1])
+		if !strings.Contains(string(b), `"pack_inside":`) {
+			t.Fatalf("%s: %s", c.name, b)
+		}
+	}
+}

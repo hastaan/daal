@@ -4,7 +4,8 @@ Status: §2 and §3 built 2026-11-22 (wave 1, lanes 1A, 1B, 1E). §4 (notes,
 their text forms and the carriers member) built 2026-11-22 (wave 2, lane
 F); the writers and readers of each carrier build on it. The study behind
 this is `docs/update-ladder-v2.md` §3 and §4.
-§6 (design note of 2026-12-04, not built yet) is the contract for the notes-only document, file life, document life and writing ahead.
+§6 (design note of 2026-12-04) is the contract for the notes-only document, file life, document life and writing ahead. Built in wave 1 of the finish plan (2026-12-05): §6.1, §6.2, §6.3 and §6.7. Planned for wave 4: §6.4 (writing ahead) and §6.5 (wrong clocks). §6.11 records the lead's answers.
+§7 (added 2026-12-05) describes the walk, the strikes and the person's drill as built.
 
 ## 1. One derivation
 
@@ -275,8 +276,14 @@ of the inner `.sbp`, beside `update/secret.json`:
   pack and has not expired; otherwise filler. The micro note (and the
   container's `standby_key`) reveals the most recent switch to a standby;
   otherwise filler. Writes run after every freshness publish, after a
-  switch to the standby, and on app open for a switch whose last write is
-  from an earlier epoch (or failed ten minutes or more ago). A failed
+  switch to the standby, and in the app-open pass for a switch whose last
+  write is from an earlier epoch (or failed ten minutes or more ago). The
+  app-open pass runs only on the publisher's phone, when the Publisher
+  page opens with at least one relay, when the app comes back to the front
+  on that page, and at most once every 10 minutes
+  (`client-ui/src/publisher/addons/wizardAddons.ts` `notesTickOnce`,
+  `client-ui/src/d2pages/PublisherPage.tsx`). A publisher who never opens
+  the Publisher page writes no note. A failed
   write fails nothing else; the switch's row keeps `last_error`.
   §6.1 and §6.3 change which document the full note carries (its own, signed by `sign-freshness`, also for a relay with no mirror).
 
@@ -1331,6 +1338,84 @@ A flag that moves the GitHub address would also move the token. The
 production helper keeps no such switch. Question 2 of §6.10 names the
 fallback.
 
+**Wave 2 additions (lane 2G; the design is `specs/address-moves-v1.md` part B).**
+Every new member is optional for a reader: an older helper leaves it out,
+and the app then reads the safe side.
+
+- `note-gittag publish`: every publish line carries `"tag_tried"`
+  (true or false), on success too, except a `bad_input` failure; `check`
+  never carries it. False means the tag request was never sent, so
+  nothing was written. Absent (an older helper) on a `network` or
+  `github` failure is read as "may have been written". After a tag
+  request with no answer or a 5xx answer, the helper reads the tag back
+  once; a tag that is there turns the line into a plain success
+  (`"ok":true,"changed":true,"tag_tried":true`). The read-back does not
+  run after a 4xx answer.
+- `publish-freshness`: each row carries `"sent"` and `"answered"`, both
+  always written. A failed row may hold the document only when it was
+  sent and not answered. Absent members (an older helper) are read as
+  "may hold". The r2, ghpages and appsscript backends mark their
+  failures; the disabled ipfs backend reads `sent:true, answered:false`.
+  Exit statuses are unchanged.
+- `floating-ip release` refuses with exit 2, empty stdout and a first
+  stderr line starting `E_ADDRESS_IN_USE:` when it is given another id
+  together with the relay's current address, or the relay's standby by
+  id or by address. The refusal comes before any provider or relay call,
+  `--skip-unbind` does not lift it, and its text names no address.
+- `standby add` and `standby remove` take `--keep-fip-id ID`,
+  repeatable, once per old address the relay keeps on purpose. Such an
+  address is never released or adopted as a stray standby. `standby
+  promote` and `standby price` do not take the flag (exit 2, the same
+  answer an older helper gives on add and remove).
+- The in-code comments of `cli_note_gittag.go`, `cli.go`
+  (`publishFreshnessResult`, `runReleaseFIP`) and `cli_addon_standby.go`
+  say the same. tools/check-deploy-so-manifest.sh requires the strings
+  `tag_tried` and `keep-fip-id` in every staged Android helper.
+
+**Wave 2 finishing additions (PACK-FETCH, decisions D-P1 to D-P7 of
+2026-12-09; the design is `build/finish/wave-2/pack-seen-design.md`).**
+
+- New verb `pack-look --url U`. It fetches U once the way a phone does
+  (`core/bootstrap/fetcher.go`, copied verbatim into
+  `freshness/backends/packlook/phonefetch.go` and checked by a test that
+  compares the two texts): HTTP/1.1 over TLS 1.2 or later, the phone's
+  request bytes, no redirect followed, only 200 counts, a cap of 8 MiB
+  (`maxFreshnessBundleBytes`), one 10 second deadline. One JSON line on
+  stdout, exit 0: `{"ok":true,"sha256":HEX,"size":N}` or
+  `{"ok":false,"reason":W}` with W one of `bad_address`, `not_found`
+  (404, 410), `redirect` (300, 301, 302, 303, 307, 308), `wrong_answer`
+  (another status, a 304 included, or an answer that is not HTTP), `too_big`, `network` (no connection, a TLS
+  refusal, 408, 425, 429, 5xx, a cut or broken body, the deadline). A
+  flag error exits 2. The line never repeats the address. The address
+  rule (`https://`, a host of letters, digits, dots and dashes, an
+  optional port 1 to 65535, printable ASCII only, no `#`, every `%`
+  followed by two hex digits, not `localhost` and not a loopback,
+  private, link-local, unspecified or 100.64.0.0/10 IP literal; the last
+  is the shared address space of carrier NAT and Tailscale, whose hosts
+  get public certificates, review RR2-3; one trailing dot is removed
+  before these checks, no label is empty, and a name whose last label is
+  all digits or starts with `0x` must be a plain dotted quad, because a
+  resolver reads `127.1`, `2130706433` or `0x7f.0.0.1` as an IPv4
+  address, review ADDR-NUMERIC-FORMS) is the table
+  `packlook/testdata/addresses.json`, which the wizard's
+  `pack_address_usable` reads too. The dialer also refuses such an IP
+  after the name is resolved, and answers `network`: a host only this
+  device's network reaches says nothing about what a phone gets. There
+  an IPv4-mapped address (`::ffff:0:0/96`) or a NAT64 address
+  (`64:ff9b::/96`) follows the rule of the IPv4 address inside it. It
+  runs on any device; it needs no key.
+- The wizard looks with `pack-look` after a send that uploads to R2 or
+  Pages, and after a send whose GitHub note names the download address
+  without the pack inside (lead answer Q2 of 2026-12-09): a phone reads
+  that note and fetches the pack there.
+- `publish-freshness`: an `appsscript` row carries `"pack_inside"` (true
+  or false) when it took the document: whether the container it uploaded
+  carried the pack. Absent (an older helper, or another kind) reads as
+  "not known", and the app then never counts the Google channel as
+  bringing the pack.
+- tools/check-deploy-so-manifest.sh reads the verbs from `cli.go`, so a
+  staged Android helper must be rebuilt to carry `pack-look`.
+
 ### 6.7 Google as the only mirror (GOOGLE-ONLY, decision 30)
 
 The floor, the same on all three sides: a signed mirror set is valid
@@ -1819,3 +1904,88 @@ Every question of §6.10 is answered as recommended. In short:
 One fact checked while answering: a verified document whose `mirrors` is
 `[]` does not replace the phone's stored mirror set (`adoptDocument`,
 `relaypack_refresh.go:1188`). Lane 1C keeps that and pins it with a test.
+
+## 7. The walk, the strikes and the drill (as built, 2026-12-05)
+
+This section describes the phone side as the code is on 2026-12-05
+(`core/refresh/ladder.go`, `core/refresh/drill.go`,
+`core/refresh/carrier*.go`). Where they differ, the code is right.
+
+### 7.1 When the ladder runs
+
+Only from the two walks nobody scheduled: the engine's failure walk
+after a route dies, and the person's "Check for a new address". Never
+from the scheduled poll, never through a tunnel. The ladder runs only
+after the ordinary walk (the mirrors in random order, then the Apps
+Script door through the Google front) found no verified document, and
+only while no route is up: its dialer refuses every dial once one comes
+up, and the ladder asks before each host and stops (with no strike) when
+one is.
+
+A pack whose routes hold no update secret or no carriers member (a file
+made before a note switch was ready) gets no ladder walk at all.
+
+### 7.2 Order and limits of one walk
+
+Rung order 1 (git tag) → 2 (Google front doors) → 4 (other readers of
+the same write) → 3 (DNS). Rung 0 is the engine's connect ladder, rung 5
+the ordinary walk before it; rung 6 is not built.
+
+Per walk, per pack: at most 8 TCP connections and 6 DNS questions (a
+carrier whose declared cost does not fit what is left is skipped),
+120 seconds, one carrier per class, one reader of rung 4 (chosen from
+the update secret, a device salt and the UTC day), at most two
+connections to Google's front counting the Apps Script door, a gap of 2
+to 10 seconds between hosts. It stops at the first note that verifies as
+newer. A micro-only carrier is not asked when every sealed route already
+holds its key.
+
+### 7.3 Strikes
+
+A class that failed on the network twice (`ladderStrikes`) is skipped
+there for 6 hours (`ladderStrikeHold`). An answer clears its strikes.
+The record is per device, not per pack: a class blocked on a network is
+blocked for every pack. The person's button asks a struck class anyway.
+
+### 7.4 The drill ("Test the backup update routes")
+
+A walk the person starts for one pack. It skips the ordinary mirrors and
+runs only the ladder, with three differences: it asks every class it
+may instead of stopping at the first note; it ignores the strike hold
+(a failure still counts as a strike, an answer still clears one) and
+asks a micro-only carrier even when every route holds the key; and it
+runs at most once every 10 minutes per pack (`DrillFloor`). A note it
+finds that verifies as newer is applied exactly as on any walk; when
+several classes bring one, the highest sequence wins. It never runs while
+a route is up.
+
+Per class it returns one word (reached, verified, nothing_new, failed,
+skipped) and, for skipped, a reason (not_in_file, no_resolver, budget,
+route_up, not_held). The screen turns these into "Works", "Answered,
+nothing new", "Did not answer" and "Not available here".
+
+### 7.5 What is trusted, what is recorded
+
+Nothing is trusted because of where it came from. A micro note is used
+only if the route's signed sealed standby matches it, and then only
+offered to the engine's standby-key store, which checks it against every
+held route. A full note goes through the same checks as a mirror's
+document (signature chain, pinned publisher, pack id, sequence high-water
+mark, expiry).
+
+Recorded: per class one coarse word, in the walk's result and as an
+audit row `update_ladder` `<class>:<word>`. Never a host, a repository,
+a zone, a note name or an address.
+
+### 7.6 The Go proxies never forget a version
+
+`proxy.golang.org`, `goproxy.cn` and `goproxy.io` keep every version of
+a module they ever saw; the 40-tag prune of §4.7 removes tags from
+GitHub, not from them. A reader takes at most 64 KiB of a version list
+(`noteIndexMax`, `core/refresh/carrier_gittag.go`). A list past that is
+read as "nothing new", with no strike (`carrier_goproxy.go`). So once a
+relay's repository has more versions than fit in 64 KiB (roughly 1,900
+tags of the form of §4.3, about 34 bytes a line), the Go-proxy readers of that
+repository stop finding new notes for good, and only a new repository
+brings them back. The GitHub reader and jsDelivr are not affected.
+

@@ -162,6 +162,15 @@ exact call sites are in FINDINGS CEN-O1.
 
 ### Serving rows 5–7 needs a re-release, and rows 6–7 need a FRESH relay
 
+**Update 2026-12-05.** The re-release happened. relay-v1.5.1 put
+shadowsocks, anytls and tuic on the box (`tools/release/README.md`,
+"What relay-v1.5.1 carries", F-002), and relay-v1.6.0, the release
+pinned today, keeps them. A relay set up from relay-v1.5.1 or later
+serves them when the publisher turns them on at setup ("More ways to
+connect"; tuic is opt-in at setup only). A relay set up before
+relay-v1.5.1 still does not; only a fresh setup gives it them. The text
+below is as written before the release.
+
 Rows 5, 6 and 7 (`tuic`, `shadowsocks`, `anytls`) say "yes" about the
 CODE. No relay in the field serves any of them today, and the gap is
 not a deploy:

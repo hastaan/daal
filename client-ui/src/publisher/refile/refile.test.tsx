@@ -106,11 +106,17 @@ describe('when it is offered', () => {
         const onOpen = vi.fn();
         const onDismiss = vi.fn();
         const m = await rig.mount(<RefileOffer t={t} onOpen={onOpen} onDismiss={onDismiss} />);
-        expect(m.container.textContent).toContain('So the standby code stays useless to anyone else.');
+        expect(byAttr(m.container, 'data-testid', 'refile-offer-line')?.textContent).toBe(en['pub.refile.why']);
+        expect(m.container.textContent).toBe(`${en['pub.refile.why']}${en['pub.refile.menu']}${en['pub.refile.offer.later']}`);
         await rig.click(btn(m.container, 'refile-later'));
         expect(onDismiss).toHaveBeenCalledOnce();
         await rig.click(btn(m.container, 'refile-open'));
         expect(onOpen).toHaveBeenCalledOnce();
+    });
+
+    it('the card follows the real reason', async () => {
+        const m = await rig.mount(<RefileOffer t={t} reason="updates" onOpen={vi.fn()} onDismiss={vi.fn()} />);
+        expect(byAttr(m.container, 'data-testid', 'refile-offer-line')?.textContent).toBe(en['pub.refile.why.updates']);
     });
 });
 
@@ -181,9 +187,7 @@ describe('the sheet', () => {
         expect(calls.filter((c) => c.cmd === 'wizard_refile_people')).toHaveLength(made);
         // Done with one unsent: one line, the sheet stays.
         await rig.click(btn(again.container, 'refile-done'));
-        expect(byAttr(again.container, 'data-testid', 'refile-unsent')?.textContent).toBe(
-            en['pub.refile.unsent'].replace('{n}', '1'),
-        );
+        expect(byAttr(again.container, 'data-testid', 'refile-unsent')?.textContent).toBe(en['pub.refile.unsent.one']);
         expect(stageOf(again.container)).toBe('list');
         // Making them again sits behind the same question.
         await rig.click(btn(again.container, 'refile-again'));
@@ -196,9 +200,9 @@ describe('the sheet', () => {
                 <RefileSheet t={t} operatorId={1} relayName="Pars" people={['Person 2']} reason="updates" onClose={vi.fn()} />
             </DensityProvider>,
         );
-        expect(m.container.textContent).toContain(en['pub.refile.why.updates']);
+        // The reason, by reason, under the one Details.
+        expect(byAttr(m.container, 'data-testid', 'refile-why')?.textContent).toBe(en['pub.refile.why.updates']);
         expect(m.container.textContent).not.toContain(en['pub.refile.why']);
-        expect(m.container.textContent).toContain(en['pub.refile.old_stop']);
     });
 
     it('asks first, with why and the cost, and touches the relay only on "Make new files"', async () => {
@@ -206,8 +210,15 @@ describe('the sheet', () => {
         expect(stageOf(m.container)).toBe('ask');
         const text = m.container.textContent ?? '';
         expect(text).toContain(en['pub.refile.why']);
-        expect(text).toContain(en['pub.refile.old_stop']);
-        expect(byAttr(m.container, 'data-testid', 'refile-count')?.textContent).toBe('For one person');
+        // The one visible line: who loses the connection (floor 1).
+        expect(byAttr(m.container, 'data-testid', 'refile-count')?.textContent).toBe(
+            '1 person loses the connection and needs a new file.',
+        );
+        // Why is under Details, closed.
+        const why = byAttr(m.container, 'data-testid', 'refile-why');
+        let up = why?.parentNode ?? null;
+        while (up && up.nodeName !== 'DETAILS') up = up.parentNode;
+        expect(up?.nodeName).toBe('DETAILS');
         expect(calls.filter((c) => c.cmd === 'wizard_refile_people')).toHaveLength(0);
         // No jargon in what the publisher reads.
         expect(text).not.toMatch(/generation|wrap|secret|re-key/i);
@@ -221,7 +232,8 @@ describe('the sheet', () => {
         expect(calls.find((c) => c.cmd === 'wizard_refile_people')?.args).toEqual({ operatorId: 1 });
         expect(onChanged).toHaveBeenCalled();
         expect(stageOf(m.container)).toBe('list');
-        expect(m.container.textContent).toContain(en['pub.refile.send_line']);
+        // No line over the rows: each row's buttons are the step.
+        expect(m.container.textContent).not.toContain(en['pub.refile.all_sent']);
         expect(btns(m.container, 'refile-qr')).toHaveLength(1);
         expect(byAttr(m.container, 'data-testid', 'refile-tick')).toBeNull();
         await rig.click(btn(m.container, 'refile-share'));
@@ -235,7 +247,9 @@ describe('the sheet', () => {
         const ids = Array.from({ length: 10 }, (_, i) => i + 2);
         refileAnswer = report(ids.map((id) => item(id)));
         const { m } = await mountSheet(ids.map((id) => `Person ${id}`));
-        expect(byAttr(m.container, 'data-testid', 'refile-count')?.textContent).toBe('For 10 people');
+        expect(byAttr(m.container, 'data-testid', 'refile-count')?.textContent).toBe(
+            '10 people lose the connection. Each needs a new file.',
+        );
         await rig.click(btn(m.container, 'refile-go'));
         await drain();
         expect(all(m.container, (n) => n.getAttribute('data-refile-person') !== null)).toHaveLength(10);
@@ -255,7 +269,6 @@ describe('the sheet', () => {
         await drain();
         const failed = byAttr(m.container, 'data-refile-person', 'Person 3');
         expect(failed?.getAttribute('data-refile-state')).toBe('failed');
-        expect(failed?.textContent).toContain(en['pub.refile.not_made']);
         expect(failed?.textContent).toContain(en['pub.renew.reason.relay_full']);
         expect(btns(m.container, 'refile-share')).toHaveLength(1);
         repackPath = '/stage/1.r3.sbpx';
@@ -275,7 +288,7 @@ describe('the sheet', () => {
         await rig.click(btn(m.container, 'refile-go'));
         await drain();
         expect(byAttr(m.container, 'data-testid', 'refile-removal-failed')?.textContent).toBe(
-            'Person 1 may still be able to connect: the relay did not confirm the removal.',
+            'Person 1 may still be able to connect.',
         );
         // «Try again» sends only the removals: no question, nobody re-keyed.
         const before = calls.filter((c) => c.cmd === 'wizard_refile_people').length;
@@ -369,6 +382,6 @@ describe('the words', () => {
             for (const ph of en[k].match(/\{[a-z]+\}/g) ?? []) expect(fa[k], k).toContain(ph);
             expect(fa[k], k).not.toMatch(/بزنید|[يك]/);
         }
-        expect(en['pub.refile.why']).toContain('so the standby code stays useless to anyone else');
+        expect(en['pub.refile.why']).toContain('standby code useless to anyone else');
     });
 });

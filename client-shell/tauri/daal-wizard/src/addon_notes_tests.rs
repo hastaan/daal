@@ -597,16 +597,16 @@ fn the_app_open_pass_writes_once_per_epoch_and_retries_a_failure() {
     gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
     let n = || calls(&seen, "note-gittag", "publish").len();
     assert_eq!(n(), 1);
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0 }, "written this epoch");
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0, packs_seen: 0 }, "written this epoch");
     assert_eq!(n(), 1);
 
     f.now.fetch_add(EPOCH_SECONDS, Ordering::SeqCst);
     *down.lock().unwrap() = true;
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 1 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 1, packs_seen: 0 });
     assert_eq!(tick(&f.ctx).unwrap().written, 0, "not straight away");
     *down.lock().unwrap() = false;
     f.now.fetch_add(RETRY_AFTER_SECONDS, Ordering::SeqCst);
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0, packs_seen: 0 });
     assert_eq!(n(), 3);
 }
 
@@ -857,4 +857,39 @@ fn each_attempt_logs_its_own_word() {
     );
     let row = addons::list(&f.ctx, op).unwrap().into_iter().find(|r| r.kind == AddonKind::Gittag).unwrap();
     assert_eq!(detail_of(&row).last_error, word);
+}
+
+/// Lane 2G (design-2G A1, D1): `tag_tried:false` on a failure line is a
+/// fact that the tag request was never sent, so the note cannot have
+/// reached a phone. `true`, or no member (an older helper), keeps the
+/// rule that a lost answer may have written it. A word that is already
+/// a refusal stays one whatever the member says.
+#[test]
+fn tag_tried_false_is_a_fact_and_its_absence_is_not() {
+    let verb = |code: &str, tried: Option<bool>| {
+        let mut answer = serde_json::json!({"ok":false,"verb":"publish","code":code});
+        if let Some(t) = tried {
+            answer["tag_tried"] = serde_json::json!(t);
+        }
+        NoteFail::Verb { rc: 1, answer, crashed: false }
+    };
+    assert!(!verb("network", Some(false)).gittag_may_have_written());
+    assert!(verb("network", Some(true)).gittag_may_have_written());
+    assert!(verb("network", None).gittag_may_have_written());
+    assert!(!verb("github", Some(false)).gittag_may_have_written());
+    assert!(verb("github", None).gittag_may_have_written());
+    assert!(!verb("rate_limited", Some(true)).gittag_may_have_written());
+    assert!(!verb("seq_behind", Some(false)).gittag_may_have_written());
+}
+
+/// Review G-7: exit 2 with no answer is a usage error (surely nothing
+/// written), but a Go panic exits 2 with no answer too, after code that
+/// may have made the tag. The crash text decides.
+#[test]
+fn a_crashed_gittag_helper_with_exit_2_may_have_written() {
+    let usage = NoteFail::Verb { rc: 2, answer: serde_json::json!({}), crashed: false };
+    assert!(!usage.gittag_may_have_written());
+    let stderr = "panic: runtime error: index out of range [3] with length 3\n\ngoroutine 1 [running]:\nmain.pruneNoteTags()\n";
+    let crashed = NoteFail::Verb { rc: 2, answer: serde_json::json!({}), crashed: crate::freshness::go_helper_crashed(stderr) };
+    assert!(crashed.gittag_may_have_written());
 }

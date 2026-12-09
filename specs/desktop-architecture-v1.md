@@ -2,8 +2,14 @@
 
 ## Status
 
-**Phase 1.5B.** Implemented in `client-shell/tauri/`. Linux + Windows are
-shipping targets; macOS is a CI-matrix entry only.
+**Phase 1.5B.** Implemented in `client-shell/tauri/`. Linux + Windows were
+the shipping targets; macOS was a CI-matrix entry only.
+
+> **2026-12-05.** No desktop build is released or built by CI. The
+> AppVeyor pipeline that built the Windows and macOS installers (and the
+> iOS one) is removed (owner's decision 6, finish plan wave 2); the only
+> CI is `.github/workflows/gate.yml`, which runs the tests. The
+> `appveyor.yml` lines cited below are history.
 
 > **THE DESKTOP HAS NO DATA PLANE TODAY.** Every way the desktop engine
 > is actually built compiles `./cmd/libdaalcore` with `-tags cshared`

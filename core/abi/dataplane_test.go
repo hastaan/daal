@@ -12,8 +12,8 @@ import (
 // than let engine.Stub publish a "Connected" event nothing produced.
 //
 // This is the regression for the desktop's most dangerous failure
-// mode: `daal build` and both AppVeyor desktop jobs compile
-// ./cmd/libdaalcore with `-tags cshared` and no `singbox`, so the
+// mode: `daal build` (and, until wave 2, the AppVeyor desktop jobs)
+// compile ./cmd/libdaalcore with `-tags cshared` and no `singbox`, so the
 // shipped desktop binary took this exact path and the GUI rendered
 // "Connected · Routing" with traffic in the clear.
 func TestSetRoute_FailsClosedWithoutDataPlane(t *testing.T) {

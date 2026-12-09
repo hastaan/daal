@@ -227,8 +227,9 @@ irreversible. The wipe primitive is the same routestore
 - `core/pathmanager/network_test.go` — per-network escalation,
   roam-reset, `SkippedFamilies` projection, `NextRoute` wiring.
 - `core/abi/network.go`, `core/abi/network_export.go`,
-  `core/abi/network_gomobile.go`, `core/abi/network_test.go` — ABI
-  surface for `engine_network_changed`.
+  `core/abi/network_test.go` — ABI surface for `engine_network_changed`.
+  (`core/abi/network_gomobile.go` was removed with the gomobile facade,
+  finish plan wave 2.)
 - `core/abi/abi.go` — `Init` seeds `SentinelUnset`; `Shutdown`
   resets the netmem singleton; `ExportDiagnostics` widens with
   `current_network_id`.

@@ -3,7 +3,7 @@
 //
 // Someone ran the network test and sent a `net-xxxxxxxx.dat`. This
 // opens it with the report key on this phone and says, per stage, what
-// went through and what was stopped, and how — in words, with the
+// went through: the answers in words, every raw row under Details, the
 // closed codes kept for "Copy as text".
 //
 // A report is UNTRUSTED (anyone with the address can make one): only
@@ -17,12 +17,12 @@ import { PickedFile } from '../recipient/recipientCommands';
 import { abortKey } from '../lib/netTest';
 import {
     STAGES,
-    answerKey,
+    findingAnswerKey,
+    findingLabelKey,
     findingTone,
     openFailureKey,
     parseReport,
     probeKey,
-    questionKey,
     reportText,
     resultKey,
     resultTone,
@@ -31,6 +31,7 @@ import {
 } from './reportView';
 import type { ReportView } from './reportView';
 import { writeClipboardText } from '../lib/clipboard';
+import { WhatIsThis } from './Disclosure';
 
 export interface ReportApi {
     /** A file the person picked, staged; null when they picked none. */
@@ -102,7 +103,6 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
             <div style={{ display: 'grid', gap: 14 }} data-testid="report-viewer">
                 {!report && (
                     <>
-                        <p style={{ ...SUB, color: 'var(--fg)', fontSize: 14 }}>{t('pub.report.pick')}</p>
                         {failure && (
                             <p role="alert" data-testid="report-failure" style={{ ...SUB, color: 'var(--red)' }}>
                                 {failure}
@@ -113,7 +113,6 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                 {busy ? t('pub.report.opening') : t('pub.report.pick.go')}
                             </Button>
                         </div>
-                        <p style={SUB}>{t('pub.testRelay.what.untrusted')}</p>
                     </>
                 )}
 
@@ -129,15 +128,12 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                     <bdi dir="ltr">{report.hour.replace('T', ' ').replace(':00Z', ':00 UTC')}</bdi>
                                 </div>
                             )}
-                            <div style={SUB}>
-                                {t(report.complete ? 'netTest.report.complete' : 'netTest.report.incomplete')}
-                                {why ? ` — ${t(why)}` : ''}
-                            </div>
+                            {/* Only an early stop is news; a finished test says nothing. */}
+                            {!report.complete && <div style={SUB}>{t('netTest.report.incomplete')}</div>}
                         </div>
 
                         {report.findings.length > 0 && (
                             <section style={{ display: 'grid', gap: 6 }} data-testid="report-findings">
-                                <h3 style={H3}>{t('netTest.report.findings')}</h3>
                                 {report.findings.map((f) => (
                                     <div key={f.question} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                                         <span style={{ paddingBlockStart: 2, flexShrink: 0 }}>
@@ -147,61 +143,13 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                             />
                                         </span>
                                         <span style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--fg)' }}>
-                                            {t(questionKey(f.question))}
-                                            <span style={{ color: 'var(--muted)' }}> · {t(answerKey(f.answer))}</span>
+                                            {t(findingLabelKey(f.question))}
+                                            <span style={{ color: 'var(--muted)' }}> · {t(findingAnswerKey(f))}</span>
                                         </span>
                                     </div>
                                 ))}
                             </section>
                         )}
-
-                        {STAGES.map((st) => {
-                            const ps = report.probes.filter((p) => stageOf(p) === st);
-                            if (ps.length === 0) return null;
-                            return (
-                                <section key={st} style={{ display: 'grid', gap: 6 }} data-testid={`report-stage-${st}`}>
-                                    <h3 style={H3}>{t(`netTest.stage.${st}`)}</h3>
-                                    {ps.map((p, i) => {
-                                        const tone = resultTone(p.result, p.name);
-                                        return (
-                                            <div
-                                                key={`${p.id}-${p.variant}-${i}`}
-                                                style={{
-                                                    display: 'flex',
-                                                    gap: 8,
-                                                    alignItems: 'flex-start',
-                                                    paddingBlock: 4,
-                                                    borderBlockEnd: '1px solid var(--line-soft)',
-                                                }}
-                                            >
-                                                <span style={{ paddingBlockStart: 2, flexShrink: 0 }}>
-                                                    <StateIcon state={tone === 'good' ? 'ok' : tone === 'bad' ? 'bad' : 'none'} size={16} />
-                                                </span>
-                                                <span style={{ display: 'grid', gap: 1, minWidth: 0 }}>
-                                                    <span style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.45 }}>
-                                                        {t(probeKey(p.name))}
-                                                        {shownVariant(p.variant) && (
-                                                            <>
-                                                                {' '}
-                                                                <bdi
-                                                                    dir="ltr"
-                                                                    style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}
-                                                                >
-                                                                    {shownVariant(p.variant)}
-                                                                </bdi>
-                                                            </>
-                                                        )}
-                                                    </span>
-                                                    <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
-                                                        {t(resultKey(p.result))}
-                                                    </span>
-                                                </span>
-                                            </div>
-                                        );
-                                    })}
-                                </section>
-                            );
-                        })}
 
                         {report.notes.trim() !== '' && (
                             <section style={{ display: 'grid', gap: 6 }}>
@@ -214,6 +162,73 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                 </div>
                             </section>
                         )}
+
+                        {/* The raw rows, whole, under the one Details (the
+                            stop reason as its code: its sentence was
+                            written for the person who ran the test). */}
+                        <WhatIsThis label={t('ui.details')} dataButton="report-details">
+                            <div style={{ display: 'grid', gap: 14 }}>
+                                {/* Where it applies: anyone with the file
+                                    can make a report (OE2-22). */}
+                                <p style={SUB} data-testid="report-untrusted">
+                                    {t('pub.testRelay.what.untrusted')}
+                                </p>
+                                {why && (
+                                    <div style={SUB} data-testid="report-abort">
+                                        <bdi dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                                            {report.abortReason}
+                                        </bdi>
+                                    </div>
+                                )}
+                                {STAGES.map((st) => {
+                                    const ps = report.probes.filter((p) => stageOf(p) === st);
+                                    if (ps.length === 0) return null;
+                                    return (
+                                        <section key={st} style={{ display: 'grid', gap: 6 }} data-testid={`report-stage-${st}`}>
+                                            <h3 style={H3}>{t(`netTest.stage.${st}`)}</h3>
+                                            {ps.map((p, i) => {
+                                                const tone = resultTone(p.result, p.name);
+                                                return (
+                                                    <div
+                                                        key={`${p.id}-${p.variant}-${i}`}
+                                                        style={{
+                                                            display: 'flex',
+                                                            gap: 8,
+                                                            alignItems: 'flex-start',
+                                                            paddingBlock: 4,
+                                                            borderBlockEnd: '1px solid var(--line-soft)',
+                                                        }}
+                                                    >
+                                                        <span style={{ paddingBlockStart: 2, flexShrink: 0 }}>
+                                                            <StateIcon state={tone === 'good' ? 'ok' : tone === 'bad' ? 'bad' : 'none'} size={16} />
+                                                        </span>
+                                                        <span style={{ display: 'grid', gap: 1, minWidth: 0 }}>
+                                                            <span style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.45 }}>
+                                                                {t(probeKey(p.name))}
+                                                                {shownVariant(p.variant) && (
+                                                                    <>
+                                                                        {' '}
+                                                                        <bdi
+                                                                            dir="ltr"
+                                                                            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}
+                                                                        >
+                                                                            {shownVariant(p.variant)}
+                                                                        </bdi>
+                                                                    </>
+                                                                )}
+                                                            </span>
+                                                            <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
+                                                                {t(resultKey(p.result))}
+                                                            </span>
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </section>
+                                    );
+                                })}
+                            </div>
+                        </WhatIsThis>
 
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <Button leading="copy" dataButton="report-copy" onClick={() => void copy()}>

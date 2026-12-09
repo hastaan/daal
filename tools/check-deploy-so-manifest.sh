@@ -26,8 +26,20 @@
 # manifest entry that was since deleted. Deletions are rare and this
 # check is deliberately the cheap direction.)
 #
+# THE VERBS (PA-6)
+# ---------------
+# The pins say nothing about verbs. A helper built before a new verb was
+# added, with the same pins, answers that verb with "unknown subcommand",
+# and the person sees only that something failed (Try again cannot
+# release a reserved address, say). Every verb of the dispatch switch in
+# publisher/deploy/cli/cli.go (func Run) is a string literal in the
+# binary, so each must appear in the .so. Like the pins this is the cheap
+# direction: it proves a verb is missing, not that one works.
+#
 # Exit 0 and skip when no .so has been built — a source checkout that
-# has never run the Android build is not broken.
+# has never run the Android build is not broken. With DAAL_ANDROID_ABIS
+# set (tools/release/build-apk.sh sets it), only those ABIs are checked
+# and a missing helper in one of them fails.
 #
 # THE REST OF THE SET
 # -------------------
@@ -67,9 +79,55 @@ if [ "${#PINS[@]}" -eq 0 ]; then
     exit 1
 fi
 
+# The verbs of the dispatch switch in Run(): one quoted name per case
+# line, up to its default branch. Help aliases ("-h", "--help", "help")
+# share a line and are left out.
+VERB_SRC="publisher/deploy/cli/cli.go"
+mapfile -t VERBS < <(
+    awk '/^func Run\(/ { inrun = 1; next }
+         inrun && /^[[:space:]]*default:/ { exit }
+         inrun && /^[[:space:]]*case "[a-z0-9-]+":[[:space:]]*$/ {
+             v = $0; sub(/^[[:space:]]*case "/, "", v); sub(/":.*$/, "", v); print v
+         }' "$VERB_SRC" 2>/dev/null | sort -u
+)
+# Fewer than this means the parse broke (the switch was moved or
+# reshaped), and the check would pass with nothing to compare.
+if [ "${#VERBS[@]}" -lt 20 ] || ! printf '%s\n' "${VERBS[@]}" | grep -qx 'sign-freshness'; then
+    echo "[check-deploy-so-manifest] FATAL: could not read the verb list out of $VERB_SRC (found ${#VERBS[@]}); fix the parse in this script" >&2
+    exit 1
+fi
+
+# Wave 2 markers. The wizard reads `tag_tried` on a failed note write to
+# know whether the note may have been written, and passes --keep-fip-id
+# to standby add and remove while an old address is kept. A helper built
+# before wave 2 has every verb above but neither of these, so every
+# standby add or remove would fail and every note failure would read as
+# "may have been written". Each must still be in the Go source, so a
+# rename here cannot leave the check passing on nothing.
+MARKERS=(tag_tried keep-fip-id)
+for m in "${MARKERS[@]}"; do
+    if ! grep -rqF -- "\"$m" publisher/deploy/cli publisher/deploy/freshness --include='*.go'; then
+        echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2
+        exit 1
+    fi
+done
+
 # Only the jniLibs copies are the build INPUT that ships. The Gradle
 # intermediates under app/build/ are derived and get regenerated.
-mapfile -t SOS < <(find "$JNILIBS" -name libdaal_deploy.so -type f 2>/dev/null | sort)
+ABIS="$(printf '%s' "${DAAL_ANDROID_ABIS:-}" | tr ',' ' ' | xargs)"
+if [ -n "$ABIS" ]; then
+    SOS=()
+    for abi in $ABIS; do
+        if [ -f "$JNILIBS/$abi/libdaal_deploy.so" ]; then
+            SOS+=("$JNILIBS/$abi/libdaal_deploy.so")
+        else
+            echo "[check-deploy-so-manifest] FAIL: $abi: no libdaal_deploy.so under $JNILIBS/$abi, and an APK for $abi is being built. Build it with tools/build-deploy-android.sh" >&2
+            exit 1
+        fi
+    done
+else
+    mapfile -t SOS < <(find "$JNILIBS" -name libdaal_deploy.so -type f 2>/dev/null | sort)
+fi
 
 if [ "${#SOS[@]}" -eq 0 ]; then
     echo "[check-deploy-so-manifest] no libdaal_deploy.so under $JNILIBS — skipping"
@@ -87,17 +145,29 @@ for so in "${SOS[@]}"; do
         echo "[check-deploy-so-manifest] FAIL: $so has no sign-freshness verb (built before wave 1). Rebuild it with tools/build-deploy-android.sh"
         missing=$((missing + 1))
     fi
+    for m in "${MARKERS[@]}"; do
+        if ! grep -a -F -q -- "$m" "$so"; then
+            echo "[check-deploy-so-manifest] FAIL: $so has no $m (built before wave 2). Rebuild it with tools/build-deploy-android.sh"
+            missing=$((missing + 1))
+        fi
+    done
     for pin in "${PINS[@]}"; do
         if ! grep -a -F -q "$pin" "$so"; then
             echo "[check-deploy-so-manifest] FAIL: $so is missing pin $pin"
             missing=$((missing + 1))
         fi
     done
+    for verb in "${VERBS[@]}"; do
+        if ! grep -a -F -q "$verb" "$so"; then
+            echo "[check-deploy-so-manifest] FAIL: $so has no verb $verb (built before it was added)"
+            missing=$((missing + 1))
+        fi
+    done
     if [ "$missing" -ne 0 ]; then
-        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins absent or no sign-freshness verb)"
+        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins or verbs absent)"
         violations=$((violations + 1))
     else
-        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins"
+        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins, all ${#VERBS[@]} verbs and the wave 2 markers"
     fi
 done
 
@@ -106,9 +176,9 @@ if [ "$violations" -ne 0 ]; then
 
 ERROR: a shipped libdaal_deploy.so is stale. Either it does not match
 publisher/deploy/cloudinit/artifacts.go, and an APK built from this tree
-would provision relays from a stale artefact manifest, or it has no
-sign-freshness verb, and a relay with no update mirror cannot sign its
-note.
+would provision relays from a stale artefact manifest, or it lacks a verb
+of publisher/deploy/cli/cli.go (sign-freshness, say), and the app would
+get "unknown subcommand" where it expects an answer.
 
 Fix: ANDROID_NDK_HOME=... bash tools/build-deploy-android.sh
 MSG

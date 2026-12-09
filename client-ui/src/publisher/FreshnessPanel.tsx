@@ -58,7 +58,18 @@ import { formatDate } from '../lib/format';
 import type { Locale } from '../lib/i18n';
 import { ActionButton } from './useAction';
 import type { Action } from './useAction';
-import { failureBlock } from './failureText';
+import { failureKey, packSeenKey, rawErrorText } from './failureText';
+
+/** A failure as the page draws it: one plain line, the raw text for the
+ *  page's one fold. */
+interface PageFailure {
+    line: string;
+    raw: string;
+}
+
+function pageFailure(t: (k: string) => string, e: unknown): PageFailure {
+    return { line: t(failureKey(e)), raw: rawErrorText(e) };
+}
 
 interface Props {
     t: (k: string) => string;
@@ -104,7 +115,7 @@ export function providerKey(kind: string): string {
 export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     const locale = useLocale();
     const [status, setStatus] = useState<FreshnessStatus | null>(null);
-    const [err, setErr] = useState<string | null>(null);
+    const [err, setErr] = useState<PageFailure | null>(null);
     const [report, setReport] = useState<PublishReport | null>(null);
     const [showAdd, setShowAdd] = useState(false);
     const [packUrlDraft, setPackUrlDraft] = useState('');
@@ -124,7 +135,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
             setPackUrlDraft(s.pack_url);
             setErr(null);
         } catch (e) {
-            setErr(failureBlock(t, e));
+            setErr(pageFailure(t, e));
         }
         setNoteRow(await readNoteRow(operatorId));
     }, [operatorId, t]);
@@ -157,36 +168,14 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
         const r = await action.run(
             'fresh:publish',
             () => Wizard.publishFreshness(operatorId),
-            // The per-company report below is the result; the banner
-            // carries its headline so it is seen wherever the page is
-            // scrolled.
+            // The result card below is the result (CALM-TEXT: said once,
+            // not again in the banner); the banner is for a send that threw.
             { ok: null, fail: t('pub.fb.publish.fail') },
         );
         if (r.ok) {
             setReport(r.value);
-            const written = noteOnly(r.value) ? noteWrittenSince(await readNoteRow(operatorId), startedAt) : null;
+            const written = noteOnly(r.value) ? await noteWrittenBy(r.value, operatorId, startedAt) : null;
             setNoteWritten(written);
-            if (r.value.blocked_reason) {
-                action.report('fresh:publish', 'fail', t(blockedKey(r.value)));
-            } else if (noteOnly(r.value) && noAddress) {
-                // L8: a relay with no refresh address at all. A note
-                // signed and written is the normal good result; one that
-                // was not written says so and where to look.
-                action.report(
-                    'fresh:publish',
-                    written ? 'ok' : 'fail',
-                    t(written ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written'),
-                );
-            } else if (noteOnly(r.value)) {
-                // Not green: no refresh address took anything (rule 1:
-                // green only from a provider's 2xx), and the person still
-                // has a step left on this page.
-                action.report('fresh:publish', 'fail', t('pub.fresh.result.note_only'));
-            } else if (r.value.succeeded >= r.value.min_mirrors) {
-                action.report('fresh:publish', 'ok', t('pub.fresh.result.ok'));
-            } else {
-                action.report('fresh:publish', 'fail', t('pub.fresh.result.degraded'));
-            }
         }
         if (r.ran) await reload();
     };
@@ -194,8 +183,8 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     const onDelete = async (id: number) => {
         if (action.busy !== null) return;
         const yes = await confirm.ask({
-            title: t('pub.keep.remove_address'),
-            body: t('pub.fresh.remove.confirm'),
+            title: t('pub.fresh.remove.confirm'),
+            body: null,
             confirmLabel: t('pub.keep.remove_address'),
             cancelLabel: t('common.cancel'),
             danger: true,
@@ -221,6 +210,19 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     // a relay with no refresh address.
     const noteSwitchOn = noteRow?.state === 'ready';
     const googleOnly = status?.google_only === true;
+    // The «Send the update» row (the only Send button).
+    const sendRow = !!status && (enough || (noAddress && noteSwitchOn));
+    // Under it, before a send and after one alike, the one step only the
+    // person can do outside Daal, with ordinary update addresses only
+    // (floor 7, review PV-04); not under a result that already says to add
+    // the download address (lead ruling B). Nor under a send that has just
+    // seen the file there ("The relay's file is at your download address."):
+    // the step is done, and saying it again would contradict that line.
+    const sendStep =
+        enough &&
+        !googleOnly &&
+        !(report && ADDRESS_STEPS.has(reportStepKey(report, noAddress) ?? '')) &&
+        report?.pack_seen !== 'yes';
 
     // THE ONE LINE. Computed from the signed file people hold, never
     // from what is configured — and "could not check" is its own
@@ -238,43 +240,12 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     return (
         <div style={{ display: 'grid', gap: 12 }} data-testid="keep-page">
             <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--fg)' }}>{summary}</div>
-            {/* MUST KEEP 14, visible above the forms: switching this on
-                makes the readership countable at a hosting company. */}
-            <div
-                data-testid="keep-privacy"
-                style={{
-                    fontSize: 13,
-                    lineHeight: 1.55,
-                    color: 'var(--fg)',
-                    borderInlineStart: '3px solid var(--amber)',
-                    paddingInlineStart: 10,
-                }}
-            >
-                <div style={{ fontWeight: 600 }}>{t('pub.fresh.privacy.title')}</div>
-                {/* The two facts, in view; the reasoning behind Details. */}
-                <div>{t('pub.fresh.privacy.line')}</div>
-                <div>{t('pub.fresh.privacy.key_line')}</div>
-                <WhatIsThis label={t('ui.details')} dataButton="keep-privacy-details">
-                    <div>{t('pub.fresh.privacy.body')}</div>
-                </WhatIsThis>
-            </div>
-            <WhatIsThis label={t('pub.what')}>
-                <div>{t('pub.keep.what')}</div>
-                <div>{t('pub.fresh.none.body')}</div>
-            </WhatIsThis>
 
             {!status && err && (
                 <Card>
                     <div style={{ display: 'grid', gap: 8 }}>
-                        <div
-                            style={{
-                                color: 'var(--red)',
-                                fontSize: 12,
-                                whiteSpace: 'pre-line',
-                                lineHeight: 1.5,
-                            }}
-                        >
-                            {err}
+                        <div data-testid="keep-load-failed" style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
+                            {err.line}
                         </div>
                         <div>
                             <Button variant="secondary" onClick={() => void reload()}>
@@ -287,60 +258,12 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
 
             {status && (
             <Card>
-                {/* ---- What the files people already hold can do. This
-                    is FIRST because it is the only line that answers
-                    "do I still need to walk files around?", and it is
-                    computed from the signed pack, never from the list
-                    below it. ---- */}
-                <ListRow
-                    wrapSubtitle
-                    title={
-                        packCanHeal
-                            ? t('pub.fresh.pack.healing')
-                            : noteHeals
-                              ? t('pub.fresh.pack.note_healing')
-                              : t('pub.fresh.pack.not_healing')
-                    }
-                    subtitle={
-                        packCanHeal
-                            ? status.mirrors_in_pack.length === 1
-                                ? t('pub.fresh.pack.healing.body.one')
-                                : t('pub.fresh.pack.healing.body').replace(
-                                      '{count}',
-                                      String(status.mirrors_in_pack.length),
-                                  )
-                            : noteHeals
-                              ? t('pub.fresh.pack.note_healing.body')
-                              : status.pack_signed_at_unix
-                              ? t('pub.fresh.pack.not_healing.body_dated').replace(
-                                    '{date}',
-                                    dayLabel(status.pack_signed_at_unix, locale),
-                                )
-                              : t('pub.fresh.pack.not_healing.body')
-                    }
-                />
-
-                {/* ---- The intent-vs-reality warning. Shown whenever
-                    fewer than the floor of DISTINCT providers exist,
-                    including the "exactly one" case, which is the one
-                    that feels done and is not. ---- */}
-                {!enough && (
-                    <ListRow
-                        wrapSubtitle
-                        title={
-                            status.distinct_providers === 0
-                                ? t('pub.fresh.none.title')
-                                : t('pub.fresh.single.title')
-                        }
-                        subtitle={
-                            // The explanation of what a refresh address
-                            // IS sits behind "What is this?" above; it
-                            // is not said a second time here.
-                            status.distinct_providers === 0
-                                ? t('pub.fresh.none.short')
-                                : t('pub.fresh.single.body')
-                        }
-                    />
+                {/* ---- People's files do not name enough update addresses
+                    although enough are set up: everyone needs a new file.
+                    The other states are the one line at the top; with too
+                    few addresses the count row says what is missing. ---- */}
+                {!packCanHeal && !noteHeals && enough && (
+                    <ListRow wrapSubtitle title={t('pub.fresh.pack.not_healing')} />
                 )}
 
                 {/* ---- Where the rebuilt pack will be downloadable.
@@ -377,11 +300,9 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                         </span>
                     }
                 />
-                <WhatIsThis label={t('pub.fresh.pack_url.what.label')}>
-                    <div>{t('pub.fresh.pack_url.what')}</div>
-                </WhatIsThis>
 
-                {/* ---- The mirrors themselves. ---- */}
+                {/* ---- The mirrors themselves. A refused send's own words
+                    are in the page's Details, after the company. ---- */}
                 {status.endpoints.map((ep) => {
                     const never = ep.last_publish_at_unix === 0;
                     const tone = never ? 'neutral' : ep.last_publish_ok ? 'good' : 'bad';
@@ -394,15 +315,6 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                                 <span style={{ display: 'grid', gap: 3 }}>
                                     <span style={MONO}>{ep.public_url}</span>
                                     <span style={MONO}>{ep.target}</span>
-                                    {/* The provider's own words, verbatim.
-                                        "SignatureDoesNotMatch" is worth an
-                                        hour of a publisher's life;
-                                        "publish failed" is worth none. */}
-                                    {!ep.last_publish_ok && !never && (
-                                        <span style={{ ...MONO, color: 'var(--red)' }}>
-                                            {ep.last_publish_detail}
-                                        </span>
-                                    )}
                                     {!ep.has_credential && (
                                         <span style={{ ...MONO, color: 'var(--amber)' }}>
                                             {t('pub.fresh.no_credential')}
@@ -410,7 +322,9 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                                     )}
                                 </span>
                             }
-                            meta={
+                            // The chip in the title's line: on a phone a
+                            // `meta` hangs under the button (CALM-TEXT 2).
+                            badge={
                                 <StatusPill tone={tone}>
                                     {never
                                         ? t('pub.fresh.state.never')
@@ -431,7 +345,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                                         variant="ghost"
                                         onClick={() => void onDelete(ep.id)}
                                     >
-                                        {t('pub.keep.remove_address')}
+                                        {t('common.remove')}
                                     </ActionButton>
                                 )
                             }
@@ -439,18 +353,15 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     );
                 })}
 
-                {/* ---- Adding one. Named in full — "Add a refresh
-                    address" — because the page's other add button adds
-                    a PERSON, and two buttons that differ by a noun
-                    nobody explained was the owner's exact complaint. ---- */}
+                {/* ---- How many update addresses, and «Add». ---- */}
                 <ListRow
                     wrapSubtitle
                     title={t('pub.keep.addresses.count')
                         .replace('{have}', num(locale, status.distinct_providers))
                         .replace('{need}', num(locale, status.min_mirrors))}
                     trailing={
-                        <Button variant="secondary" onClick={() => setShowAdd(true)}>
-                            {t('pub.fresh.add.title')}
+                        <Button variant="secondary" onClick={() => setShowAdd(true)} dataButton="keep-add-address">
+                            {t('pub.fresh.add.submit')}
                         </Button>
                     }
                     last={!enough}
@@ -462,23 +373,32 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     </p>
                 )}
 
-                {(enough || (noAddress && noteSwitchOn)) && (
+                {sendRow && (
                     <ListRow
                         wrapSubtitle
                         title={t('pub.fresh.publish.title')}
-                        subtitle={t(
-                            enough
-                                ? googleOnly
-                                    ? 'pub.fresh.publish.body_google'
-                                    : 'pub.fresh.publish.body'
-                                : 'pub.fresh.publish.body_note',
-                        )}
+                        // The result of the last send is this row's state
+                        // (CALM-TEXT 2). Under it, before a send and after
+                        // one alike, the one step only the person can do
+                        // outside Daal, with ordinary update addresses only
+                        // (floor 7, review PV-04).
+                        subtitle={
+                            report || sendStep ? (
+                                <span style={{ display: 'grid', gap: 4 }}>
+                                    {report && (
+                                        <PublishReportRows t={t} report={report} noAddress={noAddress} noteWritten={noteWritten} />
+                                    )}
+                                    {sendStep && <span data-testid="keep-send-step">{t('pub.fresh.publish.body')}</span>}
+                                </span>
+                            ) : undefined
+                        }
                         trailing={
                             <ActionButton
                                 action={action}
                                 k="fresh:publish"
                                 busyLabel={t('pub.fresh.publish.working')}
                                 onClick={() => void onPublish()}
+                                dataButton="keep-send"
                             >
                                 {t('pub.fresh.publish.action')}
                             </ActionButton>
@@ -489,28 +409,48 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
             </Card>
             )}
 
-            {/* ---- The result of the last publish, spelled out per
-                provider. Never collapsed into one line: "R2 took it and
-                GitHub refused" is the case the operator has to act on,
-                and it is neither a success nor a failure. ---- */}
-            {report && (
+            {/* ---- The result of the last send is the send row's state.
+                Each company's own result is the chip on its address row
+                after the reload; a refusing company's words are in the
+                page's Details. Should the send row be gone after the
+                reload, the result still shows, alone. ---- */}
+            {report && !sendRow && (
                 <Card>
                     <PublishReportRows t={t} report={report} noAddress={noAddress} noteWritten={noteWritten} />
                 </Card>
             )}
 
             {status && err && (
-                <div
-                    style={{
-                        color: 'var(--red)',
-                        fontSize: 12,
-                        whiteSpace: 'pre-line',
-                        lineHeight: 1.5,
-                    }}
-                >
-                    {err}
-                </div>
+                <div style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>{err.line}</div>
             )}
+
+            {/* ---- The page's one fold, last (CALM-TEXT, pattern H7): who
+                can see what, then data. MUST KEEP 14 moved here: the
+                same cost is said visibly on the «Add» sheet, where the
+                choice is made. ---- */}
+            <div data-testid="keep-privacy">
+                <WhatIsThis label={t('ui.details')} dataButton="keep-privacy-details">
+                    <div>{t('pub.fresh.privacy.line')}</div>
+                    <div>{t('pub.fresh.privacy.body')}</div>
+                    <div>{t('pub.fresh.privacy.key_line')}</div>
+                    {status?.endpoints
+                        .filter((ep) => !ep.last_publish_ok && ep.last_publish_at_unix !== 0 && ep.last_publish_detail)
+                        .map((ep) => (
+                            <div key={`ep-${ep.id}`} data-testid="keep-refused-detail" style={{ display: 'grid', gap: 2 }}>
+                                <span style={{ fontWeight: 600 }}>{t(providerKey(ep.kind))}</span>
+                                <span style={MONO} dir="ltr">
+                                    {ep.last_publish_detail}
+                                </span>
+                            </div>
+                        ))}
+                    {report && <ReportDetails t={t} report={report} />}
+                    {err?.raw && (
+                        <div style={MONO} dir="ltr">
+                            {err.raw}
+                        </div>
+                    )}
+                </WhatIsThis>
+            </div>
 
             {showAdd && status && (
                 <AddEndpointSheet
@@ -553,7 +493,7 @@ function AddEndpointSheet({
     );
     const [f, setF] = useState<FreshnessEndpointInput>({ kind: 'r2', public_url: '' });
     const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState<string | null>(null);
+    const [err, setErr] = useState<PageFailure | null>(null);
 
     const set = (k: keyof FreshnessEndpointInput, v: string) =>
         setF((prev) => ({ ...prev, [k]: v }));
@@ -565,7 +505,7 @@ function AddEndpointSheet({
             await Wizard.addFreshnessEndpoint(operatorId, { ...f, kind });
             onAdded();
         } catch (e) {
-            setErr(failureBlock(t, e));
+            setErr(pageFailure(t, e));
         } finally {
             setBusy(false);
         }
@@ -602,8 +542,6 @@ function AddEndpointSheet({
             }
         >
             <div style={{ display: 'grid', gap: 10 }}>
-                <div style={BODY}>{t('pub.fresh.add.body')}</div>
-
                 <label style={LABEL}>{t('pub.fresh.add.provider')}</label>
                 <span style={{ display: 'inline-flex', gap: 8 }}>
                     <Button
@@ -621,6 +559,11 @@ function AddEndpointSheet({
                         {t('pub.fresh.provider.ghpages')}
                     </Button>
                 </span>
+                {/* What the chosen company can see, said where the choice
+                    is made (pattern H7; MUST KEEP 14). */}
+                <div data-testid="keep-add-cost" style={BODY}>
+                    {t('pub.fresh.add.body')}
+                </div>
 
                 {field('pub.fresh.field.public_url', 'public_url', 'https://…/freshness.json')}
 
@@ -638,24 +581,22 @@ function AddEndpointSheet({
                         {field('pub.fresh.field.gh_repo', 'gh_repo')}
                         {field('pub.fresh.field.gh_path', 'gh_path', 'freshness.json')}
                         {field('pub.fresh.field.gh_branch', 'gh_branch', 'main')}
-                        {field('pub.fresh.field.gh_pat', 'gh_pat')}
+                        {field('pub.fresh.field.gh_pat', 'gh_pat', t('pub.fresh.field.gh_pat.needs'))}
                     </>
                 )}
 
-                <div style={{ ...BODY, color: 'var(--muted)' }}>
-                    {t('pub.fresh.add.credential_note')}
-                </div>
-
                 {err && (
-                    <div
-                        style={{
-                            color: 'var(--red)',
-                            fontSize: 12,
-                            whiteSpace: 'pre-line',
-                            lineHeight: 1.5,
-                        }}
-                    >
-                        {err}
+                    <div style={{ display: 'grid', gap: 2 }}>
+                        <div data-testid="keep-add-failed" style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
+                            {err.line}
+                        </div>
+                        {err.raw && (
+                            <WhatIsThis label={t('ui.details')} dataButton="keep-add-details">
+                                <div style={MONO} dir="ltr">
+                                    {err.raw}
+                                </div>
+                            </WhatIsThis>
+                        )}
                     </div>
                 )}
             </div>
@@ -664,14 +605,29 @@ function AddEndpointSheet({
 }
 
 
-/** The blocked sentence of a publish. `sign_failed` with the code
- *  `pack_missing` is not "try again in a little while": nothing retries
- *  it (L9, review S-11). */
-export function blockedKey(report: PublishReport): string {
+/** The reasons a send that did not run has a line for under its title
+ *  (CALM-TEXT). For `signed_pack_changed` it is a state line only: no
+ *  control re-signs a live relay, and a restore rolls back the whole
+ *  phone (review RR-02; handoff, keep item 6). */
+const BLOCKED_WITH_STEP = new Set(['no_pack_url', 'pack_too_big', 'too_few_providers', 'no_signed_pack', 'signed_pack_changed']);
+
+/** The step under «Update not sent», or null when there is none: the
+ *  title stands alone and «Send» is the retry; the reason word is in the
+ *  page's Details. `sign_failed` with the code `pack_missing` is not "try
+ *  again in a little while": nothing retries it (L9, review S-11). */
+export function blockedKey(report: PublishReport): string | null {
     if (report.blocked_reason === 'sign_failed' && report.note_sign_code === 'pack_missing') {
         return 'pub.addons.gittag.pack_missing';
     }
-    return `pub.fresh.blocked.${report.blocked_reason}`;
+    return BLOCKED_WITH_STEP.has(report.blocked_reason) ? `pub.fresh.blocked.${report.blocked_reason}` : null;
+}
+
+/** Whether this publish wrote the note. The report says it itself (A10,
+ *  PUB-4); an older app does not, and the row read after it stands in. */
+export async function noteWrittenBy(report: PublishReport, operatorId: number, since: number): Promise<boolean | null> {
+    // '' is no switch on: nothing to say from the report.
+    if (typeof report.note_outcome === 'string' && report.note_outcome !== '') return report.note_outcome === 'written';
+    return noteWrittenSince(await readNoteRow(operatorId), since);
 }
 
 /** The note was written by this publish: the row read after it says the
@@ -697,8 +653,11 @@ async function readNoteRow(operatorId: number): Promise<AddonRow | null> {
     }
 }
 
-/** The rows of the publish result card (the comment where the card is
- *  drawn says why they are never collapsed). */
+/** The result of the last send, as the state of the «Send the update»
+ *  row (CALM-TEXT 2): one state line, and under it the result's own step
+ *  when it has one. A note that failed beside a send that went out is a
+ *  second state line with its step. Each company's result is its address
+ *  row's chip after the reload, not a row here. */
 export function PublishReportRows({
     t,
     report,
@@ -721,87 +680,109 @@ export function PublishReportRows({
             : report.note_sign_code === 'pack_missing'
               ? t('pub.addons.gittag.pack_missing')
               : undefined;
-    return report.blocked_reason ? (
-        <ListRow
-            wrapSubtitle
-            title={t('pub.fresh.blocked.title')}
-            subtitle={t(blockedKey(report))}
-            last
-        />
-    ) : noteOnly(report) && noAddress ? (
-        // L8: no refresh address at all. The note is the whole result:
-        // written is the good result, not written says where to look.
-        <ListRow
-            wrapSubtitle
-            title={t(noteWritten ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written')}
-            trailing={noteWritten ? <StatusPill tone="good">{t('pub.fresh.state.accepted')}</StatusPill> : undefined}
-            last
-        />
-    ) : noteOnly(report) ? (
-        // No mirror took part: the note document for GitHub was
-        // signed alone. The blocked sentences are not repeated here:
-        // they say the note has nowhere to point, which is false for
-        // a notes-only document (§6.1 B6). What stopped the upload and
-        // what to do is the subtitle (S-10).
-        <ListRow
-            wrapSubtitle
-            title={t('pub.fresh.result.note_only')}
-            subtitle={
-                report.mirrors_skipped === 'no_pack_url' || report.mirrors_skipped === 'too_few_providers'
-                    ? t(`pub.fresh.skipped.${report.mirrors_skipped}`)
-                    : undefined
-            }
-            last
-        />
-    ) : (
-        <>
-            {report.note_sign_code ? (
-                <ListRow wrapSubtitle title={t('pub.fresh.result.note_failed')} subtitle={noteNext} />
-            ) : null}
-            <ListRow
-                wrapSubtitle
-                title={
-                    report.succeeded >= report.min_mirrors
-                        ? t('pub.fresh.result.ok')
-                        : t('pub.fresh.result.degraded')
-                }
-                subtitle={t('pub.fresh.result.count')
-                    .replace('{ok}', String(report.succeeded))
-                    .replace('{total}', String(report.results.length))
-                    .replace('{min}', String(report.min_mirrors))}
-                trailing={
-                    <StatusPill
-                        tone={
-                            report.succeeded >= report.min_mirrors
-                                ? 'good'
-                                : 'bad'
-                        }
-                    >
-                        {`${report.succeeded}/${report.results.length}`}
-                    </StatusPill>
-                }
-            />
-            {report.results.map((r, i) => (
-                <ListRow
-                    wrapSubtitle
-                    key={r.endpoint_id}
-                    title={t(providerKey(r.kind))}
-                    subtitle={
-                        <span style={{ ...MONO, color: r.ok ? undefined : 'var(--red)' }}>
-                            {r.ok ? r.url : r.detail}
-                        </span>
-                    }
-                    trailing={
-                        <StatusPill tone={r.ok ? 'good' : 'bad'}>
-                            {r.ok
-                                ? t('pub.fresh.state.accepted')
-                                : t('pub.fresh.state.refused_short')}
-                        </StatusPill>
-                    }
-                    last={i === report.results.length - 1}
-                />
+    const step = reportStepKey(report, noAddress);
+    // What the send saw at the download address: one line, nothing when
+    // it did not look (packseen D-P5).
+    const seenKey = packSeenKey(report.pack_seen);
+    const seen = seenKey ? (
+        <span data-testid="keep-pack-seen" data-word={report.pack_seen} style={{ color: report.pack_seen === 'yes' ? 'var(--fg)' : 'var(--amber)' }}>
+            {t(seenKey)}
+        </span>
+    ) : null;
+    const withSeen = (el: React.ReactElement) =>
+        seen ? (
+            <span style={{ display: 'grid', gap: 4 }}>
+                {el}
+                {seen}
+            </span>
+        ) : (
+            el
+        );
+    const lines = (state: React.ReactNode, next?: string, tone: 'good' | 'bad' = 'bad', chip?: React.ReactNode) => (
+        <span data-testid="keep-result" data-tone={tone} style={{ display: 'grid', gap: 2 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span data-testid="keep-result-state" style={{ fontWeight: 600, color: tone === 'good' ? 'var(--green)' : 'var(--amber)' }}>
+                    {state}
+                </span>
+                {chip}
+            </span>
+            {next && <span data-testid="keep-result-step">{next}</span>}
+        </span>
+    );
+    if (report.blocked_reason) return withSeen(lines(t('pub.fresh.blocked.title'), step ? t(step) : undefined));
+    if (noteOnly(report) && noAddress) {
+        // L8: no refresh address at all. The note is the whole result.
+        return withSeen(
+            lines(
+                t(noteWritten ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written'),
+                undefined,
+                noteWritten ? 'good' : 'bad',
+            ),
+        );
+    }
+    if (noteOnly(report)) {
+        // No mirror took part: the note document for GitHub was signed
+        // alone (§6.1 B6). The step is the line under it (S-10).
+        return withSeen(lines(t('pub.fresh.result.note_only'), step ? t(step) : undefined));
+    }
+    const ok = report.succeeded >= report.min_mirrors;
+    return (
+        <span style={{ display: 'grid', gap: 4 }}>
+            {lines(
+                ok ? t('pub.fresh.result.ok') : t('pub.fresh.result.degraded'),
+                undefined,
+                ok ? 'good' : 'bad',
+                <StatusPill tone={ok ? 'good' : 'bad'}>{`${report.succeeded}/${report.results.length}`}</StatusPill>,
+            )}
+            {report.note_sign_code ? lines(t('pub.fresh.result.note_failed'), noteNext) : null}
+            {seen}
+        </span>
+    );
+}
+
+/** The one line for what a send saw at the download address: in
+ *  failureText, shared with the refused give-back (CT-R1). */
+export { packSeenKey };
+
+/** The step line the send result draws under its state, or null: the
+ *  blocked reason's step, or, when only the GitHub note was signed, the
+ *  missing download or update address. */
+export function reportStepKey(report: PublishReport, noAddress = false): string | null {
+    if (report.blocked_reason) return blockedKey(report);
+    if (!noteOnly(report) || noAddress) return null;
+    return report.mirrors_skipped === 'no_pack_url' || report.mirrors_skipped === 'too_few_providers'
+        ? `pub.fresh.blocked.${report.mirrors_skipped}`
+        : null;
+}
+
+/** Result steps that already say "Add a download address first.": the
+ *  send row's own download-address step is not drawn under them (lead
+ *  ruling B, the same step twice). */
+const ADDRESS_STEPS = new Set(['pub.fresh.blocked.no_pack_url', 'pub.fresh.blocked.pack_too_big']);
+
+/** The data of a send for the page's Details: the reason word of a send
+ *  that did not run, and each refusing company with its own words. */
+function ReportDetails({ t, report }: { t: (k: string) => string; report: PublishReport }) {
+    const refused = report.results.filter((r) => !r.ok && r.detail);
+    const word = report.blocked_reason || report.mirrors_skipped || '';
+    if (!word && refused.length === 0) return null;
+    return (
+        <div data-testid="keep-report-detail" style={{ display: 'grid', gap: 4 }}>
+            {word && (
+                <span style={MONO} dir="ltr">
+                    {word}
+                    {report.note_sign_code ? ` · ${report.note_sign_code}` : ''}
+                </span>
+            )}
+            {refused.map((r) => (
+                <div key={r.endpoint_id} style={{ display: 'grid', gap: 2 }}>
+                    <span style={{ fontWeight: 600 }}>{t(providerKey(r.kind))}</span>
+                    <span style={MONO} dir="ltr">
+                        {r.detail}
+                    </span>
+                </div>
             ))}
-        </>
+        </div>
     );
 }
 

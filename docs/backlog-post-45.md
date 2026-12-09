@@ -3333,7 +3333,7 @@ owner decides.
     the relay list: it asks keep or delete; Keep leaves the server
     running.
 
-## 19. An older phone (Xperia XQ-AS52, Android 12, three-button navigation), 2026-11-19
+## 19. An older phone (the spare phone, Android 12, three-button navigation), 2026-11-19
 
 The owner's spare phone, empty, paired over Wi-Fi. First install of the
 app on anything but the Samsung.

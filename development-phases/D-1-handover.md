@@ -120,7 +120,7 @@ git init -b main
 
 # 2. Identity.
 git config user.name  "hastaan"
-git config user.email "hastaan@gmail.com"
+git config user.email "<owner-email>"
 
 # 3. Single squashed initial commit.
 git add -A

@@ -223,6 +223,10 @@ export type PublisherErrorCode =
     // A failed rotation (`wizard_rotate_execute`, shapes.md §1d).
     | 'E_ADDRESS_MOVE_UNDONE'
     | 'E_ROTATION_NOT_RECORDED'
+    // Kept old addresses (design-2G).
+    | 'E_ADDRESS_STILL_NEEDED'
+    | 'E_ADDRESS_IS_KEPT'
+    | 'E_RELAY_ADDRESSES_FULL'
     | null;
 
 const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
@@ -309,8 +313,19 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     'E_ADDRESS_MOVE_UNDONE',
     // A rotation that failed after its update was published: it stands,
     // and no history row was written. The tail is
-    // `<level> <floating-IP id> <address>: ...`, `-` for an empty one.
+    // `<level> <floating-IP id> <address> <note> <mirrors>: ...`, `-` for
+    // an empty one; an older app sends only the first three.
     'E_ROTATION_NOT_RECORDED',
+    // A kept old address given back before the update naming the new
+    // one is confirmed out, without the person's "anyway": refused,
+    // nothing changed.
+    'E_ADDRESS_STILL_NEEDED',
+    // An address move asked to move onto an address the relay keeps:
+    // refused before anything was reserved.
+    'E_ADDRESS_IS_KEPT',
+    // An address move on a relay that already holds as many addresses as
+    // it can: refused before anything was reserved.
+    'E_RELAY_ADDRESSES_FULL',
 ];
 
 /** The server id carried by an `E_SERVER_EXISTS: <id> ...` rejection,
@@ -438,6 +453,26 @@ export interface OperatorSummary {
     /** Addresses Daal reserved for this relay that a delete could not
      *  release; they still cost money (D4). */
     unreleased_addresses?: string[];
+    /** Old addresses an address move kept answering (design-2G A2).
+     *  Absent from an older app. */
+    kept_addresses?: KeptAddressSummary[];
+}
+
+/** One kept old address (Rust `KeptAddressSummary`). */
+export interface KeptAddressSummary {
+    ip: string;
+    fip_id: string;
+    /** Why it is kept: 'not_told' | 'not_recorded' | 'undo_failed' |
+     *  'standby_switch' | 'leaked_new' | 'release_failed'. */
+    kept: string;
+    at_unix: number;
+    /** Computed by the wizard at list time, and again at the call. */
+    safe_to_release: boolean;
+    /** 'pack' | 'github' | 'refresh' | 'none'. */
+    wait_on: string;
+    /** A give-back was tried and failed; `kept` keeps its reason.
+     *  Absent from an older app (which wrote 'release_failed'). */
+    failed?: boolean;
 }
 
 /**
@@ -542,6 +577,17 @@ export interface PublishReport {
     /** 'no_pack_url' | 'too_few_providers' when the upload did not run;
      *  '' when it ran. */
     mirrors_skipped?: string;
+    /** What this publish did to the GitHub note: '' (no switch on),
+     *  'written', 'unconfirmed', 'not_written', 'not_signed'. Absent from
+     *  an older app: read the row instead. */
+    note_outcome?: string;
+    note_reason?: string;
+    /** Whether this send saw the relay's signed file at the download
+     *  address (packseen D-P5): '' not looked; 'yes'; 'different';
+     *  'not_found', 'too_big', 'redirect', 'wrong_answer', 'bad_address',
+     *  'network' (the helper's word); 'helper_too_old', 'helper' (the
+     *  app's own). Absent from an older app. */
+    pack_seen?: string;
 }
 
 export interface OperatorState {
@@ -907,6 +953,14 @@ export interface RotateExecuteOutput {
     note_outcome?: string;
     /** The word behind a `note_outcome` other than 'written'. */
     note_reason?: string;
+    /** The address the relay moved off, when Daal kept it answering
+     *  because the update naming the new one is not confirmed out
+     *  (design-2G D4). It is listed on the relay's card. Absent from an
+     *  older app. */
+    prior_address_kept?: string | null;
+    /** Why it was kept: 'note_unconfirmed' | 'note_not_written' |
+     *  'note_not_signed' | 'mirrors_unconfirmed'. */
+    prior_address_kept_why?: string;
 }
 
 /**
@@ -958,7 +1012,9 @@ export interface AddressOutcome {
  *  Mirrors `wizard_release_address`. */
 export interface ReleaseAddressResult {
     address: string;
-    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed';
+    /** `detached_only`: a kept address the person reserved themselves;
+     *  the relay dropped it and it stays in their account. */
+    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed' | 'detached_only';
     /** The hosting company's own words on a failure. Details only. */
     error?: string;
     /** What the relay row still lists as costing money afterwards. */
@@ -1554,7 +1610,16 @@ export const Wizard = {
             privBytesB64: priv_bytes_b64,
         }),
 
-    finalizePreProvision: (operator_id: number) =>
+    /**
+     * The check words of a relay's publisher key, worked out by the shell
+     * with the same rule as the family's phone (specs/fingerprint-rendering-v1.md).
+     * Screens never work out words themselves. Rejects for a relay with
+     * no key yet.
+     */
+    publisherCheckWords: (operator_id: number) =>
+        invoke<Fingerprint>('wizard_publisher_check_words', { operatorId: operator_id }),
+
+    finalizePreProvision:(operator_id: number) =>
         invoke<string>('wizard_finalize_pre_provision', {
             operatorId: operator_id,
         }),
@@ -2007,6 +2072,15 @@ export const Wizard = {
         invoke<ReleaseAddressResult>('wizard_release_address', {
             operatorId: operator_id,
             address,
+        }),
+    /** Give back one kept old address. `anyway`: the person confirmed
+     *  giving back an address that may still be needed; without it the
+     *  wizard refuses one with E_ADDRESS_STILL_NEEDED. */
+    releaseKeptAddress: (operator_id: number, address: string, anyway: boolean) =>
+        invoke<ReleaseAddressResult>('wizard_release_kept_address', {
+            operatorId: operator_id,
+            address,
+            anyway,
         }),
 
     // ---- After a restore (PB-1 / PB-2) -------------------------------

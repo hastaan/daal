@@ -1,6 +1,6 @@
 {
   "status": "test-only",
-  "note": "Persian words in this file are placeholders until the curated 2048-word list is reviewed.",
+  "note": "Placeholder from before wave 2; it pins nothing. The pinned check words are in check-words-v1.json.",
   "input": {
     "public_key_hex": "0707070707070707070707070707070707070707070707070707070707070707"
   },

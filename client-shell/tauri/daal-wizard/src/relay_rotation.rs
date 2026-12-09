@@ -212,6 +212,10 @@ pub fn rotate_credentials(
     operator_id: i64,
     recipient_name: &str,
 ) -> Result<RotateCredentialsSummary, WizardError> {
+    // Before the record is read (review REV4-1): the person's new file
+    // takes its server from the record, and a move beside this would
+    // leave it naming the old address.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let name = recipient_name.trim();
     if name.is_empty() {
         return Err(WizardError::Validation(
@@ -390,6 +394,11 @@ pub fn rotate_credentials(
 /// wire — and the summary says who, if anyone, has to be sent a new
 /// file because of that ([`NeedsFile`]).
 pub fn rotate_tls(ctx: &WizardCtx, operator_id: i64) -> Result<RotateTlsSummary, WizardError> {
+    // Before the record is read (review REV4-1): the helper rewrites a
+    // copy of the record, and that copy is written back whole. Read
+    // before a move commits its new address, it would put the old one
+    // back.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let helper_ip = require_helper_ip(ctx, operator_id)?;
     let op_row = ctx.db.get(operator_id).map_err(WizardError::Db)?;
     let priv_buf = custody_get(ctx, &op_row.publisher_priv_keystore_alias)?;
@@ -698,6 +707,82 @@ mod tests {
         // Nobody was revoked and nobody else was minted.
         assert!(mock.users_revoke_calls.lock().unwrap().is_empty());
         assert_eq!(recipient_list(&ctx, op_id).unwrap().len(), 1);
+    }
+
+    /// Review REV4-1, for the three commands below: started while a move
+    /// holds the relay, each reads the record only after the move has
+    /// committed its new address.
+    const MOVED_TO: &str = "198.51.100.77";
+
+    #[test]
+    fn a_cover_host_rotation_beside_a_move_keeps_the_new_address() {
+        use crate::relay_lock::beside_a_move::{public_ip, run, Gate};
+        let (mut ctx, _mock, op_id) = mk_ctx();
+        let gate = Gate::wrap(&mut ctx);
+
+        let (res, read_during_the_move) =
+            run(&ctx, &gate, op_id, MOVED_TO, move |c| rotate_tls(c, op_id));
+
+        let s = res.unwrap();
+        assert!(s.record_updated);
+        assert_eq!(
+            public_ip(&ctx, op_id),
+            MOVED_TO,
+            "the rotation wrote the old address back over the move's"
+        );
+        let rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(op_id).unwrap().operator_record_json).unwrap();
+        assert_eq!(rec["cover_sni"], "mirror.hetzner.com", "and its own change stays");
+        assert!(!read_during_the_move, "it read the record while the move held the relay");
+    }
+
+    #[test]
+    fn a_credential_rotation_beside_a_move_builds_the_file_for_the_new_address() {
+        use crate::relay_lock::beside_a_move::{public_ip, run, Gate};
+        let (mut ctx, mock, op_id) = mk_ctx();
+        recipient_provision(&ctx, op_id, &sample_address(), "Alice").unwrap();
+        stage_signed_sbp(&ctx, op_id);
+        let gate = Gate::wrap(&mut ctx);
+        mock.users_pack_sbpx_calls.lock().unwrap().clear();
+
+        let (res, read_during_the_move) =
+            run(&ctx, &gate, op_id, MOVED_TO, move |c| rotate_credentials(c, op_id, "r1"));
+
+        let s = res.unwrap();
+        assert!(!s.sbpx_path.is_empty(), "{:?}", s.warnings);
+        let calls = mock.users_pack_sbpx_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].server.as_deref(),
+            Some(MOVED_TO),
+            "the person's new file dials the address the move left"
+        );
+        assert_eq!(public_ip(&ctx, op_id), MOVED_TO);
+        assert!(!read_during_the_move, "it read the record while the move held the relay");
+    }
+
+    #[test]
+    fn a_person_added_beside_a_move_gets_a_file_for_the_new_address() {
+        use crate::relay_lock::beside_a_move::{public_ip, run, Gate};
+        let (mut ctx, mock, op_id) = mk_ctx();
+        stage_signed_sbp(&ctx, op_id);
+        let gate = Gate::wrap(&mut ctx);
+
+        let (res, read_during_the_move) = run(&ctx, &gate, op_id, MOVED_TO, move |c| {
+            recipient_provision(c, op_id, &sample_address(), "Alice")
+        });
+
+        let s = res.unwrap();
+        assert!(!s.sbpx_path.is_empty(), "the file was made");
+        let calls = mock.users_pack_sbpx_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].server.as_deref(),
+            Some(MOVED_TO),
+            "the new person's file dials the old address, which a give-back then takes away"
+        );
+        assert_eq!(public_ip(&ctx, op_id), MOVED_TO);
+        assert!(!read_during_the_move, "it read the record while the move held the relay");
     }
 
     #[test]

@@ -20,8 +20,9 @@
 
 pub mod recipient;
 mod custody;
-// "Open with Daal" / "Share to Daal" (take_opened_file, the
-// daal://opened-file event) and the text share sheet (share_text).
+// "Open with Daal" (take_opened_file, the daal://opened-file event,
+// release_opened_file once the page is done) and the text share sheet
+// (share_text).
 mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
@@ -1039,11 +1040,6 @@ fn network_changed(
 }
 
 #[tauri::command]
-fn unlock_secrets(state: State<'_, AppState>, pin: String) -> Result<cmd::UnlockOutcome, String> {
-    cmdlog::logged("unlock_secrets", || cmd::unlock_secrets(&state, &pin).map_err(|e| e.to_string()))
-}
-
-#[tauri::command]
 fn set_allow_bulk_capable(state: State<'_, AppState>, allow: bool) -> Result<(), String> {
     cmdlog::logged("set_allow_bulk_capable", || cmd::set_allow_bulk_capable(&state, allow).map_err(|e| e.to_string()))
 }
@@ -1433,6 +1429,19 @@ fn wizard_publisher_keyimport(
     })
 }
 
+/// The check words of a relay's publisher key (UX-28): the send sheet's
+/// line and the words shown again to a publisher who opens the app.
+/// Reads only the public key on the operator row.
+#[tauri::command]
+fn wizard_publisher_check_words(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+) -> Result<Fingerprint, String> {
+    cmdlog::logged("wizard_publisher_check_words", || {
+    wcmd::publisher_check_words(&wstate.0, operator_id).map_err(|e| e.to_string())
+    })
+}
+
 #[tauri::command]
 fn wizard_finalize_pre_provision(
     wstate: State<'_, WizardStateMgr>,
@@ -1490,28 +1499,39 @@ fn wizard_provision_cancel(
 /// for it — destroy the cloud server, ephemeral SSH key and firewall
 /// behind it first.
 ///
-/// `delete_server: false` is exactly [`wizard_cancel_and_cleanup`].
+/// `delete_server: false` is exactly [`wizard_cancel_and_cleanup`],
+/// after waiting for the relay's lock.
 /// `delete_server: true` reaches the provider API, so it blocks for as
 /// long as that takes; an `Err` here means the cloud side refused and
 /// the relay is still fully intact locally, ready to retry.
+///
+/// On the blocking pool because it waits for the relay's lock (review
+/// LIVE-5): a delete beside a move would hand the old address to the
+/// teardown. On the main thread that wait, and the provider calls,
+/// would freeze the window.
 #[tauri::command]
-fn wizard_relay_destroy(
+async fn wizard_relay_destroy(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     delete_server: bool,
     delete_own_server: Option<bool>,
 ) -> Result<wcmd::DestroyReport, String> {
-    cmdlog::logged("wizard_relay_destroy", || {
-    // `delete_own_server`: the person's answer to "Delete my server" for
-    // a server they brought themselves; absent from older callers.
-    wcmd::relay_destroy_with(
-        &wstate.0,
-        operator_id,
-        delete_server,
-        delete_own_server.unwrap_or(false),
+    cmdlog::result(
+        "wizard_relay_destroy",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            // `delete_own_server`: the person's answer to "Delete my
+            // server" for a server they brought themselves; absent from
+            // older callers.
+            wcmd::relay_destroy_with(
+                ctx,
+                operator_id,
+                delete_server,
+                delete_own_server.unwrap_or(false),
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await,
     )
-    .map_err(|e| e.to_string())
-    })
 }
 
 // ---- publisher-alone wave ------------------------------------------
@@ -1576,6 +1596,26 @@ async fn wizard_release_address(
         "wizard_release_address",
         on_blocking_pool(wstate.inner(), move |ctx| {
             wcmd::release_address(ctx, operator_id, &address).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Give back one old address an address move kept (design-2G S1).
+/// `anyway` is the person's confirm on an address that may still be
+/// needed; without it such an address is refused.
+#[tauri::command]
+async fn wizard_release_kept_address(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+    address: String,
+    anyway: bool,
+) -> Result<wcmd::ReleaseAddressResult, String> {
+    cmdlog::result(
+        "wizard_release_kept_address",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            wcmd::release_kept_address(ctx, operator_id, &address, anyway)
+                .map_err(|e| e.to_string())
         })
         .await,
     )
@@ -2573,7 +2613,7 @@ fn wizard_rotate_recommend(
 /// progress events on `wizard://rotate-event` and returns the
 /// success summary on completion.
 #[tauri::command]
-fn wizard_rotate_execute(
+async fn wizard_rotate_execute(
     app: AppHandle,
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
@@ -2611,7 +2651,12 @@ fn wizard_rotate_execute(
     cdn_new_origin_ipv6: Option<String>,
     freshness_signed_sbp_url: Option<String>,
 ) -> Result<RotateExecuteOutput, String> {
-    cmdlog::logged("wizard_rotate_execute", || {
+    // On the blocking pool (review H-3): a move reaches the provider and
+    // the relay, then sends the update, which ends with a look at the
+    // download address.
+    cmdlog::result(
+        "wizard_rotate_execute",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     let app_clone = app.clone();
     let mut on_progress = move |ev: ProgressEvent| {
         let _ = app_clone.emit("wizard://rotate-event", ev);
@@ -2637,21 +2682,30 @@ fn wizard_rotate_execute(
         cdn_new_origin_ipv6,
         freshness_signed_sbp_url,
     };
-    wcmd::rotate_execute(&wstate.0, operator_id, input, &mut on_progress)
+    wcmd::rotate_execute(ctx, operator_id, input, &mut on_progress)
         .map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 /// `wizard_rotate_revert`: flip the most-recent inactive history
 /// row back to active. Returns the restored row.
 #[tauri::command]
-fn wizard_rotate_revert(
+async fn wizard_rotate_revert(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
 ) -> Result<SignedSbpRow, String> {
-    cmdlog::logged("wizard_rotate_revert", || {
-    wcmd::rotate_revert(&wstate.0, operator_id).map_err(|e| e.to_string())
-    })
+    // On the blocking pool (review S-1): it changes the signed pack, so
+    // it waits while a move or a send holds the relay, and the window
+    // must not freeze for that long.
+    cmdlog::result(
+        "wizard_rotate_revert",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            wcmd::rotate_revert(ctx, operator_id).map_err(|e| e.to_string())
+        })
+        .await,
+    )
 }
 
 /// `wizard_rotate_history`: list the rotation history rows for a
@@ -2741,19 +2795,26 @@ fn wizard_freshness_set_pack_url(
 /// `results` and compares `succeeded` with `min_mirrors`; it must not
 /// infer success from the absence of an error.
 #[tauri::command]
-fn wizard_freshness_publish(
+async fn wizard_freshness_publish(
     app: AppHandle,
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
 ) -> Result<PublishReport, String> {
-    cmdlog::logged("wizard_freshness_publish", || {
+    // On the blocking pool (review H-3): the send uploads, writes the
+    // notes, then looks at the download address (up to 10 s more), and a
+    // plain command freezes the window for all of it.
+    cmdlog::result(
+        "wizard_freshness_publish",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     let app_clone = app.clone();
     let mut on_progress = move |ev: ProgressEvent| {
         let _ = app_clone.emit("wizard://freshness-event", ev);
     };
-    daal_wizard::freshness::publish(&wstate.0, operator_id, &mut on_progress)
+    daal_wizard::freshness::publish(ctx, operator_id, &mut on_progress)
         .map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 // ---- FRP-7.5 sub-key rotation command shims ------------------------
@@ -2812,13 +2873,19 @@ fn wizard_subkey_history(
 // ---- FRP-14 per-recipient surface ----------------------------------
 
 #[tauri::command]
-fn wizard_recipient_provision(
+async fn wizard_recipient_provision(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     address: String,
     display_name: String,
 ) -> Result<daal_wizard::recipient_book::RecipientSummary, String> {
-    cmdlog::logged("wizard_recipient_provision", || {
+    // On the blocking pool (reviews H-3, REV4-1): it may sign the pack
+    // again and send the update, which ends with a look at the download
+    // address. It holds the relay's lock from its first read of the
+    // record, so it waits while a move or a send holds the relay.
+    cmdlog::result(
+        "wizard_recipient_provision",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     // Logcat trace so the *actual* stderr from the daal-deploy
     // subprocess surfaces on the device when provisioning fails.
     // The UI only shows the short wrapped error; the full stderr
@@ -2831,7 +2898,7 @@ fn wizard_recipient_provision(
         display_name,
     );
     let r = daal_wizard::recipient_book::recipient_provision(
-        &wstate.0,
+        ctx,
         operator_id,
         &address,
         &display_name,
@@ -2841,26 +2908,36 @@ fn wizard_recipient_provision(
         Err(e) => eprintln!("[recipient_provision] err: {}", e),
     }
     r.map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 /// Produce the shareable shared `.sbp` (default distribution artifact):
 /// mints the shared `r0` box user and rewrites the signed `.sbp` with its
 /// creds so any phone can import + connect it — no per-recipient sealing.
 #[tauri::command]
-fn wizard_produce_shared_sbp(
+async fn wizard_produce_shared_sbp(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
 ) -> Result<daal_wizard::recipient_book::SharedSbpSummary, String> {
-    cmdlog::logged("wizard_produce_shared_sbp", || {
+    // On the blocking pool (reviews H-3, REV4-1): it may sign the pack
+    // again and send the update, which ends with a look at the download
+    // address. It holds the relay's lock from its first read of the
+    // record, so it waits while a move or a send holds the relay.
+    cmdlog::result(
+        "wizard_produce_shared_sbp",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     eprintln!("[produce_shared_sbp] op={}", operator_id);
-    let r = daal_wizard::recipient_book::produce_shared_sbp(&wstate.0, operator_id);
+    let r = daal_wizard::recipient_book::produce_shared_sbp(ctx, operator_id);
     match &r {
         Ok(s) => eprintln!("[produce_shared_sbp] ok -> {}", s.sbp_path),
         Err(e) => eprintln!("[produce_shared_sbp] err: {}", e),
     }
     r.map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 /// Rebuild the `.sbpx` for a recipient already on the roster.
@@ -2871,21 +2948,29 @@ fn wizard_produce_shared_sbp(
 /// see `recipient_book::recipient_repack_sbpx` for why calling
 /// `wizard_recipient_provision` again is not an option.
 #[tauri::command]
-fn wizard_recipient_repack_sbpx(
+async fn wizard_recipient_repack_sbpx(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<daal_wizard::recipient_book::RecipientSummary, String> {
-    cmdlog::logged("wizard_recipient_repack_sbpx", || {
+    // On the blocking pool (reviews H-3, REV4-1): it may sign the pack
+    // again and send the update, which ends with a look at the download
+    // address. It holds the relay's lock from its first read of the
+    // record, so it waits while a move or a send holds the relay.
+    cmdlog::result(
+        "wizard_recipient_repack_sbpx",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     eprintln!("[recipient_repack_sbpx] op={operator_id} rid={recipient_id}");
     let r =
-        daal_wizard::recipient_book::recipient_repack_sbpx(&wstate.0, operator_id, recipient_id);
+        daal_wizard::recipient_book::recipient_repack_sbpx(ctx, operator_id, recipient_id);
     match &r {
         Ok(s) => eprintln!("[recipient_repack_sbpx] ok -> {}", s.sbpx_path),
         Err(e) => eprintln!("[recipient_repack_sbpx] err: {e}"),
     }
     r.map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 /// "Links for other apps": standard share links for one person on a
@@ -2903,16 +2988,24 @@ fn wizard_recipient_share_links(
     })
 }
 
+/// Removes a person on the relay. On the blocking pool because it waits
+/// for the relay's lock (review LOCK-REV-C1): "new files for everyone"
+/// or a renew running beside it would otherwise make the person again on
+/// the relay. On the main thread that wait would freeze the window.
 #[tauri::command]
-fn wizard_recipient_revoke(
+async fn wizard_recipient_revoke(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<daal_wizard::recipient_book::RecipientSummary, String> {
-    cmdlog::logged("wizard_recipient_revoke", || {
-    daal_wizard::recipient_book::recipient_revoke(&wstate.0, operator_id, recipient_id)
-        .map_err(|e| e.to_string())
-    })
+    cmdlog::result(
+        "wizard_recipient_revoke",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::recipient_book::recipient_revoke(ctx, operator_id, recipient_id)
+                .map_err(|e| e.to_string())
+        })
+        .await,
+    )
 }
 
 #[tauri::command]
@@ -2966,17 +3059,23 @@ fn wizard_recipient_delete(
 /// `/rotate-credentials` scopes on. Exactly one person's file dies;
 /// every other recipient keeps connecting with what they already have.
 #[tauri::command]
-fn wizard_rotate_credentials(
+async fn wizard_rotate_credentials(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     recipient_name: String,
 ) -> Result<daal_wizard::relay_rotation::RotateCredentialsSummary, String> {
-    cmdlog::logged("wizard_rotate_credentials", || {
+    // On the blocking pool (reviews H-3, REV4-1): it may sign the pack
+    // again and send the update, which ends with a look at the download
+    // address. It holds the relay's lock from its first read of the
+    // record, so it waits while a move or a send holds the relay.
+    cmdlog::result(
+        "wizard_rotate_credentials",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     // Logcat trace: the short wrapped error the UI shows is not enough
     // to debug an on-box auth/firewall/version failure from a device.
     eprintln!("[rotate_credentials] op={operator_id} name={recipient_name}");
     let r = daal_wizard::relay_rotation::rotate_credentials(
-        &wstate.0,
+        ctx,
         operator_id,
         &recipient_name,
     );
@@ -2990,40 +3089,40 @@ fn wizard_rotate_credentials(
         Err(e) => eprintln!("[rotate_credentials] err: {e}"),
     }
     r.map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 /// Move the relay's cover hostname / TLS parameters.
 ///
-/// Touches no credentials and no REALITY keypair. It does invalidate
-/// every connection file already handed out.
+/// Touches no credentials and no REALITY keypair. Of the routes in a
+/// file already handed out it changes only the disguised one.
 ///
-/// Written at Wave 3 Step 7, this comment said "since Step 8 (remote
-/// pack replacement) is not built, nothing repairs itself over the
-/// network". Step 8 shipped at Wave 3b, so that is no longer true —
-/// but the correction is NOT "it heals itself now", and getting that
-/// wrong in either direction is what the counts exist to prevent:
+/// When the relay has a signed pack, the call signs it again from the
+/// relay as it now is and sends the update (`resign_and_republish`),
+/// which ends with a look at the download address. So it changes the
+/// relay's documents, as a move does.
 ///
-///   * whether recipients can be repaired over the network is a
-///     property of the SIGNED PACK they already hold (does it carry
-///     freshness endpoints?), not of what the publisher has since
-///     configured. The UI branches on that, not on this comment.
-///   * this call does not publish anything either way. Unlike
-///     `rotate_execute`, which re-signs and re-publishes in one
-///     transaction, a TLS rotation leaves the operator to rebuild the
-///     packs and press Publish under Refresh addresses. The copy on
-///     the result sheet says exactly that.
-///
-/// The summary still carries the counts, for the same reason: the
-/// screen must be able to state the consequence rather than imply it.
+/// Whether people's apps can heal by themselves is a fact of the
+/// SIGNED PACK they already hold (does it carry refresh addresses?),
+/// not of what the publisher has set up since. The summary says who
+/// still needs a new file (`needs_file`), and the screen branches on
+/// that, not on this comment.
 #[tauri::command]
-fn wizard_rotate_tls(
+async fn wizard_rotate_tls(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
 ) -> Result<daal_wizard::relay_rotation::RotateTlsSummary, String> {
-    cmdlog::logged("wizard_rotate_tls", || {
+    // On the blocking pool (reviews H-3, S-1, REV4-1): it signs the pack
+    // again and sends the update, which ends with a look at the download
+    // address. It holds the relay's lock from its first read of the
+    // record, so it waits while a move or a send holds the relay.
+    cmdlog::result(
+        "wizard_rotate_tls",
+        on_blocking_pool(wstate.inner(), move |ctx| {
     eprintln!("[rotate_tls] op={operator_id}");
-    let r = daal_wizard::relay_rotation::rotate_tls(&wstate.0, operator_id);
+    let r = daal_wizard::relay_rotation::rotate_tls(ctx, operator_id);
     match &r {
         Ok(s) => eprintln!(
             "[rotate_tls] ok sni={:?} unknown={} record_updated={} live={}",
@@ -3032,7 +3131,9 @@ fn wizard_rotate_tls(
         Err(e) => eprintln!("[rotate_tls] err: {e}"),
     }
     r.map_err(|e| e.to_string())
-    })
+        })
+        .await,
+    )
 }
 
 // ---- Publisher custody: status, migration, recovery ----------------
@@ -4388,7 +4489,6 @@ pub fn run() {
             export_diagnostics,
             set_mode,
             network_changed,
-            unlock_secrets,
             set_allow_bulk_capable,
             pointer_rotation_status,
             subscription_add,
@@ -4415,6 +4515,7 @@ pub fn run() {
             wizard_select_profile,
             wizard_publisher_keygen,
             wizard_publisher_keyimport,
+            wizard_publisher_check_words,
             wizard_finalize_pre_provision,
             wizard_list_operators,
             wizard_get_operator_state,
@@ -4424,6 +4525,7 @@ pub fn run() {
             wizard_setup_recovery,
             wizard_setup_remove_server,
             wizard_release_address,
+            wizard_release_kept_address,
             wizard_account_check,
             wizard_account_cleanup,
             wizard_renew_everyone,
@@ -4592,6 +4694,7 @@ pub fn run() {
             wizard_get_sbp_path,
             // UI spec G.1 / G.2: files handed to the app, text share sheet.
             opened::take_opened_file,
+            opened::release_opened_file,
             opened::share_text,
         ])
         .setup(|app| {

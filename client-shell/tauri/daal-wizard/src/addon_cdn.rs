@@ -350,7 +350,12 @@ impl Staged {
     fn write_named(ctx: &WizardCtx, op: i64, what: &str, v: &Value) -> Result<Self> {
         std::fs::create_dir_all(&ctx.staging_dir)
             .map_err(|e| WizardError::Cdn(format!("mkdir staging: {e}")))?;
-        let p = ctx.staging_dir.join(format!("{op}.{what}.json"));
+        // A name of its own: posture's check holds no lock, and with a
+        // shared name it could write over, or remove on drop, the file a
+        // locked door or build step hands its helper (review LOCK-REV5-1).
+        let p = ctx
+            .staging_dir
+            .join(crate::recipient_book::unique_staging_name(op, what));
         std::fs::write(&p, v.to_string().as_bytes())
             .map_err(|e| WizardError::Cdn(format!("write {what} record: {e}")))?;
         Ok(Self(p))
@@ -832,6 +837,10 @@ pub fn build(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // Before the record is read (review REV4-1): the front points at the
+    // address read here, and the record with the route in it is written
+    // back whole. Read before a move commits, both name the old address.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let zone = input.zone.trim().trim_end_matches('.').to_ascii_lowercase();
     if zone.is_empty() || !zone.contains('.') {
         return Err(WizardError::Validation("pick the Cloudflare zone to use".into()));
@@ -1034,10 +1043,12 @@ fn waits(row: &AddonRow) -> bool {
 
 /// Open a door that waited for the first person: [`build`] signed the
 /// route while the relay had nobody on it. Called after a person is
-/// added on the relay (`recipient_book`), and by [`posture`]. Ok(false):
-/// nothing waits. Ok(true): the door is open now (and tested from this
-/// device). Err(E_CDN_WAITS_FOR_PERSON): still nobody on the relay; any
-/// other error leaves it waiting for the next try.
+/// added on the relay (`recipient_book`), and by [`posture`]. Every
+/// caller holds the relay's lock, because the door call reads the
+/// record (review LOCK-REV3-1). Ok(false): nothing waits. Ok(true): the
+/// door is open now (and tested from this device).
+/// Err(E_CDN_WAITS_FOR_PERSON): still nobody on the relay; any other
+/// error leaves it waiting for the next try.
 pub fn open_waiting_door(
     ctx: &WizardCtx,
     op: i64,
@@ -1061,13 +1072,20 @@ pub fn open_waiting_door(
         return Err(e);
     }
     on_progress(progress(op, "door", "ok", ""));
+    // The first handshake through the front. Its result is a posture
+    // line, not a reason to close the door again: the route is already
+    // in people's files.
+    let tested = test_front(ctx, op, &front, on_progress).ok();
+    // The detail is read after the test, and only the door's own fields
+    // are set (review LOCK-REV3-1). The test takes seconds, and a copy
+    // read before it would undo a fallback switch written meanwhile.
     let mut d = addons::get(ctx, row.id)?.detail;
+    if !d.is_object() {
+        d = Value::Object(Default::default());
+    }
     if let Some(m) = d.as_object_mut() {
         m.insert(DOOR_WAITS.into(), Value::Bool(false));
-        // The first handshake through the front. Its result is a
-        // posture line, not a reason to close the door again: the route
-        // is already in people's files.
-        if let Ok(t) = test_front(ctx, op, &front, on_progress) {
+        if let Some(t) = tested {
             m.insert("last_test_at_unix".into(), (ctx.clock)().into());
             m.insert("last_test_ok".into(), Value::Bool(t.ok));
             m.insert("name_hidden".into(), Value::Bool(t.ok && t.ech_accepted));
@@ -1100,22 +1118,46 @@ pub fn posture(
     // test, so the answer is only that.
     let mut just_opened = false;
     if waits(&row) {
-        match open_waiting_door(ctx, op, on_progress) {
-            Ok(_) => {
-                row = addons::get(ctx, row.id)?;
-                just_opened = true;
-            }
-            Err(_) => {
-                let d = &row.detail;
-                return Ok(CdnPosture {
-                    hostname: front_of(&row)
-                        .and_then(|f| f.get("hostname").and_then(Value::as_str).map(str::to_string))
-                        .unwrap_or_default(),
-                    zone: d.get("zone").and_then(Value::as_str).unwrap_or("").to_string(),
-                    plain_fallback: d.get("plain_fallback").and_then(Value::as_bool).unwrap_or(false),
-                    door_waits: true,
-                    ..Default::default()
-                });
+        // The door call reads the relay's record and acts on the relay,
+        // so it takes the relay's lock (review LOCK-REV3-1). Beside a
+        // move it would send the old address and then mark the door
+        // open, and nothing would try it again. Only this branch holds
+        // it: the check below writes only its own fields.
+        let _relay = crate::relay_lock::hold(ctx, op);
+        // Read again under the lock: the door may have opened, or the
+        // way in may be gone, while this waited.
+        row = live_row(ctx, op)?.ok_or_else(|| {
+            WizardError::Validation("this relay has no way in through Cloudflare".into())
+        })?;
+        if waits(&row) {
+            match open_waiting_door(ctx, op, on_progress) {
+                Ok(_) => {
+                    row = addons::get(ctx, row.id)?;
+                    just_opened = true;
+                }
+                Err(_) => {
+                    let d = &row.detail;
+                    return Ok(CdnPosture {
+                        hostname: front_of(&row)
+                            .and_then(|f| {
+                                f.get("hostname")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                            })
+                            .unwrap_or_default(),
+                        zone: d
+                            .get("zone")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        plain_fallback: d
+                            .get("plain_fallback")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        door_waits: true,
+                        ..Default::default()
+                    });
+                }
             }
         }
     }
@@ -1179,7 +1221,16 @@ pub fn posture(
         out.name_hidden = Some(false);
     }
 
-    let mut nd = row.detail.clone();
+    // Read the detail again (review LOCK-REV-C2). The checks above take
+    // seconds without the relay's lock, and a fallback switch may have
+    // written its own field meanwhile. Writing the old copy back would
+    // show the old switch while the packs carry the new one.
+    let mut nd = addons::get(ctx, row.id)?.detail;
+    if !nd.is_object() {
+        nd = Value::Object(Default::default());
+    }
+    out.plain_fallback = nd.get("plain_fallback").and_then(Value::as_bool).unwrap_or(false);
+    out.needs_rebuild = nd.get("needs_rebuild").and_then(Value::as_bool).unwrap_or(false);
     if let Some(m) = nd.as_object_mut() {
         m.insert("last_test_at_unix".into(), out.last_test_at_unix.into());
         m.insert("last_test_ok".into(), out.last_test_ok.map(Value::Bool).unwrap_or(Value::Null));
@@ -1199,6 +1250,9 @@ pub fn set_plain_fallback(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // Before the record is read (review REV4-1): it is written back
+    // whole, so a move committed in between would be undone.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let row = match live_row(ctx, op)? {
         Some(r) if r.state == AddonState::Ready => r,
         _ => {
@@ -1244,6 +1298,9 @@ pub fn remove(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRemoveReport> {
     let op = row.operator_id;
+    // Before the record is read (review REV4-1), as in `build`.
+    // `addons::remove` takes it before it reads the row.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let mut report = AddonRemoveReport {
         addon_id: row.id,
         ..Default::default()

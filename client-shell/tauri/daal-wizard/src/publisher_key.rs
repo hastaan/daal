@@ -1,22 +1,20 @@
 //! Publisher Ed25519 key generation + import + fingerprint render.
 //!
-//! Mirrors `bundle/go/publisher/keystore.go::Keygen` and
-//! `bundle/go/bundle/fingerprint.go::RenderFingerprint`. The
-//! wordlists are minimal placeholders matching the Go side
-//! (`bundle/go/publisher/keystore.go::defaultWordlists`); FRP-7.5
-//! lifts both sides to the full BIP-39 + curated Persian list.
+//! Mirrors `bundle/go/publisher/keystore.go::Keygen`.
 //!
-//! ## Fingerprint shape
+//! ## Check words
+//!
+//! The words come from `bundle-rs/src/checkwords.rs`, compiled into this
+//! crate through `#[path]` (this crate has no regular dependency on
+//! bundle-rs). That is the one Rust implementation of
+//! specs/fingerprint-rendering-v1.md: 44 bits of SHA-256(public key) as
+//! four 11-bit numbers, the same numbers for English and Persian, read in
+//! the 2048-word lists. The Go engine uses the same rule and lists, so the
+//! words the publisher reads out are the words the family's phone shows.
+//! The tests below read the shared vectors to prove it.
 //!
 //! - `hex`: SHA-256 of the public key, lowercase hex.
-//! - `en_words`: 4 words from the 16-word EN list, indexed by
-//!   bytes [0..4] of the hash mod 16.
-//! - `fa_words`: 4 words from the 16-word FA list, indexed by
-//!   bytes [4..8] of the hash mod 16.
-//!
-//! This is the same algorithm the Go side ships at FRP-1; the
-//! handover-time golden test below pins one (pubkey, hex, en, fa)
-//! tuple for cross-implementation parity.
+//! - `en_words`, `fa_words`: the four words, joined by one space.
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
@@ -24,28 +22,15 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-const EN_WORDLIST: [&str; 16] = [
-    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
-    "kilo", "lima", "mike", "november", "oscar", "papa",
-];
-const FA_WORDLIST: [&str; 16] = [
-    "یک",
-    "دو",
-    "سه",
-    "چهار",
-    "پنج",
-    "شش",
-    "هفت",
-    "هشت",
-    "نه",
-    "ده",
-    "یازده",
-    "دوازده",
-    "سیزده",
-    "چهارده",
-    "پانزده",
-    "شانزده",
-];
+#[allow(dead_code)]
+#[path = "../../bundle-rs/src/checkwords.rs"]
+mod checkwords;
+
+/// Line 1 of the word lists' STATUS file: "candidate" while the lists may
+/// still change. A release check for a family build reads it.
+pub fn check_wordlist_status() -> &'static str {
+    checkwords::wordlist_status()
+}
 
 #[derive(Debug, Error)]
 pub enum KeyError {
@@ -55,6 +40,8 @@ pub enum KeyError {
     BadPubLen(usize),
     #[error("ed25519: {0}")]
     Ed25519(String),
+    #[error("invalid public key: not hex")]
+    BadPubHex,
 }
 
 pub type Result<T> = std::result::Result<T, KeyError>;
@@ -119,27 +106,39 @@ pub fn import(priv_bytes: &[u8]) -> Result<GeneratedKey> {
 }
 
 /// Compute the fingerprint of an Ed25519 public key.
+///
+/// If the embedded word lists were not usable (the tests rule this out),
+/// both word strings are empty: a screen then shows no words rather than
+/// words that do not match the family's phone.
 pub fn render_fingerprint(pub_bytes: &[u8; 32]) -> Fingerprint {
     let hex = hex_of(&Sha256::digest(pub_bytes));
-    let raw = Sha256::digest(pub_bytes);
-    let en = pick_words(&raw[0..4], &EN_WORDLIST);
-    let fa = pick_words(&raw[4..8], &FA_WORDLIST);
-    Fingerprint {
-        hex,
-        en_words: en,
-        fa_words: fa,
+    match checkwords::for_public_key(pub_bytes) {
+        Some(w) => Fingerprint {
+            hex,
+            en_words: w.en.join(" "),
+            fa_words: w.fa.join(" "),
+        },
+        None => Fingerprint {
+            hex,
+            en_words: String::new(),
+            fa_words: String::new(),
+        },
     }
 }
 
-fn pick_words(idx_bytes: &[u8], wordlist: &[&str; 16]) -> String {
-    let mut out = String::new();
-    for (i, b) in idx_bytes.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        out.push_str(wordlist[(*b as usize) % 16]);
-    }
-    out
+/// The check words for a stored publisher key: input is the 64-character
+/// hex of the 32-byte Ed25519 public key (`publisher_pub_hex` on the
+/// operator row), output the same [`Fingerprint`] the setup screen got
+/// from [`generate`]. For the send sheet and for a publisher who opens
+/// the app again (UX-28, WORDS-mismatch). Takes only the public key, so
+/// it needs no key custody.
+pub fn fingerprint_for_pub_hex(pub_hex: &str) -> Result<Fingerprint> {
+    let raw = hex::decode(pub_hex.trim()).map_err(|_| KeyError::BadPubHex)?;
+    let pub_bytes: [u8; 32] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| KeyError::BadPubLen(raw.len()))?;
+    Ok(render_fingerprint(&pub_bytes))
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -202,30 +201,84 @@ mod tests {
         assert_eq!(gen.fingerprint.fa_words.split(' ').count(), 4);
     }
 
-    /// Cross-implementation parity test: a fixed pubkey must
-    /// produce a fixed fingerprint that matches the Go side's
-    /// `bundle.PublisherFingerprint` + `RenderFingerprint`.
     #[test]
-    fn fingerprint_for_known_pubkey_is_pinned() {
-        let pub_bytes = [0xAA_u8; 32];
-        let fp = render_fingerprint(&pub_bytes);
-        // SHA-256 of 32 0xAA bytes is well-known; we pin the hex
-        // here so any drift in the algorithm is caught.
-        let expected_hex = {
-            let h = Sha256::digest(pub_bytes);
-            hex_of(&h)
-        };
-        assert_eq!(fp.hex, expected_hex);
-        // EN words: bytes [0..4] of the hash, mod 16, into the
-        // 16-word EN_WORDLIST.
-        let raw = Sha256::digest(pub_bytes);
-        let want_en = format!(
-            "{} {} {} {}",
-            EN_WORDLIST[(raw[0] as usize) % 16],
-            EN_WORDLIST[(raw[1] as usize) % 16],
-            EN_WORDLIST[(raw[2] as usize) % 16],
-            EN_WORDLIST[(raw[3] as usize) % 16],
+    fn fingerprint_for_pub_hex_matches_generate() {
+        let gen = generate();
+        let fp = fingerprint_for_pub_hex(&hex_of(&gen.pub_bytes)).unwrap();
+        assert_eq!(fp, gen.fingerprint);
+        assert!(matches!(
+            fingerprint_for_pub_hex("zz"),
+            Err(KeyError::BadPubHex)
+        ));
+        assert!(matches!(
+            fingerprint_for_pub_hex("abcd"),
+            Err(KeyError::BadPubLen(2))
+        ));
+        assert!(matches!(
+            fingerprint_for_pub_hex(&"00".repeat(33)),
+            Err(KeyError::BadPubLen(33))
+        ));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct VectorCase {
+        name: String,
+        #[serde(default)]
+        public_key_hex: Option<String>,
+        fingerprint_hex: String,
+        en: Vec<String>,
+        fa: Vec<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Vectors {
+        key_cases: Vec<VectorCase>,
+    }
+
+    /// The words the publisher's setup screen shows match the shared
+    /// vectors the Go engine is tested against (the family's trust screen
+    /// uses the Go engine). Before wave 2 this crate used its own rule
+    /// and a 16-word list, and every English word differed.
+    #[test]
+    fn fingerprint_matches_shared_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../specs/test-vectors/fingerprints/check-words-v1.json"
         );
-        assert_eq!(fp.en_words, want_en);
+        let v: Vectors = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(v.key_cases.len() >= 5);
+        for c in &v.key_cases {
+            let fp = fingerprint_for_pub_hex(c.public_key_hex.as_deref().unwrap()).unwrap();
+            assert_eq!(fp.hex, c.fingerprint_hex, "{}", c.name);
+            assert_eq!(fp.en_words, c.en.join(" "), "{}", c.name);
+            assert_eq!(fp.fa_words, c.fa.join(" "), "{}", c.name);
+        }
+    }
+
+    /// The wizard and bundle-rs (the desktop preview) agree on 10000
+    /// random keys and on the edge keys.
+    #[test]
+    fn fingerprint_parity_with_bundle_rs_on_random_keys() {
+        let mut keys: Vec<[u8; 32]> = vec![[0u8; 32], [0xffu8; 32]];
+        for _ in 0..10000 {
+            let mut k = [0u8; 32];
+            rand::RngCore::fill_bytes(&mut OsRng, &mut k);
+            keys.push(k);
+        }
+        for k in keys {
+            let ours = render_fingerprint(&k);
+            let fp = bundle_rs::publisher_fingerprint(&k);
+            let theirs = bundle_rs::render_fingerprint_with_check_words(&fp);
+            assert_eq!(ours.hex, theirs.hex);
+            assert_eq!(ours.en_words.replace(' ', "-"), theirs.en);
+            assert_eq!(ours.fa_words.replace(' ', "-"), theirs.fa);
+            assert!(!ours.en_words.is_empty() && !ours.fa_words.is_empty());
+        }
+    }
+
+    #[test]
+    fn wordlist_status_is_read() {
+        let st = check_wordlist_status();
+        assert!(st == "candidate" || st.starts_with("approved "), "{st:?}");
     }
 }

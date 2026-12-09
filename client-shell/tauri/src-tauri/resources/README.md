@@ -8,9 +8,8 @@ before packaging a desktop bundle:
 
     ./daal build          # Linux: writes resources/libdaalcore.so
 
-CI already does this per platform — see `appveyor.yml` (Windows builds
-`libdaalcore.dll`, macOS builds `libdaalcore.dylib`, both straight into this
-directory from `./cmd/libdaalcore`).
+No CI builds this library now. The AppVeyor Windows and macOS jobs were
+removed in wave 2 (decision 6).
 
 A bare `npx tauri build` on a fresh Linux clone, with no `./daal build` first,
 produces an engine-less bundle that fails at launch. That is the intended

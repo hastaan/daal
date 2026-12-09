@@ -34,6 +34,9 @@ type Provider struct {
 	clock       func() time.Time
 	tokenSource func() string // optional: how to fetch fresh API tokens
 	health      healthWaiter
+	// keepFIPs are Floating IPs the caller keeps on purpose (KeepFloatingIPs):
+	// never standby strays, so never released or adopted by the standby verbs.
+	keepFIPs map[string]bool
 }
 
 // Hetzner reports a server as created before its public interface

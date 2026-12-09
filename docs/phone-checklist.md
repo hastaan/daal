@@ -1,7 +1,172 @@
 # Phone checklist
 
-Checks a person runs on a phone for what each wave built. The words in
-quotes are the exact words on screen. Newest wave last.
+Checks a person runs on a phone. The words in quotes are the exact words
+on screen.
+
+The first section, "Release check", is the standing list: run it on both
+phones for every APK that goes to anyone. After it come the checks of
+what each wave built, newest wave last.
+
+## Release check (every APK that goes to anyone)
+
+Written 2026-12-05 (finish plan wave 2, items CHK-1, SD-2,
+PHONE-CHECKLIST, TW-4, FIELD-PHONE, OP-2). It replaces Part 5 of
+`docs/release-runbook.md` (lines P1 to P19, written 2026-11-19 for the
+relay-v1.5.1 hand-over). Each old line is kept under a new number and
+named in brackets, so earlier notes can still be matched.
+
+How to use it:
+
+- Two phones. The Samsung is the publisher (real keys; never uninstall
+  Daal on it). The Sony is the person's phone (free to wipe). `adb` needs
+  `-s <serial>` because both are plugged in.
+- The quoted words are the app's own, copied by script from
+  `client-ui/src/i18n/d2/*.en.json` and `*.fa.json` on 2026-12-05, and
+  brought in line with the screens after the CALM-TEXT pass on
+  2026-12-09. Where
+  a sentence has `{n}`, `{name}` or `{when}`, the screen shows a number,
+  a name or a time.
+- Write the date and "pass", or the exact words seen, in the result
+  column of a copy of this table. A row with no result was not seen.
+  "Freeze" means the app stops answering touches or Android shows "isn't
+  responding".
+- "Seen" says when a row was last recorded as seen on a phone, as far as
+  the papers in the tree say (`docs/backlog-post-45.md`, TW-4). "not
+  recorded" means no paper says it was seen; it may still have been.
+- On the rows "Updates through GitHub" and "Updates through DNS" the
+  words after "On" say how the last update went. Many checks below rest
+  on them: since CALM-TEXT (2026-12-09) no separate line says it.
+  "On" alone: nothing written yet. "On · Updated {when}" with
+  nothing in amber after it: the last update went out and, on the GitHub
+  row, carried the relay's file (the real-note state). "Last update empty" or
+  "Last update incomplete" in amber after "On": it went out without
+  the relay's file. "Last update not sent": the last write failed.
+- Run the whole list in English first, then section G in Persian.
+- The checks of each wave's new screens are in the wave sections below
+  this one. Walk the newest wave's section too.
+
+Needs: one relay set up from the current pins, ideally by the recipe
+(`docs/family-relay-recipe.md`), with a standby address, the Cloudflare
+way in and both note switches on; a person's file made after that; the
+hosting company's console open in a browser (to switch the server off and
+on).
+
+### A. The new build over the old one (SD-2)
+
+Before the update: the previous build is on both phones, the relay is
+live, and the Sony's file connects.
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R1 | Build with `tools/release/build-apk.sh` (runbook Part 3). Install over the old build with `adb -s <serial> install -r`, on both phones | `Success`. Never uninstall to get past an error (runbook step 14). | not recorded |
+| R2 | Samsung: open Daal | The same relays and the same people are listed as before. An empty list is a stop: do nothing else, capture `adb logcat -d` (SD-1). | not recorded |
+| R3 | Samsung: open the live relay's page, press "Check now" | The badge "Working", and under "Details" "The relay answers Daal.". Not "This server shows a different key. Rebuild it, then give people new files." | not recorded |
+| R4 | Sony: connect with the file it already held, no new file | "Connected", and a website opens. | not recorded |
+| R5 | Both phones: Settings, the version line at the bottom of the page | "Daal 0.3.0 (xxxxxxx)", where xxxxxxx is the commit id in the APK file name (on a test build the id ends in -test). The same on both phones. | not recorded |
+| R6 | Samsung: the publisher backup card | The date of the last backup is still there; nothing asks to set up the keys again. | not recorded |
+
+### B. What this build must not leave behind (wave 2)
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R7 | `adb -s <serial> shell bmgr backupnow org.daal.desktop` on each phone | Android does not back up Daal: the answer says the package is not eligible or has backup turned off. Nothing of Daal is copied to the Google account or to a new phone (ANDROID-BACKUP). | not recorded |
+| R8 | In another app (a note, a browser page), share some text | Daal is NOT in the share list. | not recorded |
+| R9 | Send a person's file to the Sony in Telegram, then in WhatsApp; tap it | "Open with" offers Daal, and Daal opens it to be added (UX-19). | not recorded |
+| R10 | Samsung: a relay's danger zone, with developer tools off | No way to save a plain, unencrypted key file. The page points to the encrypted backup. With developer tools on, the row "Save a recovery key" with "Save" is there and still asks "Save an unencrypted recovery key?" first (PB-21). | not recorded |
+| R11 | Make a new person's file on the Samsung; read the check words on the Samsung's send sheet and on the Sony when it adds the file | The same words, in the same order, in English and in Persian (WORDS-mismatch, UX-28). Write the first two words down. | not recorded |
+
+The exact words for R7 to R11 come from the wave 2 lanes' own checks
+(the section "Wave 2" below). Where they differ from this table, theirs
+are right.
+
+### C. The person's phone: connecting
+
+On the Sony, the person's file imported, Private DNS on "Automatic"
+unless the row says otherwise. Page names: "Files" is the
+list of files and their ways to connect.
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R12 (P1) | Tap Connect on the home screen | "Checking the connection…" for a moment, then "Connected". A website opens. Not "The server has no internet. Tell whoever sent your file." (write down the hosting company and region if it is). | 2026-11 (truth wave) |
+| R13 (P2) | Disconnect | "Connect" within a second. | 2026-11 (truth wave) |
+| R14 | On "Files", the file's card: "Connect with this file" | Connects; the home screen says why this way was used, for example "The first way Daal tried worked" or "{family} did not get through here, so Daal used this one". | not recorded |
+| R15 | Switch between every way of the file, one after another, from "Files" | Each one connects, or says in words why not. | 2026-11 (truth wave, four routes) |
+| R16 (P5) | Switch the server OFF in the console. Tap Connect | "Checking the connection…", then within about 8 seconds "This way did not work. Try another one.". No freeze. Not a bare "Connect" with no reason. | not recorded |
+| R17 (P6) | Right away, Connect again on the same way, from "Files" | "This way failed a moment ago. Try again in a few minutes." | not recorded |
+| R18 (P7) | After 5 minutes, Connect, and tap the button again while it says "Checking the connection…" | The button reads "Cancel"; the check stops at once, no freeze, no error left behind. | not recorded |
+| R19 (P8) | Server ON, wait a minute, connect. Then switch the server OFF while connected | Within about a minute "Reconnecting…" ("Connection lost"). "Disconnect" stops the retrying. | not recorded |
+| R20 (P18) | Whenever a connect ends with "The network is too slow right now." or "The server has no internet. Tell whoever sent your file." | The main button tries the SAME way again. Cannot be forced; tick it if it happens. | not recorded |
+| R21 (P17) | Import the same person's file made BEFORE a disguise change (R33), or a file missing some ways | Either "File added" with the list "Some ways to connect are not in this file", each line in plain words, or a plain refusal. Never raw text from inside the file, never a code. Write down what you saw. | not recorded |
+| R22 (P19) | The whole session | No freeze; Android never offered "Close app / Wait". | |
+
+One-time rows. P3 and P4 checked that a file made by the app before
+relay-v1.5.1 is refused ("This file is from an older Daal. Ask for a new file."). They only
+matter on a phone that still holds such a file. Skip them unless it does.
+
+### D. The person's phone: when the relay is blocked or moved
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R23 | Sony, not connected: the file's card, "Update test" | The sheet "Update test" says "Testing… Up to two minutes.". Then the rows "GitHub" and "DNS" (and "Google" if that switch is on). GitHub: "Works", and "Your file is up to date.". Wrong: "Nothing new" with "No update found." (the note is empty or did not open). | not recorded (wave 1 walk step 8 is the first) |
+| R24 | Samsung, the relay's page, "More protection", the row "Standby address": "Switch to standby", "Switch now". Then, on the same row, "Show the code" (the "Protection details" fold is gone since CALM-TEXT (2026-12-09)) | The row says "In use"; the sheet "Send this code to everyone" shows the code of 26 letters and numbers. No line "People's apps were not told." | not recorded |
+| R25 | Sony, not connected: "Check for a new address" | "File updated", then it connects on the standby address with the file it had. | not recorded |
+| R26 | A second test phone or the Sony after re-importing the old file: Add, "I was sent a code", type the code | "Code accepted.", then it connects. | not recorded |
+| R27 | Only with the owner's yes (a small cost): move the relay's address and follow the wave 1 walk, steps 10 to 12 | As written there. | not recorded |
+
+### E. The publisher's phone
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R28 | The relay's "More protection" section | "Standby address", "Hide behind Cloudflare", "Updates through GitHub" and "Updates through DNS" each show "On". The GitHub row: "On · Updated {when}" with no amber words after it (the line about what the note carries is gone since CALM-TEXT (2026-12-09); this is the real-note state). The DNS row before any switch: "On", with no amber words after it. No "Setup did not finish.". | not recorded |
+| R29 | Before anyone is on the relay, the Cloudflare row | "Starts with the first person you add.". After the first person is added it shows "On". | not recorded |
+| R30 | The Sony connects on the Cloudflare way only (pick it on "Files") | "Connected"; a website opens. | not recorded |
+| R31 (P14) | Add a second person, then remove them | Both finish; no message containing `401` or `unauthorized`. | not recorded |
+| R32 | Make a backup on the Samsung ("Make a backup"). On the Sony, before it is wiped for a publisher test: "Restore from a backup", the file and the 12 words | The Sony lists the same relays and people. Its relay page "Check now" shows the badge "Working". No relay page on the Sony shows "Your check words changed" (W-1). Then wipe the Sony's Daal (the backup holds the keys to the family's relays; never leave it restored on a test phone). | not recorded |
+| R33 (P15) | Danger zone, "Change the disguise", "Change", then "Change disguise" | It finishes; the result says in words who needs a new file. R12 still passes with the file already held, on another way. | not recorded |
+| R34 (P16) | After R33, give a new file, import it, connect on naive | "Connected" (the certificate followed the new disguise). | not recorded |
+| R35 (P13) | Only with the owner's yes (a server for an hour): a second relay with "More ways to connect" switched on, a person, a file | The extra ways are listed and connect. Delete it with "Delete the server too" and check the console. A remove pressed while a move runs on that relay (either choice) waits until the move ends, then goes on; the window stays live. | not recorded |
+
+### F. Checks the field findings still wait on (FIELD-PHONE, TW-4)
+
+These come from `test-rigs/worldbox/FINDINGS.md` and the truth wave. The
+rig cannot see them; only a phone can.
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R36 (P9) | Android settings, Private DNS **Off**. Connect on **naive**; open a site you have not opened today, by name. Then the same on any second way | The page loads on both. | not recorded |
+| R37 (P10) | Still on naive: a one-minute voice call in any messenger (calls are UDP) | Sound both ways. Note delay or battery. | not recorded |
+| R38 (P12) | Leave naive connected for a day of normal use. Then `adb -s <serial> logcat -b crash -d > crash.txt; grep -i -c -e libdaalcore -e libcronet crash.txt` | Prints `0`. | not recorded |
+| R39 | Connected, switch to another way from "Files" without disconnecting first | The new way carries traffic; no gap longer than a few seconds; no freeze. | not recorded |
+| R40 (P11) | If you have Tor bridges: Add, "Add Tor bridges", paste them (no screen offers "Add Tor bridges": its strings were unread already at 2f4a550 and were removed in CALM-TEXT, 2026-12-09; write down where bridges can be given) | Daal says plainly what it can do with them ("Your Tor bridges": "Daal cannot use your Tor bridges. Orbot can."). Write down what you saw. | not recorded |
+| R41 | After a disguise change (R33): connect on naive with the new file | "Connected". | not recorded |
+| R42 | A DNS log on the hotspot or router. Connect, browse for five minutes | Every question goes through the tunnel: the log shows no name the phone asked outside it. The VPN sends all IPv4 and IPv6 traffic into the tunnel and names to 1.1.1.1 and 9.9.9.9 inside it (`DaalVpnService.kt`, `addRoute` and `addDnsServer`). On a network with IPv6, check an IPv6 test page (for example one that shows "your IPv6 address"): it shows the relay's address or none, never the phone's own. | not recorded |
+| R43 | Sony, Settings, Advanced, the row "Network test" (shown only once the publisher has sent a test file) | The consent text first; "Start the test"; it ends with "The test finished" and a summary in plain words. "Send report" makes a locked file; on the Samsung "Open a network test report" opens it. | not recorded |
+
+### G. Persian, and how it looks (OP-2, FA)
+
+Switch Settings, "Language" to "فارسی".
+
+| # | do | pass | seen |
+|---|---|---|---|
+| R44 | R12, R13, R16, R23 and R28 again | The same steps read: «وصل است», «اتصال», «این راه وصل نشد. راه دیگری امتحان کنید.», «تست به‌روزرسانی» with «کار می‌کند» and «فایل شما به‌روز است.», «محافظت بیشتر» with «روشن» and «آخرین به‌روزرسانی: …» on the row «به‌روزرسانی از راه GitHub», nothing in amber after them. No English left on those screens except names (GitHub, Google, Cloudflare). Numbers in Persian digits. | not recorded |
+| R45 | Every screen of the walk, on the Samsung | Nothing sits under Android's own buttons at the bottom or the status bar at the top; the keyboard does not cover the field being typed in; Persian labels have no extra letter spacing; colours are the same as on the Sony; rows start on the right from the first screen (not after a restart). | not recorded (captures of 2026-11-20 exist, no written verdict) |
+| R46 | Samsung, when a card lists an old address (Wave 2 walk steps 13 and 14, or lane 2G-app checks G1 step 4, G5 and G9): the Relays page. After a move on an R2, Pages or Q2 relay the «فایل رله را روی آدرس دانلودتان بگذارید…» line is the one seen first | The card reads «آدرس قدیمی {ip} هنوز جواب می‌دهد و هزینه دارد.» with the address in Latin digits, left to right and whole. Under it one of: «اول در «سالم نگه‌داشتن فایل‌ها» به‌روزرسانی را بفرستید.», «اول به هر نفر فایل تازه بدهید.», «برنامهٔ افراد شاید هنوز آدرس جدید را نداشته باشد.», «فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید.», or no line (when it is safe). No «جزئیات» on the card (removed in CALM-TEXT, 2026-12-09). The button is «آزاد کردن» only when it is safe, otherwise «همین حالا آزاد شود»; the second opens «آدرس قدیمی همین حالا آزاد شود؟» with two lines and «لغو». Press «لغو»: nothing changes. No English on the card. | not recorded |
+
+### What a failed row means
+
+- R2 empty list: the state folder did not carry over (SD-1). Stop.
+- R3 not the badge "Working" right after an update: the
+  publisher library in the APK is stale (runbook step 12) or the relay
+  is down; R4 tells which.
+- R12 fails on every way right after setup: the table in runbook step 15.
+- R16 or R18 freezes: the Android threading change does not hold on a
+  real phone. Capture `adb logcat -d`.
+- R16 ends on a bare "Connect": the service's
+  teardown is still erasing the reason. Export the diagnostics.
+- R36 loads with Private DNS "Automatic" and not with "Off": name lookups
+  on naive (FAM-1, TW-8).
+- R38 shows a crash: keep the whole `adb logcat -b crash -d` output (INT-1).
+- R7 shows Daal can be backed up: do not hand the build over.
 
 ## Wave 1 (2026-12-05)
 
@@ -13,7 +178,7 @@ it hold the detail behind each step and the checks that are not on the walk.
 Words in quotes are from `client-ui/src/i18n/d2/d2-extra.en.json` and
 `.fa.json` as they stand after the closing round of wave 1 (2026-12-05),
 which changed the address-change sheet, the rotation warnings and the
-publish banner. Each quoted sentence was checked against those files by
+publish banner, and again after the CALM-TEXT pass (2026-12-09). Each quoted sentence was checked against those files by
 script. Where the file has `{n}`, `{ip}` or `{when}`, the screen shows the
 number, the address or the time.
 
@@ -40,50 +205,48 @@ the app must be uninstalled and its operator database is gone).
    the pointers are gone.
    No GitHub account needed.
 3. Sony: Settings, Advanced, the switch for experimental families. The help
-   line reads "When this is off, Daal leaves experimental routes out when
-   it picks a route by itself. You can still choose one by hand." No GitHub
+   line reads "Off: Daal does not choose experimental ways by itself." No GitHub
    account needed.
-4. NEEDS THE REAL GITHUB NOTES ACCOUNT. Samsung: Accounts, GitHub ("For
-   updates through GitHub"), paste the key. Expect "✓ Connected as {name}".
+4. NEEDS THE REAL GITHUB NOTES ACCOUNT. Samsung: Accounts, GitHub
+   ("Updates through GitHub"), paste the key. Expect "✓ Connected as {name}".
    On the publisher home the Accounts card reads "Connected: Hetzner Cloud
    · Cloudflare · Google · GitHub" (only the companies that are connected
    are named).
 5. NEEDS THE REAL GITHUB NOTES ACCOUNT. Samsung: open a relay that has no
    refresh address (nothing under "Keep files working", no Google channel).
-   In "More protection" turn on "Updates through GitHub". Expect "Last
-   updated ..." and under it, in grey: "The last note carries a real
-   update. Phones that read it learn about this relay's latest file." Also
-   on the row: "People who already have a file need a new one for this:
-   «Give a new file» in each person's menu." Wrong result: any amber line
-   that starts "The last note was empty". If it is followed by "This
-   version of Daal cannot do this yet. Update the app.", the helper library
-   in the APK is stale (step 0). Detail: lane 1B check 1, lane 1D check 1.
+   In "More protection" turn on "Updates through GitHub". Expect the row
+   to read "On · Updated {when}" with nothing in amber after it: this is the
+   real-note state (the grey line about what the note carries is gone
+   since CALM-TEXT (2026-12-09)).
+   Wrong result: "Last update empty" in amber after
+   "On". If it is followed by "Update Daal to do this.", the
+   helper library in the APK is stale (step 0). Detail: lane 1B check 1,
+   lane 1D check 1.
 6. NEEDS THE REAL GITHUB NOTES ACCOUNT. Samsung: make a file for one person
    AFTER step 5 (a person added one by one, not "File for everyone": "The
    file for everyone does not get these updates."). Sony: import it,
    connect once, disconnect.
-7. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected: on the file's
-   card tap "Check for a new address". Expect "Looking for a new address…"
-   then "No new address. Your file is up to date." Wrong results: "Your
-   file has no way to get a new address. Ask the person who sent it for a
-   new file." (for this file the ladder must run; this sentence is only for
+7. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected: Files, ⋯,
+   "Check for a new address". Expect "Looking for a new address…"
+   then "No new address". Wrong results:
+   "Your file cannot get a new address. Ask for a new file." (for this file the ladder must run; this sentence is only for
    a file with nothing to walk, or for a ladder that is backing off after
-   failed tries: wait a few minutes and try again), or "Couldn't reach the
-   place where new addresses are posted. Try again later, or ask your
-   sender for a new file." (the note did not open, or GitHub did not
+   failed tries: wait a few minutes and try again), or
+   "Could not check. Try later, or ask for a new file." (the note did not open, or GitHub did not
    answer on this network). If the Sony is connected, the answer is
-   "You're connected, so your file is checked by itself. Nothing to do."
+   "Not needed while you are connected."
    That is not true for this file (nothing checks a file with no mirror
    while a route is up; backlog L5-SENTENCE): disconnect and tap again.
    Detail: lane 1C check 1.
-8. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected: tap "Test the
-   backup update routes". The sheet "Backup update routes" says "Checking
-   each backup route on this network. This can take up to two minutes."
+8. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected: tap
+   "Update test". The sheet "Update test" says
+   "Testing… Up to two minutes."
    Expect the row "GitHub" to say "Works", and under the rows "Your file is
-   up to date." This is the LAD-2 proof. Wrong result: "Answered, nothing
-   new" on the GitHub row, with "Nothing new came through the backup
-   routes." (the note is filler or did not open). If it says "These routes
-   were checked a few minutes ago. ...", wait and try again. Detail: lane
+   up to date." This is the LAD-2 proof. Wrong result:
+   "Nothing new" on the GitHub row, with
+   "No update found." (the note is filler or did not open). If it
+   says "Tested a few minutes ago. Try later." or "You can test again at {time}.", wait and
+   try again. Detail: lane
    1C check 3.
 9. Nothing has to be done before the move. Every signing with this build,
    the move's own signing included, first adds the id of the pack on the
@@ -97,92 +260,69 @@ the app must be uninstalled and its operator database is gone).
 10. NEEDS THE REAL GITHUB NOTES ACCOUNT, and reserves an address at the
     hosting company (a small cost; ask the owner first). This is the third
     case of the address change: no refresh address, but a real GitHub
-    note. Samsung: relay page, "Danger zone", "Change this relay's
-    address", "Change address". The sheet "Change the address of {relay}?"
-    must say: "This relay has no refresh address, but its GitHub note
-    carries the relay's latest file. People whose file you made after you
-    turned on “Updates through GitHub” find the new address by themselves
-    the next time their app looks. Not instantly, and not while they are
-    still connected on the old address. Everyone else needs a new file from
-    you." When nobody had a file before the switch and nobody is behind, it
-    says instead: "This relay has no refresh address, but its GitHub note
-    carries the relay's latest file, and everyone you added one by one has
-    a file made after you turned on “Updates through GitHub”. Their apps
-    find the new address by themselves the next time they look. Not
-    instantly, and not while they are still connected on the old address."
-    When a file for everyone exists, under it: "The file for everyone does
-    not read the GitHub note. After the move, open “File for everyone” in
-    the relay's ⋯ and press “Replace the file”." Wrong result: "The files
-    people are holding have no refresh address, so nothing will tell them.
-    Every one of those files stops working the moment this finishes, and
-    you will have to replace each of them on this page and give the new
-    ones out yourself." (or the first-move sentence that starts "The files
-    people are holding have no refresh address, so nothing will tell them
-    about the new address."). The "Change the address" button stays off
-    until the sheet has read the GitHub row. Press "Change the address",
-    wait through "Changing…". Expect "Address changed". On a relay's first
-    move (no reserved address before) the next line is "The relay now
-    answers on the new address. The old address ({ip}) is the server's
-    own, so it cannot be released — it is still answering, and anyone who
-    has it can still reach this relay."; on a later move it is "The relay
-    now answers on the new address. The old one no longer serves." Then:
-    "The GitHub note now carries the new address. People whose file you
-    made after you turned on “Updates through GitHub” find it by themselves
-    the next time their app looks, whenever they are not connected.
-    Everyone else needs a new file: choose “Give a new file” in that
-    person's ⋯ and give it to them yourself." (or the "everyone you added
-    one by one" variant that starts "The GitHub note now carries the new
-    address. Everyone you added one by one has a file made after you turned
-    on “Updates through GitHub”"). Expect NO line "Not everything
-    finished:". Wrong results: "Every file you have handed out has stopped
-    working. ..." or "The GitHub note does not carry the new address yet,
-    so no app learns of the move by itself until it does. What happened and
-    what to do are below." The GitHub row still says "The last note carries
-    a real update. Phones that read it learn about this relay's latest
-    file."
+    note. Samsung: relay page, "Danger zone", "Change the address",
+    "Change". The sheet "Change the address of {relay}?"
+    must count only the people who may not have a file made after you
+    turned on “Updates through GitHub”: "{n} people need a new file."
+    or "Up to {n} people need a new file." (on a later move:
+    "{n} people may lose the connection at once."). When nobody had a file
+    before the switch and nobody is behind, it says instead:
+    "People's apps can find the new address themselves." When a file for everyone
+    exists, after it (or alone): "The file for everyone needs replacing."
+    Wrong result: a count of every person on the relay, as on a relay with
+    no update at all (since CALM-TEXT both states use the same words; only
+    the number tells them apart). The "Change address" button
+    stays off until the sheet has read the GitHub row. Press
+    "Change address", wait through "Changing…". Expect
+    "Address changed". On a relay's first move (no reserved address
+    before), under "Details": "Old address {ip} still answers. It is the server's own."; on a
+    later move: "The old address may no longer work." (in view when people
+    need a new file, otherwise under "Details"). Then:
+    "{n} people need a new file." or
+    "Up to {n} people need a new file.", with
+    "Give each person a new file." under it (or, when everyone you
+    added one by one has a file made after the switch,
+    "People's apps can find the new address themselves."). Expect no warning line.
+    Wrong results: a count of every person on the relay, or
+    "The update may not have gone out." The GitHub row still shows
+    the real-note state of step 5.
 11. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected, no new file
-    given: tap "Check for a new address". Expect "Found a new address. Daal
-    is using it now." Then connect: it connects on the new address with the
+    given: tap "Check for a new address". Expect "File updated".
+    Then connect: it connects on the new address with the
     file it already had. (If the Sony was left connected during step 10,
     the engine should find the note by itself after the route drops, and
     connect again.) Detail: lane 1C check 2.
-12. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected: "Test the
-    backup update routes" again. Expect "GitHub" "Works" and "Your file is
-    up to date." (If step 11 was skipped, expect "A newer file came through
-    a backup route. Daal is using it now.")
+12. NEEDS THE REAL GITHUB NOTES ACCOUNT. Sony, not connected:
+    "Update test" again. Expect "GitHub" "Works" and "Your file is
+    up to date." (If step 11 was skipped, expect "File updated.")
 13. NEEDS THE REAL GITHUB NOTES ACCOUNT, a relay WITH two refresh
     addresses at two companies (R2 and GitHub Pages) and a reserved
     address (a small cost; ask the owner first). A move that keeps going
     when a refresh address fails: this is the coded warning. Make the
     token of one refresh address dead first (revoke it at the company, or
     replace it in Accounts with a key that has no rights). The GitHub
-    switch is on and its row shows the real-note line. Move the address as
+    switch is on and its row shows the real-note state (step 5). Move the address as
     in step 10. Expect: "Address changed", the line about the old address
-    as in step 10, then "The new note did not reach every refresh address.
-    Until it does, apps that can reach only the others do not learn the
-    new address. What happened and what to do are below.", then the
-    heading "Not everything finished:" with "Fewer refresh addresses than
-    needed took the new note." and under it "Under “Keep files working”,
-    see which refresh address refused it, then press “Publish now” there."
-    No line in raw English. The relay stays on the new address: open the
+    as in step 10, then "The update did not go out everywhere."
+    and under it "See what failed under “Keep files working”." (the heading "Not
+    everything finished:" is gone since CALM-TEXT (2026-12-09)). No line in raw English. The relay stays on the new address: open the
     relay page again and check its address is the new one, and the move
     was not undone. A phone that reads the GitHub note follows to the new
     address. Wrong results: the move is undone after the note was written;
-    the warning is missing; or the result says "A fresh note has been
-    published. ..." although a refresh address refused it.
+    the warning is missing; or the result says
+    "Put the relay's new file at your download address." although a refresh address
+    refused it.
 14. NEEDS THE REAL GITHUB NOTES ACCOUNT. Optional, people behind: on a
     relay with three people whose files were made after step 5, remove one
-    person and make no new files. Expect at once, in amber beside the
-    real-note line: "2 people need a new file before their phone can read
-    this note." Give one of them a new file: the line changes to "1 person
-    needs a new file before their phone can read this note." at once,
+    person and make no new files. Expect at once, in amber on the
+    GitHub row: "2 people need a new file." Give one of them a new file: the line
+    changes to "1 person needs a new file." at once,
     without waiting for a note. Detail: lane 1B check 5.
 15. Optional, needs a Cloudflare zone and a standby address (monthly
     charge), not GitHub: in "More protection" turn on "Updates through
-    DNS". Before any switch expect, in grey: "Nothing to send yet. This
-    note carries only the standby address, so it stays empty until you
-    switch to the standby." After "Switch to standby" and "Switch now":
-    "The last note carries the standby address."
+    DNS". Before any switch expect "On", with nothing in amber after it. After
+    "Switch to standby" and "Switch now": "On · Updated {when}". (The DNS
+    row no longer says what its note carries since CALM-TEXT, 2026-12-09.)
 16. Optional, no GitHub account: Sony with a file whose pack has a 30-day
     life. Set the phone's date 31, then 45, then 181 days ahead (automatic
     date off). Expect the routes still show and still connect; no route
@@ -190,49 +330,40 @@ the app must be uninstalled and its operator database is gone).
     check 5.
 17. NEEDS THE REAL GITHUB NOTES ACCOUNT. The note-only publish on a relay
     with no refresh address (the relay of step 10). Samsung: relay ⋯,
-    "Keep files working". The first line says "People whose file you made
-    after you turned on “Updates through GitHub” can repair themselves
-    through the GitHub note. Everyone else cannot yet." and the first row
-    is "Only the GitHub note can repair the files people are holding". The
-    row "Publish the note now" is shown for this relay. Tap "Publish now".
-    Expect a green banner and the result row "The GitHub note now carries
-    the relay's latest file." Wrong results: a red banner, or "The GitHub
-    note was signed. No refresh address was updated." (that red sentence
-    is only for a relay that has refresh addresses). If the write did not
-    go through, the row says "The GitHub note was signed, but Daal cannot
-    confirm it was written. The “Updates through GitHub” row under “More
-    protection” says how the last write went. Daal tries again the next
-    time it is open." and the banner is not green.
-18. Harness only, no phone (build/finish/wave-1b/harness-how.md; these
+    "Keep files working". The first line says
+    "Newer files update through GitHub." (the row "Only the GitHub note can repair
+    the files people are holding" is gone since CALM-TEXT (2026-12-09)). The row
+    "Send the update" is shown for this relay. Tap
+    "Send". Expect the row's result "Sent" in
+    green (a result has no banner since CALM-TEXT). Wrong results: a red
+    banner, or "Not sent to your update addresses" (that line is only for a
+    relay that has refresh addresses). If the write did not go through, the
+    row says "Not confirmed on GitHub", not in green.
+18. Harness only, no phone (`docs/harness-scenarios.md`; these
     states cannot be made by hand). `pub-relay-notes-pack-missing`: the
-    GitHub row says "The relay's signed file is missing from this phone,
-    so the note cannot carry an update. Restoring a backup of this phone
-    puts it back; changing the relay's address signs a new one." and never
+    GitHub row says "The relay's file is lost. Restore a backup." and never
     that Daal tries again. `pub-relay-notes-filler-pack-too-big`: under
-    the empty-note line, "Fill in the download address under “Keep files
-    working” and press Save. Daal then signs a note that points there."
-    `pub-address-done-not-signed`: the coded warning "The GitHub note
-    could not be signed for the new address, so it still names the old
-    one." with the pack_missing sentence under it.
-    `pub-keep-note-only-addresses`: the red "The GitHub note was signed. No
-    refresh address was updated." with "No download address is set, so
-    nothing went to the refresh addresses. Fill it in under “Keep files
-    working”, then publish again." Repeat each in Persian (switch as the
+    "On · Last update empty",
+    "Add a download address under “Keep files working”."
+    `pub-address-done-not-signed`: "The relay's file is lost. Restore a backup." in
+    view, and under "Details" the coded warning
+    "The update for GitHub could not be made."
+    `pub-keep-note-only-addresses`: "Not sent to your update addresses" with
+    "Add a download address first."
+    Repeat each in Persian (switch as the
     file says).
 19. Persian pass (same account needs as the steps above): switch the app to
     Persian and repeat steps 5, 7, 8, 10, 11, 13 and 17. Step 5 reads
-    «به‌روزرسانی واقعی در آخرین یادداشت هست. گوشی‌هایی که آن را بخوانند از
-    تازه‌ترین فایل این رله باخبر می‌شوند.» under «آخرین به‌روزرسانی: …», in
+    «روشن» and «آخرین به‌روزرسانی: …», nothing in amber after them, in
     the section «محافظت بیشتر», switch «به‌روزرسانی از راه GitHub». Step 8:
     row «GitHub» says «کار می‌کند», and under it «فایل شما به‌روز است.».
-    Step 10, the sheet: «این رله آدرس به‌روزرسانی ندارد، ولی تازه‌ترین
-    فایلش در یادداشت GitHub هست.» at the start, and the result starts
-    «آدرس جدید حالا در یادداشت GitHub هست.». Step 13: under
-    «بخشی از کار ناتمام ماند:» the warning reads «یادداشت جدید به تعداد
-    لازم از آدرس‌های به‌روزرسانی نرسید.», in Persian, not raw English.
-    Step 17: «تازه‌ترین فایل رله حالا در یادداشت GitHub هست.». Step 18 in
-    the harness: «فایل امضاشدهٔ رله روی این گوشی نیست، برای همین دال
-    نمی‌تواند به‌روزرسانی را در یادداشت بگذارد.» at the start of the
+    Step 10, the sheet: «{n} نفر فایل تازه لازم دارند.» or
+    «حداکثر {n} نفر فایل تازه لازم دارند.», and the result: the same
+    count with «به هر نفر فایل تازه بدهید.» under it. Step 13: the
+    warning reads «به‌روزرسانی به همه‌جا نرسید.» with
+    «در «سالم نگه‌داشتن فایل‌ها» ببینید مشکل کجاست.» under it, in Persian, not raw
+    English. Step 17: «فرستاده شد». Step 18 in
+    the harness: «فایل رله گم شده. از پشتیبان بازگردانی کنید.» as the
     pack_missing line. Every count reads in Persian digits. The owner reads
     these on the phone.
 
@@ -252,10 +383,9 @@ no GitHub Pages, no Google channel) and the GitHub account connected.
 
 1. Publisher phone: open the relay, in the section "More protection" turn
    on "Updates through GitHub".
-2. Expect: the switch turns on and shows "Last updated ..." (the old line,
-   kept).
-3. Expect, in grey under it: "The last note carries a real update. Phones
-   that read it learn about this relay's latest file." Behind it:
+2. Expect: the switch turns on and shows "On · Updated {when}".
+3. Expect nothing in amber after it (the grey real-note line is gone
+   since CALM-TEXT (2026-12-09); this is the real-note state). Behind it:
    `carried_document` is true and `filler_reason` is ''.
 4. No mirror was set up, and nothing asked for one.
 
@@ -264,10 +394,9 @@ no GitHub Pages, no Google channel) and the GitHub account connected.
 1. Make a file for the person, import it on the Sony, connect once.
 2. Publisher phone: move the relay to a new address on the same server
    (rotation, address move, rung L3), or switch to the standby.
-3. Expect on the publisher: the rotation finishes with no heading "Not
-   everything finished:", and in particular no "The GitHub note could not
-   be signed for the new address, so it still names the old one." and no
-   "The GitHub note was not written, so it still names the old address."
+3. Expect on the publisher: the rotation finishes with no warning, and in
+   particular no "The update for GitHub could not be made." and no
+   "The update was not written to GitHub." (both under "Details" since CALM-TEXT (2026-12-09)).
 4. Sony: cut its ordinary refresh path (or wait for the ladder), open the
    app. Expect: it applies the new pack and connects to the new address,
    with no new file handed over.
@@ -277,14 +406,12 @@ no GitHub Pages, no Google channel) and the GitHub account connected.
 #### 3. A note that cannot be real says why
 
 1. With a pack too large for a note (not expected on a family relay; test
-   packs are 4 to 7 KB): the switch says "The last note was empty: the
-   relay's signed file is too big to fit in a note." (`filler_reason`
-   `pack_too_big`). Opening the app again does not try again.
+   packs are 4 to 7 KB): the switch says "On · Last update empty" (`filler_reason`
+   `pack_too_big`; every empty-note reason shows these words since CALM-TEXT (2026-12-09)). Opening the app again does not try again.
 2. With a bundled helper that has no `sign-freshness` (an old helper next to
    a new app; only on a test build): publishing says the app must be
-   updated (E_DEPLOY_TOO_OLD), and the switch says "The last note was
-   empty. Phones learn nothing new from it." then "This version of Daal
-   cannot do this yet. Update the app." (`filler_reason` `sign_failed`,
+   updated (E_DEPLOY_TOO_OLD), and the switch says "On · Last update empty" then
+   "Update Daal to do this." (`filler_reason` `sign_failed`,
    `sign_code` `helper_too_old`). On the walk this means the APK has a
    stale `libdaal_deploy.so` (walk step 0).
 
@@ -292,24 +419,23 @@ no GitHub Pages, no Google channel) and the GitHub account connected.
 
 1. On a phone that had the GitHub switch on before installing this build:
    open the app and go to the Publisher page (that runs the app-open pass).
-2. Expect: within a moment the switch says "The last note carries a real
-   update. Phones that read it learn about this relay's latest file."
-   Behind it: a new tag in the relay's repository, and `carried_document`
+2. Expect: within a moment the switch shows the real-note state, "On ·
+   Updated {when}" with nothing in amber after it. Behind it: a new tag in the relay's repository, and `carried_document`
    true.
 3. Leave the publisher app closed for 16 days, then open it (or set the
    phone's clock 16 days ahead on the spare phone only): the note is signed
-   again on open, and the switch shows the real-note line again.
+   again on open, and the switch shows the real-note state again.
 
 #### 5. People who need a new file after a removal
 
 1. A relay with three people, all with files made after the switch was on.
 2. Remove one person. Make no new files.
-3. Expect at once, in amber beside the real-note line: "2 people need a
-   new file before their phone can read this note." (`people_behind` 2).
+3. Expect at once, in amber on the GitHub row: "2 people need a new file."
+   (`people_behind` 2).
    The count is taken again on the removal itself; no note write is
    needed.
-4. Make a new file for one of them: the line changes at once to "1 person
-   needs a new file before their phone can read this note."
+4. Make a new file for one of them: the line changes at once to
+   "1 person needs a new file."
    `people_behind` is counted again when a file is given, too.
 
 #### 6. Google channel as the only mirror
@@ -347,34 +473,32 @@ a DNS log, or the router's log).
 #### 1. A fresh import reads as no change
 
 1. Make a file for the person, import it on the Sony. Do not connect.
-2. Open the file's card and tap "Check for a new address".
-3. Expect: "Looking for a new address…", then "No new address. Your file
-   is up to date."
-4. Not expected: "Found a new address. Daal is using it now." The file was
+2. On the Files page open ⋯ and tap "Check for a new address".
+3. Expect: "Looking for a new address…", then "No new address".
+4. Not expected: "File updated". The file was
    just imported; nothing newer exists.
-5. Tap it again: the same "No new address. Your file is up to date."
+5. Tap it again: the same "No new address".
 
 #### 2. A move reaches the person through the note, with no mirror
 
 1. Publisher phone: move the relay to a new address on the same server
    (rotation, rung L3).
 2. Sony, not connected: tap "Check for a new address".
-3. Expect: "Found a new address. Daal is using it now." Then connect: it
+3. Expect: "File updated". Then connect: it
    connects to the new address.
 4. Nothing was downloaded from a mirror: there is none. The pack came
    inside the note.
 
 #### 3. The backup route check shows GitHub answering
 
-1. Sony, not connected: tap "Test the backup update routes".
+1. Sony, not connected: tap "Update test".
 2. Expect a "GitHub" row. Before the move of check 2, with a real note
    that names the pack the Sony holds: "Works" and "Your file is up to
    date." (the engine says `verified` for that row; rig check
    `ladder-name-control.check.verified_no_change`). After a move the Sony
-   has not seen: "Works" and "A newer file came through a backup route.
-   Daal is using it now."
-3. Wrong result: "Answered, nothing new" on the GitHub row, with "Nothing
-   new came through the backup routes." That means the note is filler or
+   has not seen: "Works" and "File updated."
+3. Wrong result: "Nothing new" on the GitHub row, with
+   "No update found." That means the note is filler or
    did not open on the phone, which is the failure this wave fixes. Look
    at the GitHub row on the Samsung (lane 1B check 1).
 
@@ -412,43 +536,43 @@ Run in English first, then the same screens in Persian (Persian strings arrive f
 
 #### 1. GitHub note switch: real note or empty (LAD-6 / NOTE-2)
 
-Where: a relay page, section 'More protection', switch 'Updates through GitHub' turned on. The new line sits under 'Last updated ...'.
+Where: a relay page, section 'More protection', switch 'Updates through GitHub' turned on. What the note carries is said after "On" on the row: "On · Updated {when}" for a real note, a word in amber otherwise (the separate grey or amber line is gone since CALM-TEXT (2026-12-09)).
 
-1. A relay with no mirror and the GitHub switch on, after the app has run once with this build (B4 signs a note document on open). Expect, in grey: "The last note carries a real update. Phones that read it learn about this relay's latest file."
-2. Same relay after a person was removed while others kept their old files. Expect under it, in amber: "2 people need a new file before their phone can read this note." (the count is the real number; with one person: "1 person needs a new file before their phone can read this note."). Give those people new files: the amber line goes away at once (the count is taken again when a file is given), without waiting for the next note.
-3. Empty-note lines, in amber. Each needs a state lane 1B makes; check the ones you can reach:
-   - `no_signed_pack`: "The last note was empty: this relay has no signed file yet." (a relay whose build stopped before signing (hard to reach on a phone; the harness scenario covers it))
-   - `signed_pack_changed`: "The last note was empty: the relay's file on this phone is no longer the one that was signed." (the signed file on the phone is not the one that was signed (not reachable by hand; harness only))
-   - `pack_expired`: "The last note was empty: the relay's signed file has run out, and no phone would accept it." (a relay signed more than 180 days ago (not reachable now))
-   - `pack_too_big`: "The last note was empty: the relay's signed file is too big to fit in a note." (a relay whose file is larger than about 47 KB with no download address. Harness scenario 'pub-relay-notes-filler' shows it)
-   - `sign_failed`: "The last note was empty: Daal could not sign the update for it. Daal will try again." (signing failed for another reason; a short code word in grey monospace follows the sentence (for example "io"))
-   - `document_expired`: "The last note was empty: its update had run out. Daal signs a new one the next time it is open." (the note update is older than 15 days and the app was not opened since. Open the app: after the next note write the line should turn into the real-note line)
-   - `no_document`: "The last note was empty: Daal has not signed an update for this relay's file yet. It does so the next time it is open." (a relay whose GitHub switch was on before this build, at the first open of the new build, before the note pass has run)
-   - `unknown`: "The last note was empty. Phones learn nothing new from it." (a row written by an older app build (before this build writes its first note))
-   - Harness only (build/finish/wave-1b/harness-how.md): scenario `pub-relay-notes-pack-missing` (`sign_code` `pack_missing`) shows "The relay's signed file is missing from this phone, so the note cannot carry an update. Restoring a backup of this phone puts it back; changing the relay's address signs a new one." and no "Daal will try again". Scenario `pub-relay-notes-filler-pack-too-big` shows, under the `pack_too_big` line, the next step "Fill in the download address under “Keep files working” and press Save. Daal then signs a note that points there."
-4. A switch that was just turned on and has not written yet: no real/empty line at all, only the existing lines.
-5. While the last write failed ('Could not update this time. Daal will try again.'), the real/empty line still describes the last note that did go out.
-6. After a switch to the standby while the GitHub note is filler (for example a relay signed more than 30 days ago): "The last note carries the standby address, but not the relay's latest file." in grey, not "The last note was empty".
-7. A bundled helper too old to sign (unit test only): "The last note was empty. Phones learn nothing new from it." then "This version of Daal cannot do this yet. Update the app."
-8. A GitHub row whose last good write is from before last week (the note week, so 7 to 14 days old) shows only "Last updated ..." and no line about what the note carries. 14 days is only the limit for a row written by an older build, which has no week stored.
-9. Persian: the real-note line reads «به‌روزرسانی واقعی در آخرین یادداشت هست. گوشی‌هایی که آن را بخوانند از تازه‌ترین فایل این رله باخبر می‌شوند.»
+1. A relay with no mirror and the GitHub switch on, after the app has run once with this build (B4 signs a note document on open). Expect "On · Updated {when}" with nothing in amber after it.
+2. Same relay after a person was removed while others kept their old files. Expect under it, in amber: "2 people need a new file." (the count is the real number; with one person: "1 person needs a new file."). Give those people new files: the amber line goes away at once (the count is taken again when a file is given), without waiting for the next note.
+3. Empty notes: every reason below now shows the same words in amber after "On", "Last update empty" (since CALM-TEXT (2026-12-09)); the reason itself is not on the screen. Each needs a state lane 1B makes; check the ones you can reach:
+   - `no_signed_pack`: "Last update empty" (a relay whose build stopped before signing (hard to reach on a phone; the harness scenario covers it))
+   - `signed_pack_changed`: "Last update empty" (the signed file on the phone is not the one that was signed (not reachable by hand; harness only))
+   - `pack_expired`: "Last update empty" (a relay signed more than 180 days ago (not reachable now))
+   - `pack_too_big`: "Last update empty" (a relay whose file is larger than about 47 KB with no download address. Harness scenario 'pub-relay-notes-filler' shows it)
+   - `sign_failed`: "Last update empty" (signing failed for another reason; a short code word in grey monospace (for example "io") is in the section's "Details" fold)
+   - `document_expired`: "Last update empty" (the note update is older than 15 days and the app was not opened since. Open the app: after the next note write the row should show the real-note state)
+   - `no_document`: "Last update empty" (a relay whose GitHub switch was on before this build, at the first open of the new build, before the note pass has run)
+   - `unknown`: "Last update empty" (a row written by an older app build (before this build writes its first note))
+   - Harness only (`docs/harness-scenarios.md`): scenario `pub-relay-notes-pack-missing` (`sign_code` `pack_missing`) shows "The relay's file is lost. Restore a backup." and nothing that says Daal tries again. Scenario `pub-relay-notes-filler-pack-too-big` shows, under the `pack_too_big` row, the next step "Add a download address under “Keep files working”."
+4. A switch that was just turned on and has not written yet: nothing after "On" about the note at all.
+5. While the last write failed ("On · Last update not sent"), the real/empty line still describes the last note that did go out.
+6. After a switch to the standby while the GitHub note is filler (for example a relay signed more than 30 days ago): "Last update incomplete" in amber after "On", not "Last update empty".
+7. A bundled helper too old to sign (unit test only): "Last update empty" then "Update Daal to do this."
+8. A GitHub row whose last good write is from before last week (the note week, so 7 to 14 days old) shows only "On · Updated {when}" and nothing about what the note carries. 14 days is only the limit for a row written by an older build, which has no week stored.
+9. Persian: the real-note state reads «روشن» and «آخرین به‌روزرسانی: …», with nothing in amber after them (the real-note line is gone since CALM-TEXT (2026-12-09)).
 
 #### 2. DNS note switch
 
 Where: same section, switch 'Updates through DNS'.
 
-1. A relay with a standby address, DNS switch on, no switch to the standby yet. Expect, in grey (not amber): "Nothing to send yet. This note carries only the standby address, so it stays empty until you switch to the standby."
-2. After 'Switch to standby' and the next DNS write: "The last note carries the standby address.". If people hold old files, the amber line of 1.2 shows here too.
+1. A relay with a standby address, DNS switch on, no switch to the standby yet. Expect "On" with nothing in amber after it (the grey "nothing to send yet" line is gone since CALM-TEXT (2026-12-09)).
+2. After 'Switch to standby' and the next DNS write: "On · Updated {when}". If people hold old files, the amber line of 1.2 shows here too.
 
 #### 3. Publish result on the update addresses page
 
-Where: relay page, update addresses (refresh) sub-page, 'Publish' button, then the result card and the banner.
+Where: relay ⋯, "Keep files working", the "Send" button of the row "Send the update", then that row's result line. A result has no banner since CALM-TEXT (2026-12-09); a banner shows only when the send itself fails. When the send looked at the download address, one more line under the result says what it saw, for example "The relay's file is at your download address." or "Your download address has no file yet." (the pack check, 2026-12-09; harness `pub-keep-pack-seen-yes`, `pub-keep-pack-seen-not-found`).
 
-1. A relay with a GitHub switch, two refresh addresses at two companies, and no download address (with too few companies the Publish button is not shown). Expect the title "The GitHub note was signed. No refresh address was updated." and under it "No download address is set, so nothing went to the refresh addresses. Fill it in under “Keep files working”, then publish again." The banner is red, not green, with the title sentence. It must not say '0 of 0 accepted it'.
-2. Covered by unit tests only (not reachable by hand). A relay with no GitHub switch and whose file is too big for the Google channel: title 'Nothing was published', line "The relay's signed file is too big to travel inside the note, and there is no address to download it from. Fill in where it will be downloadable, so the note can point there instead."
-3. Covered by unit tests only (not reachable by hand). Signing failed and no upload could run: title 'Nothing was published', line "Daal could not sign the note for this relay, so nothing was sent. Try again in a little while."
-4. Refresh addresses updated but the GitHub note could not be signed: a row "Daal could not sign the GitHub note this time. The result for each refresh address is below." above the per-company rows.
-5. A relay with NO refresh address and the GitHub switch on (L8; walk step 17). The row "Publish the note now" is shown. After "Publish now" with the note written: the result row "The GitHub note now carries the relay's latest file." and a green banner. With the write not confirmed: "The GitHub note was signed, but Daal cannot confirm it was written. The “Updates through GitHub” row under “More protection” says how the last write went. Daal tries again the next time it is open." and a banner that is not green.
+1. A relay with a GitHub switch, two refresh addresses at two companies, and no download address (with too few companies the "Send" button is not shown). Expect "Not sent to your update addresses" and under it "Add a download address first." The result is amber, not green. It must not show a "0/0" count.
+2. Covered by unit tests only (not reachable by hand). A relay with no GitHub switch and whose file is too big for the Google channel: result "Nothing sent", line "Add a download address first."
+3. Covered by unit tests only (not reachable by hand). Signing failed and no upload could run: result "Nothing sent" with no line under it ("Send" is the retry; the sign-failed sentence is gone since CALM-TEXT (2026-12-09)).
+4. Refresh addresses updated but the GitHub note could not be signed: a second result line "Not sent to GitHub" under the first; each company's result is the chip on its own address row since CALM-TEXT (2026-12-09).
+5. A relay with NO refresh address and the GitHub switch on (L8; walk step 17). The row "Send the update" is shown. After "Send" with the note written: the result "Sent" in green. With the write not confirmed: "Not confirmed on GitHub", not in green.
 
 #### 4. Accounts summary line (TOUCH-1)
 
@@ -460,4 +584,667 @@ Where: Status page with developer tools on, fold 'Bootstrap'. Expect only the re
 
 #### 6. Settings help line
 
-Where: Settings, Advanced (developer area), switch 'Experimental families'. The help line reads: "When this is off, Daal leaves experimental routes out when it picks a route by itself. You can still choose one by hand."
+Where: Settings, Advanced (developer area), switch 'Experimental families'. The help line reads: "Off: Daal does not choose experimental ways by itself."
+
+## Wave 2 (2026-12-05)
+
+Merged from build/finish/wave-2/phone-checks-2A.md, -2B.md, -2C.md,
+-2G.md and -2F.md. Words in quotes are from `client-ui/src/i18n/en.json`
+and `client-ui/src/i18n/d2/d2-extra.en.json` as they stand at the end of
+wave 2; the quotes of lanes 2A, 2B, 2C and 2G were checked against those
+files by script. A Persian phone shows the Persian text of the same
+keys; the Persian of every wave 2 key is written (2278 of 2278 keys of
+`d2-extra.fa.json`), and section G, row R46 checks the one new screen
+where a wrong Persian word leads to a release. Where a sentence has `{name}`,
+`{ip}` or `{n}`, the screen shows the name, the address or the number.
+
+Walk the numbered list under the next heading first. The lane sections
+after it hold the detail behind each step. Lane 2F's checks (the pilot
+papers against a phone) are a separate walk for queue step 7.
+
+### The walk, in order
+
+The Sony is the person's phone (free to wipe). The Samsung is the
+publisher (real keys; never uninstall Daal on it).
+
+0. Build, no phone yet. `tools/release/build-apk.sh --dry-run`, then
+   `tools/release/build-apk.sh` with the release key from outside the
+   tree. While line 1 of `bundle/go/publisher/wordlists/STATUS` says
+   `candidate`, a release is refused; a test build needs
+   `DAAL_ALLOW_CANDIDATE_WORDS=1` and its files are named `...-test-...`
+   (not for a family). Pass: two files in
+   `dist-release/apk/<version>-<commit>/`, the arm64 one about 34 MB, not
+   about 110 MB. Detail: lane 2A check 6.
+1. Both phones: install the arm64 file over the previous build,
+   `adb -s <serial> install -r`. Pass: `Success`; the same relays,
+   people and files are listed. Never uninstall to get past an error.
+   Lane 2A check 1, lane 2G check G4.
+2. Both phones: start Daal. Pass: no PIN screen ever shows; the app opens
+   to Home (or onboarding). Lane 2C check C10.
+3. Both phones: Settings, the bottom line. Pass: "Daal 0.3.0 (xxxxxxx)",
+   where xxxxxxx is the commit id in the APK file name (on a test build
+   the id ends in -test). Lane 2A check 2,
+   lane 2C check C11.
+4. Both phones: Android backup is off (adb, `dumpsys package` and
+   `bmgr backupnow`). Lane 2A check 5.
+5. Sony: share some text from another app. Pass: Daal is not in the list.
+   Then tap a Daal file in Telegram or WhatsApp. Pass: Daal is offered and
+   opens the file. Lane 2A checks 3 and 4, lane 2C check C8.
+6. Samsung: open a relay made before this build. Pass: the notice "Your
+   check words changed", four English and four Persian words, and
+   "OK" (the line "Use these from now on." is gone since CALM-TEXT (2026-12-09)). Tap it, leave, open again: the notice is
+   gone. Lane 2C check C2 steps 1 to 3, lane 2B check W3.
+7. Samsung, a relay with no backup: the notice "Not backed up" and
+   "Make a backup" (no line under the title since CALM-TEXT (2026-12-09)). On a relay
+   made before this build, "Your check words changed" (step 6) shows
+   first; "Not backed up" shows after "OK". Lane 2C check C5 step 2
+   and C14.
+8. Samsung: relay page, Danger zone. Pass: no "Save a recovery key" row
+   with developer tools off; there with them on. Lane 2C check C6.
+9. Samsung: tap a person, then send. Pass: the label "Check words"
+   and the words. Send the file to the Sony and open it
+   there: "Is this file from {name}?" shows the same four English and
+   four Persian words in the same order. The words are ordinary words,
+   none alpha, bravo or a Persian number word. Lane 2C check C1, lane 2B
+   checks W1 and W2.
+10. Both phones, in English and in Persian: the words on the send sheet,
+    the setup-done screen and "Is this file from {name}?" are whole, none
+    cut, none with "…". Lane 2C check C3.
+11. Sony, spare phone only: after the sheet of step 9 closed, and with
+    the app still open, the staging folder's `opened/`, `sbpx/` and
+    `picked/` are all empty (no `opened-*` file, no unsealed copy, no
+    picked copy). Lane 2C check C7.
+12. Samsung: set up a new relay. Pass: the setup-done screen shows "Your
+    check words" with four and four words, and "Not backed up" beside
+    "Make a backup". Its relay page never shows "Your
+    check words changed". Lane 2C checks C2 step 4 and C5 step 1.
+13. Samsung, a relay with a floating address: open Change the address.
+    Pass: under "Details", the line
+    "The old address may stop working at once." Then a move on a relay
+    with no R2 or Pages refresh address (none set, and none sent to or
+    removed in the last 96 hours) whose GitHub note works with the pack
+    inside and where nobody needs a new file, or whose files name only
+    the Google channel and the channel took the update; and one move on
+    a relay with no way to tell anybody. Pass: the card lists no old
+    address and the control panel shows one floating address. A move on
+    a relay with an R2 or Pages refresh address keeps the old address by
+    design: the card shows "Old address … still answers and costs
+    money." and "Put the relay's file at your download address, then
+    send the update." Put the new file there and send the update: the
+    card turns safe. Lane 2G checks G3, G1, G2 and G8.
+14. Samsung, a relay on a floating address with a standby: switch to the
+    standby. Pass: the card lists the previous address as an old address;
+    "Give it back" when it is safe (then no line under the address), "Give it back anyway"
+    (with a line under the address that says why it is not safe yet) asks "Give the old address back now?" first. On a relay with an R2 or
+    Pages refresh address, or where someone needs a new file, expect the
+    not-safe line first; the safe case without a file step is seen only
+    on a relay of the kinds named in step 13. Then backup and restore
+    on the spare phone keeps the list. Lane 2G checks G5 and G6. Then
+    the same card in Persian: Release check, row R46.
+15. Not reachable on a phone, seen in the harness only
+    (`docs/harness-scenarios.md`): `rcp-trust-no-words` (lane 2C
+    C4), `settings-erase-failed` (C9), and the kept-address states of
+    lane 2G that a phone cannot make (a note write that failed at the
+    wrong second, the two-carrier states).
+
+
+### Phone checks, lane 2A (the APK and the Android manifest)
+
+Install the arm64 file the script made (dist-release/apk/<version>-<commit>/daal-<version>-<commit>-arm64.apk) as an update, `adb -s <phone> install -r`, on each of the two phones.
+
+1. **It installs as an update.** Expected: `Success`. Not `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (wrong key: do NOT uninstall). The relays and connections that were there before are still listed.
+2. **Version.** Settings, the last line. Expected: `0.3.0`, and the short commit id the script printed (for example `0.3.0 (676b630)`; on a test build the id ends in -test).
+3. **Not in the share menu for text.** In any app (Notes, a chat), select some text, tap Share. Expected: Daal is NOT in the list.
+4. **Still offered for a Daal file.** In Telegram or WhatsApp, tap a received .sbpx file, or long-press it and pick Share or Open with. Expected: Daal is offered; tapping it opens Daal on the screen that shows the file before anything is added.
+5. **Android backup is off.** With adb: `adb -s <phone> shell dumpsys package org.daal.desktop | grep -i -E 'ALLOW_BACKUP|flags='`. Expected: the flags line does not contain `ALLOW_BACKUP`. Then `adb -s <phone> shell bmgr list transports` and `adb -s <phone> shell bmgr backupnow org.daal.desktop`. Expected: the backup is refused or reports the package as not eligible; nothing of Daal's is backed up. On the phone: Settings > Google > Backup (Samsung: Settings > Accounts and backup > Back up data) does not list Daal's data.
+6. **Size.** The arm64 file is about 34 MB, not about 110 MB. The arm32 file installs on an older 32-bit phone if one is at hand (optional).
+
+### Phone checks, lane 2B (check words)
+
+Lane 2B changed only how the words are worked out. The screens are lane
+2C's. These checks need both test phones and one build with this wave.
+
+Before: the publisher's words came from a 16-word list (alpha, bravo, ...
+for English; یک، دو، ... for Persian) and never matched the family's
+phone.
+
+W1. Same words on both phones (WORDS-mismatch).
+1. Publisher phone: set up a publisher key, or open "Your check words"
+   (the setup-done screen, lines "English words" and "Persian words").
+   Write down the four English and the four Persian words.
+2. Make a file for the other phone and open it there. The screen asks
+   "Is this file from {name}?" and shows "Check words in English" and
+   "Check words in Persian".
+3. Pass: the four English words are the same, in the same order, on both
+   phones; the four Persian words too. No word is alpha, bravo, charlie,
+   delta, or a Persian number word (یک، دو، سه، ...).
+
+W2. The words come from the long lists (SWEEP-checkwords).
+- Pass: the English words are ordinary words such as "sawdust" or
+  "begonia", up to seven letters; the Persian words are ordinary Persian
+  words, up to seven letters, none of them a number.
+
+W3. The words changed once (spec: "Phones that showed the old words").
+- On a test phone that showed words before this build: after installing
+  over it, the same publisher shows new words. Pass: the new words match
+  between the two phones (W1). The key and the person's routes are
+  unchanged; nothing else asks to be redone.
+
+W4. Words for a publisher who opens the app again, and the send sheet
+(UX-28): see lane 2C's checks; the words there must equal the words of
+W1 for the same publisher.
+
+### Phone checks, lane 2C (phone hygiene and screens)
+
+These need one build with this wave on both test phones. English words
+are given; on a Persian phone the same places show the Persian text.
+"Publisher phone" is the one that runs relays, "family phone" the other.
+
+C1. Check words on the send sheet (UX-28, with 2B's W1).
+1. Publisher phone: open a relay, tap a person, then the send button.
+2. Pass: under "Share", "Show QR code", "Copy as text" and
+   "Save to phone" there is the label "Check words" and four
+   English and four Persian words.
+3. Send the file to the family phone and open it there. The screen
+   "Is this file from {name}?" shows "Check words in English" and
+   "Check words in Persian". Pass: the same four words in the same order
+   in each language as on the send sheet.
+4. The file for everyone (relay ⋯ → the file for everyone → send): the
+   same line and the same words.
+
+C2. Words shown again to a publisher who set up before (WORDS-mismatch).
+1. On the publisher phone that had a relay before this build, install
+   this build over it and open that relay.
+2. Pass: one notice at the top, "Your check words changed", the four
+   and four words, and the button "OK" (the line "Use these from now
+   on." is gone since CALM-TEXT (2026-12-09)). The words equal the send sheet's (C1).
+3. Tap "OK", leave the relay and open it again. Pass: the notice is
+   gone and does not come back.
+4. Set up a new relay on this build. Pass: its setup-done screen shows
+   "Your check words" with four and four words, and its relay page never
+   shows "Your check words changed".
+
+C3. Words fit (seven letters, both directions).
+- On both phones, in English and in Persian (Settings, language): the
+  check words on the setup-done screen, the send sheet and "Is this file
+  from {name}?" are whole words, none cut, none with "…", in even rows
+  (2 or 4 across). The Persian set reads right to left, the English set
+  left to right, in both page languages.
+
+C4. No words, no question (H1). Not reachable on a normal phone: the
+engine always gives words. Harness scenario `rcp-trust-no-words` shows
+the screen: "Daal cannot show the check words for this file." and only
+the button "No".
+
+C5. Not backed up (SD-3).
+1. Publisher phone with a relay and no backup (or after "Erase Daal" and
+   a new setup): finish a setup. Pass: the setup-done screen shows
+   "Not backed up" beside the button "Make a backup",
+   which opens the backup page.
+2. Open the relay. Pass: the notice at the top reads "Not backed up"
+   and the button "Make a backup" (no line under the title since CALM-TEXT (2026-12-09)). After a backup is saved to the phone, the notice is gone.
+
+C6. Plain key file only for developers (PB-21, decision 4).
+1. Relay page → Danger zone. Pass: no row "Save a recovery key" (the
+   plain .daalkey file).
+2. Settings: tap the version line seven times (developer tools on).
+   Relay page → Danger zone. Pass: the row is there.
+3. Developer tools off again (Settings → Developer tools → off). Pass:
+   the row is gone.
+
+C7. A file opened with Daal does not stay on the phone (UX-16).
+1. Family phone: in a messenger, open a Daal file with Daal. Add it, or
+   answer "No", or close the sheet.
+2. With adb on the spare phone only:
+   `adb -s <spare> shell run-as org.daal.desktop ls files/` and the
+   staging folder's `opened/`, `sbpx/` and `picked/` directories (the
+   path the app's data folder holds): pass when all three are empty after
+   the sheet closed, without restarting the app. `sbpx/` holds the
+   unsealed copy of a sealed file and `picked/` the copy of a file chosen
+   with "Choose a file" (repair 2C-R1).
+3. On the spare phone, receive a sealed per-person file (.sbpx). Add to
+   Daal, "Choose a file", pick it, answer the trust question or let it
+   add. Pass: the same three directories are empty while the app is
+   still open. Close the sheet without adding a second file: still
+   empty.
+
+C8. Daal is not in the share menu for text (UX-15, with 2A).
+- In any app, select some text and tap Share. Pass: Daal is not in the
+  list. A Daal file sent in a messenger still offers "Open with Daal".
+
+C9. A failed erase says so (UX-26). Not reachable on purpose on a phone;
+harness scenario `settings-erase-failed` shows it: after the hold, the
+red line "Daal could not confirm the erase.", then "To be sure, uninstall
+Daal in the phone's settings.", and the buttons "Try again" and "Close". The
+sheet does not close by itself.
+
+C10. No PIN screen (decision 22).
+- Start the app on both phones. Pass: no PIN screen ("Vault locked" /
+  "Enter your PIN" in builds before decision 22; those strings no longer
+  exist) ever shows; the app opens to Home (or onboarding).
+
+C11. Version line (decision 24).
+- Settings, bottom line. Pass: "Daal 0.3.0 (xxxxxxx)" where xxxxxxx is
+  the short commit id the build was made from (the same id as in the APK
+  file name; on a test build the id ends in -test). The commit id comes from client-ui/vite.config.ts
+  (`__APP_COMMIT__`, added at the wave 2 integration).
+
+C12. Key-store card (2C-R2). Not reachable on purpose on a healthy
+phone. If it shows, it reads "Daal cannot read its keys" and
+"Close Daal and open it again." with "Try again" and
+no "Make a backup" button.
+
+C13. A restore shows no word change (W-1). On the Sony, Settings,
+"Restore from a backup", restore a backup made on the
+Samsung. Open each relay. Pass: no "Your check words changed" notice.
+(Also Release check row R32.)
+
+C14. Notice order (2C-R3). On a phone that set up a relay before this
+build and never made a backup: the relay page shows "Your check words
+changed" first; after "OK", "Not backed up" shows.
+
+C15. Check words in a notice (2C-R5). On a phone (any width) the words
+in the send sheet and in "Your check words changed" sit two across, none
+cut off at the edge, in English and in Persian.
+
+### Phone checks, lane 2G-app (kept old addresses)
+
+These need one build with this wave on the publisher phone and a relay
+with a floating address (one that has had its address changed once).
+English words are given; a Persian phone shows the Persian text.
+
+Daal keeps the old address when a move cannot confirm that people's
+apps were told and can fetch the new pack. Since the carrier rule and
+the pack check (2026-12-09) every carrier that is on must be
+confirmed. An R2 or Pages pointer, or a GitHub note that only names
+the download address, counts only while the current signed pack is
+seen at a usable download address. Daal does not put the file there
+itself (W3-9), so any move on a relay with an R2 or Pages refresh
+address, or with such a note, keeps the old address until the person
+puts the file there and sends the update.
+
+Before any pack step: the APK carries a `libdaal_deploy.so` rebuilt
+after the pack check (`check-deploy-so-manifest` green), and the
+relay-lock repair (REV4-1) is in. With a stale helper every look says
+the helper is too old, and the card stays on "Give each person a new
+file first." until a newer helper looks at app open.
+
+The harness covers the states a phone cannot make on purpose.
+Harness scenarios (`docs/harness-scenarios.md`):
+`pub-relay-kept-wait`, `pub-relay-kept-wait-confirm`,
+`pub-relay-kept-safe`, `pub-relay-kept-pack`, `pub-address-done-held`,
+`pub-address-undone-leaked-id`, `pub-address-not-recorded-told`.
+
+G1. A move that went out gives the old address back (D4, as before).
+1. One of these relays, with no R2 or Pages refresh address (none set,
+   none sent to or removed in the last 96 hours): (a) "Updates through
+   GitHub" on and working, the pack inside the note, and no amber line
+   "1 person needs a new file." or "{n} people need a new file." under
+   the switch; (b) files that name only the Google channel, and the
+   channel takes the update. Change the address (relay ⋯ → Danger zone
+   → Change the address), leave the ID empty.
+2. Pass: the result says "The old address may no longer work." (in view, or
+   under "Details"), and the Relays page card lists no old address.
+3. In the hosting company's control panel: one floating address for the
+   relay, not two.
+4. The main case now, kept by design: a relay with an R2 or Pages
+   refresh address, with or without GitHub. Change the address. Pass:
+   the result sheet "Address changed" shows "Old address {ip} still
+   answers and costs money." and, under "Details", "If the Relays page
+   lists it, give it back there when it says you can." The Relays card
+   shows "Old address {ip} still answers and costs money.", under it
+   "Put the relay's file at your download address, then send the
+   update.", and the button "Give it back anyway". The control panel
+   shows two floating addresses. This is not a failure of G1; G8 goes
+   on from here.
+
+G2. A relay with no way to tell anybody (D5, as before).
+1. A relay with no GitHub switch and no refresh address, with a floating
+   address. Change the address.
+2. Pass: the result is as before this build, the card lists no old
+   address, and the control panel shows one floating address.
+
+G3. The confirm sheet line (changed text).
+1. Open Change the address on a relay with a floating address.
+2. Pass: under "Details", the line about the old address is one short
+   sentence: "The old address may stop working at once."
+
+G4. After an update from the previous build (older state stays readable).
+1. Install this build over the previous one on the publisher phone.
+2. Pass: the Relays page opens, every relay card looks as before, and no
+   card lists an old address. A relay whose delete earlier left an
+   address reserved still shows it, with "Try again".
+3. A card that listed an old address as safe before the update, on a
+   relay with GitHub on, may read "People's apps may not have the new
+   address yet." at the first open: Daal writes the note once for every
+   relay with the switch on. Leave the Relays page and open it again
+   after the app has been open a moment. On a relay of the kinds in G1
+   step 1 it is safe again ("Give it back"). On a relay with an R2 or
+   Pages address it reads "Put the relay's file at your download
+   address, then send the update." until the file is there (G8).
+
+G5. A standby switch lists the address it left (A11), when the switch
+    can be made.
+1. A relay on a floating address (its address changed once) with a
+   standby address. On a relay still on the server's own address there
+   is nothing to list. Switch to the standby (the relay's
+   page, "More protection", the row "Standby address", "Switch to
+   standby", then "Switch now").
+2. Pass: the code sheet shows as before, and its warnings no longer tell
+   you to run a release command. The Relays page card lists the
+   relay's previous address as an old address, with a line under it.
+3. When it is safe (no line under the address), press "Give it back". Pass: the line
+   under the card says it was given back, the card no longer lists it,
+   and the control panel shows the address gone.
+4. If it is not safe yet, press "Give it back anyway". Pass: a sheet
+   asks "Give the old address back now?" with "Anyone still on it is
+   cut off." and "This cannot be undone." first; "Cancel" changes
+   nothing.
+5. On a relay with an R2 or Pages refresh address expect "Put the
+   relay's file at your download address, then send the update."; where
+   someone needs a new file, "Give each person a new file first." Only
+   a relay of the kinds in G1 step 1 can be safe without a file step.
+
+G6. Backup and restore keep the list (test 11).
+1. With an old address listed on a card (G5), make a backup and restore
+   it on the spare phone.
+2. Pass: the same card on the spare phone lists the same address.
+
+G7. Spare and failed addresses on the card (repair G-9, G-10).
+1. A spare address on the card ("Unused address … costs money.") has no "Details" under it.
+2. An old address whose give-back failed reads "Address … could not be
+   given back and costs money." and still shows "Give it back anyway"
+   with its sheet until the update is confirmed out. On an R2 or Pages
+   relay that means until the file is seen at the download address.
+
+G8. The file at the download address turns the card safe (the pack
+    check).
+1. Go on from G1 step 4. Put the NEW signed file at the download
+   address, then under "Keep files working" press "Send" on "Send the
+   update". Pass: the send result says "The relay's file is at your
+   download address.", and the card shows no line under the old
+   address and the button "Give it back".
+2. Press "Give it back" (it may take up to 10 seconds: Daal looks at
+   the download address again). Pass: the card no longer lists the
+   address and the control panel shows it gone.
+3. Without the file there, the send result says "Your download address
+   has no file yet." and the card stays on the line "Put the relay's
+   file at your download address, then send the update." with only
+   "Give it back anyway".
+
+G9. A GitHub-only relay whose pack is too big for the note (Q2).
+1. GitHub on, no R2 or Pages address, a download address set, and a
+   pack too big to ride inside the note (the note then names only the
+   download address). Change the address.
+2. Pass: the old address is kept, and the card shows "Put the relay's
+   file at your download address, then send the update."
+3. Put the file at the download address and send the update. Pass: the
+   card turns safe. With the file not there it stays on that line, and
+   "Give it back" (without "anyway") is not offered.
+
+G10. The file goes away after the card turned safe.
+1. With a safe card from G8 or G9, delete the file at the download
+   address, then press "Give it back". Pass: refused with "Your download
+   address has no file yet.", and nothing is given back.
+2. The same in flight mode. Pass: refused with "Daal could not check
+   your download address."
+
+G11. The app-open pass turns the card safe by itself.
+1. After a kept move, put the file at the download address WITHOUT
+   sending. Wait 10 minutes or more, then close and open the app.
+2. Pass: the card turns safe by itself while the move's documents are
+   under 72 hours old. If the Relays page was open during the pass, open
+   it again (row KEPT-RELOAD-PACKS-SEEN in `docs/backlog-finish.md`).
+
+G12. A safe card turns back after 72 hours.
+1. Leave a safe card for 72 hours after the last send, on any relay
+   kind, the Google channel too.
+2. Pass: the card reads "Send the update under “Keep files working”
+   first." One send makes it safe again.
+
+G13. A person who needs a new file (the card turns safe by the person's
+     own step).
+1. A relay with GitHub on, no R2 or Pages address, and one person who
+   needs a new file: under the switch, "1 person needs a new file."
+   Change the address.
+2. Pass: the old address is kept, and the card shows "Give each person a
+   new file first." with "Give it back anyway".
+3. Give that person a new file ("Give a new file"), then open the
+   Relays page again. Pass: no line under the address, and the button
+   "Give it back". Press it: the card no longer lists the address and
+   the control panel shows it gone.
+
+G14. Removing a refresh address does not turn the card safe.
+1. With an old address listed and a not-safe line, remove the R2 or
+   Pages address under "Keep files working".
+2. Pass: the line does not change for 96 hours after that address's
+   last upload. After that it may change only if every other carrier is
+   confirmed.
+
+G15. The limit of four addresses.
+1. On a relay that keeps old addresses, a third move (the second with a
+   standby) is refused before anything is rented: "Nothing was changed.
+   Give back an old address first."
+2. Give one back with "Give it back anyway". Pass: the move then goes
+   through.
+
+G16. Changes on the same relay wait for a move (REV4-1, repaired
+     2026-12-09).
+1. During an address move, add a person ("Add a person") on the same
+   relay. Pass: the add waits for the move. The new person's file
+   connects to the NEW address on the Sony, and the relay card shows the
+   new address.
+2. During another move, change the disguise (relay ⋯ → Danger zone →
+   "Change the disguise"). Pass: it waits for the move, and afterwards
+   the card and the control panel show the new address, not the old.
+3. During a move, press "Remove access" for a person on the same relay.
+   Pass: the removal waits until the move ends (it can take minutes),
+   then the person is removed. The window stays live while it waits.
+4. Press "Send" under "Keep files working" on a slow download host.
+   Pass: the app can still be scrolled and moved around while it runs,
+   and the result shows when it ends. Start an address move, switch to
+   another app and back. Pass: the move ends normally.
+
+G17. Download addresses phones cannot use.
+1. Set a download address on a home or carrier network (192.168.x.x,
+   or 100.64.x.x as Tailscale gives), or one written as `127.1` or with
+   a trailing dot. A host behind a redirect reads the same. After a
+   move the card shows "Give each person a new file first.", not the
+   "Put the relay's file …" line. Do not expect the file line there.
+
+G18. Two carriers (only if a relay with both GitHub and the Google
+     channel is at hand and the channel can be made to fail once).
+1. When only the note went out, the card says "Send the update under
+   “Keep files working” first."; one send there that reaches the
+   channel turns it safe.
+2. When only the channel took it, the card says "People's apps may not
+   have the new address yet."
+3. Otherwise these two states stay harness-only. The Google channel
+   counts only when the helper said the pack rode inside its last
+   upload; a relay last sent by an older build reads "Send the update
+   under “Keep files working” first." until one send.
+
+### Phone checks, lane 2F (pilot papers against a phone, queue step 7)
+
+Lane 2F built no screen. These checks prove that what the papers tell a
+person to do matches what a phone shows. The papers are
+`docs/pilot/recipient-fa.md`, `docs/pilot/recipient-en.md`,
+`docs/pilot/install-handover.md` and `docs/pilot/publisher.md`. Where a
+check finds other words on the phone, the paper changes, not the phone.
+
+Needs: the wave 2 APK made by `tools/release/build-apk.sh` with the real
+key; the Samsung as publisher; the Sony as the person's phone, stock, with
+no Daal on it (it is free to wipe). The Xiaomi rows need a Xiaomi phone
+and stay open without one (item FP-3). No real account is needed except
+where a row says so.
+
+Run every row once with the phone set to English and once set to Persian,
+and write the exact words down. Words in quotes are the app's own.
+
+##### 1. The hand-over (queue step 7)
+
+1. Samsung: send the arm64 APK as an attachment in the chosen messenger
+   to the account on the Sony. Write down its size as the messenger shows
+   it.
+2. Sony: open the file from inside the chat. Expect Android to ask whether
+   the messenger may install apps. Write down the title and the switch
+   text of that screen (English and Persian).
+3. Expect a Play Protect window. Write down: its title, each button, and
+   whether it offers to send the app to Google. The page says «جزئیات
+   بیشتر» then «در هر صورت نصب شود» ("More details", "Install anyway")
+   and to decline the scan. If the phone shows other words, or no window
+   at all, note that.
+4. After install: open Daal. Expect the two language buttons, then "Who
+   is this for?" with "I want to connect" («می‌خواهم وصل شوم»).
+5. Settings, bottom of the page: the version line. Write it down exactly.
+   The page tells the person to compare this line with the build code in
+   the chat. If the line has no commit id, say so (decision 24).
+
+##### 2. The address goes out first
+
+1. Sony, no file: the home screen says "Add your file" with the button
+   "Add my file" and the link "No file yet? Send my address" («فایل
+   ندارید؟ آدرستان را بفرستید»).
+2. Follow the link. Expect the sheet "My Daal address" with an address
+   that starts `daal1`, and the button "Send address" («ارسال آدرس»).
+   It opens Android's share list. Send it into the same chat.
+3. Later, with a file added: Files, ⋯, "My Daal address" shows the same
+   address.
+4. Samsung: on a relay's page, "Add a person". Expect a field for their
+   name and one for the address, and the line
+   "In Daal they choose “My Daal address”." Expect that no file can be sent before
+   the address is in.
+
+##### 3. The file, the words, the first connect
+
+1. Samsung: "Send their file", "Share", into the chat. (The
+   line "Only {name}'s phone can open it." is gone since CALM-TEXT (2026-12-09); the sheet of a
+   person's file has no line.)
+2. Sony: open the file from the chat. Expect Daal in "open with". Expect
+   "Is this file from {name}?" («این فایل را {name} فرستاده؟»), where
+   {name} is the relay's name, with check words under it. Compare them
+   with the words the Samsung shows for that relay. Then "Yes, I know
+   them" («بله، او را می‌شناسم»).
+3. Expect "File added", then "Connect". Android asks to set up a VPN:
+   write down that dialog's words. Then "Connected" («وصل است»).
+4. Also try "Copy as text" on the Samsung and "Add my file", "Paste text"
+   on the Sony.
+5. Daal must not be offered when sharing plain text from another app
+   (decision 3). It must be offered for opening a Daal file.
+
+##### 4. What someone holding the phone sees
+
+1. Sony connected, screen locked: write down what the lock screen shows
+   (the page says: a notification named "Daal").
+2. Unlocked: the status bar shows the VPN key. Phone Settings, VPN: "Daal"
+   is listed.
+3. Recent apps: a picture of Daal's screen is there.
+4. Downloads and the messenger's own folder: is the APK there, and the
+   file that was sent?
+
+##### 5. The battery setting
+
+1. Samsung, phone set to English: Settings, Apps, Daal, Battery. Write
+   down the three choices. The page says "Unrestricted". Then the same
+   with the phone set to Persian (the page says «نامحدود»).
+2. Sony (stock Android): write down where the same setting is, for the
+   record. The page names Samsung and Xiaomi only.
+3. Xiaomi (open, needs the phone): Settings, Apps, Manage apps, Daal,
+   "Battery saver", "No restrictions", and "Autostart". Persian: «صرفه‌جویی
+   در باتری», «بدون محدودیت», «شروع خودکار».
+4. Samsung with the setting left at its default, Daal connected, screen
+   off for two hours: is it still connected? Then the same with
+   "Unrestricted". This tells whether the step on the page is needed at
+   all on that phone.
+
+##### 6. A second build over the first
+
+1. Build again with the same key (a later commit). Send it the same way.
+2. Sony: open it from the chat. Expect an update prompt, not a fresh
+   install. After it: the address under "My Daal address" is the same,
+   the file is still listed, "Connect" works.
+3. Sony only: make a build with a throwaway key and try to install it over
+   the real one. Expect Android to refuse, and Daal with its file to be
+   untouched. Write down Android's words: the page says "If Android says
+   the file cannot be installed, stop".
+
+##### 7. When it stops
+
+1. NEEDS A RELAY WITH A STANDBY ADDRESS (a monthly charge; ask the owner).
+   Samsung, the relay's page, "More protection", the row "Standby
+   address": "Switch to standby", "Switch now", "Show the code".
+   Sony: "Add my file", "I was sent a code" («کدی برایم فرستاده‌اند»),
+   type the 26 characters. Expect "Code accepted."
+2. Sony, not connected: on the Files page find "Check for a new address"
+   («بررسی آدرس جدید»). Write down where it is (on the file's card or
+   under ⋯). The page says "on the Files page".
+3. Sony with mobile data and Wi-Fi off: "Connect". Expect "This phone has
+   no internet right now." and "Check Wi-Fi or mobile data."
+
+##### 8. Leaving
+
+1. Sony: Settings, "Erase Daal from this phone". Write down the steps (a
+   word to type, a button to hold). After it: the app is still installed
+   and empty; the APK and the chat are still there.
+2. Sony: uninstall Daal from Android. Phone Settings, VPN: "Daal" is gone.
+   Install again: "My Daal address" shows a new address, and the old file
+   from the chat no longer opens.
+
+##### 9. The Persian page on a phone
+
+1. The owner reads `docs/pilot/recipient-fa.md` and
+   `docs/pilot/consent-family-test.md` part 1 on a phone, as the person
+   would get them in the chat.
+2. With the app set to Persian, walk the page top to bottom. Every word in
+   «…» that names a button or a line must be on the screen as written.
+   The table at the end of `recipient-fa.md` lists them with their keys.
+
+##### 10. The code's two forms, new files after a removal (repair round 1, 2026-12-08)
+
+Rows 1 to 4 NEED A RELAY WITH A STANDBY ADDRESS and two people on it (a
+monthly charge; ask the owner). The Sony is person A. Person B can be a
+second address made on the Samsung's own recipient side or on any spare
+install.
+
+1. Samsung, relay page, "More protection": the buttons "Switch to
+   standby" and "Show the code" sit on the row "Standby address" (the
+   "Protection details" fold is gone since CALM-TEXT (2026-12-09)). Write down where they are.
+   The publisher page says "on the row “Standby address”".
+2. Both people hold a file made after the note switches went on. Samsung:
+   "Show the code" on that row. Expect the sheet "Send this code to everyone"
+   and, under the code, "SMS or a call is fine." and
+   "In Daal they choose “I was sent a code”." Expect the link
+   "The code doesn't work for someone?".
+3. Samsung: person B's ⋯, "Remove access". Expect the card
+   "New files keep the standby code useless to anyone else." with the buttons "New files for everyone" and
+   "Not now". Choose "Not now". Then "Show the code"
+   again. Expect the sheet without "SMS or a call is fine.": only
+   "In Daal they choose “I was sent a code”." It names no
+   channel and carries no warning; this code is the address itself, so
+   it goes by encrypted chat only. Expect on the row "Updates through
+   GitHub": "1 person needs a new file." Write down both, word for
+   word. If either differs, `docs/pilot/publisher.md` and
+   `docs/family-relay-recipe.md` change.
+4. Samsung: people list ⋯, "New files for everyone", "Make new files".
+   Expect "1 person loses the connection and needs a new file." (with more people:
+   "{n} people lose the connection. Each needs a new file.") before it starts. Sony: the old file no longer
+   connects; the new file from the chat does. Samsung, after "Sent":
+   "Everyone has their new file."
+   The "1 person needs a new file." line is gone, and "Show the code"
+   shows "SMS or a call is fine." again.
+5. After a switch on a relay whose address had been changed before
+   (NEEDS A REAL ACCOUNT; do it together with queue step 11): the relay's
+   card on the Relays page. Write down the line about the old address and
+   the line under it. Expect "Old address … still answers and costs
+   money." and either no line under it with "Give it back" (the line "The
+   new address went out. You can give this one back." is gone since CALM-TEXT (2026-12-09)), or
+   a line under it with the red "Give it back anyway".
+   Before the walk, write down which kind of relay it is (lane 2G-app,
+   G1 step 1 and G5 step 5). On one with an R2 or Pages refresh address
+   the line is "Put the relay's file at your download address, then
+   send the update." until the file is there and the update is sent.
+   Where someone needs a new file it is "Give each person a new file
+   first."
+6. Sony, Files page: "Check for a new address" («بررسی آدرس جدید») is
+   under ⋯, beside "My Daal address". The pages now say so. This closes
+   row 2 of section 7.

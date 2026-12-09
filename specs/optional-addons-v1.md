@@ -461,16 +461,24 @@ Still open:
 - **Real-account gates**, in order: S-1 (Floating IP limit on the
   account), C-1 (token permission keys), C-2 (ECH on a free zone, and
   the edge probe's neutral name), G-1 (PropertiesService without an
-  authorization step), G-2 (fronted fetch with the engine's hello; Google
+  authorization step; since 2026-11-22, fd514d1, the publisher pastes and
+  deploys the one script by hand in the Apps Script editor, so G-1 only
+  matters if deploying through the API, Path A, is ever built; the owner
+  decided against Sign in with Google for now, decision 20), G-2 (fronted fetch with the engine's hello; Google
   may answer 421 to `script.googleusercontent.com` on a connection opened
   with the `www.google.com` name).
 - **The relay release.** The door's box-firewall half and `POST /cdn`
-  ride relay-v1.6.0, which the owner cuts; every relay needs a fresh
-  provision to gain it.
-- **A door before the first person.** `POST /cdn` refuses while the relay
-  has no recipient (409), so the way in through Cloudflare cannot be set
-  up on a relay nobody is on yet; the build rolls back and says why. (A
-  door the last person left is parked and opens again for the next one.)
+  ride relay-v1.6.0, which is cut, published and pinned (2026-11-20,
+  pin commit 53daa98). A relay set up before that pin does not have
+  them: only a fresh setup does.
+- **A door before the first person.** `POST /cdn` still refuses while
+  the relay has no recipient (409). The build no longer rolls back for
+  that: it signs the route, keeps the row ready, and the screen says
+  "Cloudflare is set up. It starts working once you add the first person
+  to this relay." The door opens when the first person is added
+  (`client-shell/tauri/daal-wizard/src/addon_cdn.rs`, `door_waits`,
+  `open_waiting_door`). A door the last person left is parked and opens
+  again for the next one.
 - **What a block of `cloudflare-ech.com` does.** Plan §2.1 says the add-on
   does not rescue it. In the lab the route still carries, on the second
   rung (the ECH hello split across TLS records), because the lab's boxes,

@@ -111,6 +111,12 @@ func naiveProfile(port int, caPEM string) string {
 func TestNaiveSideProbe_BesideARunningNaiveTunnel(t *testing.T) {
 	loadCronet()
 	if attempted, ok := CronetStatus(); !attempted || !ok {
+		// ./daal test sets DAAL_REQUIRE_CRONET=1 and points LD_LIBRARY_PATH
+		// at the libcronet.so the engine's go.mod pins. There a missing
+		// library is a red line, not a quiet skip nobody reads.
+		if os.Getenv("DAAL_REQUIRE_CRONET") == "1" {
+			t.Fatal("libcronet.so not loadable here, and DAAL_REQUIRE_CRONET=1 says this test must run (set LD_LIBRARY_PATH to a directory holding it)")
+		}
 		t.Skip("libcronet.so not loadable here (set LD_LIBRARY_PATH to a directory holding it)")
 	}
 	caPEM, certPath, keyPath := naiveCA(t)

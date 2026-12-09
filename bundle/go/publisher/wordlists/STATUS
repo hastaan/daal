@@ -1,0 +1,30 @@
+candidate
+# Line 1 is the status of en-2048.txt and fa-2048.txt in this folder.
+#
+# candidate: the lists may still change. No build for a family may carry
+# them. The Persian list was read twice by Fable and not yet by the owner.
+#
+# When the owner has read and approved both lists, line 1 becomes
+#   approved <date> en=<sha256 of en-2048.txt> fa=<sha256 of fa-2048.txt>
+# in the owner's own commit, and from then on the lists never change:
+# a changed list shows other words for the same key on phones that
+# already have the app. See specs/fingerprint-rendering-v1.md.
+#
+# Open questions for the owner before he approves:
+# - The second reader of the English list put in many plural, -ing and
+#   -ed forms (bottles, kittens). Should they stay?
+# - Some English words may be unfamiliar to a person who learned English
+#   as a second language. Should they be swapped for plainer ones?
+# - No person has heard a pair said aloud. Every sound check used
+#   machine-made readings, and every kept pair was judged by a language
+#   model: tools/en-ear-ok.txt and tools/ear-ok.txt.
+# - A reviewer read both whole lists and named words and pairs that
+#   make the check awkward: tools/owner-reading-notes.md. Strike the
+#   ones the owner agrees with before approving.
+#
+# The checks and the judged pairs are kept in
+# bundle/go/publisher/wordlists/tools/. Run python3 en-check.py and
+# python3 check.py there to check a revised list.
+#
+# Copies: client-shell/tauri/bundle-rs/wordlists/ holds the same bytes.
+# Tests on both sides fail when the copies differ or a SHA-256 moves.

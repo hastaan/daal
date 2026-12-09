@@ -35,6 +35,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { scenarioFromUrl, type FakeShell, type Scenario } from './scenarios';
 import { refileFake } from '../publisher/refile/refileHarness';
+import { clearCheckWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
 import type {
     AccountCheck,
     ArtifactInfo,
@@ -43,6 +44,7 @@ import type {
     PublisherCustodyStatus,
     RecipientSummary,
     RelayHealth,
+    KeptAddressSummary,
     RestoreUnsettled,
 } from '../publisher/wizardCommands';
 import { runDrive } from './driver';
@@ -68,7 +70,8 @@ function twoRelays(f: FakeShell): OperatorSummary[] {
     const now = NOW();
     const live: OperatorSummary = {
         id: LIVE_RELAY_ID,
-        status: 'provisioned',
+        // ?gone=1: a rebuild deleted the server and could not build a new one.
+        status: f.params?.gone === '1' ? 'rebuild_failed' : 'provisioned',
         provider: 'hetzner',
         region: 'fsn1',
         server_type: 'cax11',
@@ -85,8 +88,10 @@ function twoRelays(f: FakeShell): OperatorSummary[] {
         signed_sbp_at_unix: now - 12 * DAY,
         live_recipient_count: 2,
         total_recipient_count: 3,
-        floating_ip_id: '',
-        can_reserve_address: true,
+        // ?fip=<id>: the relay is already on a reserved address (a later
+        // move); ?reserve=0: Daal cannot rent one at this company.
+        floating_ip_id: f.params?.fip ?? '',
+        can_reserve_address: f.params?.reserve !== '0',
         toolbox_profile: 'iran-default',
         served_families: ['vless-reality', 'websocket-tls', 'naive', 'hysteria2'],
         has_cloud_token: true,
@@ -205,6 +210,13 @@ function health(f: FakeShell, op: number): RelayHealth {
                 ways: ALL_WAYS.map((family) => ({ family, state: 'no_answer' as const })),
                 details: ['mgmt 203.0.113.24:8443: timed out after 10 s'],
             };
+        case 'missing':
+            return {
+                ...base,
+                overall: 'partly',
+                people_missing: 2,
+                everyone_missing: true,
+            };
         default:
             return base;
     }
@@ -301,6 +313,16 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
         case 'mirrors_short':
             warn('only 1 of 2 refresh addresses took the document', 'mirrors_short', 'e_secret_missing');
             break;
+        case 'held':
+            // A relay with a floating address whose note is not
+            // confirmed: the old address is kept (design-2G D4).
+            (base as Record<string, unknown>).prior_address_still_serves = null;
+            (base as Record<string, unknown>).prior_address_kept = '203.0.113.24';
+            (base as Record<string, unknown>).prior_address_kept_why = 'note_unconfirmed';
+            base.note_outcome = 'unconfirmed';
+            base.note_reason = 'network';
+            warn('the GitHub note write failed (network); it may have been written', 'note_write_unconfirmed', 'network');
+            break;
         case 'raw':
             // A warning with no code: shown as the wizard's text.
             warn('release: the provider answered 409 conflict for action 77', '', '');
@@ -308,6 +330,28 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
         default:
     }
     return base;
+}
+
+/** The old addresses an address move kept on the working relay, for
+ *  `?kept=<case>` (design-2G S1). `wait`: the update naming the new
+ *  address is not confirmed out (GitHub). `pack`: the relay's new file is
+ *  not yet at the download address (packseen). `safe`: it is. Each adds
+ *  one spare address an undone move could not give back. */
+export function keptAddresses(f: FakeShell): KeptAddressSummary[] {
+    const kept = f.params?.kept;
+    if (kept !== 'wait' && kept !== 'safe' && kept !== 'pack') return [];
+    const at = NOW() - 2 * 3600;
+    return [
+        {
+            ip: '203.0.113.24',
+            fip_id: 'fip-4471',
+            kept: 'not_told',
+            at_unix: at,
+            safe_to_release: kept === 'safe',
+            wait_on: kept === 'safe' ? 'none' : kept === 'pack' ? 'pack' : 'github',
+        },
+        { ip: '203.0.113.77', fip_id: 'fip-9902', kept: 'leaked_new', at_unix: at, safe_to_release: true, wait_on: 'none' },
+    ];
 }
 
 /** The error `wizard_rotate_execute` throws for `?move=<case>` when the
@@ -333,6 +377,21 @@ function rotateFailure(f: FakeShell): string {
         // still reserved (commands.rs `unwind_failed_rotation`, `leaked`).
         case 'undone_leaked':
             return 'E_ADDRESS_MOVE_UNDONE: over_budget -: The address was not changed. pricing: the address swap took 31s, over the 15s budget the fast path promises. — and the address this rotation had already taken (floating IP fip-9902, 203.0.113.77) could NOT be given back (relay unreachable). It is attached to the relay, still billing, and the record no longer names it: release it in your provider console before retrying, or the retry will reserve another one.';
+        // This build's tails: the undone move names the id it could not
+        // give back; the not-recorded one says what went out.
+        case 'undone_leaked_id':
+            return 'E_ADDRESS_MOVE_UNDONE: over_budget - fip-9902: The address was not changed. the address swap took 31s, over the 15s budget';
+        // CALM-TEXT (danger-address, second pass): an undone move whose
+        // cause is a server that shows a different key; a failure with no
+        // code (the hosting company refused); a move that did not finish.
+        case 'undone_keys':
+            return 'E_ADDRESS_MOVE_UNDONE: E_RELAY_KEYS_CHANGED - -: The address was not changed. E_RELAY_KEYS_CHANGED: the relay answered with a different reality key';
+        case 'failed_plain':
+            return 'hetzner: assign floating ip 9902 to server 51234567: 503 service unavailable';
+        case 'unfinished':
+            return 'E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24 not_tried not_tried: The address move did not finish. Cause: relay: bind address: context deadline exceeded';
+        case 'not_recorded_told':
+            return "E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24 written -: The address move stands and was not undone. The update that names the new address went out. The rotation was not added to the history. Cause: db: operator 1 not found";
         case 'not_recorded':
             return "E_ROTATION_NOT_RECORDED: L3 fip-4471 203.0.113.24: The address move stands and was not undone, because the relay's note or refresh addresses may already name the new address. The rotation was not added to the history. The previous address (floating IP fip-4471, 203.0.113.24) was not released: it is still attached and billing. Release it in the provider's console. Cause: db: operator 1 not found";
         default:
@@ -412,8 +471,24 @@ function qrFrame(i: number, k: number) {
 // ---- verdicts ---------------------------------------------------------
 
 export const FINGERPRINT_HEX = '3f9a1c07d2e84b56a0c3e1f9b7d4205e';
-const WORDS_EN = 'phoenix rescue may sky honest stone river hill';
-const WORDS_FA = 'ققنوس نجات اردیبهشت آسمان درست سنگ رود تپه';
+// Four and four, as a phone shows them (UX-23): the words of the "key of
+// sevens" in specs/test-vectors/fingerprints/check-words-v1.json.
+export const WORDS_EN = 'flow mighty thrifty picnic';
+export const WORDS_FA = 'جهش سفید ملات عطر';
+// Seven letters in both languages, the longest the lists allow: for the
+// layout captures (`words: 'long'`).
+export const WORDS_LONG_EN = 'wingtip workout wrapper yawning';
+export const WORDS_LONG_FA = 'هنرستان هواپیما هواشناس یوزپلنگ';
+
+/** The relay's words as the shell would give them, by `f.words`. */
+export function fakeCheckWords(f: FakeShell): { hex: string; en_words: string; fa_words: string } {
+    const long = f.words === 'long';
+    return {
+        hex: FINGERPRINT_HEX,
+        en_words: long ? WORDS_LONG_EN : WORDS_EN,
+        fa_words: long ? WORDS_LONG_FA : WORDS_FA,
+    };
+}
 
 export function verdictJson(kind: FakeShell['importVerdict']): string {
     switch (kind) {
@@ -426,10 +501,28 @@ export function verdictJson(kind: FakeShell['importVerdict']): string {
                 BundleID: 'family-relay-1',
                 RouteCount: 4,
             });
+        case 'trust_no_words':
+            // H1: a first-seen publisher whose verdict carries no words.
+            return JSON.stringify({
+                Kind: 1,
+                Fingerprint: FINGERPRINT_HEX,
+                HexEN: '',
+                HexFA: '',
+                BundleID: 'family-relay-1',
+                RouteCount: 4,
+            });
         case 'refused':
             return JSON.stringify({ Kind: 3, Reason: 'bundle_signature_invalid' });
         case 'changed':
             return JSON.stringify({ Kind: 3, Reason: 'publisher_key_changed' });
+        case 'partial_newer':
+            return JSON.stringify({
+                Kind: 0,
+                Fingerprint: FINGERPRINT_HEX,
+                BundleID: 'family-relay-1',
+                RouteCount: 4,
+                Unavailable: [{ RouteID: 'family-relay-1/naive', Family: 'naive', Reason: 'needs_newer_app' }],
+            });
         case 'partial':
             return JSON.stringify({
                 Kind: 0,
@@ -464,8 +557,15 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         created_at_unix: NOW() - 3 * DAY,
     };
     let identityMade = f.identity === 'made';
+    // Kept old addresses: a give-back removes one, as the wizard does.
+    let kept = keptAddresses(f);
     // "Open with Daal": the path the shell hands over, once.
     let opened = f.opened ?? null;
+    // The relay page says "Your check words changed" only for a relay set
+    // up before 0.3.0: the fake's relays count as seen unless the
+    // scenario asks for that line.
+    if (f.wordsChanged) clearCheckWordsSeen();
+    else markCheckWordsSeen(LIVE_RELAY_ID);
     const op = (a: Args) => Number(a?.operatorId ?? LIVE_RELAY_ID);
     // The fake add-on ledger (optional add-ons).
     type FakeAddon = {
@@ -624,7 +724,90 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
 
     const table: Record<string, (a: Args) => unknown> = {
         // ---- publisher: relays
-        wizard_list_operators: () => operators(f),
+        // The read-only account check of the relay-gone panel (?audit=).
+        wizard_account_audit: async () => {
+            await new Promise((r) => setTimeout(r, 300));
+            if (f.params?.audit === 'failed') throw 'hetzner: list servers: dial tcp: i/o timeout';
+            const found = f.params?.audit === 'found' || f.params?.audit === 'partial';
+            return {
+                provider: 'hetzner',
+                server_list_complete: f.params?.audit !== 'partial',
+                warnings: f.params?.audit === 'partial' ? ['servers: page 2 could not be read (429 rate limited)'] : [],
+                resources: found
+                    ? [
+                          { kind: 'server', id: '51234999', name: 'daal-family-2', verdict: 'unclaimed', reason: 'no relay record names this server', hint: 'delete it in the console if unused', reclaimable: true, billing: true },
+                          { kind: 'primary_ip', id: '7781', name: 'daal-family-2-v4', verdict: 'unclaimed', reason: 'not attached to any server', hint: '', reclaimable: true, billing: true },
+                          { kind: 'ssh_key', id: '3301', name: 'daal-family', verdict: 'unclaimed', reason: 'no server uses this key', hint: 'blocks the next build with the same name', reclaimable: true, billing: false },
+                      ]
+                    : [],
+            };
+        },
+        wizard_list_operators: () =>
+            operators(f).map((o) => (o.id === LIVE_RELAY_ID ? { ...o, kept_addresses: kept } : o)),
+        // A kept address that is not safe needs the person's "anyway".
+        wizard_release_kept_address: async (a) => {
+            await new Promise((r) => setTimeout(r, 400));
+            const entry = kept.find((k) => k.ip === a?.address);
+            if (!entry) throw 'invalid input: that address is not kept for this relay';
+            if (!entry.safe_to_release && !a?.anyway) {
+                throw 'E_ADDRESS_STILL_NEEDED: the update naming the current address is not confirmed out';
+            }
+            kept = kept.filter((k) => k !== entry);
+            return {
+                address: entry.ip,
+                code: 'released',
+                error: '',
+                still_billing: kept.map((k) => k.ip),
+            };
+        },
+        // "Give a new file" for one person (CALM-TEXT, publisher-daily):
+        // `?rekey=bad` comes back with no file, nothing confirmed and the
+        // relay's own words.
+        wizard_rotate_credentials: async (a) => {
+            await new Promise((r) => setTimeout(r, 300));
+            const p = people().find((x) => x.name === a?.recipientName) ?? people()[0];
+            const bad = f.params?.rekey === 'bad';
+            return {
+                recipient_id: p.id,
+                name: p.name,
+                display_name: p.display_name,
+                rotated_at_unix: NOW(),
+                sbpx_path: bad ? '' : `/data/daal/relay-1/${p.name}.sbpx`,
+                updated_inbounds: bad ? [] : ['vless-reality', 'websocket-tls', 'naive', 'hysteria2'],
+                box_keys_rotated: false,
+                warnings: bad ? ['sbpx: write /data/daal/relay-1/r1.sbpx: no space left on device'] : [],
+            };
+        },
+        // Remove a relay, "Delete the server too": the hosting company
+        // refuses (the harness never deletes anything). `?destroy=done`
+        // a clean delete; `?destroy=kept` the server deleted but an
+        // address still costs money, so the relay stays in Daal.
+        wizard_relay_destroy: async () => {
+            await new Promise((r) => setTimeout(r, 300));
+            if (f.params?.destroy === 'done') {
+                return {
+                    server_deleted: true,
+                    ssh_key_deleted: true,
+                    firewall_deleted: true,
+                    local_removed: true,
+                    warnings: [],
+                    addresses: [{ id: '81234', ip: '203.0.113.24', released: true, code: 'released' }],
+                };
+            }
+            if (f.params?.destroy === 'kept') {
+                return {
+                    server_deleted: true,
+                    ssh_key_deleted: true,
+                    firewall_deleted: false,
+                    local_removed: false,
+                    warnings: ['hetzner: delete firewall 4411: resource in use'],
+                    addresses: [{ id: '81234', ip: '203.0.113.24', released: false, code: 'release_failed' }],
+                    retry_needed: true,
+                };
+            }
+            throw 'hetzner: delete server 51234567: 503 service unavailable';
+        },
+        wizard_publisher_check_words: () => fakeCheckWords(f),
         wizard_set_operator_nickname: () => null,
         wizard_get_helper_ip: () => '198.51.100.7',
         wizard_set_helper_ip: () => null,
@@ -633,6 +816,11 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         // The address change (L6). Takes a moment, like the real one.
         wizard_rotate_execute: async () => {
             await new Promise((r) => setTimeout(r, 400));
+            // A rebuild that failed (CALM-TEXT 2, danger-rebuild H5):
+            // `?rebuild=unreachable` a coded error, `?rebuild=nocode` the
+            // wizard's uncoded sentence after the delete.
+            if (f.params?.rebuild === 'unreachable') throw 'E_RELAY_UNREACHABLE: dial tcp 203.0.113.24:443: i/o timeout';
+            if (f.params?.rebuild === 'nocode') throw 'the old server was deleted, but the new one could not be built: hetzner: 422 server type not available';
             // A move that failed: the wizard's coded error (shapes.md §1d).
             const failed = rotateFailure(f);
             if (failed) throw failed;
@@ -644,12 +832,107 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
             }
             return out;
         },
+        // "Help me choose" (CALM-TEXT, danger-rebuild): `?advice=rebuild`
+        // answers a grounded "move datacentre" that rebuilds the server;
+        // anything else the usual "cannot tell" with nothing recorded.
+        wizard_rotate_recommend: async () => {
+            await new Promise((r) => setTimeout(r, 200));
+            const evidence = {
+                source: 'explanation',
+                classifications: f.params?.advice === 'rebuild' ? ['tcp_reset', 'tls_handshake_timeout'] : [],
+                signals: [],
+                cooldown_tags: [],
+                unrecognised: [],
+                absent: ['nothing produces cooldown tags', 'no network prober'],
+                absent_codes: ['no_cooldown_producer', 'no_prober'],
+            };
+            if (f.params?.advice === 'rebuild') {
+                return {
+                    level: 'L4',
+                    confidence: 'medium',
+                    reason: 'several transport families failing at once',
+                    reason_code: 'protocol_families_burned',
+                    est_wallclock: '~3min',
+                    override: ['L5', 'L6'],
+                    grounded: true,
+                    evidence,
+                    action: { kind: 'rebuild_region', cli_verb: 'rotate', scope: 'server', destroys_server: true, availability: 'unknown' },
+                };
+            }
+            return {
+                level: 'L1',
+                confidence: 'low',
+                reason: 'no failures recorded',
+                reason_code: 'no_evidence_at_all',
+                est_wallclock: '',
+                grounded: false,
+                evidence: { ...evidence, absent: ['no failures', ...evidence.absent], absent_codes: ['no_failures', ...evidence.absent_codes] },
+            };
+        },
+        // "Change disguise" (CALM-TEXT, danger-rebuild): `?tls=everyone`
+        // says every file needs replacing (a relay with only the disguised
+        // way); anything else "nobody", the apps update themselves.
+        // CALM-TEXT 2: `?tls=sign_failed` the relay's file could not be
+        // signed again (D8); `?tls=fail` a press that failed with no code (C5).
+        wizard_rotate_tls: async () => {
+            await new Promise((r) => setTimeout(r, 400));
+            if (f.params?.tls === 'fail') throw 'the relay closed the connection before it answered';
+            const everyone = f.params?.tls === 'everyone';
+            if (f.params?.tls === 'sign_failed') {
+                return {
+                    applied_at_unix: NOW(),
+                    cover_sni: 'www.example.org',
+                    previous_cover_sni: 'www.example.com',
+                    cover_sni_unknown: false,
+                    record_updated: true,
+                    live_recipients: 2,
+                    shared_pack_stale: true,
+                    needs_file: 'nobody',
+                    pack_resigned: false,
+                    refresh_note_published: false,
+                    signed_pack_path: '',
+                    warnings: ["the disguise was changed, but signing the relay's file again failed, so nothing was published: disk full"],
+                };
+            }
+            return {
+                applied_at_unix: NOW(),
+                cover_sni: 'www.example.org',
+                previous_cover_sni: 'www.example.com',
+                cover_sni_unknown: false,
+                record_updated: true,
+                live_recipients: 2,
+                shared_pack_stale: false,
+                needs_file: everyone ? 'everyone' : 'nobody_heals_itself',
+                pack_resigned: true,
+                refresh_note_published: !everyone,
+                signed_pack_path: '/home/family/daal/relay-1.sbp',
+                warnings: [],
+            };
+        },
         // "Publish now": the note is signed; the upload is skipped (no
         // download address, or no refresh address at all). `?publish=fail`:
-        // the GitHub write did not go through.
+        // the GitHub write did not go through. `?packseen=<word>` (with
+        // `mirrors=2`): both update addresses take the update and the send
+        // looked at the download address (PublishReport.pack_seen).
         wizard_freshness_publish: async () => {
             await new Promise((r) => setTimeout(r, 400));
             const fr = freshness(f);
+            const packSeen = f.params?.packseen;
+            if (packSeen !== undefined && fr.endpoints.length > 0) {
+                return {
+                    results: fr.endpoints.map((e) => ({ endpoint_id: e.id, kind: e.kind, url: e.public_url, ok: true, detail: '' })),
+                    succeeded: fr.endpoints.length,
+                    min_mirrors: fr.min_mirrors,
+                    sequence: 7,
+                    not_after: new Date((NOW() + 3 * DAY) * 1000).toISOString(),
+                    blocked_reason: '',
+                    signed_pack_path: '/data/daal/relay-1/1.sbp',
+                    note_signed: false,
+                    note_sign_code: '',
+                    mirrors_skipped: '',
+                    pack_seen: packSeen,
+                };
+            }
             const g = addons.find((x) => x.kind === 'gittag' && x.operator_id === LIVE_RELAY_ID);
             if (g) {
                 const fail = f.params?.publish === 'fail';
@@ -928,6 +1211,7 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
             opened = null;
             return p;
         },
+        release_opened_file: () => true,
         share_text: () => null,
     };
     // The network test (lib/netTestCommands.ts) and its publisher half,

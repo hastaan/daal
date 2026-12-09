@@ -66,9 +66,10 @@ export function renewWaiting(recipients: RecipientSummary[], waiting: ReadonlySe
     return recipients.filter((r) => r.revoked_at_unix === 0 && waiting.has(r.id));
 }
 
-/** The sentence over a renew result. */
+/** The sentence over a renew result; '' when every file was made (the
+ *  rows and their "Send…" are the step, so there is no line). */
 export function renewResultKey(r: RenewReport): string {
-    if (r.all_done) return 'pub.renew.result.all_done';
+    if (r.all_done) return '';
     const failed = r.items.some((i) => i.status === 'failed') || r.everyone_file?.status === 'failed';
     if (!failed && r.items.some((i) => i.status === 'needs_answer')) return 'pub.renew.result.waiting';
     return 'pub.renew.result.some_failed';

@@ -128,6 +128,13 @@ list means the engine importer rejects this modifier on every
 platform regardless of validator state, with error code
 `IMP_MODIFIER_PLATFORM` (locked invariant 40).
 
+What `[]` does NOT mean (2026-12-05): that no hello is ever split on a
+phone. The list gates only a `tls_fragment` modifier carried in a pack.
+Daal's own split (`core/desync`, the section above) is not that
+modifier: the engine's connect ladder applies it on Android today, after
+a route's own hello is stopped (`core/abi/connect_ladder.go`). Only a
+pack's request to always split is held back as an offer.
+
 ## Validator behavior
 
 - **V1.5**: reject — pass record PENDING (RP013 hard-rejects all

@@ -6,6 +6,11 @@
 //
 //	go run ./cmd/bundle-rs-fixtures -out ../../client-shell/tauri/bundle-rs/tests/fixtures
 //
+// The shared check-word vectors (specs/fingerprint-rendering-v1.md) come
+// from the same command:
+//
+//	go run ./cmd/bundle-rs-fixtures -check-words-out ../../specs/test-vectors/fingerprints/check-words-v1.json
+//
 // The generator covers every variant in bundle/go/bundle/sbp_test.go
 // plus a couple of v2-specific cases plus signed revocation vectors.
 package main
@@ -40,7 +45,17 @@ type oracle struct {
 func main() {
 	out := flag.String("out", "../../client-shell/tauri/bundle-rs/tests/fixtures",
 		"output directory")
+	checkWordsOut := flag.String("check-words-out", "",
+		"write only the shared check-word vectors to this file and stop "+
+			"(normally ../../specs/test-vectors/fingerprints/check-words-v1.json)")
 	flag.Parse()
+	if *checkWordsOut != "" {
+		if err := writeCheckWordVectors(*checkWordsOut); err != nil {
+			fmt.Fprintln(os.Stderr, "check-word vectors:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		panic(err)
 	}
@@ -352,4 +367,18 @@ func (b byteReaderAt) ReadAt(p []byte, off int64) (int, error) {
 		return n, fmt.Errorf("short read")
 	}
 	return n, nil
+}
+
+// writeCheckWordVectors writes the vectors both the Go and the Rust check
+// words are tested against.
+func writeCheckWordVectors(path string) error {
+	v, err := publisher.BuildCheckWordVectors()
+	if err != nil {
+		return err
+	}
+	body, err := publisher.MarshalCheckWordVectors(v)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, body, 0o644)
 }

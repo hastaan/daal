@@ -7,8 +7,9 @@
 // users-share-links`: never a link that needs "allow insecure".
 //
 // One decision: the sheet shows ONE link (the first; the verb puts
-// REALITY first) with Copy and QR. Any further links, and the ways left
-// out with the reason, are folded away.
+// REALITY first) with Copy and QR. Further links are in the drawer
+// "More links"; the app names and the ways left out with the reason are
+// under the one Details.
 //
 // A link is a credential. The screen is marked sensitive (no
 // screenshots, no app-switcher preview) while it is open, nothing here
@@ -180,9 +181,6 @@ export function ShareLinksSheet({ t, operatorId, recipientId, name, onClose, loa
                 <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--fg)' }} data-testid="share-links-warning">
                     {t('pub.links.warning').replace(/\{name\}/g, name)}
                 </div>
-                <div style={SUB} data-testid="share-links-for-apps">
-                    {t('pub.links.for_apps')}
-                </div>
 
                 {state.kind === 'loading' && <div style={SUB}>{t('pub.links.loading')}</div>}
 
@@ -211,17 +209,23 @@ export function ShareLinksSheet({ t, operatorId, recipientId, name, onClose, loa
                     </Disclosure>
                 )}
 
-                {state.kind === 'ready' && state.result.left_out.length > 0 && (
-                    <Disclosure summary={t('pub.links.left_out')} dataButton="share-links-left-out-toggle">
-                        <div style={{ display: 'grid', gap: 4, paddingTop: 4 }} data-testid="share-links-left-out">
-                            {leftOutLines(t, state.result.left_out).map((line) => (
-                                <div key={line} style={SUB}>
-                                    {line}
-                                </div>
-                            ))}
+                <Disclosure summary={t('ui.details')} dataButton="share-links-details">
+                    <div style={{ display: 'grid', gap: 4, paddingTop: 4 }}>
+                        <div style={SUB} data-testid="share-links-for-apps">
+                            {t('pub.links.for_apps')}
                         </div>
-                    </Disclosure>
-                )}
+                        {state.kind === 'ready' && state.result.left_out.length > 0 && (
+                            <div style={{ display: 'grid', gap: 4 }} data-testid="share-links-left-out">
+                                <div style={SUB}>{t('pub.links.left_out')}</div>
+                                {leftOutLines(t, state.result.left_out).map((line) => (
+                                    <div key={line} style={SUB}>
+                                        {line}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </Disclosure>
 
                 <div>
                     <Button variant="ghost" dataButton="share-links-close" onClick={onClose}>

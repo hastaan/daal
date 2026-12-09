@@ -315,6 +315,8 @@ export interface Scenario {
      *  JSON (`outcome`, `retry_after_s`, `drill`). Absent: the check
      *  answers as an engine without it would. */
     backupCheck?: unknown;
+    /** The erase is refused by the engine (UX-26). */
+    panicWipeFails?: boolean;
     /** Taps on a plain scenario (no fake shell), after the screen that
      *  shell/harnessStart.ts opens has drawn (driver.ts runPlainDrive). */
     steps?: DriveStep[];
@@ -334,7 +336,10 @@ export type DriveStep =
      *  a notice stays up after the next tap, a hand-off waits. */
     | { keep: true | number }
     /** Developer mode on or off for this page from here (driver.ts). */
-    | { dev: boolean };
+    | { dev: boolean }
+    /** Press and keep holding (a pointer down with no release) for `ms`:
+     *  the erase button's five-second hold. */
+    | { hold: string; ms: number };
 
 /** What the fake shell holds, and how to reach the screen. */
 export interface FakeShell {
@@ -342,7 +347,9 @@ export interface FakeShell {
      *  one setup that never finished. `one`: only the working relay (the
      *  Publisher tab opens it directly). `none`: a first run. */
     relays: 'two' | 'one' | 'none';
-    health?: 'good' | 'way_failing' | 'unreachable';
+    /** `missing` (CALM-TEXT, publisher-daily): two people and the file
+     *  for everyone are not on the server (the renew banner shows). */
+    health?: 'good' | 'way_failing' | 'unreachable' | 'missing';
     /** PB-1: Baba was restored from a backup and waits for an answer. */
     waiting?: boolean;
     /** PB-2: the relay lets in someone this phone has no row for. */
@@ -351,8 +358,8 @@ export interface FakeShell {
     identity?: 'none' | 'made';
     /** What importing pasted text or a finished QR scan answers
      *  (`partial`: imported, but one way in the file is not usable
-     *  on this phone). */
-    importVerdict?: 'imported' | 'partial' | 'trust' | 'refused' | 'changed';
+     *  on this phone; `partial_newer`: that way needs a newer Daal). */
+    importVerdict?: 'imported' | 'partial' | 'partial_newer' | 'trust' | 'trust_no_words' | 'refused' | 'changed';
     /** The engine did not start (`engine_status` says so): Home's first
      *  notice (MUST KEEP 16). */
     engineDown?: boolean;
@@ -363,6 +370,12 @@ export interface FakeShell {
     picked?: string;
     /** The file Android handed over ("Open with Daal"), taken once. */
     opened?: string;
+    /** The relay's check words from the shell (`long`: seven letters
+     *  each, the layout's worst case). */
+    words?: 'normal' | 'long';
+    /** The relay was set up before the words changed: its page shows
+     *  "Your check words changed" once. */
+    wordsChanged?: boolean;
     /** URL parameters other harness fakes read (`backup=stale`). */
     params?: Record<string, string>;
     /** The network test's pretend engine (harness/netTestFake.ts). */
@@ -504,25 +517,25 @@ const ADDRESS_FAILED: DriveStep[] = [
     { scroll: 'css:[data-testid="address-error"]' },
     { sleep: 400 },
 ];
-/** Publisher: More protection → Details → "Switch to the standby",
- *  confirm, to the code sheet. */
+/** Publisher: More protection → «Switch to standby» on the Standby
+ *  address row, confirm, to the code sheet. */
 const STANDBY_SWITCH: DriveStep[] = [
     ...OPEN_RELAY,
-    { scroll: 'btn:addons-details' },
-    { click: 'btn:addons-details' },
+    { scroll: 'btn:standby-switch' },
     { click: 'btn:standby-switch' },
     { click: 'btn:confirm-yes' },
     { waitFor: 'css:[data-testid="standby-code-sheet"]' },
     { sleep: 400 },
 ];
-/** Publisher: ⋯ → Keep files working, then "Publish now". */
+/** Publisher: ⋯ → Keep files working, then «Send» on «Send the update»
+ *  (by its data-button: the label is the one word "Send"). */
 const KEEP_PUBLISH: DriveStep[] = [
     ...OPEN_RELAY,
     { click: 'btn:relay-more' },
     { click: 'btn:keep' },
-    { waitFor: 'key:pub.fresh.publish.action' },
-    { scroll: 'key:pub.fresh.publish.action' },
-    { click: 'key:pub.fresh.publish.action' },
+    { waitFor: 'btn:keep-send' },
+    { scroll: 'btn:keep-send' },
+    { click: 'btn:keep-send' },
     { sleep: 900 },
     { keep: true },
 ];
@@ -682,6 +695,15 @@ export const SCENARIOS: Scenario[] = [
         screen: 'connection',
         state: 'disconnected',
         connection: { ...CONN_BASE, state: 'disconnected', storeRecovered: true } as ConnectionSummary,
+        availableRoutes: DEFAULT_AVAILABLE_ROUTES,
+    },
+    {
+        // The engine refused the last connect before trying anything.
+        id: 'home-notice-refused',
+        title: 'Connection · notice: this way failed a moment ago',
+        screen: 'connection',
+        state: 'disconnected',
+        connection: { ...CONN_BASE, state: 'disconnected', connectRefused: 'cooldown' },
         availableRoutes: DEFAULT_AVAILABLE_ROUTES,
     },
     {
@@ -1297,14 +1319,6 @@ export const SCENARIOS: Scenario[] = [
         connection: { ...CONN_BASE, state: 'disconnected' },
     },
 
-    // --- Vault unlock ---
-    {
-        id: 'vault-locked',
-        title: 'Vault · locked',
-        screen: 'modal',
-        connection: { ...CONN_BASE, state: 'disconnected' },
-    },
-
     // --- Publisher wizard (Phase C) ---
     // The old seven-step wizard is three steps now (C7.8); these ids
     // open the nearest step.
@@ -1476,7 +1490,7 @@ export const SCENARIOS: Scenario[] = [
     },
     {
         id: 'status-helper-open',
-        title: 'Status · "For someone helping you" open',
+        title: 'Status · "Details" open',
         screen: 'status',
         initialRoute: '/status',
         connection: { ...CONN_BASE, state: 'connected', activeRoute: ROUTE_PARS_RESCUE_03 },
@@ -1506,6 +1520,22 @@ export const SCENARIOS: Scenario[] = [
         connection: { ...CONN_BASE, state: 'disconnected' },
         steps: [{ click: 'btn:erase' }],
     },
+    {
+        // UX-26: the engine refused the erase. The sheet says so, stays
+        // open, and offers "Retry".
+        id: 'settings-erase-failed',
+        title: 'Settings · the erase could not be confirmed',
+        screen: 'settings',
+        initialRoute: '/settings',
+        connection: { ...CONN_BASE, state: 'disconnected' },
+        panicWipeFails: true,
+        steps: [
+            { click: 'btn:erase' },
+            { type: 'btn:erase-word', text: 'erase' },
+            { hold: 'btn:erase-hold', ms: 5600 },
+            { waitFor: 'css:[data-testid="erase-failed"]' },
+        ],
+    },
 
     // --- Publisher, on the fake shell (publisherFake.ts) ---
     ...pub(
@@ -1523,6 +1553,44 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-list-restored',
             title: 'Relay list · just restored from a backup',
         }, { params: { backup: 'notice' } }),
+    // Design-2G S1: old addresses an address move kept, on the card.
+    // build/finish/wave-2/harness-how.md.
+    // CALM-TEXT: the restore notice with its "Details" open.
+    ...pub(
+        {
+            id: 'pub-relay-list-restored-details',
+            title: 'Relay list · just restored, "Details" open',
+        }, { params: { backup: 'notice' }, steps: [{ click: 'btn:restore-what' }] }),
+    ...pub(
+        {
+            id: 'pub-relay-kept-wait',
+            title: 'Relay list · a kept old address, not yet safe to give back, and a spare one',
+        }, { params: { kept: 'wait' } }),
+    ...pub(
+        {
+            id: 'pub-relay-kept-wait-confirm',
+            title: 'Relay list · "Give it back anyway" asks first',
+        }, {
+            params: { kept: 'wait' },
+            steps: [
+                { waitFor: 'css:[data-testid="kept-addresses"]' },
+                { click: 'btn:kept-give-back-anyway' },
+                { waitFor: 'css:[data-testid="confirm-body"]' },
+                { sleep: 300 },
+            ],
+        }),
+    ...pub(
+        {
+            id: 'pub-relay-kept-safe',
+            title: 'Relay list · a kept old address that is safe to give back, and a spare one',
+        }, { params: { kept: 'safe' } }),
+    // The pack check (packseen, lead ruling D): the old address waits for
+    // the relay's new file at the download address.
+    ...pub(
+        {
+            id: 'pub-relay-kept-pack',
+            title: 'Relay list · a kept old address waiting for the file at the download address',
+        }, { params: { kept: 'pack' } }),
     ...pub(
         {
             id: 'pub-relay-list-empty',
@@ -1578,7 +1646,10 @@ export const SCENARIOS: Scenario[] = [
         {
             id: 'pub-relay-protect',
             title: 'Relay page · More protection',
-        }, { steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.title' }] }),
+        }, {
+        // Every row off: the section is a closed drawer; open it.
+        steps: [...OPEN_RELAY, { scroll: 'btn:addons-drawer' }, { click: 'btn:addons-drawer' }, { sleep: 300 }],
+    }),
     // The update notes: the GitHub account, and the two relay switches.
     ...pub(
         {
@@ -1595,7 +1666,7 @@ export const SCENARIOS: Scenario[] = [
             { click: 'btn:account-github-connect' },
             { type: 'css:input[data-button="github-token"]', text: 'github_pat_short_harness' },
             { click: 'btn:github-connect' },
-            { waitFor: 'key:pub.accounts.github.verdict.missing_permission' },
+            { waitFor: 'css:[data-testid="github-verdict"]' },
         ],
     }),
     ...pub(
@@ -1608,7 +1679,7 @@ export const SCENARIOS: Scenario[] = [
             { click: 'btn:account-github-connect' },
             { type: 'css:input[data-button="github-token"]', text: 'github_pat_harness_ok' },
             { click: 'btn:github-connect' },
-            { waitFor: 'key:pub.accounts.github.kept' },
+            { waitFor: 'css:[data-testid="github-connected"]' },
         ],
     }),
     ...pub(
@@ -1619,9 +1690,11 @@ export const SCENARIOS: Scenario[] = [
         params: { github: 'connected' },
         steps: [
             ...OPEN_RELAY,
+            { scroll: 'btn:addons-drawer' },
+            { click: 'btn:addons-drawer' },
             { scroll: 'key:pub.addons.gittag.title' },
             { click: 'css:[data-button="addon-gittag-toggle"]' },
-            { waitFor: 'key:pub.addons.gittag.new_files' },
+            { waitFor: 'css:[data-testid="addon-gittag-new-files"]' },
         ],
     }),
     ...pub(
@@ -1629,7 +1702,13 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-notes-github-needed',
             title: 'Relay page · Updates through GitHub opens the GitHub sheet',
         }, {
-        steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.title' }, { click: 'css:[data-button="addon-gittag-toggle"]' }],
+        steps: [
+            ...OPEN_RELAY,
+            { scroll: 'btn:addons-drawer' },
+            { click: 'btn:addons-drawer' },
+            { scroll: 'key:pub.addons.gittag.title' },
+            { click: 'css:[data-button="addon-gittag-toggle"]' },
+        ],
     }),
     ...pub(
         {
@@ -1640,12 +1719,12 @@ export const SCENARIOS: Scenario[] = [
         {
             id: 'pub-relay-notes-filler',
             title: 'Relay page · the last GitHub note was filler, and why',
-        }, { params: { notes: 'filler' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.filler.pack_too_big' }] }),
+        }, { params: { notes: 'filler' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-carries"][data-reason="pack_too_big"]' }] }),
     ...pub(
         {
             id: 'pub-relay-notes-refused',
             title: 'Relay page · GitHub refused the key: say so, offer a new key',
-        }, { params: { notes: 'refused' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.err.E_GITTAG_REFUSED' }] }),
+        }, { params: { notes: 'refused' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-note"][data-note="act"]' }] }),
 
     // Wave 1 closing round (L6 to L9): a relay with no refresh address
     // whose GitHub note is real, each filler reason, people behind, the
@@ -1655,7 +1734,7 @@ export const SCENARIOS: Scenario[] = [
         {
             id: 'pub-relay-notes-real',
             title: 'Relay page · no refresh address, a real GitHub note, nobody behind',
-        }, { params: { notes: 'real', behind: '0', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'key:pub.addons.gittag.real' }] }),
+        }, { params: { notes: 'real', behind: '0', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-carries"][data-carries="real"]' }] }),
     ...pub(
         {
             id: 'pub-relay-notes-behind-2',
@@ -1666,6 +1745,13 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-notes-behind-1',
             title: 'Relay page · a real GitHub note, 1 person behind',
         }, { params: { notes: 'real', behind: '1', before: '0' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-behind"]' }] }),
+    // CALM-TEXT 2, keep: the two counts may name the same people, so the
+    // row says a ceiling, the same number the address sheet says.
+    ...pub(
+        {
+            id: 'pub-relay-notes-behind-unsure',
+            title: 'Relay page · a real GitHub note, 1 behind and 1 from before: up to 2 people',
+        }, { params: { notes: 'real', behind: '1', before: '1' }, steps: [...OPEN_RELAY, { scroll: 'css:[data-testid="addon-gittag-behind"]' }] }),
     ...(['no_signed_pack', 'signed_pack_changed', 'pack_expired', 'pack_too_big', 'sign_failed', 'document_expired', 'no_document'] as const).flatMap((r) =>
         pub(
             {
@@ -1761,10 +1847,112 @@ export const SCENARIOS: Scenario[] = [
         }, { params: { move: 'undone_leaked' }, steps: ADDRESS_FAILED }),
     ...pub(
         {
+            id: 'pub-address-done-held',
+            title: 'Address change · result: the old address was kept, the note is not confirmed',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'held' }, steps: ADDRESS_DONE }),
+    ...pub(
+        {
+            id: 'pub-address-undone-leaked-id',
+            title: 'Address change · failed and undone; the new address could not be given back (its id is named)',
+        }, { params: { move: 'undone_leaked_id' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-not-recorded-told',
+            title: 'Address change · failed but stands, not recorded; the update went out, the previous address is kept',
+        }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_recorded_told' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
             id: 'pub-address-not-recorded',
             title: 'Address change · failed but stands, not recorded; the previous address still billing',
         }, { params: { notes: 'real', behind: '0', before: '0', move: 'not_recorded' }, steps: ADDRESS_FAILED }),
-    ...(['not_written', 'unconfirmed', 'written'] as const).flatMap((o) =>
+    // CALM-TEXT (danger-address): states with long text and no picture.
+    ...pub(
+        {
+            id: 'pub-address-later-move',
+            title: 'Address change · confirm: the relay is already on a reserved address, nothing tells people',
+        }, { params: { fip: 'fip-4471' }, steps: ADDRESS_SHEET }),
+    // CALM-TEXT (danger-address, second pass): states the design changed
+    // that had no picture.
+    ...pub(
+        {
+            id: 'pub-address-note-later',
+            title: 'Address change · confirm: a later move, the GitHub note covers some (the number of people)',
+        }, { params: { notes: 'real', behind: '2', before: '1', fip: 'fip-4471' }, steps: ADDRESS_SHEET }),
+    ...pub(
+        {
+            id: 'pub-address-undone-keys',
+            title: 'Address change · failed and undone: the server shows a different key',
+        }, { params: { move: 'undone_keys' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-failed-plain',
+            title: 'Address change · failed with no code: the sheet says the address was not changed',
+        }, { params: { move: 'failed_plain' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-address-unfinished',
+            title: 'Address change · the move did not finish and could not be put back',
+        }, { params: { move: 'unfinished' }, steps: ADDRESS_FAILED }),
+    ...pub(
+        {
+            id: 'pub-relay-gone-failed',
+            title: 'Relay page · this relay no longer exists, the account check could not reach the hosting company',
+        }, {
+        params: { gone: '1', audit: 'failed' },
+        steps: [
+            { click: 'text:Family relay' },
+            { click: 'btn:gone-check' },
+            { waitFor: 'css:[data-testid="gone-error"]' },
+            { scroll: 'css:[data-testid="gone-error"]' },
+            { sleep: 300 },
+        ],
+    }),
+    ...pub(
+        {
+            id: 'pub-address-unavailable',
+            title: 'Relay page · Danger zone: the address cannot be changed at this hosting company',
+        }, {
+        params: { reserve: '0' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { scroll: 'btn:address-change' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-gone',
+            title: 'Relay page · this relay no longer exists, before the account check',
+        }, {
+        params: { gone: '1' },
+        steps: [{ click: 'text:Family relay' }, { waitFor: 'css:[data-button="gone-check"]' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-gone-found',
+            title: 'Relay page · this relay no longer exists, the account check found things',
+        }, {
+        params: { gone: '1', audit: 'found' },
+        steps: [
+            { click: 'text:Family relay' },
+            { click: 'btn:gone-check' },
+            { waitFor: 'css:[data-testid="gone-report"]' },
+            { scroll: 'css:[data-testid="gone-report"]' },
+            { sleep: 300 },
+        ],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-gone-partial',
+            title: 'Relay page · this relay no longer exists, the server list could not be read whole',
+        }, {
+        params: { gone: '1', audit: 'partial' },
+        steps: [
+            { click: 'text:Family relay' },
+            { click: 'btn:gone-check' },
+            { waitFor: 'css:[data-testid="gone-report"]' },
+            { scroll: 'css:[data-testid="gone-report"]' },
+            { sleep: 300 },
+        ],
+    }),
+    // not_signed: apps were not told, said in view on the code sheet.
+    ...(['not_written', 'unconfirmed', 'written', 'not_signed'] as const).flatMap((o) =>
         pub(
             {
                 id: `pub-standby-switch-${o.replace(/_/g, '-')}`,
@@ -1788,6 +1976,17 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-keep-note-only-addresses',
             title: 'Keep files working · refresh addresses but no download address: only the note (red)',
         }, { params: { notes: 'real', mirrors: '2' }, steps: KEEP_PUBLISH }),
+    // What a send saw at the download address (packseen, lead ruling D).
+    ...pub(
+        {
+            id: 'pub-keep-pack-seen-yes',
+            title: 'Keep files working · sent, and the relay\'s file is at the download address',
+        }, { params: { mirrors: '2', packurl: '1', packseen: 'yes' }, steps: KEEP_PUBLISH }),
+    ...pub(
+        {
+            id: 'pub-keep-pack-seen-not-found',
+            title: 'Keep files working · sent, but the download address has no file yet',
+        }, { params: { mirrors: '2', packurl: '1', packseen: 'not_found' }, steps: KEEP_PUBLISH }),
     ...pub(
         {
             id: 'pub-relay-healthy',
@@ -1819,6 +2018,38 @@ export const SCENARIOS: Scenario[] = [
         }, {
         steps: [...OPEN_RELAY, ...relayMenu('keep')],
     }),
+    // CALM-TEXT, group keep: states that had long text and no picture.
+    ...pub(
+        {
+            id: 'pub-keep-add',
+            title: 'Keep files working · the «Add an update address» sheet',
+        }, {
+        steps: [...OPEN_RELAY, ...relayMenu('keep'), { click: 'btn:keep-add-address' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-protect-details',
+            title: 'More protection · standby ready, a GitHub note on, the section Details open',
+        }, {
+        // The fold holds what the rows do not say: the file for everyone
+        // gets no update (the fake relay has one).
+        params: { standby: 'ready', notes: 'real', behind: '0', before: '0' },
+        steps: [...OPEN_RELAY, { scroll: 'btn:addons-details' }, { click: 'btn:addons-details' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-standby-code',
+            title: 'More protection · «Show the code» on the Standby address row',
+        }, {
+        params: { standby: 'ready' },
+        steps: [
+            ...OPEN_RELAY,
+            { scroll: 'btn:standby-show-key' },
+            { click: 'btn:standby-show-key' },
+            { waitFor: 'css:[data-testid="standby-code-sheet"]' },
+            { sleep: 300 },
+        ],
+    }),
     ...pub(
         {
             id: 'pub-relay-details',
@@ -1832,6 +2063,119 @@ export const SCENARIOS: Scenario[] = [
             title: 'Relay page · Danger zone open',
         }, {
         steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { scroll: 'btn:danger-zone' }],
+    }),
+    // CALM-TEXT (danger-rebuild): the sheets behind the Danger zone rows,
+    // which had no scenario. The fake answers "Help me choose" and
+    // "Change disguise" (publisherFake.ts, `advice`, `tls`).
+    ...pub(
+        {
+            id: 'pub-danger-advice-unknown',
+            title: 'Danger zone · "Help me choose": Daal cannot tell',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotation-advice' }, { waitFor: 'css:[data-testid="rotation-advice-card"]' }, { scroll: 'css:[data-testid="rotation-advice-card"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-danger-advice-rebuild',
+            title: 'Danger zone · "Help me choose": move datacentre (rebuilds the server)',
+        }, {
+        params: { advice: 'rebuild' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotation-advice' }, { waitFor: 'css:[data-testid="rotation-advice-card"]' }, { scroll: 'css:[data-testid="rotation-advice-card"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-disguise-confirm',
+            title: 'Change disguise · confirm',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-disguise-done',
+            title: 'Change disguise · result: apps update, put the file at the download address',
+        }, {
+        params: { mirrors: '2', packurl: '1' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-upload"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-disguise-done-everyone',
+            title: 'Change disguise · result: everyone needs a new file',
+        }, {
+        params: { tls: 'everyone' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-verdict"]' }],
+    }),
+    // CALM-TEXT 2 (danger-rebuild): the long states the fake can show.
+    ...pub(
+        {
+            id: 'pub-disguise-failed',
+            title: 'Change disguise · a press that failed with no code',
+        }, {
+        params: { tls: 'fail' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-failed"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-disguise-confirm-note',
+            title: 'Change disguise · confirm: the GitHub note covers some, the row gives a ceiling',
+        }, {
+        params: { notes: 'real', behind: '2', before: '1' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 400 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-disguise-done-sign-failed',
+            title: "Change disguise · result: the relay's file could not be made again",
+        }, {
+        params: { tls: 'sign_failed' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-verdict"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-rebuild-failed',
+            title: 'Change the ways · step 2, the press failed with a code (the longest state)',
+        }, {
+        params: { rebuild: 'unreachable' },
+        steps: [
+            ...OPEN_RELAY,
+            { click: 'btn:danger-zone' },
+            { click: 'btn:rebuild-profile' },
+            { click: 'css:[data-option="iran-tcp443"]' },
+            { click: 'btn:rebuild-next' },
+            { type: 'css:[data-testid="rebuild-name"]', text: 'Family relay' },
+            { click: 'btn:rebuild-go' },
+            { waitFor: 'css:[data-testid="rebuild-failed"]' },
+        ],
+    }),
+    ...pub(
+        {
+            id: 'pub-rebuild-ways',
+            title: 'Change the ways · step 1, a narrower choice picked',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rebuild-profile' }, { click: 'css:[data-option="iran-tcp443"]' }, { sleep: 200 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-rebuild-confirm',
+            title: 'Change the ways · step 2, delete and rebuild',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rebuild-profile' }, { click: 'css:[data-option="iran-tcp443"]' }, { click: 'btn:rebuild-next' }, { waitFor: 'css:[data-testid="rebuild-count"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-rebuild-done',
+            title: 'Change the ways · result: relay rebuilt',
+        }, {
+        steps: [
+            ...OPEN_RELAY,
+            { click: 'btn:danger-zone' },
+            { click: 'btn:rebuild-profile' },
+            { click: 'css:[data-option="iran-tcp443"]' },
+            { click: 'btn:rebuild-next' },
+            { type: 'css:[data-testid="rebuild-name"]', text: 'Family relay' },
+            { click: 'btn:rebuild-go' },
+            { waitFor: 'css:[data-testid="rebuild-done-line"]' },
+        ],
     }),
     ...pub(
         {
@@ -1848,6 +2192,71 @@ export const SCENARIOS: Scenario[] = [
         }, {
         health: 'unreachable',
         steps: OPEN_RELAY,
+    }),
+    // CALM-TEXT, group publisher-daily: states that had long text and
+    // no picture. `health: 'missing'` puts two people and the file for
+    // everyone off the server; `?rekey=bad` makes "Give a new file" come
+    // back half done (publisherFake.ts, wizard_rotate_credentials).
+    ...pub(
+        {
+            id: 'pub-relay-people-missing',
+            title: 'Relay page · two people and the file for everyone are not on the server',
+        }, {
+        health: 'missing',
+        steps: [...OPEN_RELAY, { waitFor: 'css:[data-testid="renew-banner"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-renew-ask',
+            title: 'Relay page · "New files for everyone" after people went missing, the question',
+        }, {
+        health: 'missing',
+        steps: [...OPEN_RELAY, { click: 'btn:renew-banner' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            id: 'pub-person-replace',
+            title: 'Person · ⋯ → give a new file, the question',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:person-more', nth: 0 }, { click: 'btn:replace' }, { waitFor: 'btn:rotate-creds-confirm' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-person-replaced',
+            title: 'Person · give a new file, done',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:person-more', nth: 0 }, { click: 'btn:replace' }, { click: 'btn:rotate-creds-confirm' }, { waitFor: 'css:[data-testid="rotate-creds-done"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-person-replaced-half',
+            title: 'Person · give a new file: no file made, nothing confirmed, the relay\'s own words',
+        }, {
+        params: { rekey: 'bad' },
+        steps: [...OPEN_RELAY, { click: 'btn:person-more', nth: 0 }, { click: 'btn:replace' }, { click: 'btn:rotate-creds-confirm' }, { waitFor: 'css:[data-testid="rotate-creds-done"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-remove-failed',
+            title: 'Remove a relay · delete the server too, and the hosting company refused',
+        }, {
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:relay-remove' }, { click: 'btn:destroy-server' }, { click: 'btn:destroy-confirm' }, { waitFor: 'btn:destroy-error-details' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-remove-done',
+            title: 'Remove a relay · the server deleted, nothing left that costs money',
+        }, {
+        params: { destroy: 'done' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:relay-remove' }, { click: 'btn:destroy-server' }, { click: 'btn:destroy-confirm' }, { waitFor: 'btn:destroy-report-details' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-relay-remove-kept',
+            title: 'Remove a relay · the server deleted, an address still costs money, the relay stays in Daal',
+        }, {
+        params: { destroy: 'kept' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:relay-remove' }, { click: 'btn:destroy-server' }, { click: 'btn:destroy-confirm' }, { waitFor: 'btn:destroy-report-details' }],
     }),
     ...pub(
         {
@@ -1878,6 +2287,54 @@ export const SCENARIOS: Scenario[] = [
             title: 'Person · the send sheet',
         }, {
         steps: [...OPEN_RELAY, { click: 'btn:person-send', nth: 0 }],
+    }),
+    // Wave 2, lane 2C (build/finish/wave-2/harness-how.md).
+    ...pub(
+        {
+            // UX-28: the send sheet's check words, seven letters each in
+            // both languages (the layout's worst case).
+            id: 'pub-send-words-long',
+            title: 'Person · the send sheet, seven-letter check words',
+        }, {
+        words: 'long',
+        steps: [...OPEN_RELAY, { click: 'btn:person-send', nth: 0 }, { waitFor: 'css:[data-testid="send-words"]' }],
+    }),
+    ...pub(
+        {
+            // WORDS-mismatch: a relay set up before the words changed.
+            id: 'pub-words-changed',
+            title: 'Relay page · "Your check words changed", once',
+        }, {
+        wordsChanged: true,
+        params: { backup: 'last' },
+        steps: [...OPEN_RELAY, { waitFor: 'css:[data-testid="check-words-changed"]' }],
+    }),
+    ...pub(
+        {
+            // SD-3: a live relay that was never backed up.
+            id: 'pub-relay-not-backed-up',
+            title: 'Relay page · not backed up',
+        }, {
+        params: { backup: 'never' },
+        steps: [...OPEN_RELAY, { waitFor: 'css:[data-testid="backup-card"]' }],
+    }),
+    ...pub(
+        {
+            // PB-21: no plain key file without developer tools.
+            id: 'pub-danger-no-plain-key',
+            title: 'Relay page · Danger zone, no plain key file',
+        }, {
+        params: { backup: 'last' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { sleep: 300 }],
+    }),
+    ...pub(
+        {
+            // PB-21: developer tools on, the plain key file is there.
+            id: 'pub-danger-plain-key-dev',
+            title: 'Relay page · Danger zone, developer tools on',
+        }, {
+        params: { backup: 'last' },
+        steps: [{ dev: true }, ...OPEN_RELAY, { click: 'btn:danger-zone' }, { scroll: 'btn:recovery-key' }],
     }),
     // "New files for everyone" (publisher/refile/): the question, then
     // the list after the files were made, the first one handed over.
@@ -1988,6 +2445,15 @@ export const SCENARIOS: Scenario[] = [
         params: { backup: 'never' },
         steps: [{ click: 'btn:backup' }],
     }),
+    // CALM-TEXT: the first-time backup page with its "Details" open.
+    ...pub(
+        {
+            id: 'pub-backup-first-details',
+            title: 'Backup · first time, "Details" open',
+        }, {
+        params: { backup: 'never' },
+        steps: [{ click: 'btn:backup' }, { click: 'btn:backup-contents' }],
+    }),
     ...pub(
         {
             id: 'pub-backup-words',
@@ -2081,6 +2547,15 @@ export const SCENARIOS: Scenario[] = [
         relays: 'none',
         steps: [...WIZARD_TO_2, { sleep: 600 }],
     }),
+    // CALM-TEXT: "More ways to connect" opened on name and size.
+    ...pub(
+        {
+            id: 'pub-wizard-2-more',
+            title: 'Wizard · 2 name and size, "More ways to connect" open',
+        }, {
+        relays: 'none',
+        steps: [...WIZARD_TO_2, { sleep: 600 }, { click: 'css:[data-testid="more-ways"] button' }, { scroll: 'css:#more-ways-body' }],
+    }),
     ...pub(
         {
             id: 'pub-wizard-extras',
@@ -2097,6 +2572,40 @@ export const SCENARIOS: Scenario[] = [
         relays: 'none',
         steps: [...WIZARD_TO_EXTRAS, { click: 'key:wiz.plan.next' }, { waitFor: 'key:wiz.build.hint' }, { sleep: 700 }, { freeze: true }],
     }),
+    // CALM-TEXT 2 (publisher-setup): states that had no picture. The
+    // wizard's own harness previews (`?build=`, `?recover=`) drive them.
+    ...pub(
+        {
+            id: 'pub-wizard-3-not-answering',
+            title: 'Wizard · 3 building, the relay does not answer this phone yet',
+        }, {
+        relays: 'none',
+        params: { build: 'unreachable' },
+        steps: [...WIZARD_TO_EXTRAS, { click: 'key:wiz.plan.next' }, { waitFor: 'css:[data-testid="build-not-answering"]' }, { freeze: true }],
+    }),
+    ...pub(
+        {
+            id: 'pub-setup-recover-unknown',
+            title: 'Wizard · interrupted setup, Daal could not check the account',
+        }, {
+        relays: 'none',
+        params: { recover: 'unknown' },
+        steps: [...START_WIZARD, { waitFor: 'css:[data-testid="setup-recovery"][data-state="unknown"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-setup-recover-confirm',
+            title: 'Wizard · interrupted setup, a server runs: "Delete for good?" with the list',
+        }, {
+        relays: 'none',
+        params: { recover: 'server_running' },
+        steps: [
+            ...START_WIZARD,
+            { waitFor: 'css:[data-testid="setup-recovery"][data-state="server_running"]' },
+            { click: 'css:[data-button="delete_server"]' },
+            { waitFor: 'key:pub.setup.recover.confirm.final' },
+        ],
+    }),
     ...pub(
         {
             id: 'pub-wizard-3-done',
@@ -2105,6 +2614,20 @@ export const SCENARIOS: Scenario[] = [
         relays: 'none',
         // The done screen waits for "Add the first person" (no hand-off).
         steps: [...WIZARD_TO_EXTRAS, { click: 'key:wiz.plan.next' }, { waitFor: 'key:wiz.build.done.eyebrow' }],
+    }),
+    ...pub(
+        {
+            // SD-3: the done screen's backup line, with the words.
+            id: 'pub-wizard-3-done-backup',
+            title: 'Wizard · 3 relay ready, "not in a backup yet"',
+        }, {
+        relays: 'none',
+        steps: [
+            ...WIZARD_TO_EXTRAS,
+            { click: 'key:wiz.plan.next' },
+            { waitFor: 'key:wiz.build.done.eyebrow' },
+            { scroll: 'css:[data-testid="wizard-backup"]' },
+        ],
     }),
     ...pub(
         {
@@ -2183,6 +2706,47 @@ export const SCENARIOS: Scenario[] = [
         { type: 'css:textarea', text: 'Salam! See you on Friday.' },
         { sleep: 900 },
     ]),
+    // CALM-TEXT (recipient-add): states that had long text and no picture.
+    ...rcp(
+        {
+            id: 'rcp-paste-telegram',
+            title: 'Add a file · a pasted Telegram proxy: the badge and "Open in Telegram"',
+        }, 'connection', [
+        { click: 'btn:add-my-file' },
+        { click: 'btn:add-paste' },
+        { type: 'css:textarea', text: 'tg://proxy?server=p.example.org&port=443&secret=ee000000000000000000000000000000' },
+        { sleep: 900 },
+    ]),
+    ...rcp(
+        {
+            id: 'rcp-paste-link',
+            title: 'Add a file · one pasted link, waiting for "Add"',
+        }, 'connection', [
+        { click: 'btn:add-my-file' },
+        { click: 'btn:add-paste' },
+        { type: 'css:textarea', text: 'vless://00000000-0000-4000-8000-000000000001@a.example.org:443?security=reality&pbk=AAAA&sid=01#Server%201' },
+        { sleep: 900 },
+    ]),
+    ...rcp(
+        {
+            id: 'rcp-add-code',
+            title: 'Add a file · "I was sent a code"',
+        }, 'connection', [
+        { click: 'btn:add-my-file' },
+        { click: 'btn:add-code' },
+        { waitFor: 'btn:standby-code-go' },
+    ]),
+    ...rcp(
+        {
+            id: 'rcp-add-code-unavailable',
+            title: 'Add a file · a code Daal could not use',
+        }, 'connection', [
+        { click: 'btn:add-my-file' },
+        { click: 'btn:add-code' },
+        { type: 'css:input[data-button="standby-code-input"]', text: 'ABCD EFGH JKLM NPQR STUV WXYZ 23' },
+        { click: 'btn:standby-code-go' },
+        { sleep: 600 },
+    ]),
     ...rcp(
         {
             id: 'rcp-import-trust',
@@ -2222,9 +2786,16 @@ export const SCENARIOS: Scenario[] = [
         }, 'connection', PASTE, { importVerdict: 'partial' }),
     ...rcp(
         {
+            id: 'rcp-import-newer-app',
+            title: 'Add a file · imported, one way needs a newer Daal: Details open',
+            // A person gets the fold only for a way they can get back.
+        }, 'connection', [...PASTE, { click: 'btn:import-partial' }], { importVerdict: 'partial_newer' }),
+    ...rcp(
+        {
             id: 'rcp-import-partial-open',
-            title: 'Add a file · imported, "Some ways aren\'t in this file" open',
-        }, 'connection', [...PASTE, { click: 'btn:import-partial' }], { importVerdict: 'partial' }),
+            title: 'Add a file · imported, one way not usable here: Details open (developer tools on)',
+            // The fold on "File added" is a developer's only (CALM-TEXT).
+        }, 'connection', [{ dev: true }, ...PASTE, { click: 'btn:import-partial' }], { importVerdict: 'partial' }),
     ...rcp(
         {
             // "Choose a file": the picker returns a file, and the sheet
@@ -2247,12 +2818,21 @@ export const SCENARIOS: Scenario[] = [
     ], { importVerdict: 'trust', picked: 'content://downloads/Maman.sbp' }),
     ...rcp(
         {
-            // Android "Open with Daal" / "Share to Daal" from a
-            // messenger: Home opens the check by itself.
+            // Android "Open with Daal" from a messenger: Home opens the
+            // check by itself.
             id: 'rcp-opened-file',
             title: 'Opened from a messenger · new publisher',
         }, 'connection', [{ waitFor: 'btn:trust-yes' }], {
         importVerdict: 'trust',
+        opened: '/staging/opened/opened-7f3a.sbp',
+    }),
+    ...rcp(
+        {
+            // H1: the engine gave no check words. No question, only "No".
+            id: 'rcp-trust-no-words',
+            title: 'Opened from a messenger · no check words to show',
+        }, 'connection', [{ waitFor: 'btn:trust-no' }], {
+        importVerdict: 'trust_no_words',
         opened: '/staging/opened/opened-7f3a.sbp',
     }),
     ...rcp(
@@ -2266,7 +2846,9 @@ export const SCENARIOS: Scenario[] = [
     ...rcp(
         {
             id: 'rcp-opened-text',
-            title: 'Shared to Daal · text that is not a Daal file',
+            // Daal is no longer in the share menu for text (decision 3);
+            // a text that comes anyway is refused like a paste.
+            title: 'Opened text that is not a Daal file',
         }, 'connection', [{ sleep: 900 }], {
         opened: '/staging/opened/opened-7f3a.txt',
     }),
@@ -2395,6 +2977,15 @@ export const SCENARIOS: Scenario[] = [
         }, { state: 'idle' }),
     ...nt(
         {
+            id: 'nettest-consent-details',
+            title: 'before Start, Details open: what the test touches',
+        }, { state: 'idle' }, [
+        { click: 'btn:nettest-consent-details' },
+        { waitFor: 'css:[data-testid="nettest-consent-details"]' },
+        { scroll: 'css:[data-testid="nettest-consent-details"]' },
+    ]),
+    ...nt(
+        {
             id: 'nettest-consent-connected',
             title: 'Daal is connected: disconnect first',
         }, { state: 'idle' }, [{ scroll: 'css:[data-testid="nettest-connected"]' }], {
@@ -2414,6 +3005,15 @@ export const SCENARIOS: Scenario[] = [
             id: 'nettest-refused-shared',
             title: 'refused: test relay shares an address',
         }, { state: 'idle', refuse: 'test_relay_shared' }, [
+        { click: 'btn:nettest-start' },
+        { waitFor: 'css:[data-testid="nettest-refused"]' },
+        { scroll: 'css:[data-testid="nettest-refused"]' },
+    ]),
+    ...nt(
+        {
+            id: 'nettest-refused-local-blocked',
+            title: 'refused: the phone blocks connections without a VPN',
+        }, { state: 'idle', refuse: 'local_blocked' }, [
         { click: 'btn:nettest-start' },
         { waitFor: 'css:[data-testid="nettest-refused"]' },
         { scroll: 'css:[data-testid="nettest-refused"]' },
@@ -2458,7 +3058,7 @@ export const SCENARIOS: Scenario[] = [
     ...nt(
         {
             id: 'nettest-run-again-start',
-            title: 'Run again: the strip right above Start',
+            title: 'Run again: the lines right above Start',
         }, { state: 'aborted', abort: 'backgrounded' }, [
         { click: 'btn:nettest-again' },
         { waitFor: 'css:[data-testid="nettest-before"]' },
@@ -2476,8 +3076,36 @@ export const SCENARIOS: Scenario[] = [
     ...nt(
         {
             id: 'nettest-consent-start',
-            title: 'the strip right above Start',
+            title: 'the lines right above Start',
         }, { state: 'idle' }, [{ scroll: 'css:[data-testid="nettest-before"]' }]),
+    ...nt(
+        {
+            // The box "Turn off any VPN first." is drawn on every platform;
+            // this is the same consent at computer size.
+            id: 'nettest-consent-computer',
+            title: 'before Start, on a computer: turn off any VPN',
+        }, { state: 'idle' }, [{ scroll: 'css:[data-testid="nettest-before"]' }], { computer: true }),
+    ...nt(
+        {
+            // Finished, but the engine skipped part of a stage for time: the
+            // one state line under "The test finished"; the findings are not drawn.
+            id: 'nettest-result-skipped',
+            title: 'result: finished, some steps skipped',
+        }, {
+        state: 'done',
+        summary: ['netTest.summary.relayCutAtStart', 'netTest.summary.quicClosed', 'netTest.summary.incomplete', 'netTest.summary.privacy'],
+    }),
+    ...nt(
+        {
+            // The phone itself blocked the test: the reason and the step
+            // outside Daal, as the refusal says them.
+            id: 'nettest-aborted-local-blocked',
+            title: 'stopped: the phone blocks connections without a VPN',
+        }, {
+        state: 'aborted',
+        abort: 'local_blocked',
+        summary: ['netTest.summary.localBlocked', 'netTest.summary.privacy'],
+    }),
     ...nt(
         {
             id: 'nettest-after-send',
@@ -2592,7 +3220,7 @@ function nt(
     { id, title }: { id: string; title: string },
     netTest: NetTestFake,
     steps: DriveStep[] = [],
-    over: { connected?: boolean; stop?: 'advanced' } = {},
+    over: { connected?: boolean; stop?: 'advanced'; computer?: boolean } = {},
 ): Scenario[] {
     const open: DriveStep[] = [
         { click: 'btn:tab-settings', optional: true },
@@ -2612,7 +3240,7 @@ function nt(
                 ? { ...CONN_BASE, state: 'connected', routeRunning: true, routeCheck: 'ok', activeRoute: RELAY_R1, auto: RELAY_AUTO_ON_R1 }
                 : { ...CONN_BASE, state: 'disconnected' },
             availableRoutes: RELAY_FILE_ROUTES,
-            fake: { relays: 'none', open: 'connection', android: true, netTest, steps: [...open, ...steps] },
+            fake: { relays: 'none', open: 'connection', android: !over.computer, netTest, steps: [...open, ...steps] },
         },
     ];
 }

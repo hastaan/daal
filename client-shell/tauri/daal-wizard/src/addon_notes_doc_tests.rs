@@ -620,12 +620,12 @@ fn the_app_open_pass_signs_a_missing_or_expired_document_and_writes_once() {
     let f = fx();
     let rec = recording(&f);
     let (op, _) = relay_on(&f);
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0, packs_seen: 0 });
 
     // As after an update from a build that kept no note document.
     std::fs::remove_file(crate::freshness::note_document_path(&f.ctx, op)).unwrap();
     let (s0, w0) = (rec.signs().len(), rec.writes().len());
-    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0 });
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0, packs_seen: 0 });
     assert_eq!(rec.signs().len(), s0 + 1);
     assert_eq!(rec.writes().len(), w0 + 1, "the event writes the relay; the pass does not again");
     assert!(rec.writes().last().unwrap().is_some());
@@ -765,7 +765,7 @@ fn every_filler_reason_comes_from_the_files() {
     let reason = |key: Option<&str>| container(&f.ctx, op, key).map(|_| ()).unwrap_err();
 
     // "": the full note carries the document, with the pack and a key.
-    let c: Value = serde_json::from_slice(&container(&f.ctx, op, Some("KEY")).unwrap()).unwrap();
+    let c: Value = serde_json::from_slice(&container(&f.ctx, op, Some("KEY")).unwrap().0).unwrap();
     assert!(c.get("pack").is_some() && c["standby_key"] == "KEY");
 
     // no_signed_pack.
@@ -780,7 +780,7 @@ fn every_filler_reason_comes_from_the_files() {
     assert_eq!(reason(None), "signed_pack_changed");
     // With an address the phone fetches it: the note is real, no pack.
     write_doc(&f, op, &sha, PACK_URL, NOW + 3600);
-    let c: Value = serde_json::from_slice(&container(&f.ctx, op, None).unwrap()).unwrap();
+    let c: Value = serde_json::from_slice(&container(&f.ctx, op, None).unwrap().0).unwrap();
     assert!(c.get("pack").is_none());
     std::fs::write(&pack, &good).unwrap();
 
@@ -876,7 +876,7 @@ fn vector_container_is_the_apps_byte_for_byte() {
     let op = relay(&f);
     stage_pack(&f, op, &read(&dir, "pack.sbp"));
     std::fs::write(crate::freshness::note_document_path(&f.ctx, op), read(&dir, "document.json")).unwrap();
-    let got = container(&f.ctx, op, None).expect("the vector's note is real");
+    let got = container(&f.ctx, op, None).expect("the vector's note is real").0;
     let want = trimmed_lf(read(&dir, "container-app.json"));
     assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&want));
 }
@@ -1006,4 +1006,134 @@ fn vector_answers_parse() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+// ------------------------------------------------------------ D-B, 2026-12-09
+
+/// A relay whose GitHub note is its only way to tell people, with an old
+/// address kept after a move (files that name no refresh address).
+fn keep_an_old_address(f: &Fx, op: i64) {
+    f.ctx
+        .db
+        .add_kept_address(
+            op,
+            crate::operator_db::KeptAddress {
+                kept: "not_told".into(),
+                ip: "203.0.113.5".into(),
+                fip_id: "fip-old".into(),
+                at: 1,
+                files_mirrors: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// D-B. A note confirms the update only when the pack rode inside it.
+/// A pack too big for a note, with a pack address: the note names the
+/// address and goes out, the row says the pack was not inside, the old
+/// address is not safe, and the card asks for new files (no note write
+/// can ever carry this pack).
+#[test]
+fn a_note_without_the_pack_inside_confirms_nothing() {
+    let f = fx();
+    let _rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    keep_an_old_address(&f, op);
+    let d = gittag(&f, op);
+    assert!(d.carried_document);
+    assert_eq!(d.carried_pack_inside, Some(true), "the first note carries the pack");
+    assert!(crate::commands::update_confirmed_out(&f.ctx, op, Some(&[])));
+
+    let big_sha = stage_pack(&f, op, &pack_bytes(LIVE, 50_000));
+    write_doc(&f, op, &big_sha, PACK_URL, NOW + 3600);
+    let (_, _, inside, _) = container(&f.ctx, op, None).unwrap();
+    assert!(!inside);
+    let w = write_relay_facts(&f.ctx, op).gittag.unwrap();
+    assert!(w.ok && w.had_container && !w.pack_inside, "{w:?}");
+    let d = gittag(&f, op);
+    assert!(d.carried_document && d.last_error.is_empty());
+    assert!(d.carried_pack_sha.eq_ignore_ascii_case(&big_sha), "a note for the current pack");
+    assert_eq!(d.carried_pack_inside, Some(false));
+    assert!(!crate::commands::update_confirmed_out(&f.ctx, op, Some(&[])));
+    let card = crate::commands::kept_address_summaries(&f.ctx, op).unwrap();
+    assert!(!card[0].safe_to_release);
+    assert_eq!(card[0].wait_on, "none");
+}
+
+/// D-B, a row written by a build before `carried_pack_inside`: the fact
+/// is absent, so the note confirms nothing and the card waits on GitHub.
+/// The app-open pass writes the note once at the next open (not a week
+/// later), the write records the fact, and the address turns safe.
+#[test]
+fn a_note_row_from_before_the_pack_fact_turns_safe_after_the_next_write() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    keep_an_old_address(&f, op);
+    let row = row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap();
+    let mut v = row.detail.clone();
+    v.as_object_mut().unwrap().remove("carried_pack_inside");
+    crate::addons::set_detail(&f.ctx, row.id, &v).unwrap();
+    let d = gittag(&f, op);
+    assert_eq!(d.carried_pack_inside, None);
+    assert!(!crate::commands::update_confirmed_out(&f.ctx, op, Some(&[])));
+    let card = crate::commands::kept_address_summaries(&f.ctx, op).unwrap();
+    assert!(!card[0].safe_to_release);
+    assert_eq!(card[0].wait_on, "github");
+
+    // Due now, though its epoch is current and its last write went
+    // through; with the fact present it is not.
+    let now = (f.ctx.clock)();
+    assert!(due(&d, now));
+    assert!(!due(&NotesDetail { carried_pack_inside: Some(true), ..d.clone() }, now));
+    let w0 = rec.writes().len();
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 1, failed: 0, packs_seen: 0 });
+    assert_eq!(rec.writes().len(), w0 + 1);
+    assert_eq!(gittag(&f, op).carried_pack_inside, Some(true));
+    assert!(crate::commands::update_confirmed_out(&f.ctx, op, Some(&[])));
+    assert!(crate::commands::kept_address_summaries(&f.ctx, op).unwrap()[0].safe_to_release);
+    // Written once: the next open writes nothing.
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport { written: 0, failed: 0, packs_seen: 0 });
+}
+
+// ------------------------------------------------------------ H3-RACE
+
+/// Review H3-RACE: in the middle of a move the relay's pack is already the
+/// new one, and the move may still undo itself. The app-open pass skips a
+/// relay whose lock a move holds: it neither signs nor writes for it, and
+/// does not wait. Once the move lets go, the next pass sends as before.
+#[test]
+fn the_app_open_pass_skips_a_relay_a_move_is_changing() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    assert_eq!(tick(&f.ctx).unwrap(), NotesTickReport::default());
+    // As sign_relaypack_with leaves it during a move.
+    let new_sha = stage_pack(&f, op, &pack_bytes(LIVE, 4100));
+    let (s0, w0) = (rec.signs().len(), rec.writes().len());
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let c = f.ctx.clone();
+    let mover = std::thread::spawn(move || {
+        let _g = crate::relay_lock::hold(&c, op);
+        held_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
+    });
+    held_rx.recv().unwrap();
+    // On a thread of its own, so a pass that waits fails here and does
+    // not hang the suite.
+    let c = f.ctx.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let pass = std::thread::spawn(move || done_tx.send(tick(&c).unwrap()).unwrap());
+    let mid_move = done_rx.recv_timeout(std::time::Duration::from_secs(20));
+    let counts = (rec.signs().len(), rec.writes().len());
+    go_tx.send(()).unwrap();
+    mover.join().unwrap();
+    pass.join().unwrap();
+    assert_eq!(mid_move.expect("the pass waited for the move"), NotesTickReport::default());
+    assert_eq!(counts, (s0, w0), "nothing signed or written mid-move");
+    assert_eq!(tick(&f.ctx).unwrap().written, 1);
+    assert_eq!((rec.signs().len(), rec.writes().len()), (s0 + 1, w0 + 1));
+    assert_eq!(flag(rec.signs().last().unwrap(), "--current-bundle-sha256"), Some(new_sha.as_str()));
 }

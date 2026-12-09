@@ -142,52 +142,83 @@ type postAnswer struct {
 
 // Post sends one update. It tries the front, then plain, and returns
 // the route that carried it.
+//
+// Failures say how far they got, for the publish result's sent and
+// answered (freshness.NotSent, freshness.Refused). Anything before the
+// first request is NotSent. A refusal is marked Refused only when no
+// earlier route ended with no answer: a route whose answer was lost may
+// have stored this very update, so a later refusal does not prove the
+// script lacks it. "stale" is never Refused for the same reason (the
+// script may hold this update from the lost route). When every route
+// ended with no answer the error is left unmarked: the script may hold
+// it. A 5xx, or an answer that is not from Daal's script, is left
+// unmarked too: only a 4xx or the script's own refusal is proof.
 func (n Network) Post(ctx context.Context, execURL string, writeKey []byte, seq uint64, blob []byte) (viaFront bool, err error) {
 	slot, err := slotOf(execURL, writeKey)
 	if err != nil {
-		return false, err
+		return false, freshness.NotSent(err)
 	}
 	body, err := UpdateBody(writeKey, slot, seq, blob)
 	if err != nil {
-		return false, err
+		return false, freshness.NotSent(err)
 	}
 	var last *Failure
+	lost := false // a route ended with no answer
+	refused := func(err error) error {
+		if lost {
+			return err
+		}
+		return freshness.Refused(err)
+	}
 	for _, r := range routes {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, execURL, bytes.NewReader(body))
 		if err != nil {
-			return false, err
+			if lost {
+				return false, last
+			}
+			return false, freshness.NotSent(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := n.client(r).Do(req)
 		if err != nil {
 			last = fail(ReasonUnreachable, "%s: %v", r.name, scrubURL(err.Error()))
+			lost = true
 			continue
 		}
 		raw, rerr := readBounded(resp.Body)
 		resp.Body.Close()
 		if rerr != nil {
 			last = fail(ReasonUnreachable, "%s: %v", r.name, rerr)
+			lost = true
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
+			// Only a 4xx proves the update was turned away. A 5xx
+			// can be an error page sent after the script stored the
+			// update, so it is left unmarked.
+			if resp.StatusCode/100 == 4 {
+				return r.front, refused(fail(ReasonNotDeployed, "HTTP %d", resp.StatusCode))
+			}
 			return r.front, fail(ReasonNotDeployed, "HTTP %d", resp.StatusCode)
 		}
 		var a postAnswer
 		if err := json.Unmarshal(raw, &a); err != nil {
 			// A sign-in page or an editor error: the address is
 			// not a web app open to anyone running this script.
+			// Left unmarked: an error page can also follow a run
+			// that stored the update.
 			return r.front, fail(ReasonNotDeployed, "the answer is not from Daal's script")
 		}
 		if !a.OK {
 			switch a.Error {
 			case "refused":
-				return r.front, fail(ReasonRefused, "the script has a different write key")
+				return r.front, refused(fail(ReasonRefused, "the script has a different write key"))
 			case "stale":
 				return r.front, fail(ReasonStale, "the script already holds update %d", a.Seq)
 			case "full":
-				return r.front, fail(ReasonFull, "the script's store is full")
+				return r.front, refused(fail(ReasonFull, "the script's store is full"))
 			default:
-				return r.front, fail(ReasonNotDeployed, "the script answered %q", a.Error)
+				return r.front, refused(fail(ReasonNotDeployed, "the script answered %q", a.Error))
 			}
 		}
 		return r.front, nil
@@ -344,6 +375,10 @@ func sha256Hex(b []byte) string {
 type Backend struct {
 	cfg  Config
 	slot string
+	// inside says whether the last container Put built carried the
+	// pack (KEPT-GOOGLE-FIT). Put runs once per backend per publish,
+	// never in parallel.
+	inside bool
 }
 
 // Config configures one Backend.
@@ -382,17 +417,25 @@ func (b *Backend) PublicURL() string { return b.cfg.ExecURL }
 
 // Put publishes one signed freshness document.
 func (b *Backend) Put(ctx context.Context, doc []byte) error {
-	blob, err := b.Container(doc)
+	b.inside = false
+	blob, inside, err := b.container(doc)
 	if err != nil {
-		return err
+		return freshness.NotSent(err)
 	}
 	seq, err := DocSequence(doc)
 	if err != nil {
-		return err
+		return freshness.NotSent(err)
 	}
+	b.inside = inside
 	_, err = b.cfg.Network.Post(ctx, b.cfg.ExecURL, b.cfg.WriteKey, seq, blob)
 	return err
 }
+
+// PackInside says whether the container of the last Put carried the
+// pack (freshness.PackCarrier). The app reads it instead of guessing
+// from the pack's size whether it fit (KEPT-GOOGLE-FIT): a pack that is
+// left out leaves a container that only names the download address.
+func (b *Backend) PackInside() bool { return b.inside }
 
 // Container is the container Put sends for doc: with the pack when it
 // fits, without it when it does not and the document names an address
@@ -404,19 +447,30 @@ func (b *Backend) Put(ctx context.Context, doc []byte) error {
 // pack that does not fit is ErrPackTooLarge and no pack at all is
 // ErrNotesOnlyNeedsPack, and nothing is sent.
 func (b *Backend) Container(doc []byte) ([]byte, error) {
+	blob, _, err := b.container(doc)
+	return blob, err
+}
+
+// container is Container that also says whether the pack is inside.
+func (b *Backend) container(doc []byte) ([]byte, bool, error) {
 	d, err := readDoc(doc)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	notesOnly := strings.TrimSpace(d.CurrentSignedURL) == ""
 	if notesOnly && len(b.cfg.Pack) == 0 {
-		return nil, ErrNotesOnlyNeedsPack
+		return nil, false, ErrNotesOnlyNeedsPack
 	}
+	inside := len(b.cfg.Pack) > 0
 	blob, err := Build(b.slot, doc, b.cfg.Pack, b.cfg.StandbyKey)
 	if errors.Is(err, ErrPackTooLarge) && !notesOnly {
+		inside = false
 		blob, err = Build(b.slot, doc, nil, b.cfg.StandbyKey)
 	}
-	return blob, err
+	if err != nil {
+		return nil, false, err
+	}
+	return blob, inside, nil
 }
 
 // ErrNotesOnlyNeedsPack: a document with no pack address was given to

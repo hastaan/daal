@@ -10,7 +10,9 @@
     "android:init": "tauri android init",
     "android:dev": "npm run android:patch && tauri android dev",
     "android:patch": "bash ../../tools/patch-android-manifest.sh && bash ../../tools/patch-android-mainactivity.sh && bash ../../tools/patch-android-icons.sh && bash ../../tools/patch-android-signing.sh",
-    "android:build": "npm run android:patch && tauri android build",
+    "android:build": "bash ../../tools/release/build-apk.sh",
+    "android:build:dry-run": "bash ../../tools/release/build-apk.sh --dry-run",
+    "android:compile-check": "bash ../../tools/release/build-apk.sh --compile-only",
     "ios:init": "tauri ios init",
     "ios:dev": "tauri ios dev",
     "ios:build": "tauri ios build"

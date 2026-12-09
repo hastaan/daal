@@ -48,7 +48,8 @@ package cli
 //	          "unproven":[..],"expires_at":"..","notes":"..","suggested_repo":".."}
 //	publish: {"ok":true,"verb":"publish","changed":true,"reason":""|"already_published"|"epoch_written",
 //	          "created_repo":false,"seq":7,"highest_seq":7,"epoch":2969,
-//	          "micro":"reveal"|"filler","full":"reveal"|"filler","full_bucket":16384}
+//	          "micro":"reveal"|"filler","full":"reveal"|"filler","full_bucket":16384,
+//	          "tag_tried":true}
 //
 // On a failure, {"ok":false,"verb":..,"code":"<code>", ...} on stdout as
 // well, with code one of
@@ -57,6 +58,19 @@ package cli
 //	rate_limited (+ "retry_after_s"), seq_behind (+ "highest_seq"),
 //	repo_private, repo_archived, repo_not_ours, repo_unseen,
 //	other_account, tag_taken, github, network.
+//
+// tag_tried (true|false) is on the success line and on every publish
+// failure line except bad_input; never on check. It says whether this
+// run got as far as the request that creates the tag. Phones find a
+// note by its tag only, so false on a failure is a fact: nothing a
+// phone can read was written. True on a failure means the tag may exist
+// (the answer was lost); the helper has already read the tag back once
+// and found nothing. Both members are new: a reader that gets no
+// tag_tried (an older helper) must read the failure as "may have been
+// written" for network and github. Examples:
+//
+//	{"ok":false,"verb":"publish","code":"network","tag_tried":true}
+//	{"ok":false,"verb":"publish","code":"seq_behind","highest_seq":7,"tag_tried":false}
 //
 // Exit status: 0 done (check: whatever the verdict); 1 GitHub or the
 // network failed (github, network, tag_taken); 2 usage or bad creds (the
@@ -122,6 +136,12 @@ type noteGitTagFail struct {
 	Missing     []string `json:"missing,omitempty"`
 	RetryAfterS int      `json:"retry_after_s,omitempty"`
 	HighestSeq  uint64   `json:"highest_seq,omitempty"`
+	// TagTried is set on every publish failure after the inputs were
+	// read: false means the request that creates the tag was never
+	// made, so no phone can find anything this run wrote. Left out on
+	// check and on bad_input. A reader that gets no member (an older
+	// helper) must assume the tag may have been written.
+	TagTried *bool `json:"tag_tried,omitempty"`
 }
 
 type noteGitTagCheckOut struct {
@@ -182,7 +202,7 @@ func runNoteGitTag(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		}
 		res, err := client.CheckToken(ctx, creds.Owner)
 		if err != nil {
-			return noteGitTagFailed(stdout, stderr, verb, err, tok)
+			return noteGitTagFailed(stdout, stderr, verb, err, nil, tok)
 		}
 		out := noteGitTagCheckOut{OK: true, Verb: verb, TokenCheck: res}
 		if res.Usable() {
@@ -202,15 +222,21 @@ func runNoteGitTag(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		if errors.Is(err, gittag.ErrInput) || errors.Is(err, gittag.ErrContainer) || errors.Is(err, gittag.ErrBadName) {
 			return badInput(err)
 		}
-		return noteGitTagFailed(stdout, stderr, verb, err, tok)
+		return noteGitTagFailed(stdout, stderr, verb, err, &res, tok)
 	}
 	cdnWriteJSON(stdout, noteGitTagPublishOut{OK: true, Verb: verb, PublishResult: res})
 	return 0
 }
 
-// noteGitTagFailed prints the failure and picks the exit status.
-func noteGitTagFailed(stdout, stderr io.Writer, verb string, err error, tok []byte) int {
+// noteGitTagFailed prints the failure and picks the exit status. pub is
+// the result of a failed publish (nil for check): it says whether the
+// tag request was made.
+func noteGitTagFailed(stdout, stderr io.Writer, verb string, err error, pub *gittag.PublishResult, tok []byte) int {
 	out := noteGitTagFail{Verb: verb}
+	if pub != nil {
+		tried := pub.TagTried
+		out.TagTried = &tried
+	}
 	rc := 1
 	var ae *gittag.APIError
 	var sb *gittag.SeqBehindError

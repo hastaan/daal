@@ -3,12 +3,18 @@
 // Escape or a tap outside close it, until the erase has fired.
 //
 // A Sheet: a bottom sheet on a phone, a centred Modal on a computer.
+//
+// A failed erase is said, never swallowed (UX-26): a person who thinks
+// the phone is clean when it is not is in danger. The page cannot tell
+// "the erase failed" from "it was already erased" (both reject), so the
+// line says the smaller true thing, that Daal could not confirm it, and
+// the sheet stays open with the next step and "Try again".
 
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useContract } from '../contract/ContractProvider';
 import { useDensity } from '../design/DensityProvider';
-import { Button, Disclosure, Input, Sheet } from '../design/primitives';
+import { Button, Input, Sheet } from '../design/primitives';
 import { mix } from '../design/mix';
 
 /** The word typed to confirm. Every language accepts it, so a person
@@ -55,6 +61,8 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
     const [holdSince, setHoldSince] = useState<number | null>(null);
     const [progress, setProgress] = useState(0);
     const [done, setDone] = useState(false);
+    // The engine refused the wipe, or could not be reached.
+    const [failed, setFailed] = useState(false);
     // The wipe fires once. The callers pass a new onClose arrow on every
     // render, which re-runs the hold effect with the same holdSince; without
     // this a re-render after the hold would call panicWipe() again.
@@ -79,22 +87,28 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
                 clearInterval(id);
                 firedRef.current = true;
                 setDone(true);
-                // Fire the engine wipe; close once it returns. The
-                // engine handles the actual key/route shred. A rejection
-                // most often means the engine is already gone with the
-                // data it held, so the dialog closes either way.
-                contract.panicWipe()
-                    .catch(() => { /* already wiped or engine gone */ })
-                    .finally(() => setTimeout(() => onCloseRef.current(), 250));
+                // Fire the engine wipe; close once it is done. The engine
+                // handles the actual key/route shred.
+                wipe();
             }
         }, 50);
         return () => clearInterval(id);
+        // `wipe` reads only refs and the contract.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [holdSince, holdMs, contract]);
 
+    function wipe() {
+        setFailed(false);
+        contract.panicWipe().then(
+            () => setTimeout(() => onCloseRef.current(), 250),
+            () => setFailed(true),
+        );
+    }
+
     // Back, Escape and a tap outside are Cancel; once the wipe has fired
-    // there is nothing to cancel.
+    // there is nothing to cancel. After a failure they close the sheet.
     const close = () => {
-        if (!done) onClose();
+        if (!done || failed) onClose();
     };
 
     const word = eraseWord(t);
@@ -122,83 +136,104 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
             width={460}
         >
             <div data-panic-dialog style={{ display: 'grid', gap: 14, marginBlockStart: 8 }}>
-                <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: 'var(--fg)' }}>
-                    {t(onPhone ? 'settings.panic_wipe.confirm.body' : 'settings.panic_wipe.confirm.body_desktop')}
-                </p>
-
-                <label style={{ display: 'grid', gap: 6 }}>
-                    <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                        {before}
-                        <bdi style={{ fontWeight: 700, color: 'var(--fg)' }}>{word}</bdi>
-                        {after ?? ''}
-                    </span>
-                    <Input
-                        value={typed}
-                        onChange={(e) => setTyped(e.target.value)}
-                        aria-label={t('settings.panic_wipe.type_word').replace('{word}', word)}
-                        data-button="erase-word"
-                        dir="auto"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        autoComplete="off"
-                        spellCheck={false}
-                        disabled={done}
-                        style={{ fontSize: 15 }}
-                    />
-                </label>
-
-                <div>
-                    <button
-                        type="button"
-                        data-button="erase-hold"
-                        disabled={!wordOk || done}
-                        onPointerDown={start}
-                        onPointerUp={stop}
-                        onPointerLeave={stop}
-                        onPointerCancel={stop}
-                        onKeyDown={onKey}
-                        onKeyUp={onKey}
-                        onContextMenu={(e) => e.preventDefault()}
-                        style={{
-                            width: '100%',
-                            minHeight: 52,
-                            border: 0,
-                            borderRadius: 'var(--r-tile)',
-                            background: !wordOk
-                                ? 'var(--surface-3)'
-                                : `linear-gradient(${isRTL ? 'to left' : 'to right'}, ${mix('var(--red)', 55, 'var(--bg-deep)')} ${fill}, var(--red) ${fill})`,
-                            color: !wordOk ? 'var(--muted)' : '#fff',
-                            fontFamily: 'var(--font-body)',
-                            fontSize: 16,
-                            fontWeight: 700,
-                            cursor: !wordOk ? 'not-allowed' : 'pointer',
-                            opacity: !wordOk ? 0.7 : 1,
-                            userSelect: 'none',
-                            WebkitUserSelect: 'none',
-                            touchAction: 'none',
-                        }}
-                    >
-                        {done ? t('settings.panic_wipe.erasing') : t('settings.panic_wipe.erase')}
-                    </button>
-                    <div
-                        aria-live="polite"
-                        style={{ fontSize: 13, color: 'var(--muted)', textAlign: 'center', marginBlockStart: 6 }}
-                    >
-                        {t('settings.panic_wipe.delay')}
-                    </div>
-                </div>
-
-                <Disclosure summary={t('settings.erase.locked_q')} icon="help" dataButton="erase-locked-q">
-                    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
-                        {t('settings.emergency.body')}
+                {/* The warning before the decision; once an erase was tried and
+                    could not be confirmed, the failure lines say the state. The
+                    title names the device, so one body serves both. */}
+                {!failed && (
+                    <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: 'var(--fg)' }}>
+                        {t('settings.panic_wipe.confirm.body')}
                     </p>
-                </Disclosure>
+                )}
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <Button variant="ghost" dataButton="erase-cancel" onClick={close} disabled={done}>
-                        {t('settings.panic_wipe.cancel')}
-                    </Button>
-                </div>
+                {/* After an erase that could not be confirmed the word field and
+                    the hold button are dead (`done` stays true): not drawn, so the
+                    one way to retry is "Try again" below. */}
+                {!failed && (
+                    <>
+                        <label style={{ display: 'grid', gap: 6 }}>
+                            <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                                {before}
+                                <bdi style={{ fontWeight: 700, color: 'var(--fg)' }}>{word}</bdi>
+                                {after ?? ''}
+                            </span>
+                            <Input
+                                value={typed}
+                                onChange={(e) => setTyped(e.target.value)}
+                                aria-label={t('settings.panic_wipe.type_word').replace('{word}', word)}
+                                data-button="erase-word"
+                                dir="auto"
+                                autoCapitalize="off"
+                                autoCorrect="off"
+                                autoComplete="off"
+                                spellCheck={false}
+                                disabled={done}
+                                style={{ fontSize: 15 }}
+                            />
+                        </label>
+
+                        <div>
+                            <button
+                                type="button"
+                                data-button="erase-hold"
+                                disabled={!wordOk || done}
+                                onPointerDown={start}
+                                onPointerUp={stop}
+                                onPointerLeave={stop}
+                                onPointerCancel={stop}
+                                onKeyDown={onKey}
+                                onKeyUp={onKey}
+                                onContextMenu={(e) => e.preventDefault()}
+                                style={{
+                                    width: '100%',
+                                    minHeight: 52,
+                                    border: 0,
+                                    borderRadius: 'var(--r-tile)',
+                                    background: !wordOk
+                                        ? 'var(--surface-3)'
+                                        : `linear-gradient(${isRTL ? 'to left' : 'to right'}, ${mix('var(--red)', 55, 'var(--bg-deep)')} ${fill}, var(--red) ${fill})`,
+                                    color: !wordOk ? 'var(--muted)' : '#fff',
+                                    fontFamily: 'var(--font-body)',
+                                    fontSize: 16,
+                                    fontWeight: 700,
+                                    cursor: !wordOk ? 'not-allowed' : 'pointer',
+                                    opacity: !wordOk ? 0.7 : 1,
+                                    userSelect: 'none',
+                                    WebkitUserSelect: 'none',
+                                    touchAction: 'none',
+                                }}
+                            >
+                                {done ? t('settings.panic_wipe.erasing') : t('settings.panic_wipe.erase')}
+                            </button>
+                        </div>
+                    </>
+                )}
+
+                {failed && (
+                    <div role="alert" data-testid="erase-failed" style={{ display: 'grid', gap: 6 }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--red)' }}>
+                            {t('settings.panic_wipe.failed')}
+                        </div>
+                        <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>
+                            {t(onPhone ? 'settings.panic_wipe.failed_next' : 'settings.panic_wipe.failed_next_desktop')}
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <Button variant="danger" dataButton="erase-retry" onClick={wipe}>
+                                {t('common.retry')}
+                            </Button>
+                            <Button variant="ghost" dataButton="erase-failed-close" onClick={onClose}>
+                                {t('common.close')}
+                            </Button>
+                        </div>
+                    </div>
+                )}
+
+                {!failed && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <Button variant="ghost" dataButton="erase-cancel" onClick={close} disabled={done}>
+                            {t('settings.panic_wipe.cancel')}
+                        </Button>
+                    </div>
+                )}
             </div>
         </Sheet>
     );

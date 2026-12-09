@@ -35,16 +35,16 @@ describe('rotateTlsVerdict', () => {
         );
         expect(v.verdictKey).toBe('pub.danger.rotate_tls.done.verdict.sign_failed');
         expect(v.alarming).toBe(true);
-        expect(v.nextKey).toBe('pub.danger.rotate_tls.done.sign_failed.next');
         expect(v.showUpload).toBe(false);
+        // The one step (PV-03).
+        expect(v.nextKey).toBe('pub.danger.rotate_tls.done.step');
         for (const cat of [EN, FA]) {
             expect(cat[v.verdictKey]).toBeTruthy();
-            expect(cat[v.nextKey!]).toBeTruthy();
         }
         expect(EN[v.verdictKey]).not.toMatch(/nobody needs a new file/i);
-        expect(EN[v.verdictKey]).toMatch(/could not sign/i);
+        // CALM-TEXT 2 (D8): one line that says the state and the step.
+        expect(EN[v.verdictKey]).toMatch(/may need a new file to connect/i);
         expect(FA[v.verdictKey]).not.toContain('هیچ‌کس فایل تازه لازم ندارد');
-        expect(EN[v.nextKey!]).toMatch(/what to do/i);
     });
 
     it('detects the failure from who holds a file, without relying on the wording of a warning', () => {
@@ -75,12 +75,12 @@ describe('rotateTlsVerdict', () => {
         expect(resignFailed({ ...s, warnings: ['the relay did not echo the host'] })).toBe(false);
     });
 
-    it('a failed re-sign with a real verdict keeps the verdict and adds why and what to do', () => {
+    it('a failed re-sign with a real verdict keeps the verdict and adds why', () => {
         for (const needs of ['one_route_until_new_file', 'everyone'] as const) {
             const v = rotateTlsVerdict({ ...base, needs_file: needs, pack_resigned: false }, 2);
             expect(v.verdictKey).toBe(`pub.danger.rotate_tls.done.verdict.${needs}`);
             expect(v.whyKey).toBe('pub.danger.rotate_tls.done.why.not_signed');
-            expect(v.nextKey).toBe('pub.danger.rotate_tls.done.sign_failed.next');
+            expect(v.nextKey).toBe('pub.danger.rotate_tls.done.step');
             expect(v.alarming).toBe(needs === 'everyone');
         }
     });
@@ -96,7 +96,7 @@ describe('rotateTlsVerdict', () => {
             { ...base, needs_file: 'nobody_heals_itself', refresh_note_published: true },
             2,
         );
-        expect(healed).toMatchObject({ whyKey: null, nextKey: null, showUpload: true, alarming: false });
+        expect(healed).toMatchObject({ whyKey: null, showUpload: true, alarming: false });
     });
 
     it('a relay with no mirror that published only the GitHub note has no upload step (§6.1 B6)', () => {
@@ -108,7 +108,7 @@ describe('rotateTlsVerdict', () => {
 
     it('the result sheet takes its headline from here and nowhere else', () => {
         expect(pageSource.includes('rotateTlsVerdict(rotateTlsDone, rotateTlsFacts?.mirrors ?? 0')).toBe(true);
-        expect(pageSource.includes('t(tlsVerdict.verdictKey)')).toBe(true);
+        expect(pageSource.includes('const v = tlsVerdict.verdictKey;')).toBe(true);
         expect(/done\.verdict\.\$\{rotateTlsDone\.needs_file\}/.test(pageSource)).toBe(false);
     });
 });
@@ -121,8 +121,12 @@ describe('rotateTlsVerdict: the GitHub note and the Google channel (S-9, S-15, S
             expect(v.verdictKey, nf).toBe(`pub.danger.rotate_tls.done.verdict.${nf}_note`);
             expect(v.whyKey, nf).toBeNull();
             expect(v.showUpload, nf).toBe(false);
-            expect(EN[v.verdictKey], nf).toBeTruthy();
-            expect(EN[v.verdictKey], nf).not.toMatch(/cannot learn/);
+            // CALM-TEXT 2 (X-12): `one_route_until_new_file_note` draws the
+            // confirm's sentences, so only the `everyone` form has its own.
+            if (nf === 'everyone') {
+                expect(EN[v.verdictKey], nf).toBeTruthy();
+                expect(EN[v.verdictKey], nf).not.toMatch(/cannot learn/);
+            }
             // Without the note, the old verdict and its why.
             const old = rotateTlsVerdict(s, 0);
             expect(old.verdictKey, nf).toBe(`pub.danger.rotate_tls.done.verdict.${nf}`);

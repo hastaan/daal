@@ -115,7 +115,7 @@ describe('copy', () => {
             expect(dict[lostHead]).not.toBe(dict['conn.headline_connecting']);
             expect(dict[failedHead]).not.toBe(dict[lostHead]);
         }
-        expect(e[failedHead]).toBe('Could not connect on this route. Try another one.');
+        expect(e[failedHead]).toBe('This way did not work. Try another one.');
         expect(e[lostHead]).toBe('Reconnecting…');
     });
     it('has every key in English and Persian', () => {
@@ -224,9 +224,7 @@ describe('connect_refused', () => {
     it('tells a person with an old file to ask for a new one, in both languages', () => {
         const key = connectRefusedKey('needs_new_file');
         expect(key).toBe('conn.refused.needs_new_file');
-        expect((en as Record<string, string>)[key]).toBe(
-            'This file was made by an older version of Daal. Ask the person who gave it to you for a new one.',
-        );
+        expect((en as Record<string, string>)[key]).toBe('This file is from an older Daal. Ask for a new file.');
         expect((fa as Record<string, string>)[key]).toBeTruthy();
         expect((fa as Record<string, string>)[key]).not.toBe((en as Record<string, string>)[key]);
     });

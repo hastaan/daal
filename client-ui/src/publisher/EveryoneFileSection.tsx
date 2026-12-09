@@ -5,10 +5,12 @@
 // four buttons (H-23). A non-technical publisher could not choose
 // between the two. People is now the one path; this file is opened from
 // the relay's ⋯ ("File for everyone…") or from its own row in People
-// once it exists, and it says its cost (MUST KEEP 9) before anything.
+// once it exists. Its cost ("You can't cut off one person.") is said on
+// the send sheet, where the file leaves the phone; the replace confirm
+// says what replacing does to everyone (CALM-TEXT OE-08).
 
 import type { ArtifactInfo } from './wizardCommands';
-import { Badge, Button, Disclosure, Sheet } from '../design/primitives';
+import { Badge, Button, Sheet } from '../design/primitives';
 import { formatDate } from '../lib/format';
 import { ActionButton } from './useAction';
 import type { ActionState } from './useAction';
@@ -29,8 +31,6 @@ interface Props {
     onClose: () => void;
 }
 
-const SUB: React.CSSProperties = { fontSize: 13, color: 'var(--muted)', lineHeight: 1.55 };
-
 export function EveryoneFileSheet({ t, action, file, onSend, onMake, onReplace, onClose }: Props) {
     const locale = useLocale();
     const exists = file?.exists === true;
@@ -38,8 +38,6 @@ export function EveryoneFileSheet({ t, action, file, onSend, onMake, onReplace, 
     return (
         <Sheet title={t('pub.everyone.title')} width={480} onClose={onClose}>
             <div style={{ display: 'grid', gap: 14 }} data-testid="everyone-sheet">
-                {/* MUST KEEP 9: one shared key; nobody can be cut off alone. */}
-                <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--fg)' }}>{t('pub.everyone.line')}</div>
                 {exists ? (
                     <>
                         {file!.modified_at_unix > 0 && (
@@ -71,13 +69,59 @@ export function EveryoneFileSheet({ t, action, file, onSend, onMake, onReplace, 
                         </ActionButton>
                     </div>
                 )}
-                <Disclosure summary={t('pub.what')} icon="help" dataButton="everyone-what">
-                    <div style={{ display: 'grid', gap: 8 }}>
-                        <div style={SUB}>{t('pub.everyone.what')}</div>
-                        <div style={SUB}>{t('pub.everyone.what.ways')}</div>
-                        {exists && <div style={SUB}>{t('pub.everyone.replace.line')}</div>}
-                    </div>
-                </Disclosure>
+            </div>
+        </Sheet>
+    );
+}
+
+/** "Replace the file for everyone?" Its button shares the new file
+ *  straight away, so the cost of a shared file is said here too: this
+ *  path never passes the send sheet (CR-4, MUST KEEP 9). */
+export function ReplaceEveryoneSheet({
+    t,
+    action,
+    onConfirm,
+    onCancel,
+}: {
+    t: (k: string) => string;
+    action: ActionState;
+    onConfirm: () => void;
+    onCancel: () => void;
+}) {
+    return (
+        <Sheet
+            title={t('pub.artifacts.rotate.title')}
+            onClose={() => {
+                if (action.busy === null) onCancel();
+            }}
+            width={480}
+            footer={
+                <span style={{ display: 'inline-flex', gap: 8 }}>
+                    <Button variant="ghost" onClick={onCancel} disabled={action.busy !== null}>
+                        {t('common.cancel')}
+                    </Button>
+                    <ActionButton
+                        action={action}
+                        k="everyone:replace"
+                        busyLabel={t('pub.artifacts.building')}
+                        variant="danger"
+                        onClick={onConfirm}
+                        dataButton="everyone-replace-confirm"
+                    >
+                        {t('pub.artifacts.rotate.confirm')}
+                    </ActionButton>
+                </span>
+            }
+        >
+            {/* Replacing re-mints the shared r0 user, so every copy
+                already handed out stops working. */}
+            <div style={{ display: 'grid', gap: 6 }} data-testid="everyone-replace-sheet">
+                <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.55 }}>
+                    {t('pub.artifacts.rotate.body')}
+                </div>
+                <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.55 }}>
+                    {t('pub.send.everyone_line')}
+                </div>
             </div>
         </Sheet>
     );

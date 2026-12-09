@@ -87,7 +87,7 @@ describe('the group', () => {
 
     it('the file card shows that title', async () => {
         const m = await rig.mount(
-            <FileCard t={t} locale="en" p={tree([route()])} state={'untried' as never} summary="" tags={[]} last onOpen={vi.fn()} />,
+            <FileCard t={t} p={tree([route()])} state={'untried' as never} summary="" last onOpen={vi.fn()} />,
         );
         expect(m.container.textContent).toContain('Links you added');
         expect(m.container.textContent).not.toContain('My Daal');

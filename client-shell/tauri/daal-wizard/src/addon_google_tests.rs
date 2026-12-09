@@ -713,6 +713,38 @@ fn ready_channel(f: &Fx, op: i64) -> AddonRow {
     turn_on(&f.ctx, GoogleOnInput { operator_id: op }, &mut noop()).unwrap()
 }
 
+/// Review LOCK-REV-C4: a send that posts a newer document while a check
+/// runs keeps its own result. Before, the check saved "ok" for the older
+/// document next to the newer one.
+#[test]
+fn a_check_of_an_older_document_is_not_saved_for_a_newer_one() {
+    let f = fx();
+    let op = provisioned(&f);
+    happy_helper(&f);
+    let row = ready_channel(&f, op);
+    let newer = "c".repeat(64);
+    let c = f.ctx.clone();
+    let id = row.id;
+    let n = newer.clone();
+    helper(&f, move |verb, _, _| {
+        assert_eq!(verb, "appsscript-check");
+        // A send lands while the old document is being checked, and its
+        // own check failed.
+        let mut d = detail_of(&addons::get(&c, id).unwrap());
+        d.posted_sha256 = n.clone();
+        d.last_check_ok = false;
+        d.last_check_reason = "wrong_content".into();
+        save_detail(&c, id, &d).unwrap();
+        Ok(ok_check(5))
+    });
+    let r = check(&f.ctx, GoogleCheckInput { operator_id: op }, &mut noop()).unwrap();
+    assert!(r.ok, "the old document was fine");
+    let d = detail_of(&google_row(&f, op));
+    assert_eq!(d.posted_sha256, newer);
+    assert!(!d.last_check_ok, "the newer document is not called fine");
+    assert_eq!(d.last_check_reason, "wrong_content");
+}
+
 #[test]
 fn turning_off_clears_the_slot_then_forgets_the_relays_key() {
     let f = fx();
@@ -776,7 +808,9 @@ fn freshness_publish_sends_to_the_channel() {
     let op = provisioned(&f);
     let seen = happy_helper(&f);
     ready_channel(&f, op);
-    let before = seen.lock().unwrap().len();
+    // Only `appsscript-check` is counted: a send to R2 or Pages also
+    // looks at the download address (`pack-look`, L1).
+    let before = calls_of(&seen, "appsscript-check").len();
     f.ctx
         .db
         .record_signed_sbp(op, &"d".repeat(64), "rp-g", 1_800_000_000)
@@ -789,7 +823,7 @@ fn freshness_publish_sends_to_the_channel() {
     assert_eq!(r.min_mirrors, 1);
     assert_eq!(r.succeeded, 1, "{r:?}");
     // No separate send: the channel rides publish-freshness.
-    assert_eq!(seen.lock().unwrap().len(), before, "a separate appsscript-check ran");
+    assert_eq!(calls_of(&seen, "appsscript-check").len(), before, "a separate appsscript-check ran");
     let call = f
         .mock
         .publish_freshness_calls
@@ -851,9 +885,54 @@ fn freshness_publish_sends_to_the_channel() {
     assert_eq!(r.min_mirrors, 2);
     let g = r.results.iter().find(|o| o.kind == "appsscript").unwrap();
     assert!(g.ok);
-    assert_eq!(seen.lock().unwrap().len(), before, "a separate appsscript-check ran");
+    assert_eq!(calls_of(&seen, "appsscript-check").len(), before, "a separate appsscript-check ran");
     // The pack recipients hold does not carry the channel alone yet;
     // with two other providers it does.
     let args = freshness::mirror_args(&f.ctx, op).unwrap();
     assert_eq!(args.len(), 3);
+}
+
+/// S-8: a send outside `Send the update` (here the clear of a remove,
+/// which then fails) replaces what the script holds, so the pack facts
+/// of the last upload are cleared before it.
+#[test]
+fn a_google_send_outside_an_event_clears_the_pack_fact() {
+    let f = fx();
+    let op = provisioned(&f);
+    happy_helper(&f);
+    let row = ready_channel(&f, op);
+    record_pack_upload(&f.ctx, op, 1_800_000_000, &"d".repeat(64), true);
+    assert_eq!(pack_upload_facts(&f.ctx, op), Some((1_800_000_000, "d".repeat(64), true)));
+    helper(&f, |_, _, _| Ok(r#"{"ok":false,"reason":"unreachable"}"#.into()));
+    let r = addons::remove(&f.ctx, row.id, &mut noop()).unwrap();
+    assert!(!r.removed);
+    assert_eq!(pack_upload_facts(&f.ctx, op), Some((0, String::new(), false)));
+}
+
+/// KEPT-GOOGLE-REMOVED (R2R-1): a turned-off channel's address counts as
+/// asked until its slot is cleared; a first send that failed leaves
+/// nothing to remember.
+#[test]
+fn a_removed_channel_counts_as_asked_until_its_slot_is_cleared() {
+    let f = fx();
+    let op = provisioned(&f);
+    happy_helper(&f);
+    let row = ready_channel(&f, op);
+    let url = detail_of(&row).url;
+    helper(&f, |_, _, _| Ok(r#"{"ok":false,"reason":"unreachable"}"#.into()));
+    addons::remove(&f.ctx, row.id, &mut noop()).unwrap();
+    let gone = f.ctx.db.removed_refresh_addresses(op).unwrap();
+    assert!(gone.iter().any(|e| e.removed_refresh == url), "{gone:?}");
+    // The retry clears the slot: the entry goes.
+    happy_helper(&f);
+    assert!(addons::remove(&f.ctx, row.id, &mut noop()).unwrap().removed);
+    assert!(f.ctx.db.removed_refresh_addresses(op).unwrap().is_empty());
+
+    // A first send that failed: the row goes with nothing remembered.
+    let op2 = provisioned(&f);
+    connect_account(&f);
+    helper(&f, |_, _, _| Ok(r#"{"ok":false,"reason":"unreachable"}"#.into()));
+    turn_on(&f.ctx, GoogleOnInput { operator_id: op2 }, &mut noop()).unwrap_err();
+    assert!(f.ctx.db.list_freshness_endpoints(op2).unwrap().is_empty());
+    assert!(f.ctx.db.removed_refresh_addresses(op2).unwrap().is_empty());
 }

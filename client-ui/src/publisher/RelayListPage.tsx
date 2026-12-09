@@ -38,7 +38,6 @@ import { checkHealth, checkSequentially, nowUnix } from './relayHealth';
 import {
     Card,
     Button,
-    Disclosure,
     Icon,
     ListRow,
     OverflowMenu,
@@ -49,12 +48,13 @@ import {
 } from '../design/primitives';
 import type { IconName } from '../design/primitives';
 import { formatAgo } from '../lib/format';
-import { ActionToast, useAction } from './useAction';
+import { ActionToast, actionExplain, useAction } from './useAction';
 import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useLocale } from './ui';
 import { explainFailure, failureBlock } from './failureText';
 import { WhatIsThis } from './Disclosure';
+import { FailureSplit } from './FailureSplit';
 import { useAccounts } from './addons/accounts';
-import { AddressLines, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
+import { AddressLines, KeptAddresses, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
 import {
     releaseLiveAddresses,
     releaseResultKey,
@@ -246,6 +246,12 @@ export function destroyTarget(op: OperatorSummary): DestroyTarget {
 
 type DestroyChoice = 'local' | 'server';
 
+/** True when an address line of the report already says something still
+ *  costs money (any row other than given back or kept in use). */
+function addressSaysBills(report: DestroyReport): boolean {
+    return (report.addresses ?? []).some((a) => a.code !== 'released' && a.code !== 'in_use');
+}
+
 const OPTION_TITLE: React.CSSProperties = {
     fontSize: 14,
     fontWeight: 600,
@@ -261,27 +267,24 @@ const OPTION_BODY: React.CSSProperties = {
 
 /** One of the two outcomes. A real radio (not a checkbox in prose) so
  *  the user has to state which one they mean before anything is armed.
- *  One line each (MUST KEEP 2); the long paragraph is behind "More". */
+ *  One line each (MUST KEEP 2) and nothing else (CALM-TEXT pattern
+ *  §1.8: the long paragraphs went, they were not folded). */
 function DestroyOption({
-    t,
     selected,
     heavy,
     title,
     line,
-    more,
     extra,
     disabled,
     onSelect,
     dataButton,
 }: {
-    t: (k: string) => string;
     selected: boolean;
     /** The irreversible one: red accent, and it stays red unselected so
      *  its weight is visible before it is chosen. */
     heavy?: boolean;
     title: string;
     line: string;
-    more: string;
     extra?: React.ReactNode;
     disabled?: boolean;
     onSelect: () => void;
@@ -349,9 +352,6 @@ function DestroyOption({
                 <span style={{ display: 'block', ...OPTION_BODY }}>{line}</span>
                 {extra}
             </button>
-            <Disclosure summary={t('pub.relays.destroy.more')} dataButton={`${dataButton}-more`}>
-                <div style={{ ...OPTION_BODY, marginTop: 0, paddingBottom: 8 }}>{more}</div>
-            </Disclosure>
         </div>
     );
 }
@@ -466,13 +466,20 @@ export function RelayDestroySheet({
           ? t('pub.relays.destroy.choose')
           : choice === 'local'
             ? t('pub.relays.destroy.confirm.local')
-            : // The button names the choice (C7.1); the address is on
-              // both cards, so the server it deletes is in view.
+            : // The button names the choice (C7.1).
               t('pub.relays.destroy.confirm.server_noaddr');
 
     return (
         <Sheet
-            title={t('pub.relays.destroy.title').replace('{name}', target.name)}
+            title={
+                report
+                    ? askedForServer
+                        ? report.server_deleted
+                            ? t('pub.relays.destroy.report.ok')
+                            : t('pub.relays.destroy.report.not_deleted')
+                        : t('pub.relays.destroy.report.title')
+                    : t('pub.relays.destroy.title').replace('{name}', target.name)
+            }
             width={560}
             onClose={() => {
                 if (busy) return;
@@ -508,41 +515,11 @@ export function RelayDestroySheet({
         >
             {report ? (
                 <div style={{ display: 'grid', gap: 12 }}>
-                    <div
-                        style={{
-                            fontSize: 13,
-                            fontWeight: 600,
-                            color: 'var(--muted)',
-                        }}
-                    >
-                        {t('pub.relays.destroy.report.title')}
-                    </div>
-                    <div>
-                        <ReportRow
-                            label={t('pub.relays.destroy.report.server')}
-                            {...resourceRow(report.server_deleted)}
-                        />
-                        <ReportRow
-                            label={t('pub.relays.destroy.report.ssh_key')}
-                            {...resourceRow(report.ssh_key_deleted)}
-                        />
-                        <ReportRow
-                            label={t('pub.relays.destroy.report.firewall')}
-                            {...resourceRow(report.firewall_deleted)}
-                        />
-                        <ReportRow
-                            label={t('pub.relays.destroy.report.local')}
-                            state={report.local_removed ? 'yes' : 'no'}
-                            value={
-                                report.local_removed
-                                    ? t('pub.relays.destroy.report.local.yes')
-                                    : t('pub.relays.destroy.report.local.no')
-                            }
-                        />
-                    </div>
-
-                    {/* The verdict, in the order that matters to a
-                        person: is anything still costing me money? */}
+                    {/* The title says what happened (deleted / not deleted /
+                        removed from Daal). In view only what still costs
+                        money or what the person must do; the four rows,
+                        the free leftovers and the raw text are under the
+                        one Details, last. */}
                     {/* PA-3: another Daal server carries this relay's
                         name. Not deleted, relay kept: say that instead
                         of "the server was not deleted". */}
@@ -572,30 +549,16 @@ export function RelayDestroySheet({
                             {addressLine}
                         </div>
                     )}
-                    {askedForServer && report.server_deleted && (
-                        <div
-                            style={{
-                                fontSize: 13,
-                                color: stillBills(report) ? 'var(--red)' : 'var(--fg)',
-                                lineHeight: 1.55,
-                            }}
-                        >
-                            {/* "Billing has stopped" is only true when no
-                                address Daal reserved is still held. */}
+                    {/* Something still bills and no address line below
+                        says so (a retry the helper asked for with no
+                        failed address row). */}
+                    {askedForServer && report.server_deleted && stillBills(report) && !addressSaysBills(report) && (
+                        <div style={{ fontSize: 13, color: 'var(--red)', lineHeight: 1.55 }} data-testid="destroy-still-bills">
                             {retryNeeded(report)
                                 ? t('pub.relays.destroy.addr.server_gone_address_kept')
-                                : stillBills(report)
-                                  ? t('pub.relays.destroy.addr.server_gone_address_left')
-                                  : t('pub.relays.destroy.report.ok')}
+                                : t('pub.relays.destroy.addr.server_gone_address_left')}
                         </div>
                     )}
-                    {askedForServer &&
-                        report.server_deleted &&
-                        (!report.ssh_key_deleted || !report.firewall_deleted) && (
-                            <div style={{ ...LINE, lineHeight: 1.55 }}>
-                                {t('pub.relays.destroy.report.leftovers')}
-                            </div>
-                        )}
                     {!askedForServer && (
                         <div style={{ display: 'grid', gap: 6 }}>
                             <div
@@ -611,14 +574,14 @@ export function RelayDestroySheet({
                         </div>
                     )}
                     {!report.local_removed && (
-                        <div style={{ ...LINE, lineHeight: 1.55 }}>
+                        <div style={{ ...LINE, lineHeight: 1.55 }} data-testid="destroy-local-kept">
                             {t('pub.relays.destroy.report.local_kept')}
                         </div>
                     )}
 
                     {/* D4: every address Daal reserved for this relay,
                         and whether it still costs money. A failed
-                        release offers the same delete again — it is
+                        release offers the same delete again: it is
                         idempotent, because a server that is already gone
                         counts as deleted. */}
                     <AddressLines
@@ -627,41 +590,66 @@ export function RelayDestroySheet({
                         retryBusy={busy}
                         onRetry={() => void run()}
                     />
-                    {/* V019: each add-on — removed, gone with the relay,
+                    {/* V019: each add-on: removed, gone with the relay,
                         kept for a retry, or left running. */}
                     <AddonOutcomeLines t={t} outcomes={report.addons} />
                     {failure && (
-                        <div style={{ display: 'grid', gap: 6 }}>
-                            <div style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
-                                {t('pub.relays.destroy.addr.retry_failed')}
-                            </div>
-                            <WhatIsThis label={t('pub.fb.details')}>
-                                <div style={META} dir="ltr">
-                                    {failure}
-                                </div>
-                            </WhatIsThis>
+                        <div style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
+                            {t('pub.relays.destroy.addr.retry_failed')}
                         </div>
                     )}
 
-                    {/* Provider text goes under Details, untranslated:
-                        it is what a helper works from, and some of it
-                        names a command, which the main copy never
-                        shows. The `?? []` is not paranoia about the
-                        type — this view renders *after* the only chance
-                        to read the report, so a malformed field must not
-                        blank the screen. */}
-                    {(report.warnings ?? []).length > 0 && (
-                        <WhatIsThis label={t('pub.fb.details')}>
-                            <div style={LINE}>
-                                {t('pub.relays.destroy.report.warnings')}
-                            </div>
-                            {(report.warnings ?? []).map((w: string, i: number) => (
-                                <div key={i} style={META} dir="ltr">
-                                    {w}
+                    {/* One Details, last. Provider text stays untranslated:
+                        it is what a helper works from. The `?? []` guards
+                        a malformed field: this view renders after the only
+                        chance to read the report. */}
+                    <WhatIsThis label={t('ui.details')} dataButton="destroy-report-details">
+                        <div>
+                            <ReportRow
+                                label={t('pub.relays.destroy.report.server')}
+                                {...resourceRow(report.server_deleted)}
+                            />
+                            <ReportRow
+                                label={t('pub.relays.destroy.report.ssh_key')}
+                                {...resourceRow(report.ssh_key_deleted)}
+                            />
+                            <ReportRow
+                                label={t('pub.relays.destroy.report.firewall')}
+                                {...resourceRow(report.firewall_deleted)}
+                            />
+                            <ReportRow
+                                label={t('pub.relays.destroy.report.local')}
+                                state={report.local_removed ? 'yes' : 'no'}
+                                value={
+                                    report.local_removed
+                                        ? t('pub.relays.destroy.report.local.yes')
+                                        : t('pub.relays.destroy.report.local.no')
+                                }
+                            />
+                        </div>
+                        {askedForServer &&
+                            report.server_deleted &&
+                            (!report.ssh_key_deleted || !report.firewall_deleted) && (
+                                <div style={{ ...LINE, lineHeight: 1.55 }}>
+                                    {t('pub.relays.destroy.report.leftovers')}
                                 </div>
-                            ))}
-                        </WhatIsThis>
-                    )}
+                            )}
+                        {(report.warnings ?? []).length > 0 && (
+                            <>
+                                <div style={LINE}>{t('pub.relays.destroy.report.warnings')}</div>
+                                {(report.warnings ?? []).map((w: string, i: number) => (
+                                    <div key={i} style={META} dir="ltr">
+                                        {w}
+                                    </div>
+                                ))}
+                            </>
+                        )}
+                        {failure && (
+                            <div style={META} dir="ltr">
+                                {failure}
+                            </div>
+                        )}
+                    </WhatIsThis>
                 </div>
             ) : (
                 <div
@@ -670,28 +658,33 @@ export function RelayDestroySheet({
                     aria-label={t('pub.relays.destroy.intro')}
                 >
                     <DestroyOption
-                        t={t}
                         dataButton="destroy-local"
                         selected={choice === 'local'}
                         disabled={busy}
                         onSelect={() => setChoice('local')}
                         title={t('pub.relays.destroy.local.title')}
                         line={t('pub.relays.destroy.local.line')}
-                        more={t('pub.relays.destroy.local.body')}
                         extra={
-                            <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
-                                <ServerAddress t={t} addr={addr} />
-                                {addr && (
-                                    <span style={{ fontSize: 13, color: 'var(--amber)' }}>
-                                        {t('pub.relays.destroy.write_down')}
-                                    </span>
-                                )}
-                            </span>
+                            // The address of the server that keeps running,
+                            // in view before any choice (as before CALM-TEXT).
+                            // Not once a delete of the server has failed: it
+                            // belongs to the option not chosen, and the
+                            // address is still on the relay page (lead
+                            // ruling B, OE-06).
+                            failure && askedForServer ? undefined : (
+                                <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
+                                    <ServerAddress t={t} addr={addr} />
+                                    {addr && (
+                                        <span style={{ fontSize: 13, color: 'var(--amber)' }}>
+                                            {t('pub.relays.destroy.write_down')}
+                                        </span>
+                                    )}
+                                </span>
+                            )
                         }
                     />
 
                     <DestroyOption
-                        t={t}
                         dataButton="destroy-server"
                         heavy
                         selected={choice === 'server'}
@@ -699,24 +692,12 @@ export function RelayDestroySheet({
                         onSelect={() => setChoice('server')}
                         title={t('pub.relays.destroy.server.title')}
                         line={t('pub.relays.destroy.server.line')}
-                        extra={
-                            <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
-                                <ServerAddress t={t} addr={addr} />
-                            </span>
-                        }
-                        more={
-                            addr
-                                ? t('pub.relays.destroy.server.body')
-                                : `${t('pub.relays.destroy.server.body')}\n\n${t('pub.relays.destroy.server.noaddr')}`
-                        }
                     />
 
-                    {/* A cloud failure rejects with everything intact —
-                        including the server, which is still billing. The
-                        raw provider error goes through verbatim and the
-                        address stays on screen, because at this point
-                        the provider's console is the fallback plan and
-                        both options are still one tap away. */}
+                    {/* A cloud failure may leave the server billing: say
+                        "may" (L2). The raw provider error goes under
+                        Details verbatim; the address is on the relay's
+                        page and under "Remove from Daal only". */}
                     {failure && (
                         <div style={{ display: 'grid', gap: 6 }}>
                             <div
@@ -731,10 +712,11 @@ export function RelayDestroySheet({
                                     ? t('pub.relays.destroy.error.server')
                                     : t('pub.relays.destroy.error.local')}
                             </div>
-                            {askedForServer && addressLine}
-                            <div style={{ ...META, color: 'var(--red)' }}>
-                                {failure}
-                            </div>
+                            <WhatIsThis label={t('ui.details')} dataButton="destroy-error-details">
+                                <div style={META} dir="ltr">
+                                    {failure}
+                                </div>
+                            </WhatIsThis>
                         </div>
                     )}
                 </div>
@@ -770,7 +752,7 @@ export default function RelayListPage({
 
     // Every action on this screen answers: progress on the button, a
     // result pinned to the screen when it ends.
-    const explain = useCallback((e: unknown) => explainFailure(t, e), [t]);
+    const explain = useCallback((e: unknown) => actionExplain(t)(e), [t]);
     const action = useAction(explain);
 
 
@@ -954,6 +936,41 @@ export default function RelayListPage({
         [action.run, reload, t],
     );
 
+    /** Give back one kept old address (design-2G S1). `anyway`: the
+     *  person confirmed it may still be needed. The wizard decides again
+     *  whether it is safe; the result shows under the card. */
+    const giveBackKept = useCallback(
+        async (op: OperatorSummary, ip: string, anyway: boolean) => {
+            setReleases((m) => ({ ...m, [op.id]: { results: m[op.id]?.results ?? [], failure: null } }));
+            await action.run(
+                `kept:${op.id}:${ip}`,
+                async () => {
+                    try {
+                        const r = await Wizard.releaseKeptAddress(op.id, ip, anyway);
+                        setReleases((m) => ({
+                            ...m,
+                            [op.id]: { results: [...(m[op.id]?.results ?? []).filter((x) => x.address !== r.address), r], failure: null },
+                        }));
+                        if (r.code === 'release_failed') throw new Error('release_failed');
+                        return r;
+                    } catch (e) {
+                        if (!(e instanceof Error && e.message === 'release_failed')) {
+                            setReleases((m) => ({
+                                ...m,
+                                [op.id]: { results: m[op.id]?.results ?? [], failure: explainFailure(t, e) },
+                            }));
+                        }
+                        throw e;
+                    }
+                },
+                // The line under the card says what happened.
+                { ok: '', fail: t('pub.relays.destroy.addr.retry_failed') },
+            );
+            await reload();
+        },
+        [action.run, reload, t],
+    );
+
     const anyToken = operators.some((o) => o.has_cloud_token === true);
 
     /** A relay is finishable — not openable — until it has a signed
@@ -1023,6 +1040,8 @@ export default function RelayListPage({
         const h = health[op.id] ?? null;
         const look = relayLook(op, h);
         const unreleased = op.unreleased_addresses ?? [];
+        const kept = Array.isArray(op.kept_addresses) ? op.kept_addresses : [];
+        const keptBusy = action.busy?.startsWith(`kept:${op.id}:`) ? action.busy.slice(`kept:${op.id}:`.length) : '';
         const people = t(op.live_recipient_count === 1 ? 'pub.relays.people.one' : 'pub.relays.people').replace(
             '{n}',
             num(locale, op.live_recipient_count),
@@ -1075,7 +1094,7 @@ export default function RelayListPage({
                     }
                     stack={false}
                     dataButton={dead ? undefined : `relay-${op.id}`}
-                    last={last && unreleased.length === 0 && !releases[op.id]}
+                    last={last && unreleased.length === 0 && kept.length === 0 && !releases[op.id]}
                 />
                 {/* D4: a delete that could not release an address Daal
                     reserved — it still costs money, so it stays here. */}
@@ -1087,6 +1106,19 @@ export default function RelayListPage({
                             live={releaseRetryFor(op.status) === 'release_address'}
                             retryBusy={action.busy === `release:${op.id}`}
                             onRetry={releaseRetryFor(op.status) ? () => void retryRelease(op) : undefined}
+                        />
+                    </div>
+                )}
+                {/* Old addresses an address move kept answering: they
+                    cost money until given back, here (design-2G S1). */}
+                {kept.length > 0 && (
+                    <div style={{ paddingBlock: 8 }}>
+                        <KeptAddresses
+                            t={t}
+                            kept={kept}
+                            canAct={op.status === 'provisioned'}
+                            busy={keptBusy}
+                            onGiveBack={(ip, anyway) => void giveBackKept(op, ip, anyway)}
                         />
                     </div>
                 )}
@@ -1139,23 +1171,16 @@ export default function RelayListPage({
             )}
 
             {error && (
-                <div
-                    style={{
-                        color: 'var(--red)',
-                        fontSize: 13,
-                        padding: '6px 4px',
-                        whiteSpace: 'pre-line',
-                        lineHeight: 1.5,
-                    }}
-                >
-                    {error}
+                <div style={{ padding: '6px 4px' }}>
+                    <FailureSplit t={t} block={error} dataButton="relays-error-details" />
                 </div>
             )}
 
             {loading && operators.length === 0 && <div style={LINE}>{t('common.loading')}</div>}
 
             {accountsCard && (
-                <Section eyebrow={t('pub.accounts.title')}>{accountsCard}</Section>
+                // No eyebrow: the card's one row is already titled "Accounts".
+                <Section>{accountsCard}</Section>
             )}
 
             <Section
@@ -1185,8 +1210,6 @@ export default function RelayListPage({
                             <ListRow
                                 leading={<Icon name="download" size={20} />}
                                 title={t('pub.restore.link')}
-                                subtitle={t('pub.tools.restore.line')}
-                                wrapSubtitle
                                 chevron
                                 last
                                 onClick={onRestore}

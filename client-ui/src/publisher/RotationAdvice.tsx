@@ -64,9 +64,8 @@
 // TWO THINGS ARE DELIBERATELY NOT TRANSLATED, and both would be wrong
 // to translate:
 //
-//   * `est_wallclock` — a figure the recommender computed, which
-//     overrides the optimistic column when the same outcome needs a
-//     rebuild. See the comment at its render site.
+//   * `est_wallclock` — no longer drawn (CALM-TEXT, 2026-12-09): it was
+//     raw Go English, and the rebuild confirm gives the time.
 //   * `evidence.unrecognised` — the inputs that were present and that
 //     NO rung consumes. An unrecognised input is by definition one Daal
 //     has no sentence for; giving it a Farsi phrase would claim an
@@ -76,20 +75,20 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Wizard } from './wizardCommands';
-import { failureBlock } from './failureText';
+import { explainFailure } from './failureText';
+import type { Failure } from './failureText';
+import { WhatIsThis } from './Disclosure';
 import type { RotationRecommendation } from './wizardCommands';
 import { diagnosticsExplain } from '../lib/bridge';
-import { ListRow, Button, Card } from '../design/primitives';
-import { useDeviceT } from './ui';
+import { ListRow, Button, Card, Badge } from '../design/primitives';
 // The text layer lives next door so it can be tested without a
 // renderer. Every lookup in it keys a Go-emitted code and falls back to
 // the Go prose; see adviceText.ts for why that shape is load-bearing.
 import {
-    absentText,
     confidenceKey,
     levelKey,
     reasonText,
-    termList,
+    termText,
 } from './adviceText';
 
 interface Props {
@@ -107,11 +106,14 @@ const BODY: React.CSSProperties = {
 };
 const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 12 };
 
+/** The two reasons that are a step to take first: the card's only
+ *  visible line (CALM-TEXT 2, design2-danger-rebuild B). */
+const STEP_REASONS = new Set(['address_timeout_attributed', 'address_timeout_unattributed']);
+
 export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
-    const dt = useDeviceT(t);
     const [rec, setRec] = useState<RotationRecommendation | null>(null);
     const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState<string | null>(null);
+    const [err, setErr] = useState<Failure | null>(null);
     const [shown, setShown] = useState(false);
 
     const load = useCallback(async () => {
@@ -140,7 +142,7 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
             setRec(out);
             setShown(true);
         } catch (e) {
-            setErr(failureBlock(t, e));
+            setErr(explainFailure(t, e));
         } finally {
             setBusy(false);
         }
@@ -155,13 +157,25 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
 
     const grounded = rec?.grounded === true;
     const ev = rec?.evidence;
+    const stepReason = !!rec && STEP_REASONS.has(rec.reason_code ?? '');
+    const showOverride = grounded && (rec?.override ?? []).length > 0;
+    // The reason is the card's visible line when it is a step, or when
+    // there is no grounded answer and it is all the press brings back.
+    const reasonInView = !!rec && (stepReason || !grounded);
+    // One list: the conditions and signals as phrases, then the terms
+    // Daal has no sentence for, as they came.
+    const sawList = ev
+        ? [
+              ...[...ev.classifications, ...ev.signals].map((x) => termText(t, x)),
+              ...ev.unrecognised,
+          ].join(', ')
+        : '';
 
     return (
         <>
             <ListRow
                 title={t('pub.danger.advice.title')}
-                subtitle={dt('pub.danger.advice.body')}
-                stack
+                stack={false}
                 wrapSubtitle
                 trailing={
                     <Button
@@ -180,146 +194,106 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
                 }
             />
 
+            {/* A failed ask: one line; the row's own button is the
+                retry; the raw text goes under Details (CALM-TEXT). */}
             {err && (
-                <div
-                    style={{
-                        padding: '0 14px 12px',
-                        color: 'var(--red)',
-                        fontSize: 12,
-                        whiteSpace: 'pre-line',
-                        lineHeight: 1.5,
-                    }}
-                >
-                    {err}
+                <div style={{ padding: '0 14px 12px', display: 'grid', gap: 4 }}>
+                    <div
+                        data-testid="rotation-advice-error"
+                        style={{ color: 'var(--red)', fontSize: 12, whiteSpace: 'pre-line', lineHeight: 1.5 }}
+                    >
+                        {err.message}
+                    </div>
+                    {(err.more || err.detail) && (
+                        <WhatIsThis label={t('ui.details')} dataButton="rotation-advice-error-details">
+                            {err.more && <div style={{ whiteSpace: 'pre-line' }}>{err.more}</div>}
+                            {err.detail && (
+                                <div
+                                    dir="ltr"
+                                    data-raw="true"
+                                    style={{ fontSize: 12, whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere' }}
+                                >
+                                    {err.detail}
+                                </div>
+                            )}
+                        </WhatIsThis>
+                    )}
                 </div>
             )}
 
             {rec && (
                 <div style={{ padding: '0 14px 14px', display: 'grid', gap: 10 }}>
                     <Card raised>
-                        <div style={{ display: 'grid', gap: 10 }}>
+                        <div data-testid="rotation-advice-card" style={{ display: 'grid', gap: 10 }}>
                             {/* THE HEADLINE. When the recommender is not
                                 grounded there is no rung here at all —
                                 printing "L1" with a caveat underneath is
-                                how a caveat gets skipped. */}
+                                how a caveat gets skipped. How sure it is
+                                sits beside it as a badge (CALM-TEXT 2). */}
                             {grounded ? (
-                                <div style={{ ...BODY, fontWeight: 600 }}>
-                                    {t('pub.danger.advice.suggests').replace(
-                                        '{rung}',
-                                        t(levelKey(rec.level)),
-                                    )}
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                                    <div style={{ ...BODY, fontWeight: 600 }}>
+                                        {t('pub.danger.advice.suggests').replace(
+                                            '{rung}',
+                                            t(levelKey(rec.level)),
+                                        )}
+                                    </div>
+                                    <span data-testid="rotation-advice-confidence">
+                                        <Badge tone="neutral" size="sm" icon={false}>
+                                            {t(confidenceKey(rec.confidence))}
+                                        </Badge>
+                                    </span>
                                 </div>
-                            ) : (
-                                <div style={{ ...BODY, fontWeight: 600, color: 'var(--red)' }}>
-                                    {t('pub.danger.advice.unknown.title')}
+                            ) : null}
+                            {/* No grounded answer: no headline. The hedge
+                                ("This phone can't see blocking inside
+                                Iran.") is said once, under the health badge
+                                on the same page (lead ruling B). */}
+
+                            {/* The card's one visible line (CALM-TEXT 2):
+                                the two reasons that are a step to take
+                                first; and, with no grounded answer, the
+                                reason itself, since it is then the only
+                                answer to the press (a result has one line,
+                                CT-R7, OWN-2). A grounded answer's other
+                                reasons are a "because" and go under
+                                Details. */}
+                            {reasonInView && (
+                                <div
+                                    style={BODY}
+                                    data-testid={stepReason ? 'rotation-advice-step' : 'rotation-advice-reason'}
+                                >
+                                    {reasonText(t, rec)}
                                 </div>
                             )}
 
-                            <div style={BODY}>{reasonText(t, rec)}</div>
-
-                            {grounded && (
-                                <>
-                                    {/* The wall-clock string comes from
-                                        the recommender VERBATIM. It
-                                        deliberately overrides the
-                                        optimistic column when the relay
-                                        can only reach the same outcome
-                                        by destroy-and-rebuild, and a
-                                        table on this side would quote 90
-                                        seconds for a 3-minute rebuild —
-                                        the dial-that-lies this project
-                                        spent a step removing. */}
-                                    <div style={MUTED}>
-                                        {t('pub.danger.advice.time').replace(
-                                            '{time}',
-                                            rec.est_wallclock,
-                                        )}
-                                    </div>
-                                    <div style={MUTED}>
-                                        {t('pub.danger.advice.confidence').replace(
-                                            '{level}',
-                                            t(confidenceKey(rec.confidence)),
-                                        )}
-                                    </div>
-                                    {rec.action?.destroys_server && (
-                                        <div style={{ ...BODY, color: 'var(--red)' }}>
-                                            {t('pub.danger.advice.destroys')}
+                            {/* Everything else under the one fold: the
+                                reason, the other rungs that fit, and one
+                                list of what was seen. The override list
+                                stays read-only on purpose: turning it
+                                into buttons would put a one-tap rebuild
+                                next to a sentence that was never a
+                                decision. */}
+                            {(!reasonInView || showOverride || sawList !== '') && (
+                                <WhatIsThis label={t('ui.details')} dataButton="rotation-advice-details">
+                                    {!reasonInView && <div style={MUTED}>{reasonText(t, rec)}</div>}
+                                    {showOverride && (
+                                        <div style={MUTED}>
+                                            {t('pub.danger.advice.override').replace(
+                                                '{rungs}',
+                                                (rec.override ?? [])
+                                                    .map((l) => t(levelKey(l)))
+                                                    .join(', '),
+                                            )}
                                         </div>
                                     )}
-                                    {rec.action &&
-                                        rec.action.availability !== 'ready' && (
-                                            <div style={MUTED}>
-                                                {t('pub.danger.advice.unverified')}
-                                            </div>
-                                        )}
-                                </>
-                            )}
-
-                            {/* The override list. Alternatives the
-                                operator may pick instead — read-only on
-                                purpose. Turning these into buttons would
-                                put a one-tap rebuild next to a sentence
-                                that was never a decision. */}
-                            {grounded && (rec.override ?? []).length > 0 && (
-                                <div style={MUTED}>
-                                    {t('pub.danger.advice.override').replace(
-                                        '{rungs}',
-                                        (rec.override ?? [])
-                                            .map((l) => t(levelKey(l)))
-                                            .join(', '),
-                                    )}
-                                </div>
-                            )}
-
-                            {/* WHAT WAS SEEN. */}
-                            <div style={MUTED}>
-                                {ev && ev.classifications.length > 0
-                                    ? t('pub.danger.advice.saw').replace(
-                                          '{list}',
-                                          termList(t, ev.classifications),
-                                      )
-                                    : t('pub.danger.advice.saw_nothing')}
-                            </div>
-                            {ev && ev.signals.length > 0 && (
-                                <div style={MUTED}>
-                                    {t('pub.danger.advice.signals').replace(
-                                        '{list}',
-                                        termList(t, ev.signals),
-                                    )}
-                                </div>
-                            )}
-                            {ev && ev.unrecognised.length > 0 && (
-                                <div style={MUTED}>
-                                    {t('pub.danger.advice.unrecognised').replace(
-                                        '{list}',
-                                        ev.unrecognised.join('; '),
-                                    )}
-                                </div>
-                            )}
-
-                            {/* WHAT COULD NOT BE SEEN. Rendered every
-                                time, including on a confident answer:
-                                the rungs that never fire because nothing
-                                produces their evidence are not rungs the
-                                operator has ruled out. */}
-                            {ev && ev.absent.length > 0 && (
-                                <div style={{ display: 'grid', gap: 4 }}>
-                                    <div style={{ ...MUTED, fontWeight: 600 }}>
-                                        {t('pub.danger.advice.absent.title')}
-                                    </div>
-                                    {ev.absent.map((a, i) => (
-                                        <div key={i} style={MUTED}>
-                                            • {absentText(t, ev.absent_codes?.[i], a)}
+                                    {sawList !== '' && (
+                                        <div style={MUTED}>
+                                            {t('pub.danger.advice.saw').replace('{list}', sawList)}
                                         </div>
-                                    ))}
-                                </div>
+                                    )}
+                                </WhatIsThis>
                             )}
-
-                            {/* Whose observations these are. */}
-                            <div style={MUTED}>{t('pub.danger.advice.scope')}</div>
-                            <div style={{ ...MUTED, fontWeight: 600 }}>
-                                {t('pub.danger.advice.advice_only')}
-                            </div>
                         </div>
                     </Card>
                 </div>

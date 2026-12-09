@@ -159,13 +159,11 @@ export default function HandoffCard({ t, bridgeLines }: Props) {
             }}
         >
             <h3 style={{ fontSize: 15, fontWeight: 600, margin: 0, color: 'var(--fg)' }}>{t('handoff.title')}</h3>
-            <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5, margin: '6px 0 0' }}>{t('handoff.body')}</p>
             <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', display: 'grid', gap: 8 }}>
                 {HANDOFF_APPS.map((a) => (
                     <li key={a.id} data-handoff={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                             <bdi style={{ fontSize: 14, fontWeight: 600, color: 'var(--fg)' }}>{t(`handoff.${a.id}.name`)}</bdi>
-                            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>{t(`handoff.${a.id}.about`)}</div>
                         </div>
                         <Button
                             size="sm"

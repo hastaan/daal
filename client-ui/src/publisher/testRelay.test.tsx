@@ -2,7 +2,7 @@
 // wrappers (wizardCommands.ts) against the harness fake
 // (harness/netTestFake.ts): "Use as test relay" and opening a report.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { byAttr } from '../test/miniDom';
+import { all, byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
 import { createRig } from '../test/rig';
 import type { Rig } from '../test/rig';
@@ -45,17 +45,35 @@ describe('Use as test relay', () => {
         shell({ state: 'none' });
         const m = await rig.mount(<TestRelaySheet t={t} operatorId={1} onClose={() => {}} onOpenReport={() => {}} />);
         const s = m.container.textContent;
-        expect(s).toContain(t('pub.testRelay.line'));
+        // The warning and the count are visible (floor 1); what the test
+        // relay is waits under "Details", closed by default (CALM-TEXT).
         expect(s).toContain(t('pub.testRelay.cost'));
+        expect(s).not.toContain(t('pub.testRelay.line'));
+        expect(btn(m.container, 'test-relay-what')?.getAttribute('aria-expanded')).toBe('false');
+        await rig.click(btn(m.container, 'test-relay-what'));
+        expect(m.container.textContent).toContain(t('pub.testRelay.line'));
+        expect(m.container.textContent).toContain(t('pub.testRelay.what.untrusted'));
+        await rig.click(btn(m.container, 'test-relay-what'));
+        // One short line for both facts (OE2-25).
         expect(tid(m.container, 'test-relay-in-use')?.textContent).toBe(
-            `${t('pub.testRelay.inUse.people').replace('{n}', '2')} ${t('pub.testRelay.inUse.andEveryone')}`,
+            t('pub.testRelay.inUse.withEveryone').replace('{n}', '2'),
         );
+        expect(t('pub.testRelay.inUse.withEveryone')).toBe('{n} people and the file for everyone use this relay.');
+        expect(t('pub.testRelay.inUse.withEveryone.one')).toBe('1 person and the file for everyone use this relay.');
         expect(tid(m.container, 'test-relay-sheet')?.getAttribute('data-on')).toBe('0');
 
         // The first press only asks.
         await rig.click(btn(m.container, 'test-relay-on'));
         expect(calls.some((c) => c.cmd === 'wizard_test_relay_set')).toBe(false);
         expect(tid(m.container, 'test-relay-confirm')?.textContent).toContain(t('pub.testRelay.confirm'));
+        // The second ask keeps the count in view (floor 1); the cost line
+        // was read one tap before (CALM-TEXT 2).
+        expect(tid(m.container, 'test-relay-in-use')?.textContent).toBe(t('pub.testRelay.inUse.withEveryone').replace('{n}', '2'));
+        expect(m.container.textContent).not.toContain(t('pub.testRelay.cost'));
+        // "Details" sits above the buttons.
+        const order = all(m.container, (n) => n.nodeType === 1 && ['test-relay-what', 'test-relay-on-anyway'].includes(n.getAttribute('data-button') ?? ''))
+            .map((n) => n.getAttribute('data-button'));
+        expect(order).toEqual(['test-relay-what', 'test-relay-on-anyway']);
         await rig.click(btn(m.container, 'test-relay-confirm-cancel'));
         expect(tid(m.container, 'test-relay-confirm')).toBeNull();
 
@@ -66,7 +84,13 @@ describe('Use as test relay', () => {
         expect(tid(m.container, 'test-relay-done')?.textContent).toContain(
             t('pub.testRelay.done.people').replace('{n}', '2'),
         );
-        expect(tid(m.container, 'test-relay-done')?.textContent).toContain(t('pub.testRelay.done.everyoneKept'));
+        expect(t('pub.testRelay.done.people.one')).toBe('1 person may need a new file to run the test.');
+        expect(t('pub.testRelay.inUse.people.one')).toBe('1 person has a file from this relay.');
+        expect(tid(m.container, 'test-relay-done')?.textContent).not.toContain(
+            t('pub.testRelay.done.people.one'),
+        );
+        // The fold says which files offer the test; no line repeats it.
+        expect(tid(m.container, 'test-relay-done')?.textContent).toBe(t('pub.testRelay.done.people').replace('{n}', '2'));
         // Now: open a report, or stop.
         expect(btn(m.container, 'test-relay-open-report')).toBeTruthy();
         await rig.click(btn(m.container, 'test-relay-off'));
@@ -84,8 +108,10 @@ describe('Use as test relay', () => {
         expect(tid(m.container, 'test-relay-in-use')).toBeNull();
         await rig.click(btn(m.container, 'test-relay-on'));
         expect(calls.find((c) => c.cmd === 'wizard_test_relay_set')?.args).toEqual({ operatorId: 1, on: true, confirmInUse: false });
-        expect(tid(m.container, 'test-relay-done')?.textContent).toContain(t('pub.testRelay.done.nobody'));
-        expect(tid(m.container, 'test-relay-done')?.textContent).not.toContain(t('pub.testRelay.done.everyoneKept'));
+        // The badge is the whole result (CALM-TEXT, pattern 1.4).
+        expect(tid(m.container, 'test-relay-sheet')?.getAttribute('data-on')).toBe('1');
+        expect(m.container.textContent).toContain(t('pub.testRelay.on'));
+        expect(tid(m.container, 'test-relay-done')?.textContent).toBe('');
     });
 
     it('people who came onto the relay meanwhile: the wizard refuses and the sheet asks', async () => {
@@ -127,9 +153,41 @@ describe('Open a network test report', () => {
         expect(s).toContain(t('netTest.label.mci'));
         expect(s).toContain(t('netTest.probe.relay_plain_cover_sni'));
         expect(s).toContain(t('netTest.res.reset_injected_likely'));
-        expect(s).toContain(t('netTest.q.reset_looks_injected'));
+        // The summary is a short label with the answer as data (OE2-09);
+        // the copied text keeps the whole question.
+        const findings = tid(m.container, 'report-findings')?.textContent ?? '';
+        expect(findings).toContain(t('pub.report.q.reset_looks_injected'));
+        expect(findings).not.toContain(t('netTest.q.reset_looks_injected'));
         await rig.click(btn(m.container, 'report-copy'));
         expect(copied[0]).toContain('[relay_plain_cover_sni=reset_injected_likely/handshake]');
+        expect(copied[0]).toContain(t('netTest.q.reset_looks_injected'));
+    });
+
+    it('the answers are in view; the raw rows are whole under one closed Details', async () => {
+        shell({ state: 'none', testRelayOn: true });
+        const m = await rig.mount(<ReportViewer t={t} onClose={() => {}} api={pickApi([])} />);
+        await rig.click(btn(m.container, 'report-pick'));
+        const summary = btn(m.container, 'report-details');
+        expect(summary?.nodeName).toBe('SUMMARY');
+        const details = summary!.parentNode!;
+        expect(details.nodeName).toBe('DETAILS');
+        expect(details.getAttribute('open')).toBeNull();
+        for (const st of ['A', 'B', 'C']) {
+            let up = tid(m.container, `report-stage-${st}`)?.parentNode ?? null;
+            while (up && up.nodeName !== 'DETAILS') up = up.parentNode;
+            expect(up, st).toBe(details);
+        }
+        let up = tid(m.container, 'report-findings')?.parentNode ?? null;
+        while (up && up.nodeName !== 'DETAILS') up = up.parentNode;
+        expect(up).toBeNull();
+        // "Anyone can make a report" is in the Details of the open report,
+        // where it applies (OE2-22).
+        up = tid(m.container, 'report-untrusted')?.parentNode ?? null;
+        while (up && up.nodeName !== 'DETAILS') up = up.parentNode;
+        expect(up).toBe(details);
+        // No heading over the answers, no em dash.
+        expect(m.container.textContent).not.toContain(t('netTest.report.findings'));
+        expect(m.container.textContent).not.toContain('—');
     });
 
     it('a report this phone has no key for is one plain line', async () => {
@@ -138,6 +196,8 @@ describe('Open a network test report', () => {
         await rig.click(btn(m.container, 'report-pick'));
         expect(tid(m.container, 'report-failure')?.textContent).toBe(t('netTest.open.notOurs'));
         expect(tid(m.container, 'report-head')).toBeNull();
+        // The pick state is the button and the red line, nothing else.
+        expect(m.container.textContent).not.toContain(t('pub.testRelay.what.untrusted'));
     });
 });
 

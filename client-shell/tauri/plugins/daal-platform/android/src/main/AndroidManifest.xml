@@ -15,6 +15,17 @@
   real on-disk file so the wizard can exec it as a subprocess. AGP
   defaults this to false (libs loaded compressed from the APK, no file
   on disk); tools:replace forces our value through the merge.
+
+  allowBackup="false": Android's own backup must not copy the app's
+  files (the routes and their key file on a family phone, the relay
+  records and keys on a publisher's phone) into a cloud account. This
+  is the lasting layer, because this file is tracked. The app manifest
+  patch (tools/patch-android-manifest.sh) sets the same value and adds
+  the rules that also stop a phone-to-phone transfer, which
+  allowBackup alone does not stop on Android 12 and later. Both set
+  "false", so the merge has nothing to resolve. tools:replace makes
+  this value win over any library that says otherwise.
+  tools/release/build-apk.sh checks the result in the finished APK.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
@@ -35,7 +46,8 @@
 
     <application
         android:extractNativeLibs="true"
-        tools:replace="android:extractNativeLibs">
+        android:allowBackup="false"
+        tools:replace="android:extractNativeLibs,android:allowBackup">
         <service
             android:name="org.daal.desktop.vpn.DaalVpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"

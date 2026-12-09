@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 
 // Tauri exposes the dev server URL via env vars; default to 1420.
 const host = process.env.TAURI_DEV_HOST;
@@ -14,11 +15,28 @@ const APP_VERSION = readFileSync(
     'utf8',
 ).trim();
 
+// The build's short commit id for the Settings version line (decision
+// 24): "0.3.0 (676b630)". tools/release/build-apk.sh exports
+// DAAL_BUILD_COMMIT (with "-dirty" when the tree had changes); a dev or
+// desktop build asks git; with neither the line shows the version alone.
+function shortCommit(): string {
+    if (process.env.DAAL_BUILD_COMMIT) return process.env.DAAL_BUILD_COMMIT;
+    try {
+        return execSync('git rev-parse --short=7 HEAD', {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+    } catch {
+        return '';
+    }
+}
+
 export default defineConfig({
     plugins: [react()],
     clearScreen: false,
     define: {
         __APP_VERSION__: JSON.stringify(APP_VERSION),
+        __APP_COMMIT__: JSON.stringify(shortCommit()),
     },
     resolve: {
         alias: {

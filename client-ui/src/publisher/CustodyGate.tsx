@@ -36,12 +36,15 @@ import type {
     PublisherCustodyStatus,
 } from './wizardCommands';
 import { Card, Button, Input } from '../design/primitives';
+import { WhatIsThis } from './Disclosure';
+import { isolate } from '../lib/format';
+import { useDeveloperMode } from '../lib/devMode';
 
 interface Props {
     t: (k: string) => string;
     /** Relays known at boot. Used only by the broken-keystore branch,
-     *  which offers to export a recovery key while one is still
-     *  readable. */
+     *  which (with developer tools on) offers to export a plain recovery
+     *  key while one is still readable. */
     operators: OperatorSummary[];
     /** Rendered only when custody is not blocking. */
     children: ReactNode;
@@ -108,6 +111,13 @@ const BODY: React.CSSProperties = {
     lineHeight: 1.55,
 };
 
+/** A failure on a gate card: one plain line, the raw text for the
+ *  card's one Details (CALM-TEXT). */
+interface GateError {
+    line: string;
+    raw?: string;
+}
+
 const MONO_SMALL: React.CSSProperties = {
     fontFamily: 'var(--font-mono)',
     fontSize: 11,
@@ -119,13 +129,17 @@ const MONO_SMALL: React.CSSProperties = {
 export default function CustodyGate({ t, operators, children }: Props) {
     // The app's own confirm, not window.confirm (H-29).
     const confirm = useConfirm();
+    // The plain key file is for developers only (PB-21, decision 4): it
+    // is the worst thing to leave on a phone. Everyone else is pointed
+    // to the encrypted backup.
+    const devMode = useDeveloperMode();
     const [status, setStatus] = useState<PublisherCustodyStatus | null>(null);
     const [probeError, setProbeError] = useState<string | null>(null);
 
     // Migration sheet
     const [pin, setPin] = useState('');
     const [migrating, setMigrating] = useState(false);
-    const [migrateError, setMigrateError] = useState<string | null>(null);
+    const [migrateError, setMigrateError] = useState<GateError | null>(null);
     const [report, setReport] = useState<CustodyMigrationReport | null>(null);
     const [dismissed, setDismissed] = useState(false);
 
@@ -135,10 +149,10 @@ export default function CustodyGate({ t, operators, children }: Props) {
     const [pass, setPass] = useState('');
     const [pass2, setPass2] = useState('');
     const [unlocking, setUnlocking] = useState(false);
-    const [unlockError, setUnlockError] = useState<string | null>(null);
+    const [unlockError, setUnlockError] = useState<GateError | null>(null);
 
     // Recovery export (broken-keystore branch only)
-    const [recoveryMsg, setRecoveryMsg] = useState<string | null>(null);
+    const [recoveryMsg, setRecoveryMsg] = useState<GateError | null>(null);
 
     // Migration dead-end escape ("I don't have the PIN").
     const [showStuck, setShowStuck] = useState(false);
@@ -173,8 +187,8 @@ export default function CustodyGate({ t, operators, children }: Props) {
             const msg = String(e);
             setMigrateError(
                 /wrong\s*pin|wrongpin/i.test(msg)
-                    ? t('pub.custody.migrate.wrong_pin')
-                    : msg,
+                    ? { line: t('pub.custody.migrate.wrong_pin') }
+                    : { line: t('pub.addons.err.other'), raw: msg },
             );
         } finally {
             setMigrating(false);
@@ -190,7 +204,7 @@ export default function CustodyGate({ t, operators, children }: Props) {
             // moment is unrecoverable, so the second field is the only
             // check that exists.
             if (creating && pass !== pass2) {
-                setUnlockError(t('pub.custody.unlock.create.mismatch'));
+                setUnlockError({ line: t('pub.custody.unlock.create.mismatch') });
                 return;
             }
             setUnlocking(true);
@@ -207,8 +221,8 @@ export default function CustodyGate({ t, operators, children }: Props) {
                 const msg = String(e);
                 setUnlockError(
                     msg.startsWith('E_CUSTODY_WRONG_PASS')
-                        ? t('pub.custody.unlock.wrong')
-                        : msg,
+                        ? { line: t('pub.custody.unlock.wrong') }
+                        : { line: t('pub.addons.err.other'), raw: msg },
                 );
             } finally {
                 setUnlocking(false);
@@ -234,11 +248,11 @@ export default function CustodyGate({ t, operators, children }: Props) {
      */
     const onForgetRelay = useCallback(
         async (op: OperatorSummary) => {
-            const name = op.nickname || `#${op.id}`;
             const where = op.public_ip || op.public_ipv6 || op.server_id || '—';
-            const msg = t('pub.custody.migrate.stuck.confirm')
-                .replace('{name}', name)
-                .replace('{ip}', where);
+            // Two lines: it is for ever, and the server still costs money.
+            const msg = `${t('pub.custody.migrate.stuck.confirm')}\n${t(
+                'pub.custody.migrate.stuck.confirm.server',
+            ).replace('{ip}', isolate(String(where)))}`;
             const yes = await confirm.ask({
                 title: t('pub.custody.migrate.stuck.title_confirm'),
                 body: msg,
@@ -252,7 +266,8 @@ export default function CustodyGate({ t, operators, children }: Props) {
                 await Wizard.cancelAndCleanup(op.id);
                 await refresh(true);
             } catch (e) {
-                setMigrateError(String(e));
+                // The removal may have stopped half way (finding SH-2).
+                setMigrateError({ line: t('pub.custody.migrate.stuck.failed'), raw: String(e) });
             } finally {
                 setStuckBusy(null);
             }
@@ -272,7 +287,7 @@ export default function CustodyGate({ t, operators, children }: Props) {
             // trade to make on a single unannounced tap.
             const yes = await confirm.ask({
                 title: t('pub.danger.recovery.confirm.title'),
-                body: t('pub.custody.recovery.confirm'),
+                body: t('pub.danger.recovery.confirm'),
                 confirmLabel: t('pub.danger.recovery.confirm.go'),
                 cancelLabel: t('common.cancel'),
             });
@@ -282,27 +297,25 @@ export default function CustodyGate({ t, operators, children }: Props) {
                     op.id,
                     `${name}-recovery.daalkey`,
                 );
-                setRecoveryMsg(
-                    `${t('pub.custody.recovery.saved')} ${path}`,
-                );
+                setRecoveryMsg({ line: `${t('pub.custody.recovery.saved')} ${path}` });
             } catch (e) {
-                setRecoveryMsg(String(e));
+                setRecoveryMsg({ line: t('pub.addons.err.other'), raw: String(e) });
             }
         },
         [confirm, t],
     );
 
-    // Still probing, or the probe itself errored — either way, don't
-    // flash a gate. `probeError` is surfaced as a passive line so a
-    // broken IPC isn't completely silent.
+    // Still probing, or the probe itself errored: either way, don't
+    // flash a gate. A failed probe is one plain line, with its raw text
+    // under Details, so a broken IPC isn't completely silent.
     if (!status) {
         return (
             <>
                 {probeError && (
-                    <div style={{ padding: '10px 16px 0 16px' }}>
-                        <div style={{ ...MONO_SMALL, color: 'var(--red)' }}>
-                            {probeError}
-                        </div>
+                    // One plain line; the raw text under Details (CALM-TEXT 2).
+                    <div data-testid="custody-probe-failed" style={{ padding: '10px 16px 0 16px', display: 'grid', gap: 4 }}>
+                        <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--red)' }}>{t('pub.addons.err.other')}</div>
+                        <GateDetails t={t} items={[String(probeError)]} />
                     </div>
                 )}
                 {children}
@@ -331,6 +344,9 @@ export default function CustodyGate({ t, operators, children }: Props) {
         !status.unlocked &&
         classifyPublisherError(status.error) === 'E_CUSTODY_LOCKED';
 
+    // No "Make a backup" here (review 2C-R2): the backup runs the same
+    // probe and refuses while it fails, so the button led to a page that
+    // says a backup cannot be made.
     if (!status.ok && !awaitingPassphrase) {
         return (
             <div style={{ padding: '14px 16px 24px 16px', display: 'grid', gap: 12 }}>
@@ -346,14 +362,8 @@ export default function CustodyGate({ t, operators, children }: Props) {
                             {t('pub.custody.broken.title')}
                         </div>
                         <div style={BODY}>{t('pub.custody.broken.body')}</div>
-                        {status.error && (
-                            <div style={MONO_SMALL}>{status.error}</div>
-                        )}
-                        {operators.length > 0 && (
+                        {operators.length > 0 && devMode && (
                             <>
-                                <div style={LABEL}>
-                                    {t('pub.custody.recovery.help')}
-                                </div>
                                 <div
                                     style={{
                                         display: 'flex',
@@ -378,7 +388,9 @@ export default function CustodyGate({ t, operators, children }: Props) {
                             </>
                         )}
                         {recoveryMsg && (
-                            <div style={MONO_SMALL}>{recoveryMsg}</div>
+                            <div style={recoveryMsg.raw ? { ...BODY, color: 'var(--red)' } : MONO_SMALL}>
+                                {recoveryMsg.line}
+                            </div>
                         )}
                         <div>
                             <Button
@@ -388,6 +400,10 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                 {t('pub.custody.broken.retry')}
                             </Button>
                         </div>
+                        <GateDetails
+                            t={t}
+                            items={[status.error ?? '', recoveryMsg?.raw ?? '']}
+                        />
                     </div>
                 </Card>
             </div>
@@ -432,13 +448,11 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                     : 'pub.custody.unlock.title',
                             )}
                         </div>
-                        <div style={BODY}>
-                            {t(
-                                creating
-                                    ? 'pub.custody.unlock.create.body'
-                                    : 'pub.custody.unlock.body',
-                            )}
-                        </div>
+                        {creating && (
+                            <div style={BODY}>
+                                {t('pub.custody.unlock.create.body')}
+                            </div>
+                        )}
                         {!creating && (
                             <>
                                 {/* A device whose OS keyring stopped
@@ -451,9 +465,6 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                 <div style={{ ...BODY, color: 'var(--muted)' }}>
                                     {t('pub.custody.unlock.regression')}
                                 </div>
-                                {status.error && (
-                                    <div style={MONO_SMALL}>{status.error}</div>
-                                )}
                             </>
                         )}
                         <Input
@@ -474,7 +485,7 @@ export default function CustodyGate({ t, operators, children }: Props) {
                         )}
                         {unlockError && (
                             <div style={{ color: 'var(--red)', fontSize: 12 }}>
-                                {unlockError}
+                                {unlockError.line}
                             </div>
                         )}
                         <div>
@@ -495,6 +506,10 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                       )}
                             </Button>
                         </div>
+                        <GateDetails
+                            t={t}
+                            items={[!creating ? (status.error ?? '') : '', unlockError?.raw ?? '']}
+                        />
                     </div>
                 </Card>
             </div>
@@ -539,32 +554,6 @@ export default function CustodyGate({ t, operators, children }: Props) {
                             {t('pub.custody.migrate.title')}
                         </div>
                         <div style={BODY}>{t('pub.custody.migrate.body')}</div>
-                        <div style={BODY}>
-                            {t('pub.custody.migrate.protected_by').replace(
-                                '{tier}',
-                                t(custodyLabelKey(status.level)),
-                            )}
-                        </div>
-                        {signingKeyAtRisk && (
-                            <div
-                                style={{
-                                    ...BODY,
-                                    color: 'var(--amber)',
-                                }}
-                            >
-                                {t('pub.custody.migrate.warn').replace(
-                                    '{n}',
-                                    String(
-                                        status.legacy_aliases.filter((a) =>
-                                            a.endsWith('.priv'),
-                                        ).length,
-                                    ),
-                                )}
-                            </div>
-                        )}
-                        <div style={MONO_SMALL}>
-                            {status.legacy_aliases.join('\n')}
-                        </div>
 
                         {!migrationDone && (
                             <>
@@ -588,7 +577,7 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                             fontSize: 12,
                                         }}
                                     >
-                                        {migrateError}
+                                        {migrateError.line}
                                     </div>
                                 )}
                                 <div
@@ -680,22 +669,6 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                         ? t('pub.custody.migrate.done')
                                         : t('pub.custody.migrate.partial')}
                                 </div>
-                                <div style={MONO_SMALL}>
-                                    {t('pub.custody.migrate.moved')}:{' '}
-                                    {report.migrated.length} ·{' '}
-                                    {t('pub.custody.migrate.skipped')}:{' '}
-                                    {report.skipped.length}
-                                </div>
-                                {report.failed.length > 0 && (
-                                    <div
-                                        style={{
-                                            ...MONO_SMALL,
-                                            color: 'var(--red)',
-                                        }}
-                                    >
-                                        {report.failed.join('\n')}
-                                    </div>
-                                )}
                                 {report.signing_keys_safe && (
                                     <div>
                                         <Button
@@ -707,6 +680,17 @@ export default function CustodyGate({ t, operators, children }: Props) {
                                 )}
                             </div>
                         )}
+                        <GateDetails
+                            t={t}
+                            items={[
+                                status.legacy_aliases.join('\n'),
+                                migrateError?.raw ?? '',
+                                report
+                                    ? `${t('pub.custody.migrate.moved')}: ${report.migrated.length} · ${t('pub.custody.migrate.skipped')}: ${report.skipped.length}`
+                                    : '',
+                                report ? report.failed.join('\n') : '',
+                            ]}
+                        />
                     </div>
                 </Card>
                 {confirm.node}
@@ -716,4 +700,22 @@ export default function CustodyGate({ t, operators, children }: Props) {
 
     // Healthy. Render nothing of our own.
     return <>{children}</>;
+}
+
+/** The card's one «Details»: raw texts as data, left to right; nothing
+ *  when there is none. */
+function GateDetails({ t, items }: { t: (k: string) => string; items: string[] }) {
+    const list = items.filter((x) => x.trim() !== '');
+    if (list.length === 0) return null;
+    return (
+        <div data-testid="custody-details">
+            <WhatIsThis label={t('ui.details')} dataButton="custody-details">
+                {list.map((x, i) => (
+                    <div key={i} style={{ ...MONO_SMALL, whiteSpace: 'pre-line' }} dir="ltr">
+                        {x}
+                    </div>
+                ))}
+            </WhatIsThis>
+        </div>
+    );
 }

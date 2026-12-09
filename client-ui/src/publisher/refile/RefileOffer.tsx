@@ -1,5 +1,5 @@
-// RefileOffer — the calm card right after a removal ("Give the others
-// new files"), and the hook that decides when "New files for everyone"
+// RefileOffer: the calm card right after a removal (one line and "New
+// files for everyone"), and the hook that decides when "New files for everyone"
 // is offered at all (refile.ts). Reads only this phone's ledger and the
 // standby code's form: no relay round trip, no cost.
 import { useCallback, useEffect, useState } from 'react';
@@ -66,7 +66,18 @@ export function useRefileOffer(operatorId: number, current: number, everyone: bo
     };
 }
 
-export function RefileOffer({ t, onOpen, onDismiss }: { t: T; onOpen: () => void; onDismiss: () => void }) {
+/** One line, by the real reason, and two buttons. */
+export function RefileOffer({
+    t,
+    onOpen,
+    onDismiss,
+    reason = 'code',
+}: {
+    t: T;
+    onOpen: () => void;
+    onDismiss: () => void;
+    reason?: 'code' | 'updates';
+}) {
     return (
         <div
             data-testid="refile-offer"
@@ -79,8 +90,9 @@ export function RefileOffer({ t, onOpen, onDismiss }: { t: T; onOpen: () => void
                 gap: 8,
             }}
         >
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--fg)' }}>{t('pub.refile.offer.title')}</div>
-            <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--muted)' }}>{t('pub.refile.offer.line')}</div>
+            <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--fg)' }} data-testid="refile-offer-line">
+                {t(reason === 'updates' ? 'pub.refile.why.updates' : 'pub.refile.why')}
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button size="sm" leading="refresh" onClick={onOpen} dataButton="refile-open">
                     {t('pub.refile.menu')}

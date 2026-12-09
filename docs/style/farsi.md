@@ -65,3 +65,7 @@ Return ONLY the strings you change: `{key, cat, fa}` with the full new Persian. 
 
 ## History
 Earlier guides (2026-11-19) required «روی … بزنید» for every tap and banned «در حال …». The owner rejected both on 2026-11-20. Persian is edited by a Fable "Persian editor" agent using this file.
+
+## Length
+
+`docs/style/screen-text.md` is binding for Persian too: one short line per state, the next step as a button label where there is one, everything else behind «جزئیات». Persian is never longer than its English needs. When an English string is long, say so in your report instead of translating all of it faithfully.

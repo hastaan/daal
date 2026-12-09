@@ -50,6 +50,12 @@ struct Helper {
     calls: Vec<(String, Value, bool)>, // (verb, record sent, key on stdin)
     fail_add: Option<(i32, String)>,
     fail_remove: Option<(i32, String)>,
+    /// Every argv the helper was run with, in order.
+    argv: Vec<Vec<String>>,
+    /// The `prior_floating_ip_id` a promote answers with ('' = none).
+    promote_prior_fip: String,
+    /// Extra warnings a promote answers with.
+    promote_warnings: Vec<String>,
 }
 
 struct Fx {
@@ -89,6 +95,7 @@ fn fx() -> Fx {
             serde_json::from_str(&std::fs::read_to_string(&args[at + 1]).unwrap()).unwrap();
         let mut h = h.lock().unwrap();
         h.calls.push((verb.clone(), rec.clone(), !stdin.is_empty()));
+        h.argv.push(args.to_vec());
         let fail = match verb.as_str() {
             "add" => h.fail_add.clone(),
             "remove" => h.fail_remove.clone(),
@@ -115,7 +122,9 @@ fn fx() -> Fx {
                 r["public_ip"] = Value::String(SB_IP.into());
                 r["floating_ip_id"] = Value::String("fip-sb".into());
                 serde_json::json!({"record": r, "key": KEY, "floating_ip_id":"fip-sb",
-                                   "prior_address":"203.0.113.7","released":[],"still_billing":[],"warnings":[]})
+                                   "prior_address":"203.0.113.7",
+                                   "prior_floating_ip_id": h.promote_prior_fip.clone(),
+                                   "released":[],"still_billing":[],"warnings": h.promote_warnings.clone()})
             }
             "remove" => {
                 let mut r = rec.clone();
@@ -845,4 +854,236 @@ fn promote_says_what_happened_to_the_note() {
             ("not_signed", want)
         );
     }
+}
+
+fn keep_one(f: &Fx, op: i64) {
+    f.ctx
+        .db
+        .add_kept_address(
+            op,
+            crate::operator_db::KeptAddress {
+                kept: "not_told".into(),
+                ip: "198.51.100.40".into(),
+                fip_id: "fip-old".into(),
+                at: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn keeps_named(argv: &[String]) -> Vec<String> {
+    argv.windows(2)
+        .filter(|w| w[0] == "--keep-fip-id")
+        .map(|w| w[1].clone())
+        .collect()
+}
+
+/// KEPT OLD ADDRESSES ARE NOT STRAYS (design-2G A3). `add` and `remove`
+/// give back unnamed addresses labelled as this relay's standby; a kept
+/// old address carries that label after a move off a promoted standby.
+/// Without the flag the helper would give it back and cut people off.
+#[test]
+fn add_and_remove_name_every_kept_address() {
+    let f = fx();
+    let op = provisioned(&f);
+    keep_one(&f, op);
+    let row = added(&f, op);
+    addons::remove(&f.ctx, row.id, &mut noop()).unwrap();
+    let h = f.helper.lock().unwrap();
+    for argv in &h.argv {
+        let want: Vec<String> = if matches!(argv[1].as_str(), "add" | "remove") {
+            vec!["fip-old".into()]
+        } else {
+            vec![]
+        };
+        assert_eq!(keeps_named(argv), want, "{}", argv[1]);
+    }
+    assert!(h.argv.iter().any(|a| a[1] == "remove"));
+}
+
+#[test]
+fn a_helper_without_the_keep_flag_is_too_old_only_when_something_is_kept() {
+    let f = fx();
+    let op = provisioned(&f);
+    keep_one(&f, op);
+    f.helper.lock().unwrap().fail_add =
+        Some((2, "flag provided but not defined: -keep-fip-id\n".into()));
+    let e = add(
+        &f.ctx,
+        StandbyAddInput {
+            operator_id: op,
+            mode: String::new(),
+        },
+        &mut noop(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("E_DEPLOY_TOO_OLD"), "{e}");
+    // With nothing kept, the flag is never sent, so no such refusal.
+    let g = fx();
+    let op2 = provisioned(&g);
+    added(&g, op2);
+    assert!(g.helper.lock().unwrap().argv.iter().all(|a| keeps_named(a).is_empty()));
+}
+
+/// A11: the address a promote leaves still bills and is not given back.
+/// It is listed as kept, and the helper's line telling the person to
+/// release it by hand goes, since the card is where that happens now.
+#[test]
+fn promote_lists_the_address_it_left_as_kept() {
+    let f = fx();
+    let op = provisioned(&f);
+    added(&f, op);
+    {
+        let mut h = f.helper.lock().unwrap();
+        h.promote_prior_fip = "fip-main".into();
+        h.promote_warnings = vec![
+            "the old address still bills: daal-deploy floating-ip release fip-main".into(),
+            "something else".into(),
+        ];
+    }
+    let res = promote(&f.ctx, StandbyPromoteInput { operator_id: op }, &mut noop()).unwrap();
+    let kept = f.ctx.db.kept_addresses(op).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        (kept[0].kept.as_str(), kept[0].ip.as_str(), kept[0].fip_id.as_str()),
+        ("standby_switch", "203.0.113.7", "fip-main")
+    );
+    assert_eq!(res.warnings, vec!["something else".to_string()]);
+    assert!(!res.prior_pack_had_refresh_addresses);
+}
+
+/// Review RR-3 (G-3 for a standby switch). The relay's refresh
+/// addresses were replaced after the last signing, so the files people
+/// hold poll the old ones. The switch's new pack names the new ones and
+/// they take the document: that confirms nothing for the address the
+/// relay left, which stays not safe.
+#[test]
+fn a_switch_judges_the_left_address_by_the_refresh_addresses_the_files_name() {
+    let f = fx();
+    let op = provisioned(&f);
+    added(&f, op);
+    let old = r#"["r2=https://old-r2.example.com/f.json","ghpages=https://old.github.io/r/f.json"]"#;
+    f.ctx.db.set_freshness_mirrors_in_pack(op, old).unwrap();
+    f.helper.lock().unwrap().promote_prior_fip = "fip-main".into();
+    promote(&f.ctx, StandbyPromoteInput { operator_id: op }, &mut noop()).unwrap();
+    let kept = f.ctx.db.kept_addresses(op).unwrap();
+    assert_eq!(
+        kept[0].files_mirrors.as_deref(),
+        Some(&["https://old-r2.example.com/f.json".to_string(), "https://old.github.io/r/f.json".to_string()][..])
+    );
+    // What the switch's signing leaves when the refresh addresses were
+    // replaced: a pack naming the new ones, which took the document.
+    for (kind, url) in [("r2", "https://r2.example.com/f.json"), ("ghpages", "https://o.github.io/r/f.json")] {
+        crate::freshness::add_endpoint(
+            &f.ctx,
+            op,
+            crate::freshness::FreshnessEndpointInput {
+                kind: kind.into(),
+                public_url: url.into(),
+                account_id: "acc".into(),
+                bucket: "buck".into(),
+                object_key: "f.json".into(),
+                access_key_id: "AKIA_TEST".into(),
+                secret_access_key: "shhh".into(),
+                gh_owner: "o".into(),
+                gh_repo: "r".into(),
+                gh_path: "f.json".into(),
+                gh_pat: "ghp_test".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    f.ctx.db.record_signed_sbp(op, &"c".repeat(64), "rp-c", 1_700_000_100).unwrap();
+    f.ctx
+        .db
+        .set_freshness_mirrors_in_pack(op, r#"["r2=https://r2.example.com/f.json","ghpages=https://o.github.io/r/f.json"]"#)
+        .unwrap();
+    for e in f.ctx.db.list_freshness_endpoints(op).unwrap() {
+        f.ctx.db.record_freshness_publish(e.id, 1_700_000_200, true, 0, "", "u").unwrap();
+    }
+    let card = crate::commands::kept_address_summaries(&f.ctx, op).unwrap();
+    assert_eq!(card.len(), 1);
+    assert!(!card[0].safe_to_release, "called safe by refresh addresses nobody polls");
+    assert_eq!(card[0].wait_on, "none");
+}
+
+#[test]
+fn promote_without_a_prior_id_lists_nothing() {
+    let f = fx();
+    let op = provisioned(&f);
+    added(&f, op);
+    promote(&f.ctx, StandbyPromoteInput { operator_id: op }, &mut noop()).unwrap();
+    assert!(f.ctx.db.kept_addresses(op).unwrap().is_empty());
+}
+
+/// STANDBY-SECOND-WRITE: the write after the switch may carry what the
+/// first could not, and the outcome must say so.
+#[test]
+fn the_second_write_is_folded_into_the_outcome() {
+    use crate::addon_notes::GittagWrite;
+    let ok = GittagWrite {
+        ok: true,
+        had_container: true,
+        ..Default::default()
+    };
+    let maybe = GittagWrite {
+        had_container: true,
+        may_have_written: true,
+        word: "timeout".into(),
+        ..Default::default()
+    };
+    let filler = GittagWrite {
+        ok: true,
+        had_container: false,
+        ..Default::default()
+    };
+    let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        fold_second_write("not_signed".into(), "pack_missing".into(), Some(&ok)),
+        s("written", "")
+    );
+    assert_eq!(
+        fold_second_write("not_written".into(), "e_x".into(), Some(&maybe)),
+        s("unconfirmed", "timeout")
+    );
+    assert_eq!(
+        fold_second_write("written".into(), "".into(), Some(&maybe)),
+        s("written", "")
+    );
+    assert_eq!(
+        fold_second_write("not_signed".into(), "pack_missing".into(), Some(&filler)),
+        s("not_signed", "pack_missing")
+    );
+    assert_eq!(
+        fold_second_write("".into(), "".into(), Some(&ok)),
+        s("", ""),
+        "no switch on stays nothing"
+    );
+    assert_eq!(
+        fold_second_write("not_signed".into(), "x".into(), None),
+        s("not_signed", "x")
+    );
+}
+
+/// Each helper run stages its record in a file of its own (review
+/// LOCK-REV5-1). The price check holds no lock. With one shared name it
+/// could write over, or remove on drop, the record a locked add hands
+/// its helper.
+#[test]
+fn two_runs_on_one_relay_stage_two_files() {
+    let f = fx();
+    let held = Staged::write(&f.ctx, 7, r#"{"public_ip":"198.51.100.77"}"#).unwrap();
+    let check = Staged::write(&f.ctx, 7, r#"{"public_ip":"203.0.113.7"}"#).unwrap();
+    assert_ne!(held.0, check.0, "two runs share one staged file");
+    drop(check);
+    assert_eq!(
+        std::fs::read_to_string(&held.0).unwrap(),
+        r#"{"public_ip":"198.51.100.77"}"#,
+        "the other run changed this run's file"
+    );
+    let p = held.0.clone();
+    drop(held);
+    assert!(!p.exists(), "a run's file goes when it is done");
 }

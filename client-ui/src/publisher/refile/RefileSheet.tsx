@@ -1,8 +1,8 @@
 // RefileSheet — "New files for everyone" (refile.ts says when).
 //
 // One decision, then a list:
-//   ask      one sentence of why, the plain cost (their current files
-//            stop working), how many people, "Make new files"
+//   ask      one line: how many people lose the connection and need a
+//            new file; why under Details; "Cancel" · "Make new files"
 //   working  one wait line while the relay re-keys them all at once
 //   list     one row per person: their name, Share and Show QR, and a
 //            tick once their file has been handed over. A person whose
@@ -21,6 +21,8 @@
 import { useState } from 'react';
 import { Avatar, Button, Icon, Sheet, StateIcon } from '../../design/primitives';
 import { failureBlock } from '../failureText';
+import { WhatIsThis } from '../Disclosure';
+import { countKey } from '../backup';
 import { QrSendSheet } from '../QrSendSheet';
 import { num, useLocale } from '../ui';
 import { Wizard, recipientArtifact, type RefileReport } from '../wizardCommands';
@@ -181,22 +183,25 @@ export function RefileSheet({
                 <div style={{ display: 'grid', gap: 14 }} data-testid="refile" data-refile-stage={stage.at}>
                     {stage.at === 'ask' && (
                         <>
-                            <p style={P}>{t(reason === 'updates' ? 'pub.refile.why.updates' : 'pub.refile.why')}</p>
-                            <p style={MUTED}>{t('pub.refile.old_stop')}</p>
-                            <div style={{ ...MUTED, color: 'var(--fg)' }} data-testid="refile-count">
+                            <p style={P} data-testid="refile-count">
                                 {count}
-                            </div>
+                            </p>
                             {stage.error && (
                                 <div role="alert" style={{ ...MUTED, color: 'var(--red)', whiteSpace: 'pre-wrap' }}>
                                     {stage.error}
                                 </div>
                             )}
+                            <WhatIsThis label={t('ui.details')} dataButton="refile-why">
+                                <div style={MUTED} data-testid="refile-why">
+                                    {t(reason === 'updates' ? 'pub.refile.why.updates' : 'pub.refile.why')}
+                                </div>
+                            </WhatIsThis>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                <Button leading="refresh" onClick={() => void make()} dataButton="refile-go">
-                                    {t('pub.refile.go')}
-                                </Button>
                                 <Button variant="secondary" onClick={onClose} dataButton="refile-cancel">
                                     {t('common.cancel')}
+                                </Button>
+                                <Button leading="refresh" onClick={() => void make()} dataButton="refile-go">
+                                    {t('pub.refile.go')}
                                 </Button>
                             </div>
                         </>
@@ -211,11 +216,11 @@ export function RefileSheet({
 
                     {stage.at === 'list' && (
                         <>
-                            <p style={P}>
-                                {stage.report.code_wrapped && allHandled(stage.rows, handled)
-                                    ? t('pub.refile.all_sent')
-                                    : t('pub.refile.send_line')}
-                            </p>
+                            {/* No line over the rows: each row's buttons are
+                                the step (OE-07). */}
+                            {stage.report.code_wrapped && allHandled(stage.rows, handled) && (
+                                <p style={P}>{t('pub.refile.all_sent')}</p>
+                            )}
                             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid' }}>
                                 {stage.rows.map((r, i) => (
                                     <PersonLine
@@ -261,7 +266,7 @@ export function RefileSheet({
                             )}
                             {unsentShown && unsent > 0 && (
                                 <div role="status" style={{ ...MUTED, color: 'var(--fg)' }} data-testid="refile-unsent">
-                                    {t('pub.refile.unsent').replace('{n}', num(locale, unsent))}
+                                    {countKey(t, 'pub.refile.unsent', unsent).replace('{n}', num(locale, unsent))}
                                 </div>
                             )}
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -353,8 +358,8 @@ function PersonLine({
                 </div>
             )}
             {row.state !== 'ready' && row.reasonKey && (
-                <div style={{ ...MUTED, paddingInlineStart: 46 }}>
-                    {row.state === 'failed' ? `${t('pub.refile.not_made')} ${t(row.reasonKey)}` : t(row.reasonKey)}
+                <div style={{ ...MUTED, paddingInlineStart: 46, color: row.state === 'failed' ? 'var(--red)' : MUTED.color }}>
+                    {t(row.reasonKey)}
                 </div>
             )}
             {row.state === 'failed' && (

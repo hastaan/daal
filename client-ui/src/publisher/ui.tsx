@@ -10,6 +10,8 @@ import { Badge, Button, Disclosure, MenuSheet, Sheet, StateIcon } from '../desig
 import type { MenuItem } from '../design/primitives';
 import type { Locale } from '../lib/i18n';
 import { toFaDigits } from '../lib/i18n';
+import CheckWords from '../components/CheckWords';
+import type { Fingerprint } from './wizardCommands';
 
 /** The language the page is drawn in: Persian when it runs right to left. */
 export function useLocale(): Locale {
@@ -174,7 +176,8 @@ export function RelayBadge({
 
 // ---------------------------------------------------------------------
 // The send sheet (C7.2a): a file's four ways out, for one person or for
-// everyone. One label per action across both (H-24).
+// everyone. One label per action across both (H-24). Below them, the
+// relay's check words, which the person's phone may ask about (UX-28).
 // ---------------------------------------------------------------------
 
 export interface SendWays {
@@ -199,6 +202,7 @@ export function SendSheet({
     everyone,
     ways,
     onClose,
+    words,
 }: {
     t: (k: string) => string;
     /** The person's name; ignored for the everyone file. */
@@ -206,16 +210,35 @@ export function SendSheet({
     everyone?: boolean;
     ways: SendWays;
     onClose: () => void;
+    /** The relay's check words from the shell; none while unknown. */
+    words?: Fingerprint | null;
 }) {
+    const locale = useLocale();
     const fill = (s: string) => s.replace(/\{name\}/g, name);
     return (
         <MenuSheet
             title={everyone ? t('pub.send.title.everyone') : fill(t('pub.send.title'))}
-            // MUST KEEP 17 / 9: who can open what they are about to send.
-            subtitle={everyone ? t('pub.send.everyone_line') : fill(t('pub.send.only'))}
+            // MUST KEEP 9: what a file for everyone costs. A person's own
+            // file needs no line: the title names whose it is (OE2-10).
+            subtitle={everyone ? t('pub.send.everyone_line') : undefined}
             primaryId="share"
             items={sendItems(t, ways)}
             onClose={onClose}
+            footer={
+                words ? (
+                    <div data-testid="send-words" style={{ display: 'grid', gap: 8 }}>
+                        <span>{t('pub.send.words')}</span>
+                        <CheckWords
+                            en={words.en_words}
+                            fa={words.fa_words}
+                            locale={locale}
+                            labelEn={t('wiz.keys.en_label')}
+                            labelFa={t('wiz.keys.fa_label')}
+                            size="compact"
+                        />
+                    </div>
+                ) : undefined
+            }
         />
     );
 }

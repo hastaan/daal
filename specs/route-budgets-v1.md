@@ -279,7 +279,8 @@ the legacy single-bucket behaviour unchanged.
 - `core/proxy/pipe_test.go`
 - `core/abi/budget.go` — `SetRouteBudget` + lazy `ensureBudget`
 - `core/abi/budget_export.go` — `engine_set_route_budget` cshared
-- `core/abi/budget_gomobile.go` — gomobile facade
+- `core/abi/budget_gomobile.go` — gomobile facade (removed with the
+  gomobile facade, finish plan wave 2)
 - `core/abi/budget_test.go` — round-trip + cap-boundary tests
 - `core/pathmanager/fsm.go` — `StateBudgetExhausted`, `BudgetExhausted()`
 - `core/scheduler/plan.go` — `KindBudgetReset` + `LastBudgetReset()`

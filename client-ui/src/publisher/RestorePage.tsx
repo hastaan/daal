@@ -25,6 +25,7 @@ import { FailureLine, WORD_INPUT } from './BackupPage';
 import { NewHostingKeySheet, RestoreNoticeCard } from './RestoreNotice';
 import { isTauriRuntime } from '../backends';
 import { isHarnessActive } from '../harness/scenarios';
+import { markCheckWordsSeen } from '../lib/checkWordsSeen';
 
 /** `unfinished`: the restore committed and its last steps failed. Only
  *  "Try again" is offered there: the preview's Restore button would
@@ -125,6 +126,13 @@ export function RestorePreview({
             </div>
         </div>
     );
+}
+
+/** A restore brings the same keys, so the same check words: the relay
+ *  page must not say they changed (review W-1). The ids are this
+ *  phone's, read after the restore. */
+export function wordsKnown(notice: RestoreNotice | null | undefined): void {
+    for (const r of notice?.relays ?? []) markCheckWordsSeen(r.id);
 }
 
 async function pickFile(): Promise<string | null> {
@@ -231,6 +239,7 @@ export default function RestorePage({
         setFlow((s) => ({ ...s, step: 'working' }));
         try {
             const r = await api.restore(flow.path, words, digest);
+            wordsKnown(r.notice);
             setWords('');
             setFlow((s) => ({ ...s, step: 'done', notice: r.notice }));
         } catch (e) {
@@ -247,6 +256,7 @@ export default function RestorePage({
         try {
             await api.finishRestore();
             const s = await api.status();
+            wordsKnown(s.restore_notice);
             setWords('');
             setFlow((f) => ({ ...f, step: 'done', notice: s.restore_notice }));
         } catch (e) {
@@ -265,7 +275,6 @@ export default function RestorePage({
                     <div style={{ display: 'grid', gap: 12 }}>
                         {flow.step === 'pick' && (
                             <div style={{ display: 'grid', gap: 10 }} data-state="pick">
-                                <div style={BODY}>{t('pub.restore.pick')}</div>
                                 <div>
                                     <Button disabled={busy} onClick={() => void choose()} data-button="choose">
                                         {t('pub.restore.pick.go')}

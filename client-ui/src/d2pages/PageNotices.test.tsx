@@ -33,7 +33,7 @@ describe('FailureBox', () => {
         const t = tr(EN);
         const el = <FailureBox t={t} text={t('network.load_failed')} detail="engine call returned -1" onRetry={() => {}} />;
         const html = renderToStaticMarkup(el);
-        expect(html).toContain('Daal could not read your connections. Try again.');
+        expect(html).toContain(EN['network.load_failed']);
         expect(html).toContain('>Try again</');
         expect(html).toContain('>Details<');
         // Folded: the raw text is not on the surface.
@@ -57,14 +57,12 @@ describe('FailureBox', () => {
 });
 
 describe('StoreResetNotice', () => {
-    it('says what happened on one line with its action; what to do next is behind Details', async () => {
+    it('says what happened on one line with its OK, and no Details (the page under it says "Add your file")', () => {
         const el = <StoreResetNotice t={tr(EN)} onDismiss={() => {}} />;
         const html = renderToStaticMarkup(el);
-        expect(html).toContain('Your saved connections were reset');
+        expect(html).toContain(EN['store.reset.title']);
         expect(html).toContain('>OK<');
-        const m = await rig.mount(el);
-        await rig.click(byAttr(m.container, 'data-button', 'notice-details'));
-        expect(m.container.textContent).toContain('Add your file again');
+        expect(html).not.toContain('notice-details');
     });
 });
 
@@ -72,7 +70,7 @@ describe('EngineStartNotice', () => {
     it('says Daal could not start, in our words, with the reason only under Details and no "Try again"', async () => {
         const el = <EngineStartNotice t={tr(EN)} detail="open secrets.key: permission denied" />;
         const html = renderToStaticMarkup(el);
-        expect(html).toContain('Daal could not start on this device');
+        expect(html).toContain(EN['engine.start_failed.title']);
         expect(html).toContain('Close Daal and open it again');
         expect(html).not.toContain('Try again');
         expect(html).not.toContain('secrets.key');

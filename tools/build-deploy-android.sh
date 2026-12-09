@@ -19,6 +19,8 @@
 #   ANDROID_NDK_HOME   path to the NDK root
 #   ANDROID_API_LEVEL  minSdkVersion (default 24 — Android 7.0)
 #   OUT_DIR            jniLibs root (default: the tauri gen jniLibs dir)
+#   DAAL_ANDROID_ABIS  which ABIs to build, separated by spaces or commas
+#                      (default: arm64-v8a armeabi-v7a x86_64)
 #
 # 16 KB PAGES: linked with max-page-size=16384 and verified. On an
 # Android 15+ device with a 16 KB-page kernel a 4 KB-aligned executable
@@ -48,13 +50,15 @@ build_abi() {
   local out="$OUT_DIR/$abi/libdaal_deploy.so"
   mkdir -p "$(dirname "$out")"
   echo "==> $abi (GOARCH=$goarch CC=$cc)"
+  # -trimpath: without it the library holds the build machine's home
+  # folder (and so the login of the person who built it) in every APK.
   (
     cd "$ROOT/cmd/daal-deploy"
     CC="$NDK_BIN/$cc" \
     CGO_ENABLED=1 \
     GOOS=android \
     GOARCH="$goarch" \
-    go build -buildmode=pie \
+    go build -buildmode=pie -trimpath -buildvcs=false \
       -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
       -o "$out" \
       .
@@ -70,9 +74,15 @@ build_abi() {
   fi
 }
 
-build_abi arm64 arm64-v8a   "aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-build_abi arm   armeabi-v7a "armv7a-linux-androideabi${ANDROID_API_LEVEL}-clang"
-build_abi amd64 x86_64      "x86_64-linux-android${ANDROID_API_LEVEL}-clang"
+DAAL_ANDROID_ABIS="$(printf '%s' "${DAAL_ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64}" | tr ',' ' ')"
+for abi in $DAAL_ANDROID_ABIS; do
+  case "$abi" in
+    arm64-v8a)   build_abi arm64 arm64-v8a   "aarch64-linux-android${ANDROID_API_LEVEL}-clang" ;;
+    armeabi-v7a) build_abi arm   armeabi-v7a "armv7a-linux-androideabi${ANDROID_API_LEVEL}-clang" ;;
+    x86_64)      build_abi amd64 x86_64      "x86_64-linux-android${ANDROID_API_LEVEL}-clang" ;;
+    *) echo "FATAL: unknown ABI '$abi' in DAAL_ANDROID_ABIS (known: arm64-v8a armeabi-v7a x86_64)" >&2; exit 1 ;;
+  esac
+done
 
 echo "==> done"
-ls -laR "$OUT_DIR"/*/libdaal_deploy.so
+for abi in $DAAL_ANDROID_ABIS; do ls -la "$OUT_DIR/$abi/libdaal_deploy.so"; done

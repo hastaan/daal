@@ -1,0 +1,330 @@
+{
+  "spec": "specs/fingerprint-rendering-v1.md",
+  "note": "Written by bundle/go/cmd/bundle-rs-fixtures -check-words-out. Read by bundle/go/publisher/checkwords_test.go, client-shell/tauri/bundle-rs/tests/check_words.rs and client-shell/tauri/daal-wizard/src/publisher_key.rs. Words come from lists that are still candidates (bundle/go/publisher/wordlists/STATUS).",
+  "en_sha256": "f81faa2f3736692262e60a204370da02caf6a8462eae3457de3da352b6f80202",
+  "fa_sha256": "aa0213ed86ef5fc68d4cd14253f6aa407bc02272fc123510796180349eb609e1",
+  "fingerprint_cases": [
+    {
+      "name": "all zero",
+      "fingerprint_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "indexes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "en": [
+        "ability",
+        "ability",
+        "ability",
+        "ability"
+      ],
+      "fa": [
+        "آبادی",
+        "آبادی",
+        "آبادی",
+        "آبادی"
+      ]
+    },
+    {
+      "name": "all ones",
+      "fingerprint_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "indexes": [
+        2047,
+        2047,
+        2047,
+        2047
+      ],
+      "en": [
+        "zoo",
+        "zoo",
+        "zoo",
+        "zoo"
+      ],
+      "fa": [
+        "ییلاق",
+        "ییلاق",
+        "ییلاق",
+        "ییلاق"
+      ]
+    },
+    {
+      "name": "first three bytes zero, rest ones",
+      "fingerprint_hex": "000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "indexes": [
+        0,
+        0,
+        511,
+        2047
+      ],
+      "en": [
+        "ability",
+        "ability",
+        "emotion",
+        "zoo"
+      ],
+      "fa": [
+        "آبادی",
+        "آبادی",
+        "تماشاچی",
+        "ییلاق"
+      ]
+    },
+    {
+      "name": "top bit only",
+      "fingerprint_hex": "8000000000000000000000000000000000000000000000000000000000000000",
+      "indexes": [
+        1024,
+        0,
+        0,
+        0
+      ],
+      "en": [
+        "maroon",
+        "ability",
+        "ability",
+        "ability"
+      ],
+      "fa": [
+        "سرداب",
+        "آبادی",
+        "آبادی",
+        "آبادی"
+      ]
+    },
+    {
+      "name": "bit 44 only",
+      "fingerprint_hex": "0000000000100000000000000000000000000000000000000000000000000000",
+      "indexes": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "en": [
+        "ability",
+        "ability",
+        "ability",
+        "absorb"
+      ],
+      "fa": [
+        "آبادی",
+        "آبادی",
+        "آبادی",
+        "آباژور"
+      ]
+    },
+    {
+      "name": "bits after 44 do not count",
+      "fingerprint_hex": "00000000000fffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "indexes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "en": [
+        "ability",
+        "ability",
+        "ability",
+        "ability"
+      ],
+      "fa": [
+        "آبادی",
+        "آبادی",
+        "آبادی",
+        "آبادی"
+      ]
+    },
+    {
+      "name": "counting bytes",
+      "fingerprint_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "indexes": [
+        0,
+        64,
+        1030,
+        64
+      ],
+      "en": [
+        "ability",
+        "artist",
+        "mask",
+        "artist"
+      ],
+      "fa": [
+        "آبادی",
+        "آهنگر",
+        "سرشناس",
+        "آهنگر"
+      ]
+    },
+    {
+      "name": "indexes 1 2 3 2046",
+      "fingerprint_hex": "00200801ffe0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+      "indexes": [
+        1,
+        2,
+        3,
+        2046
+      ],
+      "en": [
+        "absorb",
+        "academy",
+        "achieve",
+        "zipper"
+      ],
+      "fa": [
+        "آباژور",
+        "آبپاش",
+        "آبچکان",
+        "یویو"
+      ]
+    },
+    {
+      "name": "indexes 2047 0 2047 0",
+      "fingerprint_hex": "ffe003ff80005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "indexes": [
+        2047,
+        0,
+        2047,
+        0
+      ],
+      "en": [
+        "zoo",
+        "ability",
+        "zoo",
+        "ability"
+      ],
+      "fa": [
+        "ییلاق",
+        "آبادی",
+        "ییلاق",
+        "آبادی"
+      ]
+    }
+  ],
+  "key_cases": [
+    {
+      "name": "key all zero",
+      "public_key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint_hex": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
+      "indexes": [
+        819,
+        542,
+        1371,
+        1926
+      ],
+      "en": [
+        "husband",
+        "exotic",
+        "rabbit",
+        "upkeep"
+      ],
+      "fa": [
+        "دلباز",
+        "تیزهوش",
+        "قضاوت",
+        "نقاشی"
+      ]
+    },
+    {
+      "name": "key all ones",
+      "public_key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "fingerprint_hex": "af9613760f72635fbdb44a5a0a63c39f12af30f950a6ee5c971be188e89c4051",
+      "indexes": [
+        1404,
+        1412,
+        1772,
+        247
+      ],
+      "en": [
+        "refill",
+        "relate",
+        "swish",
+        "cascade"
+      ],
+      "fa": [
+        "کاپیتان",
+        "کارد",
+        "مصرف",
+        "بانک"
+      ]
+    },
+    {
+      "name": "key of sevens (the old test-rendering.json key)",
+      "public_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+      "fingerprint_hex": "4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0",
+      "indexes": [
+        605,
+        1051,
+        1820,
+        1251
+      ],
+      "en": [
+        "flow",
+        "mighty",
+        "thrifty",
+        "picnic"
+      ],
+      "fa": [
+        "جهش",
+        "سفید",
+        "ملات",
+        "عطر"
+      ]
+    },
+    {
+      "name": "RFC 8032 test 1 public key",
+      "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "fingerprint_hex": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+      "indexes": [
+        271,
+        1932,
+        959,
+        533
+      ],
+      "en": [
+        "chatty",
+        "utility",
+        "lilac",
+        "event"
+      ],
+      "fa": [
+        "برگ",
+        "نمایان",
+        "زنبور",
+        "توسعه"
+      ]
+    },
+    {
+      "name": "key whose fingerprint starts with three zero bytes",
+      "public_key_hex": "3c749b2681900a232068946f21b70a19d46d5ecaeed1798598e9ba7f1857dbfd",
+      "fingerprint_hex": "0000005d682eae04bc33458b4a9df77242391f9dee3b188936e3ef7c31bae80e",
+      "indexes": [
+        0,
+        0,
+        186,
+        1666
+      ],
+      "en": [
+        "ability",
+        "ability",
+        "brides",
+        "sprayer"
+      ],
+      "fa": [
+        "آبادی",
+        "آبادی",
+        "انسان",
+        "متداول"
+      ]
+    }
+  ],
+  "sweep": {
+    "count": 10000,
+    "key_rule": "public key i (i = 0 .. count-1) is SHA-256 of the ASCII text \"daal check words v1 sweep \" followed by i in decimal",
+    "line_rule": "for each key, in order: fingerprint hex, a space, the four indexes in decimal separated by spaces, a space, the English words joined by \"-\", a space, the Persian words joined by \"-\", then \"\\n\"; sha256 is over all lines",
+    "sha256": "d12a3adec103e148e2b50d8fffee42ab43e8a36c95b9c946f391445f5fbaeb79",
+    "first_line": "5d3bffbfc71efd7207fe9a68223e2bd1cc2e4a04acf8d624737608d0605810b1 745 1791 1919 1137 gusto-tarmac-unison-nugget خودآموز-معطر-نظریه-شفاف"
+  }
+}

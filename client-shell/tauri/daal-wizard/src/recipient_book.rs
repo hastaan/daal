@@ -83,6 +83,10 @@ pub fn recipient_provision(
     address: &str,
     display_name: &str,
 ) -> Result<RecipientSummary, WizardError> {
+    // Before the record is read (review REV4-1): the person's file takes
+    // its server from the record. Read before a move commits, it names
+    // the old address, and giving that address back cuts them off.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     // Fail on a missing helper IP before doing any work: without it
     // the firewall rule can't be punched and the subprocess would
     // burn 30 s to report "connection refused".
@@ -330,6 +334,9 @@ pub fn recipient_repack_sbpx(
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<RecipientSummary, WizardError> {
+    // Before the record is read (review REV4-1), as in
+    // recipient_provision: the file takes its server from the record.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let r = ctx
         .db
         .get_recipient(operator_id, recipient_id)
@@ -448,6 +455,9 @@ pub fn produce_shared_sbp(
     ctx: &WizardCtx,
     operator_id: i64,
 ) -> Result<SharedSbpSummary, WizardError> {
+    // Before the record is read (review REV4-1): the everyone file takes
+    // its server from the record, as a person's file does.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let helper_ip = crate::commands::require_helper_ip(ctx, operator_id)?;
 
     let row = ctx.db.get(operator_id).map_err(WizardError::Db)?;
@@ -611,6 +621,12 @@ pub fn recipient_revoke(
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<RecipientSummary, WizardError> {
+    // Before the row is read (review LOCK-REV-C1). "New files for
+    // everyone" and the renew read the people list under this lock and
+    // then ask the relay to make each live person again. A removal that
+    // lands in between is undone on the relay while this phone shows the
+    // person removed. Waiting here puts the removal after them.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let r = ctx
         .db
         .get_recipient(operator_id, recipient_id)
@@ -933,17 +949,55 @@ pub(crate) fn fill_box_material_from_record(creds: &mut serde_json::Value, recor
     }
 }
 
+/// A file name in staging that no other helper run uses (review
+/// LOCK-REV5-1). Read-only checks such as the health check hold no relay
+/// lock. With one shared name per relay, such a check could write the
+/// record it read before a move over the file a locked signing had just
+/// staged, and the pack would be signed with the old address. Or it
+/// could remove that file before the helper opened it.
+pub(crate) fn unique_staging_name(operator_id: i64, what: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{operator_id}.{what}.{}-{n}.json", std::process::id())
+}
+
+/// An operator record staged for one helper run, in a file of its own.
+/// The file is removed when this is dropped, on the error paths too.
+pub(crate) struct StagedRecord(PathBuf);
+
+impl std::ops::Deref for StagedRecord {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for StagedRecord {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for StagedRecord {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub(crate) fn write_record_staging(
     ctx: &WizardCtx,
     operator_id: i64,
     record_json: &str,
-) -> Result<PathBuf, WizardError> {
+) -> Result<StagedRecord, WizardError> {
     std::fs::create_dir_all(&ctx.staging_dir)
         .map_err(|e| WizardError::Pricing(format!("mkdir staging: {e}")))?;
-    let path = ctx.staging_dir.join(format!("{operator_id}.record.json"));
+    let path = ctx
+        .staging_dir
+        .join(unique_staging_name(operator_id, "record"));
     std::fs::write(&path, record_json.as_bytes())
         .map_err(|e| WizardError::Pricing(format!("write record: {e}")))?;
-    Ok(path)
+    Ok(StagedRecord(path))
 }
 
 pub(crate) fn map_bridge_err(e: BridgeError) -> WizardError {

@@ -11,7 +11,7 @@
 //
 // `nobody` is only a fact when the file was signed again, or when there
 // was nothing to sign. So when the re-sign was attempted and failed,
-// this never repeats `nobody`: it says what happened and what to do.
+// this never repeats `nobody`: it says what happened and the one step.
 
 import type { RotateTlsSummary } from './wizardCommands';
 
@@ -32,7 +32,9 @@ export interface RotateTlsVerdict {
     alarming: boolean;
     /** i18n key of "why it is not reaching people by itself", or null. */
     whyKey: string | null;
-    /** i18n key of what the operator should do next, or null. */
+    /** i18n key of the one next step after a failed re-sign, or null
+     *  (PV-03: "Give each person a new file."; a person's new file signs
+     *  the relay's file again). */
     nextKey: string | null;
     /** Show "one step is yours: put the signed file at the download
      *  address". Only when a note actually went out. */
@@ -82,7 +84,7 @@ export function rotateTlsVerdict(s: Summary, mirrorsInPack: number, facts: Rotat
             verdictKey: `${base}.verdict.sign_failed`,
             alarming: true,
             whyKey: null,
-            nextKey: `${base}.sign_failed.next`,
+            nextKey: `${base}.step`,
             showUpload: false,
             showLocalFiles: true,
         };
@@ -121,7 +123,7 @@ export function rotateTlsVerdict(s: Summary, mirrorsInPack: number, facts: Rotat
         verdictKey: `${base}.verdict.${s.needs_file}${googleVerdict ? '_google' : ''}`,
         alarming: s.needs_file === 'everyone',
         whyKey,
-        nextKey: failed ? `${base}.sign_failed.next` : null,
+        nextKey: failed ? `${base}.step` : null,
         // A relay with no mirror can publish the GitHub note alone
         // (specs/update-ladder-v2.md §6.1 B6): there is then no download
         // address to put a file at, so no upload step.

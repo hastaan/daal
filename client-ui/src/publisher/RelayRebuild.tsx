@@ -85,12 +85,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Wizard, classifyPublisherError } from './wizardCommands';
-import { failureBlock } from './failureText';
+import { failureBlock, failureKey, failureParts } from './failureText';
+import type { FailureParts } from './failureText';
 import type { RotateExecuteOutput, ServerTypeOption } from './wizardCommands';
-import { RotationWarningList } from './RotationWarningList';
-import { ListRow, Button, Sheet, Input } from '../design/primitives';
+import { ID_CODES as ID_WARNING_CODES, rotationWarningLines } from './rotationWarnings';
+import { ListRow, Button, Sheet, Input, GroupLabel } from '../design/primitives';
+import { WhatIsThis } from './Disclosure';
+import { countKey } from './backup';
+import { num } from './ui';
+import { familyName } from '../lib/familyName';
+import type { Locale } from '../lib/i18n';
 import {
-    EST_WALLCLOCK,
     TOOLBOX_PROFILES,
     planProfileChange,
     planProviderChange,
@@ -145,6 +150,15 @@ interface Props {
     /** D2: open "Renew everyone's files". The rebuilt server knows none
      *  of the people on it, so that is the next thing to do. */
     onRenew?: () => void;
+    /** The page's language, for numbers and lists (CALM-TEXT). */
+    locale?: Locale;
+    /** The file for everyone is in people's hands
+     *  (`sharedArtifact?.exists`): the confirm says it needs replacing
+     *  too, at every count (CALM-TEXT 2, rule EF). */
+    everyoneFile?: boolean;
+    /** The relay updates through Google alone: it has no download
+     *  address, so the result does not ask for one (CALM-TEXT 2, I2). */
+    googleOnly?: boolean;
 }
 
 const BODY: React.CSSProperties = {
@@ -167,6 +181,26 @@ const BAD: React.CSSProperties = {
 };
 const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 12 };
 const MONO: React.CSSProperties = { fontFamily: 'var(--font-mono)' };
+
+/** The wizard's or the relay's own words, under Details: each line in
+ *  its own direction, so raw English under a Persian line stays left to
+ *  right. */
+function RawText({ text }: { text: string }) {
+    return (
+        <div
+            data-raw="true"
+            style={{
+                fontSize: 12,
+                whiteSpace: 'pre-line',
+                unicodeBidi: 'plaintext',
+                textAlign: 'start',
+                overflowWrap: 'anywhere',
+            }}
+        >
+            {text}
+        </div>
+    );
+}
 
 /** The reason recorded against the rotation when the operator leaves
  *  the field blank. It lands in the relay's own history, so it says
@@ -199,6 +233,15 @@ function regionName(t: (k: string) => string, code: string): string {
     return name === key ? code : name;
 }
 
+/** The one fragment beside a hosting company, or none: a company with
+ *  nothing to choose by has no key (CALM-TEXT 2), and a raw key is
+ *  never drawn. */
+function providerWhere(t: (k: string) => string, code: string): string | undefined {
+    const key = `pub.danger.rebuild.provider.where.${code}`;
+    const s = t(key);
+    return s === key ? undefined : s;
+}
+
 /** One pickable option. Not a <select>: each choice here carries a
  *  consequence, and a consequence the operator has to open a dropdown
  *  to read is a consequence they will not read. */
@@ -208,16 +251,20 @@ function OptionRow({
     selected,
     disabled,
     onPick,
+    dataOption,
 }: {
     label: string;
     detail?: string;
     selected: boolean;
     disabled?: boolean;
     onPick: () => void;
+    /** What the row stands for (a profile slug), for tests. */
+    dataOption?: string;
 }) {
     return (
         <button
             type="button"
+            data-option={dataOption}
             onClick={onPick}
             disabled={disabled}
             aria-pressed={selected}
@@ -258,16 +305,26 @@ export function RelayRebuild({
     runMgmt,
     onDone,
     onRenew,
+    locale = 'en',
+    everyoneFile = false,
+    googleOnly = false,
 }: Props) {
+    const listSep = locale === 'fa' ? '، ' : ', ';
     const [mode, setMode] = useState<RebuildLevel | null>(null);
     const [step, setStep] = useState<'choose' | 'confirm'>('choose');
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     // The rebuild failed but stands (E_ROTATION_NOT_RECORDED): the old
-    // server is gone. The sheet then offers only Close, because another
-    // press, or another choice after Back, would delete and rebuild the
-    // new server too.
+    // server is gone. The sheet then offers Close and the button that
+    // starts giving files (PV-16), never another press: another press, or
+    // another choice after Back, would delete and rebuild the new server
+    // too.
     const [stands, setStands] = useState(false);
+    // The last failed press: its code (null when it has none) and its
+    // parts, for the sheet's own first line (CALM-TEXT 2, decision L2)
+    // and for the fold of a rebuild that stands (L1); its failureKey,
+    // which decides whether the code's sentence is folded (RR-04).
+    const [pressed, setPressed] = useState<{ code: string | null; key: string; parts: FailureParts } | null>(null);
     const [done, setDone] = useState<RotateExecuteOutput | null>(null);
 
     const [region, setRegion] = useState('');
@@ -458,6 +515,7 @@ export function RelayRebuild({
         setTypes(null);
         setErr(null);
         setStands(false);
+        setPressed(null);
         // THE SECOND CLOUD CREDENTIAL DIES WITH THE SHEET. It was never
         // written anywhere else, so this is the whole of forgetting it.
         setDestProvider('');
@@ -469,6 +527,7 @@ export function RelayRebuild({
     const open = (m: RebuildLevel) => {
         setErr(null);
         setStands(false);
+        setPressed(null);
         setStep('choose');
         setRegion('');
         setProfile('');
@@ -484,6 +543,7 @@ export function RelayRebuild({
     const run = async () => {
         if (!mode || !armed) return;
         setBusy(true);
+        setPressed(null);
         const out: { v: RotateExecuteOutput | null } = { v: null };
         const ok = await runMgmt(async () => {
             out.v = await Wizard.rotateExecute(
@@ -505,6 +565,7 @@ export function RelayRebuild({
                       : { newToolboxProfile: profile },
             );
         }, setErr, (e) => {
+            setPressed({ code: classifyPublisherError(e), key: failureKey(e), parts: failureParts(t, e) });
             // The rebuild failed after its update went out, so it stands:
             // the page re-reads the relay. The sheet stays open with the
             // explanation.
@@ -531,23 +592,74 @@ export function RelayRebuild({
         }
     };
 
-    const est = mode ? EST_WALLCLOCK[mode] : EST_WALLCLOCK.L4;
+    // A failure arrives as one block (failureText.failureBlock): the plain
+    // line(s), a blank line, then the fold lines and the relay's own words.
+    // The first part is in view; the rest goes under Details (CALM-TEXT 1.6).
+    const errCut = err ? err.indexOf('\n\n') : -1;
+    const errHead = err ? (errCut < 0 ? err : err.slice(0, errCut)) : '';
+    const errTail = err && errCut >= 0 ? err.slice(errCut + 2).trim() : '';
+    // A failed press of "Delete and rebuild" (CALM-TEXT 2, L2, DR2-1): the
+    // sheet cannot tell which side of the delete it failed on, and codes
+    // arrive from both, so its own line comes first on every failed press
+    // but the one that stands. Under it the code's own sentence, only when
+    // there is a code, and not for E_RELAY_TOO_OLD, whose "Nothing was
+    // changed." may be false after the delete. The raw text is under
+    // Details as before.
+    const failedPress = pressed !== null && err !== null && !stands;
+    const showErrHead =
+        errHead !== '' &&
+        (!failedPress || (pressed.code !== null && pressed.code !== 'E_RELAY_TOO_OLD'));
+    // Only a cause the button's retry may fix goes under Details: the
+    // relay did not answer, or the general sentence (OE2-02). Every other
+    // coded sentence is a step the person must take (a locked Daal, a
+    // refused key) and stays in view, as on the address sheet's
+    // sheetFailure (RR-04, floor 3).
+    const errHeadFolded =
+        failedPress && (pressed.key === 'pub.fail.unreachable' || pressed.key === 'pub.fail.generic');
+    // The download-address step after a rebuild: in view, and only where
+    // the relay has a download address (CALM-TEXT 2, L12 R6, DR2-2).
+    const showFresh = mirrorsInPack > 0 && !googleOnly;
+
+    // The result's warnings (CALM-TEXT I3, as danger-address draws them):
+    // an address that still costs money, and a step the person takes, stay
+    // in view; the rest, "Daal tries again" and the raw lines go under
+    // Details. No heading.
+    const warnLines = done ? rotationWarningLines(t, done) : [];
+    const warnShown: { code: string; text?: string; next?: string }[] = [];
+    const warnFolded: { code: string; text: string; raw: boolean }[] = [];
+    let warnRetry = false;
+    for (const l of warnLines) {
+        if (l.raw) {
+            warnFolded.push({ code: l.code, text: l.text, raw: true });
+            continue;
+        }
+        const text = ID_WARNING_CODES.has(l.code) ? l.text : undefined;
+        if (!text) warnFolded.push({ code: l.code, text: l.text, raw: false });
+        let next: string | undefined;
+        if (l.nextKey === 'pub.rotate.next.retry') warnRetry = true;
+        else next = l.next;
+        if (text || next) warnShown.push({ code: l.code, text, next });
+    }
+    const resultFold = warnFolded.length > 0 || warnRetry;
 
     return (
         <>
+            {/* Said once, over the three rebuild rows (CALM-TEXT 2, L6;
+                floor 1). */}
+            <div data-testid="rebuild-heading">
+                <GroupLabel>{t('pub.danger.rebuild.heading')}</GroupLabel>
+            </div>
             <ListRow
                 title={t('pub.danger.rebuild.region.title')}
-                subtitle={
-                    regionAvailable
-                        ? t('pub.danger.rebuild.region.body')
-                        : t('pub.danger.rebuild.region.unavailable')
-                }
-                stack
+                subtitle={regionAvailable ? undefined : t('pub.danger.rebuild.region.unavailable')}
+                stack={false}
                 wrapSubtitle
                 trailing={
                     <Button
                         variant="danger"
                         leading="refresh"
+                        aria-label={t('pub.danger.rebuild.region.title')}
+                        dataButton="rebuild-region"
                         onClick={(e) => {
                             e.stopPropagation();
                             open('L4');
@@ -564,17 +676,15 @@ export function RelayRebuild({
             />
             <ListRow
                 title={t('pub.danger.rebuild.provider.title')}
-                subtitle={
-                    providerAvailable
-                        ? t('pub.danger.rebuild.provider.body')
-                        : t('pub.danger.rebuild.provider.unavailable')
-                }
-                stack
+                subtitle={providerAvailable ? undefined : t('pub.danger.rebuild.provider.unavailable')}
+                stack={false}
                 wrapSubtitle
                 trailing={
                     <Button
                         variant="danger"
                         leading="refresh"
+                        aria-label={t('pub.danger.rebuild.provider.title')}
+                        dataButton="rebuild-provider"
                         onClick={(e) => {
                             e.stopPropagation();
                             open('L5');
@@ -587,17 +697,18 @@ export function RelayRebuild({
             />
             <ListRow
                 title={t('pub.danger.rebuild.profile.title')}
-                subtitle={t('pub.danger.rebuild.profile.body')}
-                stack
+                stack={false}
                 wrapSubtitle
                 trailing={
                     <Button
                         variant="danger"
                         leading="refresh"
+                        aria-label={t('pub.danger.rebuild.profile.title')}
                         onClick={(e) => {
                             e.stopPropagation();
                             open('L6');
                         }}
+                        dataButton="rebuild-profile"
                         disabled={disabled || busy}
                     >
                         {t('pub.danger.rebuild.profile.action')}
@@ -607,9 +718,15 @@ export function RelayRebuild({
 
             {mode && (
                 <Sheet
-                    title={fmt(t('pub.danger.rebuild.confirm.title'), {
-                        relay: relayLabel,
-                    })}
+                    title={
+                        // The rebuild stands: the sheet says what is true
+                        // now (CALM-TEXT H6).
+                        stands
+                            ? t('pub.danger.rebuild.done.title')
+                            : fmt(t('pub.danger.rebuild.confirm.title'), {
+                                  relay: relayLabel,
+                              })
+                    }
                     onClose={close}
                     width={580}
                     footer={
@@ -633,8 +750,22 @@ export function RelayRebuild({
                                     variant="danger"
                                     onClick={() => setStep('confirm')}
                                     disabled={!canContinue}
+                                    dataButton="rebuild-next"
                                 >
                                     {t('pub.danger.rebuild.confirm.next')}
+                                </Button>
+                            ) : stands && onRenew ? (
+                                // The rebuild stands (L1): no second press;
+                                // the button that starts giving files, as
+                                // on the done sheet (PV-16).
+                                <Button
+                                    onClick={() => {
+                                        close();
+                                        onRenew();
+                                    }}
+                                    dataButton="rebuild-stands-renew"
+                                >
+                                    {t('pub.renew.action')}
                                 </Button>
                             ) : (
                                 <Button
@@ -677,98 +808,27 @@ export function RelayRebuild({
                                             />
                                         ))}
                                     </div>
-                                    {region !== '' && !regionPlan.isSameRegion && (
+                                    {/* Only the same part of the world
+                                        earns a line: each row already
+                                        shows its part (CALM-TEXT). */}
+                                    {region !== '' && !regionPlan.isSameRegion && regionPlan.isSameZone && (
                                         <div style={BODY}>
-                                            {regionPlan.isSameZone
-                                                ? fmt(
-                                                      t(
-                                                          'pub.danger.rebuild.region.same_zone',
-                                                      ),
-                                                      {
-                                                          from: regionName(
-                                                              t,
-                                                              currentRegion,
-                                                          ),
-                                                          to: regionName(t, region),
-                                                      },
-                                                  )
-                                                : fmt(
-                                                      t(
-                                                          'pub.danger.rebuild.region.other_zone',
-                                                      ),
-                                                      {
-                                                          from: regionName(
-                                                              t,
-                                                              currentRegion,
-                                                          ),
-                                                          to: regionName(t, region),
-                                                          zone_from: regionPlan.zoneFrom
-                                                              ? t(
-                                                                    `pub.danger.rebuild.zone.${regionPlan.zoneFrom}`,
-                                                                )
-                                                              : '',
-                                                          zone_to: regionPlan.zoneTo
-                                                              ? t(
-                                                                    `pub.danger.rebuild.zone.${regionPlan.zoneTo}`,
-                                                                )
-                                                              : '',
-                                                      },
-                                                  )}
+                                            {t('pub.danger.rebuild.region.same_zone')}
                                         </div>
                                     )}
                                     {/* The pre-flight. Never collapsed
                                         into "ready": an unanswered
                                         question and a yes are different
                                         answers here. */}
-                                    {region !== '' && !regionPlan.isSameRegion && (
-                                        <div
-                                            style={
-                                                typesBusy || typeOk === true
-                                                    ? MUTED
-                                                    : BAD
-                                            }
-                                        >
+                                    {/* A yes draws no line: "Continue"
+                                        becoming active says it. */}
+                                    {region !== '' && !regionPlan.isSameRegion && !(typeOk === true && !typesBusy) && (
+                                        <div style={typesBusy ? MUTED : BAD}>
                                             {typesBusy
-                                                ? fmt(
-                                                      t(
-                                                          'pub.danger.rebuild.region.checking',
-                                                      ),
-                                                      { region: regionName(t, region) },
-                                                  )
-                                                : typeOk === true
-                                                  ? fmt(
-                                                        t(
-                                                            'pub.danger.rebuild.region.type_ok',
-                                                        ),
-                                                        {
-                                                            region: regionName(t, region),
-                                                            type: serverType,
-                                                        },
-                                                    )
-                                                  : typeOk === false
-                                                    ? fmt(
-                                                          t(
-                                                              'pub.danger.rebuild.region.type_missing',
-                                                          ),
-                                                          {
-                                                              region: regionName(
-                                                                  t,
-                                                                  region,
-                                                              ),
-                                                              type: serverType,
-                                                          },
-                                                      )
-                                                    : fmt(
-                                                          t(
-                                                              'pub.danger.rebuild.region.type_unknown',
-                                                          ),
-                                                          {
-                                                              region: regionName(
-                                                                  t,
-                                                                  region,
-                                                              ),
-                                                          },
-                                                      )}
+                                                ? t('pub.danger.rebuild.region.checking')
+                                                : typeOk === false
+                                                  ? t('pub.danger.rebuild.region.type_missing')
+                                                  : t('pub.danger.rebuild.region.type_unknown')}
                                         </div>
                                     )}
                                     {!typesBusy &&
@@ -809,9 +869,7 @@ export function RelayRebuild({
                                                 label={t(
                                                     `pub.danger.rebuild.provider.name.${d}`,
                                                 )}
-                                                detail={t(
-                                                    `pub.danger.rebuild.provider.where.${d}`,
-                                                )}
+                                                detail={providerWhere(t, d)}
                                                 selected={destProvider === d}
                                                 onPick={() => {
                                                     setDestProvider(d);
@@ -820,25 +878,16 @@ export function RelayRebuild({
                                             />
                                         ))}
                                     </div>
-                                    {/* Said before the credential is
-                                        asked for, not after: the
-                                        operator is about to move a
-                                        relay into a different legal
-                                        jurisdiction, and which one is
-                                        part of the decision. */}
-                                    {destProvider !== '' && (
-                                        <div style={MUTED}>
-                                            {t(
-                                                `pub.danger.rebuild.provider.jurisdiction.${destProvider}`,
-                                            )}
-                                        </div>
-                                    )}
-
                                     {destProvider !== '' && (
                                         <>
                                             <label style={LABEL}>
-                                                {t(
-                                                    'pub.danger.rebuild.provider.field_token',
+                                                {fmt(
+                                                    t('pub.danger.rebuild.provider.field_token'),
+                                                    {
+                                                        company: t(
+                                                            `pub.danger.rebuild.provider.name.${destProvider}`,
+                                                        ),
+                                                    },
                                                 )}
                                             </label>
                                             <Input
@@ -849,11 +898,6 @@ export function RelayRebuild({
                                                 }
                                                 style={MONO}
                                             />
-                                            <div style={MUTED}>
-                                                {t(
-                                                    'pub.danger.rebuild.provider.token_help',
-                                                )}
-                                            </div>
 
                                             <label style={LABEL}>
                                                 {t(
@@ -944,9 +988,8 @@ export function RelayRebuild({
                                                                     'pub.danger.rebuild.provider.type_detail',
                                                                 ),
                                                                 {
-                                                                    cpus: ty.cpus,
-                                                                    memory: ty.memory_gb,
-                                                                    disk: ty.disk_gb,
+                                                                    cpus: num(locale, ty.cpus),
+                                                                    memory: num(locale, ty.memory_gb),
                                                                     price: formatPlanPrice(
                                                                         ty,
                                                                     ),
@@ -969,17 +1012,7 @@ export function RelayRebuild({
                                         account that cannot follow. */}
                                     {destProvider !== '' && (
                                         <div style={BODY}>
-                                            {fmt(
-                                                t('pub.danger.rebuild.provider.two_bills'),
-                                                {
-                                                    from: t(
-                                                        `pub.danger.rebuild.provider.name.${provider}`,
-                                                    ),
-                                                    to: t(
-                                                        `pub.danger.rebuild.provider.name.${destProvider}`,
-                                                    ),
-                                                },
-                                            )}
+                                            {t('pub.danger.rebuild.provider.two_bills')}
                                         </div>
                                     )}
                                 </>
@@ -997,8 +1030,15 @@ export function RelayRebuild({
                                             return (
                                                 <OptionRow
                                                     key={p.slug}
-                                                    label={p.slug}
-                                                    detail={plan.after.join(', ')}
+                                                    // The ways this choice leaves, by
+                                                    // name; no slug (CALM-TEXT).
+                                                    label={plan.after
+                                                        .map((f) => familyName(t, f))
+                                                        .join(listSep)}
+                                                    dataOption={p.slug}
+                                                    // The current choice says so
+                                                    // (CALM-TEXT 2, OW-25).
+                                                    detail={p.slug === currentProfile ? t('network.in_use') : undefined}
                                                     selected={profile === p.slug}
                                                     disabled={p.slug === currentProfile}
                                                     onPick={() => setProfile(p.slug)}
@@ -1006,22 +1046,8 @@ export function RelayRebuild({
                                             );
                                         })}
                                     </div>
-                                    <div style={MUTED}>
-                                        {t('pub.danger.rebuild.profile.never_adds')}
-                                    </div>
                                     {profilePlan && (
                                         <>
-                                            <div style={BODY}>
-                                                {fmt(
-                                                    t(
-                                                        'pub.danger.rebuild.profile.keeps',
-                                                    ),
-                                                    {
-                                                        families:
-                                                            profilePlan.after.join(', '),
-                                                    },
-                                                )}
-                                            </div>
                                             {profilePlan.removed.length > 0 && (
                                                 <div style={BODY}>
                                                     {fmt(
@@ -1029,18 +1055,10 @@ export function RelayRebuild({
                                                             'pub.danger.rebuild.profile.drops',
                                                         ),
                                                         {
-                                                            families:
-                                                                profilePlan.removed.join(
-                                                                    ', ',
-                                                                ),
+                                                            families: profilePlan.removed
+                                                                .map((f) => familyName(t, f))
+                                                                .join(listSep),
                                                         },
-                                                    )}
-                                                </div>
-                                            )}
-                                            {profilePlan.removedUdp.length > 0 && (
-                                                <div style={MUTED}>
-                                                    {t(
-                                                        'pub.danger.rebuild.profile.drops_udp',
                                                     )}
                                                 </div>
                                             )}
@@ -1094,61 +1112,123 @@ export function RelayRebuild({
                         </div>
                     ) : (
                         <div style={{ display: 'grid', gap: 10 }}>
-                            <div style={BODY}>
-                                {t('pub.danger.rebuild.confirm.destroys')}
-                            </div>
-                            <div style={BODY}>
-                                {fmt(t('pub.danger.rebuild.confirm.downtime'), { est })}
-                            </div>
-                            <div style={BODY}>
-                                {t('pub.danger.rebuild.confirm.half_way')}
-                            </div>
-                            <div style={BODY}>
-                                {liveRecipients === 0
-                                    ? t('pub.danger.rebuild.confirm.count_none')
-                                    : fmt(t('pub.danger.rebuild.confirm.count'), {
-                                          count: liveRecipients,
-                                      })}
-                            </div>
-                            {/* Branches on the SIGNED PACK, not on what
-                                the publisher has configured — the same
-                                distinction AddressSwap draws, and for
-                                the same reason: a mirror added after
-                                the last signature is not in anyone's
-                                hands. */}
-                            <div style={BODY}>
-                                {mirrorsInPack > 0
-                                    ? t('pub.danger.rebuild.confirm.by_hand_fresh')
-                                    : t('pub.danger.rebuild.confirm.by_hand')}
-                            </div>
-                            <div style={BODY}>
-                                {t('pub.danger.rebuild.confirm.no_undo')}
-                            </div>
+                            {/* The rebuild stands (E_ROTATION_NOT_RECORDED):
+                                the confirm's lines and fields are no longer
+                                true, only what happened is (CALM-TEXT H6). */}
+                            {!stands && (
+                                <>
+                                    {/* Line 1: who loses the connection
+                                        (floor 1). Line 2: it cannot be
+                                        undone (floor 2). */}
+                                    {/* The count is of the people on the
+                                        list; the file for everyone, when it
+                                        is in people's hands, follows in the
+                                        same paragraph (rule EF). */}
+                                    <div style={BODY} data-testid="rebuild-count">
+                                        {liveRecipients === 0
+                                            ? t('pub.danger.rebuild.confirm.count_none')
+                                            : fmt(countKey(t, 'pub.danger.rebuild.confirm.count', liveRecipients), {
+                                                  count: num(locale, liveRecipients),
+                                              })}
+                                        {/* With people on the list the count
+                                            line already says everyone needs
+                                            a new file, which covers the file
+                                            for everyone (OE2-02). */}
+                                        {everyoneFile && liveRecipients === 0 && (
+                                            <>
+                                                {' '}
+                                                <span data-testid="rebuild-everyone">
+                                                    {t('pub.danger.address.note_everyone')}
+                                                </span>
+                                            </>
+                                        )}
+                                    </div>
+                                    {/* After a failed press the red line
+                                        says the server part; only the fixed
+                                        form stays (OE2-02). */}
+                                    <div style={BODY} data-testid="rebuild-no-undo">
+                                        {failedPress
+                                            ? t('pub.danger.rebuild.confirm.no_undo_short')
+                                            : t('pub.danger.rebuild.confirm.no_undo')}
+                                    </div>
 
-                            <label style={LABEL}>
-                                {t('pub.danger.rebuild.confirm.reason')}
-                            </label>
-                            <Input
-                                value={reason}
-                                onChange={(e) => setReason(e.target.value)}
-                            />
+                                    <label style={LABEL}>
+                                        {t('pub.danger.rebuild.type_name')}{' '}
+                                        <span style={MONO}>{confirmPhrase}</span>
+                                    </label>
+                                    <Input
+                                        data-testid="rebuild-name"
+                                        value={typed}
+                                        onChange={(e) => setTyped(e.target.value)}
+                                        style={MONO}
+                                    />
+                                    {typed.trim() !== '' && !armed && (
+                                        <div style={BAD}>
+                                            {t('pub.danger.rebuild.type_name_wrong')}
+                                        </div>
+                                    )}
+                                </>
+                            )}
 
-                            <label style={LABEL}>
-                                {t('pub.danger.rebuild.type_name')}{' '}
-                                <span style={MONO}>{confirmPhrase}</span>
-                            </label>
-                            <Input
-                                value={typed}
-                                onChange={(e) => setTyped(e.target.value)}
-                                style={MONO}
-                            />
-                            {typed.trim() !== '' && !armed && (
-                                <div style={BAD}>
-                                    {t('pub.danger.rebuild.type_name_wrong')}
+                            {failedPress && (
+                                <div style={BAD} data-testid="rebuild-failed">
+                                    {t('pub.danger.rebuild.failed')}
+                                </div>
+                            )}
+                            {showErrHead && !errHeadFolded && (
+                                <div style={stands ? BODY : BAD} data-testid="rebuild-error">
+                                    {errHead}
+                                </div>
+                            )}
+                            {/* The download-address step, as on the done
+                                sheet (PV-16). */}
+                            {stands && showFresh && (
+                                <div style={BODY} data-testid="rebuild-stands-fresh">
+                                    {t('pub.renew.after_rebuild.fresh')}
                                 </div>
                             )}
 
-                            {err && <div style={BAD}>{err}</div>}
+                            {!stands ? (
+                                <WhatIsThis label={t('ui.details')} dataButton="rebuild-details">
+                                    {/* A failed press the retry may fix:
+                                        the code's sentence goes under
+                                        Details, above the raw text
+                                        (OE2-02, RR-04). */}
+                                    {showErrHead && errHeadFolded && (
+                                        <div data-testid="rebuild-error">{errHead}</div>
+                                    )}
+                                    <div>{t('pub.danger.rebuild.confirm.half_way')}</div>
+                                    <div>{t('pub.danger.rebuild.confirm.downtime')}</div>
+                                    <label style={LABEL}>
+                                        {t('pub.danger.rebuild.confirm.reason')}
+                                    </label>
+                                    <Input
+                                        value={reason}
+                                        onChange={(e) => setReason(e.target.value)}
+                                    />
+                                    {errTail && <RawText text={errTail} />}
+                                </WhatIsThis>
+                            ) : pressed ? (
+                                // The rebuild stands (L1): the fold line is a
+                                // sentence of the app, drawn as one; the raw
+                                // text is the raw block.
+                                (pressed.parts.fold.length > 0 || pressed.parts.raw) && (
+                                    <WhatIsThis label={t('ui.details')} dataButton="rebuild-details">
+                                        {pressed.parts.fold.map((l, i) => (
+                                            <div key={i} data-testid="rebuild-stands-more">
+                                                {l}
+                                            </div>
+                                        ))}
+                                        {pressed.parts.raw && <RawText text={pressed.parts.raw} />}
+                                    </WhatIsThis>
+                                )
+                            ) : (
+                                errTail && (
+                                    <WhatIsThis label={t('ui.details')} dataButton="rebuild-details">
+                                        <RawText text={errTail} />
+                                    </WhatIsThis>
+                                )
+                            )}
                         </div>
                     )}
                 </Sheet>
@@ -1178,21 +1258,50 @@ export function RelayRebuild({
                     }
                 >
                     <div style={{ display: 'grid', gap: 10 }}>
-                        <div style={BODY}>{t('pub.danger.rebuild.done.body')}</div>
-                        {/* D2: one action renews everyone — no more
-                            "press Replace their file for each person". */}
-                        <div style={BODY}>{t('pub.renew.after_rebuild')}</div>
-                        {mirrorsInPack > 0 && (
-                            <div style={BODY}>{t('pub.renew.after_rebuild.fresh')}</div>
+                        {/* D2: one action renews everyone (the button
+                            below). The one line (floor 4). */}
+                        <div style={BODY} data-testid="rebuild-done-line">
+                            {t('pub.renew.after_rebuild')}
+                        </div>
+                        {/* The one step only the person can take (floor 7),
+                            in view (L12, R6). */}
+                        {showFresh && (
+                            <div style={BODY} data-testid="rebuild-done-fresh">
+                                {t('pub.renew.after_rebuild.fresh')}
+                            </div>
                         )}
                         {/* The rebuild carries a reserved address
                             forward in the record but does NOT re-attach
                             it, and an L5-shaped move cannot carry it at
-                            all — both come back as warnings that the
-                            success copy would otherwise contradict. */}
-                        {/* Known codes in the reader's language, the rest
-                            raw (L7). */}
-                        <RotationWarningList t={t} out={done} titleKey="pub.danger.rebuild.done.warnings" />
+                            all: those still cost money and stay in view. */}
+                        {warnShown.length > 0 && (
+                            <div data-testid="rotation-warnings" style={{ display: 'grid', gap: 6 }}>
+                                {warnShown.map((w, i) => (
+                                    <div key={i} data-testid="rotation-warning" data-code={w.code || undefined} style={{ display: 'grid', gap: 2 }}>
+                                        {w.text && <div style={BODY}>{w.text}</div>}
+                                        {w.next && (
+                                            <div data-testid="rotation-warning-next" style={BODY}>
+                                                {w.next}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {resultFold && (
+                            <WhatIsThis label={t('ui.details')} dataButton="rebuild-done-details">
+                                {warnFolded.map((w, i) =>
+                                    w.raw ? (
+                                        <RawText key={i} text={w.text} />
+                                    ) : (
+                                        <div key={i} data-testid="rotation-warning-more" data-code={w.code || undefined}>
+                                            {w.text}
+                                        </div>
+                                    ),
+                                )}
+                                {warnRetry && <div>{t('pub.rotate.next.retry')}</div>}
+                            </WhatIsThis>
+                        )}
                     </div>
                 </Sheet>
             )}

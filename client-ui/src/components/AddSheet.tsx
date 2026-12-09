@@ -45,20 +45,22 @@ import { DeviceCustody, PickedFile, Sbpx } from '../recipient/recipientCommands'
 import { sealedCustody } from './PickedFileNote';
 import { recordImportOrigin } from '../lib/importOrigin';
 import { detectPastedContainer } from '../lib/pastedBundle';
-import { Badge, Button, Disclosure, Icon, Input, Sheet, StateIcon } from '../design/primitives';
+import { Badge, Button, Icon, Input, Sheet, StateIcon } from '../design/primitives';
+import { RawDetails } from './RawDetails';
 import type { IconName } from '../design/primitives';
 import { useDensity } from '../design/DensityProvider';
 import TrustPrompt from './TrustPrompt';
 import ImportResult, { importOutcome, trustOutcome, type ImportOutcome } from './ImportResult';
 import RecipientImport from '../recipient/RecipientImport';
 import { syntheticSubscriptionFingerprint, subscriptionDisplayName } from '../lib/subscriptionIdentity';
-import { friendlyError, parseVerdict, type ImportVerdict, type TrustResolution } from '../lib/importVerdict';
+import { errorParts, parseVerdict, type ImportVerdict, type TrustResolution } from '../lib/importVerdict';
 import { StandbyCodeEntry } from './StandbyCodeEntry';
 import { readClipboardText } from '../lib/clipboard';
 import { errorText } from '../lib/errorText';
 import { pasteItems, usableClipboard, type PasteItem } from '../lib/pasteItems';
 import PasteList, { openWithSystem, refusalText, type PastePhase } from './PasteList';
 import { importLink } from '../lib/pasteImport';
+import { releaseOpenedFile } from '../recipient/openedFile';
 
 /** Kept for callers of the old two-tab sheet. */
 export type Tab = 'paste' | 'file';
@@ -142,18 +144,35 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
     const first: AddStep = initialStep ?? (initialTab === 'paste' ? 'paste' : 'choose');
     const [stage, setStage] = useState<Stage>(openedPath ? { at: 'working' } : { at: first });
     const [pasted, setPasted] = useState('');
-    const [error, setError] = useState<string | null>(null);
+    // The red line, and the raw text behind it when the line is the
+    // general sentence (it goes under "Details").
+    const [error, setErrorLine] = useState<{ text: string; raw: string | null } | null>(null);
+    const setError = (text: string | null, raw: string | null = null) => setErrorLine(text === null ? null : { text, raw });
+    const showError = (rawText: string) => {
+        const p = errorParts(t, rawText);
+        setError(p.text, p.raw);
+    };
     const [passphrase, setPassphrase] = useState('');
     // Blocks the scanner holds: closing then asks first.
     const [scanBlocks, setScanBlocks] = useState(0);
     const [confirmClose, setConfirmClose] = useState(false);
     const lastHanded = useRef<string>('');
     const alive = useRef(true);
+    // The copy "Choose a file" made in staging (Android), '' for none. It
+    // holds a person's connection secrets, so it goes once the sheet is
+    // done with it, not at some later launch (review 2C-R1).
+    const pickedCopy = useRef<string>('');
+    const releasePicked = () => {
+        if (pickedCopy.current) releaseOpenedFile(pickedCopy.current);
+        pickedCopy.current = '';
+    };
     useEffect(() => {
         alive.current = true;
         return () => {
             alive.current = false;
+            releasePicked();
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // What the paste holds, item by item (lib/pasteItems.ts). Two or
@@ -202,24 +221,24 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
      *  used, else one line on the step the person came from. */
     const fail = (e: unknown, back: Stage) => {
         const raw = errText(e);
-        const text = friendlyError(t, raw);
+        const p = errorParts(t, raw);
         if (unsafeError(raw)) {
-            setStage({ at: 'result', outcome: { kind: 'refused', text, changed: false } });
+            setStage({ at: 'result', outcome: p.raw ? { kind: 'refused', text: p.text, changed: false, raw: p.raw } : { kind: 'refused', text: p.text, changed: false } });
             return;
         }
-        setError(text);
+        setError(p.text, p.raw);
         setStage(back);
     };
 
     /** A staged path (picked, or handed over by Android): sniff, unlock
      *  if needed, preview and import, with no tap in between. */
-    const readFile = async (path: string, back: Stage, opened = false) => {
+    const readFile = async (path: string, back: Stage) => {
         setError(null);
-        // Android hands shared text that holds no Daal file over as a
-        // `.txt` (ANDROID lane). The person used Share, not Paste: the
-        // advice says what to share instead.
+        // Text that holds no Daal file arrives as an empty `.txt`. Daal
+        // is no longer offered in the share menu for text (decision 3),
+        // so the advice is the paste one.
         if (/\.txt$/i.test(path)) {
-            setError(t(opened ? 'add.detect.unknown_shared' : 'add.detect.unknown'));
+            setError(t('add.detect.unknown'));
             setStage(back);
             return;
         }
@@ -251,16 +270,25 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // Device custody opens a sealed file with this phone's key;
             // the plaintext path is read once and used for both calls.
             const target = sealed ? await Sbpx.import(path) : path;
+            let v: ImportVerdict | null;
             let preview: PreviewedBundle | null = null;
             try {
-                preview = await contract.previewBundle(target);
-            } catch (e) {
-                // A preview that refuses is the same refusal the import
-                // would give: say it now.
-                if (unsafeError(errText(e))) throw e;
-                preview = null;
+                try {
+                    preview = await contract.previewBundle(target);
+                } catch (e) {
+                    // A preview that refuses is the same refusal the import
+                    // would give: say it now.
+                    if (unsafeError(errText(e))) throw e;
+                    preview = null;
+                }
+                v = parseVerdict(await contract.importSbp(target));
+            } finally {
+                // The unsealed file is the connection file in plain. The
+                // engine keeps its own copy for a trust question, so it
+                // goes now, whatever the answer (review 2C-R1).
+                if (target !== path) releaseOpenedFile(target);
+                if (path === pickedCopy.current) releasePicked();
             }
-            const v = parseVerdict(await contract.importSbp(target));
             await settle(v, preview, sealed ? 'sealed_file' : 'file');
         } catch (e) {
             fail(e, back);
@@ -274,7 +302,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
 
     // A file Android handed over: straight to the check.
     useEffect(() => {
-        if (openedPath) void readFile(openedPath, { at: 'choose' }, true);
+        if (openedPath) void readFile(openedPath, { at: 'choose' });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [openedPath]);
 
@@ -287,9 +315,13 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // cannot open; stage_picked_file copies it into the app's
             // staging dir and returns a real path. A no-op on desktop.
             const staged = await PickedFile.stage(picked);
+            // Only a copy Daal made is ever removed: on a desktop the
+            // path is the person's own file.
+            releasePicked();
+            if (staged !== picked) pickedCopy.current = staged;
             await readFile(staged, { at: 'choose' });
         } catch (e) {
-            setError(friendlyError(t, errText(e)));
+            showError(errText(e));
             setStage({ at: 'choose' });
         }
     };
@@ -325,7 +357,9 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // and a rejected verdict is a refusal, never "added".
             const r = await importLink(contract, t, single?.kind === 'route' ? single.text : text.trim());
             if (!r.ok) {
-                setError(r.text);
+                // A line that is only a step ("Ask for a new file.") would
+                // not say the link was not added: say that instead.
+                setError(r.stepOnly ? t('add.multi.refused.other') : r.text, r.raw ?? null);
                 setStage(back);
                 return;
             }
@@ -441,8 +475,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                             owner sends after switching addresses. */}
                         <ChoiceRow icon="key" label={t('add.choose.code')} onClick={() => setStage({ at: 'code' })} dataButton="add-code" />
                     </div>
-                    {error && <ErrorLine text={error} />}
-                    <PasteHelp t={t} />
+                    {error && <ErrorLine t={t} error={error} />}
                 </div>
             )}
 
@@ -509,9 +542,8 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                             </Button>
                         </div>
                     )}
-                    {!multi && kind === 'unknown' && <ErrorLine text={t('add.multi.unknown_single')} />}
-                    {error && <ErrorLine text={error} />}
-                    {!multi && <PasteHelp t={t} />}
+                    {!multi && kind === 'unknown' && <ErrorLine t={t} error={{ text: t('add.multi.unknown_single'), raw: null }} />}
+                    {error && <ErrorLine t={t} error={error} />}
                 </div>
             )}
 
@@ -570,13 +602,12 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                                 setPassphrase('');
                                 await importPath(path, true, { at: 'choose' });
                             } catch (err) {
-                                setError(friendlyError(t, errText(err)));
+                                showError(errText(err));
                             }
                         })();
                     }}
                     style={{ display: 'grid', gap: 10 }}
                 >
-                    <p style={{ margin: 0, fontSize: 14, color: 'var(--muted)' }}>{t('recipient.import.sbpx_pin_required')}</p>
                     <Input
                         type="password"
                         autoFocus
@@ -585,7 +616,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                         placeholder={t('recipient.import.sbpx_pin_placeholder')}
                         aria-label={t('recipient.import.sbpx_pin_placeholder')}
                     />
-                    {error && <ErrorLine text={error} />}
+                    {error && <ErrorLine t={t} error={error} />}
                     <Button type="submit" block disabled={!passphrase} dataButton="unlock-open">
                         {t('add.unlock.open')}
                     </Button>
@@ -670,16 +701,6 @@ function ChoiceRow({
     );
 }
 
-function PasteHelp({ t }: { t: (k: string) => string }) {
-    // The kinds of link Daal understands are named here and only here:
-    // behind a question the person chooses to ask.
-    return (
-        <Disclosure summary={t('add.paste_help.title')} icon="help" dataButton="paste-help">
-            <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.6 }}>{t('add.multi.help.body')}</div>
-        </Disclosure>
-    );
-}
-
 /** One item of the paste, as the single flow reads it. A messenger
  *  proxy is not added: it is handed to its own app (MessengerRow). */
 function singleKind(it: PasteItem): PasteKind | 'messenger' {
@@ -700,7 +721,6 @@ function singleKind(it: PasteItem): PasteKind | 'messenger' {
 function MessengerRow({ t, item }: { t: (k: string) => string; item: Extract<PasteItem, { kind: 'messenger' }> }) {
     return (
         <div style={{ display: 'grid', gap: 10 }} data-item="messenger">
-            <div style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5 }}>{t(`add.multi.${item.app}.note`)}</div>
             <div>
                 <Button leading="external" onClick={() => void openWithSystem(item.open)} dataButton={`paste-open-${item.app}`}>
                     {t(`add.multi.${item.app}.open`)}
@@ -727,10 +747,14 @@ function DetectBadge({ t, kind, single }: { t: (k: string) => string; kind: Past
     );
 }
 
-function ErrorLine({ text }: { text: string }) {
+/** One red line; the raw text, when there is one, under "Details". */
+function ErrorLine({ t, error }: { t: (k: string) => string; error: { text: string; raw: string | null } }) {
     return (
-        <div role="alert" style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
-            {text}
+        <div style={{ display: 'grid', gap: 2 }}>
+            <div role="alert" style={{ color: 'var(--red)', fontSize: 13, lineHeight: 1.5 }}>
+                {error.text}
+            </div>
+            {error.raw && <RawDetails t={t} raw={error.raw} dataButton="add-error-raw" />}
         </div>
     );
 }

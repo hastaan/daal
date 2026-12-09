@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { applyDir, detectLocale, setLocalePref, translate, type Locale } from './lib/i18n';
 import { useContract } from './contract/ContractProvider';
 import { Prefs } from './lib/prefs';
-import { isHarnessActive, scenarioFromUrl } from './harness/scenarios';
+import { isHarnessActive } from './harness/scenarios';
 import { isTauriRuntime } from './backends';
 import ShellRouter from './shell/ShellRouter';
 import Onboarding from './onboarding/Onboarding';
-import VaultUnlock from './components/VaultUnlock';
 import { Badge } from './design/primitives';
+import { versionWithCommit } from './lib/buildInfo';
 
 export default function App() {
     const contract = useContract();
@@ -15,15 +15,13 @@ export default function App() {
     const [engineHealthy, setEngineHealthy] = useState(true);
     const [engineVersion, setEngineVersion] = useState('');
     const [versionMismatch, setVersionMismatch] = useState(false);
-    // The vault PIN gate is only relevant when a real engine is
-    // present. In the harness or in a plain dev browser we treat
-    // it as unlocked so the GUI stays interactive.
+    // The engine-only effects below run only with a real engine. In the
+    // harness or in a plain dev browser they are skipped.
+    //
+    // There is no PIN screen (decision 22, VAULT-shell): nothing could
+    // turn the lock on, and unlocking protected nothing. The app has no
+    // lock of its own, and the consent text says so.
     const engineLive = isTauriRuntime() && !isHarnessActive();
-    // Harness scenario `vault-locked`: the PIN screen, as a high-risk
-    // device shows it (no engine answers there, so ask by name).
-    const [harnessLocked] = useState<boolean>(() => isHarnessActive() && scenarioFromUrl()?.id === 'vault-locked');
-    const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(!engineLive && !harnessLocked);
-    const [needsUnlock, setNeedsUnlock] = useState<boolean>(harnessLocked);
     const [onboardingDone, setOnboardingDone] = useState<boolean>(() => {
         // Harness / plain-browser dev mode jumps straight to the shell
         // so screens are visible without going through onboarding —
@@ -77,27 +75,6 @@ export default function App() {
             }
         }, 2000);
         return () => clearInterval(id);
-    }, [contract, engineLive]);
-
-    // Probe unlock state on first boot — try with an empty PIN which
-    // returns 'not_required' on non-high-risk devices; the high-risk
-    // case returns 'wrong_pin' which is exactly the signal we need.
-    useEffect(() => {
-        if (!engineLive) return;
-        let cancelled = false;
-        contract.unlockSecrets('')
-            .then((r) => {
-                if (cancelled) return;
-                if (r === 'not_required' || r === 'unlocked') {
-                    setVaultUnlocked(true);
-                } else {
-                    setNeedsUnlock(true);
-                }
-            })
-            .catch(() => {
-                if (!cancelled) setVaultUnlocked(true);
-            });
-        return () => { cancelled = true; };
     }, [contract, engineLive]);
 
     // Lifecycle event emitter — wake/sleep + memory pressure hints.
@@ -202,18 +179,6 @@ export default function App() {
         );
     }
 
-    if (needsUnlock && !vaultUnlocked) {
-        return (
-            <VaultUnlock
-                t={t}
-                onUnlocked={() => {
-                    setVaultUnlocked(true);
-                    setNeedsUnlock(false);
-                }}
-            />
-        );
-    }
-
     if (!onboardingDone) {
         return (
             <Onboarding
@@ -240,6 +205,13 @@ export default function App() {
 }
 
 // Injected by Vite at build time from the repo-root VERSION file
-// (see vite.config.ts `define: { __APP_VERSION__ }`).
+// (see vite.config.ts `define: { __APP_VERSION__ }`), with the build's
+// short commit id after it when the config defines `__APP_COMMIT__`
+// (lib/buildInfo.ts). Read with typeof: a config without it leaves the
+// name undefined, which must not stop the app.
 declare const __APP_VERSION__: string;
-const APP_VERSION = __APP_VERSION__;
+declare const __APP_COMMIT__: string | undefined;
+const APP_VERSION = versionWithCommit(
+    __APP_VERSION__,
+    typeof __APP_COMMIT__ === 'undefined' ? '' : __APP_COMMIT__,
+);

@@ -45,15 +45,48 @@ func RenderFingerprint(fp Fingerprint, wordlists Wordlists) (RenderedFingerprint
 	}, nil
 }
 
+// The check words. specs/fingerprint-rendering-v1.md is the rule; the
+// Rust side (client-shell/tauri/bundle-rs/src/checkwords.rs) implements
+// the same rule, and both read specs/test-vectors/fingerprints/
+// check-words-v1.json, so a change on one side alone fails a test.
+const (
+	// CheckWordCount is how many words a person compares.
+	CheckWordCount = 4
+	// CheckWordBits is how many bits of the fingerprint each word carries.
+	CheckWordBits = 11
+	// CheckWordListSize is the length of every real word list (2^11).
+	CheckWordListSize = 1 << CheckWordBits
+)
+
+// CheckWordIndexes returns the four 11-bit numbers taken from the first
+// 44 bits of a fingerprint, most significant bit first. Both languages
+// use the same four numbers, so the English and the Persian words name
+// the same key bits.
+func CheckWordIndexes(fp []byte) ([CheckWordCount]int, error) {
+	if len(fp) < 6 {
+		return [CheckWordCount]int{}, fmt.Errorf("fingerprint too short")
+	}
+	return [CheckWordCount]int{
+		int(fp[0])<<3 | int(fp[1])>>5,
+		(int(fp[1])&0x1f)<<6 | int(fp[2])>>2,
+		(int(fp[2])&0x03)<<9 | int(fp[3])<<1 | int(fp[4])>>7,
+		(int(fp[4])&0x7f)<<4 | int(fp[5])>>4,
+	}, nil
+}
+
+// renderWords joins the four words with "-". With a real 2048-word list
+// the modulo below does nothing. It stays only for the short lists some
+// older tests pass in; a short list gives words that carry fewer bits,
+// which is why every caller in the product takes its lists from
+// publisher.DefaultWordlists, whose length and SHA-256 are pinned by
+// tests.
 func renderWords(bytes []byte, words []string) string {
 	if len(words) == 0 {
 		return ""
 	}
-	indexes := []int{
-		int(bytes[0])<<3 | int(bytes[1])>>5,
-		(int(bytes[1])&0x1f)<<6 | int(bytes[2])>>2,
-		(int(bytes[2])&0x03)<<9 | int(bytes[3])<<1 | int(bytes[4])>>7,
-		(int(bytes[4])&0x7f)<<4 | int(bytes[5])>>4,
+	indexes, err := CheckWordIndexes(bytes)
+	if err != nil {
+		return ""
 	}
 	out := make([]string, len(indexes))
 	for i, idx := range indexes {

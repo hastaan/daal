@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import en from '../i18n/d2/d2-extra.en.json';
 import fa from '../i18n/d2/d2-extra.fa.json';
+import uiEn from '../i18n/en.json';
+import uiFa from '../i18n/fa.json';
 import wizardSource from './PublisherWizard.tsx?raw';
 import qrSource from './QrSendSheet.tsx?raw';
 import pageSource from './PublisherRecipientsPage.tsx?raw';
@@ -52,7 +54,7 @@ import {
 } from './accountCheck';
 import { AccountBlock } from './AccountCheckSheet';
 import { renewBannerVisible, renewFixture, renewTargets, reasonKey, statusKey } from './renew';
-import { RenewResultRow, renewFailure } from './RenewSheet';
+import { RenewResultRow, RenewSheet, renewFailure } from './RenewSheet';
 import {
     checkHealth,
     checkSequentially,
@@ -62,11 +64,10 @@ import {
     nowUnix,
     healthLines,
     managementLineKey,
-    overallKey,
     serverLineKey,
     wayStateKey,
 } from './relayHealth';
-import { HealthPanel } from './HealthPanel';
+import { HealthPanel, bannerSays, failingLines } from './HealthPanel';
 import { AddressLines, UnreleasedAddresses, addressLineKey, addressLineText, retryNeeded } from './DestroyAddresses';
 import { relayLook } from './relayStatus';
 import { DensityProvider } from '../design/DensityProvider';
@@ -82,8 +83,10 @@ import type {
     SetupRecovery,
 } from './wizardCommands';
 
-const EN = en as Record<string, string>;
-const FA = fa as Record<string, string>;
+// The base catalogue too: "Try again" (`wiz.build.retry`) labels the
+// could-not-check card's button (CALM-TEXT 2). d2-extra wins, as at run time.
+const EN = { ...(uiEn as Record<string, string>), ...(en as Record<string, string>) };
+const FA = { ...(uiFa as Record<string, string>), ...(fa as Record<string, string>) };
 const t = (k: string) => EN[k] ?? `MISSING:${k}`;
 
 function report(over: Partial<DestroyReport> = {}): DestroyReport {
@@ -143,7 +146,7 @@ describe('D1 interrupted setup: one card per state', () => {
         expect(html).toContain(`data-state="${rec.state}"`);
         for (const b of buttons) {
             expect(html).toContain(`data-button="${b}"`);
-            expect(html).toContain(t(buttonKey(b)).replace(/'/g, '&#x27;'));
+            expect(html).toContain(t(buttonKey(b, rec.state)).replace(/'/g, '&#x27;'));
         }
         expect(html).not.toContain('MISSING:');
     });
@@ -165,7 +168,7 @@ describe('D1 interrupted setup: one card per state', () => {
                 onButton={() => {}}
             />,
         );
-        expect(html).toContain('already running and costing money');
+        expect(html).toContain('A server is running and costs money');
         expect(html).toContain('203.0.113.7');
         // No date in the journal: no dangling "started".
         const noDate = recoveryView(recoveryFixture('server_running', { started_at_unix: 0 }));
@@ -174,8 +177,10 @@ describe('D1 interrupted setup: one card per state', () => {
 
     it('the Vultr card says the hosting company cannot finish, and its confirm says a new server is rented', () => {
         const v = recoveryView(recoveryFixture('server_running', { provider: 'vultr', can_finish_here: false }));
-        expect(v.bodyKeys.map(t).join(' ')).toContain("can't finish setup on it");
-        expect(t(confirmKey('delete_and_rebuild'))).toMatch(/rents a NEW server/);
+        expect(v.bodyKeys.map(t).join(' ')).toBe('Setup cannot finish on this server.');
+        expect(t(confirmKey('delete_and_rebuild', recoveryFixture('server_running'))!)).toBe(
+            'Daal then rents a new server. It costs money.',
+        );
     });
 
     it('every delete goes through a confirm; nothing else does', () => {
@@ -257,7 +262,7 @@ describe('D1 interrupted setup: one card per state', () => {
                 onRetry={() => {}}
             />,
         );
-        expect(html).toContain('198.51.100.9 is still reserved');
+        expect(html).toContain('Address 198.51.100.9 still costs money.');
         expect(html).toContain(EN['pub.relays.destroy.addr.retry']);
     });
 
@@ -293,7 +298,7 @@ describe('D1 interrupted setup: one card per state', () => {
             />,
         );
         expect(html).toContain('data-button="done"');
-        expect(html).toContain('198.51.100.1 released');
+        expect(html).toContain('198.51.100.1 given back');
         expect(html).not.toContain('data-button="finish_here"');
         // The wizard does not reset in the same tick as the delete.
         const press = wizardSource.slice(wizardSource.indexOf('const onRecoveryButton'), wizardSource.indexOf('function resetAfterCancel'));
@@ -316,7 +321,7 @@ describe('D1 interrupted setup: one card per state', () => {
             /></DensityProvider>,
         );
         expect(sheet).toContain('data-button="done"');
-        expect(sheet).toContain('You reserved 198.51.100.3 yourself');
+        expect(sheet).toContain('Address 198.51.100.3 is not Daal&#x27;s');
         expect(sheet).not.toContain('data-button="delete"');
     });
 
@@ -452,7 +457,7 @@ describe('D1 cancel offers deletion', () => {
         );
         expect(mine).toContain('data-button="keep"');
         expect(mine).toContain('data-button="delete"');
-        expect(t('pub.setup.cancel.keep_mine.line')).toMatch(/costing money/);
+        expect(t('pub.setup.cancel.keep_mine.line')).toMatch(/still costs money/);
     });
 });
 
@@ -483,27 +488,28 @@ describe('D1 account check', () => {
         const acc = accountFixture({ complete: false, error_code: 'offline' });
         expect(defaultSelection(acc).size).toBe(0);
         const html = renderToStaticMarkup(
-            <AccountBlock t={t} acc={acc} selection={new Set()} onToggle={() => {}} />,
+            <DensityProvider><AccountBlock t={t} acc={acc} selection={new Set()} onToggle={() => {}} /></DensityProvider>,
         );
         expect(html).not.toContain('type="checkbox"');
-        expect(html).toContain('nothing can be deleted safely');
+        // No tick box and no delete button say it; the line says what failed.
+        expect(html).toContain(EN['pub.account.incomplete']);
         expect(html).toContain(t(errorKey('offline')));
     });
 
     it('a complete account has checkboxes for exactly the deletable items, and warns about another phone', () => {
         const acc = accountFixture();
         const html = renderToStaticMarkup(
-            <AccountBlock t={t} acc={acc} selection={defaultSelection(acc)} onToggle={() => {}} />,
+            <DensityProvider><AccountBlock t={t} acc={acc} selection={defaultSelection(acc)} onToggle={() => {}} /></DensityProvider>,
         );
         expect(html.match(/type="checkbox"/g)?.length).toBe(4);
-        expect(html).toContain('If you set this up from another phone, people using it will be cut off.');
+        expect(html).toContain('Set up from another phone? Deleting it cuts off its people.');
         expect(html).not.toContain('MISSING:');
     });
 
-    it('the sheet states the rule once, and the list opens from the relay list when a token is stored', () => {
-        // Shortened (C7.1): one line.
-        expect(EN['pub.account.rule']).toBe('Daal only deletes servers it made.');
-        expect(accountSheetSource.match(/pub\.account\.rule/g)?.length).toBe(1);
+    it('the sheet has no rule line (CALM-TEXT), and the list opens from the relay list when a token is stored', () => {
+        // The list holds only what Daal may delete; what it will not has no tick box.
+        expect(EN['pub.account.rule']).toBeUndefined();
+        expect(accountSheetSource).not.toMatch(/pub\.account\.rule/);
         expect(listSource).toContain("o.has_cloud_token === true");
         expect(listSource).toContain('<AccountCheckSheet');
     });
@@ -557,7 +563,7 @@ describe('D2 renew everyone', () => {
         expect(renewBannerVisible(op, { people_missing: 1, everyone_missing: false }, false)).toBe(true);
         expect(renewBannerVisible(op, { people_missing: 0, everyone_missing: true }, false)).toBe(true);
         expect(renewBannerVisible({ status: 'rebuild_failed', people_needing_renewal: 3 }, null, true)).toBe(false);
-        expect(EN['pub.renew.banner']).toBe('The server is new, so the files you gave people stopped working.');
+        expect(EN['pub.renew.banner']).toBe('Everyone needs a new file.');
     });
 
     it('the banner claims "the server is new" only after a rebuild; a health finding says how many', () => {
@@ -576,9 +582,8 @@ describe('D2 renew everyone', () => {
         }
     });
 
-    it('the confirm names only people whose access was not removed, and says removed stay removed', () => {
+    it('the confirm names only people whose access was not removed', () => {
         expect(renewTargets([person(1), person(2, { revoked_at_unix: 5 }), person(3)]).map((r) => r.id)).toEqual([1, 3]);
-        expect(EN['pub.renew.removed_stay_removed']).toBe('People you removed stay removed.');
     });
 
     it('a done row has one "Send…" (the send sheet holds share, QR, copy, save); a failed row says why in plain words', () => {
@@ -590,8 +595,24 @@ describe('D2 renew everyone', () => {
         const failed = renderToStaticMarkup(<RenewResultRow t={t} item={rep.items[2]} send={send} />);
         expect(failed).toContain('The relay has no room for more people.');
         expect(failed).not.toContain(t('pub.send.open'));
-        // The raw text sits in Details only.
-        expect(failed.indexOf('mgmt: 507')).toBeGreaterThan(failed.indexOf('<details'));
+        // The raw text is not on the row: it sits in the sheet's one Details, last.
+        expect(failed).not.toContain('mgmt: 507');
+        const sheet = renderToStaticMarkup(
+            <DensityProvider>
+                <RenewSheet
+                    t={t}
+                    operatorId={1}
+                    recipients={[]}
+                    hasEveryoneFile
+                    renew={async () => rep}
+                    send={send}
+                    onClose={() => {}}
+                    initialReport={rep}
+                />
+            </DensityProvider>,
+        );
+        expect(sheet.indexOf('mgmt: 507')).toBeGreaterThan(sheet.indexOf('<details'));
+        expect(sheet.split('<details').length - 1).toBe(1);
     });
 
     it('every status and reason has a sentence', () => {
@@ -615,8 +636,9 @@ describe('D2 renew everyone', () => {
     });
 
     it('after a rebuild the per-person instruction is gone and the renew button is offered', () => {
-        const done = rebuildSource.slice(rebuildSource.indexOf("t('pub.danger.rebuild.done.body')"));
-        expect(done.slice(0, 900)).not.toContain('pub.danger.rebuild.done.by_hand');
+        // CALM-TEXT: the result's one line is the renew line.
+        expect(rebuildSource.indexOf("t('pub.renew.after_rebuild')")).toBeGreaterThan(0);
+        expect(rebuildSource).not.toContain('pub.danger.rebuild.done.by_hand');
         expect(rebuildSource).toContain("t('pub.renew.action')");
         expect(pageSource).toContain('Wizard.renewEveryone(operatorId)');
     });
@@ -636,7 +658,7 @@ describe('D3 health check', () => {
         expect(relayLook({ status: 'provisioned', has_signed_sbp: true }, null).tone).not.toBe('good');
     });
 
-    it('lines are plain words, ways named by plain name, never the protocol token', () => {
+    it('lines are plain words, ways named as on every other screen, never the raw token', () => {
         const h = healthFixture({
             ways: [
                 { family: 'vless-reality', state: 'answers' },
@@ -653,24 +675,29 @@ describe('D3 health check', () => {
                 <HealthPanel t={t} health={h} busy={false} failed={null} now={h.checked_at_unix} onCheck={() => {}} />
             </DensityProvider>,
         );
-        for (const raw of ['vless', 'reality', 'naive', 'tuic', 'mystery-proto']) {
+        // Way names are data (pattern 3.1); the family token never shows.
+        for (const raw of ['vless-reality', 'mystery-proto', 'pub.health']) {
             expect(html.toLowerCase()).not.toContain(raw);
         }
+        expect(html).toContain(`${EN['pub.health.family.naive']}: answered as a different server`);
+        expect(html).toContain(EN['pub.health.way.no_answer'].replace('{name}', EN['pub.health.family.other']));
         // Only what failed is on the card (C7.2 §3); the rest is in Details.
-        expect(html).toContain('answered as a different server');
-        expect(html).not.toContain("can&#x27;t be tested from this phone");
+        expect(html).not.toContain(EN['pub.health.way.not_testable_here'].replace('{name}', EN['pub.health.family.tuic']));
         expect(html).toContain(EN['pub.health.keys_changed'].replace(/'/g, '&#x27;'));
-        expect(html).toContain('2 of the people you gave files to are not on the server');
+        // No banner above: the card says the banner's own sentence.
+        expect(html).toContain(EN['pub.renew.banner.missing'].replace('{n}', '2'));
         expect(html).toContain(`>${EN['pub.relays.status.partly']}<`);
-        // The hedge, always, once (MUST KEEP 7); the long limit behind "Why".
+        // The hedge, once, under "Partly working" (pattern 3.4).
         // ("this phone" on a phone, "this computer" on a computer.)
         const hedges = ['pub.health.hedge', 'pub.health.hedge_desktop'].map(
             (k) => html.split(EN[k].replace(/'/g, '&#x27;')).length - 1,
         );
         expect(hedges[0] + hedges[1]).toBe(1);
-        expect(EN['pub.health.hedge_desktop']).toMatch(/^As far as this computer can tell\. It can't see blocking inside Iran\.$/);
-        expect(html).toContain(EN['pub.health.why'].replace(/'/g, '&#x27;'));
-        expect(EN['pub.health.limits']).toMatch(/Nobody outside the country/);
+        expect(EN['pub.health.hedge_desktop']).toBe("This computer can't see blocking inside Iran.");
+        // One fold, "Details", closed: the limit is inside it, not on the card.
+        expect(html).toContain('data-button="health-details"');
+        expect(html).not.toContain('data-button="health-why"');
+        expect(html).not.toContain(EN['pub.health.limits'].replace(/'/g, '&#x27;'));
         // A working relay lists no checklist on the card at all.
         const ok = renderToStaticMarkup(
             <DensityProvider>
@@ -679,6 +706,67 @@ describe('D3 health check', () => {
         );
         expect(ok).not.toContain('data-testid="health-failing"');
         expect(ok).toContain(`>${EN['pub.relays.status.working']}<`);
+        expect(ok).toContain('data-testid="health-hedge"');
+    });
+
+    it('the hedge shows under every badge, also with no check yet (MUST KEEP 7)', () => {
+        const draw = (h: RelayHealth | null) =>
+            renderToStaticMarkup(
+                <DensityProvider>
+                    <HealthPanel t={t} health={h} busy={false} failed={null} now={nowUnix()} onCheck={() => {}} />
+                </DensityProvider>,
+            );
+        expect(draw(healthFixture({ overall: 'working' }))).toContain('data-testid="health-hedge"');
+        expect(draw(healthFixture({ overall: 'partly' }))).toContain('data-testid="health-hedge"');
+        expect(draw(healthFixture({ overall: 'not_working', management: 'no_answer' }))).toContain('data-testid="health-hedge"');
+        expect(draw(healthFixture({ overall: 'unknown' }))).toContain('data-testid="health-hedge"');
+        expect(draw(null)).toContain('data-testid="health-hedge"');
+    });
+
+    it('two or more ways that do not answer are one count line; one is its own line', () => {
+        const ways = (n: number) =>
+            ['vless-reality', 'websocket-tls', 'naive', 'hysteria2'].slice(0, n).map((family) => ({ family, state: 'no_answer' as const }));
+        const four = failingLines(healthLines(t, healthFixture({ overall: 'not_working', management: 'no_answer', ways: ways(4) })));
+        expect(four.filter((l) => l.key === 'pub.health.way.no_answer')).toEqual([]);
+        expect(four.find((l) => l.key === 'pub.health.ways_no_answer')?.n).toBe(4);
+        expect(four.map((l) => l.key)).toContain('pub.health.mgmt.no_answer');
+        // Details still names each way.
+        expect(healthLines(t, healthFixture({ ways: ways(4) })).filter((l) => l.key === 'pub.health.way.no_answer')).toHaveLength(4);
+        const one = failingLines(healthLines(t, healthFixture({ overall: 'partly', ways: ways(1) })));
+        expect(one.map((l) => l.key)).toEqual(['pub.health.way.no_answer']);
+    });
+
+    it('the card leaves out a missing line only while the banner above says that same line', () => {
+        const both = healthLines(t, healthFixture({ overall: 'partly', people_missing: 2, everyone_missing: true }));
+        const keys = (banner?: string) => failingLines(both, banner).map((l) => l.key);
+        // No banner (another notice has the place): both lines.
+        expect(keys()).toEqual(['pub.renew.banner.missing', 'pub.renew.banner.everyone_missing']);
+        // "Everyone needs a new file.": neither.
+        expect(keys('pub.renew.banner')).toEqual([]);
+        // The people count: the file for everyone is not in it, so its line stays (floor 4).
+        expect(keys('pub.renew.banner.missing')).toEqual(['pub.renew.banner.everyone_missing']);
+        const one = healthLines(t, healthFixture({ overall: 'partly', people_missing: 1, everyone_missing: true }));
+        expect(failingLines(one, 'pub.renew.banner.missing_one').map((l) => l.key)).toEqual(['pub.renew.banner.everyone_missing']);
+        // Only the shared file missing, and the banner says it: no line.
+        const shared = healthLines(t, healthFixture({ overall: 'partly', everyone_missing: true }));
+        expect(failingLines(shared, 'pub.renew.banner.everyone_missing')).toEqual([]);
+        expect(bannerSays('pub.renew.banner.everyone_missing', 'pub.renew.banner.missing')).toBe(false);
+        // On the page: banner "2 people need a new file." and the card's shared-file line.
+        const html = renderToStaticMarkup(
+            <DensityProvider>
+                <HealthPanel
+                    t={t}
+                    health={healthFixture({ overall: 'partly', people_missing: 2, everyone_missing: true })}
+                    busy={false}
+                    failed={null}
+                    now={nowUnix()}
+                    onCheck={() => {}}
+                    bannerKey="pub.renew.banner.missing"
+                />
+            </DensityProvider>,
+        );
+        expect(html).toContain(EN['pub.renew.banner.everyone_missing']);
+        expect(html).not.toContain(EN['pub.renew.banner.missing'].replace('{n}', '2'));
     });
 
     it('keys_changed is serious; the address hint gets its own sentence', () => {
@@ -766,9 +854,9 @@ describe('D4 delete releases every reserved address', () => {
 
     it('one line per address; a failed release offers Try again', () => {
         const html = renderToStaticMarkup(<AddressLines t={t} addresses={addrs} onRetry={() => {}} />);
-        expect(html).toContain('Address 198.51.100.1 released, it no longer costs money.');
-        expect(html).toContain('Address 198.51.100.2 is still reserved and still costs money.');
-        expect(html).toContain('You reserved 198.51.100.3 yourself');
+        expect(html).toContain('Address 198.51.100.1 given back.');
+        expect(html).toContain('Address 198.51.100.2 still costs money.');
+        expect(html).toContain('Address 198.51.100.3 is not Daal&#x27;s and still costs money.');
         expect(html).toContain(EN['pub.relays.destroy.addr.retry']);
         const clean = renderToStaticMarkup(<AddressLines t={t} addresses={[addrs[0], addrs[2]]} onRetry={() => {}} />);
         expect(clean).not.toContain(EN['pub.relays.destroy.addr.retry']);
@@ -783,7 +871,7 @@ describe('D4 delete releases every reserved address', () => {
 
     it('a relay card with unreleased addresses names them with Try again', () => {
         const html = renderToStaticMarkup(<UnreleasedAddresses t={t} ips={['198.51.100.9']} onRetry={() => {}} />);
-        expect(html).toContain('198.51.100.9 is still reserved');
+        expect(html).toContain('Address 198.51.100.9 still costs money.');
         expect(html).toContain(EN['pub.relays.destroy.addr.retry']);
         // A working relay gets no button at all: its delete would take
         // the live server and everyone on it.
@@ -826,8 +914,13 @@ describe('D4 delete releases every reserved address', () => {
     });
 
     it('provider warnings are under Details only', () => {
+        // The result has one Details, last; the warnings sit inside it.
+        const open = listSource.indexOf('dataButton="destroy-report-details"');
         const i = listSource.indexOf('(report.warnings ?? []).length > 0');
-        expect(listSource.slice(i, i + 200)).toContain('<WhatIsThis');
+        const close = listSource.indexOf('</WhatIsThis>', open);
+        expect(open).toBeGreaterThan(0);
+        expect(i).toBeGreaterThan(open);
+        expect(i).toBeLessThan(close);
     });
 
     it('each address code has a sentence', () => {
@@ -854,11 +947,12 @@ describe('D5 one person as QR or text', () => {
         expect(qrErrorBody(t, 'recipient:4', 'E_FILE_MISSING: gone')).not.toContain('Make the file');
     });
 
-    it('the copy note says only that person can open it', () => {
-        // MUST KEEP 17, on the toast and on the send sheet.
-        expect(EN['pub.person.copied']).toContain("Only {name}'s phone can open it.");
-        expect(EN['pub.send.only']).toBe("Only {name}'s phone can open it.");
-        expect(FA['pub.send.only']).toContain('{name}');
+    it('a person\'s send sheet has no reassurance line; the toast is "Copied"', () => {
+        // The title names whose file it is (OE2-10); the toast says what
+        // happened and nothing else (CALM-TEXT pattern 1.4).
+        expect(EN['pub.person.copied']).toBe('Copied');
+        expect(EN['pub.send.only']).toBeUndefined();
+        expect(FA['pub.send.only']).toBeUndefined();
     });
 });
 
@@ -914,14 +1008,15 @@ describe('error codes and copy', () => {
         const computed: string[] = [];
         for (const s of STATES) {
             const v = recoveryView(recoveryFixture(s));
-            computed.push(v.titleKey, ...v.bodyKeys, ...v.buttons.map(buttonKey));
+            computed.push(v.titleKey, ...v.bodyKeys, ...v.buttons.map((b) => buttonKey(b, s)));
         }
         computed.push(
             recoveryView(null).titleKey,
             recoveryView(recoveryFixture('server_running', { started_at_unix: 0 })).titleKey,
             ...recoveryView(recoveryFixture('server_running', { server_origin: 'yours' })).bodyKeys,
             ...recoveryView(recoveryFixture('server_running', { can_finish_here: false })).bodyKeys,
-            ...[...DESTRUCTIVE].map(confirmKey),
+            ...[...DESTRUCTIVE].map((b) => confirmKey(b)!),
+            ...recoveryView(recoveryFixture('unknown', { check_error: 'custody_locked' })).bodyKeys,
             recoveryView(recoveryFixture('nothing_billing', { billing: 'yes' })).titleKey,
             ...recoveryView(recoveryFixture('nothing_billing', { billing: 'yes' })).bodyKeys,
             cancelBodyKey(recoveryFixture('nothing_billing', { billing: 'yes' })),
@@ -932,7 +1027,7 @@ describe('error codes and copy', () => {
             'pub.relays.destroy.addr.earlier_try',
             'pub.relays.destroy.addr.server_gone_address_left',
             'pub.relays.destroy.addr.retry_ok_some_left',
-            ...[...DESTRUCTIVE].map(buttonKey),
+            ...[...DESTRUCTIVE].map((b) => buttonKey(b)),
             ...['server', 'floating-ip', 'ssh-key', 'firewall', 'x'].map(kindKey),
             ...['offline', 'token_rejected', 'unsupported_provider', 'custody_locked', 'failed'].map((c) =>
                 errorKey(c as never),
@@ -940,7 +1035,7 @@ describe('error codes and copy', () => {
             ...['billing_unused', 'unfinished', 'free_leftovers', 'cannot_tell', 'in_use'].map(
                 (g) => `pub.account.group.${g}`,
             ),
-            ...(['working', 'partly', 'not_working', 'unknown'] as RelayHealth['overall'][]).map(overallKey),
+            'pub.health.ways_no_answer',
             ...(['running', 'starting', 'stopped', 'missing', 'error', 'not_checked'] as RelayHealth['server'][]).map(
                 (s) => serverLineKey(s)!,
             ),
@@ -962,10 +1057,13 @@ describe('error codes and copy', () => {
         );
         for (const k of computed) keys.add(k);
         expect(keys.size).toBeGreaterThan(120);
+        // A way's own name (VLESS Reality, Hysteria 2...) is the same in
+        // Persian; only the fallback "other" is a word to translate.
+        const wayName = (k: string) => k.startsWith('pub.health.family.') && k !== 'pub.health.family.other';
         for (const k of keys) {
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();
-            expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
+            if (!wayName(k)) expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
         }
     });
 });

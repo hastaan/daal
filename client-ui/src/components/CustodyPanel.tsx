@@ -135,13 +135,6 @@ export default function CustodyPanel({ t, locale = 'en' }: Props) {
                 </h2>
                 {badge}
             </div>
-            {level && (
-                // The full sentence for screen readers ("Protected by
-                // secure hardware"); the badge carries the short form.
-                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>
-                    {t(`recipient.address.custody.${level}`)}
-                </span>
-            )}
             {identity && (
                 <div
                     dir="ltr"
@@ -165,7 +158,6 @@ export default function CustodyPanel({ t, locale = 'en' }: Props) {
                     <ListRow
                         dataButton="lock-now"
                         title={t('settings.custody.lock_now')}
-                        subtitle={t('settings.custody.lock_now.help')}
                         onClick={busy || !unlocked ? undefined : () => void onLockNow()}
                     />
                 )}
@@ -246,9 +238,6 @@ function RotateDialog({ t, busy, onCancel, onConfirm }: RotateDialogProps) {
     return (
         <Sheet title={t('settings.custody.rotate.dialog.title')} onClose={close} width={460}>
             <div data-rotate-dialog style={{ display: 'grid', gap: 14, marginBlockStart: 8 }}>
-                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: 'var(--fg)' }}>
-                    {t('settings.custody.rotate.dialog.body')}
-                </p>
                 <label
                     style={{
                         display: 'flex',

@@ -17,8 +17,12 @@
 #                    gate-eval CLI. Output under build/.
 #   package        — copy final artifacts into build/release/ + write
 #                    build/release/manifest.json.
+#   race           — the engine's Go tests under the race detector (core,
+#                    default tags). Heavy: about 10 minutes alone; the
+#                    nightly CI job runs it.
 #   release-check  — verify ABI=72 (EXPECTED_ABI), engine version unchanged, spec_version=4,
-#                    no forbidden imports, working tree clean.
+#                    no forbidden imports, working tree clean. A wrong
+#                    engine symbol count is a failure.
 #   manifest       — print the manifest JSON to stdout (no build).
 #   help           — print this list.
 #
@@ -46,9 +50,18 @@
 #                                  optional build toolchains to warnings.
 #   DAAL_RELEASE_STRICT=1          make release-check fail on dirty tree or
 #                                  missing ABI binary.
+#   DAAL_GATE=1                    a gate run (the pre-push hook sets it; CI
+#                                  counts as one too): no cargo, failed Rust
+#                                  fixture regeneration, a missing Android
+#                                  JVM test script and a missing engine for
+#                                  the ABI count are failures, not warnings.
 #   DAAL_TAURI_BUNDLES=<list>      override desktop bundle target(s). Defaults
 #                                  to "deb" on Linux because AppImage needs a
 #                                  less restricted host filesystem.
+#   DAAL_REQUIRE_RELAY_ARTIFACTS=1 make the real sing-box parser checks fail,
+#                                  not skip, when dist-release/ is missing.
+#                                  Set for you in CI and whenever
+#                                  dist-release/$RELAY_ARTIFACTS is present.
 #
 set -euo pipefail
 
@@ -80,6 +93,10 @@ if [[ -x "$CARGO_BIN" ]]; then
   export PATH="$(dirname "$CARGO_BIN"):$PATH"
 fi
 
+# The relay release whose files the real-parser tests read from
+# dist-release/. The Go tests name the same folder; change both together.
+RELAY_ARTIFACTS="relay-v1.6.0"
+
 # --- Output dirs.
 BUILD_DIR="$REPO_ROOT/build"
 RELEASE_DIR="$BUILD_DIR/release"
@@ -97,6 +114,21 @@ ok()   { printf "${C_GREEN}[ ok  ]${C_RESET} %s\n" "$*"; }
 warn() { printf "${C_YELLOW}[warn ]${C_RESET} %s\n" "$*"; }
 err()  { printf "${C_RED}[FAIL ]${C_RESET} %s\n" "$*" >&2; }
 hr()   { printf "%s\n" "${C_DIM}--------------------------------------------------------------${C_RESET}"; }
+
+# A clone does not carry git's hook setting, so a fresh clone pushes with
+# every local gate switched off and nothing says so. Say so. CI runs the
+# hook itself and has no use for the setting.
+check_hooks_path() {
+  [[ -n "${CI:-}" ]] && return 0
+  local hp
+  hp="$(git -C "$REPO_ROOT" config --get core.hooksPath 2>/dev/null || true)"
+  if [[ "$hp" == "tools/hooks" || "$hp" == "$REPO_ROOT/tools/hooks" ]]; then
+    return 0
+  fi
+  warn "git hooks are OFF in this clone: a push runs none of the checks in tools/hooks/pre-push."
+  warn "Turn them on once with: git config core.hooksPath tools/hooks"
+  return 1
+}
 
 read_version() {
   if [[ ! -f "$REPO_ROOT/VERSION" ]]; then
@@ -155,6 +187,9 @@ cmd_doctor() {
 
   if command -v git >/dev/null 2>&1; then
     ok  "git     $(git --version | awk '{print $3}')"
+    if check_hooks_path; then
+      ok  "hooks   core.hooksPath = tools/hooks (the pre-push gate runs)"
+    fi
   else
     err "git     MISSING"
     fail=1
@@ -169,12 +204,49 @@ cmd_doctor() {
   return 0
 }
 
+# Run `go test` in a folder for a step that picks its tests by name. When
+# no test matches, go prints "[no tests to run]" and exits 0, so a renamed
+# or deleted test would turn the step into a quiet skip. Here that output
+# is a failure. Variables set in front of the call reach go.
+go_test_named() {
+  local dir="$1"; shift
+  local out rc=0
+  out="$(mktemp)" || return 1
+  ( cd "$dir" && "$GO_BIN" test "$@" ) 2>&1 | tee "$out" || rc=$?
+  if [[ "$rc" -eq 0 ]] && grep -q 'no tests to run' "$out"; then
+    err "go test $*: no test has this name any more, so nothing ran"
+    rc=1
+  fi
+  rm -f "$out"
+  return "$rc"
+}
+
+# A gate run: CI, or the pre-push hook (it sets DAAL_GATE=1). There a
+# missing tool that would drop a whole group of tests is a failure, not a
+# warning: a new clone without Rust would otherwise push on a green hook
+# with no Rust test and no ABI count.
+is_gate_run() { [[ -n "${CI:-}" || "${DAAL_GATE:-0}" == "1" ]]; }
+
 # --- Subcommand: test.
 # Goes module-by-module so a single failure doesn't mask the rest.
 cmd_test() {
   log "Daal test (Go modules + Rust bundle parity)"
   hr
   local fail=0
+  check_hooks_path || true
+
+  # The real sing-box parser checks (cmd/daal-relay-mgmt, publisher) read
+  # the relay's own binaries from dist-release/. Where those are present,
+  # and always in CI, the tests must run: a missing file fails them
+  # instead of skipping in silence. Where they are absent on a developer
+  # machine, say so here, because `go test` prints nothing for a skip.
+  if [[ -d "$REPO_ROOT/dist-release/$RELAY_ARTIFACTS" || -n "${CI:-}" ]]; then
+    export DAAL_REQUIRE_RELAY_ARTIFACTS=1
+  fi
+  if [[ "${DAAL_REQUIRE_RELAY_ARTIFACTS:-0}" != "1" ]]; then
+    warn "dist-release/$RELAY_ARTIFACTS is missing: the real sing-box parser checks will be SKIPPED. This is NOT a pass."
+    warn "Fetch it with: gh release download $RELAY_ARTIFACTS --dir dist-release/$RELAY_ARTIFACTS"
+  fi
 
   # Core engineering modules. Soak rigs (cmd/daal-soak-engine*)
   # are excluded by default — they're test-only harnesses that
@@ -192,6 +264,11 @@ cmd_test() {
     # that nothing shippable depends on the lab rig, and validate the
     # rig's scenario/family declarations. The rig itself is `./daal e2e`.
     "test-rigs/worldbox/driver"
+    # The two older rig drivers. Nothing runs these rigs any more, but
+    # their packages hold tests (probe parsing, soak thresholds, the
+    # signature checks of the old distribution drill) that nothing ran.
+    "test-rigs/censor-lab/lab-driver"
+    "test-rigs/distribution-failure/soak-driver"
   )
   if [[ "$TEST_SOAK" == "1" ]]; then
     go_modules+=(
@@ -238,10 +315,45 @@ cmd_test() {
       # `replace`, a route switch on Android loses about half of all
       # packets while the engine says Connected.
       log "go test -tags singbox,with_gvisor ./engine -run TestSingTunDetach ($m)"
-      if ( cd "$REPO_ROOT/$m" && "$GO_BIN" test -tags singbox,with_gvisor ./engine -run TestSingTunDetach -count=1 ); then
+      if go_test_named "$REPO_ROOT/$m" -tags singbox,with_gvisor ./engine -run TestSingTunDetach -count=1; then
         ok "$m (sing-tun detach)"
       else
         err "$m: the linked sing-tun does not stop a closed instance's packet reader"
+        fail=1
+      fi
+      # The naive family rides Cronet, which every shipped engine links
+      # (with_naive_outbound, with_purego) and no run above does. One test
+      # lives there: a side probe beside a running naive tunnel. The
+      # library comes from the module cache, at the version the engine's
+      # go.mod pins (no network); the rig finds it the same way. The test
+      # fails, not skips, when it cannot load it.
+      local cronet_dir
+      cronet_dir="$(cd "$REPO_ROOT/$m" && "$GO_BIN" list -m -f '{{.Dir}}' "github.com/sagernet/cronet-go/lib/linux_$("$GO_BIN" env GOARCH)" 2>/dev/null || true)"
+      if [[ "$(uname -s)" != Linux* ]]; then
+        warn "$m (naive side probe): SKIPPED, the Cronet library here is for Linux only. This is NOT a pass."
+      elif [[ -z "$cronet_dir" || ! -f "$cronet_dir/libcronet.so" ]]; then
+        err "$m: no libcronet.so in the Go module cache; run 'go mod download' once in core"
+        fail=1
+      else
+        log "go test -tags singbox,with_naive_outbound,with_purego ./engine -run TestNaiveSideProbe ($m)"
+        if LD_LIBRARY_PATH="$cronet_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" DAAL_REQUIRE_CRONET=1 \
+             go_test_named "$REPO_ROOT/$m" -tags singbox,with_naive_outbound,with_purego ./engine -run TestNaiveSideProbe -count=1; then
+          ok "$m (naive side probe)"
+        else
+          err "$m: the naive side probe test failed"
+          fail=1
+        fi
+      fi
+      # REALITY through the ClientHello split (core/desync) needs uTLS,
+      # which every shipped engine links (with_utls) and no run above
+      # does. These are the only unit tests that a REALITY route still
+      # connects when the desync tricks cut its first packet; without
+      # this step they ran nowhere.
+      log "go test -tags singbox,with_utls ./desync -run TestRealityThroughDesync ($m)"
+      if go_test_named "$REPO_ROOT/$m" -tags singbox,with_utls ./desync -run TestRealityThroughDesync -count=1; then
+        ok "$m (REALITY through the desync split)"
+      else
+        err "$m: a REALITY route no longer connects through the desync split"
         fail=1
       fi
     fi
@@ -252,11 +364,17 @@ cmd_test() {
     # against the current Go fixture generator output.
     if [[ -f "$REPO_ROOT/bundle/go/cmd/bundle-rs-fixtures/main.go" ]]; then
       log "regenerating bundle-rs fixtures"
-      ( cd "$REPO_ROOT/bundle/go" \
-        && "$GO_BIN" run ./cmd/bundle-rs-fixtures \
-             -out "$REPO_ROOT/client-shell/tauri/bundle-rs/tests/fixtures" ) \
-        && ok "fixtures regenerated" \
-        || warn "fixture regeneration failed; bundle-rs tests may fail"
+      if ( cd "$REPO_ROOT/bundle/go" \
+           && "$GO_BIN" run ./cmd/bundle-rs-fixtures \
+                -out "$REPO_ROOT/client-shell/tauri/bundle-rs/tests/fixtures" ); then
+        ok "fixtures regenerated"
+      elif is_gate_run; then
+        # Parity would then run on old fixtures and could pass.
+        err "fixture regeneration failed; the Go/Rust parity run would check old fixtures"
+        fail=1
+      else
+        warn "fixture regeneration failed; bundle-rs tests may fail"
+      fi
     fi
     log "cargo test (client-shell/tauri bundle-rs)"
     if ( cd "$REPO_ROOT/client-shell/tauri" && "$CARGO_BIN" test -p bundle-rs ); then
@@ -268,6 +386,15 @@ cmd_test() {
         err "bundle-rs: tests failed"
         fail=1
       fi
+    fi
+    # The two small crates of the workspace: the recipient's address
+    # format and the desktop TUN helper. Their tests ran nowhere.
+    log "cargo test (client-shell/tauri daal-recipient-addr, daal-tun-helper)"
+    if ( cd "$REPO_ROOT/client-shell/tauri" && "$CARGO_BIN" test -p daal-recipient-addr -p daal-tun-helper ); then
+      ok "daal-recipient-addr, daal-tun-helper"
+    else
+      err "daal-recipient-addr / daal-tun-helper: tests failed"
+      fail=1
     fi
     # daal-desktop-core: the engine wrapper, the command log and the
     # "a failed engine_init leaves a usable process" test. That last one
@@ -317,8 +444,11 @@ cmd_test() {
       err "could not build daal-deploy / fakeworld for the daal-wizard end-to-end tests"
       fail=1
     fi
+  elif is_gate_run; then
+    err "no cargo (or no client-shell/tauri): the Rust tests, the Go/Rust parity run and the test engine were NOT built or run"
+    fail=1
   else
-    warn "skip Rust tests (no cargo)"
+    warn "skip Rust tests (no cargo). This is NOT a pass."
   fi
 
   # The Android VPN service's decisions at a connect, a route switch and
@@ -342,6 +472,11 @@ cmd_test() {
           fi ;;
       *)  err "android service (JVM): tests failed"; fail=1 ;;
     esac
+  elif is_gate_run; then
+    err "tools/test-android-jvm.sh is missing or not executable: the Android service tests did not run"
+    fail=1
+  else
+    warn "tools/test-android-jvm.sh is missing or not executable: the Android service tests did NOT run"
   fi
 
   hr
@@ -376,6 +511,27 @@ cmd_e2e() {
     2)  err "e2e: the rig itself did not run (a world is broken — see above); Daal was not judged"; return 1 ;;
     *)  err "e2e: unexpected red checks (or a known finding that no longer reproduces) — see above"; return 1 ;;
   esac
+}
+
+# --- Subcommand: race.
+# The engine runs two routes, switches, probes and refreshes at once. A
+# data race there is the kind of bug a family test finds at random, and
+# no gate ran the race detector. This is heavy (the race build of core is
+# large); on the laptop run it alone, through tools/heavy.sh. The nightly
+# CI job runs it.
+#
+# Default tags only. Under `-tags singbox` a race inside the upstream
+# sing-mux library fires in an older engine test (backlog MP-41); that is
+# not ours to fix, so that run is not part of this verb.
+cmd_race() {
+  log "Daal race (go test -race ./... in core)"
+  hr
+  if ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" test -race -count=1 ./... ); then
+    ok "race: core is clean under the race detector"
+    return 0
+  fi
+  err "race: the race detector or a test failed in core (see above)"
+  return 1
 }
 
 # --- Subcommand: build.
@@ -512,6 +668,7 @@ cmd_release_check() {
   log "Daal release-check (static invariants)"
   hr
   local fail=0
+  check_hooks_path || true
 
   # 1. Engine version string in source.
   log "engine version string"
@@ -564,26 +721,48 @@ cmd_release_check() {
     warn "could not auto-confirm spec_version=$EXPECTED_SPEC_VERSION (manual review recommended)"
   fi
 
-  # 6. ABI sanity (count engine_* exported C symbols if engine binary present).
+  # 6. ABI sanity: count the engine_* exported C symbols in the engines
+  # this script builds (build/ from `./daal build`, build/test/ from
+  # `./daal test`). File times do not say which tree an engine came from
+  # (`go build -o` leaves an up-to-date output alone), so the newer one is
+  # not picked. The pre-push hook (DAAL_GATE=1) runs `./daal test` just
+  # before this, so there only build/test/ is counted: it is the engine of
+  # the tree being pushed, and an old build/ from another branch says
+  # nothing about it. Anywhere else every engine present is counted. A
+  # count that differs from EXPECTED_ABI is a failure: the app looks each
+  # call up by name, and a missing one breaks a screen on the phone, not
+  # here.
   log "ABI symbol count"
-  local engine_so="$BUILD_DIR/libdaalcore.so"
-  if [[ -f "$engine_so" ]] && command -v nm >/dev/null 2>&1; then
-    local n
-    n="$(nm -D --defined-only "$engine_so" 2>/dev/null | grep -c ' T engine_' || true)"
-    if [[ "$n" -eq "$EXPECTED_ABI" ]]; then
-      ok "ABI engine_* symbol count: $n (matches $EXPECTED_ABI)"
-    elif [[ "$n" -gt 0 ]]; then
-      warn "ABI engine_* symbol count: $n (expected $EXPECTED_ABI; documented value)"
-    else
-      warn "ABI symbol count: 0 (binary may not export engine_* in this build mode)"
-    fi
+  local engine_so engines=()
+  if [[ "${DAAL_GATE:-0}" == "1" ]]; then
+    [[ -f "$BUILD_DIR/test/libdaalcore.so" ]] && engines+=("$BUILD_DIR/test/libdaalcore.so")
   else
-    if [[ "$RELEASE_STRICT" == "1" ]]; then
-      err "engine binary not built; cannot verify ABI symbol count in strict mode"
+    for engine_so in "$BUILD_DIR/libdaalcore.so" "$BUILD_DIR/test/libdaalcore.so"; do
+      [[ -f "$engine_so" ]] && engines+=("$engine_so")
+    done
+  fi
+  if (( ${#engines[@]} == 0 )); then
+    if [[ "$RELEASE_STRICT" == "1" ]] || is_gate_run; then
+      err "engine binary not built; cannot verify the ABI symbol count (run ./daal test or ./daal build first)"
       fail=1
     else
-      warn "engine binary not built; skipping ABI symbol count (run ./daal build first)"
+      warn "engine binary not built; skipping ABI symbol count (run ./daal build first). This is NOT a pass."
     fi
+  elif ! command -v nm >/dev/null 2>&1; then
+    # An engine is there but nothing can count it: never a pass.
+    err "nm is not installed (binutils): cannot count the ABI symbols of the engine that is built"
+    fail=1
+  else
+    local n
+    for engine_so in "${engines[@]}"; do
+      n="$(nm -D --defined-only "$engine_so" 2>/dev/null | grep -c ' T engine_' || true)"
+      if [[ "$n" -eq "$EXPECTED_ABI" ]]; then
+        ok "ABI engine_* symbol count: $n (matches $EXPECTED_ABI) in ${engine_so#$REPO_ROOT/}"
+      else
+        err "ABI engine_* symbol count: $n in ${engine_so#$REPO_ROOT/}, expected $EXPECTED_ABI (rebuild it, or delete it if it came from another branch)"
+        fail=1
+      fi
+    done
   fi
 
   # 7. Working tree dirtiness.
@@ -611,7 +790,7 @@ cmd_release_check() {
 }
 
 cmd_help() {
-  sed -n '2,35p' "$0"
+  sed -n '2,59p' "$0"
 }
 
 main() {
@@ -625,6 +804,7 @@ main() {
     package)       cmd_package "$@" ;;
     manifest)      cmd_manifest "$@" ;;
     release-check) cmd_release_check "$@" ;;
+    race)          cmd_race "$@" ;;
     help|-h|--help) cmd_help ;;
     *)
       err "unknown subcommand: $sub"

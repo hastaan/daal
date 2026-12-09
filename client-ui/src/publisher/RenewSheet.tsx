@@ -1,5 +1,5 @@
-// RenewSheet — confirm, progress and per-person result for "Renew
-// everyone's files" (D2). Rules in renew.ts.
+// RenewSheet: confirm, progress and per-person result for "New files
+// for everyone" (D2). Rules in renew.ts.
 
 import { useEffect, useState } from 'react';
 import type { UnlistenFn } from '@tauri-apps/api/event';
@@ -23,6 +23,8 @@ import {
 } from './renew';
 import type { RenewBannerText, RenewProgress } from './renew';
 import { settleReport } from './restoreSettle';
+import { num, useLocale } from './ui';
+import { countKey } from './backup';
 
 const BODY: React.CSSProperties = { fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 };
 const SUB: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 };
@@ -47,13 +49,15 @@ export function RenewBanner({
     /** From `renewBannerText`: what the banner may truthfully claim. */
     text?: RenewBannerText;
 }) {
+    const locale = useLocale();
     return (
         <Card style={{ border: '1px solid var(--gold)' }}>
             <div style={{ display: 'grid', gap: 8 }} data-testid="renew-banner">
-                <div style={{ ...BODY, fontWeight: 600 }}>{t(text.key).replace('{n}', String(text.n))}</div>
-                <div style={SUB}>{t('pub.renew.banner.line')}</div>
+                <div style={{ ...BODY, fontWeight: 600 }}>{t(text.key).replace('{n}', num(locale, text.n))}</div>
                 <div>
-                    <Button onClick={onRenew}>{t('pub.renew.action')}</Button>
+                    <Button onClick={onRenew} dataButton="renew-banner">
+                        {t('pub.renew.action')}
+                    </Button>
                 </div>
             </div>
         </Card>
@@ -111,13 +115,6 @@ export function RenewResultRow({
                     </Button>
                 </div>
             )}
-            {item.detail && (
-                <WhatIsThis label={t('pub.fb.details')}>
-                    <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-                        {item.detail}
-                    </div>
-                </WhatIsThis>
-            )}
         </div>
     );
 }
@@ -149,6 +146,7 @@ export function RenewSheet({
      *  result is not "all done". */
     waiting?: RestoreUnsettledPerson[];
 }) {
+    const locale = useLocale();
     const [busy, setBusy] = useState(false);
     const [report, setReport] = useState<RenewReport | null>(initialReport ?? null);
     const [failure, setFailure] = useState<{ message: string; detail: string } | null>(null);
@@ -230,9 +228,11 @@ export function RenewSheet({
             <div style={{ display: 'grid', gap: 10 }}>
                 {!report && (
                     <>
-                        <div style={BODY}>
-                            {t('pub.renew.confirm.body').replace('{n}', String(people.length))}
-                        </div>
+                        {people.length > 0 && (
+                            <div style={BODY}>
+                                {countKey(t, 'pub.renew.confirm.body', people.length).replace('{n}', num(locale, people.length))}
+                            </div>
+                        )}
                         <ul style={{ margin: 0, paddingInlineStart: 18, display: 'grid', gap: 4 }}>
                             {people.map((r) => (
                                 <li key={r.id} style={BODY}>
@@ -263,20 +263,13 @@ export function RenewSheet({
                                 </li>
                             )}
                         </ul>
-                        {asked.length > 0 && (
-                            <div style={SUB} data-testid="renew-waiting-line">
-                                {t('pub.renew.waiting_line')}
-                            </div>
-                        )}
-                        <div style={SUB}>{t('pub.renew.removed_stay_removed')}</div>
-                        <div style={SUB}>{t('pub.renew.safe_twice')}</div>
                     </>
                 )}
 
                 {failure && (
                     <div style={{ display: 'grid', gap: 6 }}>
                         <div style={{ ...BODY, color: 'var(--red)' }}>{failure.message}</div>
-                        <WhatIsThis label={t('pub.fb.details')}>
+                        <WhatIsThis label={t('ui.details')}>
                             <div dir="ltr">{failure.detail}</div>
                         </WhatIsThis>
                     </div>
@@ -284,15 +277,33 @@ export function RenewSheet({
 
                 {shown && (
                     <>
-                        <div style={BODY} data-testid="renew-result-line">
-                            {t(renewResultKey(shown))}
-                        </div>
-                        <div style={SUB}>{t('pub.renew.result.hand_over')}</div>
+                        {/* All made: no line; the rows and their "Send…"
+                            are the step. */}
+                        {renewResultKey(shown) !== '' && (
+                            <div style={BODY} data-testid="renew-result-line">
+                                {t(renewResultKey(shown))}
+                            </div>
+                        )}
                         <div data-testid="renew-results">
                             {rows.map((i) => (
                                 <RenewResultRow key={progressKey(i.recipient_id)} t={t} item={i} send={send} />
                             ))}
                         </div>
+                        {/* One Details, last: each row's raw text with its name. */}
+                        {rows.some((i) => i.detail) && (
+                            <WhatIsThis label={t('ui.details')} dataButton="renew-details">
+                                {rows
+                                    .filter((i) => i.detail)
+                                    .map((i) => (
+                                        <div key={progressKey(i.recipient_id)} style={{ fontSize: 11 }}>
+                                            <div style={SUB}>{itemLabel(t, i)}</div>
+                                            <div dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>
+                                                {i.detail}
+                                            </div>
+                                        </div>
+                                    ))}
+                            </WhatIsThis>
+                        )}
                     </>
                 )}
             </div>

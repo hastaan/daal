@@ -27,6 +27,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"daal/publisher/deploy/freshness"
 )
 
 // Config configures one R2 backend. The wizard supplies these
@@ -85,20 +87,24 @@ func New(cfg Config) (*Backend, error) {
 func (b *Backend) PublicURL() string { return b.cfg.PublicReadURL }
 
 // Put uploads body to R2 via PUT.
+//
+// Failures say how far they got (freshness.NotSent, freshness.Refused):
+// an error from the PUT itself is left unmarked, because the bucket may
+// have stored the object before the answer was lost.
 func (b *Backend) Put(ctx context.Context, body []byte) error {
 	if len(body) == 0 {
-		return errors.New("r2: empty body")
+		return freshness.NotSent(errors.New("r2: empty body"))
 	}
 	if len(b.cfg.SecretAccessKey) == 0 {
-		return errors.New("r2: secret access key required")
+		return freshness.NotSent(errors.New("r2: secret access key required"))
 	}
 	if b.cfg.AccessKeyID == "" {
-		return errors.New("r2: access key id required")
+		return freshness.NotSent(errors.New("r2: access key id required"))
 	}
 	url := fmt.Sprintf("https://%s.r2.cloudflarestorage.com/%s/%s", b.cfg.AccountID, b.cfg.Bucket, b.cfg.ObjectKey)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("r2: build PUT: %w", err)
+		return freshness.NotSent(fmt.Errorf("r2: build PUT: %w", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Amz-Content-Sha256", sha256Hex(body))
@@ -110,7 +116,14 @@ func (b *Backend) Put(ctx context.Context, body []byte) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("r2: PUT status %d: %s", resp.StatusCode, string(preview))
+		err := fmt.Errorf("r2: PUT status %d: %s", resp.StatusCode, string(preview))
+		// Only a 4xx proves the bucket turned the object away. A 5xx
+		// can come from a front after the bucket stored it, so it is
+		// left unmarked: the bucket may hold the object.
+		if resp.StatusCode/100 == 4 {
+			return freshness.Refused(err)
+		}
+		return err
 	}
 	return nil
 }

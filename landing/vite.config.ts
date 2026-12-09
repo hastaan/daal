@@ -20,8 +20,8 @@ const BASE = process.env.VITE_BASE ?? '/daal/';
 // Resolution order per filename:
 //   1. local `dist-release/v<VERSION>/<filename>` — Linux/Android
 //      artifacts built on the dev machine before upload.
-//   2. `gh release view <tag>` JSON — Win/Mac/iOS artifacts built by
-//      AppVeyor and uploaded straight to the release.
+//   2. `gh release view <tag>` JSON — artifacts uploaded to the
+//      release by hand (AppVeyor was removed in wave 2).
 //   3. empty string — UI hides the size pill if missing.
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));

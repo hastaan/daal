@@ -1,0 +1,653 @@
+# English check words: pairs and words that the check warns about and that
+# were judged and kept. One line each: "word word # why" for a pair,
+# "word # why" for a single word.
+#
+# Who judged: a language model, reading the machine-made readings that are
+# in en-check.py. No person has heard these pairs said aloud. A person who
+# speaks English as a second language should read this file before the list
+# is frozen, and strike any pair that still sounds close.
+#
+# How they were judged. Every pair the check printed was read. When the two
+# words could pass for each other on a bad line (lumber / plumber, spring /
+# sprint, geology / zoology, fireman / foreman), one of the two words was
+# taken off the list instead of being written here.
+#
+# A second reader (also a language model, not a person) then read the whole
+# list and this file again. It took 209 more words off the list: words that
+# read as part of the talk, words written two ways, words a learner cannot
+# say, and one word of the closest pairs (violet / violin, poem / poet,
+# hotel / motel / hostel, shirt / skirt, lemon / melon). It put in everyday
+# words, many of them plain plurals (bottles, kittens, schools). A plural
+# is only on the list when its singular is not. The pairs those new words
+# bring are judged here in the same way.
+# What is left are pairs that are one clear consonant apart, two steps
+# apart, or a whole beat longer. The reason on each line says where the two
+# readings differ, in the letters of the readings ("a / b" means the first
+# word has a where the second has b).
+#
+# Why keeping them is safe enough. When the two keys are the same, both
+# phones show the same four words, so a pair here can never cause a wrong
+# "no". A pair only makes a forged key a little easier to pass by ear, and
+# the forger needs all four words to land on such pairs at once.
+
+# --- pairs ---
+actor hectare # W-SOUND: two steps apart or more by the readings: nothing / h; a / e; uh / e
+actor tractor # W-TAIL: 2 sounds (t r) come before it in tractor
+angler antler # W-EDIT: one letter apart on paper only; by ear they differ in ng / n; g / t
+antique intake # W-SOUND: two steps apart or more by the readings: a / i; ee / ay
+apparel barrel # W-SOUND: two steps apart or more by the readings: uh / nothing; p / b
+arcade orchid # W-SOUND: two steps apart or more by the readings: ah / aw; ay / i
+arena aroma # W-SOUND: two steps apart or more by the readings: ee / oh; n / m
+arena runner # W-SOUND: two steps apart or more by the readings: uh / nothing; ee / u; nothing / r
+assist sister # W-SOUND: two steps apart or more by the readings: uh / nothing; nothing / uh; nothing / r
+attract tractor # W-SOUND: two steps apart or more by the readings: uh / nothing; nothing / uh; nothing / r
+awake aware # W-EDIT: one letter apart on paper only; by ear they differ in ay / e; k / r
+badger banjo # W-SOUND: two steps apart or more by the readings: j / n; uh / j; r / oh
+badger bazaar # W-SOUND: two steps apart or more by the readings: a / uh; j / z; uh / ah
+bagel bubble # W-SOUND: two steps apart or more by the readings: ay / u; g / b
+bagel burger # W-SOUND: two steps apart or more by the readings: ay / er; l / r
+bagel giggle # W-SOUND: two steps apart or more by the readings: b / g; ay / i
+baggage package # W-SOUND: two steps apart or more by the readings: b / p; g / k
+baking boating # W-SOUND: two steps apart or more by the readings: ay / oh; k / t
+baking parking # W-SOUND: two steps apart or more by the readings: nothing / p; b / ah; ay / r
+balloon beeline # W-SOUND: two steps apart or more by the readings: uh / ee; oo / ai
+balloon maroon # W-SOUND: two steps apart or more by the readings: b / m; l / r
+bank banquet # W-PREFIX: banquet goes on for 3 more sounds (w i t), a beat of its own
+barber beaver # W-SOUND: two steps apart or more by the readings: ah / nothing; r / ee; b / v
+barber burger # W-SOUND: two steps apart or more by the readings: ah / nothing; r / er; b / g
+basalt salt # W-TAIL: 2 sounds (b uh) come before it in basalt
+basins bison # W-SOUND: two steps apart or more by the readings: ay / ai; z / nothing
+baskets biscuit # W-SOUND: two steps apart or more by the readings: a / i; s / nothing
+bath bathmat # W-PREFIX: bathmat goes on for 3 more sounds (m a t), a beat of its own
+bath bathtub # W-PREFIX: bathtub goes on for 3 more sounds (t u b), a beat of its own
+beacon beetle # W-SOUND: two steps apart or more by the readings: k / t; n / l
+beacon darken # W-SOUND: two steps apart or more by the readings: nothing / d; b / ah; ee / r
+beans jeans # W-ONE: one sound differs, b / j; a clear pair of sounds, not one of the pairs that blur on a phone line
+beehive hive # W-TAIL: 2 sounds (b ee) come before it in beehive
+beetle bottles # W-SOUND: two steps apart or more by the readings: ee / ah; nothing / z
+beetle butter # W-SOUND: two steps apart or more by the readings: ee / u; l / r
+beetle detail # W-SOUND: two steps apart or more by the readings: b / d; uh / ay
+beetle vital # W-SOUND: two steps apart or more by the readings: b / v; ee / ai
+belong bowling # W-SOUND: two steps apart or more by the readings: i / oh; aw / i
+bench bend # W-ONE: one sound differs, ch / d; a clear pair of sounds, not one of the pairs that blur on a phone line
+bench wrench # W-ONE: one sound differs, b / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+binder builder # W-SOUND: two steps apart or more by the readings: ai / i; n / l
+binder panda # W-SOUND: two steps apart or more by the readings: b / p; ai / a; r / nothing
+blazer plaza # W-SOUND: two steps apart or more by the readings: b / p; ay / ah; r / nothing
+blender slender # W-ONE: one sound differs, b / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+blink drink # W-SOUND: two steps apart or more by the readings: b / d; l / r
+blower flower # W-EDIT: one letter apart on paper only; by ear they differ in b / f; oh / ow
+boating bowling # W-ONE: one sound differs, t / l; a clear pair of sounds, not one of the pairs that blur on a phone line
+boiler polar # W-SOUND: two steps apart or more by the readings: b / p; oy / oh
+bone bonus # W-PREFIX: bonus goes on for 2 more sounds (uh s), a beat of its own
+bonfire bonsai # W-SOUND: two steps apart or more by the readings: f / s; uh / nothing; r / nothing
+bookend buckled # W-SOUND: two steps apart or more by the readings: uu / u; e / uh; n / l
+booster pasta # W-SOUND: two steps apart or more by the readings: b / p; oo / ah; r / nothing
+booster rooster # W-ONE: one sound differs, b / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+booster vista # W-SOUND: two steps apart or more by the readings: b / v; oo / i; r / nothing
+bottles butlers # W-SOUND: two steps apart or more by the readings: ah / u; nothing / l; l / r
+brides bronze # W-SOUND: two steps apart or more by the readings: ai / ah; d / n
+bristle drizzle # W-SOUND: two steps apart or more by the readings: b / d; s / z
+bumpers bumpy # W-SOUND: two steps apart or more by the readings: uh / nothing; r / nothing; z / ee
+butter porter # W-SOUND: two steps apart or more by the readings: nothing / p; b / aw; u / r
+cabins carbon # W-SOUND: two steps apart or more by the readings: nothing / ah; a / r; i / uh; z / nothing
+camel cameo # W-EDIT: one letter apart on paper only; by ear they differ in uh / i; l / oh
+camel canal # W-SOUND: two steps apart or more by the readings: a / uh; m / n; uh / a
+camel castle # W-ONE: one sound differs, m / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+camel mammal # W-ONE: one sound differs, k / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+candy handy # W-ONE: one sound differs, k / h; a clear pair of sounds, not one of the pairs that blur on a phone line
+candy panda # W-SOUND: two steps apart or more by the readings: k / p; ee / uh
+carbon garden # W-SOUND: two steps apart or more by the readings: k / g; b / d
+careers courier # W-SOUND: two steps apart or more by the readings: uh / er; i / ee; r / uh; z / r
+cargo cougar # W-SOUND: two steps apart or more by the readings: ah / oo; r / g; g / uh; oh / r
+carpet comet # W-ONE: one sound differs, r / nothing; p / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+carpet compete # W-SOUND: two steps apart or more by the readings: ah / uh; r / m; i / ee
+carpet pocket # W-SOUND: two steps apart or more by the readings: k / p; r / nothing; p / k
+carpet topic # W-SOUND: two steps apart or more by the readings: k / t; r / nothing; t / k
+cartoon curtain # W-SOUND: two steps apart or more by the readings: ah / nothing; r / er; oo / uh
+cases caves # W-EDIT: one letter apart on paper only; by ear they differ in s / nothing; i / v
+cashew cashier # W-SOUND: two steps apart or more by the readings: y / i; oo / r
+celery scenery # W-SOUND: two steps apart or more by the readings: e / ee; l / n
+celery solar # W-SOUND: two steps apart or more by the readings: e / oh; ee / nothing
+cello yellow # W-ONE: one sound differs, ch / y; a clear pair of sounds, not one of the pairs that blur on a phone line
+charts hearts # W-ONE: one sound differs, ch / h; a clear pair of sounds, not one of the pairs that blur on a phone line
+cherry ferry # W-ONE: one sound differs, ch / f; a clear pair of sounds, not one of the pairs that blur on a phone line
+chew statue # W-TAIL: 3 sounds (s t a) come before it in statue
+chew zoo # W-ONE: one sound differs, ch / z; a clear pair of sounds, not one of the pairs that blur on a phone line
+child mild # W-ONE: one sound differs, ch / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+chimp chirp # W-EDIT: one letter apart on paper only; by ear they differ in i / nothing; m / er
+chuckle shuttle # W-SOUND: two steps apart or more by the readings: ch / sh; k / t
+circle circus # W-ONE: one sound differs, l / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+circle sequel # W-SOUND: two steps apart or more by the readings: er / ee; nothing / w
+circle soccer # W-SOUND: two steps apart or more by the readings: er / ah; l / r
+circus focus # W-SOUND: two steps apart or more by the readings: s / f; er / oh
+circus soccer # W-SOUND: two steps apart or more by the readings: er / ah; s / r
+circus surpass # W-SOUND: two steps apart or more by the readings: nothing / uh; er / r; k / p; uh / a
+citrus cypress # W-SOUND: two steps apart or more by the readings: i / ai; t / p
+city density # W-TAIL: 3 sounds (d e n) come before it in density
+city kitty # W-ONE: one sound differs, s / k; a clear pair of sounds, not one of the pairs that blur on a phone line
+climate climb # W-PREFIX: climate goes on for 2 more sounds (uh t), a beat of its own
+cluster crust # W-SOUND: two steps apart or more by the readings: l / r; uh / nothing; r / nothing
+coaches patches # W-SOUND: two steps apart or more by the readings: k / p; oh / a
+coast coastal # W-PREFIX: coastal goes on for 2 more sounds (uh l), a beat of its own
+coastal toaster # W-SOUND: two steps apart or more by the readings: k / t; l / r
+cobbler toddler # W-SOUND: two steps apart or more by the readings: k / t; b / d
+cold fold # W-ONE: one sound differs, k / f; a clear pair of sounds, not one of the pairs that blur on a phone line
+college cottage # W-ONE: one sound differs, l / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+college courage # W-SOUND: two steps apart or more by the readings: ah / er; l / r
+column pollen # W-SOUND: two steps apart or more by the readings: k / p; m / n
+compose compost # W-EDIT: one letter apart on paper only; by ear they differ in uh / ah; nothing / s; z / t
+contour tour # W-TAIL: 3 sounds (k ah n) come before it in contour
+cooking parking # W-SOUND: two steps apart or more by the readings: nothing / p; k / ah; uu / r
+corks quartz # W-SOUND: two steps apart or more by the readings: nothing / w; k / t
+cougar tiger # W-SOUND: two steps apart or more by the readings: k / t; oo / ai
+courier terrier # W-SOUND: two steps apart or more by the readings: k / t; er / e
+cousin puzzle # W-SOUND: two steps apart or more by the readings: k / p; n / l
+cracker crater # W-SOUND: two steps apart or more by the readings: a / ay; k / t
+cradle crater # W-SOUND: two steps apart or more by the readings: d / t; l / r
+cream creek # W-ONE: one sound differs, m / k; a clear pair of sounds, not one of the pairs that blur on a phone line
+cricket trinket # W-SOUND: two steps apart or more by the readings: k / t; nothing / ng
+cube cubic # W-PREFIX: cubic goes on for 2 more sounds (i k), a beat of its own
+cube cute # W-ONE: one sound differs, b / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+cuddly kidney # W-SOUND: two steps apart or more by the readings: u / i; l / n
+cup teacup # W-TAIL: 2 sounds (t ee) come before it in teacup
+curtain kettle # W-SOUND: two steps apart or more by the readings: er / e; n / l
+curtain kittens # W-SOUND: two steps apart or more by the readings: er / i; nothing / z
+curtain pattern # W-SOUND: two steps apart or more by the readings: k / p; er / a; nothing / r
+curtain turtle # W-SOUND: two steps apart or more by the readings: k / t; n / l
+cushion kitchen # W-SOUND: two steps apart or more by the readings: uu / i; sh / ch
+cushion portion # W-SOUND: two steps apart or more by the readings: nothing / p; k / aw; uu / r
+custard mustard # W-ONE: one sound differs, k / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+cutlet outlet # W-EDIT: one letter apart on paper only; by ear they differ in k / nothing; u / ow; i / e
+daisy hazy # W-ONE: one sound differs, d / h; a clear pair of sounds, not one of the pairs that blur on a phone line
+damp lamp # W-ONE: one sound differs, d / l; a clear pair of sounds, not one of the pairs that blur on a phone line
+darken toucan # W-SOUND: two steps apart or more by the readings: d / nothing; ah / t; r / oo
+dazzle dorsal # W-SOUND: two steps apart or more by the readings: nothing / aw; a / r; z / s
+dazzle gazelle # W-SOUND: two steps apart or more by the readings: d / g; a / uh; uh / e
+debate devote # W-SOUND: two steps apart or more by the readings: b / v; ay / oh
+define design # W-ONE: one sound differs, f / z; a clear pair of sounds, not one of the pairs that blur on a phone line
+define divide # W-SOUND: two steps apart or more by the readings: f / v; n / d
+define refine # W-ONE: one sound differs, d / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+defrost frost # W-TAIL: 2 sounds (d i) come before it in defrost
+deserve dessert # W-ONE: one sound differs, v / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+detail detour # W-SOUND: two steps apart or more by the readings: ay / uu; l / r
+detour tour # W-TAIL: 2 sounds (d ee) come before it in detour
+devote divide # W-SOUND: two steps apart or more by the readings: oh / ai; t / d
+devote oat # W-TAIL: 3 sounds (d i v) come before it in devote
+dimple nimble # W-SOUND: two steps apart or more by the readings: d / n; p / b
+doll dolphin # W-PREFIX: dolphin goes on for 3 more sounds (f i n), a beat of its own
+dotted knitted # W-SOUND: two steps apart or more by the readings: d / n; ah / i
+drain drape # W-ONE: one sound differs, n / p; a clear pair of sounds, not one of the pairs that blur on a phone line
+driver river # W-EDIT: one letter apart on paper only; by ear they differ in d / nothing; ai / i
+drowsy greasy # W-SOUND: two steps apart or more by the readings: d / g; ow / ee
+drum eardrum # W-TAIL: 2 sounds (i r) come before it in eardrum
+dustpan pan # W-TAIL: 4 sounds (d u s t) come before it in dustpan
+dusty duty # W-EDIT: one letter apart on paper only; by ear they differ in u / nothing; s / oo
+dusty gusto # W-SOUND: two steps apart or more by the readings: d / g; ee / oh
+eagle easel # W-ONE: one sound differs, g / z; a clear pair of sounds, not one of the pairs that blur on a phone line
+earplug plug # W-TAIL: 2 sounds (i r) come before it in earplug
+egg exam # W-PREFIX: exam goes on for 3 more sounds (z a m), a beat of its own
+egg nutmeg # W-TAIL: 4 sounds (n u t m) come before it in nutmeg
+elder holder # W-SOUND: two steps apart or more by the readings: nothing / h; e / oh
+embrace impress # W-SOUND: two steps apart or more by the readings: e / i; b / p; ay / e
+emotion ocean # W-TAIL: 2 sounds (i m) come before it in emotion
+enlarge large # W-TAIL: 2 sounds (e n) come before it in enlarge
+equator quota # W-SOUND: two steps apart or more by the readings: i / nothing; ay / oh; r / nothing
+errand island # W-SOUND: two steps apart or more by the readings: e / ai; r / l
+event prevent # W-TAIL: 2 sounds (p r) come before it in prevent
+exam example # W-PREFIX: example goes on for 3 more sounds (p uh l), a beat of its own
+expect expert # W-EDIT: one letter apart on paper only; by ear they differ in e / nothing; k / er
+explore expo # W-SOUND: two steps apart or more by the readings: l / nothing; aw / nothing; r / oh
+facial fashion # W-SOUND: two steps apart or more by the readings: ay / a; l / n
+facial fossil # W-SOUND: two steps apart or more by the readings: ay / ah; sh / s
+facial social # W-SOUND: two steps apart or more by the readings: f / s; ay / oh
+faded padded # W-SOUND: two steps apart or more by the readings: f / p; ay / a
+fancy fences # W-SOUND: two steps apart or more by the readings: a / e; nothing / i; ee / z
+fashion freshen # W-SOUND: two steps apart or more by the readings: nothing / r; a / e
+fashion portion # W-SOUND: two steps apart or more by the readings: nothing / p; f / aw; a / r
+father feeder # W-SOUND: two steps apart or more by the readings: ah / ee; dh / d
+feast yeast # W-ONE: one sound differs, f / y; a clear pair of sounds, not one of the pairs that blur on a phone line
+feeder fiddler # W-SOUND: two steps apart or more by the readings: ee / i; nothing / l
+feeder powder # W-SOUND: two steps apart or more by the readings: f / p; ee / ow
+feeling sailing # W-SOUND: two steps apart or more by the readings: f / s; ee / ay
+fern furnace # W-PREFIX: furnace goes on for 2 more sounds (i s), a beat of its own
+ferret merit # W-ONE: one sound differs, f / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+fidget visit # W-SOUND: two steps apart or more by the readings: f / v; j / z
+figure finger # W-SOUND: two steps apart or more by the readings: g / ng; y / g
+finger ginger # W-EDIT: one letter apart on paper only; by ear they differ in f / j; ng / n; g / j
+finger singer # W-EDIT: one letter apart on paper only; by ear they differ in f / s; g / nothing
+fizz physics # W-PREFIX: physics goes on for 3 more sounds (i k s), a beat of its own
+flannel funnel # W-SOUND: two steps apart or more by the readings: l / nothing; a / u
+flicker flutter # W-SOUND: two steps apart or more by the readings: i / u; k / t
+flicker slipper # W-SOUND: two steps apart or more by the readings: f / s; k / p
+flint fluent # W-SOUND: two steps apart or more by the readings: nothing / oo; i / uh
+flora flurry # W-SOUND: two steps apart or more by the readings: aw / er; uh / ee
+flow flower # W-STEM: flower is one word, not flow with an ending; by ear the vowels differ (oh / ow) and flower has a second beat (uh r)
+flying playing # W-SOUND: two steps apart or more by the readings: f / p; ai / ay
+foghorn horn # W-TAIL: 3 sounds (f ah g) come before it in foghorn
+fold food # W-EDIT: one letter apart on paper only; by ear they differ in oh / nothing; l / oo
+fold unfold # W-TAIL: 2 sounds (u n) come before it in unfold
+food seafood # W-TAIL: 2 sounds (s ee) come before it in seafood
+forest wrist # W-TAIL: 2 sounds (f aw) come before it in forest
+form perform # W-TAIL: 3 sounds (p uh r) come before it in perform
+fossil parcels # W-SOUND: two steps apart or more by the readings: f / p; nothing / r; nothing / z
+freckle frugal # W-SOUND: two steps apart or more by the readings: e / oo; k / g
+frog froth # W-ONE: one sound differs, g / th; a clear pair of sounds, not one of the pairs that blur on a phone line
+fruity pretty # W-SOUND: two steps apart or more by the readings: f / p; oo / i
+funky monkey # W-ONE: one sound differs, f / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+funnel vinyl # W-SOUND: two steps apart or more by the readings: f / v; u / ai
+gallop garlic # W-SOUND: two steps apart or more by the readings: nothing / ah; a / r; uh / i; p / k
+garden golden # W-SOUND: two steps apart or more by the readings: ah / oh; r / l
+garden modern # W-ONE: one sound differs, g / m; r / nothing; nothing / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+gentle lentil # W-ONE: one sound differs, j / l; a clear pair of sounds, not one of the pairs that blur on a phone line
+gerbil journal # W-ONE: one sound differs, b / n; a clear pair of sounds, not one of the pairs that blur on a phone line
+gifts shifts # W-ONE: one sound differs, g / sh; a clear pair of sounds, not one of the pairs that blur on a phone line
+giggle goggles # W-SOUND: two steps apart or more by the readings: i / ah; nothing / z
+ginger singer # W-EDIT: one letter apart on paper only; by ear they differ in j / s; n / nothing; j / ng
+glider glitter # W-SOUND: two steps apart or more by the readings: ai / i; d / t
+glider grinder # W-SOUND: two steps apart or more by the readings: l / r; nothing / n
+glitter guitar # W-SOUND: two steps apart or more by the readings: l / nothing; uh / ah
+global globe # W-PREFIX: global goes on for 2 more sounds (uh l), a beat of its own
+glossy grassy # W-SOUND: two steps apart or more by the readings: l / r; aw / a
+goal golden # W-PREFIX: golden goes on for 3 more sounds (d uh n), a beat of its own
+golf wolf # W-EDIT: one letter apart on paper only; by ear they differ in g / w; ah / uu
+gopher loafer # W-ONE: one sound differs, g / l; a clear pair of sounds, not one of the pairs that blur on a phone line
+grand grilled # W-SOUND: two steps apart or more by the readings: a / i; n / l
+grand grinder # W-SOUND: two steps apart or more by the readings: a / ai; nothing / uh; nothing / r
+grand grounds # W-SOUND: two steps apart or more by the readings: a / ow; nothing / z
+graph graphic # W-PREFIX: graphic goes on for 2 more sounds (i k), a beat of its own
+grasp grassy # W-ONE: one sound differs, p / ee; a clear pair of sounds, not one of the pairs that blur on a phone line
+grassy greasy # W-SOUND: two steps apart or more by the readings: a / ee; s / z
+grove growth # W-ONE: one sound differs, v / th; a clear pair of sounds, not one of the pairs that blur on a phone line
+guava quiver # W-SOUND: two steps apart or more by the readings: g / k; ah / i; nothing / r
+guest nest # W-ONE: one sound differs, g / n; a clear pair of sounds, not one of the pairs that blur on a phone line
+habit habitat # W-PREFIX: habitat goes on for 2 more sounds (a t), a beat of its own
+habit hermit # W-SOUND: two steps apart or more by the readings: a / er; b / m
+habit orbit # W-SOUND: two steps apart or more by the readings: h / aw; a / r
+habit rabbit # W-ONE: one sound differs, h / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+hammer hammock # W-ONE: one sound differs, r / k; a clear pair of sounds, not one of the pairs that blur on a phone line
+header huddle # W-SOUND: two steps apart or more by the readings: e / u; r / l
+heat preheat # W-TAIL: 3 sounds (p r i) come before it in preheat
+hero hippo # W-ONE: one sound differs, r / p; a clear pair of sounds, not one of the pairs that blur on a phone line
+hiking hugging # W-SOUND: two steps apart or more by the readings: ai / u; k / g
+hill hilltop # W-PREFIX: hilltop goes on for 3 more sounds (t ah p), a beat of its own
+honk hook # W-EDIT: one letter apart on paper only; by ear they differ in aw / nothing; ng / uu
+horn thorn # W-ONE: one sound differs, h / th; a clear pair of sounds, not one of the pairs that blur on a phone line
+hose house # W-EDIT: one letter apart on paper only; by ear they differ in oh / ow; z / s
+huddle humble # W-SOUND: two steps apart or more by the readings: nothing / m; d / b
+hugging humming # W-ONE: one sound differs, g / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+implant imprint # W-SOUND: two steps apart or more by the readings: l / r; a / i
+inertia nurture # W-SOUND: two steps apart or more by the readings: i / nothing; sh / ch; nothing / r
+inland island # W-EDIT: one letter apart on paper only; by ear they differ in i / nothing; n / ai
+insight invite # W-ONE: one sound differs, s / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+insight onset # W-SOUND: two steps apart or more by the readings: i / ah; ai / e
+intense intern # W-SOUND: two steps apart or more by the readings: e / er; s / nothing
+janitor juniper # W-SOUND: two steps apart or more by the readings: a / oo; t / p
+jaunty jaw # W-PREFIX: jaunty goes on for 3 more sounds (n t ee), a beat of its own
+jingles jungle # W-SOUND: two steps apart or more by the readings: i / u; z / nothing
+jug juggler # W-PREFIX: juggler goes on for 3 more sounds (l uh r), a beat of its own
+jumbo jumper # W-SOUND: two steps apart or more by the readings: nothing / p; b / uh; oh / r
+kayak quack # W-ONE: one sound differs, ai / w; a clear pair of sounds, not one of the pairs that blur on a phone line
+keeper pepper # W-SOUND: two steps apart or more by the readings: k / p; ee / e
+kettle turtle # W-SOUND: two steps apart or more by the readings: k / t; e / er
+kitchen pigeon # W-SOUND: two steps apart or more by the readings: k / p; ch / j
+ladder ladle # W-SOUND: two steps apart or more by the readings: a / ay; r / l
+ladder lunar # W-SOUND: two steps apart or more by the readings: a / oo; d / n
+ladle noodle # W-SOUND: two steps apart or more by the readings: l / n; ay / oo
+ladle riddle # W-SOUND: two steps apart or more by the readings: l / r; ay / i
+lanyard yard # W-TAIL: 3 sounds (l a n) come before it in lanyard
+ledger legend # W-SOUND: two steps apart or more by the readings: nothing / n; r / d
+lemon lesson # W-ONE: one sound differs, m / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+lemon linen # W-SOUND: two steps apart or more by the readings: e / i; m / n; uh / i
+lettuce lotus # W-SOUND: two steps apart or more by the readings: e / oh; i / uh
+level novel # W-SOUND: two steps apart or more by the readings: l / n; e / ah
+lift uplift # W-TAIL: 2 sounds (u p) come before it in uplift
+lily oily # W-EDIT: one letter apart on paper only; by ear they differ in l / nothing; i / oy
+linen lining # W-SOUND: two steps apart or more by the readings: i / ai; n / ng
+liners lunar # W-SOUND: two steps apart or more by the readings: ai / oo; z / nothing
+lining riding # W-SOUND: two steps apart or more by the readings: l / r; n / d
+lion lioness # W-PREFIX: lioness goes on for 2 more sounds (e s), a beat of its own
+lizard reside # W-SOUND: two steps apart or more by the readings: l / r; uh / nothing; r / ai
+lofty nifty # W-SOUND: two steps apart or more by the readings: l / n; aw / i
+lunar runner # W-SOUND: two steps apart or more by the readings: l / r; oo / u
+lunar tuna # W-ONE: one sound differs, l / t; r / nothing; a clear pair of sounds, not one of the pairs that blur on a phone line
+machine sheen # W-TAIL: 2 sounds (m uh) come before it in machine
+magic magical # W-PREFIX: magical goes on for 2 more sounds (uh l), a beat of its own
+makers motors # W-SOUND: two steps apart or more by the readings: ay / oh; k / t
+mammal mammoth # W-ONE: one sound differs, l / th; a clear pair of sounds, not one of the pairs that blur on a phone line
+mammal manner # W-SOUND: two steps apart or more by the readings: m / n; l / r
+mammal murmur # W-SOUND: two steps apart or more by the readings: a / er; l / r
+mammoth marmot # W-SOUND: two steps apart or more by the readings: nothing / ah; a / r; uh / ah; th / t
+mango tango # W-ONE: one sound differs, m / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+manner murmur # W-SOUND: two steps apart or more by the readings: a / er; n / m
+marinas mariner # W-SOUND: two steps apart or more by the readings: uh / a; ee / i; z / r
+market pocket # W-ONE: one sound differs, m / p; r / nothing; a clear pair of sounds, not one of the pairs that blur on a phone line
+married merit # W-SOUND: two steps apart or more by the readings: a / e; ee / i; d / t
+mascara mask # W-PREFIX: mascara goes on for 3 more sounds (ah r uh), a beat of its own
+mascot mask # W-PREFIX: mascot goes on for 2 more sounds (ah t), a beat of its own
+mature nurture # W-SOUND: two steps apart or more by the readings: m / n; uh / er; uu / uh
+meadow memo # W-ONE: one sound differs, d / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+meal medal # W-EDIT: one letter apart on paper only; by ear they differ in nothing / e; nothing / d; ee / uh
+medal modern # W-SOUND: two steps apart or more by the readings: e / ah; nothing / r; l / n
+medal noodle # W-SOUND: two steps apart or more by the readings: m / n; e / oo
+merit mullet # W-SOUND: two steps apart or more by the readings: e / u; r / l
+mild milk # W-EDIT: one letter apart on paper only; by ear they differ in ai / i; d / k
+mini mint # W-ONE: one sound differs, ee / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+misty nifty # W-SOUND: two steps apart or more by the readings: m / n; s / f
+mitten modern # W-SOUND: two steps apart or more by the readings: i / ah; t / d; nothing / r
+mix mixture # W-PREFIX: mixture goes on for 3 more sounds (ch uh r), a beat of its own
+moody movie # W-ONE: one sound differs, d / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+moody woody # W-EDIT: one letter apart on paper only; by ear they differ in m / w; oo / uu
+mound round # W-ONE: one sound differs, m / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+movers rovers # W-EDIT: one letter apart on paper only; by ear they differ in m / r; oo / oh
+music musical # W-PREFIX: musical goes on for 2 more sounds (uh l), a beat of its own
+neck necktie # W-PREFIX: necktie goes on for 2 more sounds (t ai), a beat of its own
+neck nexus # W-PREFIX: nexus goes on for 3 more sounds (s uh s), a beat of its own
+nickel pickle # W-ONE: one sound differs, n / p; a clear pair of sounds, not one of the pairs that blur on a phone line
+nimble thimble # W-ONE: one sound differs, n / th; a clear pair of sounds, not one of the pairs that blur on a phone line
+noodle poodle # W-ONE: one sound differs, n / p; a clear pair of sounds, not one of the pairs that blur on a phone line
+novel novelty # W-PREFIX: novelty goes on for 2 more sounds (t ee), a beat of its own
+oat promote # W-TAIL: 4 sounds (p r uh m) come before it in promote
+outlet outlook # W-SOUND: two steps apart or more by the readings: e / uu; t / k
+oval overlap # W-PREFIX: overlap goes on for 3 more sounds (l a p), a beat of its own
+oven woven # W-EDIT: one letter apart on paper only; by ear they differ in nothing / w; u / oh
+owner persona # W-TAIL: 2 sounds (p er) come before it in persona
+package passage # W-ONE: one sound differs, k / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+pageant pigeon # W-SOUND: two steps apart or more by the readings: a / i; t / nothing
+pageant tangent # W-SOUND: two steps apart or more by the readings: p / t; nothing / n
+painter panda # W-SOUND: two steps apart or more by the readings: ay / a; t / d; r / nothing
+painter porter # W-SOUND: two steps apart or more by the readings: ay / aw; n / r
+pan panda # W-PREFIX: panda goes on for 2 more sounds (d uh), a beat of its own
+panda powder # W-SOUND: two steps apart or more by the readings: a / nothing; n / ow; nothing / r
+panda tender # W-SOUND: two steps apart or more by the readings: p / t; a / e; nothing / r
+parade terrain # W-SOUND: two steps apart or more by the readings: p / t; d / n
+parking pocket # W-ONE: one sound differs, r / nothing; ng / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+partner pattern # W-SOUND: two steps apart or more by the readings: ah / nothing; r / a; n / nothing; nothing / n
+pasta toaster # W-SOUND: two steps apart or more by the readings: p / t; ah / oh; nothing / r
+pastry tree # W-TAIL: 3 sounds (p ay s) come before it in pastry
+pencil tonsil # W-SOUND: two steps apart or more by the readings: p / t; e / ah
+pepper porter # W-SOUND: two steps apart or more by the readings: nothing / aw; e / r; p / t
+pepper purple # W-SOUND: two steps apart or more by the readings: e / er; r / l
+pepper purpose # W-SOUND: two steps apart or more by the readings: e / er; r / s
+petite pocket # W-SOUND: two steps apart or more by the readings: uh / ah; t / k; ee / i
+pickle purple # W-SOUND: two steps apart or more by the readings: i / er; k / p
+pickle tackle # W-SOUND: two steps apart or more by the readings: p / t; i / a
+pickle typical # W-TAIL: 2 sounds (t i) come before it in typical
+pillars polar # W-SOUND: two steps apart or more by the readings: i / oh; z / nothing
+pillow willow # W-ONE: one sound differs, p / w; a clear pair of sounds, not one of the pairs that blur on a phone line
+pilot pivot # W-EDIT: one letter apart on paper only; by ear they differ in ai / i; l / v
+pilot polite # W-SOUND: two steps apart or more by the readings: ai / uh; uh / ai
+pink sink # W-ONE: one sound differs, p / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+pixie taxi # W-SOUND: two steps apart or more by the readings: p / t; i / a
+planted slanted # W-ONE: one sound differs, p / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+plate slate # W-ONE: one sound differs, p / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+plug plush # W-ONE: one sound differs, g / sh; a clear pair of sounds, not one of the pairs that blur on a phone line
+plumage plume # W-PREFIX: plumage goes on for 2 more sounds (i j), a beat of its own
+plumber slumber # W-EDIT: one letter apart on paper only; by ear they differ in p / s; nothing / b
+pocket ticket # W-SOUND: two steps apart or more by the readings: p / t; ah / i
+podium sodium # W-ONE: one sound differs, p / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+polar roller # W-ONE: one sound differs, p / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+polar solar # W-ONE: one sound differs, p / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+polar tailor # W-SOUND: two steps apart or more by the readings: p / t; oh / ay
+poodle powder # W-SOUND: two steps apart or more by the readings: oo / ow; l / r
+poodle puddles # W-SOUND: two steps apart or more by the readings: oo / u; nothing / z
+porter powder # W-SOUND: two steps apart or more by the readings: aw / nothing; r / ow; t / d
+porter tutor # W-SOUND: two steps apart or more by the readings: p / nothing; aw / t; r / oo
+porter water # W-ONE: one sound differs, p / w; r / nothing; a clear pair of sounds, not one of the pairs that blur on a phone line
+poultry tree # W-TAIL: 3 sounds (p oh l) come before it in poultry
+pouring roaring # W-ONE: one sound differs, p / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+predict product # W-SOUND: two steps apart or more by the readings: i / ah; i / u
+primary prime # W-PREFIX: primary goes on for 3 more sounds (uh r ee), a beat of its own
+primate prime # W-PREFIX: primate goes on for 2 more sounds (ay t), a beat of its own
+primate promote # W-SOUND: two steps apart or more by the readings: ai / uh; ay / oh
+propose trapeze # W-SOUND: two steps apart or more by the readings: p / t; oh / ee
+pump pumpkin # W-PREFIX: pumpkin goes on for 3 more sounds (k i n), a beat of its own
+pupil purple # W-SOUND: two steps apart or more by the readings: y / nothing; oo / er
+purple purpose # W-ONE: one sound differs, l / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+purple turtle # W-SOUND: two steps apart or more by the readings: p / t; p / t
+rabbit robot # W-SOUND: two steps apart or more by the readings: a / oh; i / ah
+railway runway # W-SOUND: two steps apart or more by the readings: ay / u; l / n
+raisin raven # W-ONE: one sound differs, z / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+rare rarity # W-PREFIX: rarity goes on for 3 more sounds (uh t ee), a beat of its own
+rattle riddle # W-SOUND: two steps apart or more by the readings: a / i; t / d
+rattle wrapper # W-SOUND: two steps apart or more by the readings: t / p; l / r
+raven ravine # W-SOUND: two steps apart or more by the readings: ay / uh; uh / ee
+raven ribbon # W-SOUND: two steps apart or more by the readings: ay / i; v / b
+rebound rib # W-PREFIX: rebound goes on for 3 more sounds (ow n d), a beat of its own
+rebound ribbon # W-SOUND: two steps apart or more by the readings: ow / uh; d / nothing
+refill refine # W-SOUND: two steps apart or more by the readings: i / ai; l / n
+regain regard # W-SOUND: two steps apart or more by the readings: nothing / ah; ay / r; n / d
+regain ribbon # W-SOUND: two steps apart or more by the readings: g / b; ay / uh
+regard reward # W-EDIT: one letter apart on paper only; by ear they differ in g / w; ah / aw
+reside resort # W-SOUND: two steps apart or more by the readings: nothing / aw; ai / r; d / t
+reside rigid # W-SOUND: two steps apart or more by the readings: z / j; ai / i
+rib ribbon # W-PREFIX: ribbon goes on for 2 more sounds (uh n), a beat of its own
+ribbon riddle # W-SOUND: two steps apart or more by the readings: b / d; n / l
+ribbon ripen # W-SOUND: two steps apart or more by the readings: i / ai; b / p
+river rovers # W-SOUND: two steps apart or more by the readings: i / oh; nothing / z
+river shiver # W-ONE: one sound differs, r / sh; a clear pair of sounds, not one of the pairs that blur on a phone line
+roadway runway # W-SOUND: two steps apart or more by the readings: oh / u; d / n
+robot robotic # W-PREFIX: robotic goes on for 2 more sounds (i k), a beat of its own
+roller runner # W-SOUND: two steps apart or more by the readings: oh / u; l / n
+roller solar # W-ONE: one sound differs, r / s; a clear pair of sounds, not one of the pairs that blur on a phone line
+roof rooftop # W-PREFIX: rooftop goes on for 3 more sounds (t ah p), a beat of its own
+roof sunroof # W-TAIL: 3 sounds (s u n) come before it in sunroof
+runner runway # W-SOUND: two steps apart or more by the readings: uh / w; r / ay
+saddle sandals # W-SOUND: two steps apart or more by the readings: nothing / n; nothing / z
+saddle satchel # W-ONE: one sound differs, d / ch; a clear pair of sounds, not one of the pairs that blur on a phone line
+safari surfer # W-SOUND: two steps apart or more by the readings: uh / er; ah / uh; ee / nothing
+salad salon # W-SOUND: two steps apart or more by the readings: a / uh; uh / ah; d / n
+salad solids # W-SOUND: two steps apart or more by the readings: a / ah; uh / i; nothing / z
+salmon salon # W-EDIT: one letter apart on paper only; by ear they differ in a / uh; m / l; uh / ah
+salon serene # W-SOUND: two steps apart or more by the readings: l / r; ah / ee
+salt soft # W-ONE: one sound differs, l / f; a clear pair of sounds, not one of the pairs that blur on a phone line
+samba slumber # W-SOUND: two steps apart or more by the readings: nothing / l; a / u; nothing / r
+sand sandals # W-PREFIX: sandals goes on for 3 more sounds (uh l z), a beat of its own
+sardine sedan # W-SOUND: two steps apart or more by the readings: ah / nothing; r / i; ee / a
+satchel social # W-SOUND: two steps apart or more by the readings: a / oh; ch / sh
+saucer surfer # W-SOUND: two steps apart or more by the readings: aw / er; s / f
+scale snail # W-ONE: one sound differs, k / n; a clear pair of sounds, not one of the pairs that blur on a phone line
+scallop scarlet # W-SOUND: two steps apart or more by the readings: nothing / ah; a / r; uh / i; p / t
+scenery senior # W-SOUND: two steps apart or more by the readings: nothing / y; ee / nothing
+scholar spoiler # W-SOUND: two steps apart or more by the readings: k / p; ah / oy
+scholar stellar # W-SOUND: two steps apart or more by the readings: k / t; ah / e
+scoop swoop # W-ONE: one sound differs, k / w; a clear pair of sounds, not one of the pairs that blur on a phone line
+scooter scuba # W-ONE: one sound differs, t / b; r / nothing; a clear pair of sounds, not one of the pairs that blur on a phone line
+scrape scrub # W-SOUND: two steps apart or more by the readings: ay / u; p / b
+scrape stripe # W-SOUND: two steps apart or more by the readings: k / t; ay / ai
+scurry story # W-SOUND: two steps apart or more by the readings: k / t; er / aw
+seabird suburb # W-SOUND: two steps apart or more by the readings: ee / u; d / b
+seafood seaside # W-SOUND: two steps apart or more by the readings: f / s; oo / ai
+sense sensory # W-PREFIX: sensory goes on for 3 more sounds (uh r ee), a beat of its own
+shiny shy # W-PREFIX: shiny goes on for 2 more sounds (n ee), a beat of its own
+shiny tiny # W-ONE: one sound differs, sh / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+shiver shovel # W-SOUND: two steps apart or more by the readings: i / u; r / l
+shovel shuttle # W-ONE: one sound differs, v / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+shy sky # W-EDIT: one letter apart on paper only; by ear they differ in nothing / s; sh / k
+singer sink # W-ONE: one sound differs, uh / nothing; r / k; a clear pair of sounds, not one of the pairs that blur on a phone line
+singer summer # W-SOUND: two steps apart or more by the readings: i / u; ng / m
+singer swimmer # W-SOUND: two steps apart or more by the readings: nothing / w; ng / m
+sister vista # W-ONE: one sound differs, s / v; r / nothing; a clear pair of sounds, not one of the pairs that blur on a phone line
+skilled stilt # W-SOUND: two steps apart or more by the readings: k / t; d / t
+sky skydive # W-PREFIX: skydive goes on for 3 more sounds (d ai v), a beat of its own
+sky skyline # W-PREFIX: skyline goes on for 3 more sounds (l ai n), a beat of its own
+slab slang # W-ONE: one sound differs, b / ng; a clear pair of sounds, not one of the pairs that blur on a phone line
+sleek sleeve # W-ONE: one sound differs, k / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+sleepy slipper # W-SOUND: two steps apart or more by the readings: ee / i; nothing / uh; ee / r
+snow snowman # W-PREFIX: snowman goes on for 3 more sounds (m uh n), a beat of its own
+soda solar # W-ONE: one sound differs, d / l; nothing / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+sofas surfer # W-SOUND: two steps apart or more by the readings: oh / er; z / r
+solar solos # W-SOUND: two steps apart or more by the readings: uh / oh; r / z
+solve solvent # W-PREFIX: solvent goes on for 3 more sounds (uh n t), a beat of its own
+spark sparkle # W-PREFIX: sparkle goes on for 2 more sounds (uh l), a beat of its own
+spark spots # W-SOUND: two steps apart or more by the readings: r / t; k / s
+speedy sporty # W-SOUND: two steps apart or more by the readings: nothing / aw; ee / r; d / t
+speedy study # W-SOUND: two steps apart or more by the readings: p / t; ee / u
+spines sponge # W-SOUND: two steps apart or more by the readings: ai / u; z / j
+spinner spoiler # W-SOUND: two steps apart or more by the readings: i / oy; n / l
+split sprout # W-SOUND: two steps apart or more by the readings: l / r; i / ow
+spoiler stellar # W-SOUND: two steps apart or more by the readings: p / t; oy / e
+spore sporty # W-PREFIX: sporty goes on for 2 more sounds (t ee), a beat of its own
+spread sprout # W-SOUND: two steps apart or more by the readings: e / ow; d / t
+spring strong # W-SOUND: two steps apart or more by the readings: p / t; i / aw
+sprout street # W-SOUND: two steps apart or more by the readings: p / t; ow / ee
+squash squishy # W-SOUND: two steps apart or more by the readings: ah / i; nothing / ee
+squawk squeaky # W-SOUND: two steps apart or more by the readings: aw / ee; nothing / ee
+squid squint # W-SOUND: two steps apart or more by the readings: nothing / n; d / t
+stage steak # W-ONE: one sound differs, j / k; a clear pair of sounds, not one of the pairs that blur on a phone line
+sticky stucco # W-SOUND: two steps apart or more by the readings: i / u; ee / oh
+stomach stump # W-SOUND: two steps apart or more by the readings: uh / nothing; k / p
+stone stove # W-ONE: one sound differs, n / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+straps stripe # W-SOUND: two steps apart or more by the readings: a / ai; s / nothing
+stream street # W-ONE: one sound differs, m / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+stream strong # W-SOUND: two steps apart or more by the readings: ee / aw; m / ng
+street stripe # W-SOUND: two steps apart or more by the readings: ee / ai; t / p
+study stuffy # W-ONE: one sound differs, d / f; a clear pair of sounds, not one of the pairs that blur on a phone line
+summer swimmer # W-SOUND: two steps apart or more by the readings: nothing / w; u / i
+swan sway # W-EDIT: one letter apart on paper only; by ear they differ in ah / nothing; n / ay
+sweater sweeper # W-SOUND: two steps apart or more by the readings: e / ee; t / p
+swerve swirl # W-ONE: one sound differs, v / l; a clear pair of sounds, not one of the pairs that blur on a phone line
+swing swish # W-ONE: one sound differs, ng / sh; a clear pair of sounds, not one of the pairs that blur on a phone line
+tackle toucan # W-SOUND: two steps apart or more by the readings: a / oo; l / n
+tackle turtle # W-SOUND: two steps apart or more by the readings: a / er; k / t
+tender thunder # W-SOUND: two steps apart or more by the readings: t / th; e / u
+terrain trainer # W-SOUND: two steps apart or more by the readings: uh / nothing; nothing / uh; nothing / r
+thimble timber # W-SOUND: two steps apart or more by the readings: th / t; l / r
+tiger timer # W-ONE: one sound differs, g / m; a clear pair of sounds, not one of the pairs that blur on a phone line
+tilted wilted # W-ONE: one sound differs, t / w; a clear pair of sounds, not one of the pairs that blur on a phone line
+timber timer # W-EDIT: one letter apart on paper only; by ear they differ in i / ai; b / nothing
+tins tiny # W-EDIT: one letter apart on paper only; by ear they differ in i / ai; z / ee
+tour tourist # W-PREFIX: tourist goes on for 3 more sounds (i s t), a beat of its own
+tourist wrist # W-TAIL: 2 sounds (t uu) come before it in tourist
+trainer trimmer # W-SOUND: two steps apart or more by the readings: ay / i; n / m
+trance transit # W-PREFIX: transit goes on for 2 more sounds (i t), a beat of its own
+travel trifle # W-SOUND: two steps apart or more by the readings: a / ai; v / f
+tree treetop # W-PREFIX: treetop goes on for 3 more sounds (t ah p), a beat of its own
+tulip turnip # W-SOUND: two steps apart or more by the readings: oo / er; l / n
+tuna tutor # W-ONE: one sound differs, n / t; nothing / r; a clear pair of sounds, not one of the pairs that blur on a phone line
+turtle tutor # W-SOUND: two steps apart or more by the readings: er / oo; l / r
+twig twitch # W-ONE: one sound differs, g / ch; a clear pair of sounds, not one of the pairs that blur on a phone line
+valiant valley # W-PREFIX: valiant goes on for 3 more sounds (uh n t), a beat of its own
+valley valve # W-ONE: one sound differs, ee / v; a clear pair of sounds, not one of the pairs that blur on a phone line
+vehicle vocal # W-SOUND: two steps apart or more by the readings: ee / nothing; uh / oh
+venture voucher # W-SOUND: two steps apart or more by the readings: e / nothing; n / ow
+vine vinyl # W-PREFIX: vinyl goes on for 2 more sounds (uh l), a beat of its own
+vintage voltage # W-SOUND: two steps apart or more by the readings: i / oh; n / l
+vinyl vital # W-ONE: one sound differs, n / t; a clear pair of sounds, not one of the pairs that blur on a phone line
+vital vocal # W-SOUND: two steps apart or more by the readings: ai / oh; t / k
+vital whiten # W-SOUND: two steps apart or more by the readings: v / w; l / n
+wafer waffle # W-SOUND: two steps apart or more by the readings: ay / ah; r / l
+wafer water # W-EDIT: one letter apart on paper only; by ear they differ in ay / aw; f / t
+wafer wiper # W-SOUND: two steps apart or more by the readings: ay / ai; f / p
+waffle whistle # W-SOUND: two steps apart or more by the readings: ah / i; f / s
+wagon wooden # W-SOUND: two steps apart or more by the readings: a / uu; g / d
+wander water # W-SOUND: two steps apart or more by the readings: n / nothing; d / t
+wander window # W-SOUND: two steps apart or more by the readings: aw / i; uh / nothing; r / oh
+wander winter # W-SOUND: two steps apart or more by the readings: aw / i; d / t
+water wicker # W-SOUND: two steps apart or more by the readings: aw / i; t / k
+water winter # W-SOUND: two steps apart or more by the readings: nothing / i; aw / n
+water wiper # W-SOUND: two steps apart or more by the readings: aw / ai; t / p
+whiten widened # W-SOUND: two steps apart or more by the readings: t / d; nothing / d
+whiten wooden # W-SOUND: two steps apart or more by the readings: ai / uu; t / d
+wicker winter # W-SOUND: two steps apart or more by the readings: nothing / n; k / t
+wicker wiper # W-SOUND: two steps apart or more by the readings: i / ai; k / p
+widened wooden # W-SOUND: two steps apart or more by the readings: ai / uu; d / nothing
+window winter # W-SOUND: two steps apart or more by the readings: nothing / t; d / uh; oh / r
+
+# --- single words: an everyday word that a dictionary also lists as a name ---
+alpine # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+apple # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+aspen # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+autumn # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+barber # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+beard # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+bend # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+black # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+branch # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+bright # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+brown # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+buffalo # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+burger # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+cabinet # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+camel # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+candy # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+chance # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+cherry # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+clay # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+cliff # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+crater # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+creek # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+cruise # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+crystal # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+daisy # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+dusty # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+father # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+fern # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+finch # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+flint # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+flora # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+forest # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+fox # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+frost # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+fry # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+garland # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+ginger # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+golden # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+gopher # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+handy # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+hazel # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+hickory # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+hill # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+holder # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+holiday # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+horn # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+house # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+huff # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+ivory # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+ivy # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+jasmine # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+jockey # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+junior # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+kitty # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+lacy # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+lily # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+loafer # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+melody # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+misty # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+moody # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+moon # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+mosaic # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+moss # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+nova # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+olive # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+onion # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+orange # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+pan # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+pearl # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+porter # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+reunion # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+rice # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+riddle # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+rock # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+sand # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+seaside # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+senior # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+sharp # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+singer # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+sister # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+snow # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+stoic # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+stone # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+strong # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+summer # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+sunbeam # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+sweet # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+swift # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+tide # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+utopia # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+villa # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+walls # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+wise # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+wolf # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+young # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here
+zipper # W-NAME: an everyday word first; a dictionary also lists it with a capital letter as a name, and nobody reads it as one here

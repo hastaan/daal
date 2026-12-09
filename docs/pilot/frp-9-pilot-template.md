@@ -1,5 +1,9 @@
 # FRP-9 Pilot Evidence Template (V1.6 CDN Alpha)
 
+> **History (2026-12-05).** This template describes an older
+> Cloudflare-fronted pilot. It is not used for the family test. The current
+> plan and result sheet are in `family-test-plan.md`.
+
 **Status:** template (this file is committed; filled copies are
 **NOT** committed — they are private operator records, see
 `.gitignore`).

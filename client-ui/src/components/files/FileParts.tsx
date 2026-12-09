@@ -26,102 +26,30 @@ import {
     setupText,
     wayGlyph,
     wayStateKey,
-    type FamilyTagRow,
     type FileState,
     type WayState,
     type WayTitle,
 } from '../../lib/fileFacts';
-import { gradeText } from '../../lib/measured';
 import { fileTitle, manualOnly, pastedName } from './pasted';
 
 type T = (k: string) => string;
 
-const MARK_COLOR: Record<FamilyTagRow['mark'], string | undefined> = {
-    good: 'var(--green)',
-    warn: 'var(--amber)',
-    bad: 'var(--red)',
-    off: undefined,
-    none: undefined,
-};
-
-const MARK_KEY: Record<FamilyTagRow['mark'], string | undefined> = {
-    good: 'files.state.works',
-    warn: 'network.resting',
-    bad: 'files.state.failing',
-    off: 'files.way.unsupported_short',
-    none: undefined,
-};
-
-/** One kind of connection on a file card: a dot for how it does here,
- *  its name, and ×n when the file holds several of it. */
-export function FamilyTag({ t, locale, tag }: { t: T; locale: Locale; tag: FamilyTagRow }) {
-    const color = MARK_COLOR[tag.mark];
-    const markKey = MARK_KEY[tag.mark];
-    const label = markKey ? `${tag.name} · ${t(markKey)}` : tag.name;
-    return (
-        <span
-            data-family-tag={tag.family}
-            data-mark={tag.mark}
-            title={label}
-            aria-label={label}
-            role="img"
-            style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                height: 24,
-                paddingInline: 9,
-                borderRadius: 'var(--r-pill)',
-                background: 'var(--surface-2)',
-                border: '1px solid var(--line-soft)',
-                color: tag.mark === 'off' ? 'var(--muted)' : 'var(--fg)',
-                fontSize: 12,
-                fontWeight: 500,
-                whiteSpace: 'nowrap',
-                lineHeight: 1,
-                maxWidth: '100%',
-                textDecoration: tag.mark === 'off' ? 'line-through' : undefined,
-            }}
-        >
-            <span
-                aria-hidden
-                style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: '50%',
-                    flexShrink: 0,
-                    boxSizing: 'border-box',
-                    background: color ?? 'transparent',
-                    border: color ? 'none' : '1.5px solid var(--dim)',
-                }}
-            />
-            <bdi style={{ overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.6 }}>{tag.name}</bdi>
-            {tag.count > 1 && (
-                <span style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
-                    ×{localNumber(tag.count, locale)}
-                </span>
-            )}
-        </span>
-    );
-}
-
 interface FileCardProps {
     t: T;
-    locale: Locale;
     p: PublisherTreeRow;
     state: FileState;
     /** "4 ways · Updated 3 minutes ago". */
     summary: string;
-    tags: FamilyTagRow[];
     /** For a resting file: when the first way comes back, already as text. */
     restingUntil?: string;
     last: boolean;
     onOpen: () => void;
 }
 
-/** One file in the list: state disc, name and state badge, one line of
- *  facts, and the kinds of connection it holds. */
-export function FileCard({ t, locale, p, state, summary, tags, restingUntil, last, onOpen }: FileCardProps) {
+/** One file in the list: state disc, name and state badge, and one line
+ *  of facts. The kinds of connection it holds are on its sheet, not on
+ *  the card (CALM-TEXT, L14: a name, a state word, nothing else). */
+export function FileCard({ t, p, state, summary, restingUntil, last, onOpen }: FileCardProps) {
     const badge = fileBadge(state);
     const badgeText = badge
         ? state === 'resting' && restingUntil
@@ -179,13 +107,6 @@ export function FileCard({ t, locale, p, state, summary, tags, restingUntil, las
                     )}
                 </span>
                 <span style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.4 }}>{summary}</span>
-                {tags.length > 0 && (
-                    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlockStart: 2 }}>
-                        {tags.map((tag) => (
-                            <FamilyTag key={tag.family} t={t} locale={locale} tag={tag} />
-                        ))}
-                    </span>
-                )}
             </span>
             <span style={{ color: 'var(--muted)', display: 'inline-flex', flexShrink: 0, alignSelf: 'center' }}>
                 <Icon name="chevron" size={18} />
@@ -447,7 +368,6 @@ export function WayRow({
                             alignItems: 'baseline',
                         }}
                     >
-                        {m && <Fact label={t('files.way.facts.here')}>{gradeText(t, m)}</Fact>}
                         {m && hasCounts && (
                             <Fact label={t('files.way.facts.tries')}>
                                 {t('files.way.facts.tries_value')
@@ -456,7 +376,6 @@ export function WayRow({
                                     .replace('{b}', localNumber(m.failed, locale))}
                             </Fact>
                         )}
-                        {setup && <Fact label={t('files.way.facts.setup')}>{setup}</Fact>}
                         {lastText ? (
                             <Fact label={t('files.way.facts.last')}>{lastText}</Fact>
                         ) : (
@@ -467,14 +386,12 @@ export function WayRow({
                             )
                         )}
                         {restUntil && <Fact label={t('files.way.facts.resting')}>{restUntil}</Fact>}
-                        {scoreText && <Fact label={t('files.way.facts.score')}>{scoreText}</Fact>}
                         {nick && (
                             <Fact label={t('files.way.facts.name')}>
                                 <bdi>{nick}</bdi>
                             </Fact>
                         )}
                     </dl>
-                    {scoreText && <div style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.5 }}>{t('files.way.score_help')}</div>}
                     {pinned ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 13, color: 'var(--fg)' }}>{t('files.way.only_this')}</span>
@@ -487,9 +404,6 @@ export function WayRow({
                             <Button size="sm" variant="secondary" disabled={busy} onClick={onUseOnly} dataButton="way-use-only">
                                 {t(otherConnected ? 'files.way.use_only_now' : 'files.way.use_only')}
                             </Button>
-                            <span style={{ fontSize: 12, color: 'var(--dim)' }}>
-                                {otherConnected ? `${t('files.way.use_only_now_hint')} ${t('auto.chooser.advanced_hint')}` : t('auto.chooser.advanced_hint')}
-                            </span>
                         </div>
                     ) : null}
                 </div>

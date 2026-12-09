@@ -4,7 +4,7 @@
 // of the whole sheet; the result is "File added" + Connect, or one
 // reason + Close.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { all, byAttr } from '../test/miniDom';
+import { FakeEvent, all, byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
 import { createRig, type Rig } from '../test/rig';
 
@@ -13,13 +13,16 @@ let verdict = '';
 let trustAnswer = '';
 let sealed = false;
 let picked: string | null = 'content://downloads/maman.sbp';
+let custodyUnlocked = true;
+let importThrows: string | null = null;
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string, args?: Record<string, unknown>) => {
         calls.push(`${cmd}${args?.path ? `:${String(args.path)}` : ''}`);
         if (cmd === 'stage_picked_file') return '/staging/maman.sbp';
         if (cmd === 'recipient_sbpx_sniff') return sealed;
-        if (cmd === 'device_custody_is_unlocked') return true;
+        if (cmd === 'device_custody_is_unlocked') return custodyUnlocked;
+        if (cmd === 'device_custody_unlock') throw new Error('wrong passphrase');
         if (cmd === 'recipient_import_sbpx') return '/staging/maman.plain.sbp';
         if (cmd === 'recipient_standby_key') return JSON.stringify({ outcome: 'accepted', routes: 2 });
         throw new Error(`not mocked: ${cmd}`);
@@ -54,6 +57,7 @@ const fake = {
     },
     importSbp: async (p: string) => {
         calls.push(`importSbp:${p}`);
+        if (importThrows) throw new Error(importThrows);
         return verdict;
     },
     resolveTrustPrompt: async (fp: string, d: number) => {
@@ -92,6 +96,8 @@ beforeEach(() => {
     trustAnswer = JSON.stringify({ Kind: 0, Fingerprint: 'ab12', RouteCount: 2 });
     sealed = false;
     picked = 'content://downloads/maman.sbp';
+    custodyUnlocked = true;
+    importThrows = null;
 });
 afterEach(async () => {
     await rig.unmountAll();
@@ -136,7 +142,8 @@ describe('the add sheet: one sheet, three ways in', () => {
     it('a standby code someone sent has its own quiet way in, and goes to the engine once', async () => {
         const m = await open();
         await rig.click(btn(m.container, 'add-code'));
-        expect(m.container.textContent).toContain(t('add.code.help'));
+        // The title is the instruction: no help line above the field (CALM-TEXT).
+        expect(m.container.textContent).toBe(`${t('add.choose.code')}${t('add.code.go')}`);
         await rig.type(btn(m.container, 'standby-code-input'), '000G40 R40M3 0E209 185WP 03H2G');
         await rig.click(btn(m.container, 'standby-code-go'));
         expect(calls.filter((c) => c === 'recipient_standby_key')).toHaveLength(1);
@@ -166,9 +173,13 @@ describe('the add sheet: one sheet, three ways in', () => {
         await React.act(async () => {
             await wait(PASTE_SETTLE_MS + 60);
         });
-        // The box takes anything now: the line does not say "file".
-        expect(m.container.textContent).toContain('Daal found nothing it can use in this text.');
-        expect(m.container.textContent).not.toContain("This isn't a Daal file.");
+        // One mistake, one sentence (OE2-20): the line under the box and
+        // the error say the same words, and the screen says them once.
+        expect(t('add.multi.unknown_single')).toBe(t('add.detect.unknown'));
+        expect(t('add.err.ErrNotDaalText')).toBe(t('add.detect.unknown'));
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(t('add.multi.unknown_single'));
+        expect(text.split(t('add.multi.unknown_single')).length - 1).toBe(1);
         expect(calls).not.toContain('importSbpBytes');
     });
 
@@ -226,6 +237,8 @@ describe('the add sheet: one sheet, three ways in', () => {
             'recipient_sbpx_sniff:/staging/maman.sbp',
             'previewBundle:/staging/maman.sbp',
             'importSbp:/staging/maman.sbp',
+            // The staged copy goes as soon as the import returned (2C-R1).
+            'release_opened_file:/staging/maman.sbp',
         ]);
         const text = m.container.textContent ?? '';
         expect(text).toContain('File added');
@@ -240,6 +253,74 @@ describe('the add sheet: one sheet, three ways in', () => {
         expect(calls.filter((c) => c.startsWith('recipient_import_sbpx'))).toHaveLength(1);
         expect(calls).toContain('importSbp:/staging/maman.plain.sbp');
         expect(m.container.textContent).toContain('File added');
+        // The unsealed plain file and the picked copy are both released
+        // once the import returned (2C-R1).
+        const imp = calls.indexOf('importSbp:/staging/maman.plain.sbp');
+        expect(calls.indexOf('release_opened_file:/staging/maman.plain.sbp')).toBeGreaterThan(imp);
+        expect(calls.indexOf('release_opened_file:/staging/maman.sbp')).toBeGreaterThan(imp);
+    });
+
+    it('a sealed file whose import is refused still releases the plain file (2C-R1)', async () => {
+        sealed = true;
+        verdict = JSON.stringify({ Kind: 3, Reason: 'bundle_signature_invalid' });
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(calls).toContain('release_opened_file:/staging/maman.plain.sbp');
+        expect(m.container.textContent).toContain(t('add.refused.title'));
+    });
+
+    it('a desktop pick (no copy made) is never released: it is the person\'s own file', async () => {
+        picked = '/staging/maman.sbp';
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(calls.some((c) => c.startsWith('release_opened_file'))).toBe(false);
+        expect(m.container.textContent).toContain('File added');
+    });
+
+    it('an error nothing matches: one general line, and the raw text only under a closed "Details"', async () => {
+        importThrows = 'disk exploded at sector 7';
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(t('add.err.other'));
+        expect(text).not.toContain('disk exploded');
+        // Back on the three choices: they are the retry.
+        expect(btn(m.container, 'add-choose-file')).toBeTruthy();
+        await rig.click(btn(m.container, 'add-error-raw'));
+        expect(m.container.textContent).toContain('disk exploded at sector 7');
+    });
+
+    it('a known error keeps its own sentence and has no "Details"', async () => {
+        importThrows = 'ErrNoUsableRoutes: no route';
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(m.container.textContent).toContain(t('add.err.ErrNoUsableRoutes'));
+        expect(btn(m.container, 'add-error-raw')).toBeNull();
+    });
+
+    it('a locked Daal: the password field names itself, no line above it; a wrong password says so', async () => {
+        sealed = true;
+        custodyUnlocked = false;
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(btn(m.container, 'unlock-open')).toBeTruthy();
+        expect(m.container.textContent).toBe(`${t('add.title')}${t('add.unlock.open')}`);
+        const field = byAttr(m.container, 'type', 'password')!;
+        expect(field.getAttribute('placeholder')).toBe(t('recipient.import.sbpx_pin_placeholder'));
+        await rig.type(field, 'not-it');
+        // The rig has no form submit: send the event the button would.
+        const form = all(m.container, (n) => n.nodeName === 'FORM')[0];
+        await React.act(async () => {
+            form.dispatchEvent(new FakeEvent('submit'));
+        });
+        await rig.settle(8);
+        expect(m.container.textContent).toContain(t('pub.custody.unlock.wrong'));
+        expect(m.container.textContent).not.toContain('wrong passphrase');
     });
 
     it('closing the picker without a file leaves the three choices', async () => {
@@ -267,7 +348,7 @@ describe('the result', () => {
         expect(n.onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('a file that gives this phone fewer ways says so in one fold, with no protocol name', async () => {
+    it('a file that gives this phone fewer ways: "File added" alone for a person, no fold, no way name', async () => {
         verdict = JSON.stringify({
             Kind: 0,
             Fingerprint: 'ab12',
@@ -276,20 +357,61 @@ describe('the result', () => {
         const m = await open();
         await pasteBundle(m.container);
         const text = m.container.textContent ?? '';
-        expect(text).toContain('Some ways to connect are not in this file');
+        expect(text).toContain(t('add.done'));
+        expect(text).not.toContain(t('add.unavailable.title'));
         expect(text).not.toContain('hysteria2');
-        await rig.click(btn(m.container, 'import-partial'));
-        expect(m.container.textContent).toContain('Nothing is wrong with your phone.');
-        expect(m.container.textContent).not.toContain('hysteria2');
+        expect(btn(m.container, 'import-partial')).toBeNull();
     });
 
-    it('a refused file: "This file isn\'t safe to use", the reason, and only Close', async () => {
+    it('a left-out way the person can get back (update Daal, a new file): only that line, under a closed "Details"', async () => {
+        verdict = JSON.stringify({
+            Kind: 0,
+            Fingerprint: 'ab12',
+            Unavailable: [
+                { RouteID: 'x/hysteria2', Family: 'hysteria2', Reason: 'not_offered' },
+                { RouteID: 'x/naive', Family: 'naive', Reason: 'needs_newer_app' },
+                { RouteID: 'x/ws', Family: 'websocket-tls', Reason: 'needs_new_file' },
+            ],
+        });
+        const m = await open();
+        await pasteBundle(m.container);
+        expect(m.container.textContent).toContain(t('add.done'));
+        expect(btn(m.container, 'import-partial')?.textContent).toContain(t('ui.details'));
+        expect(m.container.textContent).not.toContain(': update Daal to use it.');
+        await rig.click(btn(m.container, 'import-partial'));
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(': update Daal to use it.');
+        expect(text).toContain(': ask for a new file to use it.');
+        expect(text).not.toContain(': not in this file.');
+    });
+
+    it('with developer tools on, the left-out ways sit under a closed "Details"', async () => {
+        const { setDeveloperModeOverride } = await import('../lib/devMode');
+        setDeveloperModeOverride(true);
+        try {
+            verdict = JSON.stringify({
+                Kind: 0,
+                Fingerprint: 'ab12',
+                Unavailable: [{ RouteID: 'x/hysteria2', Family: 'hysteria2', Reason: 'not_offered' }],
+            });
+            const m = await open();
+            await pasteBundle(m.container);
+            expect(btn(m.container, 'import-partial')?.textContent).toContain(t('ui.details'));
+            expect(m.container.textContent).not.toContain(': not in this file.');
+            await rig.click(btn(m.container, 'import-partial'));
+            expect(m.container.textContent).toContain(': not in this file.');
+        } finally {
+            setDeveloperModeOverride(null);
+        }
+    });
+
+    it('a refused file: "File not added", "failed its checks" in view (floor 5), and only Close', async () => {
         verdict = JSON.stringify({ Kind: 3, Reason: 'bundle_signature_invalid' });
         const m = await open();
         await pasteBundle(m.container);
         const text = m.container.textContent ?? '';
-        expect(text).toContain("This file isn't safe to use");
-        expect(text).toContain('changed on the way');
+        expect(text).toContain(t('add.refused.title'));
+        expect(text).toContain('This file failed its checks.');
         expect(btn(m.container, 'import-connect')).toBeNull();
         expect(buttons(m.container).map((b) => b.getAttribute('data-button'))).toEqual(['import-close']);
         expect(m.onImported).not.toHaveBeenCalled();
@@ -301,7 +423,8 @@ describe('the result', () => {
         await pasteBundle(m.container);
         const text = m.container.textContent ?? '';
         expect(text).toContain("Don't use this file");
-        expect(text).toContain('in person or by voice');
+        expect(text).toContain(t('add.err.reason.publisher_key_changed'));
+        expect(text).toContain('Call them to check.');
         expect(buttons(m.container).map((b) => b.getAttribute('data-button'))).toEqual(['import-close']);
     });
 
@@ -353,6 +476,31 @@ describe('the trust question replaces the whole sheet', () => {
         expect(m.onImported).not.toHaveBeenCalled();
     });
 
+    it('no words from the engine: no question, only "No", and the preview\'s words are never used (H1)', async () => {
+        verdict = JSON.stringify({ Kind: 1, Fingerprint: 'ab12', HexEN: '', HexFA: '' });
+        const m = await open();
+        await pasteBundle(m.container);
+        expect(btn(m.container, 'trust-yes')).toBeNull();
+        expect(btn(m.container, 'trust-more')).toBeNull();
+        expect(btn(m.container, 'trust-no')).toBeTruthy();
+        const text = m.container.textContent ?? '';
+        expect(text).toContain(t('trust.no_words'));
+        // The preview's words (this file's fake preview has them) stay off screen.
+        expect(text).not.toContain('phoenix');
+        expect(text).not.toContain('ققنوس');
+        await rig.click(btn(m.container, 'trust-no'));
+        await rig.settle(4);
+        expect(calls).toContain('resolve:ab12:2');
+    });
+
+    it('a short set of words is not a set: no question (H1)', async () => {
+        verdict = JSON.stringify({ Kind: 1, Fingerprint: 'ab12', HexEN: 'phoenix rescue may', HexFA: 'ققنوس نجات اردیبهشت آسمان' });
+        const m = await open();
+        await pasteBundle(m.container);
+        expect(btn(m.container, 'trust-yes')).toBeNull();
+        expect(m.container.textContent).toContain(t('trust.no_words'));
+    });
+
     it('"No" adds nothing and closes the sheet', async () => {
         const m = await open();
         await pasteBundle(m.container);
@@ -375,15 +523,16 @@ describe('a file handed to Daal by Android', () => {
         expect(m.container.textContent).toContain('Is this file from Maman?');
     });
 
-    it('shared text that holds no Daal file gets the share refusal line, and nothing is imported', async () => {
+    it('text that holds no Daal file is refused like a paste, and nothing is imported', async () => {
+        // Daal is no longer in the share menu for text (decision 3); a
+        // text that comes anyway gets the paste advice.
         const m = await open({ openedPath: '/staging/opened/opened-1a2b.txt' });
         await rig.settle(8);
         expect(calls.some((c) => c.startsWith('importSbp'))).toBe(false);
         expect(calls.some((c) => c.startsWith('recipient_sbpx_sniff'))).toBe(false);
-        expect(m.container.textContent).toContain("This isn't a Daal file");
-        // They used Share, not Paste: the advice says what to share.
-        expect(m.container.textContent).toContain('Share the whole message, or the file itself.');
-        expect(m.container.textContent).not.toContain('paste again');
+        expect(m.container.textContent).toContain(t('add.detect.unknown'));
+        expect(m.container.textContent).toContain('Paste the whole message.');
+        expect(m.container.textContent).not.toContain('Share the whole message');
     });
 });
 

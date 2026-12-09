@@ -229,7 +229,6 @@ describe('the words', () => {
         'wiz.more.summary.off',
         'wiz.more.summary.on',
         'wiz.more.intro',
-        'wiz.more.newer',
         'wiz.more.summary.unavailable',
         'wiz.more.unavailable',
         'wiz.more.anytls.warn',
@@ -237,9 +236,13 @@ describe('the words', () => {
     ];
 
     it('exist in English and Persian', () => {
+        // CALM-TEXT: a way's title is its name, the same in both languages
+        // (as network.family.* has it); everything else is translated.
+        const names = new Set(TOOLBOX_PROFILES.flatMap((p) => extraFamilyOptions(p.slug)).map((o) => o.titleKey));
         for (const k of keys) {
             expect(en[k], `en ${k}`).toBeTruthy();
             expect(fa[k], `fa ${k}`).toBeTruthy();
+            if (names.has(k)) continue;
             expect(fa[k], `fa ${k} is untranslated`).not.toBe(en[k]);
             // Persian text is written in Persian script.
             expect(fa[k]).toMatch(/[؀-ۿ]/);
@@ -250,27 +253,23 @@ describe('the words', () => {
 
     it('are plain language: no protocol names, no port numbers', () => {
         const jargon = /shadowsocks|anytls|tuic|quic|udp|tcp|tls|vless|reality|hysteria|protocol|port|\d{3,5}|پروتکل|پورت|[۰-۹]{3,5}/i;
-        for (const k of keys) {
+        // CALM-TEXT: a way's title is its name (data, as network.family.*
+        // says it); everything said about it stays plain.
+        const titles = new Set(TOOLBOX_PROFILES.flatMap((p) => extraFamilyOptions(p.slug)).map((o) => o.titleKey));
+        for (const k of keys.filter((k) => !titles.has(k))) {
             expect(en[k], `en ${k}`).not.toMatch(jargon);
             expect(fa[k], `fa ${k}`).not.toMatch(jargon);
         }
     });
 
-    it('say what each one costs, and say the anytls cost honestly', () => {
+    it('say in one line what changing them costs, and the anytls cost before it is ticked (CALM-TEXT)', () => {
         for (const o of extraFamilyOptions(P)) {
-            // every option states that it opens something more on the server
-            expect(en[o.bodyKey]).toMatch(/one more open door/);
-            expect(fa[o.bodyKey]).toMatch(/یک درِ? (?:باز )?دیگر/);
+            // one short fragment per way (pattern 1.8)
+            expect(en[o.bodyKey].split(/\s+/).length).toBeLessThanOrEqual(8);
         }
-        // anytls: a newer file format that an older app rejects WHOLE.
-        expect(en['wiz.more.anytls.body']).toMatch(/newer format/);
-        expect(en['wiz.more.anytls.body']).toMatch(/older Daal app cannot open that file at all/);
-        expect(en['wiz.more.anytls.body']).toMatch(/not even to use the other ways/);
-        expect(fa['wiz.more.anytls.body']).toMatch(/قالب جدیدتری/);
-        expect(fa['wiz.more.anytls.body']).toMatch(/اصلاً نمی‌تواند (?:آن|این) فایل را باز کند/);
-        expect(en['wiz.more.anytls.warn']).toMatch(/older Daal app/);
-        // and nothing promises a way through a web-only network
-        expect(en['wiz.more.intro']).toMatch(/none of them gets through a network that only allows ordinary web traffic/);
+        // anytls: an older app cannot open the file (floor 1), said when it is ticked.
+        expect(en['wiz.more.anytls.warn']).toBe('People with an older Daal cannot open files from this relay.');
+        expect(en['wiz.more.intro']).toBe('Changing these later means rebuilding the relay.');
     });
 
     // That the client-ui and client-shared copies of these catalogs are
@@ -344,10 +343,9 @@ describe('while the released relay software cannot serve them', () => {
         expect(html).not.toContain(en['wiz.more.summary.on'].replace('{n}', '2'));
     });
 
-    it('says why in plain words, without promising a date', () => {
-        expect(en['wiz.more.unavailable']).toMatch(/cannot turn these on yet/);
-        expect(en['wiz.more.unavailable']).toMatch(/nothing behind it/);
-        expect(fa['wiz.more.unavailable']).toMatch(/فعلاً نمی‌توانید/);
+    it('says it in the fewest true words, without promising a date (CALM-TEXT)', () => {
+        expect(en['wiz.more.unavailable']).toBe('Not in this version.');
+        expect(en['wiz.more.unavailable']).not.toMatch(/\d|soon|next/i);
     });
 
     it('is what this build ships: with no override, every caller gets the constant', () => {

@@ -29,11 +29,11 @@ describe('HandoffCard: other apps that may work right now', () => {
             </DensityProvider>,
         );
 
-    it('names the three apps, one line each, and says they are not Daal', () => {
+    it('names the three apps under one title, with no line under them (CALM-TEXT)', () => {
         const html = card();
-        expect(html).toContain('Other apps that may work right now');
-        expect(html).toContain("other organisations&#x27;");
-        expect(html).toContain('not Daal');
+        expect(html).toContain(EN['handoff.title']);
+        expect(EN['handoff.title']).toBe('Other apps to try');
+        expect(html).not.toMatch(/<p[\s>]/);
         for (const n of ['Psiphon', 'Lantern', 'Orbot / Tor Browser']) expect(html).toContain(n);
         expect(html.match(/data-handoff=/g)).toHaveLength(3);
     });
@@ -151,9 +151,9 @@ describe('the Cloudflare route is named as one', () => {
         ]);
     });
 
-    it('Hysteria 2 keeps its name and carries the dated Iran caveat', () => {
+    it('Hysteria 2 keeps its name and carries the Iran caveat', () => {
         expect(familyLabel(t, 'hysteria2')).toBe('Hysteria 2');
-        expect(familyAbout(t, 'hysteria2')).toMatch(/November 2026.*often blocked or throttled in Iran/);
-        expect(familyAbout(tr(FA), 'hysteria2')).toContain('آبان ۱۴۰۵');
+        expect(familyAbout(t, 'hysteria2')).toMatch(/Often blocked in Iran/);
+        expect(familyAbout(tr(FA), 'hysteria2')).toMatch(/[؀-ۿ]/);
     });
 });

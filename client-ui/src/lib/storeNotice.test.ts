@@ -45,15 +45,15 @@ describe('the "saved connections were reset" notice', () => {
         markStoreResetNoticeSeen(broken);
         expect(storeResetNoticeDue(true, broken)).toBe(false);
     });
-    it('says it in plain words, in both languages, and tells the person what to do', () => {
+    it('says it in plain words, in both languages (the page under it says "Add your file")', () => {
         const e = en as Record<string, string>;
         const f = fa as Record<string, string>;
-        for (const k of ['store.reset.title', 'store.reset.body', 'store.reset.dismiss']) {
+        for (const k of ['store.reset.title', 'store.reset.dismiss']) {
             expect(e[k], k).toBeTruthy();
             expect(f[k], k).toBeTruthy();
             expect(f[k]).not.toBe(e[k]);
         }
-        expect(e['store.reset.body']).toContain('Add your file again');
-        expect(e['store.reset.title'] + e['store.reset.body']).not.toMatch(/sqlite|database|store|corrupt/i);
+        expect(e['store.reset.body']).toBeUndefined();
+        expect(e['store.reset.title']).not.toMatch(/sqlite|database|store|corrupt/i);
     });
 });

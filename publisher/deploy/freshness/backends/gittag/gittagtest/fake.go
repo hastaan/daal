@@ -65,6 +65,10 @@ type Fault struct {
 	Headers map[string]string
 	Body    string
 	Times   int // how many times; 0 = always
+	// DropAnswer: the request is applied as usual, then the connection
+	// is closed with no answer (an answer lost on the way back).
+	// Status, Headers and Body are not used.
+	DropAnswer bool
 }
 
 // Fake is one fake GitHub.
@@ -270,6 +274,16 @@ func (f *Fake) serve(w http.ResponseWriter, req *http.Request) {
 				fl.Times = -1
 			}
 		}
+		if fl.DropAnswer {
+			f.handle(httptest.NewRecorder(), req, body, path, call)
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			panic(http.ErrAbortHandler)
+		}
 		for k, v := range fl.Headers {
 			w.Header().Set(k, v)
 		}
@@ -282,7 +296,11 @@ func (f *Fake) serve(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, b)
 		return
 	}
+	f.handle(w, req, body, path, call)
+}
 
+// handle answers one request. The caller holds f.mu.
+func (f *Fake) handle(w http.ResponseWriter, req *http.Request, body []byte, path, call string) {
 	tok, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	acct := f.Accounts[tok]
 	if !ok || acct == nil {

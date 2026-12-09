@@ -1,15 +1,118 @@
 {
-    "$comment": "Sample redacted diagnostics export. Exercised by tools/check-diagnostics-redaction.sh; if a future engine change leaks raw IPs / fingerprints / FQDNs, this fixture must be regenerated and the redaction test will catch the regression.",
-    "version": "daal-core 0.9.x",
-    "mode": "normal",
-    "posture": "ok",
-    "state": "Connected",
-    "route_count": 3,
-    "bucket": "5min",
-    "budgets": [],
-    "route_health": [],
-    "skipped_families": [],
-    "current_network_id": "redacted-network-hash-9bF3cQ",
-    "secrets_unlocked": true,
-    "storage_profile": "vault"
+  "active_route": "",
+  "active_route_family": "",
+  "auto": {
+    "family": "",
+    "index": 0,
+    "mode": false,
+    "racing": [],
+    "route_id": "",
+    "scoped": false,
+    "state": "idle",
+    "total": 0,
+    "tried": [],
+    "trying": "",
+    "variant": "",
+    "verdict": ""
+  },
+  "auto_promotion_enabled": true,
+  "bucket": "2026-12-08T22:00:00Z",
+  "conjure_active_route": "",
+  "conjure_compiled_in": false,
+  "conjure_phantom_in_use": "",
+  "connect_refused": "",
+  "connect_refused_route": "",
+  "current_network_id": "fa2d866a1be0651c",
+  "data_plane": "singbox",
+  "delegate_share_compiled_in": true,
+  "delegate_share_counters": {},
+  "experimental_families_enabled": false,
+  "experimental_routes_skipped": 0,
+  "last_delegate_share_outcome": "",
+  "last_wasm_module_dial_outcome": "",
+  "last_winning_rendezvous_channel": "",
+  "loaded_wasm_modules": [],
+  "masque_submode": "",
+  "masque_submode_override": "",
+  "mode": "normal",
+  "network": {
+    "from_host": false,
+    "kind": "",
+    "metered": -1,
+    "validated": -1
+  },
+  "posture": "Recovery",
+  "psiphon_active_route": "",
+  "psiphon_compiled_in": false,
+  "push_rendezvous_enabled": false,
+  "recent_errors": [
+    {
+      "time": "2026-12-08T22:28:59Z",
+      "call": "engine_subscription_list",
+      "text": "dial tcp \u003caddr\u003e: connection refused (host \u003chost\u003e, sni \u003chost\u003e, uuid \u003credacted\u003e, password=\u003credacted\u003e, from \u003curl\u003e then dial tcp \u003caddr\u003e and \u003caddr\u003e no route; key \u003credacted\u003e)",
+      "count": 1
+    }
+  ],
+  "relay_recovery": {
+    "bucket": "",
+    "outcome": "",
+    "packs": 0,
+    "state": "idle",
+    "trigger": ""
+  },
+  "rendezvous_channel": "",
+  "rendezvous_priority": null,
+  "route_check": "failed",
+  "route_check_category": "tcp_connect_timeout",
+  "route_count": 3,
+  "route_health": [
+    {
+      "route_id": "pasted-20261208T222859Z-04e763e5",
+      "in_cooldown": true,
+      "cooldown_reason": "tcp_connect_timeout",
+      "cooldown_until": "2026-12-08T22:33:59.061169208Z",
+      "budget_exhausted": false
+    },
+    {
+      "route_id": "pasted-20261208T222859Z-4bff7334",
+      "in_cooldown": true,
+      "cooldown_reason": "tcp_connect_timeout",
+      "cooldown_until": "2026-12-08T22:33:59.063519332Z",
+      "budget_exhausted": false
+    },
+    {
+      "route_id": "pasted-20261208T222859Z-9f1f674b",
+      "in_cooldown": true,
+      "cooldown_reason": "tcp_connect_timeout",
+      "cooldown_until": "2026-12-08T22:33:59.065335054Z",
+      "budget_exhausted": false
+    }
+  ],
+  "route_running": false,
+  "secrets_unlocked": true,
+  "session_allows_bulk_capable": false,
+  "skipped_families": [],
+  "storage_profile": "keystore",
+  "store_recovered": false,
+  "survey": {
+    "checking": [],
+    "done": 0,
+    "results": [],
+    "seq": 0,
+    "state": "idle",
+    "stop_reason": "",
+    "total": 0,
+    "trigger": ""
+  },
+  "switch_back": {
+    "failed_route": "",
+    "failed_family": "",
+    "category": "",
+    "restored_route": "",
+    "restored": false
+  },
+  "version": "daal-core 0.9.0+v3-share",
+  "wasm_compiled_in": true,
+  "wasm_kill_switched_count": 0,
+  "why": "tcp_connect_timeout on pasted-20261208T222859Z-9f1f674b; cooldown 5m0s"
 }

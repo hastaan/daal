@@ -13,6 +13,15 @@
 //!   `take_opened_file` once (that is how the page says it is
 //!   listening), so the page must register its listener BEFORE its first
 //!   `take_opened_file`. Before that, a new arrival waits for the take.
+//! * `release_opened_file({ path }) -> bool`: the add sheet is done with
+//!   a file it was handed (added, refused or closed). The staged copy is
+//!   removed now, not at the next launch: it may hold a person's
+//!   connection secrets, and a file left on a seized phone is evidence
+//!   (UX-16). Only a file directly inside `<staging>/opened/`,
+//!   `<staging>/sbpx/` (an unsealed `.sbpx`) or `<staging>/picked/` (a
+//!   picked file's copy) is ever removed; any other path (a desktop file
+//!   named on the command line, which is the person's own) is left alone
+//!   and answers false.
 //! * `share_text({ text, title })`: the Android share sheet with plain
 //!   text; on desktop the text is put on the clipboard.
 //!
@@ -20,11 +29,13 @@
 //! shows the file (preview, trust prompt, signature check) and lets the
 //! person decide, exactly as for a file picked with "Choose a file".
 //!
-//! A shared TEXT is decoded with the paste decoder: a Daal file pasted
-//! as text is staged as the `.sbp` / `.sbpx` it holds, so the page
-//! treats it like any file. Text that holds no Daal file is staged as
-//! `opened-<tag>.txt`, which the page's import refuses ("not a Daal
-//! file") instead of the share doing nothing.
+//! Daal no longer offers itself in the share menu for text (decision 3:
+//! being seen to have the app is a risk), so no text should arrive. The
+//! Kotlin side still reads a text it is handed, so one that comes anyway
+//! is handled safely: it is decoded with the paste decoder, a Daal file
+//! pasted as text is staged as the `.sbp` / `.sbpx` it holds, and text
+//! that holds no Daal file is emptied and staged as `opened-<tag>.txt`,
+//! which the page refuses ("not a Daal file").
 //!
 //! The Android side is `platform/OpenedFiles.kt` and
 //! `platform/ShareText.kt` in the daal-platform plugin; which intents
@@ -199,6 +210,57 @@ pub async fn take_opened_file(app: AppHandle) -> Result<Option<String>, String> 
             .await
             .map_err(|e| format!("take_opened_file: {e}"))
             .and_then(|r| r),
+    )
+}
+
+/// The staging folders a page may release a file from: the copy of an
+/// opened file (`opened/`), the plain file an unsealed `.sbpx` became
+/// (`sbpx/`, written by `recipient_sbpx::import_sbpx`), and the copy of
+/// a file picked with "Choose a file" (`picked/`, `stage_picked_file`).
+/// The last two hold a person's connection secrets as much as the
+/// first; the unsealed one holds them in plain (review 2C-R1).
+fn releasable_dirs(staging_dir: &Path) -> [PathBuf; 3] {
+    [opened_dir(staging_dir), staging_dir.join("sbpx"), staging_dir.join("picked")]
+}
+
+/// Remove a staged file the page is done with. True when a file was
+/// removed. Refuses (false) anything that is not directly inside one of
+/// [`releasable_dirs`], so a page can never use it to delete another
+/// file. A symlink there is removed as a link; its target is untouched.
+pub fn release_staged(staging_dir: &Path, path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Ok(parent) = parent.canonicalize() else {
+        return false;
+    };
+    if path.file_name().is_none() {
+        return false;
+    }
+    let Some(dir) = releasable_dirs(staging_dir)
+        .into_iter()
+        .filter_map(|d| d.canonicalize().ok())
+        .find(|d| *d == parent)
+    else {
+        return false;
+    };
+    let target = dir.join(path.file_name().unwrap_or_default());
+    match std::fs::symlink_metadata(&target) {
+        Ok(m) if m.is_file() || m.file_type().is_symlink() => std::fs::remove_file(&target).is_ok(),
+        _ => false,
+    }
+}
+
+/// The page is done with a file it was handed (see the module docs).
+/// The path is never logged: a failure line names only the command.
+#[tauri::command]
+pub async fn release_opened_file(app: AppHandle, path: String) -> Result<bool, String> {
+    let staging = staging_dir_of(&app);
+    cmdlog::result(
+        "release_opened_file",
+        tauri::async_runtime::spawn_blocking(move || release_staged(&staging, Path::new(&path)))
+            .await
+            .map_err(|_| "release_opened_file: the worker stopped".to_string()),
     )
 }
 
@@ -518,6 +580,85 @@ mod tests {
         clear_dir(&dir);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         clear_dir(&d.path().join("missing"));
+    }
+
+    #[test]
+    fn a_released_file_is_removed_at_once() {
+        let d = tmp();
+        let dir = opened_dir(d.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("opened-1.sbpx");
+        std::fs::write(&f, b"secret route").unwrap();
+        assert!(release_staged(d.path(), &f));
+        assert!(!f.exists());
+        assert!(!release_staged(d.path(), &f), "a second release finds nothing");
+    }
+
+    #[test]
+    fn release_never_removes_a_file_outside_the_opened_folder() {
+        let d = tmp();
+        let dir = opened_dir(d.path());
+        std::fs::create_dir_all(dir.join("deeper")).unwrap();
+        // The person's own file, named on a desktop command line.
+        let own = d.path().join("Maman.sbp");
+        std::fs::write(&own, b"x").unwrap();
+        assert!(!release_staged(d.path(), &own));
+        assert!(own.exists());
+        // A way out of the folder through "..".
+        let sneaky = dir.join("..").join("Maman.sbp");
+        assert!(!release_staged(d.path(), &sneaky));
+        assert!(own.exists());
+        // Not directly inside it.
+        let deeper = dir.join("deeper").join("x.sbp");
+        std::fs::write(&deeper, b"x").unwrap();
+        assert!(!release_staged(d.path(), &deeper));
+        assert!(deeper.exists());
+        // The folder itself.
+        assert!(!release_staged(d.path(), &dir));
+        assert!(dir.exists());
+    }
+
+    /// Review 2C-R1: the plain file an unsealed `.sbpx` became and the
+    /// copy of a picked file are released too; a file beside those
+    /// folders, or deeper, is not.
+    #[test]
+    fn release_also_removes_the_unsealed_and_the_picked_copy() {
+        let d = tmp();
+        for sub in ["sbpx", "picked"] {
+            let dir = d.path().join(sub);
+            std::fs::create_dir_all(dir.join("deeper")).unwrap();
+            let f = dir.join("a1b2.sbp");
+            std::fs::write(&f, b"plain route secrets").unwrap();
+            assert!(release_staged(d.path(), &f), "{sub}");
+            assert!(!f.exists(), "{sub}");
+            let deeper = dir.join("deeper").join("x.sbp");
+            std::fs::write(&deeper, b"x").unwrap();
+            assert!(!release_staged(d.path(), &deeper), "{sub}");
+            assert!(deeper.exists(), "{sub}");
+            assert!(!release_staged(d.path(), &dir), "{sub}: the folder itself");
+        }
+        // Another staging folder (the wizard's own files) is never touched.
+        let other = d.path().join("journal");
+        std::fs::create_dir_all(&other).unwrap();
+        let f = other.join("1.json");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(!release_staged(d.path(), &f));
+        assert!(f.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn release_removes_a_link_but_not_what_it_points_to() {
+        let d = tmp();
+        let dir = opened_dir(d.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = d.path().join("keep.sbp");
+        std::fs::write(&own, b"x").unwrap();
+        let link = dir.join("opened-2.sbp");
+        std::os::unix::fs::symlink(&own, &link).unwrap();
+        assert!(release_staged(d.path(), &link));
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert!(own.exists());
     }
 
     #[test]

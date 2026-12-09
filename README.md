@@ -1,72 +1,78 @@
 # Daal
 
-Daal (Persian: **دال**) is an anti-censorship app and relay-publishing
-toolkit. The FRP / RelayPack engineering track is complete; field closure
-records remain gated on live pilots.
+Daal (Persian: **دال**) is an anti-censorship app for Android and a way
+for someone abroad to run a private relay for their own family from
+their phone. The person abroad (the publisher) rents a small server from
+the app, and gives each family member a signed connection file. The
+family member's phone connects through that relay.
 
-## Install
+It is in a closed family test. It is not a public product.
 
-Pre-built signed installers for every supported platform live on the
-GitHub Releases page.
+## What works, and on what
 
-**Latest release:**
-[github.com/hastaan/daal/releases/latest](https://github.com/hastaan/daal/releases/latest)
-
-| Platform | Asset | Notes |
+| Platform | Carries traffic? | Notes |
 | --- | --- | --- |
-| Android (modern phones, arm64) | `Daal-v<v>-arm64-v8a.apk`     | Sideload via "Install unknown apps" |
-| Android (older phones, arm32)  | `Daal-v<v>-armeabi-v7a.apk`  | |
-| Linux (Debian / Ubuntu)        | `daal_<v>_amd64.deb`         | `sudo apt install ./daal_*.deb` |
-| Linux (any distro)             | `Daal_<v>_amd64.AppImage`    | `chmod +x` then run |
-| macOS (Apple Silicon)          | `Daal_<v>_aarch64.dmg`       | Experimental / unsigned in v0.1.0 — see release notes |
-| Windows (10/11, x64)           | `Daal_<v>_x64-setup.exe`     | NSIS installer |
+| Android | Yes | The only platform with a working connection, and the only one tested on real phones. |
+| Linux, Windows, macOS desktop | No | The desktop app builds, but it has no working connection. It refuses to connect rather than pretend. |
+| iOS | No | There is no iOS app in this repository. |
 
-Releases are pre-release until the FRP pilot closure records ship; expect
-the early series to remain marked as such for a while.
+The details, with the files behind each claim, are in
+`docs/platform-reality.md`.
 
-## Build locally
+## Getting the app
 
-Use the root build script. Note that no CI runs these — `appveyor.yml`
-packages Windows/macOS/iOS installers and runs no tests. Running these
-locally is the only gate this project has.
+There are no public downloads. During the family test, the app is sent
+directly, as an attachment in an end-to-end encrypted chat, from an
+account the person already knows. Do not install a Daal file from any
+other source, including any old file on a download page: an app like
+this is worth copying with something harmful inside.
+
+The Android build is made by `tools/release/build-apk.sh`, which signs
+with the project's key and refuses the debug key. How a build is made
+and checked: `docs/release-runbook.md`.
+
+## Tests and checks
+
+The gate is `tools/hooks/pre-push`. Turn it on in a fresh clone with:
+
+```bash
+git config core.hooksPath tools/hooks
+```
+
+The same gate runs on GitHub Actions (`.github/workflows/gate.yml`) on
+every push to `main`, on every pull request, and once a night.
+
+The root script runs the parts by hand:
 
 ```bash
 ./daal doctor
 ./daal test
-./daal build
-./daal package
 DAAL_RELEASE_STRICT=1 ./daal release-check
 ```
 
-The build entry point is `./daal`. Environment-variable overrides use
-the `DAAL_*` prefix.
+Heavy jobs on a small machine go through `tools/heavy.sh`, which runs
+one at a time. The end-to-end test lab is in `test-rigs/worldbox/`.
 
-Artifacts are written under `build/` and packaged under `build/release/`.
-On Linux, `./daal build` emits a desktop `.deb` by default; set
-`DAAL_TAURI_BUNDLES="deb,appimage"` on a full release host if you want
-AppImage packaging too. There is no Android target in `./daal build` —
-the legacy Compose build was removed in v0.2 and the Tauri Mobile
-Android build is driven separately.
+## Where things are
 
-## Important directories
+- `core/`: the Go engine and its C ABI (`specs/engine-abi-v1.md`).
+- `bundle/go/`: the signed connection file format and its checks.
+- `publisher/` and `cmd/daal-deploy/`: the relay tools the publisher app
+  runs (renting, setting up, managing a relay).
+- `cmd/daal-relay-mgmt/`, `cmd/daal-relay-health/`: the programs that
+  run on a relay.
+- `client-ui/`: the React screens, the same on every platform.
+- `client-shell/tauri/`: the Rust and Tauri app around the screens,
+  with `daal-wizard` (the publisher's logic) and the Android parts.
+- `specs/`: formats and protocols. `docs/`: plans, runbooks, checklists.
+- `development-phases/`: the history of the project's phases.
 
-- `development-phases/` — roadmap phase docs and handovers.
-- `specs/` — protocol and closure specs.
-- `core/` — Go engine and C-shared ABI.
-- `bundle/go/` — `.sbp` bundle parser / verifier / publisher primitives.
-- `publisher/` and `cmd/daal-deploy/` — Family Relay Publisher tooling.
-- `client-ui/` — the React UI. One codebase for every platform:
-  desktop and Android render the same screens.
-- `client-shell/tauri/` — the Rust/Tauri shell that hosts `client-ui`
-  (desktop + Android), plus `daal-wizard` (publisher logic),
-  `daal-desktop-core` (engine FFI), and `tun-helper` (Linux TUN).
-  Android scaffolding lives under `client-shell/tauri/src-tauri/gen/android/`;
-  there is no iOS shell yet.
-- `client-shared/branding/` — canonical brand assets.
-- `docs/daal-gui-design-brief-v2.md` — designer source-of-truth for the
-  D-2 GUI rebuild. Caveat: its header grounds itself in reference HTMLs
-  and brand assets under `/home/daal/src/`, a path that does not exist
-  in this repo or on any current machine. The prose is still the design
-  authority; the file pointers are dead.
+## Papers to read first
 
-For release details, see `docs/build-and-release.md`.
+- `docs/backlog-finish.md`: the current work list and the owner's
+  decisions.
+- `docs/release-runbook.md`: how a relay release and an APK are made.
+- `docs/phone-checklist.md`: what to check on a phone before a build is
+  handed over.
+- `docs/family-relay-recipe.md`: the order to set up a relay for family.
+- `docs/build-and-release.md`: the build script and the version numbers.

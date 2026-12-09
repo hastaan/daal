@@ -61,7 +61,7 @@ function file(routes: RouteDisplayRow[]): PublisherTreeRow {
 
 const BACKUP = ['gittag', 'dns'] as const;
 
-async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; backup?: readonly ('gittag' | 'dns')[] } = {}) {
+async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; backup?: readonly ('gittag' | 'dns')[]; dev?: boolean } = {}) {
     const onConnectRoute = vi.fn();
     const onConnectFile = vi.fn();
     const onCheck = vi.fn();
@@ -70,7 +70,7 @@ async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; back
         <FileSheet
             t={t}
             p={p}
-            dev={false}
+            dev={over.dev ?? false}
             nowMs={Date.now()}
             pendingId={null}
             verifying="steady"
@@ -135,15 +135,21 @@ describe('Connect with this file', () => {
 });
 
 describe("the file's backup update routes", () => {
-    it('one muted line names them', async () => {
+    it('a person sees no line about them (CALM-TEXT): "Test updates" in ⋯ names them', async () => {
         const m = await mountSheet({ backup: BACKUP });
-        expect(byAttr(m.container, 'data-backup-line')?.textContent).toBe('Backup update routes: GitHub, DNS');
+        expect(byAttr(m.container, 'data-backup-line')).toBeNull();
+        expect(m.container.textContent).not.toContain('Updates:');
+    });
+
+    it('with developer tools on, one muted line names them', async () => {
+        const m = await mountSheet({ backup: BACKUP, dev: true });
+        expect(byAttr(m.container, 'data-backup-line')?.textContent).toBe('Updates: GitHub, DNS');
     });
 
     it('nothing when the file has none', async () => {
         const m = await mountSheet();
         expect(byAttr(m.container, 'data-backup-line')).toBeNull();
-        expect(m.container.textContent).not.toContain('Backup update routes');
+        expect(m.container.textContent).not.toContain('Updates:');
     });
 
     it('the check is in ⋯ only when it is offered', async () => {
@@ -167,7 +173,8 @@ describe('the check sheet', () => {
             <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', running: true, open: true }} onClose={vi.fn()} />,
         );
         const text = rig.win.document.body.textContent ?? '';
-        expect(text).toContain('up to two minutes');
+        expect(text).toContain(t('files.check.running'));
+        expect(text).toContain('Up to two minutes');
         expect(byAttr(m.container, 'data-check-family')).toBeNull();
     });
 
@@ -191,8 +198,8 @@ describe('the check sheet', () => {
         const rows = all(body, (n) => !!n.getAttribute?.('data-check-family'));
         expect(rows.map((n) => n.textContent)).toEqual([
             'GitHubWorks',
-            'GoogleAnswered, nothing new',
-            'Other mirrorsDid not answer',
+            'GoogleNothing new',
+            'OtherNo answer',
             'DNSNot available here',
         ]);
         expect(body.textContent).toContain('Your file is up to date.');
@@ -211,7 +218,7 @@ describe('the check sheet', () => {
                 onClose={vi.fn()}
             />,
         );
-        expect(rig.win.document.body.textContent).toContain('You can check again at');
+        expect(rig.win.document.body.textContent).toContain('You can test again at');
         expect(rig.win.document.body.textContent).toContain('14:07');
     });
 
@@ -240,6 +247,8 @@ describe('the check sheet', () => {
                 onClose={vi.fn()}
             />,
         );
-        expect(rig.win.document.body.textContent).toContain("You're connected now.");
+        // The fact, never an order to disconnect (RA-1).
+        expect(rig.win.document.body.textContent).toContain(t('files.check.connected'));
+        expect(rig.win.document.body.textContent).toContain('Not tested while connected.');
     });
 });

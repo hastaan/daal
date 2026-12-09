@@ -20,6 +20,8 @@ export interface WarningLine {
     raw: boolean;
     /** The next step, translated, when the reason names one. */
     next?: string;
+    /** The key of `next` (a screen folds "Daal tries again" away). */
+    nextKey?: string;
 }
 
 /** Codes this build has a sentence for (shapes.md §1a). */
@@ -43,7 +45,7 @@ export const KNOWN_WARNING_CODES: readonly string[] = [
 
 /** Codes whose reason is a provider's id for an address (not the address
  *  itself): it goes into the sentence as {id}. */
-const ID_CODES = new Set([
+export const ID_CODES: ReadonlySet<string> = new Set([
     'prior_address_not_released',
     'prior_address_release_not_staged',
     'fip_other_provider',
@@ -64,14 +66,36 @@ export const MIRROR_WARNING_CODES: readonly string[] = ['mirrors_short', 'mirror
 
 /** The next step for a note warning's reason word, or undefined when the
  *  word names none the screen can say truly. */
-function noteNext(t: (k: string) => string, code: string, reason: string): string | undefined {
-    if (reason === 'helper_too_old') return t('pub.addons.err.E_DEPLOY_TOO_OLD');
-    if (reason === 'pack_missing') return t('pub.addons.gittag.pack_missing');
-    if (reason === 'pack_too_big') return t('pub.addons.gittag.next.pack_too_big');
+/** The step for a publish that failed on this phone's own key store
+ *  (BLOCKED-REASON-WORD): the reason word is the lower-case code. A
+ *  missing secret here is the relay's own key, so the "refresh address
+ *  key" sentence would be false: say the locked-key sentence instead. */
+export function keyStoreNextKey(reason: string): string | undefined {
+    switch (reason) {
+        case 'e_custody_locked':
+        case 'e_custody_backend':
+        case 'e_custody_wrong_pass':
+        case 'e_legacy_pin_required':
+            return 'pub.rotate.next.e_custody_locked';
+        case 'e_secret_missing':
+            return 'pub.fail.locked';
+        default:
+            return undefined;
+    }
+}
+
+function noteNextKey(code: string, reason: string): string | undefined {
+    if (reason === 'helper_too_old') return 'pub.addons.err.E_DEPLOY_TOO_OLD';
+    if (code === 'note_not_signed') {
+        const k = keyStoreNextKey(reason);
+        if (k) return k;
+    }
+    if (reason === 'pack_missing') return 'pub.addons.gittag.pack_missing';
+    if (reason === 'pack_too_big') return 'pub.addons.gittag.next.pack_too_big';
     if (code === 'note_not_written') {
-        if (GITHUB_KEY_WORDS.has(reason)) return t('pub.addons.err.E_GITTAG_REFUSED');
-        if (GITHUB_REPO_WORDS.has(reason)) return t(`pub.addons.gittag.err.${reason}`);
-        if (reason === 'e_github_no_account') return t('pub.addons.err.E_GITHUB_NO_ACCOUNT');
+        if (GITHUB_KEY_WORDS.has(reason)) return 'pub.addons.err.E_GITTAG_REFUSED';
+        if (GITHUB_REPO_WORDS.has(reason)) return `pub.addons.gittag.err.${reason}`;
+        if (reason === 'e_github_no_account') return 'pub.addons.err.E_GITHUB_NO_ACCOUNT';
         // Not on, or a filler reason with no step of its own: the
         // GitHub row says the rest.
         if (reason === 'not_on' || reason === 'no_signed_pack' || reason === 'signed_pack_changed' || reason === 'pack_expired') {
@@ -80,7 +104,7 @@ function noteNext(t: (k: string) => string, code: string, reason: string): strin
     }
     if (code === 'note_not_signed' && (reason === 'signed_pack_changed' || reason === 'no_signed_pack')) return undefined;
     // Every other word is retried by the app-open pass (shapes.md §4).
-    return t('pub.rotate.next.retry');
+    return 'pub.rotate.next.retry';
 }
 
 /** The key of the next step for a mirror warning's code and reason word,
@@ -103,13 +127,10 @@ export function mirrorNextKey(code: string, reason: string): string | undefined 
         if (reason === 'pack_too_big') return 'pub.addons.gittag.next.pack_too_big';
         if (reason === 'helper_too_old') return 'pub.addons.err.E_DEPLOY_TOO_OLD';
         if (reason === 'sign_failed') return 'pub.rotate.next.retry';
+        const k = keyStoreNextKey(reason);
+        if (k) return k;
     }
     return undefined;
-}
-
-function mirrorNext(t: (k: string) => string, code: string, reason: string): string | undefined {
-    const k = mirrorNextKey(code, reason);
-    return k ? t(k) : undefined;
 }
 
 /** The lines of a rotation's warnings block, in the wizard's order. */
@@ -128,10 +149,10 @@ export function rotationWarningLines(
         // Isolated, so the id keeps its order inside a Persian line: the
         // person copies it into the control panel.
         if (ID_CODES.has(code)) text = text.replace('{id}', reason ? isolate(reason) : '…');
-        let next: string | undefined;
-        if (code.startsWith('note_')) next = noteNext(t, code, reason);
-        else if (code.startsWith('mirrors_')) next = mirrorNext(t, code, reason);
-        return next ? { code, text, raw: false, next } : { code, text, raw: false };
+        let nextKey: string | undefined;
+        if (code.startsWith('note_')) nextKey = noteNextKey(code, reason);
+        else if (code.startsWith('mirrors_')) nextKey = mirrorNextKey(code, reason);
+        return nextKey ? { code, text, raw: false, next: t(nextKey), nextKey } : { code, text, raw: false };
     });
 }
 

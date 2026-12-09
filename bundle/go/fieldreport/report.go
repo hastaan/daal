@@ -152,7 +152,7 @@ var (
 	HelloFPs      = set("chrome_auto", "chrome_auto_h1", "go_std", "mixed", "none")
 	AbortReasons  = set("", "cancelled", "backgrounded", "time_limit", "budget", "network_changed", "shutdown", "error",
 		"local_blocked", "vpn_active", "connected")
-	Durations     = map[int]bool{60: true, 120: true, 180: true, 240: true}
+	Durations = map[int]bool{60: true, 120: true, 180: true, 240: true}
 
 	ProbeNames = map[string]string{
 		"A1": "dns_link_allowed", "A2": "dns_https_record", "A3": "dns_white_name",

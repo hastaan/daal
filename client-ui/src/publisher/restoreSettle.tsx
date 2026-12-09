@@ -37,6 +37,7 @@ import type {
 import { personLabel } from './PeopleSection';
 
 const BODY: React.CSSProperties = { fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 };
+const MUTED_LINE: React.CSSProperties = { fontSize: 13, color: 'var(--muted)', lineHeight: 1.55 };
 const SUB: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 };
 const MONO: React.CSSProperties = {
     fontFamily: 'var(--font-mono)',
@@ -226,7 +227,8 @@ export function RestoreQuestionCard({
                             {t('pub.restore_settle.check_again')}
                         </Button>
                     </div>
-                    <WhatIsThis label={t('pub.fb.details')}>
+                    <WhatIsThis label={t('ui.details')}>
+                        <div style={MUTED_LINE}>{t('pub.restore_settle.could_not_check.until')}</div>
                         <div dir="ltr" style={MONO}>
                             {unsettled.check_error}
                         </div>
@@ -238,8 +240,7 @@ export function RestoreQuestionCard({
     return (
         <Card style={{ border: '1px solid var(--gold)' }}>
             <div style={{ display: 'grid', gap: 10 }} data-testid="restore-question" data-state="ask">
-                <div style={{ ...BODY, fontWeight: 600 }}>{t('pub.restore_settle.title')}</div>
-                <div style={BODY}>{t('pub.restore_settle.why')}</div>
+                <div style={{ ...BODY, fontWeight: 600 }}>{t('pub.restore_settle.why')}</div>
                 {unsettled.people.map((p, i) => (
                     <div
                         key={p.recipient_id}

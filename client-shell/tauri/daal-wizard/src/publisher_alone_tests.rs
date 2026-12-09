@@ -631,7 +631,15 @@ fn a_left_address_on_a_live_relay_is_given_back_on_its_own() {
     assert!(calls.iter().all(|(rec, tok, _)| rec.contains("\"123\"") && tok == TOKEN));
     assert!(f.mock.decommission_calls.lock().unwrap().is_empty(), "never a teardown");
     assert_eq!(f.ctx.db.get(id).unwrap().status, "provisioned");
-    assert!(!f.ctx.staging_dir.join(format!("{id}.record.json")).exists());
+    // Each run stages its record in a file of its own (LOCK-REV5-1);
+    // none is left behind.
+    let left: Vec<String> = std::fs::read_dir(&f.ctx.staging_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with(&format!("{id}.record.")))
+        .collect();
+    assert!(left.is_empty(), "staged records left behind: {left:?}");
 
     // Only listed addresses; old helper; unsupported provider.
     assert!(matches!(crate::commands::release_address(&f.ctx, id, "203.0.113.7"), Err(WizardError::Validation(_))));

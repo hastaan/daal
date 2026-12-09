@@ -276,13 +276,6 @@ export interface DiagnosticsBlob {
     survey?: unknown;
 }
 
-// Phase 2D: PIN-vault unlock outcome.
-export type UnlockOutcome = 'unlocked' | 'not_required' | 'wrong_pin';
-
-export async function unlockSecrets(pin: string): Promise<UnlockOutcome> {
-    return invoke<UnlockOutcome>('unlock_secrets', { pin });
-}
-
 // Phase 2D: lifeline-strict bulk-capable session opt-in.
 export async function setAllowBulkCapable(allow: boolean): Promise<void> {
     return invoke<void>('set_allow_bulk_capable', { allow });

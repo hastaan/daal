@@ -1,7 +1,7 @@
 # Phase 45 handover — Data plane: in-process sing-box + Android VpnService
 
 **Status:** **SHIPPED.** As written on 2026-08-14 the exit gate was blocked on a live relay + test `.sbpx` (not on code). It was met on **2026-08-15**: all four transport tiers — vless-reality, websocket-tls, naive/Cronet, hysteria2 — carried real tunneled traffic on the device against a live relay, through the proper publisher pipeline. The sections below are preserved as the 2026-08-14 record; read `docs/backlog-post-45.md` for what happened after.
-**Session:** 2026-08-14. **Device:** Samsung SM-S931B, One UI 16 / Android 16 / API 36, wireless adb `192.168.0.172:39471`.
+**Session:** 2026-08-14. **Device:** the publisher test phone (Android 16, API 36), wireless adb `<phone-ip>:<port>`.
 **Commits:** `ff7b822`..`HEAD` on `main` (see below).
 
 ## 1. What this session did
@@ -31,7 +31,7 @@ The Phase 45 code had been committed in `73f6c21` ("daal-platform plugin") but *
 
 **Blocked on a live relay + test `.sbpx` (NOT on code):**
 - VPN consent dialog + foreground notification on first Connect. Verified the app reaches the connect screen and that `vpn_start` correctly no-ops when no route is selected (the guard works); the consent path fires only once a route is imported.
-- In-tunnel curl returns the relay egress IP (device WAN baseline: **92.34.5.244**).
+- In-tunnel curl returns the relay egress IP (device WAN baseline: **203.0.113.10**).
 - Clean disconnect tears down the VPN network + notification.
 
 **Deferred within the phase (per spec, after the Android gate is green):**
@@ -40,8 +40,8 @@ The Phase 45 code had been committed in `73f6c21` ("daal-platform plugin") but *
 
 ## 3. How to finish the exit gate (next session)
 
-1. Get a test `.sbpx` (or `.sbp`) whose active route points at a **reachable relay with an egress IP ≠ 92.34.5.244**. A self-contained test pack that points nowhere real cannot prove egress rewriting.
-2. Push it to the device: `adb -s 192.168.0.172:39471 push pack.sbpx /sdcard/Download/`, then import via the app's "Add a source" screen (or the AddEntryModal `.sbpx` magic-sniff path).
+1. Get a test `.sbpx` (or `.sbp`) whose active route points at a **reachable relay with an egress IP ≠ 203.0.113.10**. A self-contained test pack that points nowhere real cannot prove egress rewriting.
+2. Push it to the device: `adb -s <phone-ip>:<port> push pack.sbpx /sdcard/Download/`, then import via the app's "Add a source" screen (or the AddEntryModal `.sbpx` magic-sniff path).
 3. Select the route on the Connection screen, tap **Press to connect** → accept the system VPN consent dialog → confirm the "Daal — Tunnel active" foreground notification.
 4. `adb -s … shell curl -s https://api.ipify.org` → must return the relay egress IP.
 5. Disconnect → `adb … shell dumpsys connectivity | grep -i vpn` shows no active VPN network.
@@ -258,7 +258,7 @@ box-side self-signed-TLS build.
 
 - Android SDK at `~/Android/sdk` (cmdline-tools symlinked so tauri's env check passes: `cmdline-tools/bin -> latest/bin`), NDK **r27 / 27.0.12077973** at `~/Android/android-ndk-r27`, symlinked into `~/Android/sdk/ndk/27.0.12077973`.
 - **Java:** the system OpenJDK packages are JRE-only (no `javac`) — gradle needs a full JDK. Temurin JDK 21 unpacked at `~/Android/jdk21`; build with `JAVA_HOME=~/Android/jdk21`.
-- Test keystore: `gen/android/daal-phase45-test.jks` (alias `daaltest`, storepass/keypass `daal1234`) — dev-only, do NOT ship. The old on-device app was signed by a keystore not on this machine, so the update required uninstall.
+- Test keystore: `gen/android/daal-phase45-test.jks` (alias `daaltest`; its password is not written in any tracked file, see the note kept with the release keys outside the project folder) — dev-only, do NOT ship. The old on-device app was signed by a keystore not on this machine, so the update required uninstall.
 - `gen/android/` is gitignored; the jniLibs must be re-copied after any `tauri android init` (it wipes `gen/android`).
 
 ## 5. Known-red / follow-ups (tracked, not blocking Phase 45)

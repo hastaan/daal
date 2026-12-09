@@ -450,6 +450,12 @@ pub fn remove(
     addon_id: i64,
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRemoveReport> {
+    // The relay's lock first, then the row read again under it (review
+    // REV4-1). A switch to the standby that ran while this waited makes
+    // the standby the relay's own address; the row read before the wait
+    // would still call it a standby to give back.
+    let op = get(ctx, addon_id)?.operator_id;
+    let _relay = crate::relay_lock::hold(ctx, op);
     let row = get(ctx, addon_id)?;
     match row.kind {
         AddonKind::Standby => crate::addon_standby::remove(ctx, &row, on_progress),

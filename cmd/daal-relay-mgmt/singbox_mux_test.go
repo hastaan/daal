@@ -115,18 +115,25 @@ func TestAddUserToSingbox_StampsMuxOnExistingRelay(t *testing.T) {
 	}
 }
 
-// singboxBinaryForTest returns the checked-in relay artifact, or "" when
-// it is not present (a clean checkout without dist-release, CI).
+// singboxBinaryForTest returns the relay's real sing-box from
+// dist-release. When it is absent the test skips, except where
+// DAAL_REQUIRE_RELAY_ARTIFACTS=1 (./daal test sets it in CI and whenever
+// dist-release is present): there the test fails and says why. A skip
+// here prints nothing in a normal `go test` run, and these are the only
+// checks that the relay's own parser accepts what this service writes.
 func singboxBinaryForTest(t *testing.T) string {
 	t.Helper()
 	p, err := filepath.Abs(filepath.Join("..", "..", "dist-release", "relay-v1.6.0", "sing-box-1.13.12-linux-amd64"))
-	if err != nil {
-		return ""
+	if err == nil {
+		if _, err = os.Stat(p); err == nil {
+			return p
+		}
 	}
-	if _, err := os.Stat(p); err != nil {
-		return ""
+	if os.Getenv("DAAL_REQUIRE_RELAY_ARTIFACTS") == "1" {
+		t.Fatalf("the relay's sing-box is missing (%v) and DAAL_REQUIRE_RELAY_ARTIFACTS=1 says this real-parser check must run; fetch it with: gh release download relay-v1.6.0 --dir dist-release/relay-v1.6.0", err)
 	}
-	return p
+	t.Skip("dist-release sing-box artifact not present; skipping real-parser check")
+	return ""
 }
 
 // TestGeneratedConfigLoadsInRealSingBox runs the shipped 1.13.12 binary
@@ -141,9 +148,6 @@ func singboxBinaryForTest(t *testing.T) string {
 // dependency; the test skips when the artifact is not in the tree.
 func TestGeneratedConfigLoadsInRealSingBox(t *testing.T) {
 	bin := singboxBinaryForTest(t)
-	if bin == "" {
-		t.Skip("dist-release sing-box artifact not present; skipping real-parser check")
-	}
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "config.json")
 	certPath := filepath.Join(tmp, "tls-cert.pem")

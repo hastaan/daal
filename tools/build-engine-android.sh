@@ -16,8 +16,12 @@
 #                      library is built here; see "naive" below.
 #   DAAL_NAIVE         1 (default) build with the naive/Cronet outbound,
 #                      0 leave it out.
+#   DAAL_ANDROID_ABIS  which ABIs to build, separated by spaces or commas
+#                      (default: arm64-v8a armeabi-v7a x86_64).
+#                      tools/release/build-apk.sh builds only the ones its
+#                      APKs ship; x86_64 is for the emulator.
 #
-# Outputs, for each of arm64-v8a, armeabi-v7a, x86_64:
+# Outputs, for each ABI built:
 #   <OUT_DIR>/<abi>/libdaalcore.so
 #   <OUT_DIR>/<abi>/libcronet.so  and  libcronet.so.stamp   (unless DAAL_NAIVE=0)
 #
@@ -169,13 +173,15 @@ build_abi() {
   local out="$OUT_DIR/$abi/libdaalcore.so"
   mkdir -p "$(dirname "$out")"
   echo "==> $abi (GOARCH=$goarch CC=$cc)"
+  # -trimpath: without it the library holds the build machine's home
+  # folder (and so the login of the person who built it) in every APK.
   (
     cd "$ROOT/core"
     CC="$NDK_BIN/$cc" \
     CGO_ENABLED=1 \
     GOOS=android \
     GOARCH="$goarch" \
-    go build -buildmode=c-shared -tags "$TAGS" \
+    go build -buildmode=c-shared -tags "$TAGS" -trimpath -buildvcs=false \
       -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
       -o "$out" \
       ./cmd/libdaalcore
@@ -185,12 +191,22 @@ build_abi() {
   stage_cronet "$abi"
 }
 
+# Spaces or commas between ABI names.
+DAAL_ANDROID_ABIS="$(printf '%s' "${DAAL_ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64}" | tr ',' ' ')"
+
 echo "==> tags: $TAGS"
 
 # clang wrapper names follow ${triple}${api}-clang convention.
-build_abi arm64 arm64-v8a   "aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-build_abi arm   armeabi-v7a "armv7a-linux-androideabi${ANDROID_API_LEVEL}-clang"
-build_abi amd64 x86_64      "x86_64-linux-android${ANDROID_API_LEVEL}-clang"
+# 32-bit x86 is not offered: no engine is built for it, and an APK that
+# ships that folder installs there and cannot start (MP-42).
+for abi in $DAAL_ANDROID_ABIS; do
+  case "$abi" in
+    arm64-v8a)   build_abi arm64 arm64-v8a   "aarch64-linux-android${ANDROID_API_LEVEL}-clang" ;;
+    armeabi-v7a) build_abi arm   armeabi-v7a "armv7a-linux-androideabi${ANDROID_API_LEVEL}-clang" ;;
+    x86_64)      build_abi amd64 x86_64      "x86_64-linux-android${ANDROID_API_LEVEL}-clang" ;;
+    *) echo "FATAL: unknown ABI '$abi' in DAAL_ANDROID_ABIS (known: arm64-v8a armeabi-v7a x86_64)" >&2; exit 1 ;;
+  esac
+done
 
 echo "==> done"
 ls -laR "$OUT_DIR"

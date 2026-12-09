@@ -28,8 +28,9 @@
 #    dynamic symbol of each Android libdaalcore.so (the same rule
 #    check-engine-so-manifest.sh applies to the desktop artefact).
 #    Markers by behaviour catch what the symbol list cannot: an engine
-#    from before the pointer layer was retired, and a libdaal_deploy.so
-#    with no sign-freshness verb. A missing libdaal_deploy.so beside an
+#    from before the pointer layer was retired, an engine that does not
+#    hold the current check-word lists, and a libdaal_deploy.so with no
+#    sign-freshness verb. A missing libdaal_deploy.so beside an
 #    engine fails too.
 # 3. 16 KB PAGES. Android 15+ devices may run a 16 KB-page kernel; there
 #    the loader refuses a library, and the kernel refuses an executable,
@@ -47,6 +48,12 @@
 #
 # Exit 0 and skip — out loud — when nothing has been staged: a source
 # checkout that has never run the Android build is not broken.
+#
+# DAAL_ANDROID_ABIS (spaces or commas): check only these ABIs, and REQUIRE
+# the engine and the helper in each. tools/release/build-apk.sh sets it to
+# the ABIs its APKs ship. Then a missing library fails instead of being
+# skipped, and a folder for an ABI that is not shipped (an old x86_64 from
+# an emulator build, say) is not looked at.
 
 set -euo pipefail
 export LC_ALL=C
@@ -59,7 +66,29 @@ JNILIBS="${OUT_DIR:-client-shell/tauri/src-tauri/gen/android/app/src/main/jniLib
 CRONET_CHECK="tools/cronet/check-libcronet-stamp.sh"
 FIX="ANDROID_NDK_HOME=<ndk> bash tools/build-engine-android.sh && ANDROID_NDK_HOME=<ndk> bash tools/build-deploy-android.sh"
 
-mapfile -t ENGINES < <(find "$JNILIBS" -mindepth 2 -maxdepth 2 -name libdaalcore.so -type f 2>/dev/null | sort)
+ABIS="$(printf '%s' "${DAAL_ANDROID_ABIS:-}" | tr ',' ' ' | xargs)"
+if [ -n "$ABIS" ]; then
+    ENGINES=()
+    missing_engine=0
+    for abi in $ABIS; do
+        case "$abi" in
+            arm64-v8a|armeabi-v7a|x86_64) ;;
+            *) echo "$TAG FATAL: unknown ABI '$abi' in DAAL_ANDROID_ABIS" >&2; exit 1 ;;
+        esac
+        if [ -f "$JNILIBS/$abi/libdaalcore.so" ]; then
+            ENGINES+=("$JNILIBS/$abi/libdaalcore.so")
+        else
+            echo "$TAG FAIL: $abi: no libdaalcore.so under $JNILIBS/$abi, and an APK for $abi is being built. Build it with tools/build-engine-android.sh"
+            missing_engine=$((missing_engine + 1))
+        fi
+    done
+    if [ "$missing_engine" -ne 0 ]; then
+        echo "$TAG ERROR: $missing_engine ABI(s) have no engine. Fix: $FIX" >&2
+        exit 1
+    fi
+else
+    mapfile -t ENGINES < <(find "$JNILIBS" -mindepth 2 -maxdepth 2 -name libdaalcore.so -type f 2>/dev/null | sort)
+fi
 if [ "${#ENGINES[@]}" -eq 0 ]; then
     echo "$TAG no libdaalcore.so under $JNILIBS — skipping"
     echo "$TAG (build it with tools/build-engine-android.sh)"
@@ -113,6 +142,32 @@ READELF="$(pick "${ENGINES[0]}" -lW -- "${NDK_BIN:+$NDK_BIN/llvm-readelf}" llvm-
 small_aligns() {
     "$READELF" -lW "$1" | awk '$1 == "LOAD" { print $NF }' | sort -u \
         | while read -r a; do if [ "$((a))" -lt 16384 ]; then printf '%s ' "$a"; fi; done
+}
+
+# The check-word lists every engine embeds (check 2d). Each whole list,
+# joined by its newlines, is the run looked for: go:embed stores the file
+# whole. A part of it would not do: a revised list (one word struck, one
+# added at the end) keeps almost every run of a few neighbours, so an
+# engine with the old list would pass. A list that is gone or too short
+# is a broken check, not a pass.
+WORDLIST_DIR="bundle/go/publisher/wordlists"
+WORDLIST_FILES=("$WORDLIST_DIR/en-2048.txt" "$WORDLIST_DIR/fa-2048.txt")
+for wl in "${WORDLIST_FILES[@]}"; do
+    if [ ! -f "$wl" ] || [ "$(wc -l < "$wl")" -lt 1003 ]; then
+        echo "$TAG FATAL: $wl is missing or shorter than 1003 lines; fix WORDLIST_FILES in this script" >&2
+        exit 1
+    fi
+done
+# has_run <binary> <list>: the binary holds the whole list as one run.
+# grep reads line by line, so newlines in both are turned into a byte
+# that is in neither list (0x01) first.
+has_run() {
+    local needle
+    needle="$(tr '\n' '\001' < "$2")"
+    needle="${needle%$'\001'}"
+    # -c, not -q: grep -q stops early, tr then dies of SIGPIPE, and with
+    # pipefail a found run would read as missing.
+    [ "$(tr '\n' '\001' < "$1" | grep -a -F -c -- "$needle" || true)" -ge 1 ]
 }
 
 violations=0
@@ -173,6 +228,19 @@ for engine in "${ENGINES[@]}"; do
         ok=0
     fi
 
+    # 2d. stale engine by check words. The engine embeds the two
+    # check-word lists (bundle/go/publisher/checkwords.go, go:embed), and
+    # no export changed when they did. An engine from before them shows
+    # the family other words than the publisher's phone reads out for the
+    # same key. The embedded text is stored as it is in the file, so a run
+    # of lines from the middle of each current list must be in the engine.
+    for wl in "${WORDLIST_FILES[@]}"; do
+        if ! has_run "$engine" "$wl"; then
+            fail "$abi: libdaalcore.so is STALE: it does not hold the current check-word list $(basename "$wl"), so it would show other check words than the publisher's phone. Rebuild it with tools/build-engine-android.sh"
+            ok=0
+        fi
+    done
+
     # 3. 16 KB pages
     if [ -n "$READELF" ]; then
         case "$abi" in
@@ -209,6 +277,9 @@ done
 for dir in "$JNILIBS"/*/; do
     dir="${dir%/}"
     [ -d "$dir" ] || continue
+    if [ -n "$ABIS" ] && ! printf ' %s ' "$ABIS" | grep -qF " $(basename "$dir") "; then
+        continue   # not shipped by this build
+    fi
     [ -f "$dir/libdaalcore.so" ] && continue
     if compgen -G "$dir/lib*.so" >/dev/null; then
         warn "$(basename "$dir"): libraries are staged but there is no libdaalcore.so — an APK that ships this ABI installs there and cannot start. Build the engine for it or drop the ABI from the app build."

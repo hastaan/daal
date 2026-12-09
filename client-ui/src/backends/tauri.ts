@@ -58,7 +58,6 @@ import type {
     ThroughputSnapshot,
     TrustClass,
     TrustDecision,
-    UnlockResult,
     UriDetectResult,
     UriImportResult,
     VersionInfo,
@@ -936,14 +935,6 @@ export class TauriContract implements D2Contract {
         const vpnStatus = android ? await bridgeVpnServiceStatus() : null;
         if (!webviewMayReportNetwork({ android, vpnStatus })) return '';
         return invoke<string>('network_changed', { kind, carrier, ssid });
-    }
-
-    async unlockSecrets(pin: string): Promise<UnlockResult> {
-        const r = await invoke<string>('unlock_secrets', { pin });
-        // The Rust shim returns the snake_case-serialized enum.
-        if (r === 'unlocked') return 'unlocked';
-        if (r === 'not_required') return 'not_required';
-        return 'wrong_pin';
     }
 
     async setAllowBulkCapable(allow: boolean): Promise<void> {

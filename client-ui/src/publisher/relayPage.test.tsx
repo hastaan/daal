@@ -9,11 +9,12 @@ import en from '../i18n/d2/d2-extra.en.json';
 import fa from '../i18n/d2/d2-extra.fa.json';
 import pageSource from './PublisherRecipientsPage.tsx?raw';
 import freshSource from './FreshnessPanel.tsx?raw';
+import rebuildSource from './RelayRebuild.tsx?raw';
 import peopleSource from './PeopleSection.tsx?raw';
 import everyoneSource from './EveryoneFileSection.tsx?raw';
 import listSource from './RelayListPage.tsx?raw';
 import actionSource from './useAction.tsx?raw';
-import { EveryoneFileSheet } from './EveryoneFileSection';
+import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { DensityProvider } from '../design/DensityProvider';
 import { PeopleSection, joinPeople, personState, personStateOf } from './PeopleSection';
 import type { ArtifactInfo, RecipientSummary } from './wizardCommands';
@@ -89,7 +90,7 @@ describe('relay page copy', () => {
     it('the lines left visible are short: at most two sentences', () => {
         const visible = [
             'pub.health.hedge',
-            'pub.everyone.line',
+            'pub.send.everyone_line',
             'pub.keep.summary.can',
             'pub.keep.summary.cannot',
             'pub.people.empty',
@@ -104,22 +105,25 @@ describe('relay page copy', () => {
             }
         }
         // MUST KEEP 7: hedged, and the limit named.
-        expect(EN['pub.health.hedge']).toMatch(/^As far as this phone can tell\./);
-        expect(EN['pub.health.hedge']).toMatch(/can't see blocking inside Iran/);
+        expect(EN['pub.health.hedge']).toMatch(/^This phone can't see blocking inside Iran\.$/);
     });
 
-    it('the summary says whether people\'s apps can repair themselves, and the privacy cost is in view', () => {
-        expect(EN['pub.keep.summary.can']).toBe("People's apps can repair themselves.");
-        expect(EN['pub.keep.summary.cannot']).toBe("People's apps cannot repair themselves yet.");
-        // A sub-page now, not a fold; MUST KEEP 14 visible above the forms.
+    it('the summary says whether people\'s apps can update themselves, and the privacy cost is said where the choice is made', () => {
+        expect(EN['pub.keep.summary.can']).toBe("People's apps can update themselves.");
+        expect(EN['pub.keep.summary.cannot']).toBe("People's apps cannot update themselves yet.");
         expect(freshSource.includes('<Collapsible')).toBe(false);
+        // CALM-TEXT (pattern H7): the three privacy lines are the page's
+        // one fold, last on the page, labelled Details.
         expect(freshSource).toContain('data-testid="keep-privacy"');
-        // The two facts in view (logs count readers; a stored key can
-        // replace the trusted note), the reasoning behind Details.
-        expect(freshSource.indexOf("t('pub.fresh.privacy.line')")).toBeLessThan(freshSource.indexOf("t('pub.fresh.pack_url.title')"));
-        expect(freshSource.indexOf("t('pub.fresh.privacy.key_line')")).toBeLessThan(freshSource.indexOf("t('pub.fresh.pack_url.title')"));
-        expect(EN['pub.fresh.privacy.line']).toMatch(/count your readers and see roughly where they are/);
-        expect(freshSource.indexOf("t('pub.fresh.privacy.body')")).toBeLessThan(freshSource.indexOf("t('pub.fresh.pack_url.title')"));
+        const fold = freshSource.indexOf("<WhatIsThis label={t('ui.details')} dataButton=\"keep-privacy-details\">");
+        expect(fold).toBeGreaterThan(freshSource.indexOf("t('pub.fresh.publish.title')"));
+        for (const k of ['pub.fresh.privacy.line', 'pub.fresh.privacy.body', 'pub.fresh.privacy.key_line']) {
+            expect(freshSource.indexOf(`t('${k}')`), k).toBeGreaterThan(fold);
+        }
+        expect(EN['pub.fresh.privacy.line']).toMatch(/count your people and see roughly where they are/);
+        // MUST KEEP 14 stays visible where the choice is made: the «Add» sheet.
+        expect(EN['pub.fresh.add.body']).toMatch(/count your people and see roughly where they are/);
+        expect(freshSource).toContain('data-testid="keep-add-cost"');
         // No amber "needs new files" pill by default (H-25).
         expect(freshSource.includes('pub.fresh.pill.manual')).toBe(false);
     });
@@ -129,11 +133,12 @@ describe('relay page copy', () => {
         expect(pageSource.includes("'pub.recipients.add'")).toBe(false);
         expect(freshSource.includes("'pub.fresh.add.action'")).toBe(false);
         expect(EN['pub.people.add']).toBe('Add a person');
-        expect(EN['pub.fresh.add.title']).toBe('Add a refresh address');
-        // …and the second one sits in a section that explains the noun.
-        expect(EN['pub.keep.what']).toMatch(/refresh address/);
-        expect(EN['pub.fresh.none.body']).toMatch(/^A refresh address is/);
-        expect(freshSource.includes("t('pub.keep.what')")).toBe(true);
+        expect(EN['pub.fresh.add.title']).toBe('Add an update address');
+        // …and the second «Add» sits on the row that names its noun
+        // ("Update addresses: 1 of 2 needed").
+        expect(EN['pub.keep.addresses.count']).toMatch(/^Update addresses/);
+        expect(freshSource).toContain("{t('pub.fresh.add.submit')}");
+        expect(EN['pub.keep.what']).toBeUndefined();
     });
 
     it('the internal signed bundle is under Details, not among the files to hand out', () => {
@@ -278,7 +283,9 @@ describe('PeopleSection', () => {
     it('the everyone file is one more row, with its own send button', () => {
         const html = render(joinPeople([person(1)], [file(1)]), null, { everyone: { onSend: noop, onAbout: noop } });
         expect(html).toContain('data-testid="everyone-row"');
-        expect(html).toContain(EN['pub.everyone.badge']);
+        // Its title is "File for everyone", with no second line (L8).
+        expect(html).toContain(`>${EN['pub.everyone.row']}<`);
+        expect(EN['pub.everyone.row']).toBe('File for everyone');
         expect(count(html, 'data-button="everyone-send"')).toBe(1);
     });
 
@@ -302,14 +309,52 @@ describe('EveryoneFileSheet', () => {
         path: '/stage/1.shared.sbp',
     });
 
-    it('says what it costs first (MUST KEEP 9), then Send… and Replace', () => {
+    it('is its date, Send… and Replace; the cost is said on the send sheet (OE-08)', () => {
         const html = render(shared(true));
         expect(html).not.toContain('MISSING:');
         expect(html).toContain('File for everyone');
-        expect(html).toContain(EN['pub.everyone.line'].replace(/'/g, '&#x27;'));
         expect(html).toContain(`>${EN['pub.everyone.send_open']}<`);
         expect(html).toContain(`>${EN['pub.everyone.replace']}<`);
-        expect(html).toContain('What is this?');
+        // No line and no fold on this sheet.
+        expect(html).not.toContain(EN['pub.send.everyone_line'].replace(/'/g, '&#x27;'));
+        expect(html).not.toContain('data-button="everyone-what"');
+        // "You can't cut off one person" is on the send sheet, where the
+        // file leaves the phone, and on the replace confirm.
+        expect(EN['pub.send.everyone_line']).toBe("Anyone with it can connect. You can't cut off one person.");
+    });
+
+    it('the replace confirm says what it costs before "Replace and send" shares it (MUST KEEP 9, CR-4)', () => {
+        const html = renderToStaticMarkup(
+            <DensityProvider>
+                <ReplaceEveryoneSheet t={t} action={idle} onConfirm={noop} onCancel={noop} />
+            </DensityProvider>,
+        );
+        expect(html).not.toContain('MISSING:');
+        const body = html.indexOf(EN['pub.artifacts.rotate.body']);
+        const cost = html.indexOf(EN['pub.send.everyone_line'].replace(/'/g, '&#x27;'));
+        const button = html.indexOf(`>${EN['pub.artifacts.rotate.confirm']}<`);
+        expect(body).toBeGreaterThan(0);
+        expect(cost).toBeGreaterThan(body);
+        expect(button).toBeGreaterThan(0);
+        // The page draws this sheet for "Replace", whose button shares the
+        // new file without the send sheet.
+        expect(pageSource).toContain('<ReplaceEveryoneSheet');
+        expect(pageSource).toMatch(/<ReplaceEveryoneSheet[\s\S]{0,200}onConfirm=\{\(\) => void onRotateShared\(\)\}/);
+    });
+
+    it('"Give a new file": the result says the file exists when it was made, and the old title when not (PV-18)', () => {
+        expect(EN['pub.recipients.rotate.done.made']).toBe('New file for {name}');
+        expect(EN['pub.recipients.rotate.done.title']).toBe('{name} needs a new file');
+        expect(pageSource).toMatch(
+            /rotateCredsDone\.sbpx_path\s*\?\s*'pub\.recipients\.rotate\.done\.made'\s*:\s*'pub\.recipients\.rotate\.done\.title'/,
+        );
+        // The not-made path keeps its red line.
+        expect(pageSource).toMatch(/!rotateCredsDone\.sbpx_path && \([\s\S]{0,200}pub\.recipients\.rotate\.done\.nofile/);
+    });
+
+    it('the header badge is drawn in every notice state, the gone panel too (PV-08)', () => {
+        expect(pageSource).toContain('badge={headerLook ? <RelayBadge');
+        expect(pageSource).not.toContain("notice !== 'gone' ? <RelayBadge");
     });
 
     it('offers to make it when it is missing, and not to replace what is not there', () => {
@@ -344,12 +389,12 @@ describe('the page as it first appears', () => {
         expect(at.every((i) => i > 0)).toBe(true);
         expect([...at].sort((a, b) => a - b)).toEqual(at);
         // No "One file for everyone" or "Keep it working" section.
-        expect(html.includes(cat['pub.everyone.line'].slice(0, 30).replace(/'/g, '&#x27;'))).toBe(false);
+        expect(html.includes(cat['pub.send.everyone_line'].slice(0, 30).replace(/'/g, '&#x27;'))).toBe(false);
         // Closed sections show none of their rows.
         for (const k of [
-            'pub.danger.recovery.body',
+            'pub.danger.address.body',
             'pub.danger.rotate_tls.body',
-            'pub.danger.decommission.body',
+            'pub.danger.decommission.title',
             'pub.fresh.pack_url.body',
             'pub.fresh.privacy.body',
             'pub.details.signed_file',
@@ -369,36 +414,31 @@ describe('the page as it first appears', () => {
 // "Rebuild", "the list above", "this computer" — none of which is on
 // the reorganised page.
 describe('what the sheets tell the publisher to press exists on the page', () => {
-    const AFTER_A_REBUILD = [
-        'pub.danger.rebuild.done.by_hand',
-        'pub.danger.rebuild.done.by_hand_fresh',
-        'pub.danger.address.done.no_self_heal',
-    ];
+    // CALM-TEXT: the rebuild result has one line and the button "New
+    // files for everyone"; the hand-delivery paragraphs are gone. The
+    // disguise result names the one-person action by its words.
     it('names the buttons by the words on them, in both languages', () => {
-        for (const cat of [EN, FA]) {
-            for (const k of AFTER_A_REBUILD) {
-                expect(cat[k], k).toContain(cat['pub.everyone.replace']);
-                expect(cat[k], k).toContain(cat['pub.people.replace']);
-                expect(cat[k], k).toContain(cat['pub.everyone.title']);
-            }
-            // The person's own ⋯ action, by its words; the old fold is gone.
-            expect(cat['pub.danger.rebuild.done.by_hand']).toContain(cat['pub.more.everyone'].replace('…', ''));
-            expect(cat['pub.danger.rebuild.done.by_hand']).not.toContain('File lost');
-            // The rebuild confirm no longer sends people to "Publish now"
-            // as if that repaired them: a rebuild makes new keys (S-3).
-            for (const k of ['pub.danger.rebuild.done.by_hand_fresh']) {
-                expect(cat[k], k).toContain(cat['pub.keep.title']);
-                expect(cat[k], k).toContain(`“${cat['pub.fresh.publish.action']}”`.replace(/“|”/g, (q) => (cat === FA ? (q === '“' ? '«' : '»') : q)));
-            }
-            expect(cat['qr.send.error.body']).toContain(cat['pub.everyone.make']);
+        for (const k of ['pub.danger.rebuild.done.by_hand', 'pub.danger.rebuild.done.by_hand_fresh', 'pub.danger.rebuild.confirm.by_hand_fresh']) {
+            expect(EN[k], k).toBeUndefined();
         }
+        expect(rebuildSource).toContain("t('pub.renew.after_rebuild')");
+        expect(rebuildSource).toContain("t('pub.renew.action')");
+        // CALM-TEXT 2 (D6): the disguise result says the count, not a
+        // menu label; the People list is right behind the sheet.
+        expect(EN['pub.danger.rotate_tls.done.verdict.everyone']).toBe('{count} people need a new file to connect.');
+        expect(EN['pub.danger.rotate_tls.done.verdict.everyone']).not.toMatch(/[“”"]/);
+        // CALM-TEXT (recipient-add I3): the stopped code names no button
+        // by its label any more; it says the step ("make it first"), and
+        // the card's own "Make the file" is the button.
+        expect(EN['qr.send.error.body']).toBe('If there is no file for everyone yet, make it first.');
+        expect(EN['qr.send.error.body']).not.toMatch(/[“”"]/);
     });
     it('no string still says "everyone pack", "rebuild" a file, or "this computer"', () => {
         for (const [k, v] of Object.entries(EN)) {
             if (!/^(pub\.|qr\.send\.)/.test(k)) continue;
             expect(v, k).not.toMatch(/everyone pack/i);
         }
-        for (const k of [...AFTER_A_REBUILD, 'pub.danger.rotate_tls.done.local_files', 'pub.danger.rebuild.confirm.by_hand', 'pub.danger.address.confirm.no_self_heal']) {
+        for (const k of ['pub.danger.rotate_tls.done.local_files', 'pub.danger.address.confirm.no_self_heal'].filter((k) => EN[k] !== undefined)) {
             expect(EN[k], k).not.toMatch(/\brebuild\b/i);
             expect(EN[k], k).not.toMatch(/list above|this computer|on this screen/i);
         }
@@ -413,28 +453,32 @@ describe('what the sheets tell the publisher to press exists on the page', () =>
         expect(pageSource.includes('pub.fresh.pill')).toBe(false);
     });
     it('"Keep it working" says each thing once and keeps the long explanation behind a tap', () => {
-        // What a refresh address IS: once, behind "What is this?".
-        expect(freshSource.match(/t\('pub\.fresh\.none\.body'\)/g)).toHaveLength(1);
-        expect(freshSource).toContain("t('pub.fresh.none.short')");
-        // The download address: one sentence; the rest behind its own question.
+        // CALM-TEXT: no "What is this?", no second fold, no paragraph
+        // about what an update address is.
+        expect(freshSource).not.toContain("t('pub.what')");
+        expect(freshSource).not.toMatch(/pub\.fresh\.(none|single|pack_url\.what)/);
+        // The download address: one sentence, the floor-7 one.
         for (const cat of [EN, FA]) {
             expect((cat['pub.fresh.pack_url.body'].match(/[.؟!]/g) ?? []).length).toBeLessThanOrEqual(2);
-            expect(cat['pub.fresh.pack_url.what.label']).toBeTruthy();
-            expect(cat['pub.fresh.pack_url.what']).toBeTruthy();
-            expect(cat['pub.fresh.none.short']).toBeTruthy();
         }
-        expect(freshSource).toMatch(/<WhatIsThis label=\{t\('pub\.fresh\.pack_url\.what\.label'\)\}>/);
-        // The sentence about what went wrong is in both languages.
-        expect(EN['pub.danger.rotate_tls.done.sign_failed.next']).toContain('The message below says what went wrong.');
-        expect(FA['pub.danger.rotate_tls.done.sign_failed.next']).toContain('پیام پایین می‌گوید');
+        expect(EN['pub.fresh.pack_url.body']).toMatch(/never a person's/);
+        // After a failed re-sign the one red line says the state; the old
+        // step paragraph is gone, one short step line follows (PV-03).
+        expect(EN['pub.danger.rotate_tls.done.sign_failed.next']).toBeUndefined();
+        expect(EN['pub.danger.rotate_tls.done.step']).toBe('Give each person a new file.');
+        expect(EN['pub.danger.rotate_tls.done.verdict.sign_failed']).toBe('People may need a new file to connect.');
+        expect(FA['pub.danger.rotate_tls.done.verdict.sign_failed']).toBeTruthy();
     });
 });
 
 describe('the publish result names every blocked reason (§6.1 B6)', () => {
     it('one English sentence for each blocked_reason the app can return', () => {
-        for (const r of ['no_signed_pack', 'no_pack_url', 'too_few_providers', 'signed_pack_changed', 'pack_too_big', 'sign_failed']) {
+        // A reason with a step has its line; the others stand on the
+        // title alone («Send» is the retry) and the word is in Details.
+        for (const r of ['no_signed_pack', 'no_pack_url', 'too_few_providers', 'pack_too_big', 'signed_pack_changed']) {
             expect(EN[`pub.fresh.blocked.${r}`], r).toBeTruthy();
         }
+        expect(EN['pub.fresh.blocked.sign_failed']).toBeUndefined();
         // The blocked line is built from the word the app returns.
         expect(freshSource).toContain('`pub.fresh.blocked.${report.blocked_reason}`');
     });
@@ -461,15 +505,14 @@ describe('the publish result names every blocked reason (§6.1 B6)', () => {
                 </DensityProvider>,
             );
             expect(html, skipped).toContain(EN['pub.fresh.result.note_only']);
-            // The blocked sentences say the note has nowhere to point:
-            // false for a notes-only document.
-            expect(html, skipped).not.toContain(EN[`pub.fresh.blocked.${skipped}`]);
+            // The step (CALM-TEXT: the blocked step is now true for a
+            // notes-only document too), never the blocked title.
+            expect(html, skipped).toContain(EN[`pub.fresh.blocked.${skipped}`]);
             expect(html, skipped).not.toContain(EN['pub.fresh.blocked.title']);
             expect(html, skipped).not.toContain('MISSING:');
         }
-        // Nothing went to a refresh address: the banner is not green.
-        expect(freshSource).toContain("action.report('fresh:publish', 'fail', t('pub.fresh.result.note_only'))");
-        expect(freshSource).not.toContain("action.report('fresh:publish', 'ok', t('pub.fresh.result.note_only'))");
+        // The result is said once, on the card: no banner repeats it.
+        expect(freshSource).not.toContain("action.report('fresh:publish'");
     });
 
     it('a failed note signing over refused addresses promises nothing (no «mirror», no «people can get it»)', async () => {
@@ -537,10 +580,7 @@ describe('the publish that signed only the note (L8, S-10, S-11, S-15)', () => {
         const html = await render({ note_signed: true, note_sign_code: '', mirrors_skipped: 'no_pack_url' }, { noAddress: true, noteWritten: true });
         expect(html).toContain(EN['pub.fresh.result.note_written']);
         expect(html).not.toContain(EN['pub.fresh.result.note_only']);
-        expect(html).toContain(EN['pub.fresh.state.accepted']);
-        // The banner follows the same rule, and stays red for a relay with addresses.
-        expect(freshSource).toContain("written ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written'");
-        expect(freshSource).toContain("action.report('fresh:publish', 'fail', t('pub.fresh.result.note_only'))");
+        expect(freshSource).toContain("noteWritten ? 'pub.fresh.result.note_written' : 'pub.fresh.result.note_not_written'");
     });
 
     it('a relay with no refresh address whose note was not confirmed written says so', async () => {
@@ -554,18 +594,31 @@ describe('the publish that signed only the note (L8, S-10, S-11, S-15)', () => {
     it('a relay with refresh addresses that updated none: red, with what stopped it and the next step', async () => {
         const html = await render({ note_signed: true, note_sign_code: '', mirrors_skipped: 'no_pack_url' }, { noAddress: false, noteWritten: true });
         expect(html).toContain(EN['pub.fresh.result.note_only']);
-        expect(html).toContain(EN['pub.fresh.skipped.no_pack_url']);
+        expect(html).toContain(EN['pub.fresh.blocked.no_pack_url']);
         const html2 = await render({ note_signed: true, note_sign_code: '', mirrors_skipped: 'too_few_providers' });
-        expect(html2).toContain(EN['pub.fresh.skipped.too_few_providers']);
+        expect(html2).toContain(EN['pub.fresh.blocked.too_few_providers']);
     });
 
     it('pack_missing is never «try again in a little while»; helper_too_old says update (S-11)', async () => {
         const { blockedKey } = await import('./FreshnessPanel');
         expect(blockedKey({ ...base, blocked_reason: 'sign_failed', note_sign_code: 'pack_missing' } as never)).toBe('pub.addons.gittag.pack_missing');
-        expect(blockedKey({ ...base, blocked_reason: 'sign_failed', note_sign_code: 'io' } as never)).toBe('pub.fresh.blocked.sign_failed');
+        // Any other code: the title alone, «Send» is the retry.
+        expect(blockedKey({ ...base, blocked_reason: 'sign_failed', note_sign_code: 'io' } as never)).toBeNull();
+        // A changed file: «Send» fails the same way again, so the state
+        // line is in view under «Nothing sent» (floor 3, review PV-05).
+        // It names no restore: a backup rolls back the whole phone and
+        // may put back an older file (review RR-02).
+        expect(blockedKey({ ...base, blocked_reason: 'signed_pack_changed', note_sign_code: '' } as never)).toBe('pub.fresh.blocked.signed_pack_changed');
+        const changed = await render({ blocked_reason: 'signed_pack_changed', note_signed: false, note_sign_code: '', mirrors_skipped: '' });
+        expect(changed).toContain(EN['pub.fresh.blocked.title']);
+        expect(changed).toContain(EN['pub.fresh.blocked.signed_pack_changed']);
+        expect(EN['pub.fresh.blocked.signed_pack_changed']).not.toMatch(/restore|backup/i);
+        expect(changed).not.toContain(EN['pub.addons.gittag.pack_missing']);
+        const io = await render({ blocked_reason: 'sign_failed', note_signed: false, note_sign_code: 'io', mirrors_skipped: '' });
+        expect(io).toContain(EN['pub.fresh.blocked.title']);
+        expect(io).not.toContain(EN['pub.addons.gittag.pack_missing']);
         const html = await render({ blocked_reason: 'sign_failed', note_signed: false, note_sign_code: 'pack_missing', mirrors_skipped: '' });
         expect(html).toContain(EN['pub.addons.gittag.pack_missing']);
-        expect(html).not.toContain(EN['pub.fresh.blocked.sign_failed']);
         const refused = { endpoint_id: 1, kind: 'r2', url: 'https://x.example/d', ok: true, detail: '' };
         for (const [code, key] of [['pack_missing', 'pub.addons.gittag.pack_missing'], ['helper_too_old', 'pub.addons.err.E_DEPLOY_TOO_OLD']]) {
             const h = await render({ results: [refused, { ...refused, endpoint_id: 2 }], succeeded: 2, min_mirrors: 2, note_signed: false, note_sign_code: code, mirrors_skipped: '' });
@@ -574,14 +627,36 @@ describe('the publish that signed only the note (L8, S-10, S-11, S-15)', () => {
         }
     });
 
+    it('a send that went out: one state line with its count, no row per company (CALM-TEXT 2)', async () => {
+        const one = { endpoint_id: 1, kind: 'r2', url: 'https://x.example/d', ok: true, detail: '' };
+        const two = { ...one, endpoint_id: 2, kind: 'ghpages', ok: false, detail: 'HTTP 403' };
+        const ok = await render({ results: [one, { ...one, endpoint_id: 3 }], succeeded: 2, min_mirrors: 2, note_signed: true, note_sign_code: '', mirrors_skipped: '' });
+        expect(ok).toContain(EN['pub.fresh.result.ok']);
+        expect(ok).toContain('2/2');
+        const few = await render({ results: [one, two], succeeded: 1, min_mirrors: 2, note_signed: true, note_sign_code: '', mirrors_skipped: '' });
+        expect(few).toContain(EN['pub.fresh.result.degraded']);
+        expect(few).toContain('1/2');
+        // Each company's result is its address row's chip after the
+        // reload; its own words are in the page's Details.
+        for (const h of [ok, few]) {
+            expect(h).not.toContain('x.example');
+            expect(h).not.toContain(EN['pub.fresh.provider.r2']);
+        }
+        // The result is the send row's state, not a card of its own.
+        expect(freshSource).toContain('{report && (\n');
+        expect(freshSource).toContain('{report && !sendRow && (');
+    });
+
     it('the Google channel is not called GitHub Pages and has no remove button here (S-15)', async () => {
         const { providerKey } = await import('./FreshnessPanel');
         expect(providerKey('appsscript')).toBe('pub.addons.google.title');
         expect(providerKey('r2')).toBe('pub.fresh.provider.r2');
         expect(providerKey('ghpages')).toBe('pub.fresh.provider.ghpages');
         expect(freshSource).toContain("ep.kind === 'appsscript' ? undefined");
-        expect(EN['pub.fresh.publish.body_google']).not.toMatch(/download address/);
-        expect(EN['pub.fresh.pack.healing.body.one']).toMatch(/1 refresh address\./);
+        // With Google alone the send row names no download address.
+        expect(freshSource).toContain("!(report && ADDRESS_STEPS.has(reportStepKey(report, noAddress) ?? ''))");
+        expect(freshSource).toMatch(/enough &&\s+!googleOnly &&/);
+        expect(freshSource).toContain("{sendStep && <span data-testid=\"keep-send-step\">{t('pub.fresh.publish.body')}</span>}");
     });
 });
 

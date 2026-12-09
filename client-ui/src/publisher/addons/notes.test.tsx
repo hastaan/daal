@@ -67,6 +67,14 @@ const FA = srcFa as Record<string, string>;
 const tid = (root: FakeNode, id: string) => byAttr(root, 'data-testid', id);
 const btn = (root: FakeNode, id: string) => byAttr(root, 'data-button', id);
 const cmds = () => calls.map((c) => c.cmd);
+/** Mounts and, while every row is off (a closed drawer, CALM-TEXT 2),
+ *  opens the drawer as the person would. */
+async function mountS(node: Parameters<Rig['mount']>[0]) {
+    const m = await rig.mount(node);
+    const d = btn(m.container, 'addons-drawer');
+    if (d && d.getAttribute('aria-expanded') !== 'true') await rig.click(d);
+    return m;
+}
 const inputOf = (cmd: string) => (calls.find((c) => c.cmd === cmd)?.args as { input: Record<string, unknown> }).input;
 
 const NO_G = { connected: false, scriptMade: false, signIn: false };
@@ -108,7 +116,9 @@ describe('Accounts → GitHub: paste a key, Daal checks it', () => {
         expect(tid(m.container, 'account-github-state')?.textContent).toBe(en('pub.accounts.github.line'));
         await rig.click(btn(m.container, 'account-github-connect'));
         const steps = tid(m.container, 'github-steps')!;
-        expect(all(steps, (n) => n.nodeName === 'LI')).toHaveLength(3);
+        // OE2-13: no step that names GitHub's only button.
+        expect(all(steps, (n) => n.nodeName === 'LI')).toHaveLength(2);
+        expect(EN['pub.accounts.github.step.3']).toBeUndefined();
         expect(steps.textContent).toContain(en('pub.accounts.github.step.1'));
         expect(btn(m.container, 'github-token-page')).toBeTruthy();
         expect(githubTokenUrl()).toMatch(/^https:\/\/github\.com\/settings\/personal-access-tokens\/new\?/);
@@ -129,7 +139,8 @@ describe('Accounts → GitHub: paste a key, Daal checks it', () => {
         expect(inputOf('wizard_github_connect')).toEqual({ token: 'github_pat_1' });
         expect(connected).toBe('notes-family');
         expect(tid(m.container, 'github-connected')?.textContent).toBe('✓ Connected as notes-family');
-        expect(m.container.textContent).toContain(en('pub.accounts.github.kept'));
+        // Just connected, nothing broad: no "Details" at all (CALM-TEXT).
+        expect(btn(m.container, 'github-details')).toBeNull();
         // A key that stops working says when.
         expect(tid(m.container, 'github-expires')?.textContent).toContain('2027');
         expect(m.container.textContent).not.toContain('github_pat_1');
@@ -157,13 +168,13 @@ describe('Accounts → GitHub: paste a key, Daal checks it', () => {
         }
     });
 
-    it('connected: Disconnect forgets the key and says the relays keep theirs', async () => {
+    it('connected: Disconnect forgets the key; no line before it (CALM-TEXT 2)', async () => {
         handlers.wizard_github_disconnect = () => null;
         let gone = false;
         const m = await rig.mount(
             <GithubSheet t={en} github={{ connected: true, login: 'notes-family' }} onClose={() => {}} onConnected={() => {}} onDisconnected={() => (gone = true)} />,
         );
-        expect(tid(m.container, 'github-disconnect-line')?.textContent).toBe(en('pub.accounts.github.disconnect.line'));
+        expect(tid(m.container, 'github-disconnect-line')).toBeNull();
         await rig.click(btn(m.container, 'github-disconnect'));
         expect(cmds()).toContain('wizard_github_disconnect');
         expect(gone).toBe(true);
@@ -187,34 +198,35 @@ describe('Accounts → GitHub: paste a key, Daal checks it', () => {
 });
 
 describe('the relay switches', () => {
-    it('two more rows after the three: free, each naming the account it needs', async () => {
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
-        expect(tid(m.container, 'addon-gittag-cost')?.textContent).toBe('Free · needs GitHub');
-        // No standby address yet: DNS, which carries only that, says so too.
-        expect(tid(m.container, 'addon-dnsnote-cost')?.textContent).toBe(
-            `${en('pub.addons.dnsnote.cost')} · needs Cloudflare · ${en('pub.addons.needs.standby')}`,
-        );
-        // DNS says what it carries, and for whom, in its one line.
-        expect(tid(m.container, 'addon-dnsnote')?.textContent).toContain(en('pub.addons.dnsnote.line'));
-        expect(EN['pub.addons.dnsnote.line']).toMatch(/only the standby address/);
-        expect(EN['pub.addons.dnsnote.line']).toMatch(/one by one/);
+    it('two more rows after the three: free, a title, its cost and a switch', async () => {
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
+        // No "needs GitHub" (the switch opens the sheet; CALM-TEXT 2, L14).
+        expect(tid(m.container, 'addon-gittag-cost')?.textContent).toBe('Free');
+        // A row is its title and its cost: no line under the title, and
+        // no "needs" while it is off (CALM-TEXT).
+        expect(tid(m.container, 'addon-dnsnote')?.textContent).toBe(`${en('pub.addons.dnsnote.title')}${en('pub.addons.dnsnote.cost')}`);
+        expect(EN['pub.addons.dnsnote.line']).toBeUndefined();
         expect(ADDON_ORDER.slice(-2)).toEqual(['gittag', 'dnsnote']);
     });
 
     it('GitHub, not connected: the GitHub sheet; once connected the switch makes the repository', async () => {
         handlers.wizard_github_connect = () => ({ verdict: 'ok', stored: true, login: 'notes-family' });
         handlers.wizard_addon_gittag_on = () => row('gittag', 'ready', { last_ok_at_unix: now(), people_before: 0 });
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
         await rig.click(btn(m.container, 'addon-gittag-toggle'));
         expect(tid(m.container, 'github-sheet')).toBeTruthy();
         expect(cmds()).not.toContain('wizard_addon_gittag_on');
         await rig.type(btn(m.container, 'github-token'), 'github_pat_2');
-        ledger = [row('gittag', 'ready', { last_ok_at_unix: now() })];
+        // A first write that carried the relay's file.
+        ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), carried_document: true })];
         await rig.click(btn(m.container, 'github-connect'));
         expect(tid(m.container, 'github-sheet')).toBeNull();
         expect(inputOf('wizard_addon_gittag_on')).toEqual({ operator_id: 1 });
-        expect(tid(m.container, 'addon-gittag-status')?.textContent).toBe(en('pub.addons.state.on'));
-        expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note')).toBe('updated');
+        // «On · Updated just now»: one line.
+        const status = tid(m.container, 'addon-gittag-status')!;
+        expect(status.textContent).toContain(en('pub.addons.state.on'));
+        expect(tid(status, 'addon-gittag-note')?.getAttribute('data-note')).toBe('updated');
+        expect(status.textContent).toContain(' · ');
         // Nobody had a file: nothing to say about new files.
         expect(tid(m.container, 'addon-gittag-new-files')).toBeNull();
     });
@@ -222,12 +234,12 @@ describe('the relay switches', () => {
     it('people who already had a file are told once, with «New files for everyone»', async () => {
         handlers.wizard_addon_dnsnote_on = () => row('dnsnote', 'ready', { last_ok_at_unix: now(), people_before: 2 });
         let opened = 0;
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => opened++} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => opened++} />);
         ledger = [row('dnsnote', 'ready', { last_ok_at_unix: now(), people_before: 2 })];
         await rig.click(btn(m.container, 'addon-dnsnote-toggle'));
         expect(inputOf('wizard_addon_dnsnote_on')).toEqual({ operator_id: 1 });
         const n = tid(m.container, 'addon-dnsnote-new-files')!;
-        expect(n.textContent).toContain(en('pub.addons.dnsnote.new_files'));
+        expect(n.textContent).toContain(en('pub.addons.notes.behind').replace('{n}', '2'));
         await rig.click(btn(m.container, 'addon-dnsnote-new-files'));
         expect(opened).toBe(1);
         expect(btn(m.container, 'addon-dnsnote-new-files')?.textContent).toBe(en('pub.refile.menu'));
@@ -235,30 +247,45 @@ describe('the relay switches', () => {
 
     it('a page opened later still says people need new files (read from the row)', async () => {
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), people_before: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => {}} />);
-        expect(tid(m.container, 'addon-gittag-new-files')?.textContent).toContain(en('pub.addons.gittag.new_files'));
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => {}} />);
+        expect(tid(m.container, 'addon-gittag-new-files')?.textContent).toContain(en('pub.addons.notes.behind').replace('{n}', '2'));
         // Once everyone has a new file the row says nothing more.
         await rig.unmountAll();
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), people_before: 0 })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => {}} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} onNewFiles={() => {}} />);
         expect(tid(m2.container, 'addon-gittag-new-files')).toBeNull();
     });
 
     it('with a file for everyone: the notes do not reach it, and new files go person by person', async () => {
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), people_before: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} everyoneFile />);
-        expect(tid(m.container, 'addon-gittag-not-everyone')?.textContent).toBe(en('pub.addons.notes.not_everyone'));
-        expect(tid(m.container, 'addon-gittag-new-files')?.textContent).toContain(en('pub.addons.notes.new_files_each'));
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} everyoneFile />);
+        // Said once, in the section's fold (closed), not on the row.
+        const fold = tid(m.container, 'addons-details')!;
+        expect(tid(fold, 'addons-not-everyone')?.textContent).toBe(en('pub.addons.notes.not_everyone'));
+        expect(tid(tid(m.container, 'addon-gittag')!, 'addons-not-everyone')).toBeNull();
+        expect(all(fold, (n) => n.nodeName === 'DETAILS')[0]?.getAttribute('open')).toBeFalsy();
+        // The count stays visible (floor 4). No button here: the one
+        // pointer to the step is the menu of each person (review PV-02).
+        expect(tid(m.container, 'addon-gittag-behind')?.textContent).toBe(en('pub.addons.notes.behind').replace('{n}', '2'));
         expect(btn(m.container, 'addon-gittag-new-files')).toBeNull();
+        // The count says enough: no step sentence under it (lead ruling B).
+        expect(tid(m.container, 'addon-gittag-new-files-each')).toBeNull();
+        expect(EN['pub.addons.notes.new_files_each']).toBeUndefined();
     });
 
-    it('DNS without a standby address says it needs one', async () => {
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        expect(tid(m.container, 'addon-dnsnote-cost')?.textContent).toContain(en('pub.addons.needs.standby'));
+    it('DNS on without a standby address says so on its «On» line; off, nothing', async () => {
+        const dns = row('dnsnote', 'ready', { last_ok_at_unix: now() - 60, last_try_at_unix: now() - 60, last_error: '' });
+        ledger = [dns];
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-dnsnote-status')?.textContent).toBe(`${en('pub.addons.state.on')} · ${en('pub.addons.needs.standby')}`);
         await rig.unmountAll();
-        ledger = [row('standby', 'ready', {})];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        expect(tid(m2.container, 'addon-dnsnote-cost')?.textContent).not.toContain(en('pub.addons.needs.standby'));
+        ledger = [dns, row('standby', 'ready', {})];
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m2.container, 'addon-dnsnote-status')?.textContent).not.toContain(en('pub.addons.needs.standby'));
+        await rig.unmountAll();
+        ledger = [];
+        const m3 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m3.container, 'addon-dnsnote')?.textContent).not.toContain(en('pub.addons.needs.standby'));
     });
 
     it('a key GitHub refused is not «will try again»: it says so and offers a new key', async () => {
@@ -266,10 +293,13 @@ describe('the relay switches', () => {
         // wizard error code.
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: 'missing_permission' })];
         handlers.wizard_github_account = () => GH;
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const note = tid(m.container, 'addon-gittag-note')!;
         expect(note.getAttribute('data-note')).toBe('act');
-        expect(note.textContent).toContain(en('pub.addons.err.E_GITTAG_REFUSED'));
+        // The button under the line is the step: the line does not say it.
+        expect(note.textContent).toContain(en('pub.addons.gittag.refused'));
+        expect(note.textContent).not.toContain(en('pub.addons.err.E_GITTAG_REFUSED'));
+        expect(btn(note, 'addon-gittag-fix-key')?.textContent).toBe(en('pub.accounts.github.new_key'));
         await rig.click(btn(m.container, 'addon-gittag-fix-key'));
         expect(tid(m.container, 'github-sheet')).toBeTruthy();
         // The new-key mode: the key steps and field, not the account step.
@@ -285,7 +315,7 @@ describe('the relay switches', () => {
         handlers.wizard_list_operators = () => [];
         handlers.wizard_addon_cdn_account = () => ({ connected: true, zone: 'example.com' });
         handlers.wizard_google_account = () => ({ connected: false });
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         await rig.click(btn(m.container, 'addon-gittag-toggle'));
         const failed = tid(m.container, 'addon-gittag-failed')!;
         expect(failed.textContent).toContain(
@@ -298,7 +328,7 @@ describe('the relay switches', () => {
     it('DNS, Cloudflare not connected: the Cloudflare sheet, then the DNS switch (not the Cloudflare way in)', async () => {
         handlers.wizard_addon_cdn_connect = () => ({ zones: ['example.com'], zone: 'example.com', verdict: 'ok', stored: true });
         handlers.wizard_addon_dnsnote_on = () => row('dnsnote', 'ready', { last_ok_at_unix: now() });
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={NONE} />);
         await rig.click(btn(m.container, 'addon-dnsnote-toggle'));
         expect(tid(m.container, 'cloudflare-sheet')).toBeTruthy();
         await rig.type(btn(m.container, 'cloudflare-token'), 'cf');
@@ -309,18 +339,19 @@ describe('the relay switches', () => {
 
     it('a write that failed is a calm line; the switch stays on', async () => {
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: 'network' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        expect(tid(m.container, 'addon-gittag-status')?.textContent).toBe(en('pub.addons.state.on'));
-        const note = tid(m.container, 'addon-gittag-note')!;
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        // «On · Last update not sent»: one line, on the «On» line.
+        const status = tid(m.container, 'addon-gittag-status')!;
+        expect(status.textContent).toBe(`${en('pub.addons.state.on')} · ${en('pub.addons.gittag.retry')}`);
+        const note = tid(status, 'addon-gittag-note')!;
         expect(note.getAttribute('data-note')).toBe('retry');
-        expect(note.textContent).toBe(en('pub.addons.gittag.retry'));
         expect(tid(m.container, 'addon-gittag-failed')).toBeNull();
         expect(btn(m.container, 'addon-gittag-toggle')?.getAttribute('aria-checked')).toBe('true');
     });
 
     it('the last write that went through is said in the reader\'s words', async () => {
-        ledger = [row('dnsnote', 'ready', { last_ok_at_unix: now() - 2 * 3600, last_try_at_unix: now() - 2 * 3600, last_error: '' })];
-        const m = await rig.mount(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
+        ledger = [row('dnsnote', 'ready', { last_ok_at_unix: now() - 2 * 3600, last_try_at_unix: now() - 2 * 3600, last_error: '' }), row('standby', 'ready', {})];
+        const m = await mountS(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
         const note = tid(m.container, 'addon-dnsnote-note')!;
         expect(note.textContent).toContain('آخرین به‌روزرسانی');
         expect(note.textContent).not.toMatch(/[0-9]/);
@@ -329,9 +360,10 @@ describe('the relay switches', () => {
     it('turning GitHub off says the repository stays, and the shell is asked to remove it', async () => {
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), repo: 'k3j9q2mxw7aa' })];
         handlers.wizard_addon_remove = () => ({ addon_id: 21, removed: true, still_billing: [], by_hand: ['github_repository'], warnings: [] });
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         await rig.click(btn(m.container, 'addon-gittag-toggle'));
-        expect(tid(m.container, 'confirm-body')?.textContent).toBe(en('pub.addons.gittag.off'));
+        // Nothing that costs money stays: the confirm has no body.
+        expect(tid(m.container, 'confirm-body')?.textContent).toBe('');
         ledger = [];
         await rig.click(btn(m.container, 'confirm-yes'));
         expect(cmds()).toContain('wizard_addon_remove');
@@ -349,9 +381,45 @@ describe('the relay switches', () => {
         handlers.wizard_list_operators = () => [];
         handlers.wizard_addon_cdn_account = () => ({ connected: true, zone: 'example.com' });
         handlers.wizard_google_account = () => ({ connected: false });
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         await rig.click(btn(m.container, 'addon-gittag-toggle'));
         expect(tid(m.container, 'github-sheet')).toBeTruthy();
+    });
+});
+
+describe('the count line on a note row takes the address sheet\'s number (CALM-TEXT 2, KP2-1)', () => {
+    const real = (before: number, behind: number) =>
+        row('gittag', 'ready', { last_ok_at_unix: now() - 60, last_try_at_unix: now() - 60, last_error: '', carried_document: true, people_before: before, people_behind: behind });
+    const line = async (before: number, behind: number, people: number) => {
+        ledger = [real(before, behind)];
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} people={people} onNewFiles={() => {}} />);
+        const el = tid(m.container, 'addon-gittag-behind');
+        // Floor 4: in view, never inside a fold.
+        let up = el;
+        while (up) {
+            expect(up.nodeName).not.toBe('DETAILS');
+            up = up.parentNode as FakeNode | null;
+        }
+        const text = el?.textContent ?? null;
+        await rig.unmountAll();
+        return text;
+    };
+
+    it('the two groups may be the same people: a ceiling, never a number too low', async () => {
+        expect(await line(1, 1, 2)).toBe(en('pub.addons.notes.behind.unsure').replace('{n}', '2'));
+        // People not known: the bounds of the two numbers alone.
+        expect(await line(1, 1, 0)).toBe(en('pub.addons.notes.behind.unsure').replace('{n}', '2'));
+    });
+
+    it('exact where the two groups cannot differ, or the larger is already everyone', async () => {
+        expect(await line(2, 0, 5)).toBe(en('pub.addons.notes.behind').replace('{n}', '2'));
+        expect(await line(1, 2, 2)).toBe(en('pub.addons.notes.behind').replace('{n}', '2'));
+        expect(await line(0, 3, 5)).toBe(en('pub.addons.notes.behind').replace('{n}', '3'));
+        expect(await line(1, 0, 4)).toBe(en('pub.addons.notes.behind.one'));
+    });
+
+    it('nobody behind and nobody from before: no line', async () => {
+        expect(await line(0, 0, 3)).toBeNull();
     });
 });
 
@@ -361,20 +429,21 @@ describe('a note switch says whether its last note was real or filler (LAD-6)', 
 
     it('GitHub, a real note: says so, and nothing in amber', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, filler_reason: '', people_behind: 0 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const c = tid(m.container, 'addon-gittag-carries')!;
         expect(c.getAttribute('data-carries')).toBe('real');
-        expect(c.textContent).toBe(en('pub.addons.gittag.real'));
+        // The good state is «On · Updated …»: no sentence of its own.
+        expect(c.textContent).toBe('');
         expect(tid(m.container, 'addon-gittag-behind')).toBeNull();
     });
 
     it('GitHub, a real note with people behind: how many need a new file (B7)', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, filler_reason: '', people_behind: 3 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-behind')?.textContent).toBe(en('pub.addons.notes.behind').replace('{n}', '3'));
         await rig.unmountAll();
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, filler_reason: '', people_behind: 1 })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-gittag-behind')?.textContent).toBe(en('pub.addons.notes.behind.one'));
     });
 
@@ -382,99 +451,124 @@ describe('a note switch says whether its last note was real or filler (LAD-6)', 
         for (const r of REASONS) {
             expect(EN[`pub.addons.gittag.filler.${r}`], r).toBeTruthy();
             ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: r, sign_code: r === 'sign_failed' ? 'io' : '', people_behind: 2 })];
-            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
             const c = tid(m.container, 'addon-gittag-carries')!;
             expect(c.getAttribute('data-carries'), r).toBe('filler');
             expect(c.getAttribute('data-reason'), r).toBe(r);
-            expect(c.textContent, r).toContain(en(`pub.addons.gittag.filler.${r}`));
+            // Said on the «On» line, in place of the time.
+            const note = tid(tid(m.container, 'addon-gittag-status')!, 'addon-gittag-note')!;
+            expect(note.getAttribute('data-note'), r).toBe('filler');
+            expect(note.textContent, r).toContain(en(`pub.addons.gittag.filler.${r}`));
             // People behind is said only beside a real note.
             expect(tid(m.container, 'addon-gittag-behind'), r).toBeNull();
             // The helper's code shows only under sign_failed, as a code.
             expect(tid(m.container, 'addon-gittag-sign-code')?.textContent ?? null, r).toBe(r === 'sign_failed' ? 'io' : null);
             await rig.unmountAll();
         }
-        // Seven different sentences: no two reasons read the same.
-        expect(new Set(REASONS.map((r) => EN[`pub.addons.gittag.filler.${r}`])).size).toBe(REASONS.length);
+        // One sentence for all seven (CALM-TEXT); the reason stays on the
+        // row as data-reason and the code word in the fold.
+        expect(new Set(REASONS.map((r) => EN[`pub.addons.gittag.filler.${r}`])).size).toBe(1);
+    });
+
+    it('a problem after «On» draws no green tick; a good update does (review OE2-15)', async () => {
+        const tick = (m: { container: FakeNode }) =>
+            all(tid(m.container, 'addon-gittag-status')!, (n) => n.getAttribute?.('data-state') === 'ok').length;
+        for (const d of [
+            { ...ok(), carried_document: false, filler_reason: 'no_signed_pack' },
+            { ...ok(), carried_document: false, revealed: true, filler_reason: 'pack_expired' },
+            { last_ok_at_unix: now() - 86400, last_try_at_unix: now() - 60, last_error: 'network' },
+        ]) {
+            ledger = [row('gittag', 'ready', d)];
+            const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            expect(tid(m.container, 'addon-gittag-status')?.textContent).toContain(en('pub.addons.state.on'));
+            expect(tick(m), JSON.stringify(d)).toBe(0);
+            await rig.unmountAll();
+        }
+        ledger = [row('gittag', 'ready', { ...ok(), carried_document: true })];
+        const good = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tick(good)).toBe(1);
     });
 
     it('GitHub, filler from an older build (no reason on the row): filler, no guess', async () => {
         ledger = [row('gittag', 'ready', { ...ok() })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const c = tid(m.container, 'addon-gittag-carries')!;
         expect(c.getAttribute('data-carries')).toBe('filler');
-        expect(c.textContent).toBe(en('pub.addons.gittag.filler.unknown'));
+        expect(tid(m.container, 'addon-gittag-note')?.textContent).toBe(` · ${en('pub.addons.gittag.filler.unknown')}`);
         await rig.unmountAll();
         // A word this build does not know is not shown raw.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'some_new_word' })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        expect(tid(m2.container, 'addon-gittag-carries')?.textContent).toBe(en('pub.addons.gittag.filler.unknown'));
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m2.container, 'addon-gittag-note')?.textContent).toBe(` · ${en('pub.addons.gittag.filler.unknown')}`);
+        expect(m2.container.textContent).not.toContain('some_new_word');
     });
 
     it('DNS: nothing to send until the switch to the standby; then it carries the standby address', async () => {
         ledger = [row('dnsnote', 'ready', { ...ok(), revealed: false, filler_reason: '', people_behind: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const c = tid(m.container, 'addon-dnsnote-carries')!;
         expect(c.getAttribute('data-carries')).toBe('filler');
-        expect(c.textContent).toBe(en('pub.addons.dnsnote.nothing_yet'));
+        // Nothing to send yet is the normal state: no line.
+        expect(c.textContent).toBe('');
         expect(tid(m.container, 'addon-dnsnote-behind')).toBeNull();
         await rig.unmountAll();
         ledger = [row('dnsnote', 'ready', { ...ok(), revealed: true, filler_reason: '', people_behind: 2 })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-dnsnote-carries')?.getAttribute('data-carries')).toBe('real');
-        expect(tid(m2.container, 'addon-dnsnote-carries')?.textContent).toContain(en('pub.addons.dnsnote.real'));
         expect(tid(m2.container, 'addon-dnsnote-behind')?.textContent).toBe(en('pub.addons.notes.behind').replace('{n}', '2'));
     });
 
     it('nothing is said before the first write went through', async () => {
         ledger = [row('gittag', 'ready', { last_ok_at_unix: 0, last_try_at_unix: now(), last_error: 'network' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
     });
 
     it('GitHub, filler full note but the standby key went out in the tag: not «empty»', async () => {
         for (const r of ['pack_expired', 'sign_failed', 'no_document']) {
             ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, revealed: true, filler_reason: r, sign_code: r === 'sign_failed' ? 'io' : '', people_behind: 2 })];
-            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
             const c = tid(m.container, 'addon-gittag-carries')!;
             expect(c.getAttribute('data-carries'), r).toBe('key_only');
             // The cause stays on the row for whoever looks.
             expect(c.getAttribute('data-reason'), r).toBe(r);
-            expect(c.textContent, r).toContain(en('pub.addons.gittag.key_only'));
-            expect(c.textContent, r).not.toContain(en(`pub.addons.gittag.filler.${r}`));
+            // No «empty» line: the key went out, the file did not
+            // (CALM-TEXT 2, R8: «On · Last update incomplete»).
+            expect(m.container.textContent, r).not.toContain(en(`pub.addons.gittag.filler.${r}`));
+            expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note'), r).toBe('key_only');
+            expect(tid(m.container, 'addon-gittag-status')?.textContent, r).toBe(`${en('pub.addons.state.on')} · ${en('pub.addons.gittag.key_only')}`);
             // The key is real for the people who can open it: B7 is said.
             expect(tid(m.container, 'addon-gittag-behind')?.textContent, r).toBe(en('pub.addons.notes.behind').replace('{n}', '2'));
             await rig.unmountAll();
         }
-        expect(FA['pub.addons.gittag.key_only']).toBeTruthy();
     });
 
     it('GitHub, the bundled helper cannot sign: «update the app», not «Daal will try again» (B5)', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'helper_too_old' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const c = tid(m.container, 'addon-gittag-carries')!;
         expect(c.getAttribute('data-carries')).toBe('filler');
         expect(c.getAttribute('data-reason')).toBe('sign_failed');
-        expect(c.textContent).toContain(en('pub.addons.gittag.filler.unknown'));
-        expect(c.textContent).not.toContain(en('pub.addons.gittag.filler.sign_failed'));
+        expect(tid(m.container, 'addon-gittag-note')?.textContent).toContain(en('pub.addons.gittag.filler.unknown'));
         expect(tid(m.container, 'addon-gittag-too-old')?.textContent).toBe(en('pub.addons.err.E_DEPLOY_TOO_OLD'));
         expect(tid(m.container, 'addon-gittag-sign-code')?.textContent).toBe('helper_too_old');
         await rig.unmountAll();
         // With the key out through the tag: the key line, and still the update line.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, revealed: true, filler_reason: 'sign_failed', sign_code: 'helper_too_old' })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries')).toBe('key_only');
         expect(tid(m2.container, 'addon-gittag-too-old')?.textContent).toBe(en('pub.addons.err.E_DEPLOY_TOO_OLD'));
         await rig.unmountAll();
         // Any other code is the retry sentence, with no update line.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'io' })];
-        const m3 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        expect(tid(m3.container, 'addon-gittag-carries')?.textContent).toContain(en('pub.addons.gittag.filler.sign_failed'));
+        const m3 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m3.container, 'addon-gittag-note')?.textContent).toContain(en('pub.addons.gittag.filler.sign_failed'));
         expect(tid(m3.container, 'addon-gittag-too-old')).toBeNull();
     });
 
     it('the code word sits on the reading side, beside its sentence', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'io' })];
-        const m = await rig.mount(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
         const code = tid(m.container, 'addon-gittag-sign-code')!;
         expect(code.getAttribute('dir')).toBe('ltr');
         expect(code.style.justifySelf).toBe('start');
@@ -483,7 +577,7 @@ describe('a note switch says whether its last note was real or filler (LAD-6)', 
     it('GitHub, a note too old for any phone to find is not called real', async () => {
         const old = now() - 15 * 24 * 3600;
         ledger = [row('gittag', 'ready', { last_ok_at_unix: old, last_try_at_unix: old, last_error: '', carried_document: true, filler_reason: '', people_behind: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
         expect(tid(m.container, 'addon-gittag-behind')).toBeNull();
         // The age of the last write is still said.
@@ -491,13 +585,13 @@ describe('a note switch says whether its last note was real or filler (LAD-6)', 
         await rig.unmountAll();
         const recent = now() - 13 * 24 * 3600;
         ledger = [row('gittag', 'ready', { last_ok_at_unix: recent, last_try_at_unix: recent, last_error: '', carried_document: true, filler_reason: '' })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries')).toBe('real');
     });
 
     it('the count is in Persian digits for a Persian reader', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, people_behind: 3 })];
-        const m = await rig.mount(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={fa} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-behind')?.textContent).not.toMatch(/[0-9]/);
     });
 });
@@ -549,7 +643,7 @@ describe('the plumbing', () => {
         off();
         // And the section reads its rows again when it hears it.
         ledger = [row('gittag', 'ready', { last_ok_at_unix: now() - 60, last_try_at_unix: now() - 60, last_error: 'network' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         const lists = () => cmds().filter((c) => c === 'wizard_addons_list').length;
         const before = lists();
         handlers.wizard_notes_tick = () => ({ written: 2, failed: 0 });
@@ -610,19 +704,25 @@ describe('the row tells the truth after a failure, and names the step (S-6, S-7,
             ['name_taken', 'dnsnote', 'pub.addons.err.E_DNSNOTE_REFUSED', true],
             ['e_cdn_no_token', 'dnsnote', 'pub.addons.err.E_CDN_NO_TOKEN', true],
         ];
+        // Where the fix button is drawn, a refused key's line is the short
+        // form: the button is the step (CALM-TEXT 2).
+        const SHORT: Record<string, string> = {
+            'pub.addons.err.E_GITTAG_REFUSED': 'pub.addons.gittag.refused',
+            'pub.addons.err.E_DNSNOTE_REFUSED': 'pub.addons.dnsnote.refused',
+        };
         for (const [word, kind, key, button] of cases) {
             ledger = [row(kind, 'ready', failedNow(word))];
-            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
             const note = tid(m.container, `addon-${kind}-note`)!;
             expect(note.getAttribute('data-note'), word).toBe('act');
-            expect(note.textContent, word).toContain(en(key));
+            expect(note.textContent, word).toContain(en(button ? (SHORT[key] ?? key) : key));
             expect(!!btn(m.container, `addon-${kind}-fix-key`), word).toBe(button);
             await rig.unmountAll();
         }
         // A passing word stays the calm retry line.
         for (const word of ['network', 'github', 'rate_limited', 'exit_7', 'everyone_refused']) {
             ledger = [row('gittag', 'ready', failedNow(word))];
-            const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
             expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note'), word).toBe('retry');
             await rig.unmountAll();
         }
@@ -630,38 +730,35 @@ describe('the row tells the truth after a failure, and names the step (S-6, S-7,
 
     it('a failed last write does not claim phones learn the latest file (S-7)', async () => {
         ledger = [row('gittag', 'ready', { ...failedNow('network'), carried_document: true, filler_reason: '', people_behind: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-note')?.getAttribute('data-note')).toBe('retry');
         expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
-        expect(m.container.textContent).not.toContain(en('pub.addons.gittag.real'));
     });
 
     it('a note whose last signing failed does not claim phones learn the latest file (REV2-5)', async () => {
         // An address move on a relay with no refresh address whose note
         // could not be signed: the write went through, with the old pack.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, filler_reason: '', sign_code: 'sign_failed', people_behind: 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
-        expect(m.container.textContent).not.toContain(en('pub.addons.gittag.real'));
     });
 
     it('pack_missing: a true sentence with the next step, never «Daal will try again» (L9, S-11)', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'pack_missing' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
-        const c = tid(m.container, 'addon-gittag-carries')!;
-        expect(c.textContent).not.toContain(en('pub.addons.gittag.filler.sign_failed'));
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        expect(tid(m.container, 'addon-gittag-carries')?.getAttribute('data-reason')).toBe('sign_failed');
         expect(tid(m.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.pack_missing'));
         expect(EN['pub.addons.gittag.pack_missing']).not.toMatch(/try again|by itself/i);
         await rig.unmountAll();
         // Also when an older document still names the pack (signed_pack_changed).
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'signed_pack_changed', sign_code: 'pack_missing' })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.pack_missing'));
     });
 
     it('pack_too_big names the download address; key_only shows the same steps (S-22)', async () => {
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'pack_too_big', sign_code: 'pack_too_big' })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-next')?.textContent).toBe(en('pub.addons.gittag.next.pack_too_big'));
         await rig.unmountAll();
         for (const [reason, code, key] of [
@@ -669,14 +766,14 @@ describe('the row tells the truth after a failure, and names the step (S-6, S-7,
             ['sign_failed', 'pack_missing', 'pub.addons.gittag.pack_missing'],
         ]) {
             ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, revealed: true, filler_reason: reason, sign_code: code })];
-            const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+            const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
             expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries'), code).toBe('key_only');
             expect(tid(m2.container, 'addon-gittag-next')?.textContent, code).toBe(en(key));
             await rig.unmountAll();
         }
         // Other reasons get no invented step.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: false, filler_reason: 'sign_failed', sign_code: 'io' })];
-        const m3 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m3 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m3.container, 'addon-gittag-next')).toBeNull();
     });
 
@@ -684,17 +781,17 @@ describe('the row tells the truth after a failure, and names the step (S-6, S-7,
         const week = Math.floor(now() / 604800);
         // Written 3 days ago but stamped two weeks back: no phone finds it.
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, epoch: week - 2 })];
-        const m = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m.container, 'addon-gittag-carries')).toBeNull();
         await rig.unmountAll();
         ledger = [row('gittag', 'ready', { ...ok(), carried_document: true, epoch: week - 1 })];
-        const m2 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m2 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m2.container, 'addon-gittag-carries')?.getAttribute('data-carries')).toBe('real');
         await rig.unmountAll();
         // DNS had no age test at all.
         const old = now() - 15 * 86400;
         ledger = [row('dnsnote', 'ready', { last_ok_at_unix: old, last_try_at_unix: old, last_error: '', revealed: true })];
-        const m3 = await rig.mount(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
+        const m3 = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         expect(tid(m3.container, 'addon-dnsnote-carries')).toBeNull();
     });
 });

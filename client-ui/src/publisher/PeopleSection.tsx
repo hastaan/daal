@@ -143,9 +143,6 @@ interface Props {
     onLinks?: (r: RecipientSummary) => void;
     /** "New files for everyone" (the section's ⋯), when offered. */
     onRefile?: () => void;
-    /** The i18n key of the refile item's hint (the code, or the update
-     *  switches when the relay has those and no standby). */
-    refileHintKey?: string;
     /** A calm card under the header (the offer after a removal). */
     notice?: ReactNode;
 }
@@ -168,7 +165,6 @@ export function PeopleSection({
     everyone,
     onLinks,
     onRefile,
-    refileHintKey = 'pub.refile.menu.hint',
     notice,
 }: Props) {
     const locale = useLocale();
@@ -200,7 +196,6 @@ export function PeopleSection({
                 id: 'replace',
                 label: t('pub.people.replace'),
                 icon: 'refresh',
-                hint: t('pub.people.replace.hint'),
                 disabled: busy,
                 onSelect: () => onReplace(r),
             });
@@ -301,7 +296,6 @@ export function PeopleSection({
                                     id: 'refile',
                                     label: t('pub.refile.menu'),
                                     icon: 'refresh',
-                                    hint: t(refileHintKey),
                                     disabled: busy,
                                     onSelect: onRefile,
                                 },
@@ -379,9 +373,6 @@ export function PeopleSection({
                                     </span>
                                 }
                                 title={t('pub.everyone.row')}
-                                // The kind of file, as its one quiet line: a
-                                // badge here squeezes "Everyone" in two.
-                                subtitle={t('pub.everyone.badge')}
                                 stack={false}
                                 onClick={busy ? undefined : everyone.onSend}
                                 trailing={

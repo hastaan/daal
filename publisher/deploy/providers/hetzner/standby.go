@@ -102,10 +102,27 @@ func isLimitErr(err error) bool {
 		strings.Contains(err.Error(), string(hcloud.ErrorCodeResourceLimitExceeded))
 }
 
+// KeepFloatingIPs names Floating IPs this relay keeps on purpose and
+// the record does not name: an old address kept answering after an
+// address move, until people's apps have learned the new one. A kept
+// address that was once a promoted standby still carries the standby
+// label, so without this the standby verbs would take it for a stray
+// and release it (cutting off everyone still on it) or adopt it as the
+// new standby. Each call replaces the list.
+func (p *Provider) KeepFloatingIPs(ids []string) {
+	p.keepFIPs = map[string]bool{}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			p.keepFIPs[id] = true
+		}
+	}
+}
+
 // StandbyStrays lists every standby Daal rented for rec's relay that the
 // record does not name: not rec.FloatingIPID (the advertised address,
-// which may be a promoted standby), not rec.Standby. Attached to another
-// server is never a stray of ours.
+// which may be a promoted standby), not rec.Standby, and not one the
+// caller keeps (KeepFloatingIPs). Attached to another server is never a
+// stray of ours.
 func (p *Provider) StandbyStrays(ctx context.Context, rec *provider.OperatorRecord) ([]provider.StandbyAddress, error) {
 	if err := requireStandbyRecord(rec); err != nil {
 		return nil, err
@@ -117,6 +134,9 @@ func (p *Provider) StandbyStrays(ctx context.Context, rec *provider.OperatorReco
 	keep := map[string]bool{rec.FloatingIPID: true}
 	if rec.Standby != nil {
 		keep[rec.Standby.FloatingIPID] = true
+	}
+	for id := range p.keepFIPs {
+		keep[id] = true
 	}
 	var out []provider.StandbyAddress
 	for _, f := range fips {
@@ -297,6 +317,9 @@ func (p *Provider) RemoveStandby(ctx context.Context, rec *provider.OperatorReco
 	}
 	if fipID == rec.FloatingIPID {
 		return false, fmt.Errorf("hetzner: floating ip %s is the address this relay is advertised on; it is not a standby", fipID)
+	}
+	if p.keepFIPs[fipID] {
+		return false, fmt.Errorf("hetzner: floating ip %s is an old address this relay keeps on purpose; refusing to release it as a standby", fipID)
 	}
 	named := rec.Standby != nil && rec.Standby.FloatingIPID == fipID
 	f, err := p.c.FloatingIPByID(ctx, fipID)

@@ -84,6 +84,8 @@ export interface AddonErrorText {
     line: string;
     /** The raw text, for the Details fold only. */
     detail: string;
+    /** Nothing recognised the failure: the line is `pub.addons.err.other`. */
+    generic: boolean;
 }
 
 /** What to show for a failed add-on command. */
@@ -98,9 +100,8 @@ export function addonErrorText(t: (k: string) => string, e: unknown): AddonError
     // own (failureText): «Something went wrong» is only for an error
     // nothing recognises.
     const general = known ? null : failureKey(e);
-    let line = t(
-        known ? `pub.addons.err.${code}` : general && general !== 'pub.fail.generic' ? general : 'pub.addons.err.other',
-    );
+    const generic = !known && !(general && general !== 'pub.fail.generic');
+    let line = t(known ? `pub.addons.err.${code}` : generic ? 'pub.addons.err.other' : general!);
     if (code === 'E_CDN_NO_ECH') {
         // `E_CDN_NO_ECH: <zone>: …`: the sentence names the zone.
         const zone = /^E_CDN_NO_ECH:\s*([^:\s]+)/.exec(raw)?.[1] ?? '';
@@ -111,9 +112,10 @@ export function addonErrorText(t: (k: string) => string, e: unknown): AddonError
         const reason = raw.replace(/^E_GOOGLE_CHECK_FAILED:\s*/, '').split(/[:\s]/)[0] ?? '';
         const rk = `pub.addons.google.reason.${reason}`;
         const r = t(rk);
-        if (r && r !== rk) line = `${line} ${r}`;
+        // The reason's own sentence stands alone (CALM-TEXT).
+        if (r && r !== rk) line = r;
     }
-    return { code, line, detail: raw };
+    return { code, line, detail: raw, generic };
 }
 
 /** "€3.00" / "۳٫۰۰ یورو" from cents and an ISO currency. The digits

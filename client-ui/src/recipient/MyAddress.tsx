@@ -20,6 +20,7 @@ import {
 } from './recipientCommands';
 import { Button, Disclosure, Icon, Input, StateIcon, useToast } from '../design/primitives';
 import { writeClipboardText } from '../lib/clipboard';
+import { errorParts, type ErrorParts } from '../lib/importVerdict';
 
 interface Props {
     t: (k: string) => string;
@@ -62,7 +63,11 @@ export default function MyAddress({ t }: Props) {
     const [needsUnlock, setNeedsUnlock] = useState(false);
     const [passphrase, setPassphrase] = useState('');
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    // The person's line, and the engine's own words apart for "Details"
+    // (a wrong password is 'wrong passphrase' in English from the engine).
+    const [error, setError] = useState<ErrorParts | null>(null);
+    const fail = (e: unknown) => setError(errorParts(t, e instanceof Error ? e.message : String(e)));
+    const say = (key: string) => setError({ text: t(key), raw: null });
     const toast = useToast();
     const share = canShareText();
     const tried = useRef(false);
@@ -73,7 +78,7 @@ export default function MyAddress({ t }: Props) {
         try {
             if (unlockWith !== undefined) {
                 if (unlockWith.length < 6) {
-                    setError(t('recipient.address.passphrase_required'));
+                    say('recipient.address.passphrase_required');
                     return;
                 }
                 await DeviceCustody.unlock(unlockWith);
@@ -82,8 +87,28 @@ export default function MyAddress({ t }: Props) {
             }
             setSummary(await RecipientIdentity.getOrCreate());
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            fail(e);
             setSummary(null);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // An address that already exists, on a locked session passphrase: the
+    // field unlocks it in place (a sealed file sends people here to unlock).
+    const unlock = async () => {
+        if (passphrase.length < 6) {
+            say('recipient.address.passphrase_required');
+            return;
+        }
+        setBusy(true);
+        setError(null);
+        try {
+            await DeviceCustody.unlock(passphrase);
+            setNeedsUnlock(false);
+            setPassphrase('');
+        } catch (e) {
+            fail(e);
         } finally {
             setBusy(false);
         }
@@ -133,6 +158,14 @@ export default function MyAddress({ t }: Props) {
 
     const custody = level ? t(`recipient.address.custody.${level}`) : undefined;
 
+    // Drawn by what caused it: under "Unlock" beside an address, else
+    // under "Create". The raw text goes into the one "Details" below.
+    const errorLine = error?.text ? (
+        <div role="alert" style={{ fontSize: 13, color: 'var(--red)', overflowWrap: 'anywhere' }}>
+            {error.text}
+        </div>
+    ) : null;
+
     return (
         <div style={{ display: 'grid', gap: 14, padding: '2px 0 4px' }}>
             <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5, margin: 0 }}>
@@ -167,11 +200,7 @@ export default function MyAddress({ t }: Props) {
                     </Button>
                 </div>
             )}
-            {error && (
-                <div role="alert" style={{ fontSize: 13, color: 'var(--red)', overflowWrap: 'anywhere' }}>
-                    {error}
-                </div>
-            )}
+            {!summary && errorLine}
 
             {summary && (
                 <>
@@ -229,11 +258,43 @@ export default function MyAddress({ t }: Props) {
                             {t('recipient.address.copy')}
                         </Button>
                     </div>
+                    {needsUnlock && (
+                        <div style={{ display: 'grid', gap: 10 }}>
+                            <Input
+                                type="password"
+                                placeholder={t('recipient.address.passphrase_placeholder')}
+                                aria-label={t('recipient.address.passphrase_placeholder')}
+                                value={passphrase}
+                                onChange={(e) => setPassphrase(e.target.value)}
+                                autoFocus
+                            />
+                            <Button
+                                block
+                                variant="secondary"
+                                leading="lock"
+                                disabled={busy || passphrase.length < 6}
+                                onClick={() => void unlock()}
+                                dataButton="unlock-address"
+                            >
+                                {busy ? t('pub.custody.unlock.working') : t('pub.custody.unlock.submit')}
+                            </Button>
+                        </div>
+                    )}
+                    {errorLine}
                 </>
             )}
 
-            <Disclosure summary={t('recipient.address.reinstall_q')} dataButton="address-reinstall">
+            <Disclosure summary={t('ui.details')} dataButton="address-reinstall">
                 <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 }}>{t('recipient.address.footer')}</div>
+                {error?.raw && (
+                    <div
+                        dir="ltr"
+                        data-raw="true"
+                        style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere', marginTop: 8 }}
+                    >
+                        {error.raw}
+                    </div>
+                )}
             </Disclosure>
             {toast.node}
         </div>

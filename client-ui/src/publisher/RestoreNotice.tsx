@@ -18,6 +18,7 @@ import type { Failure } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { dayLabel, fill, providersOf, relayLineName, relayNames } from './backup';
 import { useLocale } from './ui';
+import { providerLabel } from './AccountCheckSheet';
 
 const BODY: React.CSSProperties = { fontSize: 13, lineHeight: 1.6, color: 'var(--fg)' };
 
@@ -34,12 +35,12 @@ export function RestoreNoticeCard({
     busy?: boolean;
     onEnterKey: () => void;
     onDismiss: () => void;
-    /** "What to do" starts open. */
+    /** "Details" starts open. */
     whatOpen?: boolean;
 }) {
     const locale = useLocale();
     // MUST KEEP 6: title + one line visible, the action, then the rest
-    // behind "What to do" (H-07).
+    // behind "Details", last (H-07, CALM-TEXT).
     return (
         <div
             data-testid="restore-notice"
@@ -64,14 +65,11 @@ export function RestoreNoticeCard({
                     <div style={{ ...BODY, color: 'var(--muted)' }}>{t('pub.restore.warn.line')}</div>
                 </div>
             </div>
+            {/* Line, Details, then the buttons: "OK" never sits above
+                what it dismisses (CALM-TEXT L12, R7). */}
             <div style={{ display: 'grid', gap: 2, justifyItems: 'start' }}>
-                <Button disabled={busy} onClick={onEnterKey} data-button="new-key">
-                    {t('pub.restore.oldphone.newkey')}
-                </Button>
-                <Disclosure summary={t('pub.restore.warn.what')} dataButton="restore-what" defaultOpen={whatOpen}>
+                <Disclosure summary={t('ui.details')} dataButton="restore-what" defaultOpen={whatOpen}>
                     <div style={{ display: 'grid', gap: 8 }}>
-                        <div style={BODY}>{t('pub.restore.oldphone.body1')}</div>
-                        <div style={BODY}>{t('pub.restore.oldphone.body2')}</div>
                         <div style={BODY}>{t('pub.restore.oldphone.body3')}</div>
                         {notice.has_refresh_keys && <div style={BODY}>{t('pub.restore.oldphone.body4')}</div>}
                         {notice.backup_made_at_unix > 0 && (
@@ -81,6 +79,9 @@ export function RestoreNoticeCard({
                         )}
                     </div>
                 </Disclosure>
+                <Button disabled={busy} onClick={onEnterKey} data-button="new-key">
+                    {t('pub.restore.oldphone.newkey')}
+                </Button>
                 <Button variant="link" disabled={busy} onClick={onDismiss} data-button="understand">
                     {t('pub.restore.oldphone.ok')}
                 </Button>
@@ -209,7 +210,7 @@ export function NewHostingKeySheet({
             footer={
                 <span style={{ display: 'inline-flex', gap: 8 }}>
                     <Button variant="ghost" disabled={busy} onClick={onClose}>
-                        {finished || lines.length > 0 ? t('pub.backup.done') : t('common.cancel')}
+                        {finished || lines.length > 0 ? t('common.close') : t('common.cancel')}
                     </Button>
                     {!finished && (
                         <Button
@@ -240,14 +241,12 @@ export function NewHostingKeySheet({
             }
         >
             <div style={{ display: 'grid', gap: 10 }}>
-                <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.55 }}>
-                    {t('pub.restore.newkey.body')}
-                </div>
+                <div style={BODY}>{t('pub.restore.newkey.body')}</div>
                 {open.map((g) => (
                     <label key={g.provider} style={{ display: 'grid', gap: 4 }}>
                         <span style={{ fontSize: 12, color: 'var(--muted)' }}>
                             {fill(t('pub.restore.newkey.label'), {
-                                provider: g.provider,
+                                provider: providerLabel(t, g.provider),
                                 names: relayNames(g.relays),
                             })}
                         </span>
@@ -260,13 +259,6 @@ export function NewHostingKeySheet({
                         {refused[g.provider] && (
                             <div role="alert" style={{ display: 'grid', gap: 4 }} data-testid="key-refused">
                                 <div style={{ ...BODY, color: 'var(--red)' }}>{refused[g.provider].message}</div>
-                                {refused[g.provider].detail && (
-                                    <WhatIsThis label={t('pub.fb.details')}>
-                                        <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-                                            {refused[g.provider].detail}
-                                        </div>
-                                    </WhatIsThis>
-                                )}
                             </div>
                         )}
                     </label>
@@ -274,15 +266,25 @@ export function NewHostingKeySheet({
                 {lines.map((l) => (
                     <div key={l.relayId} style={{ display: 'grid', gap: 4 }} data-testid="key-line">
                         <div style={BODY}>{keyLineText(t, l)}</div>
-                        {l.failure?.detail && (
-                            <WhatIsThis label={t('pub.fb.details')}>
-                                <div dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
-                                    {l.failure.detail}
-                                </div>
-                            </WhatIsThis>
-                        )}
                     </div>
                 ))}
+                {/* One "Details" for the sheet (CALM-TEXT): every refusal's
+                    and every failed check's raw text, as it came. */}
+                {(() => {
+                    const raw = [
+                        ...Object.values(refused).map((f) => f.detail),
+                        ...lines.map((l) => l.failure?.detail ?? ''),
+                    ].filter((d) => d.trim() !== '');
+                    return raw.length > 0 ? (
+                        <WhatIsThis label={t('ui.details')}>
+                            {raw.map((d, i) => (
+                                <div key={i} dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+                                    {d}
+                                </div>
+                            ))}
+                        </WhatIsThis>
+                    ) : null;
+                })()}
             </div>
         </Sheet>
     );

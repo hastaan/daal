@@ -1,5 +1,13 @@
 # Phase 2E — iOS Bring-Up
 
+> **Not in this repository (noted 2026-12-05).** `client-ios/` does not
+> exist in this tree, and there is no iOS app. The files this page names
+> under `client-ios/` were never brought into this repository, or were
+> removed; nothing builds or tests them. 26 of the gomobile files under
+> `core/abi/` that the iOS bind needed are removed in finish-plan wave 2
+> (they no longer compiled). The family test is Android only. Read this
+> page as a design record, not as a description of the tree.
+
 ## Roadmap Coverage
 
 V2.5 ("iOS — `NEPacketTunnelProvider`, `Libbox.xcframework`,

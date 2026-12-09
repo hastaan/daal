@@ -60,6 +60,7 @@ type Fake struct {
 	SignInWall    bool   // web apps answer with a sign-in page (access not "Anyone")
 	BlockFront    bool   // connections with SNI www.google.com are cut
 	BlockPlain    bool   // connections with any other SNI are cut
+	PostStatus    int    // nonzero: web-app POSTs store the update, then answer with this status and an error page
 	AcceptedToken string // the access token the API accepts (default "ya29.test-token")
 
 	// Observations.
@@ -469,6 +470,9 @@ func (f *Fake) exec(w http.ResponseWriter, r *http.Request, body []byte) {
 		out = echoed{200, "text/html", "<html><body>Sign in - Google Accounts</body></html>"}
 	case r.Method == http.MethodGet:
 		out = echoed{200, "text/plain", app.doGet(r.URL.Query().Get("s"), r.URL.Query().Get("k"))}
+	case r.Method == http.MethodPost && f.PostStatus != 0:
+		app.doPost(body)
+		out = echoed{f.PostStatus, "text/html", "<html><body>Error</body></html>"}
 	case r.Method == http.MethodPost:
 		out = echoed{200, "application/json", app.doPost(body)}
 	default:

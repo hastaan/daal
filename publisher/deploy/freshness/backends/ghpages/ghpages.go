@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"daal/publisher/deploy/freshness"
 )
 
 // Config configures one GitHub Pages backend.
@@ -77,11 +79,12 @@ func (b *Backend) PublicURL() string { return b.cfg.PublicReadURL }
 // preliminary GET. We follow the documented two-step pattern.
 func (b *Backend) Put(ctx context.Context, body []byte) error {
 	if len(body) == 0 {
-		return errors.New("ghpages: empty body")
+		return freshness.NotSent(errors.New("ghpages: empty body"))
 	}
+	// The GET only reads; a failure there stored nothing.
 	priorSHA, err := b.getCurrentSHA(ctx)
 	if err != nil && !errors.Is(err, errNotFound) {
-		return err
+		return freshness.NotSent(err)
 	}
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s", b.cfg.Owner, b.cfg.Repo, b.cfg.Path)
 	payload := map[string]string{
@@ -95,7 +98,7 @@ func (b *Backend) Put(ctx context.Context, body []byte) error {
 	pj, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(pj))
 	if err != nil {
-		return fmt.Errorf("ghpages: build PUT: %w", err)
+		return freshness.NotSent(fmt.Errorf("ghpages: build PUT: %w", err))
 	}
 	req.Header.Set("Authorization", "Bearer "+string(b.cfg.PAT))
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -107,7 +110,14 @@ func (b *Backend) Put(ctx context.Context, body []byte) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("ghpages: PUT status %d: %s", resp.StatusCode, string(preview))
+		err := fmt.Errorf("ghpages: PUT status %d: %s", resp.StatusCode, string(preview))
+		// Only a 4xx proves GitHub turned the file away. A 5xx may
+		// come after the commit was made (the tag request reads a 5xx
+		// the same way), so it is left unmarked: the repo may hold it.
+		if resp.StatusCode/100 == 4 {
+			return freshness.Refused(err)
+		}
+		return err
 	}
 	return nil
 }

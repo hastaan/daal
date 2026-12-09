@@ -202,6 +202,11 @@ pub struct NotesTickReport {
     pub written: i64,
     /// Of those, how many failed (kept on the row; tried again later).
     pub failed: i64,
+    /// Looks at a download address that changed what Daal knows about
+    /// the file there (L2 of the pack-seen design). The Relays page reads
+    /// its list again when this is above 0. Absent from an older build: 0.
+    #[serde(default)]
+    pub packs_seen: i64,
 }
 
 /// A switch's row detail. Public: nothing secret, nothing a censor would
@@ -228,6 +233,29 @@ pub struct NotesDetail {
     pub revealed: bool,
     /// The last gittag write carried a freshness document.
     pub carried_document: bool,
+    /// gittag: the hash of the signed pack the last write that went
+    /// through carried a document for; '' when that note was filler, or
+    /// the row was last written by a build before this field. The relay
+    /// card reads it to say when a kept old address is safe to give back
+    /// (design-2G A2): only a note for the CURRENT pack tells people the
+    /// new address.
+    pub carried_pack_sha: String,
+    /// gittag: the last write that went through carried the signed pack
+    /// itself inside the note, not only a document that names the pack
+    /// address (decision D-B of 2026-12-09). With the pack inside, the note
+    /// confirms on its own; without it, only while the pack is seen at
+    /// `carried_pack_url` (lead answer Q2 of 2026-12-09). `None` on a row last written by a build before this field,
+    /// read as not inside until the next write, which the app-open pass
+    /// makes soon (see `due`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carried_pack_inside: Option<bool>,
+    /// gittag: the download address the document of the last write that
+    /// went through names ('' when it names none, or the row was last
+    /// written by a build before this field). A note without the pack
+    /// inside brings it only while the pack is seen at that address and
+    /// it is the current download address (lead answer Q2 of
+    /// 2026-12-09). Absent reads as no address: not seen.
+    pub carried_pack_url: String,
     /// Audiences written under (dnsnote: what removal takes down).
     pub audiences: Vec<String>,
     /// People on the relay when the switch was turned on, still without
@@ -323,7 +351,11 @@ fn run_note(
             format!("the setup helper bundled with this app has no {verb}"),
         ))),
         Err(BridgeError::SubprocessFailed { rc, stderr }) => {
-            Err(NoteFail::Verb { rc, answer: json_in(&stderr).unwrap_or_else(|| json!({})) })
+            Err(NoteFail::Verb {
+                rc,
+                answer: json_in(&stderr).unwrap_or_else(|| json!({})),
+                crashed: crate::freshness::go_helper_crashed(&stderr),
+            })
         }
         Err(e) => Err(NoteFail::Bridge(WizardError::Subprocess(crate::freshness::redact_detail(
             &e.to_string(),
@@ -332,8 +364,9 @@ fn run_note(
 }
 
 enum NoteFail {
-    /// The verb answered with a failure (its JSON, or `{}`).
-    Verb { rc: i32, answer: Value },
+    /// The verb answered with a failure (its JSON, or `{}`). `crashed`:
+    /// the helper's stderr is a Go crash (a panic exits 2 too).
+    Verb { rc: i32, answer: Value, crashed: bool },
     /// The helper could not be asked, or did not know the verb: it wrote
     /// nothing.
     Bridge(WizardError),
@@ -346,7 +379,7 @@ impl NoteFail {
     /// The stable code word kept on the row.
     fn word(&self) -> String {
         match self {
-            NoteFail::Verb { answer, rc } => {
+            NoteFail::Verb { answer, rc, .. } => {
                 let c = s(answer, "code");
                 if c.is_empty() {
                     format!("exit_{rc}")
@@ -367,16 +400,27 @@ impl NoteFail {
     /// be asked. `network`, `github` and an exit with no code word are
     /// unknown (the tag write is the last step, and its answer may be
     /// what was lost), and so is a word a later helper adds.
+    ///
+    /// A helper of this wave also says `tag_tried` on the failure line
+    /// (design-2G D1). `false` is a fact: the request that makes the tag
+    /// was never sent, so nothing reached a phone. `true`, or a line
+    /// without it (an older helper), keeps the rule above: the move must
+    /// stay on the side that keeps the old address answering.
     fn gittag_may_have_written(&self) -> bool {
         match self {
             NoteFail::Bridge(_) => false,
             NoteFail::Unreadable(_) => true,
-            NoteFail::Verb { rc, answer } => {
+            NoteFail::Verb { rc, answer, crashed } => {
                 let code = s(answer, "code");
                 if code.is_empty() {
                     // Exit 2 with no answer is a usage error, before any
-                    // call to GitHub (cli_note_gittag.go).
-                    return *rc != 2;
+                    // call to GitHub (cli_note_gittag.go). A Go panic
+                    // exits 2 with no answer too, and code runs after the
+                    // tag is made (review G-7): unknown, like any crash.
+                    return *rc != 2 || *crashed;
+                }
+                if answer.get("tag_tried").and_then(Value::as_bool) == Some(false) {
+                    return false;
                 }
                 !matches!(
                     code.as_str(),
@@ -421,7 +465,7 @@ fn gittag_err(f: NoteFail) -> WizardError {
 fn dns_err(f: NoteFail) -> WizardError {
     match f {
         NoteFail::Bridge(e) | NoteFail::Unreadable(e) => e,
-        NoteFail::Verb { rc, answer } => {
+        NoteFail::Verb { rc, answer, .. } => {
             let code = s(&answer, "code");
             if rc == 4 || !code.is_empty() {
                 coded(E_DNSNOTE_REFUSED, if code.is_empty() { "refused".into() } else { code })
@@ -473,7 +517,7 @@ fn random_repo() -> String {
         .collect()
 }
 
-fn epoch_at(now: i64) -> u64 {
+pub(crate) fn epoch_at(now: i64) -> u64 {
     if now <= 0 {
         0
     } else {
@@ -648,7 +692,7 @@ pub fn github_connect(
     let creds = json!({ "token": token.as_str() });
     let v = match run_note(ctx, "note-gittag", "check", &creds) {
         Ok(v) => v,
-        Err(NoteFail::Verb { answer, rc }) => {
+        Err(NoteFail::Verb { answer, rc, .. }) => {
             let code = s(&answer, "code");
             match code.as_str() {
                 "invalid_token" | "bad_input" => json!({"verdict": "invalid"}),
@@ -862,7 +906,17 @@ fn container_bytes(doc: &[u8], pack: Option<&[u8]>, key: Option<&str>) -> Vec<u8
 /// pack it names when that fits, and the revealed standby key. Else the
 /// reason the full note is filler (the `filler_reason` words of §6.1).
 /// The first line of B3 that holds wins.
-fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result<Vec<u8>, &'static str> {
+///
+/// Ok carries the pack hash the container was built for beside the
+/// bytes, so the row can say which pack the note carried
+/// (`carried_pack_sha`) and the two cannot differ, whether the pack
+/// itself rode inside (`carried_pack_inside`), and the download address
+/// the document names (`carried_pack_url`, '' when none).
+fn container(
+    ctx: &WizardCtx,
+    op: i64,
+    key: Option<&str>,
+) -> std::result::Result<(Vec<u8>, String, bool, String), &'static str> {
     let row = ctx.db.get(op).map_err(|_| "no_signed_pack")?;
     // 1. No signed pack is recorded.
     let want = row
@@ -891,13 +945,14 @@ fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result
                 use sha2::Digest;
                 hex::encode(sha2::Sha256::digest(p)).eq_ignore_ascii_case(&want)
             });
+            let url = s(&dv, "current_signed_url");
             if let Some(p) = &pack {
                 let out = container_bytes(&doc, Some(p), key);
                 if out.len() <= MAX_CONTAINER {
-                    return Ok(out);
+                    return Ok((out, want, true, url));
                 }
             }
-            if s(&dv, "current_signed_url").is_empty() {
+            if url.is_empty() {
                 // A notes-only document with no pack beside it gives a
                 // phone nothing to apply and nothing to dial.
                 return Err(if pack.is_none() { "signed_pack_changed" } else { "pack_too_big" });
@@ -906,7 +961,7 @@ fn container(ctx: &WizardCtx, op: i64, key: Option<&str>) -> std::result::Result
             // pack from there.
             let out = container_bytes(&doc, None, key);
             if out.len() <= MAX_CONTAINER {
-                Ok(out)
+                Ok((out, want, false, url))
             } else {
                 Err("pack_too_big")
             }
@@ -970,6 +1025,13 @@ pub(crate) struct GittagWrite {
     /// Why the note carried no document ('' when it carried one or the
     /// write did not get that far).
     pub filler_reason: String,
+    /// The note's container held the signed pack itself, not only a
+    /// document that names the pack address (D-B, 2026-12-09).
+    pub pack_inside: bool,
+    /// The download address the container's document names ('' when it
+    /// names none or no container was made). Set before the helper call,
+    /// like `pack_inside`.
+    pub pack_url: String,
 }
 
 /// One gittag write. Ok: the row's detail after it.
@@ -991,11 +1053,14 @@ fn write_gittag_facts(ctx: &WizardCtx, row: &AddonRow) -> (Result<NotesDetail>, 
             .ok_or_else(|| coded(E_GITHUB_NO_ACCOUNT, "no GitHub key is kept for this relay"))?;
         let (u, audience) = secret(ctx, op)?;
         let reveal = reveal(ctx, op);
-        let (staged, filler_reason) = match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
-            Ok(b) => (Some(stage_container(ctx, op, &b)?), ""),
-            Err(reason) => (None, reason),
-        };
+        let (staged, filler_reason, carried_sha, inside, carried_url) =
+            match container(ctx, op, reveal.as_ref().map(|(k, _)| k.as_str())) {
+                Ok((b, sha, inside, url)) => (Some(stage_container(ctx, op, &b)?), "", sha, inside, url),
+                Err(reason) => (None, reason, String::new(), false, String::new()),
+            };
         facts.had_container = staged.is_some();
+        facts.pack_inside = staged.is_some() && inside;
+        facts.pack_url = carried_url.clone();
         facts.filler_reason = filler_reason.to_string();
         let mut seq = d.seq.saturating_add(1).max(1);
         for _ in 0..2 {
@@ -1017,6 +1082,9 @@ fn write_gittag_facts(ctx: &WizardCtx, row: &AddonRow) -> (Result<NotesDetail>, 
             match run_note(ctx, "note-gittag", "publish", &creds) {
                 Ok(v) => {
                     d.carried_document = staged.is_some();
+                    d.carried_pack_sha = carried_sha.clone();
+                    d.carried_pack_inside = Some(staged.is_some() && inside);
+                    d.carried_pack_url = carried_url.clone();
                     d.filler_reason = filler_reason.to_string();
                     d.revealed = reveal.is_some();
                     if !d.audiences.contains(&audience) {
@@ -1314,7 +1382,12 @@ fn due(d: &NotesDetail, now: i64) -> bool {
         // Not on every open in a row: a while after the last try.
         return now - d.last_try_at_unix >= RETRY_AFTER_SECONDS;
     }
-    d.last_ok_at_unix == 0 || d.epoch < epoch_at(now)
+    // A good note written by a build before `carried_pack_inside` does
+    // not say whether the pack rode inside, so it confirms nothing and a
+    // kept old address waits on it. One write now records the fact,
+    // instead of waiting up to a week for the next epoch.
+    let fact_missing = d.carried_document && d.carried_pack_inside.is_none();
+    d.last_ok_at_unix == 0 || d.epoch < epoch_at(now) || fact_missing
 }
 
 /// Whether a `ready` GitHub switch is due an event because its relay has
@@ -1352,35 +1425,46 @@ pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
     let now = (ctx.clock)();
     let mut rep = NotesTickReport::default();
     for op in ctx.db.list()?.into_iter().filter(|o| o.status != "decommissioned") {
+        // A move, a send or a give-back is running on this relay (review
+        // H3-RACE): an event now could send documents for a pack the move
+        // then undoes. Skip it without waiting; the next open comes back.
+        let Some(_relay) = crate::relay_lock::try_hold(ctx, op.id) else { continue };
         let Ok(rows) = addons::list(ctx, op.id) else { continue };
         let doc_due = rows.iter().any(|r| {
             r.kind == AddonKind::Gittag
                 && r.state == AddonState::Ready
                 && due_for_document(ctx, op.id, &detail_of(r), now)
         });
-        if doc_due {
-            if let Ok(crate::freshness::EventOutcome {
-                notes_written: Some((w, f)),
-                ..
-            }) = crate::freshness::run_event(ctx, op.id, &mut |_| {})
-            {
-                rep.written += w;
-                rep.failed += f;
-                continue;
+        'notes: {
+            if doc_due {
+                if let Ok(crate::freshness::EventOutcome {
+                    notes_written: Some((w, f)),
+                    ..
+                }) = crate::freshness::run_event(ctx, op.id, &mut |_| {})
+                {
+                    rep.written += w;
+                    rep.failed += f;
+                    break 'notes;
+                }
+            }
+            // The event may have changed a row (its sign_code): read again.
+            let Ok(rows) = addons::list(ctx, op.id) else { break 'notes };
+            for r in rows.iter().filter(|r| {
+                matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready
+            }) {
+                if !due(&detail_of(r), now) {
+                    continue;
+                }
+                rep.written += 1;
+                if write_row(ctx, r).is_err() {
+                    rep.failed += 1;
+                }
             }
         }
-        // The event may have changed a row (its sign_code): read again.
-        let Ok(rows) = addons::list(ctx, op.id) else { continue };
-        for r in rows.iter().filter(|r| {
-            matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready
-        }) {
-            if !due(&detail_of(r), now) {
-                continue;
-            }
-            rep.written += 1;
-            if write_row(ctx, r).is_err() {
-                rep.failed += 1;
-            }
+        // L2: after the notes, so a note this pass wrote is part of the
+        // card the look is judged against. Errors are ignored.
+        if crate::freshness::look_while_kept_waits(ctx, op.id, now) {
+            rep.packs_seen += 1;
         }
     }
     Ok(rep)
@@ -1392,6 +1476,15 @@ pub(crate) fn note_switch(ctx: &WizardCtx, op: i64) -> Option<AddonRow> {
     addons::list(ctx, op).ok()?.into_iter().find(|r| {
         r.kind == AddonKind::Gittag && matches!(r.state, AddonState::Ready | AddonState::Building)
     })
+}
+
+/// The relay's GitHub switch that is on (`ready`), with its detail.
+pub(crate) fn ready_gittag_detail(ctx: &WizardCtx, op: i64) -> Option<NotesDetail> {
+    addons::list(ctx, op)
+        .ok()?
+        .into_iter()
+        .find(|r| r.kind == AddonKind::Gittag && r.state == AddonState::Ready)
+        .map(|r| detail_of(&r))
 }
 
 /// The code of the last note-document signing kept on a switch's row.
@@ -1461,6 +1554,10 @@ pub fn gittag_on(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // It writes the relay's current note document (review REV4-1): read
+    // before a move's event, it could land an older note after the
+    // move's, and record that older pack as carried.
+    let _relay = crate::relay_lock::hold(ctx, op);
     let _ = ctx.db.get(op)?;
     let account = github_account(ctx)?;
     if let Some(r) = row_for(ctx, op, AddonKind::Gittag)? {
@@ -1525,6 +1622,10 @@ pub fn dnsnote_on(
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<AddonRow> {
     let op = input.operator_id;
+    // It writes a note for the relay, as `gittag_on` does, and the
+    // app-open pass writes the same notes under the lock (review
+    // REV4-1).
+    let _relay = crate::relay_lock::hold(ctx, op);
     let _ = ctx.db.get(op)?;
     if let Some(r) = row_for(ctx, op, AddonKind::Dnsnote)? {
         if r.state == AddonState::Ready {

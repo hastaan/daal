@@ -2,13 +2,15 @@
 // has been read (spec C3.5, C3.6, C3.3a key-changed).
 //
 //   done     "File added", "From {name}", one gold "Connect", "Not now".
-//            When the file gave this phone fewer ways than it lists, one
-//            fold says so — "Nothing is wrong with your phone." — and the
-//            protocol names appear only in developer mode.
-//   refused  "This file isn't safe to use" + the reason, and only Close.
+//            When the file gave this phone fewer ways than it lists, a
+//            developer gets one "Details" fold with a line per way; a
+//            person gets the fold only for ways they can act on (update
+//            Daal, ask for a new file), with only those lines.
+//   refused  "File not added" + the reason, and only Close. The raw text
+//            of an error nothing matched sits under "Details".
 //   changed  the publisher's key changed or was withdrawn: "Don't use
-//            this file", the warning to check with them in person or by
-//            voice, and only Close. Blocking: nothing to accept here.
+//            this file", the warning to check with them, and only Close.
+//            Blocking: nothing to accept here.
 //
 // `importOutcome` is the one reading of an engine verdict that the
 // paste, file and scan lanes share: a verdict that needs the trust
@@ -16,12 +18,14 @@
 
 import type { PreviewedBundle } from '../contract/D2Contract';
 import { Button, Disclosure, StateIcon } from '../design/primitives';
+import { RawDetails } from './RawDetails';
+import { familyName } from '../lib/familyName';
 import { useDeveloperMode } from '../lib/devMode';
 import {
     KIND_REJECTED,
     KIND_TRUST_PROMPT_NEEDED,
     friendlyReason,
-    trustFailure,
+    trustFailureParts,
     trustFromVerdict,
     unavailableLines,
     type ImportVerdict,
@@ -34,10 +38,16 @@ type T = (k: string) => string;
  *  phone trusts any more": blocking, with the check-in-person warning. */
 const CHANGED_REASONS = new Set(['publisher_key_changed', 'publisher_revoked']);
 
+/** Left-out ways a person can get back: by updating Daal, or by asking
+ *  for a new file. Only these are drawn for a person (closed "Details"). */
+const ACTIONABLE_REASONS = new Set(['needs_newer_app', 'needs_new_file']);
+
 export type ImportOutcome =
     | { kind: 'trust'; preview: PreviewedBundle }
     | { kind: 'done'; verdict: ImportVerdict | null }
-    | { kind: 'refused'; text: string; changed: boolean };
+    /** `raw`: the message as it came, when `text` is the general
+     *  sentence; shown under "Details". */
+    | { kind: 'refused'; text: string; changed: boolean; raw?: string };
 
 /** What a verdict from importSbp / importSbpBytes / the scanner means.
  *  A non-JSON answer (an older engine) parses to null upstream and is an
@@ -55,10 +65,11 @@ export function importOutcome(t: T, v: ImportVerdict | null, base: PreviewedBund
  *  said No: nothing was added and there is nothing to report. */
 export function trustOutcome(t: T, r: TrustResolution): ImportOutcome | null {
     if (r.decision === 2) return null;
-    const failure = trustFailure(t, r);
+    const failure = trustFailureParts(t, r);
     if (failure) {
         const reason = r.verdict?.Kind === KIND_REJECTED ? r.verdict.Reason || '' : '';
-        return { kind: 'refused', text: failure, changed: CHANGED_REASONS.has(reason) };
+        const o: ImportOutcome = { kind: 'refused', text: failure.text, changed: CHANGED_REASONS.has(reason) };
+        return failure.raw ? { ...o, raw: failure.raw } : o;
     }
     return { kind: 'done', verdict: r.verdict };
 }
@@ -103,13 +114,24 @@ export default function ImportResult({ t, outcome, name, title, onConnect, onClo
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--muted)', textAlign: 'center', lineHeight: 1.5 }}>
                     {outcome.text}
                 </p>
+                {outcome.raw && (
+                    <div style={{ display: 'flex', justifyContent: 'center' }}>
+                        <RawDetails t={t} raw={outcome.raw} dataButton="import-raw" />
+                    </div>
+                )}
                 <Button variant="secondary" block onClick={onClose} dataButton="import-close">
                     {t('ui.close')}
                 </Button>
             </div>
         );
     }
-    const lines = unavailableLines(t, outcome.verdict);
+    // The way's readable name ("NaiveProxy"), never the engine's token.
+    const lines = unavailableLines(t, outcome.verdict, (f) => familyName(t, f));
+    // A person sees only the left-out ways they can do something about
+    // (update Daal, ask for a new file), and those under a closed
+    // "Details"; a developer sees every one.
+    const rows = Array.isArray(outcome.verdict?.Unavailable) ? outcome.verdict!.Unavailable! : [];
+    const shown = dev ? lines : lines.filter((_, i) => ACTIONABLE_REASONS.has(String(rows[i]?.Reason ?? '')));
     return (
         <div data-testid="import-done" style={{ display: 'grid', gap: 14, padding: '8px 0 4px' }}>
             <Heading state="ok" title={title ?? t('add.done')} />
@@ -118,19 +140,17 @@ export default function ImportResult({ t, outcome, name, title, onConnect, onClo
                     <bdi>{t('add.done.from').replace('{name}', name)}</bdi>
                 </p>
             )}
-            {lines.length > 0 && (
+            {/* Ways the file held that this phone did not get, under a
+                closed "Details": all of them for a developer; for a person
+                only those they can act on, else nothing is drawn. */}
+            {shown.length > 0 && (
                 <div data-testid="unavailable-routes" style={{ display: 'flex', justifyContent: 'center' }}>
-                    <Disclosure summary={t('add.unavailable.title')} dataButton="import-partial">
-                        <div style={{ fontSize: 13, color: 'var(--muted)', textAlign: 'start' }}>
-                            <div>{t('add.unavailable.fine')}</div>
-                            {dev && (
-                                <ul data-dev style={{ margin: '6px 0 0', paddingInlineStart: 18 }}>
-                                    {lines.map((line, i) => (
-                                        <li key={i}>{line}</li>
-                                    ))}
-                                </ul>
-                            )}
-                        </div>
+                    <Disclosure summary={t('ui.details')} dataButton="import-partial">
+                        <ul data-dev={dev ? '' : undefined} style={{ margin: 0, paddingInlineStart: 18, fontSize: 13, color: 'var(--muted)', textAlign: 'start' }}>
+                            {shown.map((line, i) => (
+                                <li key={i}>{line}</li>
+                            ))}
+                        </ul>
                     </Disclosure>
                 </div>
             )}

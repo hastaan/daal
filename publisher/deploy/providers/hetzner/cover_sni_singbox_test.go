@@ -2,6 +2,7 @@ package hetzner
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,7 +132,8 @@ func singboxBinaryForTest(t *testing.T) string {
 		return p
 	}
 	// The release artefact, at the path the relay images pin. Gitignored,
-	// so its absence is normal and must not fail the gate.
+	// so its absence is normal on a fresh clone; ./daal test makes it
+	// required where it is present and in CI (requireOrSkip below).
 	for _, p := range []string{
 		"../../../../dist-release/relay-v1.6.0/sing-box-1.13.12-linux-amd64",
 	} {
@@ -145,8 +147,20 @@ func singboxBinaryForTest(t *testing.T) string {
 	if p, err := exec.LookPath("sing-box"); err == nil {
 		return p
 	}
-	t.Skip("no sing-box binary (set SINGBOX_BIN to run the real-parser cross-check)")
+	requireOrSkip(t, "no sing-box binary (set SINGBOX_BIN to run the real-parser cross-check)")
 	return ""
+}
+
+// requireOrSkip skips, unless DAAL_REQUIRE_RELAY_ARTIFACTS=1 (set by
+// ./daal test in CI and whenever dist-release is present). There the
+// cross-check must run, so a missing tool fails with the reason instead
+// of skipping in silence.
+func requireOrSkip(t *testing.T, reason string) {
+	t.Helper()
+	if os.Getenv("DAAL_REQUIRE_RELAY_ARTIFACTS") == "1" {
+		t.Fatal(reason + ", and DAAL_REQUIRE_RELAY_ARTIFACTS=1 says this check must run")
+	}
+	t.Skip(reason)
 }
 
 // selfSignedForTest makes the leaf the hy2 inbound needs. openssl is not
@@ -155,7 +169,7 @@ func singboxBinaryForTest(t *testing.T) string {
 func selfSignedForTest(t *testing.T) (certPath, keyPath string) {
 	t.Helper()
 	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl not available for the hy2 inbound's leaf")
+		requireOrSkip(t, "openssl not available for the hy2 inbound's leaf")
 	}
 	dir := t.TempDir()
 	certPath = filepath.Join(dir, "tls-cert.pem")
@@ -164,7 +178,7 @@ func selfSignedForTest(t *testing.T) (certPath, keyPath string) {
 		"-keyout", keyPath, "-out", certPath, "-days", "2",
 		"-subj", "/CN=203.0.113.7", "-addext", "subjectAltName=IP:203.0.113.7")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("openssl failed: %v\n%s", err, out)
+		requireOrSkip(t, fmt.Sprintf("openssl failed: %v\n%s", err, out))
 	}
 	return certPath, keyPath
 }

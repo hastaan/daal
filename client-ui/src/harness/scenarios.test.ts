@@ -31,6 +31,7 @@ function matchers(step: DriveStep): string[] {
         : 'waitFor' in step ? step.waitFor
         : 'scroll' in step ? step.scroll
         : 'freeze' in step && typeof step.freeze === 'string' ? step.freeze
+        : 'hold' in step ? step.hold
         : null;
     return one ? one.split(' || ').map((m) => m.trim()) : [];
 }

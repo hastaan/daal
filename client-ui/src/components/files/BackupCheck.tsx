@@ -82,7 +82,6 @@ export function BackupCheckSheet({
             {state.running || !a ? (
                 <div role="status" aria-live="polite" style={{ display: 'grid', gap: 8 }}>
                     <p style={{ margin: 0, fontSize: 15, color: 'var(--fg)' }}>{t('files.check.running')}</p>
-                    <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>{t('files.check.running_close')}</p>
                 </div>
             ) : (
                 <div style={{ display: 'grid', gap: 14 }}>

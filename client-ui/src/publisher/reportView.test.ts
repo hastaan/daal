@@ -9,6 +9,8 @@ import {
     RESULTS,
     STAGES,
     answerKey,
+    findingAnswerKey,
+    findingLabelKey,
     findingTone,
     openFailureKey,
     parseReport,
@@ -72,6 +74,8 @@ describe('the words', () => {
         resultKey('from_the_future'),
         ...QUESTIONS.map(questionKey),
         ...(['yes', 'no', 'unclear'] as const).map(answerKey),
+        ...QUESTIONS.map(findingLabelKey),
+        ...QUESTIONS.flatMap((q) => (['yes', 'no', 'unclear'] as const).map((answer) => findingAnswerKey({ question: q, answer }))),
         ...STAGES.map((s) => `netTest.stage.${s}`),
         ...['wifi', 'cellular', 'ethernet', 'other', 'none', 'vpn'].map((k) => `netTest.kind.${k}`),
         'netTest.open.notReport',
@@ -80,6 +84,10 @@ describe('the words', () => {
         'netTest.open.readFailed',
         'netTest.open.failed',
     ];
+    it('a summary label is at most four words (OE2-09)', () => {
+        for (const q of QUESTIONS) expect(EN[findingLabelKey(q)].split(/\s+/).length, q).toBeLessThanOrEqual(4);
+    });
+
     it.each(keys)('%s is in English and Persian', (k) => {
         expect(EN[k], `en ${k}`).toBeTruthy();
         expect(FA[k], `fa ${k}`).toBeTruthy();
@@ -153,5 +161,13 @@ describe('copy as text', () => {
         expect(s).toContain('Mobile data, at home.');
         // Stages in order.
         expect(s.indexOf(EN['netTest.stage.A'])).toBeLessThan(s.indexOf(EN['netTest.stage.C']));
+        expect(s).not.toContain('—');
+    });
+
+    it('an early stop is joined with ": ", never an em dash (L13)', () => {
+        const r = parseReport(JSON.stringify(SAMPLE_REPORT))!;
+        const s = reportText(t, { ...r, complete: false, abortReason: 'app_backgrounded' });
+        expect(s).not.toContain('—');
+        expect(s).toContain(`${EN['netTest.report.incomplete']}: `);
     });
 });

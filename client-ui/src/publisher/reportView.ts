@@ -242,6 +242,33 @@ export function answerKey(a: ReportFinding['answer']): string {
     return `netTest.answer.${a}`;
 }
 
+/** Questions whose short label needs its own yes / no word ("CDN
+ *  downloads · Stall"); the others read with a plain Yes / No. */
+const OWN_ANSWERS = new Set<string>([
+    'reality_443_works',
+    'split_hello_helps',
+    'white_name_helps_on_relay_ip',
+    'white_name_uncapped_on_cdn_ip',
+    'grey_cap_seen_on_cdn_ip',
+    'reset_looks_injected',
+    'resolver_recurses_foreign_zone',
+    'dns_injection_on_path',
+    'test_changed_outcome',
+]);
+
+/** The short label of a finding on the report sheet (at most four
+ *  words); the copied text keeps the whole question. */
+export function findingLabelKey(q: string): string {
+    return `pub.report.q.${q}`;
+}
+
+/** The answer beside the short label, as data. */
+export function findingAnswerKey(f: Pick<ReportFinding, 'question' | 'answer'>): string {
+    return f.answer !== 'unclear' && OWN_ANSWERS.has(f.question)
+        ? `pub.report.a.${f.question}.${f.answer}`
+        : answerKey(f.answer);
+}
+
 /** The report as plain text, in the page's language, with the closed
  *  codes beside each line (so it can be sent on to someone helping). */
 export function reportText(t: (k: string) => string, r: ReportView): string {
@@ -255,7 +282,7 @@ export function reportText(t: (k: string) => string, r: ReportView): string {
     const why = abortKey(r.abortReason, r.complete);
     lines.push(
         `${t('netTest.report.run')}: ${t(r.complete ? 'netTest.report.complete' : 'netTest.report.incomplete')}` +
-            (why ? ` — ${t(why)} [${r.abortReason}]` : ''),
+            (why ? `: ${t(why)} [${r.abortReason}]` : ''),
     );
     if (r.findings.length > 0) {
         lines.push('');

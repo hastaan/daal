@@ -2,13 +2,14 @@
 
 One contract for building and releasing: the root `./daal` script.
 
-**Read this first: there is no test CI.** `appveyor.yml` is a
-packaging pipeline only — it contains no `test_script` key and no
-`go test`, `cargo test`, or `tsc` invocation, and it references none of
-the five gate scripts under `tools/`. There is no `.github/` directory
-either; GitHub Actions was dropped when the account was rate-throttled
-(see `CHANGELOG.md`). **Every gate in this document runs on your machine
-or it does not run at all.**
+**Where the gates run.** The gate is `tools/hooks/pre-push`. A fresh
+clone has it switched off until you run `git config core.hooksPath
+tools/hooks`. The same gate runs on GitHub Actions
+(`.github/workflows/gate.yml`): on every push to `main`, on every pull
+request, and once a night, so a test that goes red on its own (a fixture
+signed at a fixed date) is noticed on the day. The old AppVeyor pipeline
+built desktop installers that cannot carry traffic and ran no tests; it
+is retired (owner's decision 6, finish plan wave 2).
 
 ## Quick start
 
@@ -21,17 +22,19 @@ or it does not run at all.**
 ./daal manifest        # print build/release/manifest.json
 ```
 
-Each subcommand can be run independently. Nothing runs them for you on
-push — run `doctor → test → release-check` yourself before a release.
+Each subcommand can be run independently. The pre-push hook and CI run
+`./daal test`, `./daal release-check` and the gates for you; run
+`release-check` again with `DAAL_RELEASE_STRICT=1` before a release. On
+this laptop, run heavy jobs through `tools/heavy.sh`, which
+lets one run at a time.
 
 By default, `test` and `build` are strict: Rust parity failures and Tauri
 failures fail the command. During local bring-up only, a developer can opt
 into partial behavior with `DAAL_ALLOW_BUNDLE_RS_WARN=1` or
 `DAAL_ALLOW_PARTIAL_BUILD=1`.
 
-There is no Android target in `cmd_build`; the legacy Android Compose
-build was removed in v0.2 and the Tauri Mobile replacement is built
-separately.
+There is no Android target in `cmd_build`. The Android app is built by
+`tools/release/build-apk.sh` (see `docs/release-runbook.md`, Part 3).
 
 The script sets one writable default for Go build state:
 
@@ -51,75 +54,37 @@ DAAL_TAURI_BUNDLES="deb,appimage" ./daal build
 |------------------|--------------------|------------------------------------------------------------------|
 | Engine version   | `core/abi/abi.go`  | ABI changes (new C-shared symbol, signature change). Currently `daal-core 0.9.0+v3-share`. |
 | SBP spec_version | `bundle/go/...`    | RelayPack format changes. Currently `4`.                         |
-| App version      | `VERSION`          | Each release. Currently `0.1.0`.                                  |
+| App version      | `VERSION` and `client-shell/tauri/src-tauri/tauri.conf.json`, kept equal | Each build that goes to anyone. Currently `0.3.0`. |
 | Build manifest   | `build/release/manifest.json` (generated) | Every `./daal package` run.                |
 
 The first three are independent. Bumping the app version does NOT bump the engine or SBP version. Bumping the engine ABI MUST be a separate phase and is gated by `release-check`.
 
-## Releasing to `hastaan/daal`
+## Releasing
 
-The `hastaan/daal` GitHub repo (https://github.com/hastaan/daal) is the publish target. Local `main` is the working tree; we push only when a release is ready.
+Two things are released, each with its own procedure in
+`docs/release-runbook.md`:
 
-### One-time setup
+- **A relay release** (`relay-vX.Y.Z`): the three programs a relay
+  downloads at its first boot, signed with the release key and published
+  as two GitHub releases. Part 1 of the runbook.
+- **The Android app**: built and signed by `tools/release/build-apk.sh`
+  and handed over directly, not published (owner's decision 2). Part 3
+  of the runbook.
+
+Desktop installers are not released: the desktop app cannot carry
+traffic (`docs/platform-reality.md`).
+
+For the app version: raise `VERSION` and the `version` in
+`client-shell/tauri/src-tauri/tauri.conf.json` together, write the
+`CHANGELOG.md` section, and run:
 
 ```bash
-git config user.name  "hastaan"
-git config user.email "hastaan@gmail.com"
-git remote add hastaan git@github.com:hastaan/daal.git
-```
-
-### Release flow
-
-```bash
-# 1. Bump the version + add a CHANGELOG entry under the new heading
-#    `## [0.1.1] — YYYY-MM-DD`. The release workflow extracts
-#    that section verbatim into the GitHub Release body.
-echo "0.1.1" > VERSION
-$EDITOR CHANGELOG.md
-git commit VERSION CHANGELOG.md -m "release: 0.1.1"
-
-# 2. Verify locally.
-./daal doctor
 ./daal test
-./daal build
-./daal package
 DAAL_RELEASE_STRICT=1 ./daal release-check
-cat build/release/manifest.json
-
-# 3. Tag.
-git tag -a v0.1.1 -m "Daal 0.1.1"
-
-# 4. Push to hastaan/daal. Push the branch and the tag together.
-git push hastaan main
-git push hastaan v0.1.1
 ```
 
-Do NOT push to `hastaan/daal` automatically from CI. Pushes to `hastaan/daal` are deliberate: they only happen when you (the human) have decided a release is ready.
-
-Pushing the tag does **not** trigger a release workflow — there isn't
-one. What actually exists is AppVeyor (`appveyor.yml`), a three-image
-packaging matrix that runs on push:
-
-| image | `DAAL_TARGET` | produces | staged as |
-|---|---|---|---|
-| Visual Studio 2022 | `windows` | `.exe` (NSIS) + `.msi` | `release-assets\*.exe`, `release-assets\*.msi` |
-| macOS | `macos` | `.app.zip` + `.dmg` (aarch64) | `release-assets/*.dmg`, `release-assets/*.app.zip` |
-| macOS | `ios` | unsigned `.ipa` (re-sign with Sideloadly) | — |
-
-Each image builds the Go engine itself (`-buildmode=c-shared` straight
-into `client-shell/tauri/src-tauri/resources/`), then `tauri build`, then
-renames the bundle into `release-assets/` and publishes it as an AppVeyor
-build artifact.
-
-Three things this does NOT do, and you must do by hand:
-
-1. **It runs no tests and no gates.** Run `./daal test` and
-   `DAAL_RELEASE_STRICT=1 ./daal release-check` locally first.
-2. **It builds no Linux bundle.** There is no Linux image in the matrix.
-   `.deb` comes from a local `./daal build`.
-3. **It creates no GitHub Release.** Download the AppVeyor artifacts and
-   attach them to a release yourself, with the matching CHANGELOG section
-   as the body.
+Nothing is pushed to the public repository automatically. A push is a
+person's decision, made when a release is ready.
 
 ## What `release-check` enforces
 
@@ -128,7 +93,7 @@ Three things this does NOT do, and you must do by hand:
 - **Locked invariant 52.** No `daal/publisher/directory` references anywhere (FRP-13 closure).
 - **Locked invariant 47.** No `CellAdminScreen` / `ModifierAdminScreen` / `publisherAdmin` references anywhere in the tree. This was Android-specific when written; since the Compose tree was removed (`daal:405-407`) it greps every `.kt` / `.java` / `.ts` / `.tsx` / `.rs` source file.
 - **`spec_version=4`** pinned in specs / bundle.
-- **ABI symbol count.** If the engine `.so` has been built, `nm -D --defined-only` must show 72 `engine_*` exported symbols — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. The check reads `build/libdaalcore.so`, not the tracked copy under `client-shell/tauri/src-tauri/resources/`, so without a prior `./daal build` in the same tree it warns rather than fails.
+- **ABI symbol count.** `nm -D --defined-only` must show 72 `engine_*` exported symbols in each engine `.so` it counts — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. It never reads the tracked copy under `client-shell/tauri/src-tauri/resources/`. In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only `build/test/libdaalcore.so`, the engine `./daal test` just built, and fails when that engine is missing. Run by hand, it counts every engine present (`build/libdaalcore.so` and `build/test/libdaalcore.so`), and with none it warns, which is not a pass (`DAAL_RELEASE_STRICT=1` makes that a failure). A missing `nm` with an engine present always fails.
 - **Working tree clean.** A dirty tree is a warn, not a fail — but a dirty tree on a release tag is a problem you should fix.
 
 Set `DAAL_RELEASE_STRICT=1` for release cuts. Strict mode turns a dirty tree or missing built engine binary into a hard failure.
@@ -137,27 +102,19 @@ A failure (`exit 2`) means a locked invariant was violated and the release MUST 
 
 ## What runs where
 
-| | local (your laptop) | AppVeyor |
+| | your machine | GitHub Actions (`gate.yml`) |
 |-|-|-|
 | `./daal doctor` | yes | no |
-| `./daal test` | yes | **no** |
-| the five `tools/` gate scripts | yes, by hand | **no** |
-| `./daal release-check` | yes (`DAAL_RELEASE_STRICT=1` for releases) | **no** |
-| `./daal build` (Tauri desktop `.deb`) | yes | no — no Linux image |
-| Windows `.exe` / `.msi`, macOS `.dmg` / `.app.zip`, iOS `.ipa` | possible but slow | **yes** — this is the only thing it does |
-| `./daal package` | yes (when releasing) | no |
-
-This split is **not** intentional; it is where the project ended up after
-GitHub Actions was dropped. The consequence is that nothing gives you a
-green/red signal on push — the correctness of a commit is only ever
-established by a human running `./daal test` locally. Treat adopting a
-`test_script` block in `appveyor.yml` as outstanding work, not as
-something already covered.
+| `./daal test` | yes, through the pre-push hook | yes |
+| the gate scripts under `tools/` | yes, through the pre-push hook | yes |
+| the end-to-end rig, quick plan | yes, through the pre-push hook | yes |
+| `./daal release-check` | yes, through the pre-push hook; by hand with `DAAL_RELEASE_STRICT=1` for releases | yes |
+| the APK | `tools/release/build-apk.sh`, by the lead, with the key from outside the tree | no |
+| a relay release | `tools/release/<tag>.sh`, by the owner | no (CI downloads the published tag) |
 
 ## What's NOT here
 
-- **Code signing.** No code-signing certificate is configured. Windows users will see a SmartScreen warning. Mitigation is a future concern.
-- **macOS signing.** macOS DMG packaging is best-effort until Apple notarization credentials are configured.
-- **Reproducible builds.** Build outputs are deterministic for Go (`-trimpath` is implied at release time; not yet wired); Tauri and Android are not yet reproducible. This is a V4-era concern.
+- **Desktop signing.** Desktop installers are not released (they cannot carry traffic), so no Windows or macOS signing is set up.
+- **Reproducible builds.** The relay programs are reproducible for one Go version (`tools/release/README.md`). The Android app is not yet reproducible.
 
-End — root build script + CI + release runbook.
+End — root build script, CI and the release runbook.

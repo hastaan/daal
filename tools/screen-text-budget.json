@@ -1,0 +1,16 @@
+{
+  "$comment": "Word budget for screen text (docs/style/screen-text.md, build/finish/calm-text/brief.md). Read by tools/check-screen-text.mjs. Change it only through that script's --prune, --add-fold, --add-exception during the CALM-TEXT pass.",
+  "visible_max": 14,
+  "fold_max": 30,
+  "fold": [
+    "pub.backup.has",
+    "pub.backup.warning.why",
+    "pub.danger.address.done.body_held_more",
+    "pub.fresh.privacy.key_line",
+    "pub.fresh.privacy.line",
+    "pub.restore.oldphone.body3",
+    "pub.restore.oldphone.later"
+  ],
+  "exceptions": [],
+  "debt": []
+}

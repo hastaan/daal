@@ -247,7 +247,8 @@ treated as a roadmap-level decision, not a refactor.
 - `core/scheduler/parity_test.go` — V2 entry-criterion (unit-level)
 - `core/abi/scheduler.go` — host binding
 - `core/abi/scheduler_export.go` — `engine_scheduler_status` (cshared)
-- `core/abi/scheduler_gomobile.go` — gomobile facade
+- `core/abi/scheduler_gomobile.go` — gomobile facade (removed with the
+  gomobile facade, finish plan wave 2)
 - `cmd/daal-soak-engine/main.go` — adds `scheduler-status` and
   `scheduler-tick` commands so the rig can drive the scheduler
 - `test-rigs/distribution-failure/soak-driver/internal/soak/soak.go` —

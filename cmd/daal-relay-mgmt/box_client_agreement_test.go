@@ -515,9 +515,6 @@ func boxUserNamed(t *testing.T, users []any, name string) map[string]any {
 // in singbox_shadowsocks_test.go and by assertSSPasswordShape above.
 func TestEveryFamilyTogetherLoadsInRealSingBox(t *testing.T) {
 	bin := singboxBinaryForTest(t)
-	if bin == "" {
-		t.Skip("dist-release sing-box artifact not present; skipping real-parser check")
-	}
 	tmp := t.TempDir()
 	certPath := filepath.Join(tmp, "tls-cert.pem")
 	keyPath := filepath.Join(tmp, "tls-key.pem")

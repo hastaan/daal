@@ -3,13 +3,14 @@
 // the share sheet (share_text) and Copy is second; a shell without
 // share_text copies instead.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { byAttr } from '../test/miniDom';
+import { all, byAttr } from '../test/miniDom';
 import { createRig, type Rig } from '../test/rig';
 
 const calls: string[] = [];
 let identity: { address: string; fingerprint_hex: string; created_at_unix: number } | null = null;
 let shareWorks = true;
 let level = 'hardware';
+let unlockError: string | null = null;
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string, args?: Record<string, unknown>) => {
@@ -21,6 +22,11 @@ vi.mock('@tauri-apps/api/core', () => ({
         }
         if (cmd === 'device_custody_level') return level;
         if (cmd === 'device_custody_is_unlocked') return level !== 'session_passphrase';
+        if (cmd === 'device_custody_unlock') {
+            calls.push(`unlock:${String(args?.passphrase)}`);
+            if (unlockError) throw new Error(unlockError);
+            return null;
+        }
         if (cmd === 'share_text') {
             if (!shareWorks) throw new Error('command share_text not found');
             calls.push(`share:${String(args?.text)}`);
@@ -46,6 +52,7 @@ beforeEach(() => {
     identity = null;
     shareWorks = true;
     level = 'hardware';
+    unlockError = null;
     copied = [];
     vi.stubGlobal('navigator', {
         userAgent: 'Mozilla/5.0 (Linux; Android 10)',
@@ -79,6 +86,74 @@ describe('My Daal address', () => {
         await rig.settle(6);
         expect(calls).not.toContain('recipient_identity_get_or_create');
         expect(btn(m.container, 'create-address')).toBeTruthy();
+    });
+
+    it('an address that exists on a locked password: the field and "Unlock" show beside it', async () => {
+        // A sealed file that hits "Daal is locked" sends people here; the
+        // address already exists then, so the unlock must be drawn with it.
+        level = 'session_passphrase';
+        identity = { address: 'daal1abcd', fingerprint_hex: 'ab', created_at_unix: 1 };
+        const m = await rig.mount(<MyAddress t={t} />);
+        await rig.settle(6);
+        expect(m.container.textContent).toContain('daal1 abcd');
+        expect(btn(m.container, 'create-address')).toBeNull();
+        expect(btn(m.container, 'unlock-address')).toBeTruthy();
+        await rig.type(byAttr(m.container, 'type', 'password'), 'secret-pass');
+        await rig.click(btn(m.container, 'unlock-address'));
+        expect(calls).toContain('unlock:secret-pass');
+        expect(btn(m.container, 'unlock-address')).toBeNull();
+        expect(m.container.textContent).toContain('daal1 abcd');
+    });
+
+    it('a wrong password on "Unlock": the plain line under the button, never the engine\'s English (RV2-1)', async () => {
+        // device_custody.rs answers a wrong password with the bare text
+        // 'wrong passphrase'; on a Persian screen that was Latin text in red.
+        level = 'session_passphrase';
+        unlockError = 'wrong passphrase';
+        identity = { address: 'daal1abcd', fingerprint_hex: 'ab', created_at_unix: 1 };
+        const m = await rig.mount(<MyAddress t={t} />);
+        await rig.settle(6);
+        await rig.type(byAttr(m.container, 'type', 'password'), 'secret-pass');
+        await rig.click(btn(m.container, 'unlock-address'));
+        await rig.settle(2);
+        const alert = byAttr(m.container, 'role', 'alert');
+        expect(alert?.textContent).toBe(EN['pub.custody.unlock.wrong']);
+        expect(m.container.textContent).not.toContain('wrong passphrase');
+        // The field and button stay, so the person can type it again; the
+        // line sits under the button, after the address.
+        expect(btn(m.container, 'unlock-address')).toBeTruthy();
+        const order = all(m.container, () => true);
+        const at = (n: ReturnType<typeof byAttr>) => order.indexOf(n!);
+        expect(at(btn(m.container, 'unlock-address'))).toBeLessThan(at(alert));
+        expect(at(byAttr(m.container, 'data-testid', 'my-address'))).toBeLessThan(at(alert));
+        await rig.click(btn(m.container, 'address-reinstall'));
+        expect(byAttr(m.container, 'data-raw', 'true')).toBeNull();
+    });
+
+    it('any other unlock failure: the general line, the raw text only under Details', async () => {
+        level = 'session_passphrase';
+        unlockError = 'keystore: io error 5';
+        identity = { address: 'daal1abcd', fingerprint_hex: 'ab', created_at_unix: 1 };
+        const m = await rig.mount(<MyAddress t={t} />);
+        await rig.settle(6);
+        await rig.type(byAttr(m.container, 'type', 'password'), 'secret-pass');
+        await rig.click(btn(m.container, 'unlock-address'));
+        await rig.settle(2);
+        expect(byAttr(m.container, 'role', 'alert')?.textContent).toBe(EN['add.err.other']);
+        expect(m.container.textContent).not.toContain('keystore');
+        // One fold on the sheet: the raw text sits in the existing
+        // "Details", closed until opened.
+        expect(byAttr(m.container, 'data-raw', 'true')).toBeNull();
+        await rig.click(btn(m.container, 'address-reinstall'));
+        expect(byAttr(m.container, 'data-raw', 'true')?.textContent).toBe('keystore: io error 5');
+    });
+
+    it('an address that exists and is not locked: no unlock field', async () => {
+        identity = { address: 'daal1abcd', fingerprint_hex: 'ab', created_at_unix: 1 };
+        const m = await rig.mount(<MyAddress t={t} />);
+        await rig.settle(6);
+        expect(btn(m.container, 'unlock-address')).toBeNull();
+        expect(byAttr(m.container, 'type', 'password')).toBeNull();
     });
 
     it('on Android: "Send address" opens the share sheet and says nothing; Copy copies and says Copied', async () => {

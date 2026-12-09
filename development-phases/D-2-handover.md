@@ -49,7 +49,9 @@ the no-version-bump revision (`D-2-gui-rebuild-v2.md`). D-2 is an
   FQDNs / raw fingerprint hex in the redacted diagnostics export.
 - `check-onboarding-90s.mjs` — synthetic 90-second time-to-first-
   connect harness for CI; the real Playwright / Espresso / XCUITest
-  drivers replace the synthetic constants.
+  drivers replace the synthetic constants. (Removed 2026-12-05, finish
+  plan wave 2: it added constants and printed OK, so it checked
+  nothing.)
 
 All four scripts run green on the current tree.
 
@@ -228,6 +230,6 @@ git tag -l                                   # → v0.1.0, relay-v1.5.0, relay-v
 tools/check-tokens.sh                        # → OK
 tools/check-hardcoded-strings.sh             # → needs ripgrep installed; exits 2 without it
 tools/check-diagnostics-redaction.sh         # → OK
-node tools/check-onboarding-90s.mjs          # → OK (synthetic)
+node tools/check-onboarding-90s.mjs          # → OK (synthetic; removed 2026-12-05)
 cd client-ui && npx tsc --noEmit             # → OK
 ```

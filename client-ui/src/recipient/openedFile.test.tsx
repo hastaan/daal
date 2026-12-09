@@ -8,9 +8,14 @@ import { createRig, type Rig } from '../test/rig';
 let opened: string | null = '/staging/from-telegram.sbpx';
 let commandExists = true;
 let emit: ((e: { payload: unknown }) => void) | null = null;
+const released: string[] = [];
 
 vi.mock('@tauri-apps/api/core', () => ({
-    invoke: async (cmd: string) => {
+    invoke: async (cmd: string, args?: { path?: string }) => {
+        if (cmd === 'release_opened_file' && commandExists) {
+            released.push(String(args?.path));
+            return true;
+        }
         if (cmd !== 'take_opened_file' || !commandExists) throw new Error(`unknown command ${cmd}`);
         const p = opened;
         opened = null;
@@ -25,7 +30,9 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 const React = await import('react');
-const { useOpenedFile, _deliverOpenedFile, _resetOpenedFile } = await import('./openedFile');
+const { useOpenedFile, useReleaseOpenedFile, releaseOpenedFile, _deliverOpenedFile, _resetOpenedFile } = await import(
+    './openedFile'
+);
 
 let rig: Rig;
 beforeAll(() => {
@@ -39,6 +46,47 @@ function Probe({ name, got }: { name: string; got: string[] }) {
     useOpenedFile((p) => got.push(`${name}:${p}`));
     return <div />;
 }
+
+describe('a staged file is removed once the page is done with it (UX-16)', () => {
+    function Showing({ path }: { path: string | undefined }) {
+        useReleaseOpenedFile(path);
+        return <div />;
+    }
+    it('closing the sheet, another file, or leaving the page each release the file shown', async () => {
+        released.length = 0;
+        const holder: { set: (p: string | undefined) => void } = { set: () => {} };
+        function Page() {
+            const [p, setP] = React.useState<string | undefined>('/staging/opened/opened-a1.sbpx');
+            holder.set = setP;
+            return <Showing path={p} />;
+        }
+        const m = await rig.mount(<Page />);
+        expect(released).toEqual([]);
+        // The same file shown again (a fresh sheet on it) keeps it.
+        await React.act(async () => holder.set('/staging/opened/opened-a1.sbpx'));
+        expect(released).toEqual([]);
+        // Another file takes its place.
+        await React.act(async () => holder.set('/staging/opened/opened-b2.sbp'));
+        expect(released).toEqual(['/staging/opened/opened-a1.sbpx']);
+        // The sheet closes.
+        await React.act(async () => holder.set(undefined));
+        expect(released).toEqual(['/staging/opened/opened-a1.sbpx', '/staging/opened/opened-b2.sbp']);
+        // The page goes away while showing one.
+        await React.act(async () => holder.set('/staging/opened/opened-c3.sbp'));
+        await m.unmount();
+        expect(released).toEqual([
+            '/staging/opened/opened-a1.sbpx',
+            '/staging/opened/opened-b2.sbp',
+            '/staging/opened/opened-c3.sbp',
+        ]);
+    });
+    it('an older shell without the command: nothing breaks', async () => {
+        commandExists = false;
+        expect(() => releaseOpenedFile('/staging/opened/x.sbp')).not.toThrow();
+        await rig.settle(2);
+        commandExists = true;
+    });
+});
 
 describe('files handed to Daal', () => {
     it('the file Daal was opened with goes to the page, once; then the event brings the next', async () => {

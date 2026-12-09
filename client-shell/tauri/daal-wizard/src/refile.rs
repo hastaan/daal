@@ -119,6 +119,10 @@ fn code_wrapped(ctx: &WizardCtx, op: i64) -> bool {
 
 /// `wizard_refile_people`.
 pub fn refile_people(ctx: &WizardCtx, operator_id: i64) -> Result<RefileReport> {
+    // Before the record is read (review REV4-1): every new file takes its
+    // server from the record read here. Read before a move commits, they
+    // name the old address.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id)?;
     if row.status != "provisioned" {
         return Err(WizardError::Validation(
@@ -275,6 +279,9 @@ pub fn refile_people(ctx: &WizardCtx, operator_id: i64) -> Result<RefileReport> 
 /// question is asked again. `items` is empty; `removal_failed` lists who
 /// the relay still did not drop.
 pub fn refile_removals(ctx: &WizardCtx, operator_id: i64) -> Result<RefileReport> {
+    // As in refile_people (review REV4-1): the relay is reached through
+    // the record read here, so not in the middle of a move.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id)?;
     if row.status != "provisioned" {
         return Err(WizardError::Validation(
@@ -562,6 +569,127 @@ mod tests {
             assert!(report.code_wrapped);
             assert_eq!(form(&f, op), "wrapped");
         }
+    }
+
+    /// Review LOCK-REV-C1: a removal pressed while "new files for
+    /// everyone" runs waits until it ends. Before, the removal reached the
+    /// relay between the people list read and the relay call, and the
+    /// call made the removed person again with a new file.
+    #[test]
+    fn a_removal_beside_new_files_waits_and_stays_removed() {
+        use std::time::Duration;
+        let mut f = fx();
+        let op = relay(&f);
+        let ids = people(&f, op, 3);
+        recipient_revoke(&f.ctx, op, ids[0]).unwrap();
+        f.mock.users_revoke_calls.lock().unwrap().clear();
+        let gate = crate::relay_lock::beside_a_move::Gate::wrap(&mut f.ctx);
+
+        // New files stop at their first key read, after the list read.
+        let (reached, go) = gate.arm();
+        let c = f.ctx.clone();
+        let refile = std::thread::spawn(move || refile_people(&c, op));
+        reached.recv_timeout(Duration::from_secs(10)).expect("new files started");
+        let c = f.ctx.clone();
+        let removed = ids[1];
+        let removal = std::thread::spawn(move || recipient_revoke(&c, op, removed));
+        std::thread::sleep(Duration::from_millis(500));
+        let reached_the_relay = f.mock.users_revoke_calls.lock().unwrap().clone();
+        if reached_the_relay.contains(&"r2".to_string()) {
+            // The relay drops them, as it would.
+            f.mock.box_users.lock().unwrap().remove("r2");
+        }
+        go.send(()).unwrap();
+        let report = refile.join().unwrap().unwrap();
+        removal.join().unwrap().unwrap();
+
+        assert!(
+            reached_the_relay.is_empty(),
+            "the removal reached the relay while new files were being made: {reached_the_relay:?}"
+        );
+        let replaced = f.mock.users_renew_calls.lock().unwrap().last().unwrap().replace.clone();
+        assert!(replaced.contains(&"r2".to_string()), "the list was read before the removal");
+        assert_eq!(
+            *f.mock.users_revoke_calls.lock().unwrap(),
+            vec!["r2".to_string()],
+            "the removal reached the relay after the new files"
+        );
+        assert!(f.ctx.db.get_recipient(op, removed).unwrap().unwrap().revoked_at_unix != 0);
+        assert!(report.items.iter().any(|i| i.name == "r3" && i.status == "done"), "{report:?}");
+    }
+
+    /// Review LOCK-REV3-2: the same for "Renew everyone's files". A
+    /// removal pressed while the renew talks to the relay waits until it
+    /// ends. The renew stops at its first progress line, which comes
+    /// after its people list read and before the relay makes anyone.
+    #[test]
+    fn a_removal_beside_a_renew_waits_and_stays_removed() {
+        use std::time::Duration;
+        let f = fx();
+        let op = relay(&f);
+        let ids = people(&f, op, 3);
+        recipient_revoke(&f.ctx, op, ids[0]).unwrap();
+        f.mock.users_revoke_calls.lock().unwrap().clear();
+
+        let (reached_tx, reached) = std::sync::mpsc::channel();
+        let (go, go_rx) = std::sync::mpsc::channel::<()>();
+        let c = f.ctx.clone();
+        let renew = std::thread::spawn(move || {
+            let mut first = true;
+            crate::renew::renew_everyone(&c, op, &mut |_| {
+                if std::mem::take(&mut first) {
+                    reached_tx.send(()).unwrap();
+                    go_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+                }
+            })
+        });
+        reached
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the renew reached the relay");
+        let c = f.ctx.clone();
+        let removed = ids[1];
+        let removal = std::thread::spawn(move || recipient_revoke(&c, op, removed));
+        std::thread::sleep(Duration::from_millis(500));
+        let reached_the_relay = f.mock.users_revoke_calls.lock().unwrap().clone();
+        if reached_the_relay.contains(&"r2".to_string()) {
+            // The relay drops them, as it would.
+            f.mock.box_users.lock().unwrap().remove("r2");
+        }
+        go.send(()).unwrap();
+        let report = renew.join().unwrap().unwrap();
+        removal.join().unwrap().unwrap();
+
+        assert!(
+            reached_the_relay.is_empty(),
+            "the removal reached the relay while the renew ran: {reached_the_relay:?}"
+        );
+        let call = f
+            .mock
+            .users_renew_calls
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .unwrap();
+        assert!(
+            call.ensure.contains(&"r2".to_string()) || call.replace.contains(&"r2".to_string()),
+            "the list was read before the removal: {call:?}"
+        );
+        assert_eq!(
+            *f.mock.users_revoke_calls.lock().unwrap(),
+            vec!["r2".to_string()],
+            "the removal reached the relay after the renew"
+        );
+        assert!(
+            f.ctx
+                .db
+                .get_recipient(op, removed)
+                .unwrap()
+                .unwrap()
+                .revoked_at_unix
+                != 0
+        );
+        assert!(report.items.iter().any(|i| i.name == "r3"), "{report:?}");
     }
 
     #[test]

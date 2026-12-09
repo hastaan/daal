@@ -87,15 +87,16 @@ import { RelayDestroySheet, relayTitle } from './RelayListPage';
 import { QrSendSheet } from './QrSendSheet';
 import { RefileOffer, useRefileOffer } from './refile/RefileOffer';
 import { RefileSheet, type RefileKept } from './refile/RefileSheet';
-import { ActionButton, ActionToast, useAction } from './useAction';
+import { ActionButton, ActionToast, actionExplain, useAction } from './useAction';
 import { explainFailure, failureBlock } from './failureText';
 import type { Failure } from './failureText';
 import { PeopleSection, joinPeople, personLabel, personStateOf } from './PeopleSection';
 import type { PersonRow } from './PeopleSection';
-import { EveryoneFileSheet } from './EveryoneFileSection';
+import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { TestRelaySheet } from './TestRelaySheet';
 import { ReportViewer } from './ReportViewer';
-import { Notice, PageColumn, RelayBadge, SendSheet, relayLook, useConfirm, useLocale } from './ui';
+import { Notice, PageColumn, RelayBadge, SendSheet, num, relayLook, useConfirm, useLocale } from './ui';
+import { WhatIsThis } from './Disclosure';
 import { useBack } from '../lib/useBack';
 import { rotateTlsVerdict } from './rotateTlsVerdict';
 // Publisher-alone wave: health (D3), renew after a rebuild (D2), one
@@ -105,8 +106,11 @@ import { checkHealth, healthFailure, nowUnix } from './relayHealth';
 import { RenewBanner, RenewSheet } from './RenewSheet';
 import { renewBannerText, renewBannerVisible } from './renew';
 import { recipientArtifact } from './wizardCommands';
-import type { BackupStatus, PackArtifact, RelayHealth } from './wizardCommands';
-import { backupCard } from './backup';
+import type { BackupStatus, Fingerprint, PackArtifact, RelayHealth } from './wizardCommands';
+import CheckWords, { checkWordsComplete } from '../components/CheckWords';
+import { checkWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
+import { useDeveloperMode } from '../lib/devMode';
+import { backupCard, countKey } from './backup';
 // After a restore (PB-1 / PB-2).
 import {
     RelayOnlyRemoveSheet,
@@ -125,7 +129,8 @@ import type { BackupApi } from './backupHarness';
 // Optional add-ons: standby address, Cloudflare, Google channel (X3).
 import { AddonsSection } from './addons/AddonsSection';
 import type { AddonRow } from './addons/addonTypes';
-import { gittagRow, noteCover } from './noteCover';
+import { gittagRow, noteCover, notePeopleCount } from './noteCover';
+import type { NoteCover } from './noteCover';
 import { ShareLinksSheet } from './links/ShareLinksSheet';
 import { readClipboardText, writeClipboardText } from '../lib/clipboard';
 
@@ -218,6 +223,42 @@ const ERR_BLOCK: React.CSSProperties = {
     lineHeight: 1.5,
 };
 
+/** A failure held in one string (failureBlock), drawn as the pattern's
+ *  error shape (CALM-TEXT 1.6): the plain sentence in view, everything
+ *  after the first blank line (the relay's own words) under Details. */
+function FailureWithDetails({ t, block, dataButton }: { t: (k: string) => string; block: string; dataButton?: string }) {
+    const cut = block.indexOf('\n\n');
+    const head = cut < 0 ? block : block.slice(0, cut);
+    const tail = cut < 0 ? '' : block.slice(cut + 2).trim();
+    return (
+        <div style={{ display: 'grid', gap: 4 }}>
+            <div data-testid="failure-line" style={ERR_BLOCK}>
+                {head}
+            </div>
+            {tail && (
+                <WhatIsThis label={t('ui.details')} dataButton={dataButton}>
+                    <div dir="ltr" data-raw="true" style={{ fontSize: 12, whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere' }}>
+                        {tail}
+                    </div>
+                </WhatIsThis>
+            )}
+        </div>
+    );
+}
+
+/** The disguise sheets in the GitHub state (CALM-TEXT 2, X-06, KP2-1):
+ *  the same three answers as the address sheet, from the one helper.
+ *  `nobody`: the note reaches everyone on the list. `known`: an exact
+ *  number (or a ceiling of 1). `ceiling`: "Up to {n}". `none`: nobody
+ *  on the list. */
+type TlsNoteAnswer = { kind: 'nobody' | 'known' | 'ceiling' | 'none'; n: number };
+function tlsNoteAnswer(cover: NoteCover, liveRecipients: number): TlsNoteAnswer {
+    if (cover.everyone) return { kind: 'nobody', n: 0 };
+    const p = notePeopleCount(cover, liveRecipients);
+    if (!p) return { kind: 'none', n: 0 };
+    return { kind: p.exact || p.n === 1 ? 'known' : 'ceiling', n: p.n };
+}
+
 const LABEL: React.CSSProperties = { fontSize: 12, color: 'var(--muted)' };
 const MONO: React.CSSProperties = {
     fontFamily: 'var(--font-mono)',
@@ -248,6 +289,33 @@ export default function PublisherRecipientsPage({
             setBackupStatus(null);
         }
     }, [backup]);
+    // SD-3: also once on opening, so a relay that was never backed up
+    // says so as soon as it is live, not only after a change.
+    useEffect(() => {
+        void recheckBackup();
+    }, [recheckBackup]);
+    // The relay's check words, from the shell (one rule with the
+    // family's phone). Shown on the send sheet, and once, with a line
+    // that they changed, to a publisher who set up before 0.3.0. No
+    // words when the shell cannot give them: never words from elsewhere.
+    const [checkWords, setCheckWords] = useState<Fingerprint | null>(null);
+    const [wordsSeen, setWordsSeen] = useState(() => checkWordsSeen(operatorId));
+    useEffect(() => {
+        let alive = true;
+        setWordsSeen(checkWordsSeen(operatorId));
+        Wizard.publisherCheckWords(operatorId)
+            .then((w) => {
+                if (alive) setCheckWords(checkWordsComplete(w?.en_words, w?.fa_words) ? w : null);
+            })
+            .catch(() => {
+                if (alive) setCheckWords(null);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [operatorId]);
+    // The plain key file only with developer tools on (PB-21).
+    const devMode = useDeveloperMode();
     // Wave 3 Step 8. `freshTick` is bumped after anything that re-signs
     // the pack, because the freshness panel's headline answer ("can the
     // files people hold repair themselves?") is stamped at sign time and
@@ -272,7 +340,7 @@ export default function PublisherRecipientsPage({
     // One lock and one result banner for the whole screen: while any
     // action runs no other can start, and every one of them ends with a
     // sentence the person can see wherever the page is scrolled.
-    const explain = useCallback((e: unknown) => explainFailure(t, e), [t]);
+    const explain = useCallback((e: unknown) => actionExplain(t)(e), [t]);
     const action = useAction(explain);
 
     // The send sheet (C7.2a): one person's file, or the everyone file.
@@ -355,7 +423,17 @@ export default function PublisherRecipientsPage({
     // What the disguise sheet was decided from, kept for its result: the
     // page re-reads mirrorsInPack after the change, from the pack it has
     // just signed (review S-2).
-    const [rotateTlsFacts, setRotateTlsFacts] = useState<{ mirrors: number; googleOnly: boolean; noteCovers: boolean } | null>(null);
+    // `noteAnswer`: the GitHub state's answer read before the press, for
+    // the result's people line (CALM-TEXT 2, D7).
+    const [rotateTlsFacts, setRotateTlsFacts] = useState<{
+        mirrors: number;
+        googleOnly: boolean;
+        noteCovers: boolean;
+        noteAnswer: TlsNoteAnswer | null;
+    } | null>(null);
+    // The code of a failed disguise press (null: it had none), for the
+    // sheet's own first line (CALM-TEXT 2, L2, DR2-1).
+    const [rotateTlsErrCode, setRotateTlsErrCode] = useState<string | null>(null);
 
     // Nothing in the danger zone may start while another action runs.
     const dangerBusy = action.busy !== null;
@@ -752,7 +830,7 @@ export default function PublisherRecipientsPage({
     /** D5: one person's own file as text. Only their phone can open it,
      *  and the note says so. */
     const onCopyPerson = useCallback(
-        async (id: number, label: string) => {
+        async (id: number) => {
             await action.run(
                 `copy:${id}`,
                 async () => {
@@ -760,7 +838,7 @@ export default function PublisherRecipientsPage({
                     await writeClipboardText(text);
                 },
                 {
-                    ok: t('pub.person.copied').replace(/\{name\}/g, label),
+                    ok: t('pub.person.copied'),
                     fail: t('pub.fb.copy.fail'),
                 },
             );
@@ -994,21 +1072,28 @@ export default function PublisherRecipientsPage({
         setRotateTlsBusy(true);
         const out: { v: RotateTlsSummary | null } = { v: null };
         // Read before the call, used by the result (S-2).
+        const cover = mirrorsInPack === 0 ? noteCover(noteRow, Math.floor(Date.now() / 1000)) : null;
         setRotateTlsFacts({
             mirrors: mirrorsInPack,
             googleOnly,
-            noteCovers: mirrorsInPack === 0 && noteCover(noteRow, Math.floor(Date.now() / 1000)) !== null,
+            noteCovers: cover !== null,
+            noteAnswer: cover ? tlsNoteAnswer(cover, liveRecipientCount) : null,
         });
-        const ok = await runMgmt(async () => {
-            out.v = await Wizard.rotateTls(operatorId);
-        }, setRotateTlsError);
+        setRotateTlsErrCode(null);
+        const ok = await runMgmt(
+            async () => {
+                out.v = await Wizard.rotateTls(operatorId);
+            },
+            setRotateTlsError,
+            (e) => setRotateTlsErrCode(classifyPublisherError(e)),
+        );
         setRotateTlsBusy(false);
         if (ok && out.v) {
             setConfirmRotateTls(false);
             setRotateTlsDone(out.v);
             await Promise.all([reloadOperator(), reloadArtifacts()]);
         }
-    }, [googleOnly, mirrorsInPack, noteRow, operatorId, reloadArtifacts, reloadOperator, runMgmt]);
+    }, [googleOnly, liveRecipientCount, mirrorsInPack, noteRow, operatorId, reloadArtifacts, reloadOperator, runMgmt]);
 
     // Compare the list here with the list on the relay. (It was dead in
     // one shipped build: it passed pin: '' and validate_pin rejected it
@@ -1105,17 +1190,170 @@ export default function PublisherRecipientsPage({
         : null;
     // The disguise confirm sheet: a no-mirror relay whose GitHub note is
     // real does not say "their apps cannot learn about it" (S-9).
-    const tlsNoteCovers = mirrorsInPack === 0 && noteCover(noteRow, Math.floor(Date.now() / 1000)) !== null;
+    const tlsCover = mirrorsInPack === 0 ? noteCover(noteRow, Math.floor(Date.now() / 1000)) : null;
+    // The disguise confirm's one line (CALM-TEXT 2, part C): C2/C3 the
+    // state's line, C4 the helper's three answers, C1 the count. `everyone`:
+    // the fixed sentence for the file for everyone follows (EF). `who`:
+    // the line of who needs a file goes under Details.
+    const tlsConfirm = ((): { line: string; everyone: boolean; who: boolean } => {
+        const ef = sharedArtifact?.exists === true;
+        const people = (n: number) =>
+            countKey(t, 'pub.danger.rotate_tls.confirm.body', n).replace('{count}', num(locale, n));
+        if (mirrorsInPack > 0) {
+            return {
+                line: t(googleOnly ? 'pub.danger.rotate_tls.confirm.body_fresh_google' : 'pub.danger.rotate_tls.confirm.body_fresh'),
+                everyone: false,
+                who: false,
+            };
+        }
+        if (tlsCover) {
+            const a = tlsNoteAnswer(tlsCover, liveRecipientCount);
+            if (a.kind === 'nobody') {
+                return ef
+                    ? { line: '', everyone: true, who: false }
+                    : { line: t('pub.danger.rotate_tls.confirm.body_fresh_google'), everyone: false, who: false };
+            }
+            if (a.kind === 'none') return { line: t('pub.danger.rotate_tls.confirm.count_none'), everyone: ef, who: false };
+            if (a.kind === 'known') return { line: people(a.n), everyone: ef, who: true };
+            return {
+                line: t('pub.danger.address.confirm.note_heal').replace('{n}', num(locale, a.n)),
+                everyone: ef,
+                who: true,
+            };
+        }
+        if (liveRecipientCount === 0) return { line: t('pub.danger.rotate_tls.confirm.count_none'), everyone: ef, who: false };
+        return { line: people(liveRecipientCount), everyone: ef, who: false };
+    })();
+    // The disguise result (CALM-TEXT 2, part D). The title by state: the
+    // relay did not confirm, then the same website as before, else changed.
+    const tlsTitleKey = !rotateTlsDone
+        ? 'pub.danger.rotate_tls.done.title'
+        : rotateTlsDone.cover_sni_unknown
+          ? 'pub.danger.rotate_tls.done.unknown'
+          : rotateTlsDone.cover_sni !== '' && rotateTlsDone.cover_sni === rotateTlsDone.previous_cover_sni
+            ? 'pub.danger.rotate_tls.done.title_same'
+            : 'pub.danger.rotate_tls.done.title';
+    // The people line: one element, red when the verdict is alarming
+    // (never for the zero line). Null: no people line in this state.
+    const tlsPeople = ((): { line: string; red: boolean; everyone: boolean; who: boolean; asks?: boolean } | null => {
+        if (!rotateTlsDone || !tlsVerdict) return null;
+        const base = 'pub.danger.rotate_tls.done';
+        const v = tlsVerdict.verdictKey;
+        const live = rotateTlsDone.live_recipients;
+        const stale = rotateTlsDone.shared_pack_stale;
+        const red = tlsVerdict.alarming;
+        const disguisePeople = (n: number) =>
+            countKey(t, 'pub.danger.rotate_tls.confirm.body', n).replace('{count}', num(locale, n));
+        // D8: one line, nothing after it.
+        if (v === `${base}.verdict.sign_failed`) return { line: t(v), red, everyone: false, who: false, asks: true };
+        // The update did not go out (DR2-3): the step is the only thing
+        // to do; D6 keeps its state in red.
+        if (tlsVerdict.whyKey === `${base}.why.note_not_published`) {
+            return v === `${base}.verdict.everyone`
+                ? { line: t(`${base}.verdict.nobody_heals_itself_offline_meanwhile`), red, everyone: false, who: false }
+                : null;
+        }
+        // Nobody on the list: the file for everyone, or the zero line.
+        const zero = () =>
+            stale
+                ? { line: '', red, everyone: true, who: false, asks: true }
+                : { line: t(`${base}.count_none`), red: false, everyone: false, who: false };
+        // D5.
+        if (v === `${base}.verdict.one_route_until_new_file`) {
+            return live === 0 ? zero() : { line: disguisePeople(live), red, everyone: stale, who: false, asks: true };
+        }
+        // D6.
+        if (v === `${base}.verdict.everyone`) {
+            if (live === 0) return zero();
+            return {
+                line: countKey(t, `${base}.verdict.everyone`, live).replace('{count}', num(locale, live)),
+                red,
+                everyone: stale,
+                who: false,
+                asks: true,
+            };
+        }
+        // D7: the answer read before the press.
+        // Never read as "nobody" when it is missing: the ceiling of
+        // everyone on the list is the safe answer.
+        const a: TlsNoteAnswer = rotateTlsFacts?.noteAnswer ?? (live > 0 ? { kind: live === 1 ? 'known' : 'ceiling', n: live } : { kind: 'none', n: 0 });
+        if (v === `${base}.verdict.one_route_until_new_file_note`) {
+            if (a.kind === 'nobody') {
+                return stale
+                    ? { line: '', red, everyone: true, who: false, asks: true }
+                    : { line: t(`${base}.verdict.nobody`), red, everyone: false, who: false };
+            }
+            if (a.kind === 'none') return zero();
+            if (a.kind === 'known') return { line: disguisePeople(a.n), red, everyone: stale, who: true, asks: true };
+            return {
+                line: t('pub.danger.address.done.note_heal').replace('{n}', num(locale, a.n)),
+                red,
+                everyone: stale,
+                who: true,
+                asks: true,
+            };
+        }
+        if (v === `${base}.verdict.everyone_note`) {
+            if (a.kind === 'nobody') {
+                return { line: t(`${base}.verdict.nobody_heals_itself_offline_meanwhile`), red, everyone: false, who: false };
+            }
+            return { line: t(v), red, everyone: stale, who: true, asks: true };
+        }
+        // D1 to D4: the verdict alone. D2: the upload step is the line.
+        if (v === `${base}.verdict.nobody_heals_itself` && tlsVerdict.showUpload) return null;
+        return { line: t(v), red, everyone: false, who: false };
+    })();
+    // The one step after the people line (PV-03): after a failed re-sign
+    // (the condition the old step had), and on D6 where people cannot
+    // connect until they get a file. Not where the update did not go out:
+    // that state has its own step.
+    const tlsStepDue =
+        !!rotateTlsDone &&
+        !!tlsVerdict &&
+        (tlsVerdict.nextKey !== null ||
+            (tlsVerdict.verdictKey === 'pub.danger.rotate_tls.done.verdict.everyone' &&
+                rotateTlsDone.live_recipients > 0 &&
+                tlsVerdict.whyKey !== 'pub.danger.rotate_tls.done.why.note_not_published'));
+    // RR-06: the step names people, so only when someone is on the list.
+    // With nobody on it, the file for everyone is the thing to replace:
+    // its line is the step, unless the people line already says it.
+    const tlsNext: string | null = !tlsStepDue
+        ? null
+        : rotateTlsDone!.live_recipients > 0
+          ? 'pub.danger.rotate_tls.done.step'
+          : rotateTlsDone!.shared_pack_stale && !tlsPeople?.everyone
+            ? 'pub.danger.address.note_everyone'
+            : null;
+    // Saved files are old (PV-12): under Details only where the people
+    // line already asks for new files; otherwise in view.
+    const tlsLocalInView = !!tlsVerdict?.showLocalFiles && !tlsPeople?.asks;
+    // A failed disguise press, split as FailureWithDetails does.
+    const tlsErrCut = rotateTlsError ? rotateTlsError.indexOf('\n\n') : -1;
+    const tlsFailedFirst =
+        rotateTlsError !== null && (rotateTlsErrCode === null || rotateTlsErrCode === 'E_HELPER_IP_STALE');
+    const tlsErrHead =
+        rotateTlsError && rotateTlsErrCode !== null
+            ? tlsErrCut < 0
+                ? rotateTlsError
+                : rotateTlsError.slice(0, tlsErrCut)
+            : '';
+    const tlsErrTail = rotateTlsError && tlsErrCut >= 0 ? rotateTlsError.slice(tlsErrCut + 2).trim() : '';
     const relayGone = operator?.status === 'rebuild_failed';
     const askRestore = provisioned && settleCard(settle.unsettled) !== 'hidden';
     const backupState = backupCard(backupStatus);
-    const backupStale = backupState === 'stale' || backupState === 'words';
+    // A live relay that was never backed up is asked about too (SD-3).
+    const backupStale =
+        backupState === 'stale' || backupState === 'words' || (backupState === 'never' && provisioned);
+    const wordsNew = provisioned && checkWords !== null && !wordsSeen;
 
     /** One notice at most (spec C7.2 §2), in this order. */
     // The restore question outranks renew: until it is answered nobody
     // gets a new file, and renewing would bring back someone the old
-    // phone may have removed (PB-1).
-    const notice: 'gone' | 'renew' | 'restore' | 'ip' | 'backup' | 'keep' | null = relayGone
+    // phone may have removed (PB-1). The changed words come before the
+    // backup: "Not backed up" shows for every live relay with no backup
+    // (SD-3), and a publisher who reads out the old words gets a "No"
+    // on the family's phone. The words go on "Got it" (review 2C-R3).
+    const notice: 'gone' | 'renew' | 'restore' | 'ip' | 'backup' | 'words' | 'keep' | null = relayGone
         ? 'gone'
         : askRestore
           ? 'restore'
@@ -1123,11 +1361,13 @@ export default function PublisherRecipientsPage({
             ? 'renew'
             : ipRepair
               ? 'ip'
-              : backupStale && onBackup
-                ? 'backup'
-                : keepFailing
-                  ? 'keep'
-                  : null;
+              : wordsNew
+                ? 'words'
+                : backupStale && onBackup
+                  ? 'backup'
+                  : keepFailing
+                    ? 'keep'
+                    : null;
 
     const everyoneExists = sharedArtifact?.exists === true;
 
@@ -1169,7 +1409,7 @@ export default function PublisherRecipientsPage({
                 if (id != null) setQrSend({ artifact: recipientArtifact(id), name: p.label });
             },
             copy: () => {
-                if (id != null) void onCopyPerson(id, p.label);
+                if (id != null) void onCopyPerson(id);
             },
             save: () => void onSaveSbpx(path, p.label),
         };
@@ -1247,7 +1487,7 @@ export default function PublisherRecipientsPage({
                 {/* A page that could not load says so here, in plain
                     words with the relay's own words under them. Results
                     of things the person DID are in the toast. */}
-                {error && <div style={ERR_BLOCK}>{error}</div>}
+                {error && <FailureWithDetails t={t} block={error} dataButton="relay-error-details" />}
             </div>
 
             {/* ---------------- One notice at most ---------------- */}
@@ -1287,7 +1527,6 @@ export default function PublisherRecipientsPage({
                     tone="warn"
                     testId="ip-repair"
                     title={t('pub.helper_ip.title')}
-                    line={t('pub.helper_ip.body')}
                     action={
                         <div style={{ display: 'grid', gap: 8, width: '100%' }}>
                             <Input
@@ -1310,17 +1549,54 @@ export default function PublisherRecipientsPage({
                 />
             )}
 
-            {/* D1: a change here made the backup out of date. */}
+            {/* D1: a change here made the backup out of date. SD-3: or
+                there never was one. */}
             {notice === 'backup' && onBackup && (
                 <Notice
                     tone="warn"
                     testId="backup-card"
-                    title={t(backupState === 'words' ? 'pub.backup.badge.stale' : 'pub.backup.badge.stale')}
-                    line={t(backupState === 'words' ? 'pub.backup.card.words' : 'pub.backup.card.stale')}
+                    title={t(backupState === 'never' ? 'pub.backup.badge.never' : 'pub.backup.badge.stale')}
+                    // CALM-TEXT: the title is the state, the button the
+                    // step; no line (the Backup page says the old-words case).
                     action={
                         <Button size="compact" variant="secondary" onClick={onBackup} dataButton="backup">
-                            {t('pub.more.backup')}
+                            {t('pub.backup.card.make')}
                         </Button>
+                    }
+                />
+            )}
+
+            {/* WORDS-mismatch: this relay was set up before the words
+                changed. Shown once, until "Got it". */}
+            {notice === 'words' && checkWords && (
+                <Notice
+                    tone="warn"
+                    testId="check-words-changed"
+                    title={t('pub.words.changed.title')}
+                    action={
+                        <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+                            <CheckWords
+                                en={checkWords.en_words}
+                                fa={checkWords.fa_words}
+                                locale={locale}
+                                labelEn={t('wiz.keys.en_label')}
+                                labelFa={t('wiz.keys.fa_label')}
+                                size="compact"
+                            />
+                            <div>
+                                <Button
+                                    size="compact"
+                                    variant="secondary"
+                                    onClick={() => {
+                                        markCheckWordsSeen(operatorId);
+                                        setWordsSeen(true);
+                                    }}
+                                    dataButton="words-seen"
+                                >
+                                    {t('pub.words.changed.ok')}
+                                </Button>
+                            </div>
+                        </div>
                     }
                 />
             )}
@@ -1349,6 +1625,7 @@ export default function PublisherRecipientsPage({
                     now={nowUnix()}
                     onCheck={() => void runHealth(true)}
                     onRenew={notice === 'renew' ? undefined : () => setRenewOpen(true)}
+                    bannerKey={notice === 'renew' ? renewBannerText(operator, healthShown, justRebuilt).key : undefined}
                 />
             )}
 
@@ -1399,11 +1676,11 @@ export default function PublisherRecipientsPage({
                 // the safe action; the harsher refile of the same name is
                 // not offered beside it.
                 onRefile={refile.available && notice !== 'renew' ? () => setRefileOpen(refile.reason) : undefined}
-                refileHintKey={refile.reason === 'updates' ? 'pub.refile.menu.hint.updates' : 'pub.refile.menu.hint'}
                 notice={
                     refile.nudge && notice !== 'renew' ? (
                         <RefileOffer
                             t={t}
+                            reason={refile.reason}
                             onOpen={() => {
                                 refile.dismiss();
                                 setRefileOpen(refile.reason);
@@ -1442,12 +1719,13 @@ export default function PublisherRecipientsPage({
                         liveRecipientCount > 0 && sharedArtifact?.exists !== true ? () => setRefileOpen('updates') : undefined
                     }
                     everyoneFile={sharedArtifact?.exists === true}
+                    people={liveRecipientCount}
                 />
             )}
 
-            {/* ---------------- Details ----------------
+            {/* ---------------- Server (L7) ----------------
                 What a maintainer asks about and a family member never
-                does. */}
+                does: data, no explaining lines. */}
             <Disclosure variant="card" summary={t('pub.details.title')} dataButton="relay-details">
                 <div>
                     <ListRow
@@ -1464,7 +1742,7 @@ export default function PublisherRecipientsPage({
                                               .join(sep()),
                                       ]
                                           .filter(Boolean)
-                                          .join(' — ')
+                                          .join(sep())
                                     : ''}
                             </span>
                         }
@@ -1473,42 +1751,27 @@ export default function PublisherRecipientsPage({
                     {operator && (
                         <ListRow
                             title={t('pub.details.created')}
-                            subtitle={[
-                                formatDate(locale, operator.last_provisioned_at_unix || operator.created_at_unix),
-                                operator.has_signed_sbp && operator.signed_sbp_at_unix > 0
-                                    ? t('pub.details.built').replace('{date}', formatDate(locale, operator.signed_sbp_at_unix))
-                                    : '',
-                            ]
-                                .filter(Boolean)
-                                .join(sep())}
+                            subtitle={formatDate(locale, operator.last_provisioned_at_unix || operator.created_at_unix)}
                             wrapSubtitle
-                        />
-                    )}
-                    {operator && (
-                        <ListRow
-                            title={t('pub.details.people')}
-                            subtitle={t('pub.details.people.line')
-                                .replace('{live}', String(operator.live_recipient_count))
-                                .replace('{total}', String(operator.total_recipient_count))}
                         />
                     )}
                     {/* The custody tier, stated plainly. device_custody.rs
                         is explicit that these strings carry the security
                         promise, so we never print the hardware line on a
-                        device that fell back to a weaker tier. */}
-                    {custody && (
+                        device that fell back to a weaker tier. The key's
+                        hex is data under the same row (L13: no
+                        "fingerprint" label). */}
+                    {(custody || operator?.publisher_pub_hex) && (
                         <ListRow
                             title={t('pub.details.key')}
-                            subtitle={t(custodyLabelKey(custody.level))}
-                            wrapSubtitle
-                        />
-                    )}
-                    {operator?.publisher_pub_hex && (
-                        <ListRow
-                            title={t('pub.details.fingerprint')}
                             subtitle={
-                                <span style={MONO} dir="ltr">
-                                    {operator.publisher_pub_hex}
+                                <span style={{ display: 'grid', gap: 3 }}>
+                                    {custody && <span>{t(custodyLabelKey(custody.level))}</span>}
+                                    {operator?.publisher_pub_hex && (
+                                        <span style={MONO} dir="ltr">
+                                            {operator.publisher_pub_hex}
+                                        </span>
+                                    )}
                                 </span>
                             }
                             wrapSubtitle
@@ -1518,19 +1781,16 @@ export default function PublisherRecipientsPage({
                         <ListRow
                             title={t('pub.details.signed_file')}
                             subtitle={
-                                <span style={{ display: 'grid', gap: 3 }}>
-                                    <span>{t('pub.details.signed_file.line')}</span>
-                                    <span>
-                                        <span style={MONO} dir="ltr">
-                                            {baseName(rawArtifact.path)}
-                                        </span>
-                                        {rawArtifact.modified_at_unix > 0 && (
-                                            <>
-                                                {sep()}
-                                                {formatDate(locale, rawArtifact.modified_at_unix, 'dayTime')}
-                                            </>
-                                        )}
+                                <span>
+                                    <span style={MONO} dir="ltr">
+                                        {baseName(rawArtifact.path)}
                                     </span>
+                                    {rawArtifact.modified_at_unix > 0 && (
+                                        <>
+                                            {sep()}
+                                            {formatDate(locale, rawArtifact.modified_at_unix, 'dayTime')}
+                                        </>
+                                    )}
                                 </span>
                             }
                             wrapSubtitle
@@ -1538,7 +1798,6 @@ export default function PublisherRecipientsPage({
                     )}
                     <ListRow
                         title={t('pub.details.compare')}
-                        subtitle={t('pub.details.compare.line')}
                         stack
                         trailing={
                             <ActionButton
@@ -1575,38 +1834,46 @@ export default function PublisherRecipientsPage({
                         operatorId={operatorId}
                         reloadToken={freshTick}
                     />
-                    <ListRow
-                        title={t('pub.danger.recovery.title')}
-                        subtitle={t('pub.danger.recovery.body')}
-                        stack
-                        wrapSubtitle
-                        trailing={
-                            <ActionButton
-                                action={action}
-                                k="danger:recovery"
-                                busyLabel={t('pub.fb.saving')}
-                                variant="secondary"
-                                onClick={() => void onSaveRecoveryKey()}
-                                dataButton="recovery-key"
-                            >
-                                {t('pub.danger.recovery.action')}
-                            </ActionButton>
-                        }
-                    />
+                    {/* The plain key file: developer tools only (PB-21,
+                        decision 4). Everyone else uses the encrypted
+                        backup (the page's ⋯ menu). */}
+                    {devMode && (
+                        <ListRow
+                            title={t('pub.danger.recovery.title')}
+                            // One layout for the drawer's rows (CALM-TEXT OE-03 f).
+                            stack={false}
+                            trailing={
+                                <ActionButton
+                                    action={action}
+                                    k="danger:recovery"
+                                    busyLabel={t('pub.fb.saving')}
+                                    variant="secondary"
+                                    aria-label={t('pub.danger.recovery.title')}
+                                    onClick={() => void onSaveRecoveryKey()}
+                                    dataButton="recovery-key"
+                                >
+                                    {t('pub.danger.recovery.action')}
+                                </ActionButton>
+                            }
+                        />
+                    )}
                     {/* Relay-wide (L2). It does NOT invalidate every file:
                         it costs the one route that carries the cover host. */}
                     <ListRow
                         title={t('pub.danger.rotate_tls.title')}
                         subtitle={t('pub.danger.rotate_tls.body')}
-                        stack
+                        // One layout for the drawer's rows (CALM-TEXT OE-03 f).
+                        stack={false}
                         wrapSubtitle
                         trailing={
                             <Button
                                 variant="danger"
                                 leading="refresh"
+                                aria-label={t('pub.danger.rotate_tls.title')}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setRotateTlsError(null);
+                                    setRotateTlsErrCode(null);
                                     setConfirmRotateTls(true);
                                     // The GitHub switch can change on this
                                     // page without a reload (REV2-9): read
@@ -1662,6 +1929,8 @@ export default function PublisherRecipientsPage({
                         servedFamilies={operator?.served_families ?? []}
                         mirrorsInPack={mirrorsInPack}
                         liveRecipients={operator?.live_recipient_count ?? 0}
+                        everyoneFile={sharedArtifact?.exists === true}
+                        googleOnly={googleOnly}
                         disabled={dangerBusy || rotateTlsBusy}
                         runMgmt={runMgmt}
                         onDone={() => {
@@ -1671,15 +1940,15 @@ export default function PublisherRecipientsPage({
                             setFreshTick((n) => n + 1);
                         }}
                         onRenew={() => setRenewOpen(true)}
+                        locale={locale}
                     />
                     <ListRow
                         title={t('pub.danger.decommission.title')}
-                        subtitle={t('pub.danger.decommission.body')}
-                        stack
-                        wrapSubtitle
+                        stack={false}
                         trailing={
                             <Button
                                 variant="danger"
+                                aria-label={t('pub.danger.decommission.title')}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setConfirmDestroy(true);
@@ -1821,7 +2090,7 @@ export default function PublisherRecipientsPage({
                                     {t('pub.recipients.adding_detail')}
                                 </div>
                             )}
-                            {addError && <div style={ERR_BLOCK}>{addError}</div>}
+                            {addError && <FailureWithDetails t={t} block={addError} dataButton="add-error-details" />}
                         </div>
                     )}
                 </Sheet>
@@ -1863,39 +2132,12 @@ export default function PublisherRecipientsPage({
             {confirm.node}
 
             {confirmRotate && (
-                <Sheet
-                    title={t('pub.artifacts.rotate.title')}
-                    onClose={() => {
-                        if (action.busy === null) setConfirmRotate(false);
-                    }}
-                    width={480}
-                    footer={
-                        <span style={{ display: 'inline-flex', gap: 8 }}>
-                            <Button
-                                variant="ghost"
-                                onClick={() => setConfirmRotate(false)}
-                                disabled={action.busy !== null}
-                            >
-                                {t('common.cancel')}
-                            </Button>
-                            <ActionButton
-                                action={action}
-                                k="everyone:replace"
-                                busyLabel={t('pub.artifacts.building')}
-                                variant="danger"
-                                onClick={() => void onRotateShared()}
-                            >
-                                {t('pub.artifacts.rotate.confirm')}
-                            </ActionButton>
-                        </span>
-                    }
-                >
-                    {/* Replacing re-mints the shared r0 user, so every copy
-                        already handed out stops working. */}
-                    <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.55 }}>
-                        {t('pub.artifacts.rotate.body')}
-                    </div>
-                </Sheet>
+                <ReplaceEveryoneSheet
+                    t={t}
+                    action={action}
+                    onCancel={() => setConfirmRotate(false)}
+                    onConfirm={() => void onRotateShared()}
+                />
             )}
 
             {confirmBuild && (
@@ -1971,9 +2213,7 @@ export default function PublisherRecipientsPage({
                                 personLabel(confirmRevoke.recipient),
                             )}
                         </div>
-                        {revokeError && (
-                            <div style={ERR_BLOCK}>{revokeError}</div>
-                        )}
+                        {revokeError && <FailureWithDetails t={t} block={revokeError} dataButton="revoke-error-details" />}
                     </div>
                 </Sheet>
             )}
@@ -2013,9 +2253,7 @@ export default function PublisherRecipientsPage({
                                 personLabel(confirmRemove.recipient),
                             )}
                         </div>
-                        {removeError && (
-                            <div style={ERR_BLOCK}>{removeError}</div>
-                        )}
+                        {removeError && <FailureWithDetails t={t} block={removeError} dataButton="remove-error-details" />}
                     </div>
                 </Sheet>
             )}
@@ -2045,13 +2283,11 @@ export default function PublisherRecipientsPage({
                                 variant="danger"
                                 onClick={() => void onRotateCredsConfirm()}
                                 disabled={rotateCredsBusy}
+                                dataButton="rotate-creds-confirm"
                             >
                                 {rotateCredsBusy
                                     ? t('pub.recipients.rotating')
-                                    : t('pub.recipients.rotate.confirm').replace(
-                                          '{name}',
-                                          personLabel(confirmRotateCreds),
-                                      )}
+                                    : t('pub.recipients.rotate.confirm')}
                             </Button>
                         </span>
                     }
@@ -2073,16 +2309,7 @@ export default function PublisherRecipientsPage({
                             )}
                         </div>
                         {rotateCredsError && (
-                            <div
-                                style={{
-                                    color: 'var(--red)',
-                                    fontSize: 12,
-                                    whiteSpace: 'pre-line',
-                                    lineHeight: 1.5,
-                                }}
-                            >
-                                {rotateCredsError}
-                            </div>
+                            <FailureWithDetails t={t} block={rotateCredsError} dataButton="rotate-creds-error-details" />
                         )}
                     </div>
                 </Sheet>
@@ -2090,10 +2317,13 @@ export default function PublisherRecipientsPage({
 
             {rotateCredsDone && (
                 <Sheet
-                    title={t('pub.recipients.rotate.done.title').replace(
-                        '{name}',
-                        rotateCredsDone.display_name || rotateCredsDone.name,
-                    )}
+                    // Made: say the file exists. Not made: they still need
+                    // one (its red line says the file was not made).
+                    title={t(
+                        rotateCredsDone.sbpx_path
+                            ? 'pub.recipients.rotate.done.made'
+                            : 'pub.recipients.rotate.done.title',
+                    ).replace('{name}', rotateCredsDone.display_name || rotateCredsDone.name)}
                     onClose={() => setRotateCredsDone(null)}
                     width={520}
                     footer={
@@ -2127,14 +2357,17 @@ export default function PublisherRecipientsPage({
                         </span>
                     }
                 >
-                    <div style={{ display: 'grid', gap: 10 }}>
+                    <div style={{ display: 'grid', gap: 10 }} data-testid="rotate-creds-done">
                         {/* The relay is supposed to touch this one
                             recipient. If it reports that it replaced its
                             own identity too, the blast radius silently
                             became the whole roster — so that supersedes
                             the ordinary "one person needs a new file"
                             result rather than sitting below it. */}
-                        {rotateCredsDone.box_keys_rotated ? (
+                        {/* The title says this person needs a new file. If
+                            the relay replaced its own identity too, the blast
+                            radius became the whole roster: say that. */}
+                        {rotateCredsDone.box_keys_rotated && (
                             <div
                                 style={{
                                     fontSize: 13,
@@ -2142,25 +2375,7 @@ export default function PublisherRecipientsPage({
                                     lineHeight: 1.55,
                                 }}
                             >
-                                {t('pub.recipients.rotate.done.box_keys').replace(
-                                    /\{name\}/g,
-                                    rotateCredsDone.display_name ||
-                                        rotateCredsDone.name,
-                                )}
-                            </div>
-                        ) : (
-                            <div
-                                style={{
-                                    fontSize: 13,
-                                    color: 'var(--fg)',
-                                    lineHeight: 1.55,
-                                }}
-                            >
-                                {t('pub.recipients.rotate.done.body').replace(
-                                    /\{name\}/g,
-                                    rotateCredsDone.display_name ||
-                                        rotateCredsDone.name,
-                                )}
+                                {t('pub.recipients.rotate.done.box_keys')}
                             </div>
                         )}
                         {/* No inbound list means nothing confirmed the
@@ -2173,17 +2388,20 @@ export default function PublisherRecipientsPage({
                         )}
                         {/* An empty path is NOT "nothing happened": the
                             relay already moved, so their old file is dead
-                            either way. Say that, and point at Rebuild. */}
+                            either way. Say only that it was not made. */}
                         {!rotateCredsDone.sbpx_path && (
                             <div style={{ color: 'var(--red)', fontSize: 12, lineHeight: 1.5 }}>
-                                {t('pub.recipients.rotate.done.nofile').replace(
-                                    /\{name\}/g,
-                                    rotateCredsDone.display_name ||
-                                        rotateCredsDone.name,
-                                )}
+                                {t('pub.recipients.rotate.done.nofile')}
                             </div>
                         )}
-                        <RotationWarnings t={t} warnings={rotateCredsDone.warnings} />
+                        {/* The relay's own words, verbatim, under Details
+                            (CALM-TEXT): the lines above say what the
+                            person must act on. */}
+                        {rotateCredsDone.warnings.length > 0 && (
+                            <WhatIsThis label={t('ui.details')} dataButton="rotate-creds-details">
+                                <RotationWarnings t={t} warnings={rotateCredsDone.warnings} />
+                            </WhatIsThis>
+                        )}
                     </div>
                 </Sheet>
             )}
@@ -2213,6 +2431,7 @@ export default function PublisherRecipientsPage({
                                 variant="danger"
                                 onClick={() => void onRotateTlsConfirm()}
                                 disabled={rotateTlsBusy}
+                                dataButton="rotate-tls-go"
                             >
                                 {rotateTlsBusy
                                     ? t('pub.danger.rotate_tls.working')
@@ -2222,52 +2441,45 @@ export default function PublisherRecipientsPage({
                     }
                 >
                     <div style={{ display: 'grid', gap: 10 }}>
-                        <div
-                            style={{
-                                fontSize: 13,
-                                color: 'var(--fg)',
-                                lineHeight: 1.55,
-                            }}
-                        >
-                            {/* Wave 3 Step 8 made half of this
-                                sentence obsolete. The old copy said
-                                flatly that Daal cannot send new settings
-                                over the network — still true for a pack
-                                with no refresh addresses in it, and a
-                                lie for one that has them. It branches on
-                                the SIGNED pack, not on what is
-                                configured. */}
-                            {mirrorsInPack > 0
-                                ? googleOnly
-                                    ? t('pub.danger.rotate_tls.confirm.body_fresh_google')
-                                    : t('pub.danger.rotate_tls.confirm.body_fresh')
-                                : tlsNoteCovers
-                                  ? t('pub.danger.rotate_tls.confirm.body_note')
-                                  : t('pub.danger.rotate_tls.confirm.body')}
+                        {/* CALM-TEXT 2: one line for the state of the
+                            SIGNED pack (refresh addresses, Google only,
+                            the GitHub note), never what is configured,
+                            drawn at every count. Where it counts people
+                            who need a file, the file for everyone follows
+                            in the same paragraph when it exists (EF). */}
+                        <div data-testid="rotate-tls-body" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
+                            {tlsConfirm.line}
+                            {tlsConfirm.everyone && (
+                                <>
+                                    {tlsConfirm.line ? ' ' : ''}
+                                    <span data-testid="rotate-tls-everyone">{t('pub.danger.address.note_everyone')}</span>
+                                </>
+                            )}
                         </div>
-                        {/* How many people hold a file — not how many
-                            are about to be cut off, which for most
-                            relays is nobody. Default colour for that
-                            reason. */}
-                        <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
-                            {liveRecipientCount === 0
-                                ? t('pub.danger.rotate_tls.confirm.count_none')
-                                : t('pub.danger.rotate_tls.confirm.count').replace(
-                                      '{count}',
-                                      String(liveRecipientCount),
-                                  )}
-                        </div>
-                        {rotateTlsError && (
-                            <div
-                                style={{
-                                    color: 'var(--red)',
-                                    fontSize: 12,
-                                    whiteSpace: 'pre-line',
-                                    lineHeight: 1.5,
-                                }}
-                            >
-                                {rotateTlsError}
+                        {/* A failed press (L2, DR2-1): the sheet's own line
+                            when the error has no code, or when it is a relay
+                            that stopped answering, which may come after the
+                            relay applied the change. "Change disguise" is
+                            the retry. */}
+                        {rotateTlsError && tlsFailedFirst && (
+                            <div data-testid="rotate-tls-failed" style={ERR_BLOCK}>
+                                {t('pub.danger.rotate_tls.failed')}
                             </div>
+                        )}
+                        {rotateTlsError && tlsErrHead !== '' && (
+                            <div data-testid="failure-line" style={ERR_BLOCK}>
+                                {tlsErrHead}
+                            </div>
+                        )}
+                        {(tlsConfirm.who || tlsErrTail !== '') && (
+                            <WhatIsThis label={t('ui.details')} dataButton="rotate-tls-error-details">
+                                {tlsConfirm.who && <div data-testid="rotate-tls-who">{t('pub.danger.address.note_who')}</div>}
+                                {tlsErrTail !== '' && (
+                                    <div dir="ltr" data-raw="true" style={{ fontSize: 12, whiteSpace: 'pre-line', textAlign: 'start', overflowWrap: 'anywhere' }}>
+                                        {tlsErrTail}
+                                    </div>
+                                )}
+                            </WhatIsThis>
                         )}
                     </div>
                 </Sheet>
@@ -2275,7 +2487,7 @@ export default function PublisherRecipientsPage({
 
             {rotateTlsDone && tlsVerdict && (
                 <Sheet
-                    title={t('pub.danger.rotate_tls.done.title')}
+                    title={t(tlsTitleKey)}
                     onClose={() => setRotateTlsDone(null)}
                     width={520}
                     footer={
@@ -2288,67 +2500,38 @@ export default function PublisherRecipientsPage({
                     }
                 >
                     <div style={{ display: 'grid', gap: 10 }}>
-                        {/* Name the new host — it is what the packs built
-                            from here on will carry, so the operator has to
-                            see it. But when the relay would not ECHO what
-                            it applied, that name is what was REQUESTED and
-                            not what was checked, and the caveat rides with
-                            it rather than replacing it. Showing only the
-                            name would present an unverified value as fact;
-                            showing only the caveat would hide the value
-                            the packs actually use. */}
-                        {rotateTlsDone.cover_sni && (
-                            <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
-                                {t('pub.danger.rotate_tls.done.now').replace(
-                                    '{sni}',
-                                    rotateTlsDone.cover_sni,
-                                )}
-                            </div>
-                        )}
-                        {rotateTlsDone.cover_sni_unknown && (
-                            <div style={{ color: 'var(--red)', fontSize: 12, lineHeight: 1.5 }}>
-                                {t('pub.danger.rotate_tls.done.unknown')}
-                            </div>
-                        )}
-                        {rotateTlsDone.previous_cover_sni && (
-                            <div style={MONO}>
-                                {t('pub.danger.rotate_tls.done.was').replace(
-                                    '{sni}',
-                                    rotateTlsDone.previous_cover_sni,
-                                )}
-                            </div>
-                        )}
+                        {/* CALM-TEXT 2 order: the title says whether the
+                            relay confirmed the change; then the people
+                            line, at most one step, one Details fold. Every
+                            state keeps the condition it had. */}
                         {/* WHO NEEDS A NEW FILE — the answer, first.
-                            This panel used to say "every file you have
-                            handed out is dead; rebuild each and deliver
-                            it by hand", whatever the relay. That was
-                            measured to be false: a disguise change costs
-                            the one route that carries the cover host,
-                            and the app now signs the relay's file again
-                            and publishes the note by itself. The backend
-                            decides which of five things is true for
-                            THIS relay; the copy never widens it.
-
-                            With one exception, and it narrows rather
-                            than widens: when signing the relay's file
-                            again FAILED, the backend can still answer
-                            "nobody", and this used to print "Nobody
-                            needs a new file" above the warning that
-                            said signing had failed. rotateTlsVerdict
-                            never lets that sentence stand. */}
-                        <div
-                            style={{
-                                fontSize: 13,
-                                lineHeight: 1.55,
-                                color: tlsVerdict.alarming ? 'var(--red)' : 'var(--fg)',
-                            }}
-                        >
-                            {t(tlsVerdict.verdictKey)}
-                        </div>
+                            The backend decides which of five things is
+                            true for THIS relay; the copy never widens
+                            it. When signing the relay's file again
+                            FAILED, rotateTlsVerdict never lets "Nobody
+                            needs a new file" stand. */}
+                        {tlsPeople && (
+                            <div
+                                data-testid="rotate-tls-verdict"
+                                style={{
+                                    fontSize: 13,
+                                    lineHeight: 1.55,
+                                    color: tlsPeople.red ? 'var(--red)' : 'var(--fg)',
+                                }}
+                            >
+                                {tlsPeople.line}
+                                {tlsPeople.everyone && (
+                                    <>
+                                        {tlsPeople.line ? ' ' : ''}
+                                        <span data-testid="rotate-tls-everyone">{t('pub.danger.address.note_everyone')}</span>
+                                    </>
+                                )}
+                            </div>
+                        )}
                         {/* The one step the app cannot take: Daal
                             publishes the note, never the file. */}
                         {tlsVerdict.showUpload && (
-                            <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
+                            <div data-testid="rotate-tls-upload" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
                                 {t('pub.danger.rotate_tls.done.upload')}
                                 {rotateTlsDone.signed_pack_path && (
                                     <div style={MONO} dir="ltr">
@@ -2357,39 +2540,61 @@ export default function PublisherRecipientsPage({
                                 )}
                             </div>
                         )}
-                        {/* Why the change is NOT reaching people by
-                            itself, when it is not — each with the thing
-                            that fixes it. */}
-                        {tlsVerdict.whyKey && (
-                            <div style={{ fontSize: 12, color: 'var(--fg)', lineHeight: 1.5 }}>
-                                {t(tlsVerdict.whyKey)}
+                        {/* After a failed re-sign, or when people cannot
+                            connect until they get a file: the one step
+                            (PV-03). */}
+                        {tlsNext && (
+                            <div data-testid="rotate-tls-next" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
+                                {t(tlsNext)}
                             </div>
                         )}
-                        {/* What to do when the relay's file could not
-                            be signed again. */}
-                        {tlsVerdict.nextKey && (
-                            <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
-                                {t(tlsVerdict.nextKey)}
-                            </div>
-                        )}
-                        {/* A count of who HOLDS a file, in the default
-                            colour: it is not a count of who is cut off,
-                            and red would say that it is. */}
-                        <div style={{ fontSize: 12, color: 'var(--fg)', lineHeight: 1.5 }}>
-                            {rotateTlsDone.live_recipients === 0 &&
-                            !rotateTlsDone.shared_pack_stale
-                                ? t('pub.danger.rotate_tls.done.count_none')
-                                : t('pub.danger.rotate_tls.done.count').replace(
-                                      '{count}',
-                                      String(rotateTlsDone.live_recipients),
-                                  )}
-                        </div>
-                        {tlsVerdict.showLocalFiles && (
-                            <div style={{ fontSize: 12, color: 'var(--fg)', lineHeight: 1.5 }}>
+                        {/* Saved files are old, in view where nothing above
+                            asks for new files (PV-12). */}
+                        {tlsLocalInView && (
+                            <div data-testid="rotate-tls-local" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
                                 {t('pub.danger.rotate_tls.done.local_files')}
                             </div>
                         )}
-                        <RotationWarnings t={t} warnings={rotateTlsDone.warnings} />
+                        {/* The update did not go out: the one step, in
+                            view. The other two reasons are under Details. */}
+                        {tlsVerdict.whyKey === 'pub.danger.rotate_tls.done.why.note_not_published' && (
+                            <div data-testid="rotate-tls-why" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }}>
+                                {t(tlsVerdict.whyKey)}
+                            </div>
+                        )}
+                        {(rotateTlsDone.cover_sni ||
+                            rotateTlsDone.previous_cover_sni ||
+                            tlsPeople?.who ||
+                            (tlsVerdict.whyKey && tlsVerdict.whyKey !== 'pub.danger.rotate_tls.done.why.note_not_published') ||
+                            (tlsVerdict.showLocalFiles && !tlsLocalInView) ||
+                            (rotateTlsDone.warnings ?? []).length > 0) && (
+                        <WhatIsThis label={t('ui.details')} dataButton="rotate-tls-done-details">
+                            {tlsPeople?.who && <div data-testid="rotate-tls-who">{t('pub.danger.address.note_who')}</div>}
+                            {rotateTlsDone.cover_sni && (
+                                <div>
+                                    {t('pub.danger.rotate_tls.done.now').replace(
+                                        '{sni}',
+                                        rotateTlsDone.cover_sni,
+                                    )}
+                                </div>
+                            )}
+                            {rotateTlsDone.previous_cover_sni && (
+                                <div>
+                                    {t('pub.danger.rotate_tls.done.was').replace(
+                                        '{sni}',
+                                        rotateTlsDone.previous_cover_sni,
+                                    )}
+                                </div>
+                            )}
+                            {tlsVerdict.whyKey && tlsVerdict.whyKey !== 'pub.danger.rotate_tls.done.why.note_not_published' && (
+                                <div data-testid="rotate-tls-why">{t(tlsVerdict.whyKey)}</div>
+                            )}
+                            {tlsVerdict.showLocalFiles && !tlsLocalInView && (
+                                <div data-testid="rotate-tls-local">{t('pub.danger.rotate_tls.done.local_files')}</div>
+                            )}
+                            <RotationWarnings t={t} warnings={rotateTlsDone.warnings} />
+                        </WhatIsThis>
+                        )}
                     </div>
                 </Sheet>
             )}
@@ -2450,6 +2655,7 @@ export default function PublisherRecipientsPage({
                     t={t}
                     name={sendFor === 'everyone' ? '' : sendFor.label}
                     everyone={sendFor === 'everyone'}
+                    words={checkWords}
                     ways={sendFor === 'everyone' ? everyoneWays : personWays(sendFor)}
                     onClose={() => setSendFor(null)}
                 />

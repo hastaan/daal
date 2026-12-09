@@ -239,25 +239,24 @@ describe('all three sheets render in en and fa', () => {
     // missing in fa renders as the raw key id in front of a Farsi
     // speaker, which is how a screen that "works" ships untranslated.
     const KEYS = [
+        // CALM-TEXT 2: said once, over the three rows, and the sheet's own
+        // first line after a failed press.
+        'pub.danger.rebuild.heading',
+        'pub.danger.rebuild.failed',
         'pub.danger.rebuild.region.title',
-        'pub.danger.rebuild.region.body',
         'pub.danger.rebuild.region.action',
         'pub.danger.rebuild.region.unavailable',
         'pub.danger.rebuild.region.field',
         'pub.danger.rebuild.region.retry',
         'pub.danger.rebuild.region.same_zone',
-        'pub.danger.rebuild.region.other_zone',
         'pub.danger.rebuild.region.checking',
         'pub.danger.rebuild.region.type_missing',
         'pub.danger.rebuild.region.type_unknown',
-        'pub.danger.rebuild.region.type_ok',
         'pub.danger.rebuild.provider.title',
-        'pub.danger.rebuild.provider.body',
         'pub.danger.rebuild.provider.action',
         'pub.danger.rebuild.provider.unavailable',
         'pub.danger.rebuild.provider.field',
         'pub.danger.rebuild.provider.field_token',
-        'pub.danger.rebuild.provider.token_help',
         'pub.danger.rebuild.provider.field_region',
         'pub.danger.rebuild.provider.field_type',
         'pub.danger.rebuild.provider.check',
@@ -266,24 +265,17 @@ describe('all three sheets render in en and fa', () => {
         'pub.danger.rebuild.provider.type_detail',
         'pub.danger.rebuild.provider.two_bills',
         'pub.danger.rebuild.profile.title',
-        'pub.danger.rebuild.profile.body',
         'pub.danger.rebuild.profile.action',
         'pub.danger.rebuild.profile.field',
-        'pub.danger.rebuild.profile.keeps',
         'pub.danger.rebuild.profile.drops',
-        'pub.danger.rebuild.profile.drops_udp',
         'pub.danger.rebuild.profile.no_change',
         'pub.danger.rebuild.profile.no_families',
-        'pub.danger.rebuild.profile.never_adds',
         'pub.danger.rebuild.profile.anytls',
         'pub.danger.rebuild.confirm.title',
-        'pub.danger.rebuild.confirm.destroys',
         'pub.danger.rebuild.confirm.downtime',
         'pub.danger.rebuild.confirm.half_way',
         'pub.danger.rebuild.confirm.count',
         'pub.danger.rebuild.confirm.count_none',
-        'pub.danger.rebuild.confirm.by_hand',
-        'pub.danger.rebuild.confirm.by_hand_fresh',
         'pub.danger.rebuild.confirm.no_undo',
         'pub.danger.rebuild.confirm.reason',
         'pub.danger.rebuild.confirm.next',
@@ -293,10 +285,6 @@ describe('all three sheets render in en and fa', () => {
         'pub.danger.rebuild.go',
         'pub.danger.rebuild.working',
         'pub.danger.rebuild.done.title',
-        'pub.danger.rebuild.done.body',
-        'pub.danger.rebuild.done.by_hand',
-        'pub.danger.rebuild.done.by_hand_fresh',
-        'pub.danger.rebuild.done.warnings',
         'pub.danger.rebuild.zone.eu-central',
         'pub.danger.rebuild.zone.eu-north',
         'pub.danger.rebuild.zone.us-east',
@@ -319,16 +307,23 @@ describe('all three sheets render in en and fa', () => {
         }
     });
 
-    // L5 builds three lines per destination out of the provider id.
+    // L5 builds two lines per destination out of the provider id (the
+    // jurisdiction line went in CALM-TEXT).
     // A destination with no copy renders raw key ids at the exact
     // moment the operator is choosing a legal jurisdiction for the
     // relay — the one place in the app where the fallback is worse than
     // an empty screen.
-    it('names, places and jurisdicts every destination L5 can offer', () => {
+    it('names and places every destination L5 can offer', () => {
         const arabic = /[\u0600-\u06FF]/;
         for (const p of REBUILD_PROVIDERS) {
-            for (const part of ['name', 'where', 'jurisdiction']) {
+            for (const part of ['name', 'where']) {
                 const k = `pub.danger.rebuild.provider.${part}.${p}`;
+                // CALM-TEXT 2: a company with nothing to choose by has no
+                // fragment; the sheet then draws none (never the raw key).
+                if (part === 'where' && en[k] === undefined) {
+                    expect(fa[k], `${k} only in fa`).toBeUndefined();
+                    continue;
+                }
                 expect(en[k], `${k} missing from en`).toBeTruthy();
                 expect(fa[k], `${k} missing from fa`).toBeTruthy();
                 expect(arabic.test(fa[k]), `${k} has no Farsi in it`).toBe(true);

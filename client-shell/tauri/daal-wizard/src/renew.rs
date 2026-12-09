@@ -152,6 +152,10 @@ pub fn renew_everyone(
     operator_id: i64,
     on_event: &mut dyn FnMut(RenewEvent),
 ) -> Result<RenewReport> {
+    // Before the record is read (review REV4-1): every file it writes
+    // takes its server from the record read here. Read before a move
+    // commits, they name the old address.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id)?;
     if row.status != "provisioned" {
         return Err(WizardError::Validation(

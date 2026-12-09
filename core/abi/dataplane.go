@@ -27,10 +27,10 @@ import (
 //
 //	tools/build-engine-android.sh   cshared,singbox,...  real
 //	tools/build-engine-ios.sh       cshared,singbox,...  real
-//	appveyor.yml:252 (Windows .dll) cshared              STUB
-//	appveyor.yml:339 (macOS .dylib) cshared              STUB
 //	client-shell/tauri/README.md    cshared              STUB
-//	tools/preflight-appveyor.py:257 cshared              STUB
+//
+// The Windows and macOS AppVeyor jobs that also built the STUB were
+// removed in wave 2 (decision 6); no CI builds a desktop library now.
 //
 // Fixing the desktop's data plane is a wave of its own. Fixing the LIE
 // is not, so SetRoute refuses to activate a route on a build that

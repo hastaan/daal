@@ -61,12 +61,10 @@ export function StandbyCodeEntry({
             }}
             style={{ display: 'grid', gap: 10 }}
         >
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--muted)', lineHeight: 1.55 }}>{t('add.code.help')}</p>
-            {/* Either form of the code works here (plain, or wrapped
-                for the person's own file); the engine tries both. */}
-            <p data-testid="standby-code-file-note" style={{ margin: 0, fontSize: 13, color: 'var(--muted)', lineHeight: 1.55 }}>
-                {t('standby.wrap.entry_note')}
-            </p>
+            {/* No line above the field: the sheet's title, "I was sent a
+                code", is the instruction (CALM-TEXT). Either form of the
+                code works here (plain, or wrapped for the person's own
+                file); the engine tries both. */}
             <Input
                 value={code}
                 onChange={(e) => {
