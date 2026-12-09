@@ -1,4 +1,4 @@
-candidate
+approved 2026-12-09 en=f81faa2f3736692262e60a204370da02caf6a8462eae3457de3da352b6f80202 fa=aa0213ed86ef5fc68d4cd14253f6aa407bc02272fc123510796180349eb609e1
 # Line 1 is the status of en-2048.txt and fa-2048.txt in this folder.
 #
 # candidate: the lists may still change. No build for a family may carry
@@ -10,7 +10,9 @@ candidate
 # a changed list shows other words for the same key on phones that
 # already have the app. See specs/fingerprint-rendering-v1.md.
 #
-# Open questions for the owner before he approves:
+# Approved by the owner on 2026-12-09, as the lists stand (given in chat
+# to the lead, who wrote this line). The questions that were open, all
+# answered by keeping the lists unchanged:
 # - The second reader of the English list put in many plural, -ing and
 #   -ed forms (bottles, kittens). Should they stay?
 # - Some English words may be unfamiliar to a person who learned English
