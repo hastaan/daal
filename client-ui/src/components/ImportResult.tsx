@@ -9,9 +9,11 @@
 //   refused  "File not added" + the reason, and only Close. The raw text
 //            of an error nothing matched sits under "Details".
 //            When another card on this phone holds the file's relay
-//            (pack_held_by_other_card), one more button: "Replace {name}",
-//            which asks "Remove {name} from this phone?" first; only then
-//            is that card removed and the file added again.
+//            (pack_held_by_other_card: the engine says so only for a
+//            file whose signer this phone trusts), one more button:
+//            "Replace {name}", which asks "Remove {name} from this
+//            phone?" first; only then does the engine put the file in
+//            that card's place, removing the card once the file is in.
 //   changed  the publisher's key changed or was withdrawn: "Don't use
 //            this file", the warning to check with them, and only Close.
 //            Blocking: nothing to accept here.
@@ -116,15 +118,17 @@ function Heading({ state, title }: { state: 'ok' | 'bad'; title: string }) {
 export default function ImportResult({ t, outcome, name, title, onConnect, replace, onClose }: Props) {
     const dev = useDeveloperMode();
     const [confirmReplace, setConfirmReplace] = useState(false);
-    if (outcome.kind === 'refused' && replace && confirmReplace) {
+    // Never beside the warning that the key does not match.
+    const offer = outcome.kind === 'refused' && !outcome.changed ? replace : undefined;
+    if (offer && confirmReplace) {
         // The same question Remove file asks on that card.
         return (
             <div role="alert" data-testid="import-replace-confirm" style={{ display: 'grid', gap: 14, padding: '8px 0 4px' }}>
                 <p style={{ margin: 0, fontSize: 15, color: 'var(--fg)' }}>
-                    <bdi>{t('network.remove_publisher_confirm').replace('{name}', replace.name)}</bdi>
+                    <bdi>{t('network.remove_publisher_confirm').replace('{name}', offer.name)}</bdi>
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <Button variant="danger" onClick={replace.onConfirm} dataButton="import-replace-confirm">
+                    <Button variant="danger" onClick={offer.onConfirm} dataButton="import-replace-confirm">
                         {t('network.remove')}
                     </Button>
                     <Button variant="secondary" onClick={() => setConfirmReplace(false)} dataButton="import-replace-cancel">
@@ -146,9 +150,9 @@ export default function ImportResult({ t, outcome, name, title, onConnect, repla
                         <RawDetails t={t} raw={outcome.raw} dataButton="import-raw" />
                     </div>
                 )}
-                {replace && (
+                {offer && (
                     <Button block onClick={() => setConfirmReplace(true)} dataButton="import-replace">
-                        <bdi>{t('add.held.replace').replace('{name}', replace.name)}</bdi>
+                        <bdi>{t('add.held.replace').replace('{name}', offer.name)}</bdi>
                     </Button>
                 )}
                 <Button variant="secondary" block onClick={onClose} dataButton="import-close">

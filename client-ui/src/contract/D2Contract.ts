@@ -529,8 +529,12 @@ export interface BurnpressureVerdict {
   highestLadderStep: number;
 }
 
-/** Trust prompt decision values (locked at FRP-1.5A). */
-export type TrustDecision = 0 | 1 | 2;
+/** Trust prompt decision values (locked at FRP-1.5A): 0 trust, 1 once,
+ *  2 cancel. 3 answers a file refused because another card holds its
+ *  relay (`pack_held_by_other_card`): the person confirmed putting it in
+ *  that card's place (core/abi DecisionReplace); the engine removes the
+ *  card only once the file is saved. */
+export type TrustDecision = 0 | 1 | 2 | 3;
 
 /** Diagnostics blob — a narrow projection over the raw engine JSON
  *  used by Status & Diagnostics panels. */

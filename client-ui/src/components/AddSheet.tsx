@@ -137,11 +137,22 @@ type Stage =
           name?: string;
           title?: string;
           /** pack_held_by_other_card: the card that holds the file's
-           *  relay, and how to add the same file again. */
-          replace?: { name: string; held: HeldBy; retry: () => Promise<void> };
+           *  relay, and what "Replace" needs. */
+          replace?: HeldReplace;
       };
 
 type Origin = 'paste' | 'file' | 'sealed_file' | 'scan';
+
+/** "Replace {name}": the card's name, the refusal it answers, and how
+ *  to add the same file again when the engine kept no copy of it. */
+interface HeldReplace {
+    name: string;
+    held: HeldBy;
+    fingerprint: string;
+    preview: PreviewedBundle | null;
+    origin: Origin;
+    retry: () => Promise<void>;
+}
 
 /** A refusal another card on this phone causes, naming that card. */
 function packHeld(v: ImportVerdict | null): boolean {
@@ -217,7 +228,8 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
     };
 
     /** One verdict, read the same way for every lane. `retry` adds the
-     *  same file again (the way out of pack_held_by_other_card). */
+     *  same file again (used by "Replace" only when the engine kept no
+     *  copy of it). */
     const settle = async (v: ImportVerdict | null, preview: PreviewedBundle | null, origin: Origin, retry?: () => Promise<void>) => {
         const o = importOutcome(t, v, preview);
         if (o.kind === 'trust') {
@@ -229,30 +241,41 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             onImported?.();
         }
         const name = o.kind === 'done' ? await nameFor(v?.Fingerprint || preview?.fingerprintHex, preview) : undefined;
-        const replace = retry && packHeld(v) ? await replaceFor(v!.HeldBy!, retry) : undefined;
+        const replace = retry && packHeld(v) ? await replaceFor(v!, preview, origin, retry) : undefined;
         if (alive.current) setStage({ at: 'result', outcome: o, name, replace });
     };
 
     /** The card a pack_held_by_other_card refusal names, when the list
      *  shows it: its name goes on the "Replace" button. */
-    const replaceFor = async (held: HeldBy, retry: () => Promise<void>) => {
+    const replaceFor = async (v: ImportVerdict, preview: PreviewedBundle | null, origin: Origin, retry: () => Promise<void>): Promise<HeldReplace | undefined> => {
+        const held = v.HeldBy!;
+        if (!v.Fingerprint) return undefined;
         try {
             const card = heldCard(await contract.listPublishers(), held);
-            return card ? { name: card.displayName, held, retry } : undefined;
+            return card ? { name: card.displayName, held, fingerprint: v.Fingerprint, preview, origin, retry } : undefined;
         } catch {
             return undefined;
         }
     };
 
-    /** The person confirmed: that card goes (as Remove file takes it)
-     *  and the same file is added again. */
-    const replaceAndRetry = async (r: { held: HeldBy; retry: () => Promise<void> }) => {
+    /** The person confirmed: the engine puts the file it kept in that
+     *  card's place, and removes the card only once the file is saved
+     *  (lib/replaceHeldCard.ts). Whatever it answers is shown as any
+     *  verdict is. When it kept no copy, nothing was removed and the
+     *  same file is added again the ordinary way (a scanned code is
+     *  scanned again). */
+    const replaceAndRetry = async (r: HeldReplace) => {
         setStage({ at: 'working' });
         try {
-            await replaceHeldCard(contract, r.held, async () => {
-                onImported?.();
+            const raw = await replaceHeldCard(contract, r.fingerprint, r.held);
+            if (raw === null) {
                 await r.retry();
-            });
+                return;
+            }
+            const v = parseVerdict(raw);
+            // The picked copy is kept only while "Replace" may need it.
+            if (!packHeld(v)) releasePicked();
+            await settle(v, r.preview, r.origin, r.retry);
         } catch (e) {
             fail(e, { at: 'choose' });
         }
@@ -479,8 +502,8 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
 
     const onScanVerdict = (raw: string) => {
         setScanBlocks(0);
-        // The scanned file is not kept: after "Replace" the code is
-        // scanned again.
+        // The engine keeps the scanned file for "Replace"; only when it
+        // has no copy any more is the code scanned again.
         void settle(parseVerdict(raw), null, 'scan', async () => setStage({ at: 'scan' }));
     };
 

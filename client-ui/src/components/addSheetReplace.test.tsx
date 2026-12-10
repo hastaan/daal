@@ -1,9 +1,10 @@
 // A file whose relay another card on this phone holds
 // (pack_held_by_other_card, core/trust route_ids.go). The engine refuses
-// it and names the card; the add sheet says so in one line and offers
-// "Replace {name}". Nothing is removed until the person confirms the
-// same question Remove file asks; then that card goes as Remove file
-// takes it and the same file is added again.
+// it and names the card (only for a signer this phone trusts); the add
+// sheet says so in one line and offers "Replace {name}". Nothing happens
+// until the person confirms the same question Remove file asks; then the
+// engine puts the file it kept in that card's place, and removes the
+// card only once the file is in. The sheet itself removes nothing.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
@@ -48,6 +49,8 @@ function card(fileKey: string, publisherId: string, displayName: string, ids: st
 }
 let tree: PublisherTreeRow[] = [];
 
+// What the engine answers "Replace" with; a throw is "no file kept".
+let replaceAnswer: () => Promise<string> = async () => ADDED;
 const fake = {
     previewBundle: async () => ({ fingerprintHex: 'bb22', publisherName: 'Family Relay' }),
     importSbp: async (p: string) => {
@@ -57,6 +60,10 @@ const fake = {
     importSbpBytes: async () => {
         calls.push('importSbpBytes');
         return verdicts.shift() ?? ADDED;
+    },
+    resolveTrustPrompt: async (fp: string, d: number) => {
+        calls.push(`resolve:${fp}:${d}`);
+        return replaceAnswer();
     },
     listPublishers: async () => tree,
     connectionSummary: async () => ({ state: 'connected', activeRoute: { routeId: 'r2' } }),
@@ -69,6 +76,19 @@ const fake = {
     },
 };
 vi.mock('../contract/ContractProvider', () => ({ useContract: () => fake }));
+// The scanner hands over the next verdict as soon as it opens.
+vi.mock('../recipient/RecipientImport', async () => {
+    const R = await import('react');
+    return {
+        default: ({ onVerdict }: { onVerdict: (raw: string) => void }) => {
+            R.useEffect(() => {
+                calls.push('scan');
+                onVerdict(verdicts.shift() ?? ADDED);
+            }, []);
+            return null;
+        },
+    };
+});
 
 const React = await import('react');
 const { default: AddSheet } = await import('./AddSheet');
@@ -87,6 +107,7 @@ beforeAll(() => {
 beforeEach(() => {
     calls.length = 0;
     verdicts = [REFUSED, ADDED];
+    replaceAnswer = async () => ADDED;
     sealed = false;
     pasted = '';
     // The holding card (A's key, the shared name) and A's other card.
@@ -97,7 +118,8 @@ afterEach(async () => {
 });
 
 const btn = (root: FakeNode, id: string) => byAttr(root, 'data-button', id);
-const removals = () => calls.filter((c) => /^(route|publisher|sub):|^disconnect$/.test(c));
+// What the sheet itself deletes: never anything (the engine replaces).
+const removals = () => calls.filter((c) => /^(route|publisher|sub):/.test(c));
 
 async function chooseFile() {
     const onImported = vi.fn();
@@ -132,35 +154,63 @@ describe('a file whose relay another card holds', () => {
         expect(calls.filter((c) => c.startsWith('importSbp:'))).toHaveLength(1);
     });
 
-    it('confirmed: that card goes as Remove file takes it, and the same file is added again', async () => {
+    it('confirmed: the engine puts the file it kept in that card\'s place; the sheet removes nothing', async () => {
         const m = await chooseFile();
         await rig.click(btn(m.container, 'import-replace'));
         await rig.click(btn(m.container, 'import-replace-confirm'));
         await rig.settle(10);
-        // Its own routes (the way in use among them: the tunnel is
-        // dropped first), then its publisher; the other card stays.
-        expect(removals()).toEqual(['disconnect', 'route:r1', 'route:r2', 'publisher:aa11']);
-        const imports = calls.filter((c) => c.startsWith('importSbp:'));
-        expect(imports).toEqual(['importSbp:/staging/relay.sbp', 'importSbp:/staging/relay.sbp']);
-        expect(calls.lastIndexOf('importSbp:/staging/relay.sbp')).toBeGreaterThan(calls.indexOf('publisher:aa11'));
+        expect(calls).toContain('resolve:bb22:3');
+        expect(removals()).toEqual([]);
+        // The way in use was that card's: dropped once the file is in.
+        expect(calls.indexOf('disconnect')).toBeGreaterThan(calls.indexOf('resolve:bb22:3'));
+        // The file is not read again.
+        expect(calls.filter((c) => c.startsWith('importSbp:'))).toEqual(['importSbp:/staging/relay.sbp']);
         expect(m.container.textContent).toContain(t('add.done'));
         expect(m.onImported).toHaveBeenCalled();
         // Now the picked copy goes.
         expect(calls).toContain('release_opened_file:/staging/relay.sbp');
     });
 
-    it('a sealed file is opened again with this phone\'s key, and its plain copy released each time', async () => {
+    it('the engine refuses the replace: that card stays, the refusal is shown, the tunnel stays', async () => {
+        replaceAnswer = async () => JSON.stringify({ Kind: 3, Reason: 'publisher_key_changed', Fingerprint: 'bb22' });
+        const m = await chooseFile();
+        await rig.click(btn(m.container, 'import-replace'));
+        await rig.click(btn(m.container, 'import-replace-confirm'));
+        await rig.settle(10);
+        expect(removals()).toEqual([]);
+        expect(calls).not.toContain('disconnect');
+        expect(m.container.textContent).toContain(t('trust.changed.title'));
+        expect(btn(m.container, 'import-replace')).toBeNull();
+        expect(m.onImported).not.toHaveBeenCalled();
+    });
+
+    it('the engine kept no file (it restarted): nothing is removed, and the same file is added again', async () => {
+        replaceAnswer = async () => Promise.reject(new Error('abi: no file waiting to replace a card for bb22'));
+        verdicts = [REFUSED, REFUSED];
+        const m = await chooseFile();
+        await rig.click(btn(m.container, 'import-replace'));
+        await rig.click(btn(m.container, 'import-replace-confirm'));
+        await rig.settle(10);
+        expect(removals()).toEqual([]);
+        expect(calls).not.toContain('disconnect');
+        expect(calls.filter((c) => c.startsWith('importSbp:'))).toHaveLength(2);
+        // The engine kept it this time: the same way out again.
+        expect(btn(m.container, 'import-replace')).toBeTruthy();
+    });
+
+    it('a sealed file is opened once with this phone\'s key; Replace does not open it again', async () => {
         sealed = true;
         const m = await chooseFile();
         await rig.click(btn(m.container, 'import-replace'));
         await rig.click(btn(m.container, 'import-replace-confirm'));
         await rig.settle(10);
-        expect(calls.filter((c) => c === 'recipient_import_sbpx:/staging/relay.sbp')).toHaveLength(2);
-        expect(calls.filter((c) => c === 'release_opened_file:/staging/relay.plain.sbp')).toHaveLength(2);
+        expect(calls.filter((c) => c === 'recipient_import_sbpx:/staging/relay.sbp')).toHaveLength(1);
+        expect(calls.filter((c) => c === 'release_opened_file:/staging/relay.plain.sbp')).toHaveLength(1);
+        expect(calls).toContain('resolve:bb22:3');
         expect(m.container.textContent).toContain(t('add.done'));
     });
 
-    it('a pasted file is added again from the same text', async () => {
+    it('a pasted file: Replace needs no second paste', async () => {
         pasted = BUNDLE_TEXT;
         const m = await rig.mount(<AddSheet t={t} onClose={vi.fn()} />);
         await rig.click(btn(m.container, 'add-paste'));
@@ -172,9 +222,32 @@ describe('a file whose relay another card holds', () => {
         await rig.click(btn(m.container, 'import-replace'));
         await rig.click(btn(m.container, 'import-replace-confirm'));
         await rig.settle(10);
-        expect(calls.filter((c) => c === 'importSbpBytes')).toHaveLength(2);
-        expect(removals()).toContain('publisher:aa11');
+        expect(calls.filter((c) => c === 'importSbpBytes')).toHaveLength(1);
+        expect(calls).toContain('resolve:bb22:3');
+        expect(removals()).toEqual([]);
         expect(m.container.textContent).toContain(t('add.done'));
+    });
+
+    it('a scanned code: Replace needs no second scan, and nothing goes before the file is in', async () => {
+        const m = await rig.mount(<AddSheet t={t} onClose={vi.fn()} initialStep="scan" />);
+        await rig.settle(10);
+        expect(calls.filter((c) => c === 'scan')).toHaveLength(1);
+        expect(btn(m.container, 'import-replace')).toBeTruthy();
+        await rig.click(btn(m.container, 'import-replace'));
+        await rig.click(btn(m.container, 'import-replace-confirm'));
+        await rig.settle(10);
+        expect(calls.filter((c) => c === 'scan')).toHaveLength(1);
+        expect(calls).toContain('resolve:bb22:3');
+        expect(removals()).toEqual([]);
+        expect(m.container.textContent).toContain(t('add.done'));
+    });
+
+    it('a file whose signer this phone does not trust keeps the key warning and has no Replace', async () => {
+        verdicts = [JSON.stringify({ Kind: 3, Reason: 'publisher_key_changed', Fingerprint: 'ff99' })];
+        const m = await chooseFile();
+        expect(m.container.textContent).toContain(t('trust.changed.title'));
+        expect(btn(m.container, 'import-replace')).toBeNull();
+        expect(calls.filter((c) => c.startsWith('resolve:'))).toEqual([]);
     });
 
     it('when the list does not show that card, the line stays and there is no Replace', async () => {

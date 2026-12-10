@@ -29,35 +29,57 @@ describe('heldCard', () => {
 });
 
 describe('replaceHeldCard', () => {
-    function contract(tree: PublisherTreeRow[]) {
+    const HELD = { PublisherID: 'aa11', Label: 'Relay', RouteID: 'r1' };
+    function contract(tree: PublisherTreeRow[], answer: () => Promise<string>, running = 'r2') {
         const calls: string[] = [];
         return {
             calls,
             c: {
                 listPublishers: async () => tree,
-                connectionSummary: async () => ({ state: 'disconnected' }) as never,
+                connectionSummary: async () => ({ state: 'connected', activeRoute: { routeId: running } }) as never,
                 disconnect: async () => void calls.push('disconnect'),
-                routeDelete: async (id: string) => void calls.push(`route:${id}`),
-                subscriptionRemove: async (id: string) => void calls.push(`sub:${id}`),
-                publisherDelete: async (id: string) => {
-                    calls.push(`publisher:${id}`);
-                    return 0;
+                resolveTrustPrompt: async (fp: string, d: number) => {
+                    calls.push(`resolve:${fp}:${d}`);
+                    return answer();
                 },
             },
         };
     }
+    const tree = () => [card('aa11', 'Relay', ['r1', 'r2']), card('bb22', 'Relay', ['ns/r1'])];
 
-    it('removes that card only, then adds the file again', async () => {
-        const { c, calls } = contract([card('aa11', 'Relay', ['r1', 'r2']), card('bb22', 'Relay', ['ns/r1'])]);
-        const removed = await replaceHeldCard(c, { PublisherID: 'aa11', Label: 'Relay', RouteID: 'r1' }, async () => void calls.push('retry'));
-        expect(removed).toBe(true);
-        expect(calls).toEqual(['route:r1', 'route:r2', 'publisher:aa11', 'retry']);
+    it('asks the engine to put the kept file in that card\'s place; the way in use was that card\'s, so the tunnel drops', async () => {
+        const { c, calls } = contract(tree(), async () => JSON.stringify({ Kind: 0, Fingerprint: 'bb22' }));
+        const raw = await replaceHeldCard(c, 'bb22', HELD);
+        expect(JSON.parse(raw!).Kind).toBe(0);
+        expect(calls).toEqual(['resolve:bb22:3', 'disconnect']);
     });
 
-    it('a card that is gone already: nothing is removed, the file is added again', async () => {
-        const { c, calls } = contract([card('bb22', 'Relay', ['ns/r1'])]);
-        const removed = await replaceHeldCard(c, { PublisherID: 'aa11', Label: 'Relay', RouteID: 'r1' }, async () => void calls.push('retry'));
-        expect(removed).toBe(false);
-        expect(calls).toEqual(['retry']);
+    it('a refusal: the engine removed nothing, and the tunnel stays', async () => {
+        const refused = JSON.stringify({ Kind: 3, Reason: 'pack_held_by_other_card', Fingerprint: 'bb22', HeldBy: { PublisherID: 'cc33', Label: 'X', RouteID: 'x1' } });
+        const { c, calls } = contract(tree(), async () => refused);
+        expect(await replaceHeldCard(c, 'bb22', HELD)).toBe(refused);
+        expect(calls).toEqual(['resolve:bb22:3']);
+    });
+
+    it('a way of another card in use: no disconnect', async () => {
+        const { c, calls } = contract(tree(), async () => JSON.stringify({ Kind: 0 }), 'ns/r1');
+        await replaceHeldCard(c, 'bb22', HELD);
+        expect(calls).not.toContain('disconnect');
+    });
+
+    it('the engine kept no file: null, nothing else happens', async () => {
+        for (const answer of [async () => Promise.reject(new Error('abi: no file waiting')), async () => '']) {
+            const { c, calls } = contract(tree(), answer);
+            expect(await replaceHeldCard(c, 'bb22', HELD)).toBeNull();
+            expect(calls).toEqual(['resolve:bb22:3']);
+        }
+    });
+});
+
+describe('heldCard and pasted links', () => {
+    it('never offers the card of links pasted on this phone', () => {
+        const mine = card('dd44', 'Mine', ['p1']);
+        (mine.cells[0].routes[0] as { pastedByYou?: boolean }).pastedByYou = true;
+        expect(heldCard([mine], { PublisherID: 'dd44', Label: 'Mine', RouteID: 'p1' })).toBeNull();
     });
 });
