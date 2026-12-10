@@ -65,9 +65,8 @@ type StoreAdapter struct {
 
 // EnsureOwnerRepair runs the one-time owner repair if it has not run on
 // this store, and returns an error when it still has not: nothing may
-// be saved beside rows the repair has not looked at (its mark would
-// then cover rows this build wrote, and its label rule rows that are
-// fine).
+// be saved beside rows the repair has not looked at (its label rule
+// would then judge rows this build wrote, which are fine).
 func (a *StoreAdapter) EnsureOwnerRepair() error {
 	if done, err := a.S.OwnerRepairDone(); err == nil && done {
 		return nil
