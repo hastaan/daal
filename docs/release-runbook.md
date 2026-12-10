@@ -578,7 +578,9 @@ tools/heavy.sh --wait-max 900 ./daal test
 
 Pass: ends without `FAIL`. Leave `ReleaseRepo` on the old repository in
 this commit: the move is Part 7. Then Part 1 steps 9 and 10 (commit,
-push). The pin commit holds the edits of 6.3 and 6.7. Then Part 3: rebuild
+push). The pin commit holds the edits of 6.3 and 6.7, and the Part 1
+step 6 marks (what relay-v1.7.0 fixes, in `test-rigs/worldbox/FINDINGS.md`
+and `docs/backlog-finish.md`). Then Part 3: rebuild
 the helper library and the APK; an app built before this commit still
 sets up relay-v1.6.0 relays.
 
@@ -618,7 +620,22 @@ In order:
    download from the new repository: the two `curl` lines of Part 6.4
    with `NEW_OWNER/NAME` must give the hash printed in 6.2. Then
    `python3 tools/release/pin-bump.py --repo NEW_OWNER/NAME`, the golden,
-   `./daal test`, commit, push to the OLD repository. Then rebuild the helper library and the APK, and install it
+   `./daal test`, commit, push to the OLD repository. While the second
+   host is the stopgap GitHub repository (6.6, today `hastaan/assets`)
+   and that is the new repository, the same run must also move
+   `SecondHost`, or two of the three addresses would be one repository
+   and `TestReleaseSettings_AreWellFormed` fails; `pin-bump.py --repo`
+   refuses it alone. Either keep the old repository as the stopgap:
+
+   ```
+   python3 tools/release/pin-bump.py --repo NEW_OWNER/NAME --github-for-now \
+       --second-host 'https://github.com/OLD_OWNER/NAME/releases/download/{tag}/{file}'
+   ```
+
+   (that address dies when step 5 makes the old repository private, so
+   pin a real host before then), or give a real host off GitHub
+   (`--second-host 'https://HOST/PATH/{tag}/{file}'`, files checked as
+   in 6.6). Then rebuild the helper library and the APK, and install it
    on both phones. From then on a new relay downloads from the new
    repository (and the second host). An app built before this commit
    still downloads from the old repository: keep the old repository's

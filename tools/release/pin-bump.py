@@ -22,7 +22,9 @@ What it edits, in publisher/deploy/cloudinit/artifacts.go:
     names the pinned tag or its staging folder (TAGGED below). The places
     that name the release before it (PREVIOUS below: CI's
     PREVIOUS_RELEASE, the rig's previous.* default) get the outgoing tag.
-  * --repo: ReleaseRepo.
+  * --repo: ReleaseRepo. A repository the GitHub SecondHost already
+    names is refused unless --second-host moves SecondHost in the same
+    run (the old repository with --github-for-now, or a host off GitHub).
   * --second-host: SecondHost. It must be https, have {tag} and {file},
     and not be on GitHub: it is there for the day the GitHub repository
     is gone. With --github-for-now (a stopgap the owner chose on
@@ -75,6 +77,7 @@ KEEP = {
     "publisher/deploy/cloudinit/template_test.go": [
         "2026-11-19: the pin bump to relay-v1.5.1",
         "2026-11-21: the pin bump to relay-v1.6.0",
+        "2026-12-10: the pin bump to relay-v1.7.0",
     ],
 }
 # Places that name the release BEFORE the pinned one: relays built from
@@ -288,6 +291,15 @@ def main(argv=None):
             die("--repo must look like owner/name (got %r)" % a.repo)
         if const_value(s, "ReleaseRepo") == a.repo:
             die("ReleaseRepo is already " + a.repo)
+        # Moving ReleaseRepo onto the repository the stopgap second host
+        # names would leave one repository behind two of the three
+        # addresses (and TestReleaseSettings_AreWellFormed fails). The
+        # same run must move SecondHost too (docs/release-runbook.md,
+        # Part 7 step 2).
+        m = GITHUB_RELEASE_RE.match(const_value(s, "SecondHost"))
+        if m and m.group(1).lower() == a.repo.lower() and a.second_host is None:
+            die("--repo %s is the repository the second host names; give --second-host in the same run "
+                "(the old repository with --github-for-now, or a host off GitHub)" % a.repo)
         s = set_const(s, "ReleaseRepo", a.repo)
         notes.append("ReleaseRepo = %s" % a.repo)
 

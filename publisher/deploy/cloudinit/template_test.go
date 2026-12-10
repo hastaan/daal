@@ -284,7 +284,14 @@ func TestRender_GoldenSHA256(t *testing.T) {
 	// daal-relay-health / daal-relay-mgmt hashes and signatures, in the
 	// rendered user-data). Nothing else: at HEAD before the bump the
 	// old value still matched.
-	const want = "5956f998ec2120da8c03347c526aa2bc9bb15f4cd8f95e270d15817a98819ad9"
+	// 2026-12-10: the pin bump to relay-v1.7.0 (artefact URLs, and the
+	// daal-relay-health / daal-relay-mgmt hashes and signatures, in the
+	// rendered user-data). Nothing else: at HEAD before the bump the old
+	// value still matched.
+	// 2026-12-10: a third download address per artefact, the stopgap
+	// second host hastaan/assets (SecondHostIsGitHub, backlog
+	// SECOND-HOST-GITHUB). Nothing else moved.
+	const want = "59ff43810079045e788f04b12b4f92e611772b2ca13481e60154d688a6ea4d5c"
 	if gotHex != want {
 		t.Errorf("rendered cloud-init drift: got %s want %s", gotHex, want)
 	}
@@ -382,7 +389,7 @@ func TestArtifacts_FieldFormats(t *testing.T) {
 func TestArtifacts_AllSigsVerifyAgainstPubkey(t *testing.T) {
 	dir := os.Getenv("DAAL_ARTIFACT_TESTDATA_DIR")
 	if dir == "" {
-		dir = filepath.Clean("../../../dist-release/relay-v1.6.0")
+		dir = filepath.Clean("../../../dist-release/relay-v1.7.0")
 	}
 	if _, err := os.Stat(filepath.Join(dir, V2Artifacts.Artefacts[0].Name)); err != nil {
 		// ./daal test sets DAAL_REQUIRE_RELAY_ARTIFACTS=1 in CI and whenever

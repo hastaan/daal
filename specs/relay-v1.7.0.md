@@ -344,13 +344,15 @@ In `artifacts.go`:
 | Name | Meaning |
 |---|---|
 | `ReleaseRepo` | the one place the repository is named, today `hastaan/daal` |
-| `SecondHost` | a URL pattern on a host that is not GitHub, with `{tag}` and `{file}`; empty until the owner chooses the host |
-| `PinnedRelayRelease` | the release the pins are for |
+| `SecondHost` | the third address, a URL pattern with `{tag}` and `{file}`, meant for a host that is not GitHub. Since 2026-12-10 it is, as a stopgap, the releases of a second GitHub repository, `hastaan/assets` (backlog SECOND-HOST-GITHUB). Empty, there are only the two GitHub addresses |
+| `SecondHostIsGitHub` | true while `SecondHost` is that stopgap |
+| `PinnedRelayRelease` | the release the pins are for, `relay-v1.7.0` since 2026-12-10 |
 
 Each artefact's mirrors are, in order: the GitHub release tag, the GitHub
 mirror tag, then `SecondHost` when it is set. Every mirror is https. The
 box checks the hash and the Ed25519 signature, so a host is trusted for
-availability only.
+availability only. `tools/release/pin-bump.py` sets these constants and
+the pins, from the files `tools/release/relay-release.sh` stages.
 
 ## 12. Health report additions (`daal-deploy relay-health`)
 

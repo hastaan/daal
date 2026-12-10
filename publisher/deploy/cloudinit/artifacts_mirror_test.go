@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// With SecondHost empty the addresses are exactly the two GitHub ones
-// every relay was built from before wave 3: the change to mirrorsFor
-// moved no byte of user data.
-func TestMirrorsFor_TodayIsTheTwoGitHubAddresses(t *testing.T) {
+// With an empty SecondHost the addresses are exactly the two GitHub
+// ones every relay was built from before wave 3 (relay-v1.6.0 and
+// older): the change to mirrorsFor moved no byte of that user data.
+func TestMirrorsWith_EmptySecondHostIsTheTwoGitHubAddresses(t *testing.T) {
 	got := mirrorsWith("hastaan/daal", "", "relay-v1.6.0", "sing-box-1.13.12-linux-amd64")
 	want := []string{
 		"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/sing-box-1.13.12-linux-amd64",
@@ -18,6 +18,32 @@ func TestMirrorsFor_TodayIsTheTwoGitHubAddresses(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// The pinned addresses since 2026-12-10 (relay-v1.7.0): the two tags in
+// hastaan/daal, then the stopgap second host hastaan/assets (backlog
+// SECOND-HOST-GITHUB), in that order and nothing else. The tag is the
+// pinned one, so a pin bump leaves this test as it is; a move of the
+// repository or of the second host must change it.
+func TestMirrorsFor_PinnedIsTheThreeAddresses(t *testing.T) {
+	const file = "daal-relay-mgmt-0.1.0-linux-amd64"
+	got := mirrorsFor(PinnedRelayRelease, file)
+	tag := PinnedRelayRelease
+	want := []string{
+		"https://github.com/hastaan/daal/releases/download/" + tag + "/" + file,
+		"https://github.com/hastaan/daal/releases/download/" + tag + "-mirror/" + file,
+		"https://github.com/hastaan/assets/releases/download/" + tag + "/" + file,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	for _, m := range []ArtifactManifest{V15Artifacts, V2Artifacts} {
+		for _, a := range m.Artefacts {
+			if a.Name == file && !reflect.DeepEqual(a.Mirrors, want) {
+				t.Errorf("%s: pinned mirrors %v\nwant %v", a.Name, a.Mirrors, want)
+			}
+		}
 	}
 }
 

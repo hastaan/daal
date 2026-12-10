@@ -18,10 +18,12 @@ family members inside Iran, relays rented at Hetzner.
 Answer these before the family test. Each one changes a sentence in this
 paper, in the page the person reads, or in the consent text.
 
-1. **Relay logs.** Today's relay release (relay-v1.6.0) writes each phone's
-   internet address and the name of each site it opens into the server's
-   journal, with the person's number on the relay (section 3.4). Wave 3
-   is meant to stop this in relay-v1.7.0. Proposed rule: no family file
+1. **Relay logs.** A relay built from relay-v1.6.0 or older (the pinned
+   release until 2026-12-10) writes each phone's internet address and the
+   name of each site it opens into the server's journal, with the
+   person's number on the relay (section 3.4), until it is rebuilt.
+   relay-v1.7.0, pinned since 2026-12-10, stops this (wave 3, RELAY-LOGS).
+   Proposed rule: no family file
    points at a relay older than relay-v1.7.0, and the wave 3 gate ("the
    journal holds no client address") is seen green before any family file
    is made. Do you agree? The early reading of decision 7 would still run
@@ -321,8 +323,9 @@ company can, and so can anyone who breaks into the server.
 
 **What is planned.** Wave 3, item RELAY-LOGS: lower the log level, cap the
 journal, and a test that the journal holds no client address after a
-connect. A relay in the field cannot be upgraded. Only a relay built from
-relay-v1.7.0 or later gets this. See open question 1.
+connect. Released as relay-v1.7.0 on 2026-12-10. A relay in the field
+cannot be upgraded. Only a relay built from relay-v1.7.0 or later gets
+this. See open question 1.
 
 ### 3.5 The other companies
 

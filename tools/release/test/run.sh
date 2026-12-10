@@ -326,13 +326,19 @@ for rel in publisher/deploy/cloudinit/artifacts.go client-ui/src/publisher/extra
   mkdir -p "$P/$(dirname "$rel")"
   cp "$TREE/$rel" "$P/$rel"
 done
-# The copy pins the throwaway key, so the test can sign a "release".
+# The copy pins the throwaway key, so the test can sign a "release". It
+# also starts with no second host, whatever the tree pins today, so the
+# cases below count their changed lines from one known start.
 python3 - "$P/publisher/deploy/cloudinit/artifacts.go" "$WORK/keys/release.pub" <<'PY'
 import re, sys
 p, pub = sys.argv[1], open(sys.argv[2]).read().strip()
 s = open(p).read()
 s2, n = re.subn(r"const DaalReleasePubKeyPEM = `-----BEGIN PUBLIC KEY-----\n.*?\n-----END PUBLIC KEY-----`",
                 lambda m: "const DaalReleasePubKeyPEM = `" + pub + "`", s, flags=re.S)
+assert n == 1
+s2, n = re.subn(r'^const SecondHost = "[^"]*"$', 'const SecondHost = ""', s2, flags=re.M)
+assert n == 1
+s2, n = re.subn(r'^const SecondHostIsGitHub = (true|false)$', 'const SecondHostIsGitHub = false', s2, flags=re.M)
 assert n == 1
 open(p, "w").write(s2)
 PY
@@ -372,6 +378,17 @@ if "${PB[@]}" --github-for-now --second-host 'https://github.com/other/files/rel
    grep -q '^const SecondHost = "https://github.com/other/files/releases/download/{tag}/{file}"$' "$A" &&
    grep -q '^const SecondHostIsGitHub = true$' "$A" && grep -q 'a stopgap' "$WORK/l" &&
    [[ "$(diff "$WORK/artifacts.before" "$A" | grep -c '^[<>]')" -eq 4 ]]; then ok "pin-bump --github-for-now sets SecondHost and SecondHostIsGitHub, nothing else"; else bad "pin-bump --github-for-now" "$WORK/l"; fi
+# Moving ReleaseRepo onto the repository the GitHub second host names
+# needs --second-host in the same run (docs/release-runbook.md, Part 7
+# step 2): alone it would leave one repository behind every address.
+cp "$A" "$WORK/artifacts.gh"
+if ! "${PB[@]}" --repo other/files > "$WORK/l" 2>&1 && grep -q 'give --second-host in the same run' "$WORK/l" &&
+   cmp -s "$A" "$WORK/artifacts.gh"; then ok "pin-bump --repo refuses the second host's repository without --second-host, writes nothing"; else bad "pin-bump --repo onto the second host's repository" "$WORK/l"; fi
+if "${PB[@]}" --repo other/files --github-for-now --second-host "https://github.com/$OWN_REPO/releases/download/{tag}/{file}" > "$WORK/l" 2>&1 &&
+   grep -q '^const ReleaseRepo = "other/files"$' "$A" &&
+   grep -qxF "const SecondHost = \"https://github.com/$OWN_REPO/releases/download/{tag}/{file}\"" "$A" &&
+   grep -q '^const SecondHostIsGitHub = true$' "$A"; then ok "pin-bump --repo with --second-host moves both in one run"; else bad "pin-bump --repo with --second-host in one run" "$WORK/l"; fi
+cp "$WORK/artifacts.gh" "$A"
 if "${PB[@]}" --second-host 'https://dl.example.org/daal/{tag}/{file}' > "$WORK/l" 2>&1 &&
    grep -q '^const SecondHostIsGitHub = false$' "$A"; then ok "pin-bump: a host off GitHub sets SecondHostIsGitHub back to false"; else bad "pin-bump: SecondHostIsGitHub back to false" "$WORK/l"; fi
 cp "$WORK/artifacts.before" "$A"
