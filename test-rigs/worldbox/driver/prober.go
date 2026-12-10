@@ -492,6 +492,14 @@ func faceProbes(dial func() (net.Conn, error), host, sni string) []FaceProbe {
 	}
 	junk := make([]byte, 16)
 	_, _ = rand.Read(junk)
+	// No line end in the junk: an HTTP/1 server answers 400 at once on a
+	// newline and waits otherwise, so a stray one (about 6% of draws)
+	// would make the same face read two ways from run to run.
+	for i, b := range junk {
+		if b == '\n' || b == '\r' {
+			junk[i] = 0
+		}
+	}
 	var out []FaceProbe
 	for _, p := range []struct {
 		what string
