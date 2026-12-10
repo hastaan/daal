@@ -49,6 +49,7 @@ function route(id: string, over: Partial<RouteDisplayRow> = {}): RouteDisplayRow
 
 function file(routes: RouteDisplayRow[]): PublisherTreeRow {
     return {
+        fileKey: 'b7e1\u0000Test',
         publisherId: 'b7e1',
         displayName: 'Test',
         trustLevel: 'trusted',

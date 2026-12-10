@@ -255,40 +255,47 @@ export function buildPublisherTree(
     const skipMap = new Map<string, SkippedFamilyRow>();
     for (const s of skippedFamilies) skipMap.set(s.family, s);
 
-    // Group routes by publisherName. The flat row's publisherName is
-    // already the display name; we use it as the identity key in M1
-    // because the engine projection does not surface publisher fingerprint
-    // on RouteDisplayRow yet. M5 will replace this with the real
-    // publisher_id from routestore.
-    const byPub = new Map<string, RouteDisplayRow[]>();
+    // Group routes by publisher id AND display name: a name alone joins
+    // two relays' files that happen to share it (their routes then went
+    // together on Remove file), and an id alone joins a subscription
+    // with the pasted links made on the same device.
+    const keyOf = (publisherId: string, name: string) => `${publisherId}\u0000${name}`;
+    const groups = new Map<string, { name: string; publisherId: string; list: RouteDisplayRow[] }>();
     for (const r of routes) {
-        const key = r.publisherName || '(unknown)';
-        const list = byPub.get(key) ?? [];
-        list.push(r);
-        byPub.set(key, list);
+        const name = r.publisherName || '(unknown)';
+        const key = keyOf(r.publisherId ?? '', name);
+        const g = groups.get(key) ?? { name, publisherId: r.publisherId ?? '', list: [] };
+        g.list.push(r);
+        groups.set(key, g);
     }
 
-    // Index subscriptions by display name (same key as publisherName).
-    const subByPub = new Map<string, SubscriptionRow>();
-    for (const s of subs) {
-        const existing = subByPub.get(s.displayName);
-        if (
-            !existing ||
-            (s.lastGoodRefreshBucket || s.lastRefreshBucket || '') >
-                (existing.lastGoodRefreshBucket || existing.lastRefreshBucket || '')
-        ) {
-            subByPub.set(s.displayName, s);
+    // A subscription belongs to the file of its name and, when both say
+    // one, its publisher: two files that share a name do not both get
+    // it (Remove file on the other one would end the subscription).
+    const newer = (a: SubscriptionRow, b: SubscriptionRow | undefined) =>
+        !b || (a.lastGoodRefreshBucket || a.lastRefreshBucket || '') > (b.lastGoodRefreshBucket || b.lastRefreshBucket || '');
+    const subFor = (name: string, publisherId: string): SubscriptionRow | undefined => {
+        let best: SubscriptionRow | undefined;
+        for (const s of subs) {
+            if (s.displayName !== name) continue;
+            if (s.publisherId && publisherId && s.publisherId.toLowerCase() !== publisherId.toLowerCase()) continue;
+            if (newer(s, best)) best = s;
         }
-    }
+        return best;
+    };
     // Publishers that have subscriptions but no current routes yet (e.g.
     // refresh hasn't run) still deserve a row.
+    const names = new Set([...groups.values()].map((g) => g.name));
     for (const s of subs) {
-        if (!byPub.has(s.displayName)) byPub.set(s.displayName, []);
+        if (!names.has(s.displayName)) {
+            groups.set(keyOf('', s.displayName), { name: s.displayName, publisherId: '', list: [] });
+            names.add(s.displayName);
+        }
     }
 
     const out: PublisherTreeRow[] = [];
-    for (const [name, list] of byPub) {
-        const sub = subByPub.get(name);
+    for (const [fileKey, { name, publisherId, list }] of groups) {
+        const sub = subFor(name, publisherId);
         const cells = cellsFor(list, skipMap, labelLookup);
         // Display heuristic for trust level (M1): trusted if every
         // route says so, else pinned, else unknown.
@@ -313,7 +320,8 @@ export function buildPublisherTree(
             // still tore the tunnel down: the button looked broken and
             // cost the user their connection. Callers must treat "" as
             // "no publisher row to remove".
-            publisherId: list[0]?.publisherId ?? '',
+            fileKey,
+            publisherId,
             displayName: name,
             trustLevel,
             sourceKind: sub ? 'subscription' : inferSourceKind(list),
@@ -331,7 +339,7 @@ export function buildPublisherTree(
         });
     }
 
-    out.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    out.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.fileKey.localeCompare(b.fileKey));
     return out;
 }
 

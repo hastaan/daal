@@ -41,6 +41,7 @@ import {
 import { BackupCheckSheet, BackupLine, drillSentence, type BackupCheckState } from '../components/files/BackupCheck';
 import type { BackupRoute } from '../contract/D2Contract';
 import { sep } from '../lib/format';
+import { removeFile } from '../lib/removeFile';
 import { useEffect, useRef, useState } from 'react';
 import AddSheet from '../components/AddSheet';
 import MyAddressSheet from '../components/MyAddressSheet';
@@ -145,7 +146,8 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // The add sheet, and where it opens (null = closed).
     const [addStep, setAddStep] = useState<AddStep | null>(null);
     const [addrOpen, setAddrOpen] = useState(false);
-    // The file whose sheet is open, by display name (unique in the tree).
+    // The file whose sheet is open, by its fileKey (publisher id and
+    // name: two relays' files can share a name).
     const [openName, setOpenName] = useState<string | null>(null);
     // A file Android handed to Daal while this page is open.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
@@ -595,7 +597,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     const connectingOpenFile = (p: PublisherTreeRow | null): boolean =>
         fileConnect !== null && p !== null && p.cells.some((c) => c.routes.some((r) => fileConnect.routeIds.includes(r.routeId)));
     const locale = effectiveLocale();
-    const openFile = tree?.find((p) => p.displayName === openName) ?? null;
+    const openFile = tree?.find((p) => p.fileKey === openName) ?? null;
     const stateOf = (routeId: string) => rowState(routeId, activeRouteId, pendingId, verifying);
     // "Back to automatic": the choice goes, and a connection on the way
     // that was chosen by hand is handed to the engine now (as the main
@@ -623,25 +625,12 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     };
     const onRemoveFile = async (p: PublisherTreeRow) => {
         try {
-            if (p.publisherId === '' && p.subscription) {
-                // A subscription whose first refresh has not landed has
-                // no publisher to remove: its subscription is the file.
-                await contract.subscriptionRemove(p.subscription.subscriptionId);
-            } else {
-                // Drop the tunnel ONLY if the live route belongs to this
-                // publisher: tidying up publisher B must not kill a
-                // working tunnel through publisher A.
-                const ownsActiveRoute =
-                    activeRouteId !== null && p.cells.some((c) => c.routes.some((r) => r.routeId === activeRouteId));
-                if (ownsActiveRoute) {
-                    await contract.disconnect().catch(() => {});
-                }
-                await contract.publisherDelete(p.publisherId);
-            }
+            await removeFile(contract, p, tree ?? [], activeRouteId);
             setOpenName(null);
             await load();
         } catch (e) {
             setFailure({ key: 'network.action_failed', detail: errorText(e) });
+            await load().catch(() => {});
         }
     };
 
@@ -817,19 +806,19 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                             .join(sep());
                         return (
                             <FileCard
-                                // displayName, not publisherId: the tree is
-                                // grouped by display name (unique by
-                                // construction) and publisherId is empty for
-                                // a subscription whose first refresh has not
-                                // landed.
-                                key={p.displayName}
+                                // fileKey: publisher id and name together.
+                                // A name alone is not unique (two relays'
+                                // files can share it) and publisherId is
+                                // empty for a subscription whose first
+                                // refresh has not landed.
+                                key={p.fileKey}
                                 t={t}
                                 p={p}
                                 state={state}
                                 summary={summary}
                                 restingUntil={until !== undefined ? formatTime(locale, new Date(until)) : undefined}
                                 last={i === tree.length - 1}
-                                onOpen={() => setOpenName(p.displayName)}
+                                onOpen={() => setOpenName(p.fileKey)}
                             />
                         );
                     })}

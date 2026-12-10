@@ -478,6 +478,11 @@ export interface CellRow {
 
 /** One top-level row in the new Connections page. */
 export interface PublisherTreeRow {
+  /** The file's identity on this screen: publisher id and display name
+   *  together. Two relays' files can carry the same name, and one
+   *  publisher id (a subscription and pasted links both made on this
+   *  device) can hold two files. */
+  fileKey: string;
   publisherId: string;       // fingerprint hex
   displayName: string;
   trustLevel: string;        // 'trusted' | 'pinned' | 'unknown' | ...
