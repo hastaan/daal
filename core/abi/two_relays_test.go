@@ -375,3 +375,63 @@ func TestInit_RepairsRouteOwnersOnce(t *testing.T) {
 	}
 	_ = Shutdown()
 }
+
+// A quarantined row is listed as needing a new file, and claims nothing
+// healthy whatever was observed of it; the connect refusal stays
+// needs_new_file. The mirror document verifier is wired at Init.
+func TestAvailableRoutes_QuarantinedNeedsNewFile(t *testing.T) {
+	if err := Init(t.TempDir(), "warn"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
+	c := mustCore()
+	if c.adapter.VerifyMirrors == nil {
+		t.Fatal("no mirror document verifier: a file's document would be stored unverified")
+	}
+	importAndTrust(t, freshnessFixture)
+	if err := c.store.RecordSuccess("r1", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.ApplyOwnerRepair([]routestore.OwnerRepairAction{{RouteID: "r1", Quarantine: true}}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := AvailableRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Routes []map[string]any `json:"routes"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, r := range got.Routes {
+		switch r["route_id"] {
+		case "r1":
+			seen++
+			m, _ := r["measured"].(map[string]any)
+			if r["needs_new_file"] != true || r["proven"] != false || r["health_pct"] != nil ||
+				r["in_cooldown"] != nil || m["grade"] != "unknown" || r["checked_when_used"] != false {
+				t.Fatalf("quarantined row: %v", r)
+			}
+		default:
+			if _, ok := r["needs_new_file"]; ok {
+				t.Fatalf("a live row says needs_new_file: %v", r)
+			}
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("r1 listed %d times", seen)
+	}
+	one, err := RouteSummary("r1")
+	if err != nil || !strings.Contains(one, `"needs_new_file":true`) || !strings.Contains(one, `"proven":false`) {
+		t.Fatalf("RouteSummary: %s %v", one, err)
+	}
+	if err := SetRoute("r1"); !errors.Is(err, ErrRouteNeedsNewFile) {
+		t.Fatalf("SetRoute: %v", err)
+	}
+	if code, _ := c.check.refusal(); code != ConnectRefusedNeedsNewFile {
+		t.Fatalf("connect_refused = %q", code)
+	}
+}

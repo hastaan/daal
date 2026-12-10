@@ -142,6 +142,13 @@ type RouteSummaryDisplay struct {
 	// repository, a zone or a name. Every route of one file (one relay
 	// pack) carries the same list.
 	BackupRoutes []string `json:"backup_routes,omitempty"`
+	// NeedsNewFile: the route is quarantined (core/trust owner_repair.go:
+	// it may hold another relay's credentials) and is refused at connect
+	// until its file is imported again (connect refusal
+	// "needs_new_file"). Such a row claims nothing healthy: proven,
+	// health_pct, in_cooldown, measured and checked_when_used are sent
+	// as for a route never tried. Absent when false.
+	NeedsNewFile bool `json:"needs_new_file,omitempty"`
 }
 
 // routeObservations is everything the engine has actually MEASURED
@@ -294,7 +301,25 @@ func rowToDisplay(r routestore.RouteRow, obs routeObservations) RouteSummaryDisp
 		Proven:              strings.TrimSpace(r.LastSuccessBucket) != "",
 		ViaCDN:              routeViaCDN(r),
 		ManualOnly:          r.ManualOnly,
+		NeedsNewFile:        r.NeedsReimport,
 	}
+}
+
+// quarantinedDisplay makes a quarantined row's display (NeedsNewFile)
+// say nothing healthy: whatever was observed of it may have been
+// another relay's, and it cannot be used until its file comes again.
+// Called after every field is filled.
+func quarantinedDisplay(d *RouteSummaryDisplay) {
+	if !d.NeedsNewFile {
+		return
+	}
+	d.Proven = false
+	d.HealthPct = nil
+	d.InCooldown = nil
+	d.CooldownUntilUnixMs = 0
+	d.BudgetExhausted = nil
+	d.Measured = netmem.RouteMemory{}.Measured()
+	d.CheckedWhenUsed = false
 }
 
 // pastedDisplay fills what only the store knows: whether the route was
@@ -402,6 +427,7 @@ func RouteSummary(routeID string) (string, error) {
 	disp.CheckedWhenUsed = c.checkedWhenUsed(row.RouteID)
 	disp.BackupRoutes = c.backupRoutes(row, nil)
 	c.pastedDisplay(&disp, row, ownShareFingerprint(c))
+	quarantinedDisplay(&disp)
 	body, _ := json.Marshal(disp)
 	return string(body), nil
 }
@@ -465,6 +491,7 @@ func AvailableRoutes() (string, error) {
 		d.CheckedWhenUsed = c.checkedWhenUsed(r.RouteID)
 		d.BackupRoutes = c.backupRoutes(r, backup)
 		c.pastedDisplay(&d, r, own)
+		quarantinedDisplay(&d)
 		out = append(out, d)
 	}
 	// Sort by health_pct desc, then by publisher_name asc for stability.
