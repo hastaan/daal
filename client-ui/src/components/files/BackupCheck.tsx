@@ -23,8 +23,10 @@ export function BackupLine({ t, list }: { t: T; list: readonly BackupRoute[] }) 
 }
 
 export interface BackupCheckState {
-    /** The file (its display name in the tree). */
+    /** The file (its display name in the tree), for the title. */
     name: string;
+    /** The file's fileKey: which file the check is about. */
+    fileKey: string;
     running: boolean;
     answer?: DrillAnswer;
     /** When the answer came (ms): the rate limit's "again at" counts from it. */

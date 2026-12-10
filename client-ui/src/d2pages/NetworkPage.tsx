@@ -42,6 +42,7 @@ import { BackupCheckSheet, BackupLine, drillSentence, type BackupCheckState } fr
 import type { BackupRoute } from '../contract/D2Contract';
 import { sep } from '../lib/format';
 import { removeFile } from '../lib/removeFile';
+import { followOpenFile } from '../contract/derive_tree';
 import { useEffect, useRef, useState } from 'react';
 import AddSheet from '../components/AddSheet';
 import MyAddressSheet from '../components/MyAddressSheet';
@@ -199,7 +200,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     tRef.current = t;
     const [check, setCheckState] = useState<BackupCheckState | null>(() => {
         const k = keptCheck();
-        return k?.running ? { name: k.fileName, running: true, open: false } : null;
+        return k?.running ? { name: k.fileName, fileKey: k.fileKey, running: true, open: false } : null;
     });
     const checkRef = useRef<BackupCheckState | null>(null);
     const setCheck = (c: BackupCheckState | null) => {
@@ -531,7 +532,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         const onKept = () => {
             const k = keptCheck();
             const c = checkRef.current;
-            if (!k || k.running || !k.answer || !c || !c.running || c.name !== k.fileName) return;
+            if (!k || k.running || !k.answer || !c || !c.running || c.fileKey !== k.fileKey) return;
             if (c.open) {
                 setCheck({ ...c, running: false, answer: k.answer, at: k.at });
             } else {
@@ -552,30 +553,30 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         const running = keptCheck();
         if (running?.running) {
             // One check at a time: its sheet, named, whichever file it is.
-            setCheck({ name: running.fileName, running: true, open: true });
+            setCheck({ name: running.fileName, fileKey: running.fileKey, running: true, open: true });
             return;
         }
         const at = Date.now();
         // Checked a few minutes ago: the engine would refuse. Its lines
         // again, and when a new check may run.
-        const before = keptAnswerFor(p.displayName, at, true);
+        const before = keptAnswerFor(p.fileKey, at, true);
         if (before) {
             setCheck(keptSheet(before));
             return;
         }
         const routeId = drillRouteOf(p);
         if (!routeId) return;
-        const started: KeptCheck = { fileName: p.displayName, running: true, startedAt: at };
-        setCheck({ name: p.displayName, running: true, open: true });
+        const started: KeptCheck = { fileKey: p.fileKey, fileName: p.displayName, running: true, startedAt: at };
+        setCheck({ name: p.displayName, fileKey: p.fileKey, running: true, open: true });
         setKeptCheck(started);
         const a = await contract.backupCheck(routeId);
         if (a.outcome === 'rate_limited') {
             // The engine still holds a stamp: show the lines it gave last
             // time, if they are kept.
-            const last = keptAnswerFor(p.displayName, Date.now(), false);
+            const last = keptAnswerFor(p.fileKey, Date.now(), false);
             if (last) {
                 const c = checkRef.current;
-                if (c && c.running && c.name === p.displayName) {
+                if (c && c.running && c.fileKey === p.fileKey) {
                     if (c.open) setCheck(keptSheet(last, a.retryAfterS));
                     else {
                         setCheck(null);
@@ -598,6 +599,15 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         fileConnect !== null && p !== null && p.cells.some((c) => c.routes.some((r) => fileConnect.routeIds.includes(r.routeId)));
     const locale = effectiveLocale();
     const openFile = tree?.find((p) => p.fileKey === openName) ?? null;
+    // What the open sheet is about, kept while it resolves: after a
+    // reload that moved its file to another key (a key rotation), the
+    // sheet follows the file instead of closing under the person.
+    const openWasRef = useRef<{ displayName: string; subscriptionId?: string } | null>(null);
+    if (openFile) openWasRef.current = { displayName: openFile.displayName, subscriptionId: openFile.subscription?.subscriptionId };
+    useEffect(() => {
+        if (!tree || openName === null || tree.some((p) => p.fileKey === openName)) return;
+        setOpenName(followOpenFile(tree, openWasRef.current));
+    }, [tree, openName]);
     const stateOf = (routeId: string) => rowState(routeId, activeRouteId, pendingId, verifying);
     // "Back to automatic": the choice goes, and a connection on the way
     // that was chosen by hand is handed to the engine now (as the main
@@ -923,6 +933,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
 function keptSheet(k: KeptCheck, retryAfterS = 0): BackupCheckState {
     return {
         name: k.fileName,
+        fileKey: k.fileKey,
         running: false,
         open: true,
         answer: k.answer,

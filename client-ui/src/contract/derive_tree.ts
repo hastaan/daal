@@ -245,6 +245,28 @@ function cellsFor(
     ];
 }
 
+/** The fileKey of a file that carries a subscription. */
+export function subKey(subscriptionId: string): string {
+    return `sub\u0000${subscriptionId}`;
+}
+
+/** Where an open sheet goes when its fileKey is gone after a reload (a
+ *  key rotation moved the file's routes to a new publisher id): the
+ *  card of the same subscription, else the only card of the same name;
+ *  null (close) when there is none or more than one. */
+export function followOpenFile(
+    tree: readonly PublisherTreeRow[],
+    was: { displayName: string; subscriptionId?: string } | null,
+): string | null {
+    if (!was) return null;
+    if (was.subscriptionId) {
+        const bySub = tree.find((p) => p.subscription?.subscriptionId === was.subscriptionId);
+        if (bySub) return bySub.fileKey;
+    }
+    const byName = tree.filter((p) => p.displayName === was.displayName);
+    return byName.length === 1 ? byName[0].fileKey : null;
+}
+
 /** Build the publisher tree from the existing flat engine projections. */
 export function buildPublisherTree(
     routes: RouteDisplayRow[],
@@ -269,33 +291,44 @@ export function buildPublisherTree(
         groups.set(key, g);
     }
 
-    // A subscription belongs to the file of its name and, when both say
-    // one, its publisher: two files that share a name do not both get
-    // it (Remove file on the other one would end the subscription).
-    const newer = (a: SubscriptionRow, b: SubscriptionRow | undefined) =>
-        !b || (a.lastGoodRefreshBucket || a.lastRefreshBucket || '') > (b.lastGoodRefreshBucket || b.lastRefreshBucket || '');
-    const subFor = (name: string, publisherId: string): SubscriptionRow | undefined => {
-        let best: SubscriptionRow | undefined;
-        for (const s of subs) {
-            if (s.displayName !== name) continue;
-            if (s.publisherId && publisherId && s.publisherId.toLowerCase() !== publisherId.toLowerCase()) continue;
-            if (newer(s, best)) best = s;
+    // A subscription goes to a file of its name whose routes it made:
+    // one under its own publisher id, or one of links made on this
+    // device (a web subscription keeps its 'sub:<hex>' id, while the
+    // routes its refresh imports are signed with the device's own key,
+    // so the ids never match). Two files that share a name with it, a
+    // relay's and its own, do not both get it. The newest subscription
+    // wins, each one goes to at most one file, and one that no file
+    // takes gets a card of its own (its first refresh has not landed,
+    // or every file of its name is someone else's).
+    const time = (s: SubscriptionRow) => s.lastGoodRefreshBucket || s.lastRefreshBucket || '';
+    const byNewest = [...subs].sort((a, b) => time(b).localeCompare(time(a)) || a.subscriptionId.localeCompare(b.subscriptionId));
+    const subOf = new Map<string, SubscriptionRow>();
+    const sameId = (a: string, b: string) => a !== '' && a.toLowerCase() === b.toLowerCase();
+    for (const s of byNewest) {
+        let pick: string | undefined;
+        for (const [key, g] of groups) {
+            if (g.name !== s.displayName || subOf.has(key)) continue;
+            if (sameId(s.publisherId, g.publisherId)) {
+                pick = key;
+                break;
+            }
+            if (pick === undefined && g.list.length > 0 && g.list.every((r) => r.pastedByYou === true)) pick = key;
         }
-        return best;
-    };
-    // Publishers that have subscriptions but no current routes yet (e.g.
-    // refresh hasn't run) still deserve a row.
-    const names = new Set([...groups.values()].map((g) => g.name));
-    for (const s of subs) {
-        if (!names.has(s.displayName)) {
-            groups.set(keyOf('', s.displayName), { name: s.displayName, publisherId: '', list: [] });
-            names.add(s.displayName);
+        if (pick !== undefined) subOf.set(pick, s);
+        else {
+            const key = subKey(s.subscriptionId);
+            groups.set(key, { name: s.displayName, publisherId: '', list: [] });
+            subOf.set(key, s);
         }
     }
 
     const out: PublisherTreeRow[] = [];
-    for (const [fileKey, { name, publisherId, list }] of groups) {
-        const sub = subFor(name, publisherId);
+    for (const [groupKey, { name, publisherId, list }] of groups) {
+        const sub = subOf.get(groupKey);
+        // A file with a subscription is keyed by it, before its first
+        // refresh lands and after (its routes' publisher id appears
+        // then), so an open sheet stays on it.
+        const fileKey = sub ? subKey(sub.subscriptionId) : groupKey;
         const cells = cellsFor(list, skipMap, labelLookup);
         // Display heuristic for trust level (M1): trusted if every
         // route says so, else pinned, else unknown.

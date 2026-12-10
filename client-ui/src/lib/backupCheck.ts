@@ -236,6 +236,9 @@ export const CHECK_AGAIN_MS = 10 * 60_000;
  *  Files tab unmounts when the person leaves it, and the per-route lines
  *  are the point of the check. Memory only (never stored). */
 export interface KeptCheck {
+    /** The file's fileKey: two files can share a name. */
+    fileKey: string;
+    /** Its display name, for the sheet's title only. */
     fileName: string;
     running: boolean;
     /** When the check was started (ms): the engine's 10-minute stamp. */
@@ -268,12 +271,13 @@ export function subscribeKeptCheck(f: () => void): () => void {
  *  check that asked something. */
 const ASKED: ReadonlySet<DrillOutcome> = new Set(['updated', 'unchanged', 'unreachable', 'rejected']);
 
-/** The kept answer of `fileName` that still has lines, younger than the
- *  engine's 10 minutes; null otherwise. `askedOnly`: only one after
- *  which the engine surely refuses a new check (so it need not be asked). */
-export function keptAnswerFor(fileName: string, nowMs: number, askedOnly: boolean): KeptCheck | null {
+/** The kept answer of the file `fileKey` that still has lines, younger
+ *  than the engine's 10 minutes; null otherwise. `askedOnly`: only one
+ *  after which the engine surely refuses a new check (so it need not be
+ *  asked). */
+export function keptAnswerFor(fileKey: string, nowMs: number, askedOnly: boolean): KeptCheck | null {
     const k = kept;
-    if (!k || k.running || !k.answer || k.fileName !== fileName) return null;
+    if (!k || k.running || !k.answer || k.fileKey !== fileKey) return null;
     if (nowMs - k.startedAt >= CHECK_AGAIN_MS || nowMs < k.startedAt) return null;
     if (drillLines(k.answer).length === 0) return null;
     if (askedOnly && !ASKED.has(k.answer.outcome)) return null;
