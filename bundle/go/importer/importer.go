@@ -365,7 +365,10 @@ func importBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	// offered to replace it). For any other signer a held pack is what
 	// a copied file looks like, and it keeps the warning that the key
 	// does not match.
-	trusted := (pinned && trustedForReplace(pin)) || rot.prior != ""
+	// A verified rotation counts only when the key it rotates from is one
+	// the device trusts in the same sense: a chain from a key trusted
+	// "once" (or whose key is revoked) is that same untrusted signer.
+	trusted := (pinned && trustedForReplace(pin)) || (rot.prior != "" && trustedForReplace(rot.oldPin))
 	if replace != nil && !trusted {
 		return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed",
 			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, ErrReplaceUntrusted

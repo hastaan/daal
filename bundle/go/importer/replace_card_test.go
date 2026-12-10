@@ -10,6 +10,7 @@ package importer_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -194,5 +195,59 @@ func TestImportReplacing_StateWithoutReplacerRefuses(t *testing.T) {
 	v, err := importer.ImportReplacing(body, cardA, st, wordlists(), time.Now().UTC())
 	if v.Kind != importer.VerdictRejected || err == nil || st.saveCalls != 0 {
 		t.Fatalf("verdict %+v %v", v, err)
+	}
+}
+
+// A file whose key rotated from a key the device does not trust in that
+// sense (trusted "once", or its key revoked) is that same untrusted
+// signer: the held pack keeps the key warning and Replace removes
+// nothing. The same chain from a trusted key is told the card, so the
+// refusal is the old key's trust, not a broken chain.
+func TestImport_PackHeld_RotationFromUntrustedKeyKeepsTheKeyWarning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		oldPin  importer.Pin
+		trusted bool
+	}{
+		"from once":        {importer.Pin{TrustLevel: "unknown", KeyStatus: "active"}, false},
+		"from revoked key": {importer.Pin{TrustLevel: "tofu_friend", KeyStatus: "revoked"}, false},
+		"from trusted":     {importer.Pin{TrustLevel: "tofu_friend", KeyStatus: "active"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now().UTC()
+			oldPub, oldPriv, _ := ed25519.GenerateKey(rand.Reader)
+			newPub, newPriv, _ := ed25519.GenerateKey(rand.Reader)
+			body := makeBundleSignedBy(t, newPub, newPriv, func(m *bundle.Manifest) { addRelayPack(t, m) })
+			doc := importer.RotationChainDoc{
+				V: 1, Kind: "root_rotation",
+				OldRootFingerprintHex: bundle.PublisherFingerprint(oldPub).Hex,
+				OldRootPubHex:         hex.EncodeToString(oldPub),
+				NewRootPubHex:         hex.EncodeToString(newPub),
+				TransitionStartsAt:    now.Add(-time.Hour).Format(time.RFC3339),
+				TransitionEndsAt:      now.Add(time.Hour).Format(time.RFC3339),
+			}
+			doc.SignatureHex = hex.EncodeToString(ed25519.Sign(oldPriv, importer.CanonicalRotation(doc)))
+			raw, _ := json.Marshal(doc)
+			body = withMember(t, body, "trust/rotation.json", raw)
+			st := &heldState{deviceState: newDeviceState(), holders: map[string][]importer.HeldBy{heldPack: {cardA}}}
+			st.pinned[doc.OldRootFingerprintHex] = tc.oldPin
+
+			v, err := importer.ImportBytes(body, st, wordlists(), now)
+			if tc.trusted {
+				if v.Reason != importer.ReasonPackHeldByOtherCard || v.HeldBy == nil || *v.HeldBy != cardA {
+					t.Fatalf("trusted rotation: %+v %v", v, err)
+				}
+				return
+			}
+			if v.Kind != importer.VerdictRejected || v.Reason != "publisher_key_changed" || v.HeldBy != nil || err == nil {
+				t.Fatalf("verdict %+v %v", v, err)
+			}
+			v, err = importer.ImportReplacing(body, cardA, st, wordlists(), now)
+			if v.Kind != importer.VerdictRejected || !errors.Is(err, importer.ErrReplaceUntrusted) {
+				t.Fatalf("replace: %+v %v", v, err)
+			}
+			if st.saveCalls != 0 || len(st.replaced) != 0 {
+				t.Fatal("a file rotated from an untrusted key replaced a card")
+			}
+		})
 	}
 }
