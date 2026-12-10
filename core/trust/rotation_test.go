@@ -1,12 +1,17 @@
 package trust_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"daal/bundle-go/importer"
+	"daal/core/routestore"
 	"daal/core/trust"
 )
 
@@ -66,5 +71,125 @@ func TestRotationRejectedWhenOldPubNotPinned(t *testing.T) {
 	v, _ := importer.ImportBytes(rotation, a, wordlists(), now)
 	if v.Kind == importer.VerdictRotationAccepted || v.Kind == importer.VerdictImported {
 		t.Fatalf("rotation must be rejected when old pub unpinned, got %v", v.Kind)
+	}
+}
+
+// withMember returns body (a .sbp) with one more stored member, every
+// other member copied as it is. revocation.json is not covered by the
+// manifest signature, so a signed file stays signed.
+func withMember(t *testing.T, body []byte, name string, data []byte) []byte {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(raw)
+	}
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write(data)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func revocationOf(t *testing.T, fps ...string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string][]string{"revoked_publishers": fps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// The answer to a leaked key: a file of the new key with a rotation
+// chain from the old one AND a revocation of the old one. The new key's
+// routes are saved (the old key's carried over to it), and the old key
+// ends revoked.
+func TestRotation_WithRevocationOfOldKey(t *testing.T) {
+	signedA := mustReadFile(t, filepath.Join(samplesDir, "signed-A.sbp"))
+	rotation := mustReadFile(t, filepath.Join(samplesDir, "valid-rotation-B.sbp"))
+	fpA, fpB := fixtureFP(t, signedA), fixtureFP(t, rotation)
+	now := rotationWindowNow(t)
+
+	s := openStore(t)
+	a := &trust.StoreAdapter{S: s}
+	if _, err := importer.AcceptTrustPrompt("trust", signedA, a, wordlists(), now); err != nil {
+		t.Fatal(err)
+	}
+	v, err := importer.ImportBytes(withMember(t, rotation, "revocation.json", revocationOf(t, fpA)), a, wordlists(), now)
+	if err != nil || v.Kind != importer.VerdictRotationAccepted {
+		t.Fatalf("rotation with revocation: %+v %v", v, err)
+	}
+	row, err := s.GetRoute("sample-route-1")
+	if err != nil || row.PublisherID != fpB || row.TrustState == "revoked" {
+		t.Fatalf("route after rotation: %+v %v", row, err)
+	}
+	old, err := s.GetPublisher(fpA)
+	if err != nil || (old.TrustLevel != "revoked" && old.KeyStatus != "revoked") {
+		t.Fatalf("old key not revoked: %+v %v", old, err)
+	}
+	pin, err := s.GetPublisher(fpB)
+	if err != nil || len(pin.RotationChain) != 1 || !strings.EqualFold(pin.RotationChain[0], fpA) {
+		t.Fatalf("new key's pin: %+v %v", pin, err)
+	}
+}
+
+// After a rotation, a later file of the new key may still revoke the
+// key it rotated from (kept on its pin); it may not revoke anyone else.
+func TestRotation_LaterFileRevokesPredecessor(t *testing.T) {
+	signedA := mustReadFile(t, filepath.Join(samplesDir, "signed-A.sbp"))
+	rotation := mustReadFile(t, filepath.Join(samplesDir, "valid-rotation-B.sbp"))
+	fpA := fixtureFP(t, signedA)
+	now := rotationWindowNow(t)
+
+	s := openStore(t)
+	a := &trust.StoreAdapter{S: s}
+	if _, err := importer.AcceptTrustPrompt("trust", signedA, a, wordlists(), now); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := importer.ImportBytes(rotation, a, wordlists(), now); err != nil || v.Kind != importer.VerdictRotationAccepted {
+		t.Fatalf("rotation: %+v %v", v, err)
+	}
+	if old, _ := s.GetPublisher(fpA); old.TrustLevel == "revoked" {
+		t.Fatal("revoked without being asked")
+	}
+	// A stranger's key named beside it is not revoked.
+	stranger := "ab" + fpA[2:]
+	if stranger == fpA {
+		stranger = "cd" + fpA[2:]
+	}
+	if err := s.UpsertPublisher(routestore.PublisherRow{PublisherID: stranger, DisplayName: "S", TrustLevel: "tofu_friend",
+		FirstSeen: "2026-01-01T00:00:00Z", LastSeenBundle: "2026-01-01T00:00:00Z", KeyStatus: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := importer.ImportBytes(withMember(t, rotation, "revocation.json", revocationOf(t, fpA, stranger)), a, wordlists(), now)
+	if err != nil || v.Kind != importer.VerdictImported {
+		t.Fatalf("later file: %+v %v", v, err)
+	}
+	if old, _ := s.GetPublisher(fpA); old.TrustLevel != "revoked" && old.KeyStatus != "revoked" {
+		t.Fatalf("predecessor not revoked: %+v", old)
+	}
+	if st, _ := s.GetPublisher(stranger); st.TrustLevel == "revoked" || st.KeyStatus == "revoked" {
+		t.Fatal("a stranger was revoked")
 	}
 }

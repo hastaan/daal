@@ -70,8 +70,12 @@ hold for that publisher is not counted as revoked.
 The same applies to a revocation carried inside a bundle: its
 `revoked_routes` are the signer's routes (and, after a verified key
 rotation, the prior key's), and its `revoked_publishers` are honoured
-only for the signer itself or the verified prior key, never for a third
-publisher.
+only for the signer itself or a key the signer verifiably rotated from,
+never for a third publisher. The device keeps the keys a publisher
+rotated from on its pin, so a later file of the new key can still
+revoke an old one. A file that rotates from a key and revokes it in
+the same breath (the answer to a leaked key) has its routes saved
+under the new key first; the old key is revoked after that.
 
 ## Cadence
 

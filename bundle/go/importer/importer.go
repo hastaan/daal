@@ -485,14 +485,40 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
 	}
 
+	// The keys this publisher verifiably rotated from: the one this file
+	// rotates from (scope.prior) and those kept on its pin from earlier
+	// rotations (Pin.RotationChain). Kept on the pin so that a later
+	// file of the new key can still revoke an old one.
+	var chain []string
+	if pin, ok, err := st.LookupPublisher(fp.Hex); err == nil && ok {
+		chain = append(chain, pin.RotationChain...)
+	}
+	if scope.prior != "" && !containsHex(chain, scope.prior) {
+		chain = append(chain, scope.prior)
+	}
+	if chain == nil {
+		chain = []string{}
+	}
+
 	// In-archive RevocationList: revoke the listed routes/publishers
 	// before saving anything. A file speaks for its own signer only (and
-	// for the key it verifiably rotated from): a publisher's file may
+	// for the keys it verifiably rotated from): a publisher's file may
 	// not revoke another publisher, nor another publisher's route that
 	// happens to carry the same number.
+	//
+	// The key this very file rotates from is revoked AFTER the save, not
+	// before: the save carries that key's routes over to the new one
+	// only while the old key is still trusted, and a rotation that
+	// answers a leaked key must leave the person with the new key's
+	// routes. It is revoked whether or not the save succeeds.
+	revokePrior := false
 	if parsed.Revocation != nil {
 		for _, p := range parsed.Revocation.RevokedPublishers {
-			if !equalHex(p, fp.Hex) && (scope.prior == "" || !equalHex(p, scope.prior)) {
+			if scope.prior != "" && equalHex(p, scope.prior) {
+				revokePrior = true
+				continue
+			}
+			if !equalHex(p, fp.Hex) && !containsHex(chain, p) {
 				continue
 			}
 			_ = st.MarkPublisherRevoked(p, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
@@ -514,7 +540,7 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		KeyStatus:      "active",
 		FirstSeen:      bucket,
 		LastSeenBundle: bucket,
-		RotationChain:  []string{},
+		RotationChain:  chain,
 		RotatedFrom:    scope.prior,
 	}
 
@@ -622,9 +648,13 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		}
 		routes = append(routes, ri)
 	}
-	if err := st.SaveImport(pubInput, routes); err != nil {
+	saveErr := st.SaveImport(pubInput, routes)
+	if revokePrior {
+		_ = st.MarkPublisherRevoked(scope.prior, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
+	}
+	if saveErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: "save_failed",
-			Fingerprint: fp.Hex}, err
+			Fingerprint: fp.Hex}, saveErr
 	}
 
 	// RouteCount is what the user is shown ("imported N routes"), so it

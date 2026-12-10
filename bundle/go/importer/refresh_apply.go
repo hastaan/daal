@@ -155,3 +155,13 @@ func equalHex(a, b string) bool {
 	}
 	return true
 }
+
+// containsHex reports whether list holds fp (equalHex).
+func containsHex(list []string, fp string) bool {
+	for _, x := range list {
+		if equalHex(x, fp) {
+			return true
+		}
+	}
+	return false
+}
