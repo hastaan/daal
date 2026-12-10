@@ -68,8 +68,9 @@ func TestMirrorsWith_SecondHostIsThirdAndNotGitHub(t *testing.T) {
 }
 
 // The constants themselves: a second host, once set, must be https,
-// name both {tag} and {file}, and not be GitHub (pin-bump.py refuses
-// the same; this catches a hand edit).
+// name both {tag} and {file}, and not be GitHub unless SecondHostIsGitHub
+// says so and it is another repository (pin-bump.py refuses the same;
+// this catches a hand edit).
 func TestReleaseSettings_AreWellFormed(t *testing.T) {
 	if parts := strings.Split(ReleaseRepo, "/"); len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		t.Errorf("ReleaseRepo %q is not owner/name", ReleaseRepo)
@@ -87,7 +88,22 @@ func TestReleaseSettings_AreWellFormed(t *testing.T) {
 	if !strings.Contains(SecondHost, "{tag}") || !strings.Contains(SecondHost, "{file}") {
 		t.Errorf("SecondHost %q must contain {tag} and {file}", SecondHost)
 	}
-	if h := strings.ToLower(u.Hostname()); h == "github.com" || strings.HasSuffix(h, ".github.com") || strings.HasSuffix(h, "githubusercontent.com") {
-		t.Errorf("SecondHost %q is on GitHub; it must be another host", SecondHost)
+	h := strings.ToLower(u.Hostname())
+	onGitHub := h == "github.com" || strings.HasSuffix(h, ".github.com") || strings.HasSuffix(h, "githubusercontent.com")
+	if onGitHub != SecondHostIsGitHub {
+		t.Errorf("SecondHost %q on GitHub = %v, but SecondHostIsGitHub = %v; set both with pin-bump.py", SecondHost, onGitHub, SecondHostIsGitHub)
+	}
+	if onGitHub {
+		// The stopgap (owner, 2026-12-10): only another repository's
+		// release address, never ReleaseRepo's own.
+		prefix := "https://github.com/"
+		suffix := "/releases/download/{tag}/{file}"
+		repo := strings.TrimSuffix(strings.TrimPrefix(SecondHost, prefix), suffix)
+		if !strings.HasPrefix(SecondHost, prefix) || !strings.HasSuffix(SecondHost, suffix) || strings.Count(repo, "/") != 1 {
+			t.Errorf("SecondHost %q on GitHub must be https://github.com/OWNER/NAME%s", SecondHost, suffix)
+		}
+		if strings.EqualFold(repo, ReleaseRepo) {
+			t.Errorf("SecondHost %q is ReleaseRepo's own address; it adds nothing", SecondHost)
+		}
 	}
 }

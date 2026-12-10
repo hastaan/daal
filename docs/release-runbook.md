@@ -548,6 +548,17 @@ Pass: each hash equals the one printed in 6.2. If the host changes or
 re-encodes files (some do for "optimisation"), the hash will differ:
 choose another host.
 
+**For now (owner, 2026-12-10): the second host is a second GitHub
+repository.** Until a host that is not GitHub is chosen, the new
+repository of 6.5 serves as the second host: 6.6 is then 6.5 itself, and
+6.7 runs `pin-bump.py --github-for-now --second-host
+'https://github.com/NEW_OWNER/NAME/releases/download/{tag}/{file}'`. The
+script refuses ReleaseRepo's own address and sets `SecondHostIsGitHub`.
+This keeps an address if one repository is deleted or renamed, but not if
+the account is closed or GitHub is blocked where the relay is rented
+(backlog SECOND-HOST-GITHUB). When a real second host exists, upload the
+files there as above and run 6.7 again without `--github-for-now`.
+
 **6.7 The pin commit (lead).** Add the second host to the pins only now,
 when its files are there and checked (6.6). The address list is lane
 3B's data (`artifacts.go`), and adding a host changes the first-boot

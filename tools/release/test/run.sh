@@ -359,6 +359,23 @@ done
 if ! "${PB[@]}" --repo 'not a repo' > "$WORK/l" 2>&1 && cmp -s "$A" "$WORK/artifacts.before"; then ok "pin-bump refuses a malformed --repo"; else bad "pin-bump refuses a malformed --repo" "$WORK/l"; fi
 if ! "${PB[@]}" --tag relay-v1.0.0 --staged "$PS" > "$WORK/l" 2>&1 && cmp -s "$A" "$WORK/artifacts.before"; then ok "pin-bump refuses an older tag"; else bad "pin-bump refuses an older tag" "$WORK/l"; fi
 
+# The stopgap second host on GitHub (owner, 2026-12-10): only with
+# --github-for-now, only another repository's release address, and both
+# constants move together.
+OWN_REPO="$(sed -n 's/^const ReleaseRepo = "\(.*\)"$/\1/p' "$A")"
+if ! "${PB[@]}" --github-for-now > "$WORK/l" 2>&1 && cmp -s "$A" "$WORK/artifacts.before"; then ok "pin-bump refuses --github-for-now alone"; else bad "pin-bump refuses --github-for-now alone" "$WORK/l"; fi
+for badhost in "https://github.com/$OWN_REPO/releases/download/{tag}/{file}" 'https://github.com/x/y/{tag}/{file}' \
+               'https://github.com/x/y/releases/download/{tag}-mirror/{file}' 'https://objects.githubusercontent.com/x/y/releases/download/{tag}/{file}'; do
+  if ! "${PB[@]}" --github-for-now --second-host "$badhost" > "$WORK/l" 2>&1 && cmp -s "$A" "$WORK/artifacts.before"; then ok "pin-bump --github-for-now refuses $badhost"; else bad "pin-bump --github-for-now refuses $badhost" "$WORK/l"; fi
+done
+if "${PB[@]}" --github-for-now --second-host 'https://github.com/other/files/releases/download/{tag}/{file}' > "$WORK/l" 2>&1 &&
+   grep -q '^const SecondHost = "https://github.com/other/files/releases/download/{tag}/{file}"$' "$A" &&
+   grep -q '^const SecondHostIsGitHub = true$' "$A" && grep -q 'a stopgap' "$WORK/l" &&
+   [[ "$(diff "$WORK/artifacts.before" "$A" | grep -c '^[<>]')" -eq 4 ]]; then ok "pin-bump --github-for-now sets SecondHost and SecondHostIsGitHub, nothing else"; else bad "pin-bump --github-for-now" "$WORK/l"; fi
+if "${PB[@]}" --second-host 'https://dl.example.org/daal/{tag}/{file}' > "$WORK/l" 2>&1 &&
+   grep -q '^const SecondHostIsGitHub = false$' "$A"; then ok "pin-bump: a host off GitHub sets SecondHostIsGitHub back to false"; else bad "pin-bump: SecondHostIsGitHub back to false" "$WORK/l"; fi
+cp "$WORK/artifacts.before" "$A"
+
 # A file signed with another key is refused, and nothing is written.
 cp -r "$PS" "$WORK/pin-staged-other"
 openssl pkeyutl -sign -inkey "$WORK/keys/other.key" -rawin -in "$PS/daal-relay-mgmt-0.1.0-linux-amd64" -out "$WORK/pin-staged-other/daal-relay-mgmt-0.1.0-linux-amd64.sig"
@@ -378,6 +395,7 @@ if ! "${PB[@]}" --tag "$NEW_TAG" --staged "$WORK/pin-staged-tag" > "$WORK/l" 2>&
 if "${PB[@]}" --repo new-owner/daal --second-host 'https://dl.example.org/daal/{tag}/{file}' > "$WORK/l" 2>&1 &&
    grep -q '^const ReleaseRepo = "new-owner/daal"$' "$A" && grep -q '^const SecondHost = "https://dl.example.org/daal/{tag}/{file}"$' "$A" &&
    grep -q "^const PinnedRelayRelease = \"$OLD_TAG\"$" "$A" &&
+   grep -q '^const SecondHostIsGitHub = false$' "$A" &&
    [[ "$(diff "$WORK/artifacts.before" "$A" | grep -c '^[<>]')" -eq 4 ]]; then ok "pin-bump --repo --second-host changes two constants and nothing else"; else bad "pin-bump --repo --second-host" "$WORK/l"; fi
 
 if "${PB[@]}" --tag "$NEW_TAG" --staged "$PS" > "$WORK/l" 2>&1; then ok "pin-bump --tag runs"; else bad "pin-bump --tag runs" "$WORK/l"; fi

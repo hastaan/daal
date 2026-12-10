@@ -5,6 +5,8 @@ repository, or to a second download host.
     python3 tools/release/pin-bump.py --tag relay-v1.7.0     # a staged release (steps 1-4 of README.md "The pin bump")
     python3 tools/release/pin-bump.py --repo OWNER/NAME      # the repository moved (no new tag)
     python3 tools/release/pin-bump.py --second-host 'https://HOST/PATH/{tag}/{file}'
+    python3 tools/release/pin-bump.py --github-for-now \
+        --second-host 'https://github.com/OTHER/REPO/releases/download/{tag}/{file}'
 
 The three can be given together. It edits files; it uploads nothing,
 commits nothing and runs no test. Every edit is asserted: if the tree is
@@ -23,7 +25,10 @@ What it edits, in publisher/deploy/cloudinit/artifacts.go:
   * --repo: ReleaseRepo.
   * --second-host: SecondHost. It must be https, have {tag} and {file},
     and not be on GitHub: it is there for the day the GitHub repository
-    is gone.
+    is gone. With --github-for-now (a stopgap the owner chose on
+    2026-12-10) it may be the release address of ANOTHER GitHub
+    repository than ReleaseRepo; SecondHostIsGitHub then says so, and
+    the protection against losing GitHub itself is not there.
 
 The download addresses themselves are built by mirrorsFor() from these
 constants, so they move with them. A new repository or a second host
@@ -131,21 +136,33 @@ def tag_tuple(tag):
     return tuple(int(x) for x in m.groups())
 
 
-def check_second_host(pattern):
+GITHUB_HOSTS = ("github.com", "githubusercontent.com", "github.io")
+GITHUB_RELEASE_RE = re.compile(r"^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)/releases/download/\{tag\}/\{file\}$")
+
+
+def check_second_host(pattern, github_for_now=False, release_repo=""):
+    """Return (pattern, is_github)."""
     if any(c in pattern for c in ' "\\`\n\t'):
         die("--second-host must not hold spaces, quotes or backslashes")
     u = urlsplit(pattern)
     if u.scheme != "https" or not u.hostname:
         die("--second-host must be an https address (got %r)" % pattern)
     host = u.hostname.lower()
-    for gh in ("github.com", "githubusercontent.com", "github.io"):
-        if host == gh or host.endswith("." + gh):
-            die("--second-host is on GitHub (%s); it is there for the day GitHub is gone" % host)
+    on_github = any(host == gh or host.endswith("." + gh) for gh in GITHUB_HOSTS)
     if "{tag}" not in pattern or "{file}" not in pattern:
         die("--second-host must contain {tag} and {file}")
     if u.query or u.fragment:
         die("--second-host must have no query and no fragment")
-    return pattern
+    if on_github and not github_for_now:
+        die("--second-host is on GitHub (%s); it is there for the day GitHub is gone "
+            "(--github-for-now allows another repository's releases as a stopgap)" % host)
+    if github_for_now:
+        m = GITHUB_RELEASE_RE.match(pattern)
+        if not m:
+            die("--github-for-now needs https://github.com/OWNER/NAME/releases/download/{tag}/{file} (got %r)" % pattern)
+        if m.group(1).lower() == release_repo.lower():
+            die("--second-host names ReleaseRepo %s itself; it must be another repository" % release_repo)
+    return pattern, on_github
 
 
 def pubkey_pem(artifacts_src):
@@ -251,6 +268,8 @@ def main(argv=None):
     ap.add_argument("--staged", help="its staging folder (default $DAAL_RELEASE_OUT or dist-release/TAG)")
     ap.add_argument("--repo", help="the GitHub repository the releases are in, OWNER/NAME")
     ap.add_argument("--second-host", help="https address pattern with {tag} and {file}, not on GitHub")
+    ap.add_argument("--github-for-now", action="store_true",
+                    help="allow --second-host to be another GitHub repository's release address (a stopgap)")
     ap.add_argument("--root", default=DEFAULT_ROOT, help=argparse.SUPPRESS)  # tests run on a copy
     a = ap.parse_args(argv)
     if not (a.tag or a.repo or a.second_host is not None):
@@ -272,12 +291,21 @@ def main(argv=None):
         s = set_const(s, "ReleaseRepo", a.repo)
         notes.append("ReleaseRepo = %s" % a.repo)
 
+    if a.github_for_now and a.second_host is None:
+        die("--github-for-now goes with --second-host")
     if a.second_host is not None:
-        pattern = check_second_host(a.second_host)
+        pattern, on_github = check_second_host(a.second_host, a.github_for_now, const_value(s, "ReleaseRepo"))
         if const_value(s, "SecondHost") == pattern:
             die("SecondHost is already " + pattern)
         s = set_const(s, "SecondHost", pattern)
+        s2, n = re.subn(r"^const SecondHostIsGitHub = (true|false)$",
+                        "const SecondHostIsGitHub = %s" % ("true" if on_github else "false"), s, flags=re.M)
+        if n != 1:
+            die("%s: could not set SecondHostIsGitHub" % ARTIFACTS)
+        s = s2
         notes.append("SecondHost = %s" % pattern)
+        if on_github:
+            notes.append("SecondHostIsGitHub = true: a stopgap; nothing is left if the GitHub account or GitHub itself is lost (backlog SECOND-HOST-GITHUB)")
 
     new = old
     if a.tag and a.tag != old:

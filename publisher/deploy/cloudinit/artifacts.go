@@ -179,6 +179,15 @@ const ReleaseRepo = "hastaan/daal"
 // always had, byte for byte.
 const SecondHost = ""
 
+// SecondHostIsGitHub is true while SecondHost is, as a stopgap, a release
+// address in a second GitHub repository (owner, 2026-12-10, until a host
+// that is not GitHub is chosen; backlog SECOND-HOST-GITHUB). It is then a
+// different repository from ReleaseRepo, so a deleted or renamed
+// repository still leaves one address, but a closed account or GitHub
+// blocked at the hosting company leaves none. pin-bump.py sets both
+// together and only with --github-for-now; the test reads them together.
+const SecondHostIsGitHub = false
+
 // PinnedRelayRelease is the release tag the hashes below were built
 // for. The helper compares a relay's stated release with it (the
 // health report's `relay.older`).
