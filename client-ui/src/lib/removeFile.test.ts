@@ -218,7 +218,7 @@ describe('removeFile', () => {
         expect(calls).toEqual(['route:r1']);
     });
 
-    it('another relay\'s quarantined copies under this publisher keep it: removing the real file leaves their card', async () => {
+    it('another relay\'s quarantined copies under this publisher do not keep it: the engine keeps their card, the pin goes', async () => {
         const tree = buildPublisherTree(
             [route('r1', NT, 'NT'), route('r3', NT, 'RT', { needsNewFile: true })],
             [],
@@ -228,13 +228,24 @@ describe('removeFile', () => {
         const nt = tree.find((p) => p.displayName === 'NT')!;
         const { c, calls } = fakeContract();
         await removeFile(c, nt, tree, null);
-        expect(calls).toEqual(['route:r1']);
-        // The copies' card, removed on its own, takes the publisher when
-        // nothing else holds it.
+        // The publisher delete keeps r3 (its quarantine owner is RT:
+        // routestore DeletePublisher) and drops NT's pin, so no removed
+        // relay stays pinned once RT's file clears r3.
+        expect(calls).toEqual(['route:r1', `publisher:${NT}`]);
+        // The copies' card, removed on its own, asks for the publisher
+        // too; the engine has nothing left of it by then.
         const left = buildPublisherTree([route('r3', NT, 'RT', { needsNewFile: true })], [], [], () => '');
         const more = fakeContract();
         await removeFile(more.c, left[0], left, null);
         expect(more.calls).toEqual(['route:r3', `publisher:${NT}`]);
+    });
+
+    it('a live route of the publisher on another card still keeps it', async () => {
+        const tree = buildPublisherTree([route('r1', NT, 'NT'), route('r2', NT, 'NT old name')], [], [], () => '');
+        const nt = tree.find((p) => p.displayName === 'NT')!;
+        const { c, calls } = fakeContract();
+        await removeFile(c, nt, tree, null);
+        expect(calls).toEqual(['route:r1']);
     });
 
     it('a subscription with no publisher yet removes only the subscription', async () => {

@@ -207,6 +207,12 @@ func (a *StoreAdapter) LookupPublisher(fingerprint string) (importer.Pin, bool, 
 	if err != nil {
 		return importer.Pin{}, false, err
 	}
+	if row.Removed() {
+		// The person removed this publisher; the row is only kept for
+		// another relay's quarantined rows (routestore DeletePublisher).
+		// It pins nothing: its next file asks the trust question.
+		return importer.Pin{}, false, nil
+	}
 	return importer.Pin{
 		TrustLevel:    row.TrustLevel,
 		KeyStatus:     row.KeyStatus,
@@ -271,7 +277,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	}
 	// First-seen path keeps any existing FirstSeen; LookupPublisher would
 	// have caught a pinned row earlier. We always overwrite LastSeenBundle.
-	if existing, err := a.S.GetPublisher(p.Fingerprint); err == nil {
+	if existing, err := a.S.GetPublisher(p.Fingerprint); err == nil && !existing.Removed() {
 		pubRow.FirstSeen = existing.FirstSeen
 		pubRow.RevocationSources = existing.RevocationSources
 		if pubRow.TrustLevel == "" {
@@ -480,7 +486,7 @@ func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
 		return ""
 	}
 	old, err := a.S.GetPublisher(p.RotatedFrom)
-	if err != nil || old.TrustLevel == "revoked" || old.KeyStatus == "revoked" {
+	if err != nil || old.TrustLevel == "revoked" || old.KeyStatus == "revoked" || old.Removed() {
 		return ""
 	}
 	return p.RotatedFrom

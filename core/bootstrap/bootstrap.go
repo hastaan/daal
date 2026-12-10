@@ -74,7 +74,7 @@ func (p *Provider) PinTier1() error {
 	bucket := routestore.HourBucket(p.now())
 	pinOne := func(pub ed25519.PublicKey, displayName string) error {
 		fp := bundle.PublisherFingerprint(pub).Hex
-		if _, err := p.store.GetPublisher(fp); err == nil {
+		if row, err := p.store.GetPublisher(fp); err == nil && !row.Removed() {
 			return nil // already pinned
 		}
 		row := routestore.PublisherRow{

@@ -33,11 +33,15 @@ type Pin struct {
 	KeyStatus   string // active|rotated|compromised|revoked
 }
 
-// LookupPin returns the pin for fingerprint, with sql.ErrNoRows if unknown.
+// LookupPin returns the pin for fingerprint, with sql.ErrNoRows if
+// unknown or removed (routestore TrustLevelRemoved).
 func LookupPin(s *routestore.Store, fingerprint string) (Pin, error) {
 	row, err := s.GetPublisher(fingerprint)
 	if err != nil {
 		return Pin{}, err
+	}
+	if row.Removed() {
+		return Pin{}, sql.ErrNoRows
 	}
 	return Pin{
 		PublisherID: row.PublisherID,

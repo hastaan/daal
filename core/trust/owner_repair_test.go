@@ -511,6 +511,66 @@ func TestRepairRouteOwners_FieldDamage(t *testing.T) {
 	}
 }
 
+// G2 in the other order: on the Sony's store the person first removes
+// NT's card (Remove file: its own routes, then the publisher, since no
+// other card holds a live row of NT's), then imports RT's file. NT's pin
+// goes at once — an NT-signed file asks the trust question again — while
+// RT's quarantined rows, which still name NT, stay as RT's card. RT's
+// file removes them, and with them the last of NT: no pinned publisher
+// is left without a card.
+func TestRemoveFile_PublisherOfAnotherRelaysQuarantineLeavesNoPin(t *testing.T) {
+	stmts, ntFP, rtFP, _ := fieldDamage(t)
+	_, s := openLegacy(t, stmts...)
+	if quar, err := trust.RepairRouteOwners(s, ""); err != nil || len(quar) != 2 {
+		t.Fatalf("quarantined %v (%v)", quar, err)
+	}
+	a := &trust.StoreAdapter{S: s}
+	for _, id := range []string{"r1", "r2", "r4", "r5"} {
+		if err := s.DeleteRoute(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DeletePublisher(ntFP); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"r3", "r6"} {
+		if row, err := s.GetRoute(id); err != nil || !row.NeedsReimport || row.QuarantineOwner != rtFP {
+			t.Fatalf("RT's card lost %s: %+v %v", id, row, err)
+		}
+	}
+	if _, pinned, err := a.LookupPublisher(ntFP); err != nil || pinned {
+		t.Fatalf("NT still pinned after Remove file (%v)", err)
+	}
+	if _, err := trust.LookupPin(s, ntFP); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("LookupPin: %v", err)
+	}
+	if v, err := importer.ImportBytes(ntFixture(t), a, wordlists(), time.Now().UTC()); err != nil || v.Kind != importer.VerdictTrustPromptNeeded {
+		t.Fatalf("NT's file after its removal: %+v %v", v, err)
+	}
+
+	trustImport(t, a, rtFixture(t))
+	if _, err := s.GetPublisher(ntFP); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("NT's publisher outlived every row that named it: %v", err)
+	}
+	rows, _ := s.ListRoutes()
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	for _, r := range rows {
+		if r.PublisherID != rtFP || r.NeedsReimport {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if v, err := importer.ImportBytes(ntFixture(t), a, wordlists(), time.Now().UTC()); err != nil || v.Kind != importer.VerdictTrustPromptNeeded {
+		t.Fatalf("NT's file at the end: %+v %v", v, err)
+	}
+	// Trusted again, it is a pin like any other.
+	trustImport(t, a, ntFixture(t))
+	if p, err := s.GetPublisher(ntFP); err != nil || p.Removed() || p.TrustLevel != "tofu_friend" {
+		t.Fatalf("NT re-trusted: %+v %v", p, err)
+	}
+}
+
 // The relay whose rows were set aside renamed itself after the upgrade
 // (its operator changed the nickname; the file is re-signed). Its new
 // file still removes them: the repair recorded whose they are, not the

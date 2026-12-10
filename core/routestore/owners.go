@@ -186,8 +186,9 @@ FROM publishers ORDER BY publisher_id`)
 // the publisher the row names. So a save by the first relay — its
 // re-import, its automatic refresh — never removes the rows the repair
 // set aside for the second relay, and the second relay's file removes
-// them whatever its name is now. Live rows are never removed here.
-// Returns the keys removed.
+// them whatever its name is now. Live rows are never removed here. A
+// publisher the person removed (TrustLevelRemoved) that this leaves
+// with no row goes too. Returns the keys removed.
 func (s *Store) DeleteSuperseded(fp, prior string) ([]string, error) {
 	isSigner := func(pid string) bool {
 		return (fp != "" && strings.EqualFold(pid, fp)) || (prior != "" && strings.EqualFold(pid, prior))
@@ -224,6 +225,11 @@ func (s *Store) DeleteSuperseded(fp, prior string) ([]string, error) {
 		if err := deleteRouteTx(tx, id); err != nil {
 			return nil, err
 		}
+	}
+	// The publisher these rows were set aside under may be one the
+	// person removed (DeletePublisher kept it for them alone).
+	if err := dropRemovedPublishersTx(tx); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
