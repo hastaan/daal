@@ -8,8 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 
+	"daal/publisher/deploy/cloudinit"
 	"daal/publisher/deploy/health"
 	"daal/publisher/deploy/mgmt"
 	"daal/publisher/deploy/provider"
@@ -113,7 +116,13 @@ type HealthServer struct {
 	Error string `json:"error"`
 }
 
-// HealthReport is relay-health's stdout (contract D3).
+// HealthReport is relay-health's stdout (contract D3). Wave 3 added
+// the optional cert and relay members (specs/relay-v1.7.0.md §12):
+//
+//	"cert":  {"not_after_unix": N, "renews": bool, "source": "handshake"}
+//	"relay": {"release": "...", "pinned": "relay-vX.Y.Z", "older": bool}
+//
+// and each way may carry cert_not_after_unix (health.WayResult).
 type HealthReport struct {
 	V          int                `json:"v"`
 	CheckedAt  string             `json:"checked_at"`
@@ -121,6 +130,106 @@ type HealthReport struct {
 	Management *mgmt.MgmtHealth   `json:"management"`
 	Ways       []health.WayResult `json:"ways"`
 	Limits     []string           `json:"limits"`
+	// Wave 3 (specs/relay-v1.7.0.md §12). Both optional: an older
+	// caller ignores them, and each is absent when there is nothing true
+	// to say.
+	Cert  *HealthCert  `json:"cert,omitempty"`
+	Relay *HealthRelay `json:"relay,omitempty"`
+}
+
+// HealthCert is when the relay's data-plane certificate ends. The date
+// comes from the handshakes of the ways, only from a leaf whose key is
+// the pinned key, so it works for old relays too.
+type HealthCert struct {
+	NotAfterUnix int64 `json:"not_after_unix"`
+	// Renews is /identity's renews_cert; false when not stated.
+	Renews bool `json:"renews"`
+	// Source is always "handshake" today.
+	Source string `json:"source"`
+}
+
+// HealthRelay is the relay's stated release next to the one this helper
+// builds relays from.
+type HealthRelay struct {
+	// Release is /identity's relay_release; empty when not stated.
+	Release string `json:"release"`
+	Pinned  string `json:"pinned"`
+	// Older is true when Release (empty counts as relay-v1.6.0) is
+	// earlier than Pinned. "tree" and anything that is not
+	// relay-vX.Y.Z give false.
+	Older bool `json:"older"`
+}
+
+// healthCert is the earliest pinned NotAfter over the ways that
+// answered, or nil when no way answered with the pin.
+func healthCert(ways []health.WayResult, id *mgmt.RelayIdentity) *HealthCert {
+	var earliest int64
+	for _, w := range ways {
+		if w.State != health.WayAnswers || w.CertNotAfterUnix <= 0 {
+			continue
+		}
+		if earliest == 0 || w.CertNotAfterUnix < earliest {
+			earliest = w.CertNotAfterUnix
+		}
+	}
+	if earliest == 0 {
+		return nil
+	}
+	return &HealthCert{NotAfterUnix: earliest, Renews: id != nil && id.RenewsCert, Source: "handshake"}
+}
+
+// healthRelay is nil when /identity could not be read: then nothing is
+// known about the release, and a guess is not made.
+func healthRelay(id *mgmt.RelayIdentity, pinned string) *HealthRelay {
+	if id == nil {
+		return nil
+	}
+	return &HealthRelay{Release: id.RelayRelease, Pinned: pinned, Older: relayReleaseOlder(id.RelayRelease, pinned)}
+}
+
+// relayReleaseOlder compares relay-vX.Y.Z tags. An empty stated release
+// is relay-v1.6.0, the last release that did not state one.
+func relayReleaseOlder(stated, pinned string) bool {
+	if stated == "" {
+		stated = "relay-v1.6.0"
+	}
+	a, ok := parseRelayRelease(stated)
+	if !ok {
+		return false
+	}
+	b, ok := parseRelayRelease(pinned)
+	if !ok {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+func parseRelayRelease(tag string) ([3]int, bool) {
+	var v [3]int
+	rest, ok := strings.CutPrefix(tag, "relay-v")
+	if !ok {
+		return v, false
+	}
+	parts := strings.Split(rest, ".")
+	if len(parts) != 3 {
+		return v, false
+	}
+	for i, p := range parts {
+		if p == "" || len(p) > 6 || (len(p) > 1 && p[0] == '0') {
+			return v, false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || strconv.Itoa(n) != p {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
 }
 
 // Honest limits, always stated.
@@ -217,6 +326,8 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 		}
 	}
 	rep.Ways = healthProbeWays(ctx, rec.PublicIP, ways, health.WayProbeOpts{CoverSNI: coverSNI, CertPin: pin, Timeout: *timeout})
+	rep.Cert = healthCert(rep.Ways, rep.Management.Identity)
+	rep.Relay = healthRelay(rep.Management.Identity, cloudinit.PinnedRelayRelease)
 	if anyUDP {
 		rep.Limits = append(rep.Limits, LimitUDPNotTested)
 	}

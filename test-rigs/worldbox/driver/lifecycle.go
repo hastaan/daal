@@ -270,6 +270,12 @@ func (rc *RunCtx) MgmtProbe(reqs []MgmtReq) (map[string]MgmtAns, error) {
 			if i < len(reqs) {
 				q = reqs[i]
 			}
+			// Tokens stay out of the evidence (they are short-lived and
+			// signed by a throwaway key, but a token is a token).
+			a.Presented = ""
+			if strings.HasPrefix(q.Token, "raw:") {
+				q.Token = "raw:(not recorded)"
+			}
 			line, _ := json.Marshal(map[string]any{"request": q, "answer": a})
 			f.Write(append(line, '\n'))
 		}

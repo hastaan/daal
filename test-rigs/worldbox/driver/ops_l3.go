@@ -221,8 +221,16 @@ func opL3(rc *RunCtx) {
 			case perr != nil:
 				problems = append(problems, perr.Error())
 			default:
-				if name != rc.Rec.CoverSNI {
-					problems = append(problems, fmt.Sprintf("the new file's naive route verifies and presents %q; the relay's cover host is %q", name, rc.Rec.CoverSNI))
+				// A relay with a site name (wave 3) keeps naive on that
+				// name through every cover move: its certificate follows
+				// the site name, not the cover host. An old-template
+				// relay's follows the cover host (old_template.go).
+				want, what, tp := naiveNameWant(rc.oldTemplate, rc.Rec)
+				if tp != "" {
+					problems = append(problems, tp)
+				}
+				if name != want {
+					problems = append(problems, fmt.Sprintf("the new file's naive route verifies and presents %q; the relay's %s is %q", name, what, want))
 				}
 				if name == rc.PreL2.CoverSNI {
 					problems = append(problems, "that is the cover host the operator rotated AWAY from")
@@ -232,7 +240,7 @@ func opL3(rc *RunCtx) {
 				}
 			}
 			rc.R.Add("naive", phase, "after-l2.new-file.presents_current_cover_host", Pass, got(len(problems) == 0, Pass, Fail), strings.Join(problems, "; "),
-				map[string]any{"server_name": name, "cover_host_now": rc.Rec.CoverSNI, "cover_host_before_l2": rc.PreL2.CoverSNI, "certificate_dns": cert.DNS}, t0)
+				map[string]any{"server_name": name, "site_name": rc.Rec.SiteName, "cover_host_now": rc.Rec.CoverSNI, "cover_host_before_l2": rc.PreL2.CoverSNI, "certificate_dns": cert.DNS}, t0)
 		}
 		if armed {
 			fc.noNewFile("l3-pre-l2", "after-l2.address-blocked", fams, rc.PreL2.Pack)

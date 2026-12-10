@@ -197,3 +197,26 @@ func TestSingBoxConfig_EveryInboundFollowsTheFamilySet(t *testing.T) {
 		}
 	}
 }
+
+// RELAY-LOGS: the first-boot sing-box config logs at fatal only. At
+// info and at error sing-box 1.13.12 writes the phone's address.
+func TestSingBoxConfig_LogsAtFatalOnly(t *testing.T) {
+	for _, fams := range [][]string{nil, {"vless-reality"}, {"websocket-tls", "naive"}, {"hysteria2", "tuic"}} {
+		body := SingBoxConfigForFamilies("mirror.example-host.net", fams)
+		var doc struct {
+			Log *struct {
+				Level     string `json:"level"`
+				Timestamp *bool  `json:"timestamp"`
+			} `json:"log"`
+		}
+		if err := json.Unmarshal([]byte(body), &doc); err != nil {
+			t.Fatalf("%v: not JSON: %v", fams, err)
+		}
+		if doc.Log == nil || doc.Log.Level != "fatal" {
+			t.Errorf("%v: log block %+v, want level fatal", fams, doc.Log)
+		}
+		if doc.Log != nil && (doc.Log.Timestamp == nil || *doc.Log.Timestamp) {
+			t.Errorf("%v: log.timestamp must be false", fams)
+		}
+	}
+}

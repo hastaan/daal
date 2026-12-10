@@ -71,6 +71,7 @@ func newTestServer(t *testing.T) (*server, ed25519.PublicKey, ed25519.PrivateKey
 	srv.realityPubPath = filepath.Join(tmp, "reality.pub")
 	srv.tlsCertPath = filepath.Join(tmp, "tls-cert.pem")
 	srv.coverSNIPath = filepath.Join(tmp, "cover-sni")
+	srv.tlsRootPath = filepath.Join(tmp, "tls-root.pem")
 	srv.now = func() time.Time { return time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC) }
 	return srv, pub, priv, configPath
 }

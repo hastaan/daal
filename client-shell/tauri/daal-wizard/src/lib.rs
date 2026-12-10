@@ -40,6 +40,8 @@ pub mod device_custody;
 // backends. It is the ONE place this crate opens a socket; everything
 // else reaches the network through the `daal-deploy` subprocess.
 pub mod freshness;
+// The hello switch of a relay with a site name (specs/relay-v1.7.0.md).
+pub mod hello_name;
 pub mod hosting_account;
 pub mod keystore;
 // `modifiers_i18n` is gone. It guarded 11 `wizard.modifiers.*` keys in
@@ -85,6 +87,8 @@ pub mod restore_settle;
 pub mod setup_recovery;
 // "Links for other apps": share links for one person.
 pub mod share_links;
+#[cfg(test)]
+mod hello_name_tests;
 #[cfg(test)]
 mod publisher_alone_tests;
 pub mod staging;

@@ -297,8 +297,9 @@ type ServerInfo struct {
 	PublicIP   net.IP
 	PublicIPv6 net.IP
 	Labels     map[string]string
-	// RootPassword is only populated by rebuild responses. It is
-	// kept in-memory for diagnostics during provisioning and must
-	// never be serialized into OperatorRecord.
-	RootPassword string
+	// There is deliberately no root password here. A rebuild answer
+	// carries one; it used to be kept for the SSH log viewer, which
+	// would send it to whatever answered on port 22 (TW-15ab). The
+	// viewer now uses the one-shot key only, so the password is not
+	// kept at all.
 }

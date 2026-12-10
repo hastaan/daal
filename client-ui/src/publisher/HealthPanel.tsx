@@ -14,8 +14,8 @@ import type { BadgeTone } from '../design/primitives';
 import { formatTime } from '../lib/format';
 import type { RelayHealth } from './wizardCommands';
 import type { Failure } from './failureText';
-import { healthIsFresh, healthLines, renderLine } from './relayHealth';
-import type { HealthLine } from './relayHealth';
+import { CERT_FIX, certAndReleaseDetails, certLine, healthIsFresh, healthLines, renderLine } from './relayHealth';
+import type { CertFix, HealthLine } from './relayHealth';
 import { num, useDeviceT, useLocale } from './ui';
 
 const SUB: React.CSSProperties = { fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 };
@@ -88,6 +88,9 @@ export function HealthPanel({
     onCheck,
     onRenew,
     bannerKey,
+    onCertFix,
+    certHeals = false,
+    certFix = CERT_FIX,
 }: {
     t: (k: string) => string;
     health: RelayHealth | null;
@@ -101,6 +104,20 @@ export function HealthPanel({
     onRenew?: () => void;
     /** The key of the renew banner above the card, when it shows. */
     bannerKey?: string;
+    /** CERT-90D: opens "Change the disguise" for a certificate that ends.
+     *  Offered only when that renews it for people (`certFix`) and
+     *  `certHeals`. */
+    onCertFix?: () => void;
+    /** People's apps learn a disguise change by themselves (the pack
+     *  names a refresh address, or the GitHub note covers everyone): the
+     *  test the disguise confirm uses for its "nobody needs a new file"
+     *  line. Without it the change costs the main way for everyone who
+     *  holds a file, so the card offers no button (review W3-3C-R3).
+     *  Details still names the disguise change as the fix: under outcome
+     *  A a new file alone does not renew it (review W3-REP-APP-1). */
+    certHeals?: boolean;
+    /** A parameter only so both outcomes can be tested. */
+    certFix?: CertFix;
 }) {
     const locale = useLocale();
     const dt = useDeviceT(t);
@@ -109,6 +126,16 @@ export function HealthPanel({
     const stale = health ? !healthIsFresh(health, now) : false;
     const b = health ? BADGE[health.overall] : BADGE.unknown;
     const showRenew = !!onRenew && !!health && ((health.people_missing ?? 0) > 0 || health.everyone_missing === true);
+    // The certificate line shows whatever the badge says: a relay that
+    // works today loses a way on the date (CERT-90D).
+    const cert = certLine(health, now);
+    const certText = cert ? t(cert.key).replace('{days}', num(locale, cert.days)) : '';
+    const fixable = certFix === 'disguise' && certHeals;
+    // Details follows the outcome, not the button. Under outcome A a new
+    // file carries the same certificate, so "people need a new file"
+    // would be a false fix; the disguise change renews it, and its
+    // confirm shows who then needs a file (review W3-REP-APP-1).
+    const more = certAndReleaseDetails(health, now, certFix);
     return (
         <Card>
             <div style={{ display: 'grid', gap: 8 }} data-testid="health-panel">
@@ -153,6 +180,42 @@ export function HealthPanel({
                     </ul>
                 )}
 
+                {cert && (
+                    <div data-testid="health-cert" style={{ display: 'grid', gap: 2 }}>
+                        <ul style={LIST}>
+                            <li style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.5 }}>
+                                <span style={{ display: 'inline-flex', paddingBlockStart: 1, flexShrink: 0 }}>
+                                    <StateIcon state="bad" size={16} />
+                                </span>
+                                <span style={{ color: 'var(--fg)' }}>{certText}</span>
+                            </li>
+                        </ul>
+                        {fixable && onCertFix && (
+                            <div>
+                                <button
+                                    type="button"
+                                    onClick={onCertFix}
+                                    data-button="cert-fix"
+                                    style={{
+                                        appearance: 'none',
+                                        background: 'transparent',
+                                        border: 0,
+                                        padding: '10px 4px',
+                                        minHeight: 44,
+                                        color: 'var(--gold-warm)',
+                                        font: 'inherit',
+                                        fontSize: 14,
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    {t('pub.danger.rotate_tls.title')}
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+
                 {showRenew && (
                     <div>
                         <button
@@ -188,6 +251,15 @@ export function HealthPanel({
                                     <LineRow key={i} t={t} l={l} />
                                 ))}
                             </ul>
+                        )}
+                        {more.length > 0 && (
+                            <div style={{ display: 'grid', gap: 4 }} data-testid="health-cert-details">
+                                {more.map((m) => (
+                                    <div key={m.key} style={SUB}>
+                                        {m.n == null ? t(m.key) : t(m.key).replace('{days}', num(locale, m.n))}
+                                    </div>
+                                ))}
+                            </div>
                         )}
                         {/* L9: the one Details line of a changed key. */}
                         {lines.some((l) => l.key === 'pub.health.keys_changed') && (

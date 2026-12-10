@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# A fake "gh" for the release script tests. It keeps a pretend GitHub in
+# the folder FAKE_GH_STATE and never touches the network:
+#
+#   $FAKE_GH_STATE/<owner>/<name>/commits/<sha>        a commit GitHub has
+#   $FAKE_GH_STATE/<owner>/<name>/tags/<tag>           file holding the commit the tag is on
+#   $FAKE_GH_STATE/<owner>/<name>/releases/<tag>/<f>   a published file
+#   $FAKE_GH_STATE/<owner>/<name>/releases/<tag>/.draft the release is a draft
+#                                                      (left by a stopped create)
+#   $FAKE_GH_STATE/calls.log                           one line per call
+#
+# It answers the calls tools/release/publish.sh makes, the way gh 2.x
+# does, and runs --jq through jq on the same JSON GitHub would send.
+# The overwrite flag is never expected: it is logged and the call fails.
+set -euo pipefail
+: "${FAKE_GH_STATE:?FAKE_GH_STATE is not set: refusing to act as gh}"
+echo "gh $*" >> "$FAKE_GH_STATE/calls.log"
+
+for a in "$@"; do
+  if [[ "$a" == "--clobber" ]]; then
+    echo "OVERWRITE-FLAG gh $*" >> "$FAKE_GH_STATE/calls.log"
+    echo "fake-gh: the overwrite flag was passed" >&2
+    exit 9
+  fi
+done
+
+repo="" jq_expr="" json="" pattern="" dir="" target="" notes_file=""
+positional=()
+cmd1="${1:-}"; cmd2="${2:-}"
+shift 2 || true
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo|-R) repo="$2"; shift 2 ;;
+    --jq|-q) jq_expr="$2"; shift 2 ;;
+    --json) json="$2"; shift 2 ;;
+    --pattern|-p) pattern="$2"; shift 2 ;;
+    --dir|-D) dir="$2"; shift 2 ;;
+    --target) target="$2"; shift 2 ;;
+    --title|-t) shift 2 ;;
+    --notes-file|-F) notes_file="$2"; shift 2 ;;
+    --notes|-n) shift 2 ;;
+    -*) echo "fake-gh: unknown flag $1" >&2; exit 2 ;;
+    *) positional+=("$1"); shift ;;
+  esac
+done
+
+out_json() {
+  if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr"; else cat; fi
+}
+
+if [[ "$cmd1" == "api" ]]; then
+  path="$cmd2"
+  if [[ "$path" =~ ^repos/([^/]+/[^/]+)/git/matching-refs/tags/(.+)$ ]]; then
+    r="$FAKE_GH_STATE/${BASH_REMATCH[1]}"; prefix="${BASH_REMATCH[2]}"
+    {
+      echo "["
+      first=1
+      if [[ -d "$r/tags" ]]; then
+        for t in "$r"/tags/*; do
+          [[ -e "$t" ]] || continue
+          n="$(basename "$t")"
+          [[ "$n" == "$prefix"* ]] || continue
+          [[ "$first" -eq 1 ]] || echo ","
+          first=0
+          printf '{"ref":"refs/tags/%s","object":{"sha":"%s","type":"commit"}}' "$n" "$(cat "$t")"
+        done
+      fi
+      echo "]"
+    } | out_json
+    exit 0
+  fi
+  if [[ "$path" =~ ^repos/([^/]+/[^/]+)/commits/(.+)$ ]]; then
+    r="$FAKE_GH_STATE/${BASH_REMATCH[1]}"; ref="${BASH_REMATCH[2]}"
+    if [[ -f "$r/commits/$ref" ]]; then
+      printf '{"sha":"%s"}' "$ref" | out_json
+      exit 0
+    fi
+    if [[ -f "$r/tags/$ref" ]]; then
+      printf '{"sha":"%s"}' "$(cat "$r/tags/$ref")" | out_json
+      exit 0
+    fi
+    echo "gh: No commit found for SHA: $ref (HTTP 422)" >&2
+    exit 1
+  fi
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+fi
+
+[[ "$cmd1" == "release" ]] || { echo "fake-gh: unsupported command $cmd1 $cmd2" >&2; exit 2; }
+[[ -n "$repo" ]] || { echo "fake-gh: every call must name --repo" >&2; exit 2; }
+tag="${positional[0]:-}"
+r="$FAKE_GH_STATE/$repo"
+rel="$r/releases/$tag"
+
+case "$cmd2" in
+  view)
+    [[ -d "$rel" ]] || { echo "release not found" >&2; exit 1; }
+    if [[ -n "$json" ]]; then
+      {
+        draft=false
+        [[ ! -e "$rel/.draft" ]] || draft=true
+        printf '{"isDraft":%s,"tagName":"%s","assets":[' "$draft" "$tag"
+        first=1
+        for f in "$rel"/*; do
+          [[ -e "$f" ]] || continue
+          [[ "$first" -eq 1 ]] || printf ','
+          first=0
+          printf '{"name":"%s","size":%s}' "$(basename "$f")" "$(stat -c %s "$f")"
+        done
+        printf ']}\n'
+      } | out_json
+    fi
+    ;;
+  download)
+    [[ -d "$rel" ]] || { echo "release not found" >&2; exit 1; }
+    [[ -f "$rel/$pattern" ]] || { echo "no assets match the file pattern" >&2; exit 1; }
+    dir="${dir:-.}"
+    [[ ! -e "$dir/$pattern" ]] || { echo "$dir/$pattern already exists" >&2; exit 1; }
+    cp "$rel/$pattern" "$dir/$pattern"
+    ;;
+  create)
+    [[ ! -d "$rel" ]] || { echo "HTTP 422: Validation Failed (Release.tag_name already_exists)" >&2; exit 1; }
+    if [[ -f "$r/tags/$tag" ]]; then
+      : # an existing tag is used as it is, like GitHub does
+    else
+      [[ -n "$target" && -f "$r/commits/$target" ]] || { echo "HTTP 422: target_commitish is invalid" >&2; exit 1; }
+      mkdir -p "$r/tags"
+      echo "$target" > "$r/tags/$tag"
+    fi
+    mkdir -p "$rel"
+    [[ -z "$notes_file" ]] || cp "$notes_file" "$r/releases/.notes-$tag"
+    for f in "${positional[@]:1}"; do cp "$f" "$rel/"; done
+    ;;
+  upload)
+    [[ -d "$rel" ]] || { echo "release not found" >&2; exit 1; }
+    for f in "${positional[@]:1}"; do
+      if [[ -e "$rel/$(basename "$f")" ]]; then
+        echo "HTTP 422: Validation Failed (ReleaseAsset.name already_exists)" >&2
+        exit 1
+      fi
+    done
+    for f in "${positional[@]:1}"; do cp "$f" "$rel/"; done
+    ;;
+  *) echo "fake-gh: unsupported release $cmd2" >&2; exit 2 ;;
+esac

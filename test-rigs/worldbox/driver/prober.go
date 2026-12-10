@@ -17,6 +17,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -26,7 +28,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -273,16 +278,40 @@ type FaceTLS struct {
 	NotBefore string   `json:"not_before,omitempty"`
 	NotAfter  string   `json:"not_after,omitempty"`
 	HTTP      string   `json:"http,omitempty"` // first lines of the answer to GET / over this TLS
+	// H2: when the port chose h2, what it answers in HTTP/2 (naive's
+	// port): GET / and a CONNECT with no credentials, status and the
+	// headers a stranger sees. H2ConnectStatus is the CONNECT's status
+	// (0: no answer); a 2xx would be an open proxy.
+	H2              string `json:"h2,omitempty"`
+	H2ConnectStatus int    `json:"h2_connect_status,omitempty"`
+}
+
+// FaceProbe is one more thing a scanner sends over TLS to a port that
+// speaks HTTP/1.1 or nothing: HEAD /, a path that is not there, and
+// bytes that are not HTTP at all. Ms is how long until the port
+// answered or closed (a scanner times a failure as much as it reads it).
+type FaceProbe struct {
+	SNI    string `json:"sni"`
+	What   string `json:"what"`
+	Answer string `json:"answer,omitempty"`
+	Closed bool   `json:"closed"`
+	Ms     int64  `json:"ms"`
 }
 
 // FaceResult is what a stranger learns from one port.
 type FaceResult struct {
-	Port    int       `json:"port"`
-	Open    bool      `json:"open"`
-	Banner  string    `json:"banner,omitempty"`     // bytes the port sent before we said anything
-	Plain   string    `json:"plain_http,omitempty"` // answer to a plain-text GET /
-	TLS     []FaceTLS `json:"tls,omitempty"`
-	Markers []string  `json:"markers,omitempty"` // Daal-specific strings seen anywhere above
+	Port int `json:"port"`
+	// Proto: "udp" for the QUIC look at a UDP port (wb-quicface);
+	// empty means TCP.
+	Proto  string    `json:"proto,omitempty"`
+	Open   bool      `json:"open"`
+	Banner string    `json:"banner,omitempty"`     // bytes the port sent before we said anything
+	Plain  string    `json:"plain_http,omitempty"` // answer to a plain-text GET /
+	TLS    []FaceTLS `json:"tls,omitempty"`
+	// Probes: HEAD /, GET /x and 16 random bytes over TLS with the last
+	// name that completed a handshake, on a port that did not choose h2.
+	Probes  []FaceProbe `json:"probes,omitempty"`
+	Markers []string    `json:"markers,omitempty"` // Daal-specific strings seen anywhere above
 	// Software: names of proxy software or its stack seen (recorded,
 	// not judged: "golang" in a Go server's error page is common).
 	Software []string `json:"software,omitempty"`
@@ -331,8 +360,16 @@ func faceOne(host string, t FaceTarget) FaceResult {
 		res.Plain = printable(readSome(c, 2*time.Second, 512))
 		c.Close()
 	}
+	deep, h1 := "", false
 	for _, sni := range t.SNIs {
-		res.TLS = append(res.TLS, faceTLS(dial, host, sni))
+		ft := faceTLS(dial, host, sni)
+		res.TLS = append(res.TLS, ft)
+		if ft.OK {
+			deep, h1 = sni, ft.ALPN != "h2"
+		}
+	}
+	if h1 {
+		res.Probes = faceProbes(dial, host, deep)
 	}
 	var all bytes.Buffer
 	j, _ := json.Marshal(res)
@@ -383,9 +420,130 @@ func faceTLS(dial func() (net.Conn, error), host, sni string) FaceTLS {
 		_, _ = tc.Write([]byte("GET / HTTP/1.1\r\nHost: " + hostHdr + "\r\nConnection: close\r\n\r\n"))
 		out.HTTP = printable(readSome(tc, 2*time.Second, 512))
 	} else {
-		out.HTTP = "(h2 negotiated; not spoken)"
+		hostHdr := sni
+		if hostHdr == "" {
+			hostHdr = host
+		}
+		out.H2, out.H2ConnectStatus = faceH2(tc, hostHdr)
 	}
 	return out
+}
+
+// faceH2 speaks HTTP/2 on a TLS connection that chose h2, as a scanner
+// would: GET /, then CONNECT to an unrelated site with no credentials.
+// It returns status lines and the headers a stranger sees, and the
+// CONNECT's status.
+func faceH2(tc *tls.Conn, host string) (string, int) {
+	used := false
+	tr := &http.Transport{
+		ForceAttemptHTTP2: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			if used {
+				return nil, errors.New("one connection only")
+			}
+			used = true
+			return tc, nil
+		},
+	}
+	defer tr.CloseIdleConnections()
+	cl := &http.Client{Transport: tr, Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var b strings.Builder
+	show := func(what string, resp *http.Response, err error) int {
+		if err != nil {
+			fmt.Fprintf(&b, "%s: %v\n", what, err)
+			return 0
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		fmt.Fprintf(&b, "%s: %s %s\n", what, resp.Proto, resp.Status)
+		keys := make([]string, 0, len(resp.Header))
+		for k := range resp.Header {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(resp.Header[k], ", "))
+		}
+		if len(body) > 0 {
+			b.WriteString(printable(body) + "\n")
+		}
+		return resp.StatusCode
+	}
+	resp, err := cl.Get("https://" + host + "/")
+	show("GET /", resp, err)
+	// CONNECT rides the same connection (same URL host); :authority is
+	// the target, taken from req.Host.
+	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Scheme: "https", Host: host}, Host: "www.example.org:443", Header: http.Header{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resp, err = tr.RoundTrip(req.WithContext(ctx))
+	st := show("CONNECT www.example.org:443", resp, err)
+	return b.String(), st
+}
+
+// faceProbes sends what a scanner sends after GET /: HEAD /, a path
+// that is not there, and 16 random bytes, each on a fresh TLS
+// connection with the given name.
+func faceProbes(dial func() (net.Conn, error), host, sni string) []FaceProbe {
+	hostHdr := sni
+	if hostHdr == "" {
+		hostHdr = host
+	}
+	junk := make([]byte, 16)
+	_, _ = rand.Read(junk)
+	var out []FaceProbe
+	for _, p := range []struct {
+		what string
+		send []byte
+	}{
+		{"HEAD /", []byte("HEAD / HTTP/1.1\r\nHost: " + hostHdr + "\r\nConnection: close\r\n\r\n")},
+		{"GET /x", []byte("GET /x HTTP/1.1\r\nHost: " + hostHdr + "\r\nConnection: close\r\n\r\n")},
+		{"16 random bytes", junk},
+	} {
+		fp := FaceProbe{SNI: sni, What: p.what}
+		c, err := dial()
+		if err != nil {
+			fp.Answer = err.Error()
+			out = append(out, fp)
+			continue
+		}
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		tc := tls.Client(c, &tls.Config{ServerName: sni, InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		if err := tc.Handshake(); err != nil {
+			fp.Answer = "handshake: " + err.Error()
+			c.Close()
+			out = append(out, fp)
+			continue
+		}
+		t0 := time.Now()
+		_, _ = tc.Write(p.send)
+		ans, closed := readUntilClose(tc, 3*time.Second, 512)
+		fp.Ms, fp.Answer, fp.Closed = time.Since(t0).Milliseconds(), printable(ans), closed
+		c.Close()
+		out = append(out, fp)
+	}
+	return out
+}
+
+// readUntilClose reads until the peer closes, max bytes arrive, or d
+// passes. closed is true when the peer ended the connection.
+func readUntilClose(c net.Conn, d time.Duration, max int) ([]byte, bool) {
+	_ = c.SetReadDeadline(time.Now().Add(d))
+	var got []byte
+	buf := make([]byte, 512)
+	for len(got) < max {
+		n, err := c.Read(buf)
+		got = append(got, buf[:n]...)
+		if err != nil {
+			var ne net.Error
+			return got, !(errors.As(err, &ne) && ne.Timeout())
+		}
+	}
+	if len(got) > max {
+		got = got[:max]
+	}
+	return got, false
 }
 
 func ipStrings(c *x509.Certificate) []string {

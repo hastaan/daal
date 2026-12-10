@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# A fake "go" for the release script tests (GO_BIN=.../fake-go): "build"
+# writes a small file that holds the package folder, the -ldflags and the
+# Go settings it saw, so the tests can see what the script asked for
+# without compiling anything.
+set -euo pipefail
+case "${1:-}" in
+  build)
+    shift
+    out="" ldflags=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -ldflags=*) ldflags="${1#-ldflags=}"; shift ;;
+        *) shift ;;
+      esac
+    done
+    [[ -n "$out" ]] || { echo "fake-go: no -o" >&2; exit 2; }
+    printf 'fake program %s ldflags=%s goflags=%s gowork=%s gotoolchain=%s\n' "$(basename "$PWD")" "$ldflags" \
+      "${GOFLAGS-unset}" "${GOWORK-unset}" "${GOTOOLCHAIN-unset}" > "$out"
+    ;;
+  env)
+    # Like "go env NAME..." with no go env file: one line per name.
+    shift
+    for k in "$@"; do
+      case "$k" in
+        # FAKE_GO_ENV_FILE_GOFLAGS stands for a GOFLAGS set with "go env -w".
+        GOFLAGS) echo "${GOFLAGS:-${FAKE_GO_ENV_FILE_GOFLAGS:-}}" ;;
+        GOWORK) echo "${GOWORK:-}" ;;
+        GOTOOLCHAIN) echo "${GOTOOLCHAIN:-auto}" ;;
+        *) echo "fake-go: env $k is not faked" >&2; exit 2 ;;
+      esac
+    done
+    ;;
+  version)
+    if [[ "${2:-}" == "-m" ]]; then
+      echo "${3:-}: go0.0-fake"
+    else
+      echo "go version go0.0-fake linux/amd64"
+    fi
+    ;;
+  *) echo "fake-go: unsupported ${1:-}" >&2; exit 2 ;;
+esac

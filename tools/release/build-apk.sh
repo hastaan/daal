@@ -1412,7 +1412,10 @@ EOF
              "$ROOT/publisher/deploy/cli/cli.go")"
   mkdir -p "$L/h/arm64-v8a"
   local markers='tag_tried
-keep-fip-id'
+keep-fip-id
+hello-name
+E_HELLO_NAME_INVALID
+site_name'
   { printf '%s\n' "$pins"; printf '%s\n' "$verbs"; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect ok   "a helper with every pin, verb and marker: passes" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
@@ -1420,6 +1423,10 @@ keep-fip-id'
   expect fail "a helper from before wave 2 (no keep-fip-id): refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
   expect ok   "  ... and it names the marker" grep -q "has no keep-fip-id" "$tmp/out.txt"
+  { printf '%s\n' "$pins"; printf '%s\n' "$verbs"; printf 'tag_tried\nkeep-fip-id\n'; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper from before wave 3 (no hello-name): refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the marker" grep -q "has no hello-name" "$tmp/out.txt"
   { printf '%s\n' "$pins"; printf '%s\n' "$verbs" | grep -vx 'users-share-links'; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect fail "a helper without the users-share-links verb: refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"

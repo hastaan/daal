@@ -50,8 +50,9 @@
 //	                             never keeps claiming an address the
 //	                             provider has handed back to the pool.
 //
-// Adding a TENTH route requires a supplement amendment; the invariant
-// is enforced by TestExactlyNRoutes (n=9) in main_test.go. The two
+// /identity and /cdn came later; the surface is now eleven routes.
+// Adding a TWELFTH route requires a supplement amendment; the invariant
+// is enforced by TestExactlyNRoutes (n=11) in main_test.go. The two
 // address routes were added by the Wave-3c L3 work, which the pinned
 // contract requires; specs/daal-relay-mgmt-v1.md §4 needs the matching
 // amendment.
@@ -105,6 +106,14 @@ const (
 	minMgmtPort = 10000
 	maxMgmtPort = 65000
 )
+
+// relayRelease is the relay release this program was built for. The
+// release build sets it with -ldflags "-X main.relayRelease=relay-v1.7.0"
+// (tools/release). Any other build says "tree". /identity states it, so
+// the publisher can tell a relay that runs older programs without a
+// guess (specs/relay-v1.7.0.md §1, §4). A relay whose program predates
+// this variable states nothing, which means relay-v1.6.0 or older.
+var relayRelease = "tree"
 
 // configPaths defines the on-box file layout. Cloud-init writes
 // these at provision time; this binary reads them at startup.
@@ -182,11 +191,19 @@ func run(paths configPaths) error {
 	if err != nil {
 		return fmt.Errorf("mgmt certificate: %w", err)
 	}
-	httpSrv := &http.Server{
-		Addr:      ":" + strconv.Itoa(port),
-		Handler:   srv.routes(),
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
-	}
+	httpSrv := srv.httpServer(":"+strconv.Itoa(port), cert)
+	// The files the 1.7.0 additions read and write: spent tokens
+	// (nonces.go), the anchor, the kept root and the renewal seam
+	// (certrenew.go). Set here and not in newServer, so a unit test never
+	// reads or writes outside its temporary folder.
+	srv.nonceStatePath = defaultNonceStatePath
+	srv.tlsAnchorPath = defaultTLSAnchorPath
+	srv.tlsRootPath = defaultTLSRootPath
+	srv.certRenewSeamPath = defaultCertRenewSeamPath
+	srv.loadNonceState()
+	// The certificate renews itself (certrenew.go). Serve mode only: the
+	// -reapply-addresses boot run exits before this.
+	go srv.certRenewLoop(nil)
 	// State the address-binding verdict once, at startup, into the
 	// journal. /health carries it too, but the journal is the only
 	// record that survives a box the publisher cannot reach, and "this
@@ -294,6 +311,29 @@ type server struct {
 	// consumeAddressNonce.
 	nonceMu        sync.Mutex
 	seenAddrNonces map[string]int64
+	// nonceStatePath is where the set is kept across a restart
+	// (nonces.go). Empty: memory only, which is what newServer gives a
+	// test. nonceSaveFailed remembers that a failed write was already
+	// reported. Both are guarded by nonceMu.
+	nonceStatePath  string
+	nonceSaveFailed bool
+
+	// tlsAnchorPath is the long-lived anchor some relays hold beside
+	// the data-plane certificate; tlsRootPath keeps the certificate
+	// phones were handed once the served one has been renewed;
+	// certRenewSeamPath is the renewal test seam. See certrenew.go.
+	tlsAnchorPath     string
+	tlsRootPath       string
+	certRenewSeamPath string
+	// certRenewErr is the outcome of the last renewal check, nil before
+	// the first. Guarded by cfgMu. While it is set, /identity does not
+	// state renews_cert.
+	certRenewErr error
+
+	// logf writes one line to the journal. sleep waits, or returns false
+	// when stop is closed. Both are seams for tests.
+	logf  func(format string, args ...any)
+	sleep func(d time.Duration, stop <-chan struct{}) bool
 }
 
 // maxSeenAddrNonces bounds the replay cache.
@@ -333,13 +373,13 @@ const maxSeenAddrNonces = 4096
 // started with the two address verbs and now guards every op
 // singleUseOp names.
 //
-// LIMITS. The set is in memory and is not persisted, so single use
-// holds for the life of this process only. That used to be the whole
-// defence against a replay with a different body; it no longer is — a
-// v2 token signs the method, the path and the body's digest
-// (tokenSigningInput), so after a restart a captured token can at most
-// repeat the identical request once more until its timestamp leaves the
-// accept window. And the nonce is consumed as soon as the token
+// LIMITS. A relay-v1.7.0 program keeps the set on disk (nonces.go), so
+// single use holds across a restart too. Older programs kept it in memory
+// only; there a captured token can, after a restart, repeat the identical
+// request once more until its timestamp leaves the accept window (a v2
+// token signs the method, the path and the body's digest, so never a
+// different request). If the file cannot be written the set stays in
+// memory and that older limit applies. And the nonce is consumed as soon as the token
 // verifies, before the handler parses the body, so a request rejected
 // with 400/405/500 has still spent its token. Both are stated in the
 // spec (§3, §4.8).
@@ -371,6 +411,7 @@ func (s *server) consumeAddressNonce(nonce string, ts int64) bool {
 		delete(s.seenAddrNonces, oldestK)
 	}
 	s.seenAddrNonces[nonce] = ts
+	s.persistNoncesLocked()
 	return true
 }
 
@@ -397,6 +438,26 @@ func newServer(pubkey ed25519.PublicKey, singboxConfig string) *server {
 		systemdStart:      defaultSystemdStart,
 		systemdReload:     defaultSystemdReload,
 		addrCapability:    probeAddressBinding,
+
+		logf:  log.Printf,
+		sleep: sleepOrStop,
+	}
+}
+
+// httpServer is the management listener.
+//
+// Its error log keeps nothing. net/http writes a line for every failed
+// TLS handshake, and the line carries the remote address: whoever probes
+// this port, and the publisher's own address, would end up in the
+// journal of a relay that can be seized (RELAY-LOGS,
+// specs/relay-v1.7.0.md §9). Nothing in those lines is needed to run the
+// relay.
+func (s *server) httpServer(addr string, cert tls.Certificate) *http.Server {
+	return &http.Server{
+		Addr:      addr,
+		Handler:   s.routes(),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
+		ErrorLog:  log.New(io.Discard, "", 0),
 	}
 }
 
@@ -1213,7 +1274,39 @@ func (s *server) handleRotateTLS(w http.ResponseWriter, r *http.Request) {
 	// reload puts both back.
 	var warnings []string
 	certPEM := ""
-	if applied.SNI != "" && contains(applied.Changed, "cover_sni") {
+	if applied.SNI != "" && contains(applied.Changed, "cover_sni") && s.certFollowsSiteName() {
+		// A relay with a site name: the certificate never named the
+		// cover host, so a cover move does not touch its names. It is
+		// renewed instead (same key, the same names under the root's
+		// rule in certrenew.go, a new 90 days), because
+		// the operator who changes the disguise also expects a fresh
+		// certificate. "tls_certificate" stays in changed so a publisher
+		// of any age stores the PEM it gets back; "tls_cert_renewed" says
+		// what kind of change it was (specs/relay-v1.7.0.md §8).
+		newPEM, restoreCert, cerr := s.renewCertFile(s.now(), s.certRenewPolicy().validity)
+		switch {
+		case errors.Is(cerr, errNoDataPlaneCert):
+		case cerr != nil:
+			warnings = append(warnings, "the cover host moved, but the relay's TLS certificate could not be renewed ("+cerr.Error()+"): it keeps the dates it had")
+		default:
+			// What a naive file minted from now on installs: the root
+			// (the anchor, or the certificate kept before the first
+			// renewal), never the renewed one; see certrenew.go, "THE
+			// ROOT".
+			certPEM = s.readTLSCertPEM()
+			if certPEM == "" {
+				certPEM = newPEM
+			}
+			applied.Changed = append(applied.Changed, "tls_certificate", "tls_cert_renewed")
+			configRollback := rollback
+			rollback = func() {
+				restoreCert()
+				if configRollback != nil {
+					configRollback()
+				}
+			}
+		}
+	} else if applied.SNI != "" && contains(applied.Changed, "cover_sni") {
 		newPEM, restoreCert, reissued, renamed, cerr := s.reissueDataPlaneCert(applied.SNI)
 		switch {
 		case errors.Is(cerr, errNoDataPlaneCert):
@@ -1513,6 +1606,7 @@ func readPubkey(path string) (ed25519.PublicKey, error) {
 // /rotate-tls that means a cover host the publisher has never recorded,
 // i.e. a relay-wide outage of the primary tier attributable to nothing.
 func (s *server) commitSingboxDoc(path string, doc map[string]any) (rollback func(), err error) {
+	healLogLevel(doc) // RELAY-LOGS: see singbox_users.go
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, err
@@ -1638,7 +1732,9 @@ func vlessFamilyInbounds(doc map[string]any) []map[string]any {
 // The advertised name is mirrored onto ws-in as well, because
 // appendWSUser deliberately copies vless-in's server_name when it
 // creates that inbound; leaving it behind would strand the ws tier on
-// the retired cover host. hy2-in and naive-in are untouched on purpose:
+// the retired cover host. Except on a relay with a site name
+// (sitename.go): there ws-in carries the site name, and the cover host
+// must not reach any port but 443. hy2-in and naive-in are untouched on purpose:
 // their clients pin the box's own leaf by SPKI (and naive matches the
 // literal IP SAN), so rewriting their server_name breaks them.
 //
@@ -1654,11 +1750,19 @@ func surgicalSetSNI(doc map[string]any, sni string, dests []string) error {
 	if len(ins) == 0 {
 		return errors.New("singbox config has no vless inbounds")
 	}
+	_, hasSite := readSiteName()
 	touched := false
 	for _, in := range ins {
 		tlsBlock, _ := in["tls"].(map[string]any)
 		if tlsBlock == nil {
 			continue
+		}
+		if hasSite {
+			if tag, _ := in["tag"].(string); tag == tagWS {
+				// A relay with a site name: ws-in is called by that name
+				// and never by the cover host (sitename.go).
+				continue
+			}
 		}
 		tlsBlock["server_name"] = sni
 		touched = true

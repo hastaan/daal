@@ -670,15 +670,14 @@ func (l *ladderOp) scopePhone() {
 		okD := d.outcome == "tunnel_required" && len(d.drill) > 0 && len(notSkipped) == 0
 		p.add("while-connected", "", "check_says_route_up", Pass, got(okD, Pass, Fail),
 			got(okD, "", fmt.Sprintf("outcome=%s; classes not skipped as route_up: %s", d.outcome, strings.Join(notSkipped, ", "))), d.evidence(), t0)
-		// A button that answers unknown_pack stopped before the route-up
-		// guard (FINDINGS LAD-F1): its silence proves nothing about the
-		// guard, so it is not counted as a pass.
-		if b.outcome == "unknown_pack" {
-			p.add("while-connected", "", "button_applies_nothing", Skipped, Skipped,
-				"the button answered unknown_pack before it reached the route-up guard (FINDINGS LAD-F1)", b.evidence(), t0)
-		} else {
-			p.add("while-connected", "", "button_applies_nothing", Pass, got(b.outcome != "updated" && b.pack["applied"] != true, Pass, Fail), "", b.evidence(), t0)
-		}
+		// The button, pressed while a route is up, must stop AT the
+		// route-up guard and say so (tunnel_required), and apply
+		// nothing. An unknown_pack answer (FINDINGS LAD-F1, fixed) would
+		// mean it stopped before the guard: that is red now, not
+		// skipped (RIG-WHILE-CONNECTED, design 7.12).
+		okB := b.outcome == "tunnel_required" && b.pack["applied"] != true
+		p.add("while-connected", "", "button_applies_nothing", Pass, got(okB, Pass, Fail),
+			got(okB, "", fmt.Sprintf("the button answered %s (want tunnel_required, nothing applied)", b.outcome)), b.evidence(), t0)
 	}
 	p.disconnect("disconnect", x.family, t0)
 

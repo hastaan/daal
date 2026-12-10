@@ -92,6 +92,7 @@ func opL2(rc *RunCtx) {
 	rowsBefore := rc.userRows()
 	realityBefore := rc.realityState()
 	certBefore := rc.boxCert()
+	paddingBefore := anytlsPadding(rc.BoxSingboxConfig())
 
 	t0 := time.Now()
 	v := rc.Pub.RotateTLS(rc.Ctx)
@@ -164,9 +165,23 @@ func opL2(rc *RunCtx) {
 		map[string]any{"user_rows_compared": len(rowsBefore)}, t0)
 
 	// 8. the certificate followed the cover host, on the same key.
+	//
+	// A relay with a site name (wave 3) does not put the cover host in
+	// its certificate at all: its daemon answers a cover move with a
+	// RENEWAL (same key, same subject, the site name first and
+	// www.<site> beside it, new dates), and says so with
+	// "tls_cert_renewed". Its first DNS name stays the site name.
 	t0 = time.Now()
 	certAfter := rc.boxCert()
 	problems = nil
+	renewed := false
+	if ch, _ := ans["changed"].([]any); ch != nil {
+		for _, c := range ch {
+			renewed = renewed || c == "tls_cert_renewed"
+		}
+	}
+	// The site name rule, or the old template's (old_template.go).
+	firstName, templateProblems := coverMoveCertWant(rc.oldTemplate, rc.box, renewed, rc.Rec.SiteName, newSNI)
 	switch {
 	case certBefore.Err != "" || certAfter.Err != "":
 		problems = append(problems, "could not read the relay's certificate: "+certBefore.Err+" "+certAfter.Err)
@@ -174,8 +189,12 @@ func opL2(rc *RunCtx) {
 		if certAfter.SPKI != certBefore.SPKI {
 			problems = append(problems, "the certificate's KEY changed: every pinned pack in the field is dead")
 		}
-		if len(certAfter.DNS) == 0 || certAfter.DNS[0] != newSNI {
-			problems = append(problems, fmt.Sprintf("the certificate's first DNS name is %v, the cover host is now %q", certAfter.DNS, newSNI))
+		problems = append(problems, templateProblems...)
+		if renewed && contains(certAfter.DNS, newSNI) {
+			problems = append(problems, "the renewed certificate names the cover host "+newSNI)
+		}
+		if len(certAfter.DNS) == 0 || certAfter.DNS[0] != firstName {
+			problems = append(problems, fmt.Sprintf("the certificate's first DNS name is %v, want %q", certAfter.DNS, firstName))
 		}
 		for _, n := range certBefore.DNS {
 			if !contains(certAfter.DNS, n) {
@@ -201,7 +220,30 @@ func opL2(rc *RunCtx) {
 	}
 	rc.R.Add("", phase, "box.certificate_follows_cover_host", Pass, got(len(problems) == 0 && reissued, Pass, Fail),
 		got(reissued, strings.Join(problems, "; "), "rotate-tls did not report a re-issued certificate (\"tls_certificate\" is not in changed): "+strings.Join(problems, "; ")),
-		map[string]any{"dns_before": certBefore.DNS, "dns_after": certAfter.DNS, "ips_after": certAfter.IPs, "same_key": certAfter.SPKI == certBefore.SPKI}, t0)
+		map[string]any{"dns_before": certBefore.DNS, "dns_after": certAfter.DNS, "ips_after": certAfter.IPs, "same_key": certAfter.SPKI == certBefore.SPKI, "renewed": renewed}, t0)
+	// 8b. AnyTLS gets a new padding scheme with every cover move on a
+	// relay-v1.7.0 or tree daemon (ANYTLS-padding, design 3.6). It
+	// reaches phones in band, so the files below must still connect on
+	// anytls (old-pack and rebuilt sessions); this says a redraw really
+	// happened, so those sessions prove something (finding C5).
+	if contains(rc.Serve, "anytls") {
+		t0 = time.Now()
+		paddingAfter := anytlsPadding(rc.BoxSingboxConfig())
+		said := false
+		if ch, _ := ans["changed"].([]any); ch != nil {
+			for _, c := range ch {
+				said = said || c == "anytls_padding"
+			}
+		}
+		redrawn := said && paddingAfter != "" && paddingAfter != paddingBefore
+		ev := map[string]any{"said": said, "before": paddingBefore, "after": paddingAfter, "box": rc.box.String()}
+		if rc.box.New() {
+			rc.R.Add("anytls", phase, "anytls_padding_redrawn", Pass, got(redrawn, Pass, Fail),
+				got(redrawn, "", fmt.Sprintf("rotate-tls said anytls_padding=%v; the live padding scheme changed=%v", said, paddingAfter != paddingBefore)), ev, t0)
+		} else {
+			rc.R.Add("anytls", phase, "anytls_padding_redrawn", Skipped, Skipped, rc.box.notJudged()+fmt.Sprintf("; redrawn=%v", redrawn), ev, t0)
+		}
+	}
 	rc.PreL2.Pack, rc.PreL2.CoverSNI = bystander, oldSNI
 
 	// 4. what the rotation did to files already in people's hands.
@@ -349,4 +391,22 @@ func packNaive(path string) (serverName string, cert boxCertInfo, err error) {
 		return ob.TLS.ServerName, parseCertInfo(pemText), nil
 	}
 	return "", boxCertInfo{}, fmt.Errorf("no naive outbound in %s", filepath.Base(path))
+}
+
+// anytlsPadding is the live anytls inbound's padding_scheme, as JSON
+// ("" when there is no anytls inbound or it sets none).
+func anytlsPadding(cfg string) string {
+	var doc struct {
+		Inbounds []map[string]any `json:"inbounds"`
+	}
+	if json.Unmarshal([]byte(cfg), &doc) != nil {
+		return ""
+	}
+	for _, in := range doc.Inbounds {
+		if in["type"] == "anytls" && in["padding_scheme"] != nil {
+			b, _ := json.Marshal(in["padding_scheme"])
+			return string(b)
+		}
+	}
+	return ""
 }

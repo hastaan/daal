@@ -55,6 +55,7 @@ package cloudinit
 import (
 	"bytes"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -63,6 +64,7 @@ import (
 	"text/template"
 
 	"daal/publisher/deploy/relayports"
+	"daal/publisher/deploy/sni"
 )
 
 //go:embed template.yaml.tmpl
@@ -431,6 +433,24 @@ type RenderInputV2 struct {
 	// must be a CIDR with a non-zero prefix; anything else is refused,
 	// since the value lands in a root shell script.
 	CDNEdgeRanges []string
+
+	// SiteName is the relay's own site name (sni.NewSiteName,
+	// specs/relay-v1.7.0.md §3). When set it is written to
+	// /etc/daal/site-name and the data-plane certificate names it and
+	// nothing else: no IP SAN, no cover host. Empty renders the
+	// certificate every relay had before wave 3. Must pass
+	// sni.ValidSiteName.
+	SiteName string
+
+	// SSHHostKeyPrivatePEM / SSHHostKeyPublic are the SSH host key the
+	// box presents during the provisioning window (OpenSSH private key
+	// PEM, and the public key in authorized_keys form). The helper made
+	// them for this provision and its log viewer accepts only this key
+	// (specs/relay-v1.7.0.md §10). Both or neither. The private half is
+	// a secret for the five minutes the window is open: it travels only
+	// inside user-data, never in a log line.
+	SSHHostKeyPrivatePEM string
+	SSHHostKeyPublic     string
 }
 
 // RenderV2 produces the V2 cloud-init YAML. Same determinism
@@ -464,6 +484,15 @@ func RenderV2(in RenderInputV2) ([]byte, error) {
 		return nil, err
 	}
 	if err := checkFamilies(in.Families); err != nil {
+		return nil, err
+	}
+	if in.SiteName != "" {
+		if err := sni.ValidSiteName(in.SiteName); err != nil {
+			return nil, fmt.Errorf("RenderInputV2.SiteName: %w", err)
+		}
+	}
+	hostPriv, hostPub, err := checkSSHHostKey(in.SSHHostKeyPrivatePEM, in.SSHHostKeyPublic)
+	if err != nil {
 		return nil, err
 	}
 	manifest, err := canonicalManifestJSON(V2Artifacts)
@@ -501,6 +530,9 @@ func RenderV2(in RenderInputV2) ([]byte, error) {
 		Families               []string
 		UFWDataPlaneRules      []string
 		CDNUFWRules            []string
+		SiteName               string
+		SSHHostKeyPrivatePEM   string
+		SSHHostKeyPublic       string
 	}{
 		EphemeralSSHPublicKey:  in.EphemeralSSHPublicKey,
 		ProvisioningClientIP:   in.ProvisioningClientIP,
@@ -519,6 +551,9 @@ func RenderV2(in RenderInputV2) ([]byte, error) {
 		Families:               in.Families,
 		UFWDataPlaneRules:      ufwDataPlaneRules(in.DataPlanePorts),
 		CDNUFWRules:            cdnRules,
+		SiteName:               in.SiteName,
+		SSHHostKeyPrivatePEM:   hostPriv,
+		SSHHostKeyPublic:       hostPub,
 	}
 	tmpl, err := template.New("cloudinit-v2").Funcs(template.FuncMap{
 		"indent": indent,
@@ -531,6 +566,39 @@ func RenderV2(in RenderInputV2) ([]byte, error) {
 		return nil, fmt.Errorf("execute v2 template: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// checkSSHHostKey checks the provisioning host key pair before it is
+// put into a root-owned file and a YAML block: both or neither, the
+// private half a PEM block of OpenSSH's own type, the public half one
+// "ssh-ed25519 <base64>" line. Returns them trimmed for the template.
+// The values themselves are never put into an error.
+func checkSSHHostKey(privPEM, pub string) (string, string, error) {
+	privPEM = strings.TrimSpace(privPEM)
+	pub = strings.TrimSpace(pub)
+	if privPEM == "" && pub == "" {
+		return "", "", nil
+	}
+	if privPEM == "" || pub == "" {
+		return "", "", fmt.Errorf("RenderInputV2: SSHHostKeyPrivatePEM and SSHHostKeyPublic must be supplied together")
+	}
+	if !strings.HasPrefix(privPEM, "-----BEGIN OPENSSH PRIVATE KEY-----\n") ||
+		!strings.HasSuffix(privPEM, "\n-----END OPENSSH PRIVATE KEY-----") {
+		return "", "", fmt.Errorf("RenderInputV2.SSHHostKeyPrivatePEM is not an OpenSSH private key")
+	}
+	for _, r := range privPEM {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("+/=-\n ", r)) {
+			return "", "", fmt.Errorf("RenderInputV2.SSHHostKeyPrivatePEM has a byte a PEM block does not")
+		}
+	}
+	f := strings.Fields(pub)
+	if len(f) != 2 || f[0] != "ssh-ed25519" {
+		return "", "", fmt.Errorf("RenderInputV2.SSHHostKeyPublic is not one ssh-ed25519 key")
+	}
+	if _, err := base64.StdEncoding.DecodeString(f[1]); err != nil {
+		return "", "", fmt.Errorf("RenderInputV2.SSHHostKeyPublic is not one ssh-ed25519 key")
+	}
+	return privPEM, f[0] + " " + f[1], nil
 }
 
 // declaredCoverSNI is the value written to /etc/daal/cover-sni: the

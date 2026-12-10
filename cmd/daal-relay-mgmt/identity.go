@@ -103,6 +103,26 @@ type relayIdentity struct {
 	PendingFamilies []string `json:"pending_families"`
 
 	GeneratedAtUnix int64 `json:"generated_at_unix"`
+
+	// The four members below came with relay-v1.7.0
+	// (specs/relay-v1.7.0.md §4). All are additive and the shape version
+	// stays 1: a publisher ignores members it does not know, and a
+	// relay that states none of them runs relay-v1.6.0 or older.
+
+	// RelayRelease is the release this program was built for
+	// (relayRelease: "relay-v1.7.0", or "tree" for any other build).
+	RelayRelease string `json:"relay_release"`
+	// SiteName is the relay's own site name (sitename.go), empty on a
+	// relay that has none.
+	SiteName string `json:"site_name,omitempty"`
+	// TLSCertNotAfterUnix is when the served data-plane certificate ends.
+	// Not a reason to sign again: renewal keeps the key, so no pin moves.
+	TLSCertNotAfterUnix int64 `json:"tls_cert_not_after_unix,omitempty"`
+	// RenewsCert says this program renews that certificate by itself and
+	// a renewal can work right now (certrenew.go, "WHAT /identity SAYS").
+	// Missing means the relay does not renew it: an old relay, or one
+	// whose renewal cannot work, so the app shows the end date.
+	RenewsCert bool `json:"renews_cert,omitempty"`
 }
 
 // identityInbounds maps each family to the inbound that serves it and
@@ -145,6 +165,14 @@ func (s *server) buildIdentity() (relayIdentity, error) {
 		Families:        []identityFamily{},
 		PendingFamilies: []string{},
 		GeneratedAtUnix: s.now().Unix(),
+		RelayRelease:    relayRelease,
+		RenewsCert:      s.renewsCert(),
+	}
+	if name, ok := readSiteName(); ok {
+		id.SiteName = name
+	}
+	if na := s.certNotAfter(); !na.IsZero() {
+		id.TLSCertNotAfterUnix = na.Unix()
 	}
 	doc, err := loadSingboxDoc(s.singboxConfig)
 	if err != nil {

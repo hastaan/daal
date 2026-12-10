@@ -2,8 +2,8 @@
 // wizard.
 //
 // A toolbox profile offers some families that a relay serves by default
-// and some that are off unless asked for (shadowsocks, anytls, tuic in
-// iran-default). The only mechanism that turns the second kind on is
+// and some that are off unless asked for (hysteria2, shadowsocks, anytls,
+// tuic in iran-default). The only mechanism that turns the second kind on is
 // `daal-deploy provision --families …`, which the Rust bridge forwards
 // from the pre-provision record's `enabled_families` — and the wizard
 // used to hard-code that list to []. Outside a terminal there was no way
@@ -74,6 +74,9 @@ const FORCES_NEW_FILE_FORMAT = new Set(['anytls']);
 
 /** Stable i18n key stem per family: `wiz.more.<stem>.title` / `.body`. */
 const KEY_STEM: Record<string, string> = {
+    // Off by default since relay-v1.7.0 (DEC-HY2). A relay built before
+    // keeps serving it.
+    hysteria2: 'hy2',
     shadowsocks: 'ss',
     anytls: 'anytls',
     tuic: 'tuic',

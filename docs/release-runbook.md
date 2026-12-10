@@ -9,6 +9,10 @@ through relay-v1.5.1 as a one-time event; that release and relay-v1.6.0
 are both published and pinned. The next relay release is **relay-v1.7.0**
 (finish plan, wave 3). Where this page says `$TAG`, use the tag being cut.
 
+2026-12-09 (wave 3): one release script takes the tag as an argument and
+never replaces a published file; Parts 6 to 9 hold relay-v1.7.0 in
+order, the repository move, relay-v1.6.0's tags and the download page.
+
 Run every command from the repository root:
 
 ```
@@ -31,6 +35,10 @@ The parts:
 4. A fresh relay.
 5. The phone checklist: `docs/phone-checklist.md`, section "Release
    check" (it used to be Part 5 of this page).
+6. relay-v1.7.0, in order, owner steps included.
+7. Moving the repository.
+8. relay-v1.6.0's tags.
+9. The public download page.
 
 For the family relays, the order of switches and files is in
 `docs/family-relay-recipe.md`. Follow it; a file made too early can never
@@ -40,8 +48,8 @@ Why the order of Part 1 matters: a relay downloads three programs at its
 first boot and checks each against a hash and a signature compiled into
 the app (`publisher/deploy/cloudinit/artifacts.go`). The pins and the
 published files must agree, so the upload comes before the push (CI
-downloads the published tag), and a tag that is pinned anywhere is never
-uploaded to again (`tools/release/README.md`, "Rules").
+downloads the published tag), and a file published under a tag is never
+replaced (`tools/release/README.md`, "Rules"; the script refuses).
 
 ---
 
@@ -50,6 +58,13 @@ uploaded to again (`tools/release/README.md`, "Rules").
 Skip Part 1 when nothing changed under `cmd/daal-relay-mgmt/`,
 `cmd/daal-relay-health/` or `publisher/deploy/health/` since the last
 release. Then only Part 3 is needed.
+
+One script does every release from relay-v1.7.0 on:
+`tools/release/relay-release.sh --tag $TAG` (`relay-v1.7.0.sh` is the same
+with the tag filled in). It never replaces a published file: if a file is
+already published under the tag with other bytes, it stops before
+uploading anything. Its rules: `tools/release/README.md`. For
+relay-v1.7.0 itself, Part 6 is the whole order, owner steps included.
 
 ### 1. Check the machine and the branch
 
@@ -60,57 +75,61 @@ gh auth status                  # logged in to the account that owns the code re
 git status --short | wc -l      # 0: everything committed
 git branch --show-current       # a release branch, not main
 ls -l "$DAAL_RELEASE_KEY"       # the release key, outside the project folder
+tools/release/repo.sh           # the repository the release goes to
 ```
 
 relay-v1.5.1 and relay-v1.6.0 were built with go1.26.8. The same source
 under another Go patch release gives other bytes and so other pins. That
 is allowed, but then step 7 is the only proof those bytes have.
 
-### 2. The release script for this tag
+### 2. Push the source commit
 
-Each release has its own script: `tools/release/<tag>.sh`. If
-`tools/release/$TAG.sh` does not exist yet, copy the newest one, change
-`TAG` and `MIRROR_TAG`, and rewrite its "WHAT MOVED" comment. In
-`tools/release/pin-bump.py` set `OLD` to the last pinned tag and `NEW` to
-`$TAG`, and set `RELEASED_FINDINGS` to the rig entries this release
-fixes (empty if none). Commit both. (Wave 3 of the finish plan may turn
-this into one script with a tag argument; if it did, use that and its
-`--help`.)
+The tag is created on the commit the programs are built from, so GitHub
+must have that commit first:
+
+```
+tools/heavy.sh --wait-max 900 git push -u origin "$(git branch --show-current)"
+```
+
+This commit still pins the previous release, so CI stays green.
 
 ### 3. Stage the candidate (uploads nothing)
 
 ```
-bash tools/release/$TAG.sh
-cat dist-release/$TAG/toolchain.txt
-sha256sum dist-release/$TAG/*-linux-amd64
+bash tools/release/relay-release.sh --tag $TAG
+cat dist-release/$TAG/SOURCE_COMMIT dist-release/$TAG/toolchain.txt
 ```
 
-Pass: the script ends with `Staged under …/dist-release/$TAG (nothing was
-uploaded)`. It builds `daal-relay-health` and `daal-relay-mgmt` from this
-tree, takes `sing-box` from the checked tarball in `tools/vendor/`, signs
-all three with the key at `DAAL_RELEASE_KEY`, and writes the new pins to
-`dist-release/$TAG/artifacts.snippet.go`.
+Pass: the script prints `Staged $TAG under …/dist-release/$TAG.
+Nothing was uploaded.` and `Signed with the pinned release key: yes`, and
+the source commit has no ` dirty` after it. It builds `daal-relay-health`
+and `daal-relay-mgmt` from this tree (the second with
+`-X main.relayRelease=$TAG`, so the relay states its release), takes
+`sing-box` from the checked tarball in `tools/vendor/` and checks it is
+the pinned bytes, and signs all three. It also prints the three files
+with their sizes and SHA-256 for the second host (Part 6).
 
 ### 4. Apply the pin bump (edits files, commits nothing)
 
+In `tools/release/pin-bump.py`, set `RELEASED_FINDINGS` to the rig
+entries this release fixes (empty if none). Then:
+
 ```
-python3 tools/release/pin-bump.py
-gofmt -w publisher/deploy/cloudinit/artifacts.go
+python3 tools/release/pin-bump.py --tag $TAG
+gofmt -l publisher/deploy/cloudinit/
 git diff --stat
 ```
 
-What moves, and how to check it, is in `tools/release/README.md`, "The
-pin bump" (steps 1 to 4 there). The quick check that the pins went in:
+Pass: `gofmt` prints nothing, and the diff touches `artifacts.go` and the
+files in `TAGGED`. The places in `PREVIOUS` (CI's `PREVIOUS_RELEASE`, the
+rig's `previous.*` default) now name the OUTGOING tag, not `$TAG`: relays
+built from it stay in the field, and the rig proves this tree still
+manages them. Do not rename them by hand. The script refuses staged files
+that were not signed with the pinned key. Also edit the RELEASE COUPLING comment in
+`artifacts.go` by hand for anything this release resolves.
 
-```
-for f in dist-release/$TAG/*.sha256; do grep -c "$(cat $f)" publisher/deploy/cloudinit/artifacts.go; done
-```
-
-Pass: three numbers, none of them 0. Also edit the RELEASE COUPLING
-comment in `artifacts.go` by hand for anything this release resolves.
-
-If the script stops with a message, nothing it had not yet written was
-touched. Read the message; do not edit around it.
+If the script stops with a message, nothing was written. Read the
+message; do not edit around it.
 
 ### 5. Re-pin the cloud-init golden
 
@@ -124,7 +143,8 @@ sed -i "s/$OLD/$NEW/" publisher/deploy/cloudinit/template_test.go
 ```
 
 Add one dated comment line above `want` in `TestRender_GoldenSHA256`
-saying why it moved. Pass: `ok  daal/publisher/deploy/cloudinit`. The
+saying why it moved, and add its words that name the tag to `KEEP` in
+`tools/release/pin-bump.py`. Pass: `ok  daal/publisher/deploy/cloudinit`. The
 same run checks every staged file against its pinned signature
 (`TestArtifacts_AllSigsVerifyAgainstPubkey`).
 
@@ -147,65 +167,69 @@ tools/heavy.sh --wait-max 900 ./daal e2e full
 
 Run it twice. The rig's "pinned" box downloads from `dist-release/$TAG/`
 through a lab mirror and checks the real hashes and the real signature.
+The `previous.*` worlds build a box from the outgoing release, so
+`dist-release/<outgoing tag>/` must still be there (it is, if the rig ran
+before the bump; if not: `gh release download <outgoing tag> --dir
+dist-release/<outgoing tag>`). CI downloads it in its own step,
+"Previous relay release".
 
 Pass, both times: `RESULT: PASS`, exit status 0, no row saying
 `STOPPED`, `release.lifecycle` and `release.all-families` pass for every
-family, and the only `KNOWN` lines are the ones in
+family, `previous.lifecycle`, `previous.standby`, `previous.hello`
+and the three `previous.oldtemplate.*` worlds (`lifecycle`, `standby`,
+`l2`: the relays in the field today) pass, and the only `KNOWN` lines are the ones in
 `test-rigs/worldbox/known-findings.json`.
 
-If it is red: fix the cause, go back to step 3 (a change under the three
-relay folders changes the pins), and repeat. Do not go on.
+If it is red: fix the cause, commit, go back to step 2 (a change under
+the three relay folders changes the pins), and repeat; in step 3 add
+`--restage`, since the folder already holds the earlier staging. Do not
+go on.
 
-### 8. Publish: THE release command
-
-```
-cp dist-release/$TAG/artifacts.snippet.go /tmp/snippet.proven.go
-bash tools/release/$TAG.sh --upload
-diff /tmp/snippet.proven.go dist-release/$TAG/artifacts.snippet.go && echo SAME-BYTES
-```
-
-It uploads two GitHub releases, `$TAG` and `$TAG-mirror`, each with the
-three programs and their `.sig` files. Nothing else: no source, no key,
-no app. Older tags are not touched and must stay published: relays and
-builds pin them.
-
-Pass: `SAME-BYTES` is printed, and each file downloaded back from both
-tags has the staged hash:
+### 8. Publish: THE release command (owner's account)
 
 ```
-for f in $(cd dist-release/$TAG && ls *-linux-amd64); do
-  for t in $TAG $TAG-mirror; do
-    printf '%s  %s/%s\n' "$(curl -fsSL "https://github.com/<owner>/<repo>/releases/download/$t/$f" | sha256sum | cut -d' ' -f1)" "$t" "$f"
-  done
-done
-cat dist-release/$TAG/*.sha256
+bash tools/release/relay-release.sh --tag $TAG --upload
 ```
 
-If `SAME-BYTES` is not printed, or a hash differs: **do not push.**
-Nothing pins the tag yet, so it is still safe to find the cause and run
-this step again. After step 10 the tag is frozen for good: new bytes need
-a new tag, never a second upload.
+It uploads the staged files exactly as they were proven (nothing is
+built again) to two releases, `$TAG` and `$TAG-mirror`, each with the
+three programs and their `.sig` files, and the notes name the source
+commit. Nothing else: no source, no key, no app. Older tags are not
+touched and must stay published: relays and builds pin them.
 
-(Finish plan, queue step 11: relay-v1.7.0 also goes to the new code
-repository and to a second host that is not GitHub. Wave 3 writes those
-steps here.)
+Pass: for both tags, `new release, tag on <source commit>`, then
+`Every staged file is published under $TAG and $TAG-mirror … with the
+same bytes.` (the script downloads each file back and compares it).
+
+It refuses, and uploads nothing, when: a file is published under the tag
+with other bytes; the tag exists on another commit; the release is a
+draft (an earlier upload was stopped: delete the draft on GitHub, then run
+it again); the source commit is not on GitHub (step 2); the files were
+built from uncommitted changes or signed with another key; a staged file
+changed after staging; the folder was staged for another tag. Never work
+around a refusal. New bytes need a new tag.
+
+To check again later, from any machine with the staged folder:
+`bash tools/release/relay-release.sh --tag $TAG --check-published`.
 
 ### 9. Commit the pin bump
 
 ```
 git add -A
-git status --short              # the files of steps 2 to 6, nothing else
+git status --short              # the files of steps 4 to 6 (and of Part 6.7 for relay-v1.7.0), nothing else
 git commit -m "Pin $TAG"
 ```
 
 ### 10. Push (upload first, push second)
 
 ```
-tools/heavy.sh --wait-max 900 git push -u origin "$(git branch --show-current)"
+tools/heavy.sh --wait-max 900 git push
 ```
 
 The pre-push hook runs the gate. Open the pull request, wait for the
-`gate` workflow to be green, merge.
+`gate` workflow to be green, merge. CI downloads the pinned release from
+the repository it runs in (or from the repository variable
+`DAAL_RELEASE_REPO`, see Part 7).
 
 ---
 
@@ -215,11 +239,15 @@ One commit (step 9). A test or the rig fails on any half of it alone.
 
 | item | file | value comes from |
 |---|---|---|
-| the pins (hash, signature, two addresses for each of three files) | `publisher/deploy/cloudinit/artifacts.go` | `dist-release/$TAG/artifacts.snippet.go` |
+| the pins (hash and signature of each of three files, `PinnedRelayRelease`) | `publisher/deploy/cloudinit/artifacts.go` | `dist-release/$TAG/*.sha256` and `*.sig.hex`, through `pin-bump.py --tag` |
+| the repository and the second host, when they move | `ReleaseRepo`, `SecondHost` in the same file | `pin-bump.py --repo`, `--second-host` (Parts 6 and 7) |
 | the rig entries this release fixes, deleted | `test-rigs/worldbox/known-findings.json` | `RELEASED_FINDINGS` in `pin-bump.py` |
 | the old tag replaced by `$TAG` | the files in `TAGGED` of `tools/release/pin-bump.py` | fixed list |
 | `want` in `TestRender_GoldenSHA256` | `publisher/deploy/cloudinit/template_test.go` | step 5 |
 | findings and backlog marks | `test-rigs/worldbox/FINDINGS.md`, `docs/backlog-finish.md` | step 6 |
+
+The download addresses are not written out: `mirrorsFor` builds them
+from `ReleaseRepo`, `PinnedRelayRelease` and `SecondHost`.
 
 ---
 
@@ -358,6 +386,15 @@ once, at its first boot. A relay set up from older pins keeps them for
 its life; to get a new relay release onto it, rebuild it or set up a new
 one, and every person on it needs a new file.
 
+What an old relay keeps until it is rebuilt (backlog RELAY-LOGS-OLD,
+TW-11b-OLD): a relay from relay-v1.6.0 or older writes every client's
+address to its journal, with no limit, and its certificate is never
+renewed, so naive stops working on it about 90 days after it was built
+unless the disguise was changed. The health panel says when the
+certificate has 30 days or less left, and once the pin is relay-v1.7.0
+it says in Details that the relay runs older software. Plan rebuilds of
+the family relays with that in mind.
+
 Setting up a relay rents a server. It bills from the moment it is
 created until it is deleted.
 
@@ -407,7 +444,7 @@ the console), fix the cause, start again.
 
 On the relay: **Add a person**, make their file, send it, import it on
 the other phone. Pass: "File added", and the relay's ways to connect are
-listed (four on a default relay).
+listed (three on a default relay).
 
 ### 17. Removing a relay
 
@@ -423,3 +460,251 @@ are left. "Remove from Daal only" is for a server that no longer exists.
 Moved to `docs/phone-checklist.md`, section "Release check". Run it on
 both phones after every APK that goes to anyone, in English and in
 Persian.
+
+---
+
+## Part 6: relay-v1.7.0, in order (finish plan, queue step 11)
+
+Who does what, after wave 3 is merged. The pin stays at relay-v1.6.0
+until step 6.7, and CI stays green until then. Between the upload (6.4)
+and the push of the pin commit (6.7) nothing breaks either: the upload
+only adds new tags. Keep that window short all the same.
+
+**6.1 Before (owner, queue step 10).** Create the new repository with
+exactly one commit that holds only a README (the stub). Make it public:
+it holds no source, and a relay can only download release files from a
+public repository. Choose the second download host, one that is not
+GitHub. Give the lead: the new repository's `owner/name`, the stub
+commit's full id (`git ls-remote https://github.com/OWNER/NAME HEAD`), and
+the second host's address pattern, for example
+`https://dl.example.org/daal/{tag}/{file}`.
+
+**6.2 Stage (lead).** On a release branch from `main` with everything
+committed, Part 1 steps 1 to 3 with the real key from outside the tree:
+
+```
+export DAAL_RELEASE_KEY=/path/outside/the/tree/release.key
+bash tools/release/relay-release.sh --tag relay-v1.7.0
+```
+
+Pass: `Signed with the pinned release key: yes`; the source commit has no
+` dirty`; the sing-box line shows
+`989e848637725005fdac7f1d3fa3d6eeb16992c5e0a68789da96b6b3fde06ea2` (the
+same bytes as relay-v1.6.0). Keep the printed list of three files, sizes
+and SHA-256: the owner needs it in 6.5.
+
+**6.3 Prove (lead).** Part 1 steps 4 to 7: `pin-bump.py --tag
+relay-v1.7.0`, the golden, `./daal test`, `./daal e2e full` twice. After
+the bump `PREVIOUS_RELEASE` in gate.yml and the rig's `previous.*` worlds
+still name relay-v1.6.0, and `dist-release/relay-v1.6.0/` must still be
+there: those worlds prove the relays in the field are still managed. Do
+not commit yet. Wave 3 already ran the staged release world with a throwaway
+key (`test-rigs/worldbox`, `release.next`); this run is the one with the
+real signature.
+
+**6.4 Upload to the old repository (owner).** Logged in to the account of
+the current repository:
+
+```
+bash tools/release/relay-release.sh --tag relay-v1.7.0 --upload
+```
+
+Pass as in Part 1 step 8: both tags created on the source commit, every
+file read back with the same bytes. CI needs these files until the move.
+Then check one file the way a relay gets it, with no login:
+
+```
+curl -fsSL https://github.com/OWNER/NAME/releases/download/relay-v1.7.0/daal-relay-mgmt-0.1.0-linux-amd64 | sha256sum
+curl -fsSL https://github.com/OWNER/NAME/releases/download/relay-v1.7.0-mirror/daal-relay-mgmt-0.1.0-linux-amd64 | sha256sum
+```
+
+Pass: both hashes equal the one printed in 6.2. A failed download means
+the release is not public (a draft, or a private repository): stop.
+
+**6.5 Upload to the new repository (owner).** Logged in to the new
+repository's account, from the same staged folder:
+
+```
+bash tools/release/relay-release.sh --tag relay-v1.7.0 --upload \
+  --repo NEW_OWNER/NAME --tag-commit <stub commit id>
+```
+
+The tags sit on the stub commit, so no source is published before the
+secret scan (queue step 15). The release notes say the tag marks a stub
+and name the true source commit. Pass: both tags created `on <stub>`,
+every file read back with the same bytes, and the two `curl` lines of
+6.4 with `NEW_OWNER/NAME` give the hash printed in 6.2.
+
+**6.6 Upload to the second host (owner).** Upload the three files (not
+the `.sig` files; the app carries the signatures) so that each is at the
+address the pattern gives for `{tag}` = `relay-v1.7.0`. Then check each
+one from outside:
+
+```
+curl -fsSL 'https://dl.example.org/daal/relay-v1.7.0/daal-relay-mgmt-0.1.0-linux-amd64' | sha256sum
+```
+
+Pass: each hash equals the one printed in 6.2. If the host changes or
+re-encodes files (some do for "optimisation"), the hash will differ:
+choose another host.
+
+**6.7 The pin commit (lead).** Add the second host to the pins only now,
+when its files are there and checked (6.6). The address list is lane
+3B's data (`artifacts.go`), and adding a host changes the first-boot
+file:
+
+```
+python3 tools/release/pin-bump.py --second-host 'https://dl.example.org/daal/{tag}/{file}'
+```
+
+The golden moves again: repeat Part 1 step 5 (re-pin `want`, with a
+dated line; the user data must stay under 32 KiB). Then run the tests
+again, since the pins changed after the last run:
+
+```
+tools/heavy.sh --wait-max 900 ./daal test
+```
+
+Pass: ends without `FAIL`. Leave `ReleaseRepo` on the old repository in
+this commit: the move is Part 7. Then Part 1 steps 9 and 10 (commit,
+push). The pin commit holds the edits of 6.3 and 6.7. Then Part 3: rebuild
+the helper library and the APK; an app built before this commit still
+sets up relay-v1.6.0 relays.
+
+**6.8 One throwaway relay for a day (owner and lead, about 3 euros plus
+server hours, on the dedicated accounts).** With the new APK: set up one
+relay and one standby address. Check: setup finishes; health; a connect
+on every way to connect, with the site name on and off; the relay page's
+Details do not say "older relay software". Switch to the standby and see
+a real micro note through DNS and the tag; type the 26-character code;
+time the switch. Block the first address for one phone and see it
+recover by itself. Read one full note. Change the address on the same
+server and see the phones follow (not a rebuild: a rebuild makes new
+credentials, so every person needs a new file). Then give the old
+address back from the relay's card once it says it is safe.
+Try the Cloudflare door on the real zone. Then delete the relay and the
+standby address. A fault found here goes into relay-v1.7.1 (a new tag;
+never a second upload under relay-v1.7.0).
+
+---
+
+## Part 7: moving the repository (REPO-MOVE)
+
+The repository is named in one place: `ReleaseRepo` in
+`publisher/deploy/cloudinit/artifacts.go`. The release scripts, the
+landing page and its deploy script read it (through
+`tools/release/repo.sh`, or `DAAL_RELEASE_REPO` when set), and CI reads
+the repository it runs in (or the repository variable
+`DAAL_RELEASE_REPO`). No Go import path names it.
+
+In order:
+
+1. **The new repository has relay-v1.7.0** (Part 6.5), is public, and
+   holds only the stub README. Nothing else from this tree is pushed
+   there before the secret scan of the whole history and the snapshot
+   (queue step 15).
+2. **Pin commit (lead).** First check, with no login, that a relay can
+   download from the new repository: the two `curl` lines of Part 6.4
+   with `NEW_OWNER/NAME` must give the hash printed in 6.2. Then
+   `python3 tools/release/pin-bump.py --repo NEW_OWNER/NAME`, the golden,
+   `./daal test`, commit, push to the OLD repository. Then rebuild the helper library and the APK, and install it
+   on both phones. From then on a new relay downloads from the new
+   repository (and the second host). An app built before this commit
+   still downloads from the old repository: keep the old repository's
+   releases public until no such app is in use.
+3. **The snapshot (owner, queue step 19).** After the secret scan, push
+   the clean snapshot to the new repository as one commit on top of the
+   stub. Its relay release tags stay on the stub commit; their notes name
+   the true source commits. Copy relay-v1.6.0 there too, because CI's
+   `PREVIOUS_RELEASE` names it after the bump (Part 8 step 4): its tag
+   on the stub, its notes naming `53daa98`. Copy no other older relay
+   release unless something still pins it or names it.
+4. **CI in the new repository.** It downloads the pinned release and
+   the previous one (`PREVIOUS_RELEASE` in `gate.yml`) from the
+   repository it runs in, so relay-v1.7.0 (step 1) and relay-v1.6.0
+   (step 3) must be there before the first run. If the pin is ever
+   older than what the new repository holds, set the repository
+   variable `DAAL_RELEASE_REPO` to a repository that has it.
+5. **The old repository** is made private only when CI and both phones
+   use the new pins (queue step 19). A private repository's release files
+   cannot be downloaded by a relay.
+
+Places that still name the old repository and are edited at the move
+(backlog REPO-REST): `appveyor.yml`, `tools/watch-appveyor.sh`,
+`README.md`, `CHANGELOG.md`, `docs/build-and-release.md` (which also
+prints a name and mail address), the Rust test
+`client-shell/tauri/daal-desktop-core/tests/engine_load.rs`, and the
+placeholder in `client-shell/tauri/Cargo.toml`. The landing deploy pushes
+to `origin` and refuses when `origin` is not the repository the setting
+names.
+
+---
+
+## Part 8: relay-v1.6.0's tags (REL-TAG, RELAY-tag-drift)
+
+What is true, checked 2026-12-09:
+
+* The tags `relay-v1.6.0` and `relay-v1.6.0-mirror` point at `53b6499`
+  (2026-11-20). That commit does not hold the released relay code (no
+  `cmd/daal-relay-mgmt/singbox_cdn.go`, for one). The relay script of
+  that time created the release without naming a commit, so the tag went
+  on whatever the default branch was.
+* The published programs rebuild byte for byte from `53daa98`
+  (`53daa98cc390f99cef4c0be08da6a0a110744d7b`, 2026-11-21, the pin
+  commit) with go1.26.8: `daal-relay-health` gives
+  `9c480da22a7a6c343f47a579001154859a7c511c2c1e437657b9b279c308301f` and
+  `daal-relay-mgmt` gives
+  `73f84c2668c396bbcb9eb656454327e17ce11d1ab7b42a265cc211f20669bee1`,
+  both equal to the pins. (Rebuilt from `git archive 53daa98` with
+  `-trimpath -buildvcs=false -ldflags="-s -w"`, `CGO_ENABLED=0`.) The
+  relay code last changed in `896f730`; `53daa98` changed only a test
+  there.
+
+What the lead does (the tag cannot be fixed from this tree; agents make
+no tags):
+
+1. **Do not move the published tags.** Relays and builds pin addresses
+   under them. Moving a tag on GitHub does not change the files, but it
+   is a public change of what the release claims, for no gain.
+2. **Record the source in the release notes (owner's account).** For
+   both tags:
+
+   ```
+   gh release edit relay-v1.6.0 --repo OWNER/NAME --notes "Daal relay artifacts relay-v1.6.0.
+   The tag marks 53b6499. The programs were built from 53daa98cc390f99cef4c0be08da6a0a110744d7b (go1.26.8) and rebuild byte for byte from it."
+   ```
+
+   and the same for `relay-v1.6.0-mirror`. Editing the notes does not
+   touch the files.
+3. **From relay-v1.7.0 on** the release script creates the tag on the
+   source commit itself (`--target`), and refuses a tag that already
+   exists on another commit, so this cannot happen again.
+4. **At the move**, relay-v1.6.0 is copied to the new repository
+   (Part 7 step 3). After Part 7 step 2 nothing pins it, but CI's
+   `PREVIOUS_RELEASE` still names it and the nightly e2e-full job
+   downloads it from the repository it runs in. Put its tag on the
+   stub, and write in its notes that the programs were built from
+   `53daa98` (step 2 above). Copy the same files, unchanged.
+
+---
+
+## Part 9: the public download page (PUB-DL)
+
+Desktop builds made before 2026-08-18 could say "Connected" while traffic
+went out in the clear, and no desktop or iOS build carries traffic today
+(`docs/platform-reality.md`). The page published from this tree in May
+(`v0.1.0`) links to desktop files of that time.
+
+* **Owner, now (queue step 3).** Open the release pages and write down
+  every app file that can be downloaded. Remove every desktop installer
+  and every APK from them. Do not redeploy the landing page yet.
+* **The page in the tree** offers only the files listed in
+  `landing/src/published.json`, which is empty: it offers no download.
+  `landing/check-downloads.mjs` allows only Android files with a size,
+  SHA-256 and build date, never a desktop file from before 2026-08-18,
+  and `tools/deploy-landing.sh` checks that the listed release exists
+  and holds every file before it publishes. The family gets the app only
+  as an attachment in an end-to-end encrypted chat (decision 2).
+* **Owner, at the move (queue step 19).** Check the public page and the
+  release pages again. If the page is redeployed, it is from this tree
+  with `bash tools/deploy-landing.sh`, by the owner.

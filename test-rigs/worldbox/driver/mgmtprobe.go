@@ -83,6 +83,11 @@ type MgmtAns struct {
 	Status int    `json:"status"` // 0 = no HTTP answer at all
 	Body   string `json:"body"`
 	Error  string `json:"error,omitempty"`
+	// Presented is the token this request carried, so an op can present
+	// it again in a LATER batch ("raw:<it>"): a replay across a restart
+	// of the relay (op reboot, TW-12). MgmtProbe never writes it into
+	// the evidence.
+	Presented string `json:"presented,omitempty"`
 }
 
 func cmdMgmtProbe(args []string) int {
@@ -186,6 +191,7 @@ func cmdMgmtProbe(args []string) int {
 			}
 			req.Header.Set("Authorization", scheme+" "+token)
 			sent[q.ID] = token
+			ans.Presented = token
 		}
 		resp, err := client.Do(req)
 		if err != nil {

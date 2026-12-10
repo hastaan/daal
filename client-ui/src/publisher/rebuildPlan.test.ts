@@ -30,8 +30,9 @@ const iranDefault = profileBySlug('iran-default')!;
 const iranTcp443 = profileBySlug('iran-tcp443')!;
 
 // The family set a relay built on iran-default with no explicit family
-// choice actually serves. `provision` writes these into the record's
-// candidates and that is what every later rebuild is fed.
+// choice served before relay-v1.7.0 (Hysteria 2 was on by default then).
+// `provision` writes these into the record's candidates and that is what
+// every later rebuild is fed.
 const DEFAULT_SERVED = ['vless-reality', 'websocket-tls', 'naive', 'hysteria2'];
 const TCP443_SERVED = ['vless-reality', 'websocket-tls', 'naive'];
 
@@ -78,6 +79,16 @@ describe('L6 — the profile change', () => {
         expect(plan.noWireChange).toBe(false);
     });
 
+    // DEC-HY2: Hysteria 2 off by default does not take it from a relay
+    // that serves it. Its rebuild keeps it (the family list is the
+    // relay's own, and the profile still carries it).
+    it('keeps Hysteria 2 on a relay built when it was on by default', () => {
+        expect(projectFamilies(DEFAULT_SERVED, iranDefault)).toEqual(DEFAULT_SERVED);
+        const plan = planProfileChange(DEFAULT_SERVED, iranDefault);
+        expect(plan.removed).toEqual([]);
+        expect(plan.noWireChange).toBe(true);
+    });
+
     it('can never add a family to a provisioned relay', () => {
         for (const served of [DEFAULT_SERVED, TCP443_SERVED, ['vless-reality']]) {
             for (const target of TOOLBOX_PROFILES) {
@@ -90,7 +101,8 @@ describe('L6 — the profile change', () => {
         // Empty selection = the target profile's own defaults. Only
         // reachable before a first provision; kept so the mirror does
         // not silently disagree with candidatesForProfile.
-        expect(projectFamilies([], iranDefault)).toEqual(DEFAULT_SERVED);
+        // Hysteria 2 is opt-in since relay-v1.7.0 (DEC-HY2).
+        expect(projectFamilies([], iranDefault)).toEqual(['vless-reality', 'websocket-tls', 'naive']);
         expect(projectFamilies([], iranTcp443)).toEqual(TCP443_SERVED);
         // A family the target profile does not carry is dropped.
         expect(projectFamilies(['hysteria2', 'naive'], iranTcp443)).toEqual(['naive']);

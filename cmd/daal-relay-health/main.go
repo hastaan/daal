@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -74,11 +75,7 @@ func main() {
 		log.Fatalf("NewHandler: %v", err)
 	}
 
-	srv := &http.Server{
-		Addr:              *flagAddr,
-		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newHTTPServer(*flagAddr, h)
 
 	go func() {
 		log.Printf("daal-relay-health: listening on %s", *flagAddr)
@@ -103,6 +100,20 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
+	}
+}
+
+// newHTTPServer is the health listener. Its error log keeps nothing:
+// net/http writes lines that carry the remote address (a broken request,
+// a slow client), and the only remote this port should ever see is the
+// publisher, whose address must not stay in the journal of a relay that
+// can be seized (RELAY-LOGS, specs/relay-v1.7.0.md §9).
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 }
 

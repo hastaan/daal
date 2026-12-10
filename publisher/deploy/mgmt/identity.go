@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"daal/publisher/deploy/provider"
+	"daal/publisher/deploy/sni"
 )
 
 // OpIdentity is the token op for GET /identity. Mirrors identityOp in
@@ -66,6 +67,25 @@ type RelayIdentity struct {
 	// list is empty.
 	PendingFamilies []string `json:"pending_families"`
 	GeneratedAtUnix int64    `json:"generated_at_unix"`
+
+	// Wave 3 members (specs/relay-v1.7.0.md §4). All optional: a
+	// relay-v1.6.0 or older relay sends none of them, and an older
+	// helper ignores them. None of them is part of what is signed, and
+	// none triggers a re-sign by itself.
+
+	// RelayRelease is the relay's release tag ("relay-v1.7.0"), or
+	// "tree" for a build from the source tree. Empty means relay-v1.6.0
+	// or older.
+	RelayRelease string `json:"relay_release,omitempty"`
+	// SiteName is /etc/daal/site-name on the relay; empty for a relay
+	// built without one.
+	SiteName string `json:"site_name,omitempty"`
+	// TLSCertNotAfterUnix is the NotAfter of the data-plane certificate
+	// the relay serves; 0 when not stated.
+	TLSCertNotAfterUnix int64 `json:"tls_cert_not_after_unix,omitempty"`
+	// RenewsCert is true when the relay renews that certificate itself.
+	// false (absent) means it never does.
+	RenewsCert bool `json:"renews_cert,omitempty"`
 }
 
 // Identity calls GET /identity.
@@ -115,6 +135,16 @@ func ParseRelayIdentity(raw []byte) (*RelayIdentity, error) {
 	}
 	if (out.SSMethod == "") != (out.SSServerKeySHA256 == "") {
 		return nil, errors.New("mgmt: identity: shadowsocks method and server-key digest must come together")
+	}
+	// The site name can become the hello name the wizard signs. One
+	// that could never be signed (an address, a bad label) is treated as
+	// not stated rather than refusing the identity: nothing else in the
+	// reply depends on it.
+	if out.SiteName != "" && sni.ValidHelloName(out.SiteName) != nil {
+		out.SiteName = ""
+	}
+	if out.TLSCertNotAfterUnix < 0 {
+		out.TLSCertNotAfterUnix = 0
 	}
 	return &out, nil
 }

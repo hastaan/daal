@@ -34,11 +34,12 @@ const recallExtraFamilies = (id: number, p: string, s: KVStore) => gated.recallE
 const en = EN as Record<string, string>;
 const fa = FA as Record<string, string>;
 const P = 'iran-default';
-const DEFAULTS = ['vless-reality', 'websocket-tls', 'naive', 'hysteria2'];
+const DEFAULTS = ['vless-reality', 'websocket-tls', 'naive'];
 
 describe('which families are offered', () => {
     it('offers exactly the profile’s opt-in families, in profile order', () => {
-        expect(extraFamilyOptions(P).map((o) => o.family)).toEqual(['shadowsocks', 'anytls', 'tuic']);
+        // Hysteria 2 is opt-in since relay-v1.7.0 (DEC-HY2): four entries.
+        expect(extraFamilyOptions(P).map((o) => o.family)).toEqual(['hysteria2', 'shadowsocks', 'anytls', 'tuic']);
         expect(defaultFamilies(P)).toEqual(DEFAULTS);
     });
 
@@ -182,10 +183,10 @@ describe('the section on screen', () => {
         expect(html).not.toContain('MISSING:');
     });
 
-    it('opened, shows three unticked switches, each with its cost', () => {
+    it('opened, shows four unticked switches, each with its cost', () => {
         const html = render(true, []);
         expect(html).toContain('aria-expanded="true"');
-        expect(html.match(/type="checkbox"/g)).toHaveLength(3);
+        expect(html.match(/type="checkbox"/g)).toHaveLength(4);
         expect(html).not.toMatch(/checked=""/);
         expect(html).not.toMatch(/disabled=""/);
         expect(html).not.toContain(en['wiz.more.unavailable']);
@@ -323,10 +324,10 @@ describe('while the released relay software cannot serve them', () => {
         expect(gated.recallExtraFamilies(7, P, mem('["anytls","tuic"]'), false)).toEqual([]);
     });
 
-    it('still shows the three switches, but locked, unticked and with the reason', () => {
+    it('still shows the four switches, but locked, unticked and with the reason', () => {
         const html = render(true, ['anytls', 'tuic'], false);
-        expect(html.match(/type="checkbox"/g)).toHaveLength(3);
-        expect(html.match(/disabled=""/g)).toHaveLength(3);
+        expect(html.match(/type="checkbox"/g)).toHaveLength(4);
+        expect(html.match(/disabled=""/g)).toHaveLength(4);
         expect(html).not.toMatch(/checked=""/);
         expect(html).toContain(en['wiz.more.unavailable']);
         // What each one is stays readable: the section is not hidden.

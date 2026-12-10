@@ -309,8 +309,13 @@ func runUsersPackSbp(_ context.Context, args []string, _ io.Reader, stdout, stde
 	server := fs.String("server", "", "box public IP/host for the client outbound")
 	coverSNI := fs.String("cover-sni", "", "OperatorRecord.cover_sni for this relay; used only when the box's creds payload carries none")
 	cdnFlags := addCDNPackFlags(fs)
+	helloFlag := addHelloNameFlag(fs)
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
+	}
+	helloName, ok := checkHelloName("users-pack-sbp", *helloFlag, stderr)
+	if !ok {
+		return 2
 	}
 	if err := requireAll(stderr, map[string]string{
 		"--in":         *inPath,
@@ -331,6 +336,7 @@ func runUsersPackSbp(_ context.Context, args []string, _ io.Reader, stdout, stde
 		fmt.Fprintf(stderr, "creds-file: %v\n", err)
 		return 2
 	}
+	params.HelloName = helloName
 	if err := cdnFlags.apply(&params); err != nil {
 		fmt.Fprintf(stderr, "users-pack-sbp: %v\n", err)
 		return 2
@@ -402,8 +408,13 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 	server := fs.String("server", "", "box public IP/host for the client outbound (required with --creds-file)")
 	coverSNI := fs.String("cover-sni", "", "OperatorRecord.cover_sni for this relay; used only when the box's creds payload carries none")
 	cdnFlags := addCDNPackFlags(fs)
+	helloFlag := addHelloNameFlag(fs)
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
+	}
+	helloName, ok := checkHelloName("users-pack-sbpx", *helloFlag, stderr)
+	if !ok {
+		return 2
 	}
 	if err := requireAll(stderr, map[string]string{
 		"--in":                *inPath,
@@ -449,6 +460,7 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 			fmt.Fprintf(stderr, "creds-file: %v\n", err)
 			return 2
 		}
+		params.HelloName = helloName
 		if err := cdnFlags.apply(&params); err != nil {
 			fmt.Fprintf(stderr, "users-pack-sbpx: %v\n", err)
 			return 2

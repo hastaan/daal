@@ -57,10 +57,27 @@ func TestIranDefault_DefaultEnabledFamilies(t *testing.T) {
 	for _, c := range p.Candidates {
 		enabled[c.Family] = c.DefaultEnabled
 	}
-	for _, want := range []string{"vless-reality", "websocket-tls", "naive", "hysteria2"} {
+	// Exactly these three, in any order (DEC-HY2, wave 3).
+	var got []string
+	for _, c := range p.Candidates {
+		if c.DefaultEnabled {
+			got = append(got, c.Family)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("default families = %v, want exactly vless-reality, websocket-tls, naive", got)
+	}
+	for _, want := range []string{"vless-reality", "websocket-tls", "naive"} {
 		if !enabled[want] {
 			t.Errorf("family %s must be default-enabled", want)
 		}
+	}
+	// hysteria2 is opt-in since wave 3 (finishing plan decision 9): a
+	// QUIC flow to a graylisted host is itself a signal, and every
+	// failed try from a phone is one. Relays already serving it keep
+	// serving it; it is offered under "More ways to connect".
+	if enabled["hysteria2"] {
+		t.Error("family hysteria2 must be default-disabled (DEC-HY2)")
 	}
 	// tuic is opt-in, and stays opt-in: it binds a third UDP-adjacent
 	// port (8443) that is outside the target country's egress whitelist,

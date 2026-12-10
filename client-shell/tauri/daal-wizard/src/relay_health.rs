@@ -78,6 +78,20 @@ pub struct RelayHealth {
     pub ways: Vec<HealthWay>,
     /// Raw text, for a Details disclosure only.
     pub details: Vec<String>,
+    /// CERT-90D: when the relay's own certificate ends (unix seconds),
+    /// read from a handshake whose key matched the pin. `None` from an
+    /// older helper, when no pinned way answered, and in a check saved
+    /// by an older build. The screen counts the days itself.
+    #[serde(default)]
+    pub cert_not_after_unix: Option<i64>,
+    /// The relay renews that certificate by itself (relay-v1.7.0).
+    /// `None` when not known.
+    #[serde(default)]
+    pub cert_renews: Option<bool>,
+    /// M-NO-UPGRADE: the relay runs older relay software than this app
+    /// builds new relays with. `None` when not known.
+    #[serde(default)]
+    pub relay_older: Option<bool>,
 }
 
 fn one_of(v: &str, allowed: &[&str], fallback: &str) -> String {
@@ -211,6 +225,13 @@ pub(crate) fn assess(
     }
     details.extend(report.limits.iter().map(|l| format!("limit: {l}")));
 
+    // A date of 0 or before 2001 is not a date a certificate ends on.
+    let cert = report
+        .cert
+        .as_ref()
+        .filter(|c| c.not_after_unix > 1_000_000_000);
+    let relay_older = report.relay.as_ref().map(|r| r.older);
+
     RelayHealth {
         operator_id,
         checked_at_unix: now,
@@ -227,6 +248,9 @@ pub(crate) fn assess(
         people_needing_answer: 0,
         ways,
         details,
+        cert_not_after_unix: cert.map(|c| c.not_after_unix),
+        cert_renews: cert.map(|c| c.renews),
+        relay_older,
     }
 }
 

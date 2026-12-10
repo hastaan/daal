@@ -37,6 +37,18 @@ users:
 
 ssh_authorized_keys:
   - {{ .EphemeralSSHPublicKey }}
+{{- if .SSHHostKeyPublic }}
+
+# The SSH host key for the provisioning window, made by the helper for
+# this provision only. The helper's log viewer accepts this key and no
+# other (TW-15ab), so a machine in the middle cannot answer for the box.
+ssh_deletekeys: true
+ssh_genkeytypes: []
+ssh_keys:
+  ed25519_private: |
+{{ indent 4 .SSHHostKeyPrivatePEM }}
+  ed25519_public: {{ .SSHHostKeyPublic }}
+{{- end }}
 
 write_files:
   - path: /etc/daal/artifacts.json
@@ -99,6 +111,32 @@ write_files:
     owner: root:root
     content: |
       {{ .MgmtPort }}
+
+  # RELAY-LOGS (specs/relay-v1.7.0.md §9): the journal lives in memory
+  # only, small and short, and is not copied to syslog. A seized relay
+  # must not hold the addresses of the phones that used it.
+  # MaxFileSec: journald deletes whole files only, and a quiet relay
+  # would otherwise keep writing one file for a month (the default), so
+  # MaxRetentionSec alone would not drop anything after 2 days.
+  - path: /etc/systemd/journald.conf.d/50-daal.conf
+    permissions: '0644'
+    content: |
+      [Journal]
+      Storage=volatile
+      RuntimeMaxUse=16M
+      MaxRetentionSec=2day
+      MaxFileSec=1day
+      ForwardToSyslog=no
+{{- if .SiteName }}
+
+  # The relay's own site name (specs/relay-v1.7.0.md §3). The data-plane
+  # certificate below names it and nothing else; daal-relay-mgmt reads it.
+  - path: /etc/daal/site-name
+    permissions: '0644'
+    owner: root:root
+    content: |
+      {{ .SiteName }}
+{{- end }}
 {{ if .CoverSNI }}
   # Wave 2: the REALITY cover host THIS relay advertises, chosen
   # per-relay by the publisher (publisher/deploy/sni) rather than baked
@@ -291,6 +329,10 @@ runcmd:
     # ephemeral helper-IP window.
     run ufw allow {{ .MgmtPort }}/tcp
     run ufw --force enable
+    # RELAY-LOGS: no firewall log, the journal settings above, no syslog.
+    ufw logging off || true
+    systemctl restart systemd-journald || true
+    systemctl disable --now rsyslog 2>/dev/null || true
     chown daal:daal /etc/daal-health/config.json || fail "chown /etc/daal-health/config.json failed"
     sed -i 's/^#*PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config || fail "enable provisioning ssh failed"
     systemctl restart ssh.service 2>/dev/null || systemctl restart sshd.service || fail "restart ssh failed"
@@ -342,10 +384,10 @@ runcmd:
     # FRP-14: data-plane self-signed TLS cert for the hy2/naive/ws
     # inbounds (TLS families that, unlike REALITY, need a cert). ws/hy2
     # pin it by SPKI SHA-256 (no name check). naive/Cronet, however,
-    # enforces SAN matching with no CN fallback, so the leaf carries an
-    # iPAddress SAN for the box's own public IP(s); the naive client sets
-    # server_name to that IP. Generated here so it exists before sing-box
-    # first starts, and persists for the box's life.
+    # enforces SAN matching with no CN fallback, so the leaf names what
+    # the naive client verifies: the relay's site name when it has one,
+    # else the box's own public IP(s). Generated here so it exists
+    # before sing-box first starts, and persists for the box's life.
     #
     # Validity MUST stay short: the naive client rides Cronet (Chromium's
     # net stack), which installs this leaf as a trusted ROOT and therefore
@@ -362,6 +404,14 @@ runcmd:
     # rotate well within 90 days. Shorten to <=47 before 2029-03-15.
     DAAL_IP4="$(ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1 | head -1)"
     DAAL_IP6="$(ip -6 -o addr show eth0 scope global | awk '{print $4}' | cut -d/ -f1 | head -1)"
+{{- if .SiteName }}
+    # The relay's own site name, and only it (PROBER-S-1). No IP SAN and
+    # no cover host: the cover host is seen on 443 only, through REALITY,
+    # and naive verifies this name whatever address it dials, so an
+    # address move or a cover move never changes what naive needs.
+    DAAL_SAN="DNS:{{ .SiteName }}"
+    DAAL_CN="{{ .SiteName }}"
+{{- else }}
     DAAL_SAN="IP:${DAAL_IP4}"
     [ -n "$DAAL_IP6" ] && DAAL_SAN="${DAAL_SAN},IP:${DAAL_IP6}"
     DAAL_CN="${DAAL_IP4}"
@@ -383,12 +433,13 @@ runcmd:
     DAAL_SAN="${DAAL_SAN},DNS:{{ .CoverSNI }}"
     DAAL_CN="{{ .CoverSNI }}"
 {{- end }}
+{{- end }}
     # THE SUBJECT NAMES NOTHING THE CERTIFICATE DOES NOT ALREADY SAY.
     # This certificate is served to anybody who completes a handshake
     # on 8444, 8445 or 443/udp, credentials or not. Its subject used to
     # be the app's name, identical on every relay, readable by any
     # prober (review C1). The subject is now the certificate's own first
-    # name — the cover host, or the address when there is none — which
+    # name (the site name, the cover host, or the address), which
     # is what the ordinary self-signed recipe (`openssl req -x509 -subj
     # /CN=<host>`, Debian's snakeoil cert) produces, differs per relay,
     # and repeats a SAN, so it adds nothing a prober could not already
@@ -427,6 +478,17 @@ runcmd:
     ufw --force delete allow from {{ .ProvisioningClientIP }} to any port 9876 proto tcp || true
     systemctl stop daal-health || true
     systemctl disable daal-health || true
+    # RELAY-LOGS: empty what the window left behind (logins, firewall,
+    # the journal kept before the settings above took hold).
+    for f in /var/log/auth.log /var/log/syslog /var/log/kern.log /var/log/ufw.log \
+             /var/log/wtmp /var/log/btmp /var/log/lastlog; do
+      if [ -f "$f" ]; then : > "$f"; fi
+    done
+    rm -rf /var/log/journal/* 2>/dev/null || true
+    if command -v journalctl >/dev/null 2>&1; then
+      journalctl --rotate >/dev/null 2>&1 || true
+      journalctl --vacuum-time=1s >/dev/null 2>&1 || true
+    fi
     DAAL_PROVISION
   # FRP-10 invariant 18: box-side ufw does NOT open the mgmt port.
   # The cloud-provider firewall (per Provider.SetEphemeralFirewallRule)

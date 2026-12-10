@@ -160,8 +160,9 @@ func TestRotateTLS_ReissuesTheCertificateForTheNewCoverHost(t *testing.T) {
 		}
 	}
 	// Chromium's ceiling for a locally trusted root.
-	if life := got.NotAfter.Sub(got.NotBefore); life > 100*24*time.Hour || got.NotAfter.Sub(srv.now()) != dataPlaneCertValidity {
-		t.Errorf("validity %s (until %s): want %s from now, under Chromium's 100-day ceiling", life, got.NotAfter, dataPlaneCertValidity)
+	// Exactly 90 days of life, as first boot's openssl -days 90 (STR-2).
+	if life := got.NotAfter.Sub(got.NotBefore); life != dataPlaneCertValidity || !got.NotBefore.Equal(srv.now().Add(-5*time.Minute)) {
+		t.Errorf("validity %s from %s: want exactly %s from five minutes ago", life, got.NotBefore, dataPlaneCertValidity)
 	}
 	if got.SerialNumber.Cmp(old.SerialNumber) == 0 {
 		t.Error("serial number reused")

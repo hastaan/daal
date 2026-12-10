@@ -211,6 +211,26 @@ const RESET_COLUMNS: &[(&str, &str)] = &[
     ("operators", "last_health_at_unix"),
 ];
 
+/// Columns added after backups were already being made, with the value
+/// every row takes when the column is added (the migration's DEFAULT).
+///
+/// A backup from before the column has no such column and restores with
+/// the default (the INSERT names the backup's columns only). And while
+/// every row holds the default the column is left out of the staleness
+/// digest, so updating the app does not mark an up-to-date backup as
+/// stale for a value nobody changed. Once a row differs, it counts.
+const LATER_COLUMNS: &[(&str, &str, i64)] = &[
+    // V022: the hello switch, on unless the publisher turned it off.
+    ("operators", "hello_name", 1),
+];
+
+fn later_column_at_default(td: &TableDump, table: &str, i: usize) -> bool {
+    let col = &td.columns[i];
+    LATER_COLUMNS.iter().any(|(t, c, d)| {
+        *t == table && c == col && td.rows.iter().all(|r| matches!(r.get(i), Some(Cell::Int(v)) if v == d))
+    })
+}
+
 /// Restored as they are, but left out of the staleness digest.
 const VOLATILE_COLUMNS: &[(&str, &str)] = &[
     ("relay_identity", "learned_at_unix"),
@@ -1178,6 +1198,7 @@ fn digest_of(s: &Snapshot) -> String {
             .filter(|&i| {
                 !is_listed(RESET_COLUMNS, name, &t.columns[i])
                     && !is_listed(VOLATILE_COLUMNS, name, &t.columns[i])
+                    && !later_column_at_default(t, name, i)
             })
             .collect();
         tables.insert(

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,22 @@ type Provider struct {
 	// keepFIPs are Floating IPs the caller keeps on purpose (KeepFloatingIPs):
 	// never standby strays, so never released or adopted by the standby verbs.
 	keepFIPs map[string]bool
+	// sshPort is the port the cloud-init log viewer dials; zero is 22.
+	// Only a test world sets it (SetSSHPort): its boxes live on
+	// loopback addresses where port 22 cannot be bound.
+	sshPort int
+}
+
+// SetSSHPort points the provisioning log viewer at another SSH port.
+// Zero means 22. For test worlds; the viewer still accepts only the
+// host key this provision made, and never sends a password.
+func (p *Provider) SetSSHPort(port int) { p.sshPort = port }
+
+func (p *Provider) viewerPort() int {
+	if p.sshPort > 0 && p.sshPort < 65536 {
+		return p.sshPort
+	}
+	return 22
 }
 
 // Hetzner reports a server as created before its public interface
@@ -296,6 +313,13 @@ func (p *Provider) Provision(ctx context.Context, opts provider.ProvisionOpts) (
 		return nil, fmt.Errorf("hetzner: resolve served families: %w", err)
 	}
 	dataPlanePorts := relayports.FirewallPortsFor(served)
+	// The provisioning host key: the box presents it, the log viewer
+	// accepts nothing else (TW-15ab). Nil means no viewer, not an
+	// unchecked one.
+	hostKeyPEM, hostKeyPub, err := sshHostKeyForUserData(opts.SSHHostKey)
+	if err != nil {
+		return nil, fmt.Errorf("hetzner: %w", err)
+	}
 	userData, err := cloudinit.RenderV2(cloudinit.RenderInputV2{
 		RenderInput: cloudinit.RenderInput{
 			EphemeralSSHPublicKey: string(pubBytes),
@@ -315,6 +339,11 @@ func (p *Provider) Provision(ctx context.Context, opts provider.ProvisionOpts) (
 		// ranges (provision --cdn-edge-ranges). The app does not: the
 		// door opens this rule itself when it is turned on.
 		CDNEdgeRanges: opts.CDNEdgeRanges,
+		// The relay's own site name (specs/relay-v1.7.0.md §3): the
+		// data-plane certificate names it and nothing else.
+		SiteName:             opts.SiteName,
+		SSHHostKeyPrivatePEM: hostKeyPEM,
+		SSHHostKeyPublic:     hostKeyPub,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("hetzner: render cloud-init: %w", err)
@@ -372,6 +401,10 @@ func (p *Provider) Provision(ctx context.Context, opts provider.ProvisionOpts) (
 	// when the box's mgmt binary is too old to report anything — see
 	// OperatorRecord.CoverSNI.
 	rec.CoverSNI = coverSNI
+	// The site name written into this box's first-boot file, and only
+	// here: the reuse path above did not render one, so its record has
+	// none and its hello stays the address.
+	rec.SiteName = opts.SiteName
 	if rebuildID != "" {
 		progress("provision_server_ready", fmt.Sprintf("Server rebuilt: %s — waiting for cloud-init (up to 5 min)", rec.PublicIP))
 	} else {
@@ -499,7 +532,13 @@ func (p *Provider) waitForHealthy(ctx context.Context, rec *provider.OperatorRec
 	// Poll with progress updates so the UI shows server-side
 	// cloud-init output when the temporary debug endpoint is up,
 	// without spamming repeated connection errors.
+	//
+	// The viewer logs in with the one-shot key only and accepts only the
+	// host key this provision put into the first-boot file. With either
+	// missing there is no viewer at all: never an unchecked host key and
+	// never the root password (TW-15ab, BOOT-1-RES).
 	var sshSigner ssh.Signer
+	var hostKey ssh.PublicKey
 	if len(opts.EphemeralSSHKey) != ed25519.PrivateKeySize {
 		// NewSignerFromKey panics on a short ed25519 key.
 		progress("provision_ssh_debug", optionalLogViewer+" SSH key unavailable: no one-shot key for this run")
@@ -507,6 +546,14 @@ func (p *Provider) waitForHealthy(ctx context.Context, rec *provider.OperatorRec
 		sshSigner = signer
 	} else {
 		progress("provision_ssh_debug", fmt.Sprintf("%s SSH key unavailable: %v", optionalLogViewer, err))
+	}
+	if sshSigner != nil {
+		if hk, err := sshHostPublicKey(opts.SSHHostKey); err == nil {
+			hostKey = hk
+		} else {
+			sshSigner = nil
+			progress("provision_ssh_debug", optionalLogViewer+" off: no host key for this run")
+		}
 	}
 	poller := &health.Poller{BoxIP: rec.PublicIP, Token: healthToken, Port: healthPollPort}
 	maxAttempts := healthMaxAttempts
@@ -533,8 +580,8 @@ poll:
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		msg, extra := healthWaitLine(attempt, maxAttempts, time.Since(start), box, windowFor)
 		emit("provision_health_wait", msg, extra)
-		if sshSigner != nil || srv.RootPassword != "" {
-			if logTail, err := sshCloudInitTail(box, sshSigner, srv.RootPassword); err == nil && logTail != "" && logTail != lastDebugLog {
+		if sshSigner != nil && hostKey != nil {
+			if logTail, err := sshCloudInitTail(box, p.viewerPort(), sshSigner, hostKey); err == nil && logTail != "" && logTail != lastDebugLog {
 				lastDebugLog = logTail
 				progress("provision_cloud_init", logTail)
 			} else if err != nil {
@@ -625,20 +672,15 @@ poll:
 	}
 	rec.MgmtTLSFingerprint = fp
 
-	// FRP-14 Tier-2: read the box's client-connection material over
-	// the same ephemeral SSH session while it is still open. The box
-	// writes reality.pub at cloud-init (independent of the released
-	// daal-relay-mgmt binary), so this works without a new release.
-	// Best-effort: a pre-Tier-2 box simply leaves the fields empty.
-	if sshSigner != nil || srv.RootPassword != "" {
-		if pub, err := sshReadFile(rec.PublicIP.String(), sshSigner, srv.RootPassword, "/etc/daal/reality.pub"); err == nil {
-			rec.RealityPublicKey = strings.TrimSpace(pub)
-		}
-		if pin, err := sshReadFile(rec.PublicIP.String(), sshSigner, srv.RootPassword,
-			"/etc/daal/tls-spki-sha256.b64"); err == nil {
-			rec.TLSCertSHA256 = strings.TrimSpace(pin)
-		}
-	}
+	// Nothing is read off the box over SSH (TW-15ab, BOOT-1-RES). The
+	// REALITY public key and the TLS key pin used to be read here with
+	// any host key accepted, so a machine in the middle could put its own
+	// keys into the record and the signed pack would send people to it.
+	// Every pinned release answers GET /identity over the management
+	// session pinned to fp above, and the wizard fills the record's two
+	// empty fields from that answer before the first signature
+	// (relaypack.EndpointMaterial.PreferRelay). The record leaves here
+	// with both empty.
 	return nil
 }
 
@@ -755,6 +797,10 @@ func (p *Provider) Reprovision(ctx context.Context, rec *provider.OperatorRecord
 		return fmt.Errorf("hetzner: delete during reprovision: %w", err)
 	}
 	rec.CoverSNI = nextSNI
+	// The deleted box's site name goes with it: the Provision that
+	// follows draws a new one, and a record must never name a site the
+	// relay does not serve.
+	rec.SiteName = ""
 	rec.LastReprovisionedAt = &now
 	// The caller is expected to invoke Provision next with the new
 	// opts. We don't re-create here because Reprovision deliberately
@@ -1354,6 +1400,7 @@ func (p *Provider) dryRunRecord(name string, opts provider.ProvisionOpts, mgmtPo
 		ProvisionedAt:   p.clock().UTC(),
 		MgmtPort:        mgmtPort,
 		CoverSNI:        coverSNI,
+		SiteName:        opts.SiteName,
 	}, nil
 }
 
@@ -1381,67 +1428,24 @@ func (e *provisionFatalError) Summary() string {
 	return s
 }
 
-// sshReadFile cats a small file on the box over SSH using the same
-// ephemeral auth as sshCloudInitTail. Used to read box-written
-// connection material (reality.pub, tls SPKI pin) at provision time.
-func sshReadFile(host string, signer ssh.Signer, password, path string) (string, error) {
-	var auth []ssh.AuthMethod
-	if signer != nil {
-		auth = append(auth, ssh.PublicKeys(signer))
-	}
-	if password != "" {
-		auth = append(auth, ssh.Password(password))
-	}
-	if len(auth) == 0 {
-		return "", errors.New("no SSH auth method available")
+// sshCloudInitTail reads the tail of cloud-init's log on the new box:
+// the optional log viewer. It logs in with the one-shot client key and
+// nothing else, and accepts the host key this provision made and no
+// other (ssh.FixedHostKey), so a machine in the middle neither sees a
+// login nor feeds the viewer. Nothing it reads is ever stored in the
+// record; it is shown as progress only.
+func sshCloudInitTail(host string, port int, signer ssh.Signer, hostKey ssh.PublicKey) (string, error) {
+	if signer == nil || hostKey == nil {
+		return "", errors.New("no one-shot key or no host key for this run")
 	}
 	cfg := &ssh.ClientConfig{
-		User:            "root",
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         3 * time.Second,
+		User:              "root",
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback:   ssh.FixedHostKey(hostKey),
+		HostKeyAlgorithms: []string{hostKey.Type()},
+		Timeout:           3 * time.Second,
 	}
-	client, err := ssh.Dial("tcp", net.JoinHostPort(host, "22"), cfg)
-	if err != nil {
-		return "", err
-	}
-	defer client.Close()
-	sess, err := client.NewSession()
-	if err != nil {
-		return "", err
-	}
-	defer sess.Close()
-	// `cat` a path we control; reject anything unexpectedly large.
-	out, err := sess.Output("head -c 4096 " + shellQuote(path))
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
-}
-
-// shellQuote single-quotes a path for safe use in a remote command.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func sshCloudInitTail(host string, signer ssh.Signer, password string) (string, error) {
-	var auth []ssh.AuthMethod
-	if signer != nil {
-		auth = append(auth, ssh.PublicKeys(signer))
-	}
-	if password != "" {
-		auth = append(auth, ssh.Password(password))
-	}
-	if len(auth) == 0 {
-		return "", errors.New("no SSH auth method available")
-	}
-	cfg := &ssh.ClientConfig{
-		User:            "root",
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         3 * time.Second,
-	}
-	client, err := ssh.Dial("tcp", net.JoinHostPort(host, "22"), cfg)
+	client, err := ssh.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)), cfg)
 	if err != nil {
 		return "", err
 	}

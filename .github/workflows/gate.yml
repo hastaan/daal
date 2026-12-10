@@ -28,6 +28,15 @@ on:
 permissions:
   contents: read
 
+# Where the jobs download the pinned relay files from (REPO-2). By
+# default the repository this workflow runs in. While the code moves to a
+# new repository, the repository variable DAAL_RELEASE_REPO (Settings,
+# Secrets and variables, Actions, Variables) can point at the place that
+# already has the relay-v* releases. The files are checked against the
+# hashes in artifacts.go by the rig's box either way.
+env:
+  DAAL_RELEASE_REPO: ${{ vars.DAAL_RELEASE_REPO || github.repository }}
+
 # The event is part of the group: a night run has the same ref as a push to
 # main, and a push must not cancel the full rig (a cancelled run is not red).
 concurrency:
@@ -93,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist-release/relay-v1.6.0
-          gh release download relay-v1.6.0 --repo "$GITHUB_REPOSITORY" --dir dist-release/relay-v1.6.0
+          gh release download relay-v1.6.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.6.0
           chmod +x dist-release/relay-v1.6.0/*-linux-amd64
       # Also what `./daal test` loads for the naive side-probe test in core:
       # the same libcronet.so, at the version core's go.mod pins.
@@ -103,6 +112,13 @@ jobs:
       - name: UI dependencies
         run: npm ci
         working-directory: client-ui
+      # The release script never replaces a published file (REL-CLOBBER)
+      # and the landing page offers only files that work (PUB-DL). Both run
+      # against fakes: a fake gh first on PATH, no network.
+      - name: Release tools and landing checks
+        run: |
+          bash tools/release/test/run.sh
+          node --test landing/check-downloads.test.mjs
       - name: Gate
         run: bash tools/hooks/pre-push
 
@@ -133,8 +149,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist-release/relay-v1.6.0
-          gh release download relay-v1.6.0 --repo "$GITHUB_REPOSITORY" --dir dist-release/relay-v1.6.0
+          gh release download relay-v1.6.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.6.0
           chmod +x dist-release/relay-v1.6.0/*-linux-amd64
+      # The release before the pinned one: relays built from it stay in
+      # the field until rebuilt (rig worlds previous.*). pin-bump.py
+      # moves this to the outgoing tag; it never renames it to the new one.
+      - name: Previous relay release (end-to-end rig)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: relay-v1.6.0
+        run: |
+          mkdir -p "dist-release/$PREVIOUS_RELEASE"
+          gh release download "$PREVIOUS_RELEASE" --repo "$DAAL_RELEASE_REPO" --dir "dist-release/$PREVIOUS_RELEASE" --skip-existing
+          chmod +x "dist-release/$PREVIOUS_RELEASE"/*-linux-amd64
       - name: Rig dependencies (libcronet for the naive family)
         run: go mod download
         working-directory: test-rigs/worldbox/labclient

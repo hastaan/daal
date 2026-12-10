@@ -12,6 +12,8 @@ Modelled grammar (everything cloud-init v2.yaml.tmpl uses):
     ufw allow from <ip> to any port <port> proto <proto>
     ufw [--force] delete allow ...          (same two shapes)
     ufw --force enable
+    ufw wb-boot        (the rig's own: what ufw.service does at boot,
+                        box/init.py --reboot; not a real ufw verb)
 Anything else exits 1 loudly — an unmodelled rule must not be silently
 "allowed".
 """
@@ -77,6 +79,12 @@ def main(argv):
         db["rules"].remove(r)
     elif argv == ["enable"]:
         db["enabled"] = True
+    elif argv == ["wb-boot"]:
+        # A later boot: the kernel's ruleset is empty again and ufw.service
+        # loads what ufw saved on disk. Nothing else survives.
+        subprocess.run(["nft", "delete", "table", "inet", "wb_ufw"], stderr=subprocess.DEVNULL)
+        render(db)
+        return 0
     else:
         raise SystemExit(f"wb-ufw: not modelled: {' '.join(argv)}")
     save(db)

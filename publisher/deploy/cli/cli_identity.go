@@ -10,6 +10,13 @@
 // no recipient. Its output is what `bind-and-sign --relay-identity`
 // reads.
 //
+// A relay-v1.7.0 relay also states, and this verb prints as it came
+// (specs/relay-v1.7.0.md §4, all optional, none signed): relay_release
+// ("relay-v1.7.0" or "tree"; absent means relay-v1.6.0 or older),
+// site_name (dropped when it could not be a hello name),
+// tls_cert_not_after_unix and renews_cert. An old relay's output is
+// byte for byte what it was.
+//
 // Conventions are the users-* ones: --record-file, --priv-key,
 // --helper-ip, --token-file; the cloud firewall opens for the call and
 // closes after it on every path; JSON on stdout.

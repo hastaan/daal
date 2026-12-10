@@ -44,7 +44,10 @@
 //     certificate per listener, not one certificate listing everything.
 //   - same subject, self-signed, the 90-day validity cloud-init uses
 //     (Chromium's ceiling for a locally trusted root: see v2.yaml.tmpl).
-//     Re-issuing therefore also renews.
+//     Re-issuing therefore also renews. The old certificate's extensions
+//     are kept in their order, the serial is 20 bytes and the life is
+//     exactly 90 days, as first boot's openssl makes them (signLikeBase),
+//     so the re-issued certificate does not stand out from first boot's.
 //   - EXCEPT a subject that names the app. Relays provisioned before
 //     2026-11-20 were minted with CN=daal-relay, and this certificate is
 //     served to anybody who completes a handshake on 8444, 8445 or
@@ -146,10 +149,11 @@ func reissuedCertTemplate(old *x509.Certificate, coverHost string, serial *big.I
 			ips = append(ips, ip)
 		}
 	}
+	notBefore := now.Add(-5 * time.Minute)
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.Add(dataPlaneCertValidity),
+		NotBefore:             notBefore,
+		NotAfter:              notBefore.Add(dataPlaneCertValidity),
 		DNSNames:              names,
 		IPAddresses:           ips,
 		BasicConstraintsValid: old.BasicConstraintsValid,
@@ -159,16 +163,24 @@ func reissuedCertTemplate(old *x509.Certificate, coverHost string, serial *big.I
 		SubjectKeyId:          old.SubjectKeyId,
 		AuthorityKeyId:        old.SubjectKeyId,
 	}
+	copySubject(tmpl, old)
+	return tmpl
+}
+
+// copySubject gives tmpl the subject of old, byte for byte, except the
+// legacy subject that names the app, which is retired once for the
+// certificate's own first name. tmpl's names must be set first. Shared by
+// the cover re-issue and the renewal (certrenew.go).
+func copySubject(tmpl, old *x509.Certificate) {
 	if subjectNamesTheApp(old) {
 		// Retired, once: see "THE PRICE" in the file comment. Self-signed,
 		// so the issuer is this same neutral name.
-		tmpl.Subject = pkix.Name{CommonName: neutralCommonName(names, ips)}
-	} else {
-		// Copied byte for byte: a client that trusts the old certificate
-		// finds the new one's issuer by this name.
-		tmpl.RawSubject = old.RawSubject
+		tmpl.Subject = pkix.Name{CommonName: neutralCommonName(tmpl.DNSNames, tmpl.IPAddresses)}
+		return
 	}
-	return tmpl
+	// Copied byte for byte: a client that trusts the old certificate
+	// finds the new one's issuer by this name.
+	tmpl.RawSubject = old.RawSubject
 }
 
 // maxCommonNameLen is X.509's upper bound on a CN (ub-common-name).
@@ -270,78 +282,276 @@ func samePublicKey(a, b crypto.PublicKey) bool {
 // It must be called with cfgMu held, BEFORE the sing-box reload that
 // applies the rotation, so one reload picks up the config and the
 // certificate together; the caller runs restore if that reload fails.
+//
+// A relay with a site name never comes here: its certificate does not
+// name the cover host, and a cover move renews it instead
+// (handleRotateTLS, certrenew.go).
 func (s *server) reissueDataPlaneCert(coverHost string) (newPEM string, restore func(), changed, renamed bool, err error) {
-	if s.tlsCertPath == "" || s.tlsKeyPath == "" {
-		return "", nil, false, false, errNoDataPlaneCert
-	}
-	oldPEM, err := os.ReadFile(s.tlsCertPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil, false, false, errNoDataPlaneCert
-		}
-		return "", nil, false, false, err
-	}
-	block, _ := pem.Decode(oldPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return "", nil, false, false, errors.New("the data-plane certificate file holds no certificate")
-	}
-	old, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return "", nil, false, false, fmt.Errorf("parse the data-plane certificate: %w", err)
-	}
-	if len(old.DNSNames) > 0 && old.DNSNames[0] == coverHost {
-		return string(oldPEM), nil, false, false, nil
-	}
-	keyPEM, err := os.ReadFile(s.tlsKeyPath)
-	if err != nil {
-		return "", nil, false, false, fmt.Errorf("read the data-plane key: %w", err)
-	}
-	key, err := parseDataPlaneKey(keyPEM)
+	m, err := s.loadDataPlaneCert()
 	if err != nil {
 		return "", nil, false, false, err
 	}
-	// The whole point is that the key does not move. If the key file is
-	// not the certificate's key, re-issuing would silently change every
-	// pin in the field: refuse.
-	if !samePublicKey(key.Public(), old.PublicKey) {
-		return "", nil, false, false, errors.New("the data-plane key file is not the key of the data-plane certificate; not re-issuing (it would change the pinned key)")
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	// After a renewal the served certificate carries one name more than
+	// the root phones hold (certrenew.go, "THE ROOT"). The re-issue starts
+	// from the root, so that name is not carried forward.
+	base := m.cert
+	root, rootPEM, err := readCertFile(s.tlsRootPath)
 	if err != nil {
 		return "", nil, false, false, err
 	}
-	tmpl := reissuedCertTemplate(old, coverHost, serial, s.now())
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if root != nil && samePublicKey(root.PublicKey, m.key.Public()) {
+		base = root
+	} else {
+		root, rootPEM = nil, nil
+	}
+	if len(base.DNSNames) > 0 && base.DNSNames[0] == coverHost {
+		return string(m.pem), nil, false, false, nil
+	}
+	serial, err := newCertSerial()
+	if err != nil {
+		return "", nil, false, false, err
+	}
+	tmpl := reissuedCertTemplate(base, coverHost, serial, s.now())
+	der, err := signLikeBase(tmpl, base, m.key)
 	if err != nil {
 		return "", nil, false, false, fmt.Errorf("sign the re-issued certificate: %w", err)
 	}
 	out := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-
-	mode := os.FileMode(0o644)
-	if st, serr := os.Stat(s.tlsCertPath); serr == nil {
-		mode = st.Mode().Perm()
-	}
-	write := func(b []byte) error {
-		tmp, err := os.CreateTemp(filepath.Dir(s.tlsCertPath), ".tls-cert-*.pem")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(tmp.Name())
-		if _, err := tmp.Write(b); err != nil {
-			tmp.Close()
-			return err
-		}
-		if err := tmp.Chmod(mode); err != nil {
-			tmp.Close()
-			return err
-		}
-		if err := tmp.Close(); err != nil {
-			return err
-		}
-		return os.Rename(tmp.Name(), s.tlsCertPath)
-	}
-	if err := write(out); err != nil {
+	if err := writeCertFile(s.tlsCertPath, out); err != nil {
 		return "", nil, false, false, fmt.Errorf("write the re-issued certificate: %w", err)
 	}
-	return string(out), func() { _ = write(oldPEM) }, true, subjectNamesTheApp(old), nil
+	old := m.pem
+	restore = func() { _ = writeCertFile(s.tlsCertPath, old) }
+	// The re-issued certificate is handed out (the reply's tls_cert_pem,
+	// and every provision after this), so it is the root from now on.
+	if root != nil {
+		if err := writeCertFile(s.tlsRootPath, out); err != nil {
+			restore()
+			return "", nil, false, false, fmt.Errorf("keep the re-issued certificate as the root: %w", err)
+		}
+		restore = func() {
+			_ = writeCertFile(s.tlsCertPath, old)
+			_ = writeCertFile(s.tlsRootPath, rootPEM)
+		}
+	}
+	return string(out), restore, true, subjectNamesTheApp(base), nil
+}
+
+// dataPlaneMaterial is the served certificate, its PEM bytes as they are
+// on disk, and the key that signs a new one.
+type dataPlaneMaterial struct {
+	pem  []byte
+	cert *x509.Certificate
+	key  crypto.Signer
+}
+
+// loadDataPlaneCert reads the served certificate and its key, and
+// refuses a key that is not the certificate's own. Shared by the cover
+// re-issue and the renewal, so both hold the same rule: the key never
+// moves.
+func (s *server) loadDataPlaneCert() (dataPlaneMaterial, error) {
+	var m dataPlaneMaterial
+	if s.tlsCertPath == "" || s.tlsKeyPath == "" {
+		return m, errNoDataPlaneCert
+	}
+	oldPEM, err := os.ReadFile(s.tlsCertPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return m, errNoDataPlaneCert
+		}
+		return m, err
+	}
+	block, _ := pem.Decode(oldPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return m, errors.New("the data-plane certificate file holds no certificate")
+	}
+	old, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return m, fmt.Errorf("parse the data-plane certificate: %w", err)
+	}
+	keyPEM, err := os.ReadFile(s.tlsKeyPath)
+	if err != nil {
+		return m, fmt.Errorf("read the data-plane key: %w", err)
+	}
+	key, err := parseDataPlaneKey(keyPEM)
+	if err != nil {
+		return m, err
+	}
+	// The whole point is that the key does not move. If the key file is
+	// not the certificate's key, a new certificate would silently change
+	// every pin in the field: refuse.
+	if !samePublicKey(key.Public(), old.PublicKey) {
+		return m, errors.New("the data-plane key file is not the key of the data-plane certificate; not issuing a new one (it would change the pinned key)")
+	}
+	return dataPlaneMaterial{pem: oldPEM, cert: old, key: key}, nil
+}
+
+// newCertSerial draws a random positive serial below 2^159: 20 bytes
+// with the top bit clear, as openssl draws the serial of the certificate
+// first boot makes. A shorter serial on a renewed certificate would set
+// it apart from first boot's on the wire.
+func newCertSerial() (*big.Int, error) {
+	limit := new(big.Int).Lsh(big.NewInt(1), 159)
+	for {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return nil, err
+		}
+		if n.Sign() > 0 {
+			return n, nil
+		}
+	}
+}
+
+var oidSubjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
+
+// signLikeBase signs tmpl, self-signed, with base's extensions in base's
+// order: each is copied byte for byte (criticality too), except the
+// subjectAltName, which is written with tmpl's names in base's order
+// (sanLikeBase). Left to itself Go writes its own order (basic
+// constraints first), which differs from the openssl certificate first
+// boot makes and would tell a prober which certificates this program
+// made. An extension base does not have is written by Go as usual.
+func signLikeBase(tmpl, base *x509.Certificate, key crypto.Signer) ([]byte, error) {
+	exts := make([]pkix.Extension, 0, len(base.Extensions))
+	for _, e := range base.Extensions {
+		if e.Id.Equal(oidSubjectAltName) {
+			san, err := sanLikeBase(e, tmpl.DNSNames, tmpl.IPAddresses)
+			if err != nil {
+				return nil, err
+			}
+			e = san
+		}
+		exts = append(exts, e)
+	}
+	t := *tmpl
+	t.ExtraExtensions = exts
+	return x509.CreateCertificate(rand.Reader, &t, &t, key.Public(), key)
+}
+
+// sanLikeBase writes a subjectAltName naming dns and ips, keeping the
+// order of base's entries: the DNS names where base's first DNS name
+// was, each address where base had it, anything else base names as it
+// was. An address base names that ips does not is dropped; a name or an
+// address base does not have is added at the end. openssl writes the
+// names in the order first boot gives them (the address first on an
+// old-shape relay), Go writes DNS names first; this keeps openssl's.
+func sanLikeBase(base pkix.Extension, dns []string, ips []net.IP) (pkix.Extension, error) {
+	var seq asn1.RawValue
+	rest, err := asn1.Unmarshal(base.Value, &seq)
+	if err != nil || len(rest) > 0 || seq.Class != asn1.ClassUniversal || seq.Tag != asn1.TagSequence {
+		return pkix.Extension{}, errors.New("the certificate's alternative names cannot be read")
+	}
+	dnsEntry := func(name string) ([]byte, error) {
+		for i := 0; i < len(name); i++ {
+			if name[i] > 0x7e || name[i] < 0x20 {
+				return nil, fmt.Errorf("the name %q is not plain ASCII", name)
+			}
+		}
+		return asn1.Marshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, Bytes: []byte(name)})
+	}
+	ipEntry := func(ip net.IP) ([]byte, error) {
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+		}
+		return asn1.Marshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 7, Bytes: ip})
+	}
+	var out []byte
+	dnsDone := false
+	addDNS := func() error {
+		for _, n := range dns {
+			b, err := dnsEntry(n)
+			if err != nil {
+				return err
+			}
+			out = append(out, b...)
+		}
+		dnsDone = true
+		return nil
+	}
+	usedIP := make([]bool, len(ips))
+	for in := seq.Bytes; len(in) > 0; {
+		var v asn1.RawValue
+		if in, err = asn1.Unmarshal(in, &v); err != nil {
+			return pkix.Extension{}, errors.New("the certificate's alternative names cannot be read")
+		}
+		switch {
+		case v.Class == asn1.ClassContextSpecific && v.Tag == 2:
+			if !dnsDone {
+				if err := addDNS(); err != nil {
+					return pkix.Extension{}, err
+				}
+			}
+		case v.Class == asn1.ClassContextSpecific && v.Tag == 7:
+			for i, ip := range ips {
+				if !usedIP[i] && ip.Equal(net.IP(v.Bytes)) {
+					usedIP[i] = true
+					out = append(out, v.FullBytes...)
+					break
+				}
+			}
+		default:
+			out = append(out, v.FullBytes...)
+		}
+	}
+	if !dnsDone {
+		if err := addDNS(); err != nil {
+			return pkix.Extension{}, err
+		}
+	}
+	for i, ip := range ips {
+		if !usedIP[i] {
+			b, err := ipEntry(ip)
+			if err != nil {
+				return pkix.Extension{}, err
+			}
+			out = append(out, b...)
+		}
+	}
+	value, err := asn1.Marshal(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: out})
+	if err != nil {
+		return pkix.Extension{}, err
+	}
+	return pkix.Extension{Id: base.Id, Critical: base.Critical, Value: value}, nil
+}
+
+// writeCertFile replaces path with b by a rename, so sing-box never reads
+// half a file. The mode of the file being replaced is kept. The file is
+// synced before the rename, as saveNonces does, and the folder after it:
+// without that, a power
+// loss or a hard reset just after the rename can leave an empty file,
+// and an empty tls-cert.pem stops sing-box for every family.
+func writeCertFile(path string, b []byte) error {
+	mode := os.FileMode(0o644)
+	if st, serr := os.Stat(path); serr == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tls-cert-*.pem")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
 }

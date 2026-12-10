@@ -121,6 +121,19 @@ type ClientConnParams struct {
 	// legacyRealityCoverSNI.
 	CoverSNI string
 
+	// HelloName is the name the pinned families (websocket-tls,
+	// hysteria2, anytls, tuic) present in their TLS hello: the relay's
+	// site name when the publisher's hello switch is on
+	// (specs/relay-v1.7.0.md §5). Empty means the address, which uTLS
+	// and Go send as no name at all: what every relay did before wave 3.
+	// It must equal the signed endpoint's server_name
+	// (EndpointMaterial.HelloName); RewriteProfilesForRecipient and the
+	// share-link builder replace it with the signed value, whatever the
+	// caller set (withSignedHello). naive is not switched.
+	// omitempty keeps testdata/client_outbounds.json, which other
+	// modules read, the same while the switch is off.
+	HelloName string `json:",omitempty"`
+
 	// CDNWSPath is the WebSocket path of the relay's ws-cdn-in door
 	// (cloudflare.FrontRecord.OriginPath): one random value for every
 	// recipient of the way in through Cloudflare, rotated by re-signing.
@@ -146,6 +159,15 @@ type ClientConnParams struct {
 	// mux sentinel destination and fails. Only a caller that knows the
 	// box was provisioned with mux inbounds may turn this on.
 	Multiplex map[string]MuxPolicy
+}
+
+// helloName is the TLS name the pinned families present: the hello
+// name when the switch is on, else the address (today's form).
+func (p ClientConnParams) helloName() string {
+	if s := strings.TrimSpace(p.HelloName); s != "" {
+		return s
+	}
+	return p.Server
 }
 
 // coverSNI is the REALITY server_name to advertise for this pack.
@@ -203,7 +225,7 @@ func ClientOutboundForFamily(family string, port int, p ClientConnParams) ([]byt
 			"server_port": port,
 			"uuid":        p.VLESSUUID,
 			"transport":   map[string]any{"type": "ws", "path": p.WSPath},
-			"tls":         pinnedTLS(p.Server, p.TLSCertSHA256),
+			"tls":         pinnedTLS(p.helloName(), p.TLSCertSHA256),
 		}
 		addMultiplex(ob, family, p)
 	case "hysteria2":
@@ -226,7 +248,7 @@ func ClientOutboundForFamily(family string, port int, p ClientConnParams) ([]byt
 			//
 			// hysteria2 is QUIC: it uses its own TLS stack and rejects a
 			// uTLS block ("unsupported usage for uTLS"), so pin without it.
-			"tls": pinnedTLSNoUTLS(p.Server, p.TLSCertSHA256),
+			"tls": pinnedTLSNoUTLS(p.helloName(), p.TLSCertSHA256),
 		}
 	case "tuic":
 		// TUIC IS DIVERSITY, NOT A LIFELINE — and the label, the copy
@@ -279,7 +301,7 @@ func ClientOutboundForFamily(family string, port int, p ClientConnParams) ([]byt
 			// on both ends. So a tuic route with no `alpn` does not
 			// degrade — it fails the QUIC handshake outright. tuicTLS
 			// sets ["h3"], which must stay equal to the box inbound's.
-			"tls": tuicTLS(p.Server, p.TLSCertSHA256),
+			"tls": tuicTLS(p.helloName(), p.TLSCertSHA256),
 		}
 	case "shadowsocks":
 		// SHADOWSOCKS-2022 IS CORRELATION-BREAKING DIVERSITY, AND IT IS
@@ -418,7 +440,7 @@ func ClientOutboundForFamily(family string, port int, p ClientConnParams) ([]byt
 			// uses sing-box's standard TLS stack
 			// (OutboundTLSOptionsContainer), so uTLS applies here —
 			// unlike hysteria2, whose QUIC stack rejects it.
-			"tls": pinnedTLS(p.Server, p.TLSCertSHA256),
+			"tls": pinnedTLS(p.helloName(), p.TLSCertSHA256),
 			// NO `padding_scheme` key here. It is not that we chose not
 			// to set it: option.AnyTLSOutboundOptions has no such field,
 			// because the scheme is the SERVER's to choose and the
@@ -510,33 +532,39 @@ func ClientOutboundForFamily(family string, port int, p ClientConnParams) ([]byt
 	return json.Marshal(ob)
 }
 
-// pinnedTLS builds a client TLS block for a bare-IP self-signed leaf:
-// SNI is the server itself and the leaf is pinned by SHA-256 rather
-// than trusting a CA (there is none) or disabling verification. If no
-// pin is available the block omits the pin (the recipient import will
-// still fail closed at connect, surfacing the missing pin) — we never
-// emit `insecure: true`.
-func pinnedTLS(server, certSHA256 string) map[string]any {
-	return pinnedTLSOpts(server, certSHA256, true)
+// pinnedTLS builds a client TLS block for the relay's self-signed leaf:
+// name is the hello name (the site name, or the address when the switch
+// is off) and the leaf is pinned by SHA-256 rather than trusting a CA
+// (there is none) or disabling verification. If no pin is available the
+// block omits the pin (the recipient import will still fail closed at
+// connect, surfacing the missing pin) — we never emit `insecure: true`.
+func pinnedTLS(name, certSHA256 string) map[string]any {
+	return pinnedTLSOpts(name, certSHA256, true)
 }
 
 // pinnedTLSNoUTLS is pinnedTLS without the uTLS ClientHello mimicry, for
 // transports whose TLS stack rejects it (hysteria2/QUIC).
-func pinnedTLSNoUTLS(server, certSHA256 string) map[string]any {
-	return pinnedTLSOpts(server, certSHA256, false)
+func pinnedTLSNoUTLS(name, certSHA256 string) map[string]any {
+	return pinnedTLSOpts(name, certSHA256, false)
 }
 
 // tuicTLS is pinnedTLSNoUTLS plus the mandatory ALPN. See the comment at
 // the tuic case for why the list cannot be omitted and why it must equal
 // the box inbound's.
-func tuicTLS(server, certSHA256 string) map[string]any {
-	tls := pinnedTLSNoUTLS(server, certSHA256)
+func tuicTLS(name, certSHA256 string) map[string]any {
+	tls := pinnedTLSNoUTLS(name, certSHA256)
 	tls["alpn"] = []string{"h3"}
 	return tls
 }
 
-// KNOWN, UNFIXED, RECORDED SO THE NEXT WAVE DOES NOT ASSUME IT WAS
-// CONSIDERED AND ACCEPTED — an IP literal in `server_name`.
+// FIXED FOR SITE-NAME RELAYS IN WAVE 3 (NAME-HELLO), KEPT FOR THE REST.
+// A relay built from the wave 3 first-boot file has a site name, and
+// with the publisher's hello switch on (the default) the pinned
+// families present it: pinnedTLSOpts gets the site name, not the
+// address (ClientConnParams.HelloName). What follows still describes a
+// relay with no site name, and a relay whose switch is off.
+//
+// THE ORIGINAL NOTE: an IP literal in `server_name`.
 //
 // `server` here is the box's public IP, so websocket-tls (pinnedTLS),
 // hysteria2 (pinnedTLSNoUTLS) and naive (naiveTLS) all set
@@ -560,10 +588,10 @@ func tuicTLS(server, certSHA256 string) map[string]any {
 // two-relay on-wire check Step 4 needs. Do it in the wave that owns the
 // port strategy (Step 6), since both change what these three tiers look
 // like from outside and should be measured together.
-func pinnedTLSOpts(server, certSHA256 string, withUTLS bool) map[string]any {
+func pinnedTLSOpts(name, certSHA256 string, withUTLS bool) map[string]any {
 	tls := map[string]any{
 		"enabled":     true,
-		"server_name": server,
+		"server_name": name,
 	}
 	if withUTLS {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": "chrome"}

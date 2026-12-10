@@ -347,11 +347,35 @@ func (s *server) readTLSCertSHA256() string {
 // cert (not just the SPKI pin): naive rides Cronet, which verifies via a
 // trusted-root set (there is no CA), so the publisher installs this PEM
 // as the recipient's trusted root. ws/hy2 pin by SPKI and don't need it.
+//
+// It is the ROOT a phone must hold, which is not always the served
+// certificate (certrenew.go, "THE ROOT"): the anchor when the relay has
+// one, else the certificate kept before the first renewal, else the
+// served one (a relay that has not renewed yet). All are on the same
+// key, so the SPKI pin is the same whichever it is.
 func (s *server) readTLSCertPEM() string {
-	if s.tlsCertPath == "" {
+	if a := s.readAnchorPEM(); a != "" {
+		return a
+	}
+	if r := readCertPEMFile(s.tlsRootPath); r != "" {
+		return r
+	}
+	return readCertPEMFile(s.tlsCertPath)
+}
+
+// readAnchorPEM returns the anchor certificate as PEM, or "" when this
+// relay has none.
+func (s *server) readAnchorPEM() string {
+	return readCertPEMFile(s.tlsAnchorPath)
+}
+
+// readCertPEMFile returns the file at path when it holds a PEM
+// certificate, else "".
+func readCertPEMFile(path string) string {
+	if path == "" {
 		return ""
 	}
-	pemBytes, err := os.ReadFile(s.tlsCertPath)
+	pemBytes, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}

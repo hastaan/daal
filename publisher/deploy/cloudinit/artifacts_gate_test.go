@@ -62,6 +62,11 @@ func TestNotServedByPinnedMgmt(t *testing.T) {
 // does not enable by default: a new opt-in family added to a profile
 // without a decision here would be offered with no gate at all.
 func TestOptInFamiliesOfMgmtAreTheProfilesOptInFamilies(t *testing.T) {
+	// Opt-in families whose relay half is the first-boot sing-box config,
+	// served by every pinned release, so the mgmt gate has nothing to say
+	// about them. hysteria2 became opt-in in wave 3 (DEC-HY2) without
+	// changing what any relay can serve.
+	firstBoot := map[string]bool{"hysteria2": true}
 	gated := map[string]bool{}
 	for _, f := range OptInFamiliesOfMgmt {
 		gated[f] = true
@@ -76,6 +81,12 @@ func TestOptInFamiliesOfMgmtAreTheProfilesOptInFamilies(t *testing.T) {
 			if c.DefaultEnabled {
 				if gated[c.Family] {
 					t.Errorf("profile %q enables %q by default, but the pinned mgmt gate lists it as unserved", slug, c.Family)
+				}
+				continue
+			}
+			if firstBoot[c.Family] {
+				if gated[c.Family] {
+					t.Errorf("%q is served from first boot and must not be in OptInFamiliesOfMgmt", c.Family)
 				}
 				continue
 			}

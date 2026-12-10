@@ -46,6 +46,16 @@ type Publisher struct {
 	// the relay to (its `committed_identity`). The app keeps the same
 	// thing, to notice when a later reply from the relay disagrees.
 	Committed CommittedIdentity
+
+	// HelloOff is the hello switch of the wizard (wave 3, V022
+	// operators.hello_name), off. The wizard's default is on: every
+	// bind-and-sign then carries --hello-name <the record's site_name>
+	// when the record has one, so the pinned families (websocket-tls,
+	// hysteria2, anytls, tuic) present the relay's site name in their
+	// hello instead of no name. run --hello=off, or op hello, turns it
+	// off. A record with no site name never gets the flag, as in the
+	// wizard (client-shell daal-wizard hello_name.rs).
+	HelloOff bool
 }
 
 // CommittedIdentity mirrors bind-and-sign's `committed_identity`.
@@ -66,6 +76,12 @@ type RelayIdentityDoc struct {
 	CoverSNI          string   `json:"cover_sni"`
 	SSServerKeySHA256 string   `json:"ss_server_key_sha256"`
 	PendingFamilies   []string `json:"pending_families"`
+	// RelayRelease: the release the relay's management program states
+	// (relay-v1.7.0 onwards; "tree" for a build from this tree). Absent
+	// on relay-v1.6.0 and older, which is how the rig tells a relay that
+	// has the wave 3 behaviour from one that cannot.
+	RelayRelease string `json:"relay_release"`
+	SiteName     string `json:"site_name"`
 }
 
 // exitRelayCannotSay is `relay-identity`'s reserved exit code for a
@@ -129,9 +145,10 @@ func (pb *Publisher) Deploy(ctx context.Context, args ...string) Verb {
 
 func (pb *Publisher) deployStdin(ctx context.Context, stdin []byte, args ...string) Verb {
 	pb.steps++
+	args = pb.withHelloName(args)
 	script := `mount --bind "$WB_HOSTS" /etc/hosts && exec "$@"`
 	argv := inNS(NSPublisher, "unshare", "--mount", "--propagation", "private", "sh", "-c", script, "sh",
-		filepath.Join(pb.p.Bin, "daal-deploy"))
+		pb.deployBinary(args))
 	argv = append(argv, args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = pb.Dir
@@ -159,6 +176,62 @@ func (pb *Publisher) deployStdin(ctx context.Context, stdin []byte, args ...stri
 		f.Close()
 	}
 	return v
+}
+
+// deployBinary is the daal-deploy a verb runs. run.sh
+// --mgmt=previous:<dir> puts a daal-deploy.provision beside the tree's
+// one, built to pin an older release: the box is then what an older
+// helper built, and every later verb is this tree's helper managing it,
+// as in the field after a pin bump.
+func (pb *Publisher) deployBinary(args []string) string {
+	if len(args) > 0 && args[0] == "provision" {
+		alt := filepath.Join(pb.p.Bin, "daal-deploy.provision")
+		if _, err := os.Stat(alt); err == nil {
+			return alt
+		}
+	}
+	return filepath.Join(pb.p.Bin, "daal-deploy")
+}
+
+// withHelloName adds --hello-name to a bind-and-sign the way the wizard
+// does (one place decides: the switch and the signed record's site
+// name). The minters follow the name signed into the pack by
+// themselves, so only the signature carries it. A caller that passes
+// --hello-name itself is left alone.
+func (pb *Publisher) withHelloName(args []string) []string {
+	if pb.HelloOff || len(args) == 0 || args[0] != "bind-and-sign" {
+		return args
+	}
+	rec := ""
+	for i, a := range args {
+		if a == "--hello-name" || strings.HasPrefix(a, "--hello-name=") {
+			return args
+		}
+		if a == "--operator-record" && i+1 < len(args) {
+			rec = args[i+1]
+		}
+	}
+	if site := siteNameOf(rec); site != "" {
+		return append(append([]string(nil), args...), "--hello-name", site)
+	}
+	return args
+}
+
+// siteNameOf reads site_name from an operator record file ("" when it
+// has none, or the file cannot be read).
+func siteNameOf(path string) string {
+	if path == "" {
+		return ""
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var r struct {
+		SiteName string `json:"site_name"`
+	}
+	_ = json.Unmarshal(body, &r)
+	return r.SiteName
 }
 
 // ---- the verbs, with the flags the app passes ------------------------
@@ -286,7 +359,10 @@ type Record struct {
 	MgmtTLSFingerprint string `json:"mgmt_tls_fingerprint"`
 	CoverSNI           string `json:"cover_sni"`
 	RealityPublicKey   string `json:"reality_public_key"`
-	Candidates         []struct {
+	// SiteName: the relay's own made-up web address (wave 3,
+	// SITE-NAME). Empty for a relay built by an older helper.
+	SiteName   string `json:"site_name"`
+	Candidates []struct {
 		Family string `json:"family"`
 		Port   int    `json:"port"`
 	} `json:"candidates"`

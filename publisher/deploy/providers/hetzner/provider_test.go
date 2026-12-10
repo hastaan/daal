@@ -178,6 +178,7 @@ func (f *fakeClient) ServerRebuild(ctx context.Context, id string, image string,
 		return nil, errServerNotFound
 	}
 	s.Status = "rebuilding"
+	f.lastUserData = userData
 	return s, nil
 }
 

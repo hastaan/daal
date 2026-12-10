@@ -99,6 +99,8 @@ function twoRelays(f: FakeShell): OperatorSummary[] {
         people_needing_renewal: 0,
         people_needing_answer: f.waiting ? 1 : 0,
         unreleased_addresses: [],
+        has_site_name: !!f.siteName,
+        hello_name_on: f.siteName !== 'off',
     };
     const unfinished: OperatorSummary = {
         ...live,
@@ -182,6 +184,11 @@ function health(f: FakeShell, op: number): RelayHealth {
         ways: ALL_WAYS.map((family) => ({ family, state: 'answers' as const })),
         details: ['server 51234567 running (hetzner fsn1)', 'mgmt 203.0.113.24:8443 answered in 212 ms'],
     };
+    // CERT-90D and M-NO-UPGRADE: what a relay-v1.7.0 check adds.
+    if (f.cert === 'soon') Object.assign(base, { cert_not_after_unix: NOW() + 12 * DAY, cert_renews: false });
+    if (f.cert === 'ended') Object.assign(base, { cert_not_after_unix: NOW() - 2 * DAY, cert_renews: false });
+    if (f.cert === 'renews') Object.assign(base, { cert_not_after_unix: NOW() + 80 * DAY, cert_renews: true });
+    if (f.olderRelay) base.relay_older = true;
     switch (f.health ?? 'good') {
         case 'way_failing':
             return {
@@ -969,6 +976,22 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         }),
         wizard_list_artifacts: (a) => (op(a) === LIVE_RELAY_ID ? artifacts() : []),
         wizard_relay_health: (a) => health(f, op(a)),
+        // NAME-HELLO: signs again (a second here), or fails as a full
+        // disk would (the generic line).
+        wizard_set_hello_name: async (a) => {
+            await new Promise((r) => setTimeout(r, 900));
+            if (f.siteName === 'fails') throw 'bind-and-sign: write pack: no space left on device';
+            // No refresh address in the fake pack and no note switch:
+            // nothing goes out (review W3-3C-R1).
+            return {
+                operator_id: op(a),
+                on: a?.on === true,
+                resigned: true,
+                refresh_note_published: false,
+                prior_pack_had_refresh_addresses: false,
+                refresh_note_problem_code: '',
+            };
+        },
         // Optional add-ons: none on any relay until a sheet turns one on.
         // The fake ledger keeps what the sheets make, so the cards can be
         // walked in a browser end to end.

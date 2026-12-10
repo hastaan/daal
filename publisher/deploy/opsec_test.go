@@ -105,6 +105,13 @@ func TestPublisherDeployHasNoTelemetry(t *testing.T) {
 		// invariant 26). Position B preserved: no telemetry
 		// surface; only FRP-owned hosts.
 		isMgmtClient := strings.Contains(filepath.ToSlash(path), "/deploy/mgmt/")
+		// publisher/deploy/e2e/fakeworld is the test world: a fake
+		// hosting company and its boxes on loopback, in the test
+		// process (and its own cmd/fakeworld). No shipped program
+		// imports it. fakeworld.go passed this scan only because it
+		// also imports hcloud schema; attacker.go (TW-15c, wave 3)
+		// serves forged health answers with net/http and does not.
+		isFakeWorld := strings.Contains(filepath.ToSlash(path), "/deploy/e2e/fakeworld/")
 
 		for _, tok := range forbidden {
 			if !strings.Contains(stripped, tok) {
@@ -127,6 +134,9 @@ func TestPublisherDeployHasNoTelemetry(t *testing.T) {
 			}
 			if isMgmtClient {
 				continue // deploy/mgmt is the Helper-side TLS-pinned mgmt-plane client
+			}
+			if isFakeWorld {
+				continue // e2e/fakeworld is the loopback test world, never shipped
 			}
 			ok := false
 			for _, a := range allowlist {

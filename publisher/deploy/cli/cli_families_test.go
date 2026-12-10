@@ -110,7 +110,7 @@ func TestProvision_ShortFamilyListSaysWhatItDrops(t *testing.T) {
 	if got := strings.Join(recordFamilies(t, stdout), ","); got != "tuic" {
 		t.Errorf("record families = %s, want tuic", got)
 	}
-	for _, want := range []string{"REPLACES", servePhrase() + "tuic", "will NOT serve vless-reality, websocket-tls, naive, hysteria2"} {
+	for _, want := range []string{"REPLACES", servePhrase() + "tuic", "will NOT serve vless-reality, websocket-tls, naive,"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr does not say %q:\n%s", want, stderr)
 		}
@@ -145,7 +145,7 @@ func TestProvision_ShortFamilyListSaysWhatItDrops(t *testing.T) {
 	if got := join(ev["families"]); got != "shadowsocks,anytls" {
 		t.Errorf("event families = %s", got)
 	}
-	if got := join(ev["dropped_defaults"]); got != "vless-reality,websocket-tls,naive,hysteria2" {
+	if got := join(ev["dropped_defaults"]); got != "vless-reality,websocket-tls,naive" {
 		t.Errorf("event dropped_defaults = %s", got)
 	}
 	if got := join(ev["added_opt_in"]); got != "shadowsocks,anytls" {
@@ -171,8 +171,9 @@ func TestProvision_NoFamiliesFlagIsQuiet(t *testing.T) {
 	if strings.Contains(stderr, "REPLACES") {
 		t.Errorf("a notice was printed although --families was not given:\n%s", stderr)
 	}
-	if n := len(recordFamilies(t, stdout)); n != 4 {
-		t.Errorf("default relay has %d families, want 4", n)
+	// DEC-HY2 (wave 3): hysteria2 is opt-in, so the defaults are three.
+	if n := len(recordFamilies(t, stdout)); n != 3 {
+		t.Errorf("default relay has %d families, want 3", n)
 	}
 	// The defaults plus an opt-in: nothing dropped, and it says so by
 	// not saying "will NOT serve".

@@ -1770,6 +1770,25 @@ async fn wizard_report_open(
     )
 }
 
+/// NAME-HELLO: turn the relay's site name in the hello on or off, and
+/// sign the relay's pack again so people get it with their next update.
+/// The switch goes back when the signature fails. On the blocking pool:
+/// it asks the relay and signs, like `wizard_test_relay_set`.
+#[tauri::command]
+async fn wizard_set_hello_name(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+    on: bool,
+) -> Result<daal_wizard::hello_name::HelloNameSet, String> {
+    cmdlog::result(
+        "wizard_set_hello_name",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::hello_name::set_hello_name(ctx, operator_id, on).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
 /// D3: is the relay working? Cached for ten minutes unless `force`.
 #[tauri::command]
 async fn wizard_relay_health(
@@ -4535,6 +4554,7 @@ pub fn run() {
             wizard_test_relay_set,
             wizard_report_open,
             wizard_relay_health,
+            wizard_set_hello_name,
             wizard_restore_unsettled,
             wizard_restore_answer,
             wizard_relay_only_revoke,

@@ -330,6 +330,57 @@ fn stage(ctx: &WizardCtx, operator_id: i64, identity_json: &str) -> Result<PathB
     Ok(path)
 }
 
+/// What an identity the relay stated teaches the stored record, as the
+/// record to store, or `None` when it teaches nothing.
+///
+/// - The relay's REALITY key and TLS key pin fill the record's when
+///   those are EMPTY, never otherwise. A helper of this release reads
+///   nothing off a new server over SSH (TW-15ab), so the record starts
+///   without them; the share links and the files' fallback read them
+///   from here. A key that differs from a non-empty one is not news for
+///   the record: [`refuse_keys_changed_in_place`] and the heal deal with
+///   it.
+/// - The site name follows the relay, as the cover host does: a relay
+///   that states one (relay-v1.7.0) is the authority on it, and the
+///   hello name is made from the record. A relay that states none
+///   (relay-v1.6.0 and older, including a tree first-boot file on the
+///   1.6.0 programs) leaves the record's alone. A value that is not a
+///   valid host name is ignored.
+///
+/// The document is the one authenticated by the management pin, the
+/// same source the signature is made from.
+pub(crate) fn record_from_stated(record_json: &str, said: &serde_json::Value) -> Option<String> {
+    let mut rec: serde_json::Value = serde_json::from_str(record_json).ok()?;
+    let obj = rec.as_object_mut()?;
+    let mut changed = false;
+    for key in ["reality_public_key", "tls_cert_sha256"] {
+        let stated = text(said, key);
+        let have = obj
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if have.is_empty() && !stated.is_empty() {
+            obj.insert(key.into(), stated.into());
+            changed = true;
+        }
+    }
+    let site = text(said, "site_name");
+    if crate::hello_name::valid_site_name(&site) {
+        let have = obj
+            .get("site_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if have != site {
+            obj.insert("site_name".into(), site.into());
+            changed = true;
+        }
+    }
+    changed.then(|| rec.to_string())
+}
+
 /// Ask the relay who it is. One firewall window, one read-only call.
 fn ask_relay(ctx: &WizardCtx, operator_id: i64) -> Result<RelayIdentityFetch, WizardError> {
     let helper_ip = require_helper_ip(ctx, operator_id)?;
@@ -372,6 +423,8 @@ pub(crate) fn stage_for_signing(
     operator_id: i64,
     freshness: Freshness,
 ) -> Result<Option<PathBuf>, WizardError> {
+    // It reads the record and may write it back (record_from_stated).
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let row = ctx.db.get(operator_id).map_err(WizardError::Db)?;
     let rec = record_view(&row.operator_record_json);
     let stored = ctx
@@ -428,6 +481,11 @@ pub(crate) fn stage_for_signing(
                 &text(&said, "reality_public_key"),
                 &text(&said, "tls_cert_sha256"),
             )?;
+            if let Some(updated) = record_from_stated(&row.operator_record_json, &said) {
+                ctx.db
+                    .update_record_json(operator_id, &updated)
+                    .map_err(WizardError::Db)?;
+            }
             ctx.db
                 .set_relay_identity_learned(
                     operator_id,
@@ -1084,6 +1142,81 @@ mod tests {
         assert!(moved(&signed(), &r, &fams).is_empty());
         let fams = vec!["vless-reality".to_string(), "shadowsocks".to_string()];
         assert_eq!(moved(&signed(), &r, &fams), vec!["ss_server_key"]);
+    }
+
+    /// TW-15ab: the record learns the keys it lacks from the relay's
+    /// stated identity, and never has a key it holds overwritten here.
+    #[test]
+    fn a_stated_identity_fills_only_the_empty_keys_of_the_record() {
+        let said = serde_json::json!({
+            "identity_version": 1,
+            "reality_public_key": "PK-RELAY",
+            "tls_cert_sha256": "PIN-RELAY",
+            "cover_sni": "a.example",
+        });
+        // A record from this release: no keys yet.
+        let rec = r#"{"public_ip":"1.2.3.4","mgmt_port":42424}"#;
+        let out: serde_json::Value =
+            serde_json::from_str(&record_from_stated(rec, &said).unwrap()).unwrap();
+        assert_eq!(out["reality_public_key"], "PK-RELAY");
+        assert_eq!(out["tls_cert_sha256"], "PIN-RELAY");
+        assert_eq!(out["public_ip"], "1.2.3.4", "the rest of the record stays");
+        assert_eq!(out["mgmt_port"], 42424);
+        // Empty strings count as missing.
+        let rec = r#"{"reality_public_key":"","tls_cert_sha256":" "}"#;
+        let out: serde_json::Value =
+            serde_json::from_str(&record_from_stated(rec, &said).unwrap()).unwrap();
+        assert_eq!(out["reality_public_key"], "PK-RELAY");
+        assert_eq!(out["tls_cert_sha256"], "PIN-RELAY");
+        // A record with both keys is never rewritten here, even when the
+        // relay states others (the keys-changed refusal decides that).
+        let rec = r#"{"reality_public_key":"PK-OLD","tls_cert_sha256":"PIN-OLD"}"#;
+        assert_eq!(record_from_stated(rec, &said), None);
+        // One missing, one held: only the missing one is filled.
+        let rec = r#"{"reality_public_key":"PK-OLD"}"#;
+        let out: serde_json::Value =
+            serde_json::from_str(&record_from_stated(rec, &said).unwrap()).unwrap();
+        assert_eq!(out["reality_public_key"], "PK-OLD");
+        assert_eq!(out["tls_cert_sha256"], "PIN-RELAY");
+        // A relay that states nothing teaches nothing.
+        let silent = serde_json::json!({"identity_version": 1});
+        assert_eq!(record_from_stated(r#"{"public_ip":"1.2.3.4"}"#, &silent), None);
+        // An unreadable record is left alone.
+        assert_eq!(record_from_stated("not json", &said), None);
+    }
+
+    /// SITE-NAME: the record's site name follows the relay when the relay
+    /// states one, and is kept when it states none (relay-v1.6.0).
+    #[test]
+    fn the_site_name_follows_a_relay_that_states_one() {
+        let with = |name: &str| {
+            serde_json::json!({
+                "identity_version": 1,
+                "reality_public_key": "PK",
+                "tls_cert_sha256": "PIN",
+                "site_name": name,
+            })
+        };
+        let keyed = r#"{"reality_public_key":"PK","tls_cert_sha256":"PIN"}"#;
+        let out: serde_json::Value = serde_json::from_str(
+            &record_from_stated(keyed, &with("quietriver.com")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["site_name"], "quietriver.com");
+        let named = r#"{"reality_public_key":"PK","tls_cert_sha256":"PIN","site_name":"quietriver.com"}"#;
+        assert_eq!(record_from_stated(named, &with("quietriver.com")), None);
+        let out: serde_json::Value = serde_json::from_str(
+            &record_from_stated(named, &with("otherhill.net")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["site_name"], "otherhill.net");
+        // relay-v1.6.0 states no site name: the record keeps its own.
+        let old = serde_json::json!({"identity_version": 1, "reality_public_key": "PK", "tls_cert_sha256": "PIN"});
+        assert_eq!(record_from_stated(named, &old), None);
+        // A stated value that is not a host name is ignored.
+        assert_eq!(record_from_stated(named, &with("1.2.3.4")), None);
+        assert_eq!(record_from_stated(named, &with("Bad_Name")), None);
+        assert_eq!(record_from_stated(named, &with("")), None);
     }
 
     #[test]
