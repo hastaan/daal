@@ -1278,12 +1278,16 @@ class DaalVpnService : VpnService() {
    * charge it is always null — the engine may change route by itself,
    * for a route that stopped carrying or for a faster one, and a
    * notification that names none is true before and after.
+   *
+   * A route of a second relay's file is stored under a namespaced key
+   * ("<16 hex>/r1", core/trust route_ids.go); only its id in the file
+   * ("r1") is shown.
    */
   private fun noteActive(routeId: String?): String =
     if (routeId.isNullOrEmpty()) {
       getString(R.string.daal_vpn_note_active)
     } else {
-      getString(R.string.daal_vpn_note_active_route, routeId)
+      getString(R.string.daal_vpn_note_active_route, routeId.substringAfterLast('/'))
     }
 
   /**
