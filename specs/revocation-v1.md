@@ -63,13 +63,15 @@ set to `revoked`. A revoked route can never be activated again.
 
 Every publisher numbers its own routes (`r1`, `r2`, …), so a route id
 in a list is the manifest id **of the publisher that signed the list**:
-it revokes that publisher's route of that id and never another
-publisher's route that happens to share it. An id the device does not
-hold for that publisher is not counted as revoked.
+it revokes that publisher's route of that id — and the route of that id
+still held under a key the publisher verifiably rotated from (a
+rotation carries over only the routes its file names) — and never
+another publisher's route that happens to share it. An id the device
+does not hold for those keys is not counted as revoked.
 
 The same applies to a revocation carried inside a bundle: its
-`revoked_routes` are the signer's routes (and, after a verified key
-rotation, the prior key's), and its `revoked_publishers` are honoured
+`revoked_routes` are the signer's routes (and those of the keys it
+verifiably rotated from), and its `revoked_publishers` are honoured
 only for the signer itself or a key the signer verifiably rotated from,
 never for a third publisher. The device keeps the keys a publisher
 rotated from on its pin, so a later file of the new key can still

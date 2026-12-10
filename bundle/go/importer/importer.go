@@ -524,11 +524,13 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 			_ = st.MarkPublisherRevoked(p, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
 		}
 		// Routes referenced for revocation are revoked even if we are
-		// also importing them.
+		// also importing them: the signer's, and those still held under
+		// a key it verifiably rotated from (a rotation carries over only
+		// the routes its file names, so the old key may keep others).
 		for _, rid := range parsed.Revocation.RevokedRoutes {
 			_ = st.MarkRouteRevoked(fp.Hex, rid)
-			if scope.prior != "" {
-				_ = st.MarkRouteRevoked(scope.prior, rid)
+			for _, k := range chain {
+				_ = st.MarkRouteRevoked(k, rid)
 			}
 		}
 	}

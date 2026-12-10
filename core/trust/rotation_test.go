@@ -193,3 +193,51 @@ func TestRotation_LaterFileRevokesPredecessor(t *testing.T) {
 		t.Fatal("a stranger was revoked")
 	}
 }
+
+// A rotation carries over only the routes its file names; the old key
+// may keep others. A later file of the new key that revokes such a
+// route revokes it under the old key too (the pin's rotation chain),
+// and never another publisher's route of the same number.
+func TestRotation_LaterFileRevokesRouteKeptUnderPredecessor(t *testing.T) {
+	signedA := mustReadFile(t, filepath.Join(samplesDir, "signed-A.sbp"))
+	rotation := mustReadFile(t, filepath.Join(samplesDir, "valid-rotation-B.sbp"))
+	fpA := fixtureFP(t, signedA)
+	now := rotationWindowNow(t)
+
+	s := openStore(t)
+	a := &trust.StoreAdapter{S: s}
+	if _, err := importer.AcceptTrustPrompt("trust", signedA, a, wordlists(), now); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := importer.ImportBytes(rotation, a, wordlists(), now); err != nil || v.Kind != importer.VerdictRotationAccepted {
+		t.Fatalf("rotation: %+v %v", v, err)
+	}
+	third := strings.Repeat("cd", 32)
+	if err := s.UpsertPublisher(routestore.PublisherRow{PublisherID: third, DisplayName: "C", TrustLevel: "tofu_friend",
+		FirstSeen: "2026-01-01T00:00:00Z", LastSeenBundle: "2026-01-01T00:00:00Z", KeyStatus: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	row := func(id, pub string) routestore.RouteRow {
+		return routestore.RouteRow{RouteID: id, ManifestRouteID: "r3", TransportFamily: "vless-reality", Engine: "sing-box",
+			SourceType: "trusted_provider", PublisherID: pub, TrustState: "tofu", ScarcityClass: "normal",
+			ExpiresAt: "2030-01-01T00:00:00Z", ImportedAt: "2026-01-01T00:00:00Z"}
+	}
+	for _, r := range []routestore.RouteRow{row("r3", fpA), row("ns-c/r3", third)} {
+		if err := s.UpsertRoute(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rev, err := json.Marshal(map[string][]string{"revoked_routes": {"r3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := importer.ImportBytes(withMember(t, rotation, "revocation.json", rev), a, wordlists(), now); err != nil || v.Kind != importer.VerdictImported {
+		t.Fatalf("later file: %+v %v", v, err)
+	}
+	if got, _ := s.GetRoute("r3"); got.TrustState != "revoked" {
+		t.Fatalf("the predecessor's r3: %q", got.TrustState)
+	}
+	if got, _ := s.GetRoute("ns-c/r3"); got.TrustState == "revoked" {
+		t.Fatal("another publisher's r3 was revoked")
+	}
+}
