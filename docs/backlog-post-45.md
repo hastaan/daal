@@ -3882,3 +3882,72 @@ real phone yet; that is UX-19.
   relies on the engine refusing it (`pack_has_no_credentials`).
   `shell/TitleBar.tsx` is dead code. With an unfinished second relay, S-1
   is 8 taps, not 7 (the list stays so "may cost money" is seen).
+
+## 25. The real-relay walk on relay-v1.7.0 (2026-12-10)
+
+Runbook 6.8 on a throwaway relay (RT-1.7.0, CPX02, Nuremberg) with a
+standby address. The phones were the Samsung (operator) and the Sony
+(recipient). New Test (a relay from before 1.7.0) was on the same phones.
+
+**Fixed in PR #28.** Two relay files on one phone mixed the two relays.
+Every pack numbers its routes r1..rN, and the phone stored them under the
+bare id. The fix covers route ids per publisher, the one-time owner repair,
+"Ask for a new file" for quarantined ways, the Replace step, and the
+rotation signature check (which had never been checked before). The
+known limits are in `core/trust/owner_repair.go`.
+
+**Passed**
+- Setup takes under 3 minutes, and the check words show.
+- A connect on Reality, WebSocket TLS and Naive exits at the relay's address.
+- Details: the certificate line is shown, and there is no "older relay
+  software" line.
+- Site name off and on.
+- R24: the standby switch takes 30–95 s and gives a 26-character code.
+- Step 15: DNS and GitHub show "On · Updated".
+- R25 (after the fix): "Check for a new address" accepts the key for 3
+  routes, and the phone connects with the file it had.
+- R26: "Code accepted." The Sony already held the key, so a cold run on a
+  phone without it is still owed.
+
+**Still open from 6.8**
+- Block the first address for one phone and see it recover by itself. The
+  relay has no SSH, and a Hetzner firewall is per server (inbound rules
+  match the source only), so it would block the standby too. This needs a
+  block on the home router, or the phone on another network.
+- Read one full note.
+- Change the address on the same server and see the phones follow. This
+  rents a new address, so it needs the owner's OK.
+- Give the old address back once the card says it is safe.
+- The Cloudflare door on the real zone.
+- Check the Sony picked up the site-name change.
+
+**Findings (UI honesty and wording; none of them block)**
+- F1. Relay health Details shows raw lines such as `limit:
+  inside_country_unknown` and `udp_not_tested`.
+- F2. The new relay size defaults to CPX12 although CPX02 has the "Best
+  value" badge.
+- F3. The way list re-orders while it is open, so a tap lands on the wrong
+  row.
+- F4. Way rows don't name their relay; two relays' ways look the same.
+- F5. "Keep files working" shows the whole Google Apps Script URL, keys
+  included.
+- F6. It says "Google is the only update address." while GitHub and DNS
+  are on.
+- F7. A picked way applies only from the next connection.
+- F8. After the switch, the standby toggle shows off while the row says
+  "In use".
+- F9. The failed manual-way screen offers only "Automatic choice", with no
+  retry of the chosen way.
+- F10. The Publisher list says "Not checked" while each relay page says
+  "Working".
+- F11. "Connect with this file" ignores a way pinned with "Use only this
+  way". Check this again on the PR #28 build: the pin handling changed
+  there.
+- F12. The Server fold and the relay file time are not updated after the
+  standby switch.
+
+**Also found**
+- AppVeyor fails on main as well as on PRs. It is not a required check,
+  but it is red noise.
+- The Persian strings added or cut down in PR #28 need Fable's re-read
+  after Dec 15.
