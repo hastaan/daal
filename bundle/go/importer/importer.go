@@ -7,6 +7,7 @@ package importer
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -242,10 +243,17 @@ type Verdict struct {
 // RotationChainDoc mirrors publisher.RotationChain on the wire (canonical
 // JSON, signed by the OLD root). Kept here so the importer does not have a
 // build-time dep on the publisher CLI package.
+//
+// The old root's public key is needed to check the signature; the
+// fingerprint alone cannot. It comes from old_root_pub_hex (signed with
+// the rest, written by publisher.Rotate) or, for a document from before
+// that field, from the file's trust/old.pub member (raw 32 bytes). It
+// proves itself: its SHA-256 must be old_root_fingerprint_hex.
 type RotationChainDoc struct {
 	V                     int    `json:"v"`
 	Kind                  string `json:"kind"`
 	OldRootFingerprintHex string `json:"old_root_fingerprint_hex"`
+	OldRootPubHex         string `json:"old_root_pub_hex,omitempty"`
 	NewRootPubHex         string `json:"new_root_pub_hex"`
 	TransitionStartsAt    string `json:"transition_starts_at"`
 	TransitionEndsAt      string `json:"transition_ends_at"`
@@ -279,6 +287,7 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 
 	// Pull rotation chain (if present) before deciding.
 	rotationChain, rotationErr := readRotationChain(body)
+	oldPubMember, _ := readZipFile(body, rotationOldPubPath)
 
 	pin, pinned, err := st.LookupPublisher(fp.Hex)
 	if err != nil {
@@ -308,7 +317,7 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	// after the plan's, as before.
 	var rot rotationCheck
 	if !pinned && rotationChain != nil {
-		rot = checkRotation(st, *rotationChain, rotationErr, parsed.PublisherPub, now)
+		rot = checkRotation(st, *rotationChain, rotationErr, oldPubMember, parsed.PublisherPub, now)
 	}
 	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior})
 	if planErr != nil {
@@ -436,8 +445,9 @@ type rotationCheck struct {
 
 // checkRotation decides a rotation chain carried by a file whose
 // publisher is not pinned: accepted only if the OLD root is pinned, not
-// revoked, and the chain verifies.
-func checkRotation(st State, chain RotationChainDoc, readErr error, newPub []byte, now time.Time) rotationCheck {
+// revoked, and the chain verifies (verifyRotation: signed by the old
+// root). oldPubMember is the file's trust/old.pub, nil when absent.
+func checkRotation(st State, chain RotationChainDoc, readErr error, oldPubMember, newPub []byte, now time.Time) rotationCheck {
 	if readErr != nil {
 		return rotationCheck{reason: "publisher_key_changed", err: readErr}
 	}
@@ -449,7 +459,7 @@ func checkRotation(st State, chain RotationChainDoc, readErr error, newPub []byt
 	if oldPin.TrustLevel == "revoked" {
 		return rotationCheck{reason: "publisher_revoked", err: errors.New("old publisher revoked")}
 	}
-	if err := verifyRotation(chain, newPub, oldFP, now); err != nil {
+	if err := verifyRotation(chain, oldPubMember, newPub, oldFP, now); err != nil {
 		return rotationCheck{reason: "publisher_key_changed", err: err}
 	}
 	return rotationCheck{prior: oldFP, oldPin: oldPin}
@@ -698,11 +708,23 @@ func readRotationChain(body []byte) (*RotationChainDoc, error) {
 	return &doc, nil
 }
 
-func verifyRotation(doc RotationChainDoc, newPub []byte, oldFP string, now time.Time) error {
+// rotationOldPubPath is the member that may carry the old root's public
+// key for a rotation document without old_root_pub_hex.
+const rotationOldPubPath = "trust/old.pub"
+
+// verifyRotation checks a rotation document in full: version and kind,
+// the old fingerprint, the new key (the file's own), the window, and the
+// OLD root's signature over the canonical document. The old public key
+// is the document's old_root_pub_hex, else oldPubMember; it must hash to
+// oldFP. Without it, or with any signature that does not verify, the
+// chain is refused: everything a rotation allows (the old key's routes
+// carried over, the old key revoked, the old key kept on the new pin)
+// rests on the old key having signed it.
+func verifyRotation(doc RotationChainDoc, oldPubMember, newPub []byte, oldFP string, now time.Time) error {
 	if doc.V != 1 || doc.Kind != "root_rotation" {
 		return errors.New("rotation chain: bad version/kind")
 	}
-	if doc.OldRootFingerprintHex != oldFP {
+	if oldFP == "" || !equalHex(doc.OldRootFingerprintHex, oldFP) {
 		return errors.New("rotation chain: old fingerprint mismatch")
 	}
 	declared, err := hex.DecodeString(doc.NewRootPubHex)
@@ -717,25 +739,25 @@ func verifyRotation(doc RotationChainDoc, newPub []byte, oldFP string, now time.
 	if now.Before(from) || !now.Before(until) {
 		return errors.New("rotation chain: outside window")
 	}
-	// Verify the signature using bundle-go's canonical JSON helper.
+	oldPub := oldPubMember
+	if doc.OldRootPubHex != "" {
+		if oldPub, err = hex.DecodeString(doc.OldRootPubHex); err != nil {
+			return errors.New("rotation chain: bad old pub hex")
+		}
+	}
+	if len(oldPub) != ed25519.PublicKeySize {
+		return errors.New("rotation chain: no old root public key")
+	}
+	if !equalHex(bundle.PublisherFingerprint(oldPub).Hex, oldFP) {
+		return errors.New("rotation chain: old pub does not match the old fingerprint")
+	}
 	sig, err := hex.DecodeString(doc.SignatureHex)
-	if err != nil {
+	if err != nil || len(sig) != ed25519.SignatureSize {
 		return errors.New("rotation chain: bad signature hex")
 	}
-	canonical := canonicalRotation(doc)
-	// We don't have the OLD pub bytes, only the fingerprint. The caller
-	// has already confirmed `oldFP` is pinned; but to verify the sig we
-	// need the bytes. Since the .sbp does not carry the OLD pub directly,
-	// we expect that the publisher has shipped it under trust/old.pub.
-	// If absent, we accept the chain on the basis that:
-	//   - the OLD fingerprint matches a pinned publisher,
-	//   - the NEW pub embedded matches the bundle's publisher.pub,
-	//   - the bundle is signed by the NEW pub (already verified).
-	// This is weaker than full chain verification and is documented as a
-	// known limitation in the Phase 1B handover (full chain check awaits
-	// embedding of the old pub bytes).
-	_ = sig
-	_ = canonical
+	if !ed25519.Verify(ed25519.PublicKey(oldPub), canonicalRotation(doc), sig) {
+		return errors.New("rotation chain: not signed by the old root")
+	}
 	return nil
 }
 

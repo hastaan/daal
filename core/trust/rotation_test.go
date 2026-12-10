@@ -241,3 +241,56 @@ func TestRotation_LaterFileRevokesRouteKeptUnderPredecessor(t *testing.T) {
 		t.Fatal("another publisher's r3 was revoked")
 	}
 }
+
+// A rotation whose signature is not the old key's gives the file
+// nothing of the old key: it is refused, the old key's routes stay
+// its own, the old key is not revoked (even when the file asks), and
+// the file's key is not pinned.
+func TestRotation_ForgedSignatureIsRefused(t *testing.T) {
+	signedA := mustReadFile(t, filepath.Join(samplesDir, "signed-A.sbp"))
+	rotation := mustReadFile(t, filepath.Join(samplesDir, "valid-rotation-B.sbp"))
+	fpA, fpB := fixtureFP(t, signedA), fixtureFP(t, rotation)
+	now := rotationWindowNow(t)
+
+	var doc map[string]any
+	if err := json.Unmarshal(mustReadFile(t, filepath.Join(samplesDir, "rotation-A-to-B.json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["signature_hex"] = strings.Repeat("00", 64)
+	forgedDoc, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutPub := replaceMember(t, rotation, "trust/old.pub", nil)
+	cases := map[string][]byte{
+		"garbage signature":  replaceMember(t, rotation, "trust/rotation.json", forgedDoc),
+		"no old public key":  withoutPub,
+		"old key of another": replaceMember(t, rotation, "trust/old.pub", mustReadFile(t, filepath.Join(samplesDir, "keys-B", "publisher.pub"))),
+	}
+	for name, file := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := openStore(t)
+			a := &trust.StoreAdapter{S: s}
+			if _, err := importer.AcceptTrustPrompt("trust", signedA, a, wordlists(), now); err != nil {
+				t.Fatal(err)
+			}
+			v, err := importer.ImportBytes(withMember(t, file, "revocation.json", revocationOf(t, fpA)), a, wordlists(), now)
+			if err == nil || v.Kind == importer.VerdictRotationAccepted || v.Kind == importer.VerdictImported {
+				t.Fatalf("forged rotation accepted: %+v %v", v, err)
+			}
+			if v.Reason != "publisher_key_changed" {
+				t.Fatalf("reason %q", v.Reason)
+			}
+			row, err := s.GetRoute("sample-route-1")
+			if err != nil || !strings.EqualFold(row.PublisherID, fpA) || row.TrustState == "revoked" {
+				t.Fatalf("A's route after a forged rotation: %+v %v", row, err)
+			}
+			if old, _ := s.GetPublisher(fpA); old.TrustLevel == "revoked" || old.KeyStatus == "revoked" {
+				t.Fatal("A revoked by a forged rotation")
+			}
+			if _, err := s.GetPublisher(fpB); err == nil {
+				t.Fatal("the forged rotation's key was pinned")
+			}
+		})
+	}
+}
