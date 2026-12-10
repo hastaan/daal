@@ -328,17 +328,29 @@ func Init(stateDir, logLevel string) error {
 	// Once per store, before anything reads a route (core/trust
 	// owner_repair.go): rows a store kept from before route ids were per
 	// publisher may name the wrong owner. Nothing changes on a store
-	// with one relay's files. An error leaves the store as it was and
-	// the repair runs again at the next launch.
-	// The counts are logged once, on the launch that ran it (0 and 0
+	// with one relay's files. An error leaves the store as it was; the
+	// repair runs again before the next save (which waits for it, and
+	// is refused while it cannot run) and at the next launch.
+	// The counts are logged once, by the run that did it (0 and 0
 	// included: that is the line a phone check looks for).
-	if done, _ := s.OwnerRepairDone(); !done {
-		if rep, quar, err := trust.RepairRouteOwners(s, ownShareFingerprint(core), packSignerFor(s)); err != nil {
-			engine.LogError(fmt.Sprintf("route owners: %v", err))
-		} else {
-			engine.LogInfo(fmt.Sprintf("route owners: repaired=%d quarantined=%d", len(rep), len(quar)))
+	// packSignerFor is built per call: its set of pinned keys must be
+	// the store's as it is now. The sharing key is read once, here, so
+	// a save never takes the share lock.
+	core.adapter.PackSigner = func(pack string) string { return packSignerFor(s)(pack) }
+	ownShare := ownShareFingerprint(core)
+	core.adapter.OwnerRepair = func() error {
+		if done, err := s.OwnerRepairDone(); err == nil && done {
+			return nil
 		}
+		rep, quar, err := trust.RepairRouteOwners(s, ownShare, packSignerFor(s))
+		if err != nil {
+			engine.LogError(fmt.Sprintf("route owners: %v", err))
+			return err
+		}
+		engine.LogInfo(fmt.Sprintf("route owners: repaired=%d quarantined=%d", len(rep), len(quar)))
+		return nil
 	}
+	_ = core.adapter.EnsureOwnerRepair()
 	core.driver.Subscribe(core.subs)
 	// From what this Init just did, not only from the marker on disk:
 	// the marker is written best-effort (a nearly full disk can take the

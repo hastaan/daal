@@ -45,6 +45,50 @@ type StoreAdapter struct {
 	// without any lock of the store's, once per such route, right after
 	// its row is saved.
 	OnRouteRebound func(routeID string)
+
+	// PackSigner, when set, returns the pinned, not revoked publisher
+	// whose valid signed mirror document, as the store keeps it, names
+	// a relay pack ("" when none does). It is what proves a pack's
+	// owner: to the one-time owner repair, and to a save, which may
+	// not claim a pack another publisher's document names.
+	PackSigner func(pack string) string
+
+	// OwnerRepair, when set, runs the one-time owner repair
+	// (owner_repair.go) on S; core/abi sets it to log what it did.
+	// Unset, EnsureOwnerRepair runs RepairRouteOwners with PackSigner.
+	OwnerRepair func() error
+}
+
+// EnsureOwnerRepair runs the one-time owner repair if it has not run on
+// this store, and returns an error when it still has not: nothing may
+// be saved beside rows the repair has not looked at (its overlap rule
+// would later quarantine the healthy rows of both files).
+func (a *StoreAdapter) EnsureOwnerRepair() error {
+	if done, err := a.S.OwnerRepairDone(); err == nil && done {
+		return nil
+	}
+	var runErr error
+	if a.OwnerRepair != nil {
+		runErr = a.OwnerRepair()
+	} else {
+		_, _, runErr = RepairRouteOwners(a.S, "", a.PackSigner)
+	}
+	done, err := a.S.OwnerRepairDone()
+	if err == nil && done {
+		return nil
+	}
+	if runErr == nil {
+		runErr = err
+	}
+	return fmt.Errorf("trust: route owners not checked yet: %v", runErr)
+}
+
+// packSigner is a.PackSigner(pack), or "" when it is unset.
+func (a *StoreAdapter) packSigner(pack string) string {
+	if a.PackSigner == nil || pack == "" {
+		return ""
+	}
+	return a.PackSigner(pack)
 }
 
 // ModifierPlatformPolicy is the trust-package view of the FRP-12
@@ -192,7 +236,11 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	// importer maps every route to a key of its own publisher
 	// (StoredRouteIDs); the store holds the line itself, BEFORE writing
 	// anything, for any State wrapper and any caller.
-	if err := a.checkRouteOwners(p, routes); err != nil {
+	if err := a.EnsureOwnerRepair(); err != nil {
+		return err
+	}
+	provenPacks, err := a.checkRouteOwners(p, routes)
+	if err != nil {
 		return err
 	}
 	// A commitment is sticky (bundle/go/importer endpoint_plan.go,
@@ -408,7 +456,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 		}
 	}
-	a.removeReplacedQuarantine(p, routes)
+	a.removeReplacedQuarantine(p, routes, provenPacks)
 	return nil
 }
 
@@ -427,8 +475,11 @@ func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
 
 // checkRouteOwners refuses, before anything is written, a save that
 // would touch a row of another publisher, a quarantined row, or a relay
-// pack another publisher holds.
-func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, routes []importer.RouteInput) error {
+// pack another publisher holds — by its live rows, or by a signed
+// mirror document of its (PackSigner) that names someone else. It
+// returns the packs of the save that are proven this publisher's (their
+// document names it), read before the save writes the file's own.
+func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, routes []importer.RouteInput) (map[string]bool, error) {
 	prior := a.rotationSource(p)
 	packs := map[string]bool{}
 	for _, r := range routes {
@@ -440,34 +491,42 @@ func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, routes []impo
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("save route %s: %w", r.RouteID, err)
+			return nil, fmt.Errorf("save route %s: %w", r.RouteID, err)
 		}
 		if row.NeedsReimport {
-			return fmt.Errorf("save route %s: %w (quarantined)", r.RouteID, importer.ErrRouteOwnerConflict)
+			return nil, fmt.Errorf("save route %s: %w (quarantined)", r.RouteID, importer.ErrRouteOwnerConflict)
 		}
 		if sameFP(row.PublisherID, p.Fingerprint) || (prior != "" && sameFP(row.PublisherID, prior)) {
 			continue
 		}
-		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
+		return nil, fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
 	}
+	proven := map[string]bool{}
 	for pack := range packs {
 		held, err := a.S.PackHeldByOther(pack, p.Fingerprint, prior)
 		if err != nil {
-			return fmt.Errorf("save pack: %w", err)
+			return nil, fmt.Errorf("save pack: %w", err)
 		}
 		if held {
-			return fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
+			return nil, fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
+		}
+		if s := a.packSigner(pack); s != "" {
+			if !sameFP(s, p.Fingerprint) && !sameFP(s, prior) {
+				return nil, fmt.Errorf("save pack %s: %w (its document is another publisher's)", pack, importer.ErrRouteOwnerConflict)
+			}
+			proven[pack] = true
 		}
 	}
-	return nil
+	return proven, nil
 }
 
 // removeReplacedQuarantine removes the quarantined rows (owner_repair.go)
-// that the routes just saved replace: those of the same manifest ids in
-// the same relay pack or under the same publisher. A failure is not the
-// import's: the rows stay refused at connect and the next import of the
-// file tries again.
-func (a *StoreAdapter) removeReplacedQuarantine(p importer.PublisherInput, routes []importer.RouteInput) {
+// that the routes just saved replace: those of the same manifest ids
+// under the same publisher, or in the same relay pack when that pack is
+// proven this publisher's (provenPacks: a pack id alone is something
+// any file can name). A failure is not the import's: the rows stay
+// refused at connect and the next import of the file tries again.
+func (a *StoreAdapter) removeReplacedQuarantine(p importer.PublisherInput, routes []importer.RouteInput, provenPacks map[string]bool) {
 	byPack := map[string][]string{}
 	for _, r := range routes {
 		mid := r.ManifestRouteID
@@ -475,7 +534,7 @@ func (a *StoreAdapter) removeReplacedQuarantine(p importer.PublisherInput, route
 			mid = r.RouteID
 		}
 		pack := ""
-		if r.RelayPack != nil {
+		if r.RelayPack != nil && provenPacks[r.RelayPack.RelayPackID] {
 			pack = r.RelayPack.RelayPackID
 		}
 		byPack[pack] = append(byPack[pack], mid)

@@ -276,3 +276,65 @@ func TestRotation_RehomesRoutesOnlyWithVerifiedChain(t *testing.T) {
 		t.Fatalf("route owner after rotation: %s %v", row.PublisherID, err)
 	}
 }
+
+// A pack id is something any file can name. A pack whose signed
+// document is another publisher's cannot be claimed (its rows live or
+// quarantined), and a quarantined row is removed by pack only for the
+// publisher its document proves.
+func TestSaveImport_PackNamedByAnotherPublishersDocument(t *testing.T) {
+	s := openStore(t)
+	nt := ntFixture(t)
+	ntFP, pack := fixtureFP(t, nt), fixturePack(t, nt)
+	a := &trust.StoreAdapter{S: s}
+	trustImport(t, a, nt)
+	if err := s.ApplyOwnerRepair([]routestore.OwnerRepairAction{{RouteID: "r1", Quarantine: true}, {RouteID: "r2", Quarantine: true},
+		{RouteID: "r3", Quarantine: true}, {RouteID: "r4", Quarantine: true}}); err != nil {
+		t.Fatal(err)
+	}
+	intruder := func(pk string) error {
+		return a.SaveImport(importer.PublisherInput{Fingerprint: "ff00", DisplayName: "Intruder", TrustLevel: "tofu_friend",
+			KeyStatus: "active", FirstSeen: "2026-01-01T00:00:00Z", LastSeenBundle: "2026-01-01T00:00:00Z"},
+			[]importer.RouteInput{{RouteID: "x1", ManifestRouteID: "r1", TransportFamily: "vless-reality", Engine: "sing-box",
+				SourceType: "trusted_provider", TrustState: "tofu", ScarcityClass: "normal", ExpiresAt: "2030-01-01T00:00:00Z",
+				ImportedAt: "2026-01-01T00:00:00Z", Endpoint: []byte(`{"v":1,"server":"192.0.2.66","port":443}`),
+				RelayPack: &importer.RelayPackMeta{RelayPackID: pk}}})
+	}
+	// With NT's document: refused, by the resolver and by the store.
+	a.PackSigner = func(pk string) string {
+		if pk == pack {
+			return ntFP
+		}
+		return ""
+	}
+	if _, err := a.StoredRouteIDs("ff00", "", pack, []string{"r1"}); !errors.Is(err, importer.ErrRouteOwnerConflict) {
+		t.Fatalf("resolver: %v", err)
+	}
+	if err := intruder(pack); !errors.Is(err, importer.ErrRouteOwnerConflict) {
+		t.Fatalf("store: %v", err)
+	}
+	// Without one: saved, but NT's quarantined rows are not its to remove.
+	a.PackSigner = nil
+	if err := intruder(pack); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"r1", "r2", "r3", "r4"} {
+		if row, err := s.GetRoute(id); err != nil || !row.NeedsReimport || row.PublisherID != ntFP {
+			t.Fatalf("%s: %+v %v", id, row, err)
+		}
+	}
+}
+
+// A manifest id with a '/' in it is always namespaced: no file can take
+// another publisher's namespaced key ahead of time.
+func TestStoredRouteIDs_SlashIDsNamespaced(t *testing.T) {
+	s := openStore(t)
+	a := &trust.StoreAdapter{S: s}
+	victim := trust.RouteNamespace("bb22") + "/r1"
+	got, err := a.StoredRouteIDs("aa11", "", "", []string{victim, "r1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[victim] != trust.RouteNamespace("aa11")+"/"+victim || got["r1"] != "r1" {
+		t.Fatalf("%v", got)
+	}
+}

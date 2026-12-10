@@ -21,7 +21,9 @@ import (
 //     it ever had, and with it every per-route secret, history column,
 //     network memory, standby key, pinned way and manual-only bit;
 //   - it gets "<RouteNamespace(publisher)>/<manifest id>" only when the
-//     bare id is already held by a different publisher.
+//     bare id is already held by a different publisher, or when the
+//     manifest id has a '/' in it (so no file can name another
+//     publisher's namespaced key).
 //
 // The store maps (publisher, manifest id) to the key through the
 // manifest_route_id column (routestore RouteIDFor), so keys are opaque
@@ -52,6 +54,9 @@ func RouteNamespace(fp string) string {
 // guessing — the namespaced id taken too, two manifest ids on one key —
 // is importer.ErrRouteOwnerConflict.
 func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (map[string]string, error) {
+	if err := a.EnsureOwnerRepair(); err != nil {
+		return nil, err
+	}
 	if packID != "" {
 		held, err := a.S.PackHeldByOther(packID, fp, prior)
 		if err != nil {
@@ -59,6 +64,9 @@ func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (
 		}
 		if held {
 			return nil, fmt.Errorf("%w: relay pack %s belongs to another publisher", importer.ErrRouteOwnerConflict, packID)
+		}
+		if s := a.packSigner(packID); s != "" && !sameFP(s, fp) && !sameFP(s, prior) {
+			return nil, fmt.Errorf("%w: relay pack %s is named by another publisher's document", importer.ErrRouteOwnerConflict, packID)
 		}
 	}
 	ns := RouteNamespace(fp)
@@ -75,9 +83,14 @@ func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (
 			}
 		}
 		if !ok {
-			taken, err := a.S.RouteExists(mid)
-			if err != nil {
-				return nil, err
+			// A manifest id with a '/' in it is never a key as it is:
+			// keys of that shape are namespaced ones, and a file could
+			// otherwise take another publisher's ahead of time.
+			taken := strings.Contains(mid, "/")
+			if !taken {
+				if taken, err = a.S.RouteExists(mid); err != nil {
+					return nil, err
+				}
 			}
 			id = mid
 			if taken {

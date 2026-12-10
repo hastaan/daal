@@ -240,38 +240,60 @@ func SetApplyOwnerRepairHookForTest(fn func() error) (restore func()) {
 // exactly one row (the row moved on since it was planned) aborts the
 // whole transaction. Errors are reported with %v so they can never be
 // mistaken for damage (routestore isDamage).
-func (s *Store) ApplyOwnerRepair(actions []OwnerRepairAction) (err error) {
+func (s *Store) ApplyOwnerRepair(actions []OwnerRepairAction) error {
+	_, err := s.applyOwnerRepair(actions, false)
+	return err
+}
+
+// ApplyOwnerRepairOnce is ApplyOwnerRepair unless the repair has been
+// marked done meanwhile (read inside the transaction): then nothing is
+// applied and applied is false. Two callers racing to run the repair
+// apply it once.
+func (s *Store) ApplyOwnerRepairOnce(actions []OwnerRepairAction) (applied bool, err error) {
+	return s.applyOwnerRepair(actions, true)
+}
+
+func (s *Store) applyOwnerRepair(actions []OwnerRepairAction, once bool) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return fmt.Errorf("routestore: owner repair: begin: %v", err)
+		return false, fmt.Errorf("routestore: owner repair: begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if once {
+		var v int
+		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+			return false, fmt.Errorf("routestore: owner repair: version: %v", err)
+		}
+		if v >= ownerRepairVersion {
+			return false, nil
+		}
+	}
 	for _, a := range actions {
 		if a.Quarantine {
 			if _, err := tx.Exec(`UPDATE routes SET needs_reimport = 1 WHERE route_id = ?`, a.RouteID); err != nil {
-				return fmt.Errorf("routestore: owner repair: quarantine: %v", err)
+				return false, fmt.Errorf("routestore: owner repair: quarantine: %v", err)
 			}
 			continue
 		}
 		res, err := tx.Exec(`UPDATE routes SET publisher_id = ? WHERE route_id = ? AND publisher_id = ?`,
 			a.To, a.RouteID, a.From)
 		if err != nil {
-			return fmt.Errorf("routestore: owner repair: repair: %v", err)
+			return false, fmt.Errorf("routestore: owner repair: repair: %v", err)
 		}
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return fmt.Errorf("routestore: owner repair: a row changed since it was planned (%d, %v)", n, err)
+			return false, fmt.Errorf("routestore: owner repair: a row changed since it was planned (%d, %v)", n, err)
 		}
 	}
 	if applyOwnerRepairHook != nil {
 		if err := applyOwnerRepairHook(); err != nil {
-			return fmt.Errorf("routestore: owner repair: %v", err)
+			return false, fmt.Errorf("routestore: owner repair: %v", err)
 		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, ownerRepairVersion)); err != nil {
-		return fmt.Errorf("routestore: owner repair: mark done: %v", err)
+		return false, fmt.Errorf("routestore: owner repair: mark done: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("routestore: owner repair: commit: %v", err)
+		return false, fmt.Errorf("routestore: owner repair: commit: %v", err)
 	}
-	return nil
+	return true, nil
 }

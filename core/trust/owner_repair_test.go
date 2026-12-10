@@ -3,6 +3,7 @@ package trust_test
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"daal/bundle-go/bundle"
+	"daal/bundle-go/importer"
 	"daal/core/routestore"
 	"daal/core/trust"
 )
@@ -354,5 +356,173 @@ func TestRepairRouteOwners_OneShot(t *testing.T) {
 	after, _ := s.ListRoutes()
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("a second run changed rows")
+	}
+}
+
+// sameNameCollision is the damage an old build left when both relays
+// kept the default name: A's file (r1..r4), then B's file (r1..r3)
+// saved over r1..r3, every row keeping A's id. merged: A's refresh then
+// merged its new address into r1/r2 and moved them to A's new pack.
+func sameNameCollision(t *testing.T, merged bool) (dir, aFP, bFP, aPack, bPack string) {
+	t.Helper()
+	nt, rt := ntFixture(t), rtFixture(t)
+	aFP, bFP = fixtureFP(t, nt), fixtureFP(t, rt)
+	aPack, bPack = fixturePack(t, nt), fixturePack(t, rt)
+	const name = "Family Relay Publisher"
+	aGraph := `[{"tag":"public_ip:203.0.113.9","members":["r1","r2","r3","r4"]}]`
+	bGraph := `[{"tag":"public_ip:203.0.113.77","members":["r1","r2","r3"]}]`
+	r12Pack, r12Graph := bPack, bGraph
+	if merged {
+		r12Pack, r12Graph = "rp-a2", aGraph
+	}
+	dir = t.TempDir()
+	legacyStore(t, dir, legacyPublisher(aFP, name), legacyPublisher(bFP, name),
+		legacyRoute("r1", aFP, name, r12Pack, r12Graph, 0),
+		legacyRoute("r2", aFP, name, r12Pack, r12Graph, 0),
+		legacyRoute("r3", aFP, name, bPack, bGraph, 0),
+		legacyRoute("r4", aFP, name, aPack, aGraph, 0))
+	return dir, aFP, bFP, aPack, bPack
+}
+
+// Both relays kept the default name, so a label proves nothing and
+// every row carries A's id: only B's pack's signed document shows the
+// damage. B's rows are repaired to B (or, where A's refresh merged into
+// them, quarantined); A's own route stays; B's file imports again.
+func TestRepairRouteOwners_SameNameCollision(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		dir, aFP, bFP, aPack, bPack := sameNameCollision(t, merged)
+		s, err := routestore.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer := func(pack string) string {
+			switch pack {
+			case aPack, "rp-a2":
+				return aFP
+			case bPack:
+				return bFP
+			}
+			return ""
+		}
+		rep, quar, err := trust.RepairRouteOwners(s, "", signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sort.Strings(rep)
+		sort.Strings(quar)
+		wantRep, wantQuar := "r1,r2,r3", ""
+		if merged {
+			wantRep, wantQuar = "r3", "r1,r2"
+		}
+		if strings.Join(rep, ",") != wantRep || strings.Join(quar, ",") != wantQuar {
+			t.Fatalf("merged=%v: repaired %v quarantined %v", merged, rep, quar)
+		}
+		if row, _ := s.GetRoute("r4"); row.NeedsReimport || row.PublisherID != aFP {
+			t.Fatalf("merged=%v: A's own route touched: %+v", merged, row)
+		}
+		// B's file imports again (it was refused as publisher_key_changed
+		// while B's pack sat under A's id).
+		a := &trust.StoreAdapter{S: s, PackSigner: signer}
+		v, err := importer.ImportBytes(rtFixture(t), a, wordlists(), time.Now().UTC())
+		if err != nil || v.Kind != importer.VerdictImported {
+			t.Fatalf("merged=%v: B's re-import: %+v %v", merged, v, err)
+		}
+		for _, mid := range []string{"r1", "r2", "r3"} {
+			id, ok, err := s.RouteIDFor(bFP, mid)
+			if err != nil || !ok {
+				t.Fatalf("merged=%v: B has no %s", merged, mid)
+			}
+			if got := endpointServer(t, s, id); got != "203.0.113.77" {
+				t.Fatalf("merged=%v: B's %s points at %s", merged, mid, got)
+			}
+		}
+		if merged {
+			// The merged rows are A's: they go with A's file, not B's.
+			for _, id := range []string{"r1", "r2"} {
+				if row, err := s.GetRoute(id); err != nil || !row.NeedsReimport {
+					t.Fatalf("%s after B's re-import: %+v %v", id, row, err)
+				}
+			}
+			trustImport(t, a, ntFixture(t))
+			for _, id := range []string{"r1", "r2"} {
+				if ok, _ := s.RouteExists(id); ok {
+					t.Fatalf("%s stayed after A's re-import", id)
+				}
+			}
+		}
+		s.Close()
+	}
+}
+
+// The same damage with no signed document left to prove anything: B is
+// pinned but holds no row, and A's rows span two packs. The rows cannot
+// be told apart, so every one of them waits for its file.
+func TestRepairRouteOwners_SameNameNoProofQuarantines(t *testing.T) {
+	dir, _, bFP, _, _ := sameNameCollision(t, false)
+	s, err := routestore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rep, quar, err := trust.RepairRouteOwners(s, "", nil)
+	sort.Strings(quar)
+	if err != nil || len(rep) != 0 || strings.Join(quar, ",") != "r1,r2,r3,r4" {
+		t.Fatalf("%v %v %v", rep, quar, err)
+	}
+	a := &trust.StoreAdapter{S: s}
+	trustImport(t, a, rtFixture(t))
+	for _, mid := range []string{"r1", "r2", "r3"} {
+		if _, ok, _ := s.RouteIDFor(bFP, mid); !ok {
+			t.Fatalf("B's %s not imported", mid)
+		}
+	}
+}
+
+// One relay that moved (two packs, both its own by their documents) is
+// not damage, even beside a pinned publisher that holds no row.
+func TestRepairRouteOwners_OnePublisherTwoPacksKept(t *testing.T) {
+	dir := t.TempDir()
+	const name = "Family Relay Publisher"
+	legacyStore(t, dir, legacyPublisher("aa11", name), legacyPublisher("bb22", name),
+		legacyRoute("r1", "aa11", name, "rp-1", graph14, 0),
+		legacyRoute("r2", "aa11", name, "rp-2", graph14, 0))
+	s, err := routestore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rep, quar, err := trust.RepairRouteOwners(s, "", func(string) string { return "aa11" })
+	if err != nil || len(rep)+len(quar) != 0 {
+		t.Fatalf("%v %v %v", rep, quar, err)
+	}
+}
+
+// Nothing is saved beside rows the repair has not looked at: a save
+// runs it first, and is refused while it cannot run.
+func TestSaveImport_WaitsForOwnerRepair(t *testing.T) {
+	dir := t.TempDir()
+	legacyStore(t, dir, legacyPublisher("aa11", "X"),
+		legacyRoute("r1", "aa11", "X", "rp-x", `[]`, 0))
+	s, err := routestore.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	restore := routestore.SetApplyOwnerRepairHookForTest(func() error { return errors.New("disk full") })
+	a := &trust.StoreAdapter{S: s}
+	v, err := importer.ImportBytes(rtFixture(t), a, wordlists(), time.Now().UTC())
+	if err == nil {
+		v, err = importer.AcceptTrustPrompt("trust", rtFixture(t), a, wordlists(), time.Now().UTC())
+	}
+	if err == nil || v.Kind == importer.VerdictImported {
+		t.Fatalf("saved before the repair ran: %+v %v", v, err)
+	}
+	if rows, _ := s.ListRoutes(); len(rows) != 1 {
+		t.Fatalf("%d rows written", len(rows))
+	}
+	restore()
+	trustImport(t, a, rtFixture(t))
+	if done, _ := s.OwnerRepairDone(); !done {
+		t.Fatal("repair not marked done by the save")
 	}
 }
