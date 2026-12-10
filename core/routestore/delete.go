@@ -1,32 +1,73 @@
 package routestore
 
-import "fmt"
+import (
+	"database/sql"
+	"fmt"
+)
 
-// perRouteSecretKeys returns the secrets_kv keys owned by a single route,
-// so a hard delete leaves no orphaned per-route secrets behind. Keep in
-// sync with the writers: delegate.counterSecretKey (core/abi), the
-// budget engine (core/budget/persist.go, `budget:bucket:<route_id>`),
-// and the standby address (add-on 1): the route's `_standby` as signed
-// (bundle.StandbyStoreKey, written by core/trust SaveImport; in open
-// mode it holds the address) and a standby key the device accepted
-// (bundle.StandbyKeyStoreKey, written by core/abi acceptStandbyKey), and
-// the update secrets of the route's files (bundle.UpdateSecretStoreKey,
-// written by core/trust SaveImport): a person who removes a relay's file
-// must not keep that relay's audience secret on the phone. Also the
-// update carriers of those files (bundle.UpdateCarriersStoreKey, written
-// by core/trust SaveImport: they name the publisher's repository and
-// note zone) and the engine's own meta of a pasted route (RouteMetaKey:
-// its manual-only bit and the link's name).
-func perRouteSecretKeys(routeID string) []string {
+// PerRouteSecretKeys returns the secrets_kv keys owned by a single
+// route, so a hard delete leaves no orphaned per-route secrets behind.
+// Keep in sync with the writers (TestPerRouteSecretKeys_CoverEveryWriter
+// greps core/ and bundle/go for them and fails on a prefix missing
+// here):
+//
+//   - "route:" — the outbound profile (core/trust SaveImport);
+//   - "endpoint:" / "endpoint-signed-at:" — the signed commitment and
+//     when it was signed (core/trust RouteEndpointKey,
+//     RouteEndpointSignedAtKey);
+//   - delegate.counterSecretKey (core/abi);
+//   - the budget engine (core/budget/persist.go, `budget:bucket:<route_id>`);
+//   - "masque_submode:" — the MASQUE sub-mode that last worked
+//     (core/abi masque.go);
+//   - "ladder_bind:" — what the route's connect variants were recorded
+//     against (core/abi ladderRebindLocked);
+//   - the standby address (add-on 1): the route's `_standby` as signed
+//     (bundle.StandbyStoreKey, written by core/trust SaveImport; in
+//     open mode it holds the address) and a standby key the device
+//     accepted (bundle.StandbyKeyStoreKey, written by core/abi
+//     acceptStandbyKey);
+//   - the update secrets of the route's files (bundle.UpdateSecretStoreKey,
+//     written by core/trust SaveImport): a person who removes a relay's
+//     file must not keep that relay's audience secret on the phone;
+//   - the update carriers of those files (bundle.UpdateCarriersStoreKey,
+//     written by core/trust SaveImport: they name the publisher's
+//     repository and note zone);
+//   - the engine's own meta of a pasted route (RouteMetaKey: its
+//     manual-only bit and the link's name).
+func PerRouteSecretKeys(routeID string) []string {
 	return []string{
+		"route:" + routeID,
+		"endpoint:" + routeID,
+		"endpoint-signed-at:" + routeID,
 		"delegate_share_counter:" + routeID,
 		"budget:bucket:" + routeID,
+		"masque_submode:" + routeID,
+		"ladder_bind:" + routeID,
 		"standby:" + routeID,
 		"standby-key:" + routeID,
 		"update-secret:" + routeID,
 		"update-carriers:" + routeID,
 		RouteMetaKey(routeID),
 	}
+}
+
+// execer is the part of *sql.Tx deleteRouteTx needs.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// deleteRouteTx removes one route row and its per-route secrets inside
+// a transaction.
+func deleteRouteTx(tx execer, routeID string) error {
+	if _, err := tx.Exec(`DELETE FROM routes WHERE route_id = ?`, routeID); err != nil {
+		return fmt.Errorf("delete route: %w", err)
+	}
+	for _, k := range PerRouteSecretKeys(routeID) {
+		if _, err := tx.Exec(`DELETE FROM secrets_kv WHERE k = ?`, k); err != nil {
+			return fmt.Errorf("delete route secret: %w", err)
+		}
+	}
+	return nil
 }
 
 // DeleteRoute hard-deletes a single imported route and its per-route
@@ -39,14 +80,8 @@ func (s *Store) DeleteRoute(routeID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.Exec(`DELETE FROM routes WHERE route_id = ?`, routeID); err != nil {
-		return fmt.Errorf("delete route: %w", err)
-	}
-	for _, k := range perRouteSecretKeys(routeID) {
-		if _, err := tx.Exec(`DELETE FROM secrets_kv WHERE k = ?`, k); err != nil {
-			return fmt.Errorf("delete route secret %q: %w", k, err)
-		}
+	if err := deleteRouteTx(tx, routeID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -85,9 +120,9 @@ func (s *Store) DeletePublisher(publisherID string) (int, error) {
 	_ = rows.Close()
 
 	for _, id := range routeIDs {
-		for _, k := range perRouteSecretKeys(id) {
+		for _, k := range PerRouteSecretKeys(id) {
 			if _, err := tx.Exec(`DELETE FROM secrets_kv WHERE k = ?`, k); err != nil {
-				return 0, fmt.Errorf("delete route secret %q: %w", k, err)
+				return 0, fmt.Errorf("delete route secret: %w", err)
 			}
 		}
 	}

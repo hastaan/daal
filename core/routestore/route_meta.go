@@ -32,7 +32,7 @@ type RouteMeta struct {
 }
 
 // RouteMetaKey is the secrets_kv key of a route's meta. Removed with the
-// route (perRouteSecretKeys).
+// route (PerRouteSecretKeys).
 func RouteMetaKey(routeID string) string { return "route-meta:" + routeID }
 
 // MaxRouteNameRunes bounds a route's display name. A link name is a
