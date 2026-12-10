@@ -287,6 +287,25 @@ func TestEndpointGuard_NeedsReimportRefused(t *testing.T) {
 	}
 }
 
+// A quarantined row is not handed on: neither shared nor redistributed.
+func TestShare_RefusesQuarantined(t *testing.T) {
+	if err := Init(t.TempDir(), "warn"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
+	c := mustCore()
+	importAndTrust(t, freshnessFixture)
+	if err := c.store.ApplyOwnerRepair([]routestore.OwnerRepairAction{{RouteID: "r1", Quarantine: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ShareBegin("r1", false, ""); !errors.Is(err, ErrRouteNeedsNewFile) {
+		t.Fatalf("ShareBegin on a quarantined row: %v", err)
+	}
+	if out := RedistributeRoute("r1", strings.Repeat("ab", 32)); !strings.Contains(out, "needs_new_file") {
+		t.Fatalf("RedistributeRoute on a quarantined row: %s", out)
+	}
+}
+
 // The automatic connect never races a quarantined row.
 func TestAutoConnect_SkipsQuarantined(t *testing.T) {
 	rig := newAutoRig(t, autoFourRoutes)

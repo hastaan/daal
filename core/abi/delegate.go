@@ -164,6 +164,12 @@ func RedistributeRoute(routeID, recipientFPHex string) string {
 		recordOutcomeLocked(delegate.OutcomeRouteUnknown)
 		return delegate.OutcomeJSON(delegate.OutcomeRouteUnknown, routeID)
 	}
+	// Not handed on while its owner is unproven (core/trust
+	// owner_repair.go): it may mix two relays' secrets.
+	if row.NeedsReimport {
+		recordOutcomeLocked(delegate.OutcomePolicyRefuses)
+		return delegate.OutcomeJSON(delegate.OutcomePolicyRefuses, "needs_new_file")
+	}
 
 	policy := delegate.Policy(row.RedistributionPolicy)
 	if policy == "" {

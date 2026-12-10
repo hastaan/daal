@@ -143,6 +143,12 @@ func ShareBegin(routeIDsCSV string, includeLAN bool, staticQRURI string) (string
 		if err != nil {
 			return "", fmt.Errorf("share: route %s: %w", id, err)
 		}
+		// A row whose owner the one-time repair could not prove
+		// (core/trust owner_repair.go) may hold one relay's address over
+		// another relay's credentials: it is not handed on.
+		if row.NeedsReimport {
+			return "", fmt.Errorf("share: route %s: %w", id, ErrRouteNeedsNewFile)
+		}
 		profile, err := c.store.GetSecret("route:" + id)
 		if err != nil {
 			return "", fmt.Errorf("share: load profile %s: %w", id, err)
