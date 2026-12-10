@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"daal/bundle-go/bundle"
@@ -30,6 +31,12 @@ type StoreAdapter struct {
 	// (linux/darwin/windows), false for android/ios.
 	ModifierRuntimeGOOS string
 	ModifierDesktopHint bool
+
+	// OnRoutesRemoved, when set, is called after SaveImport has removed
+	// quarantined rows (owner_repair.go) that the file it saved
+	// replaces, with their keys: the engine drops what it keeps beside
+	// them (core/abi). Called without any lock of the store's.
+	OnRoutesRemoved func(routeIDs []string)
 
 	// OnRouteRebound, when set, is called after SaveImport has saved a
 	// route whose id now names another server than before (route
@@ -97,8 +104,10 @@ func (a *StoreAdapter) DeviceRoute(routeID string) (importer.DeviceRoute, bool, 
 	if err != nil {
 		return importer.DeviceRoute{}, false, err
 	}
-	// A revoked or expired route is not something to carry forward.
-	if row.TrustState == "revoked" || row.TrustState == "expired" {
+	// A revoked or expired route is not something to carry forward, nor
+	// is one whose owner could not be proven (owner_repair.go): its
+	// credentials may be another relay's.
+	if row.TrustState == "revoked" || row.TrustState == "expired" || row.NeedsReimport {
 		return importer.DeviceRoute{}, false, nil
 	}
 	profile, err := a.S.GetSecret("route:" + routeID)
@@ -178,6 +187,14 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			return fmt.Errorf("modifier platform gate route %s: %w", r.RouteID, err)
 		}
 	}
+	// A route is only ever written by the publisher it belongs to (or,
+	// after a verified key rotation, by the key that replaced it). The
+	// importer maps every route to a key of its own publisher
+	// (StoredRouteIDs); the store holds the line itself, BEFORE writing
+	// anything, for any State wrapper and any caller.
+	if err := a.checkRouteOwners(p, routes); err != nil {
+		return err
+	}
 	// A commitment is sticky (bundle/go/importer endpoint_plan.go,
 	// rule 5). The importer refuses this before it gets here; the store
 	// holds the line itself, BEFORE writing anything, so that no other
@@ -224,6 +241,15 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 		"import via Phase 1B importer", time.Now().UTC()); err != nil {
 		return err
 	}
+	// A verified key rotation carries the old key's routes over to the
+	// new one (compare and set: only rows the old key still holds).
+	if a.rotationSource(p) != "" {
+		for _, r := range routes {
+			if _, err := a.S.RehomeRoute(r.RouteID, p.RotatedFrom, p.Fingerprint); err != nil {
+				return fmt.Errorf("rehome route %s: %w", r.RouteID, err)
+			}
+		}
+	}
 	// A route id that now names another server (route_identity.go):
 	// read before anything of the route is overwritten, reset as soon as
 	// its row is.
@@ -245,8 +271,13 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	// candidates; write it once.
 	mirrorsSaved := map[string]bool{}
 	for _, r := range routes {
+		mid := r.ManifestRouteID
+		if mid == "" {
+			mid = r.RouteID
+		}
 		row := routestore.RouteRow{
 			RouteID:         r.RouteID,
+			ManifestRouteID: mid,
 			TransportFamily: r.TransportFamily,
 			Engine:          r.Engine,
 			SourceType:      r.SourceType,
@@ -377,8 +408,92 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 		}
 	}
+	a.removeReplacedQuarantine(p, routes)
 	return nil
 }
+
+// rotationSource is p.RotatedFrom when it names a pinned publisher that
+// is not revoked (the importer verified the chain), "" otherwise.
+func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
+	if p.RotatedFrom == "" || sameFP(p.RotatedFrom, p.Fingerprint) {
+		return ""
+	}
+	old, err := a.S.GetPublisher(p.RotatedFrom)
+	if err != nil || old.TrustLevel == "revoked" || old.KeyStatus == "revoked" {
+		return ""
+	}
+	return p.RotatedFrom
+}
+
+// checkRouteOwners refuses, before anything is written, a save that
+// would touch a row of another publisher, a quarantined row, or a relay
+// pack another publisher holds.
+func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, routes []importer.RouteInput) error {
+	prior := a.rotationSource(p)
+	packs := map[string]bool{}
+	for _, r := range routes {
+		if r.RelayPack != nil && r.RelayPack.RelayPackID != "" {
+			packs[r.RelayPack.RelayPackID] = true
+		}
+		row, err := a.S.GetRoute(r.RouteID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("save route %s: %w", r.RouteID, err)
+		}
+		if row.NeedsReimport {
+			return fmt.Errorf("save route %s: %w (quarantined)", r.RouteID, importer.ErrRouteOwnerConflict)
+		}
+		if sameFP(row.PublisherID, p.Fingerprint) || (prior != "" && sameFP(row.PublisherID, prior)) {
+			continue
+		}
+		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
+	}
+	for pack := range packs {
+		held, err := a.S.PackHeldByOther(pack, p.Fingerprint, prior)
+		if err != nil {
+			return fmt.Errorf("save pack: %w", err)
+		}
+		if held {
+			return fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
+		}
+	}
+	return nil
+}
+
+// removeReplacedQuarantine removes the quarantined rows (owner_repair.go)
+// that the routes just saved replace: those of the same manifest ids in
+// the same relay pack or under the same publisher. A failure is not the
+// import's: the rows stay refused at connect and the next import of the
+// file tries again.
+func (a *StoreAdapter) removeReplacedQuarantine(p importer.PublisherInput, routes []importer.RouteInput) {
+	byPack := map[string][]string{}
+	for _, r := range routes {
+		mid := r.ManifestRouteID
+		if mid == "" {
+			mid = r.RouteID
+		}
+		pack := ""
+		if r.RelayPack != nil {
+			pack = r.RelayPack.RelayPackID
+		}
+		byPack[pack] = append(byPack[pack], mid)
+	}
+	var removed []string
+	for pack, mids := range byPack {
+		ids, err := a.S.DeleteQuarantined(pack, p.Fingerprint, mids)
+		if err != nil {
+			continue
+		}
+		removed = append(removed, ids...)
+	}
+	if len(removed) > 0 && a.OnRoutesRemoved != nil {
+		a.OnRoutesRemoved(removed)
+	}
+}
+
+func sameFP(a, b string) bool { return a != "" && strings.EqualFold(a, b) }
 
 // saveUpdateSecret keeps the update secrets of the files a route came in
 // (bundle.UpdateSecretStoreKey: a short list of members, newest first)
