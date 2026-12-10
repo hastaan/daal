@@ -3908,6 +3908,11 @@ known limits are in `core/trust/owner_repair.go`.
   routes, and the phone connects with the file it had.
 - R26: "Code accepted." The Sony already held the key, so a cold run on a
   phone without it is still owed.
+- R30 (2026-12-11): the Cloudflare door on the real zone went "On" in
+  about 5 minutes. After "Give a new file", the Sony's card has a fourth
+  way, "WebSocket TLS · Cloudflare". "Connect only with this way" connects
+  and exits at the relay's address. The phone's only HTTPS peer is a
+  Cloudflare edge address (104.16.0.1), with no direct socket to the relay.
 
 **Still open from 6.8**
 - Block the first address for one phone and see it recover by itself. The
@@ -3918,7 +3923,6 @@ known limits are in `core/trust/owner_repair.go`.
 - Change the address on the same server and see the phones follow. This
   rents a new address, so it needs the owner's OK.
 - Give the old address back once the card says it is safe.
-- The Cloudflare door on the real zone.
 - Check the Sony picked up the site-name change.
 
 **Findings (UI honesty and wording; none of them block)**
@@ -3945,6 +3949,17 @@ known limits are in `core/trust/owner_repair.go`.
   there.
 - F12. The Server fold and the relay file time are not updated after the
   standby switch.
+- F13. "Hide behind Cloudflare" starts "Setting up…" at the first tap.
+  There is no confirm step, although the row names a cost and the switch
+  changes a real Cloudflare zone.
+- F14. "Check for a new address" that finds nothing says nothing, and
+  logs nothing. The person can't tell that it ran.
+- F15. After the Cloudflare door goes "On", every person's row still says
+  "Ready". Nothing tells the owner that files made before it lack the new
+  way and that "Give a new file" is the only way to add it.
+- F16. "Save to phone" gives back the stored file, byte for byte. Only
+  "Give a new file" makes one with the new way, and that also stops the
+  old file.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
