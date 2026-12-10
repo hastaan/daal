@@ -127,6 +127,11 @@ export interface RouteDisplayRow {
   /** Pasted on this phone (`pasted_by_you`): its group gets the app's
    *  own title, never publisherName ("My Daal"). */
   pastedByYou?: boolean;
+  /** Quarantined (`needs_new_file`): the route may hold another relay's
+   *  credentials and is refused at connect until its file is imported
+   *  again. The engine sends it with nothing healthy (no proven, health
+   *  or grade); the app shows "Ask for a new file.", never "works". */
+  needsNewFile?: boolean;
   /** routeNickname is the link's own #name (`name_from_link`). */
   nameFromLink?: boolean;
   /** The route reaches its relay through Cloudflare (`via_cdn`: a

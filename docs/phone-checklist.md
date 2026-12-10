@@ -100,7 +100,7 @@ list of files and their ways to connect.
 | R22 (P19) | The whole session | No freeze; Android never offered "Close app / Wait". | |
 
 One-time rows. P3 and P4 checked that a file made by the app before
-relay-v1.5.1 is refused ("This file is from an older Daal. Ask for a new file."). They only
+relay-v1.5.1 is refused ("This file can't be used. Ask for a new file."). They only
 matter on a phone that still holds such a file. Skip them unless it does.
 
 ### D. The person's phone: when the relay is blocked or moved

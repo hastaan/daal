@@ -119,6 +119,8 @@ interface RawRouteSummary {
     /** Pasted on this phone (its group is titled by the app, not
      *  publisher_name, which stays "My Daal"). */
     pasted_by_you?: boolean;
+    /** Quarantined: refused at connect until its file comes again. */
+    needs_new_file?: boolean;
     /** route_nickname is the link's own #name. */
     name_from_link?: boolean;
     via_cdn?: boolean;
@@ -252,6 +254,7 @@ function rawToRowAll(r: RawRouteSummary): RouteDisplayRow {
         ...(r.checked_when_used === true ? { checkedWhenUsed: true } : {}),
         ...(typeof r.manual_only === 'boolean' ? { manualOnly: r.manual_only } : {}),
         ...(typeof r.pasted_by_you === 'boolean' ? { pastedByYou: r.pasted_by_you } : {}),
+        ...(r.needs_new_file === true ? { needsNewFile: true } : {}),
         ...(typeof r.name_from_link === 'boolean' ? { nameFromLink: r.name_from_link } : {}),
         ...(r.via_cdn === true ? { viaCdn: true } : {}),
         ...backupRoutesField(r.backup_routes),
