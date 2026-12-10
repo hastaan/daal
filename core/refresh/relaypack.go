@@ -730,6 +730,36 @@ func PublisherKeyForFingerprint(pubHex, pinnedFingerprintHex string) (ed25519.Pu
 	return ed25519.PublicKey(pub), nil
 }
 
+// MirrorDocumentSigner returns the fingerprint of the publisher that
+// signed raw, a pack's `trust/freshness-mirrors.json` as stored, when
+// that publisher is pinned (pinned reports it) and the document
+// verifies for packID at now — signature, pack id and expiry, exactly as
+// VerifyMirrorDocument checks them. "" otherwise. It is the proof the
+// one-time owner repair (core/trust owner_repair.go) asks for: which
+// publisher a relay pack belongs to. An expired document proves
+// nothing.
+func MirrorDocumentSigner(raw []byte, packID string, pinned func(fp string) bool, now time.Time) string {
+	if len(raw) == 0 || packID == "" || pinned == nil {
+		return ""
+	}
+	pub, err := hex.DecodeString(peekPublisherPubHex(raw))
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return ""
+	}
+	sum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(sum[:])
+	if !pinned(fp) {
+		return ""
+	}
+	if now.IsZero() {
+		return ""
+	}
+	if _, err := VerifyMirrorDocument(raw, ed25519.PublicKey(pub), packID, now); err != nil {
+		return ""
+	}
+	return fp
+}
+
 // peekPublisherPubHex extracts publisher_pub_hex from raw document
 // bytes without trusting anything else in them. Used to recover the
 // root key before verification; every other field is ignored until

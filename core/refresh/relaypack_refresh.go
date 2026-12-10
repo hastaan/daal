@@ -482,7 +482,9 @@ func (r *RelayPackRefresher) targetsAll() ([]RelayPackTarget, error) {
 	byPack := map[string]*acc{}
 	order := []string{}
 	for _, row := range rows {
-		if row.RelayPackID == "" {
+		// A quarantined row (core/trust owner_repair.go) may name the
+		// wrong publisher: it says nothing about whose pack this is.
+		if row.RelayPackID == "" || row.NeedsReimport {
 			continue
 		}
 		a := byPack[row.RelayPackID]
@@ -1253,23 +1255,42 @@ func (r *RelayPackRefresher) applyBundle(t RelayPackTarget, doc *FreshnessDocume
 			fmt.Errorf("%w: pack is signed by %s, this relay pack belongs to %s",
 				ErrFreshnessPublisher, fp.Hex, t.PublisherID)
 	}
-	rows, err := r.Store.ListRoutes()
-	if err != nil {
-		return importer.Verdict{Kind: importer.VerdictRejected, Reason: "lookup_failed"}, "", err
-	}
-	owner := map[string]string{}
-	for _, row := range rows {
-		owner[row.RouteID] = row.PublisherID
-	}
-	for _, route := range parsed.Manifest.Routes {
-		if cur, ok := owner[route.ID]; ok && cur != "" && !equalHex(cur, t.PublisherID) {
-			return importer.Verdict{Kind: importer.VerdictRejected, Reason: "route_publisher_rebind"}, "",
-				fmt.Errorf("%w: route %s belongs to %s", errRoutePublisherRebind, route.ID, cur)
-		}
-	}
 	appliedPackID := ""
 	if parsed.Manifest.RelayPack != nil {
 		appliedPackID = parsed.Manifest.RelayPack.RelayPackID
+	}
+	if res, ok := r.Adapter.(importer.RouteIDResolver); ok {
+		// Route ids per publisher (core/trust route_ids.go): the pack's
+		// routes are mapped to this publisher's own keys, so a route id
+		// another publisher also numbers is not "taken". What the
+		// resolver cannot settle — the pack id held by another
+		// publisher — is a re-home and refused.
+		mids := make([]string, 0, len(parsed.Manifest.Routes))
+		for _, route := range parsed.Manifest.Routes {
+			mids = append(mids, route.ID)
+		}
+		if _, err := res.StoredRouteIDs(t.PublisherID, "", appliedPackID, mids); err != nil {
+			if errors.Is(err, importer.ErrRouteOwnerConflict) {
+				return importer.Verdict{Kind: importer.VerdictRejected, Reason: "route_publisher_rebind"}, "",
+					fmt.Errorf("%w: %v", errRoutePublisherRebind, err)
+			}
+			return importer.Verdict{Kind: importer.VerdictRejected, Reason: "lookup_failed"}, "", err
+		}
+	} else {
+		rows, err := r.Store.ListRoutes()
+		if err != nil {
+			return importer.Verdict{Kind: importer.VerdictRejected, Reason: "lookup_failed"}, "", err
+		}
+		owner := map[string]string{}
+		for _, row := range rows {
+			owner[row.RouteID] = row.PublisherID
+		}
+		for _, route := range parsed.Manifest.Routes {
+			if cur, ok := owner[route.ID]; ok && cur != "" && !equalHex(cur, t.PublisherID) {
+				return importer.Verdict{Kind: importer.VerdictRejected, Reason: "route_publisher_rebind"}, "",
+					fmt.Errorf("%w: route %s belongs to %s", errRoutePublisherRebind, route.ID, cur)
+			}
+		}
 	}
 	verdict, err := ApplyRefresh(body, doc, t.RelayPackID, r.Adapter, publisher.DefaultWordlists(), now)
 	if err != nil {
