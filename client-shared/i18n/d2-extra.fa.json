@@ -105,6 +105,8 @@
   "add.err.reason.endpoint_malformed": "فایل خوانده نشد. فایل تازه بخواهید.",
   "add.err.reason.pack_has_no_credentials": "فایل تازه بخواهید.",
   "add.err.reason.pack_is_older": "این گوشی فایل تازه‌تری دارد.",
+  "add.err.reason.pack_held_by_other_card": "فایل دیگری روی این گوشی برای همین سرور است.",
+  "add.held.replace": "جایگزین کردن {name}",
   "add.unavailable.title": "بعضی از راه‌های اتصال در این فایل نیست",
   "add.unavailable.not_offered": "{family}: در این فایل نیست.",
   "add.unavailable.no_credentials": "{family}: دسترسی شما در این فایل نیست.",

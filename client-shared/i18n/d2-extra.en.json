@@ -105,6 +105,8 @@
   "add.err.reason.endpoint_malformed": "Could not read the file. Ask for a new file.",
   "add.err.reason.pack_has_no_credentials": "Ask for a new file.",
   "add.err.reason.pack_is_older": "This phone already has a newer file.",
+  "add.err.reason.pack_held_by_other_card": "Another file on this phone is for the same server.",
+  "add.held.replace": "Replace {name}",
   "add.unavailable.title": "Some ways to connect are not in this file",
   "add.unavailable.not_offered": "{family}: not in this file.",
   "add.unavailable.no_credentials": "{family}: your access is not in this file.",
