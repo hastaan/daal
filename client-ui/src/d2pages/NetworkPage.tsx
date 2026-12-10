@@ -109,7 +109,7 @@ import {
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
 import { EngineStartNotice, FailureBox, NoticeRow, StoreResetNotice } from './PageNotices';
 import { useEngineStartProblem } from '../lib/engineStart';
-import { autoIsUsing, autoVerdictKey, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
+import { autoIsUsing, autoVerdictKey, effectivePin, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
 import { chipHereText, chipScoreText, localDigits } from '../lib/measured';
 import { effectiveLocale } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
@@ -247,6 +247,17 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // (lib/networkRows.ts connectionsModeLine).
     const [summaryNow, setSummaryNow] = useState<ConnectionSummary | null>(null);
     const modeTexts = modeLineTexts(t, connectionsModeLine(pinnedId, summaryNow));
+    // A choice of a way that now needs a new file is no choice (the
+    // engine refuses it): back to Automatic, as the main screen does
+    // (lib/autoConnect.ts effectivePin).
+    useEffect(() => {
+        if (!tree || pinnedId === null) return;
+        const routes = tree.flatMap((p) => p.cells.flatMap((c) => c.routes));
+        if (routes.some((r) => r.routeId === pinnedId) && effectivePin(pinnedId, routes) === null) {
+            setPinnedRoute(null);
+            setPinnedId(null);
+        }
+    }, [tree, pinnedId]);
     // Why the engine refused the last connect, as a closed code. On
     // Android it is the only way the reason arrives (the connect call
     // resolves when the VPN service starts, before the engine decides).

@@ -494,17 +494,18 @@ export function forgetPinnedRoute(routeId: string): void {
 }
 
 /** The pin that still means something. A pinned route that the device
- *  no longer holds (its file was removed, the store was reset) is no
- *  choice at all: back to Automatic, rather than a main button that can
- *  only fail. `routes` undefined = the list could not be read; the pin
- *  is then kept — nothing was learned. */
+ *  no longer holds (its file was removed, the store was reset), or that
+ *  now needs a new file (`needsNewFile`: the engine refuses to connect
+ *  it), is no choice at all: back to Automatic, rather than a main
+ *  button that can only fail. `routes` undefined = the list could not
+ *  be read; the pin is then kept — nothing was learned. */
 export function effectivePin(
     pinned: string | null,
     routes: readonly RouteDisplayRow[] | undefined,
 ): string | null {
     if (!pinned) return null;
     if (routes === undefined) return pinned;
-    return routes.some((r) => r.routeId === pinned) ? pinned : null;
+    return routes.some((r) => r.routeId === pinned && r.needsNewFile !== true) ? pinned : null;
 }
 
 // ---- the main button ---------------------------------------------------
