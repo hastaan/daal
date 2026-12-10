@@ -135,6 +135,30 @@ async function mountWay(r: RouteDisplayRow) {
     );
 }
 
+describe('a way that needs a new file', () => {
+    it('is not offered as "Use only this way"', async () => {
+        const props = (state: string) => ({
+            t,
+            locale: 'en' as const,
+            r: route({ routeId: 'r3', publisherId: 'nt', routeNickname: 'r3', needsNewFile: true }),
+            title: { title: 'VLESS Reality' },
+            state: state as never,
+            open: true,
+            onToggle: vi.fn(),
+            pinned: false,
+            chosenByDaal: false,
+            busy: false,
+            onUseOnly: vi.fn(),
+            onBackToAuto: vi.fn(),
+            last: true,
+        });
+        const set = await rig.mount(<WayRow {...props('needs_file')} />);
+        expect(byAttr(set.container, 'data-button', 'way-use-only')).toBeNull();
+        const live = await rig.mount(<WayRow {...props('untried')} />);
+        expect(byAttr(live.container, 'data-button', 'way-use-only')).not.toBeNull();
+    });
+});
+
 describe('the route row on the Files page', () => {
     it("a pasted route is titled by its link's name, the kind under it", async () => {
         const m = await mountWay(route({ routeNickname: 'Server 1', nameFromLink: true, pastedByYou: true }));

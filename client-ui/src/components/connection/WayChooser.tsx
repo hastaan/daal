@@ -95,6 +95,9 @@ export default function WayChooser({
     // the saved choice. With something connected it is what the engine
     // is doing: choosing by itself, or staying on one way.
     const nowOwn: RouteDisplayRow | null = running ? (engineAuto ? null : running) : pinned;
+    // A way that needs a new file is refused until its file comes
+    // again (lib/fileFacts.ts): it is not a choice.
+    const ways = routes?.filter((r) => r.needsNewFile !== true);
     const title = nowOwn
         ? t('auto.chooser.pinned').replace('{name}', routeLabel(t, nowOwn, routes))
         : t('auto.chooser.automatic');
@@ -119,12 +122,12 @@ export default function WayChooser({
             running && pinned && (engineAuto || pinned.routeId !== running.routeId)
                 ? t('auto.chooser.next_pinned').replace('{name}', routeLabel(t, pinned, routes))
                 : undefined;
-        const hasList = routes !== undefined && routes.length > 0;
+        const hasList = ways !== undefined && ways.length > 0;
         return (
             <ChoiceList
                 t={t}
                 selectedId={selectedId}
-                routes={routes}
+                routes={ways}
                 note={pendingPick ?? (hasList && selectedId !== null ? t('auto.chooser.advanced_hint') : undefined)}
                 onPick={onPick}
                 onBackToAuto={onBackToAuto}
@@ -137,8 +140,8 @@ export default function WayChooser({
         <ChoiceList
             t={t}
             selectedId={pinned?.routeId ?? null}
-            routes={routes}
-            note={busy ? t('auto.chooser.next_time') : routes?.length ? t('auto.chooser.advanced_hint') : undefined}
+            routes={ways}
+            note={busy ? t('auto.chooser.next_time') : ways?.length ? t('auto.chooser.advanced_hint') : undefined}
             onPick={onPick}
             onBackToAuto={onBackToAuto}
             onManage={onManage}

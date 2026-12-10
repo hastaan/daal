@@ -382,4 +382,14 @@ describe('Files: one row per file', () => {
         expect(bestRouteOf(file(ways), 'fails', NOW)?.routeId).toBe('fails');
         expect(bestRouteOf(file([ways[1]]), null, NOW)).toBeUndefined();
     });
+
+    it('"Connect with this file" never starts with a way that needs a new file', () => {
+        const ways = [
+            r('set-aside', { needsNewFile: true }),
+            r('fails', { measured: { grade: 'failing', samples: 2, carried: 0, failed: 2 } }),
+        ];
+        expect(bestRouteOf(file(ways), null, NOW)?.routeId).toBe('fails');
+        // Every way set aside: nothing to connect with (the button is off).
+        expect(bestRouteOf(file([ways[0]]), null, NOW)).toBeUndefined();
+    });
 });

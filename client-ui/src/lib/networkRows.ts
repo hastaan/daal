@@ -388,12 +388,13 @@ export function fileUpdatedMs(p: FileLike): number | undefined {
 
 /** The way "Connect with this file" connects: the one in use, else the
  *  best of the ways not resting (worked here first, then proven, then
- *  the file's own order); undefined when every way is resting. */
+ *  the file's own order); undefined when every way is resting or needs
+ *  a new file (`needsNewFile`: refused until the file comes again). */
 export function bestRouteOf(p: FileLike, activeRouteId: string | null, nowMs: number): RouteDisplayRow | undefined {
     const routes = routesOf(p);
     const active = routes.find((r) => r.routeId === activeRouteId);
     if (active) return active;
-    const free = routes.filter((r) => !restingNow(r, nowMs));
+    const free = routes.filter((r) => r.needsNewFile !== true && !restingNow(r, nowMs));
     const score = (r: RouteDisplayRow) =>
         r.measured?.grade === 'good' ? 0 : r.measured?.grade === 'slow' ? 1 : r.proven ? 2 : r.measured?.grade === 'failing' ? 4 : 3;
     return [...free].sort((a, b) => score(a) - score(b))[0];

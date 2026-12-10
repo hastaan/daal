@@ -218,7 +218,7 @@ describe('removeFile', () => {
         expect(calls).toEqual(['route:r1']);
     });
 
-    it('a quarantined copy does not hold its publisher: removing the real file removes the publisher', async () => {
+    it('another relay\'s quarantined copies under this publisher keep it: removing the real file leaves their card', async () => {
         const tree = buildPublisherTree(
             [route('r1', NT, 'NT'), route('r3', NT, 'RT', { needsNewFile: true })],
             [],
@@ -228,7 +228,13 @@ describe('removeFile', () => {
         const nt = tree.find((p) => p.displayName === 'NT')!;
         const { c, calls } = fakeContract();
         await removeFile(c, nt, tree, null);
-        expect(calls).toEqual(['route:r1', `publisher:${NT}`]);
+        expect(calls).toEqual(['route:r1']);
+        // The copies' card, removed on its own, takes the publisher when
+        // nothing else holds it.
+        const left = buildPublisherTree([route('r3', NT, 'RT', { needsNewFile: true })], [], [], () => '');
+        const more = fakeContract();
+        await removeFile(more.c, left[0], left, null);
+        expect(more.calls).toEqual(['route:r3', `publisher:${NT}`]);
     });
 
     it('a subscription with no publisher yet removes only the subscription', async () => {

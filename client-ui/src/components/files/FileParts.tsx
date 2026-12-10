@@ -232,7 +232,10 @@ export function WayRow({
     // Used only when the person picks it (a pasted WireGuard conf).
     const onlyWhenPicked = manualOnly(r);
     const about = familyAbout(t, r);
-    const usable = state !== 'unsupported' && state !== 'resting' && state !== 'in_use' && state !== 'checking';
+    // A way that needs a new file is refused until the file comes again:
+    // nothing to pick.
+    const usable =
+        state !== 'unsupported' && state !== 'resting' && state !== 'in_use' && state !== 'checking' && state !== 'needs_file';
     // Only a name that tells the person something ("Rescue 03"): never
     // "r1", a date or a short code (lib/familyName.ts); for a pasted
     // link, the name in the link.
