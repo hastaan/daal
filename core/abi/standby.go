@@ -138,7 +138,9 @@ func (c *Core) acceptStandbyKey(relayPackID string, k bundle.StandbyKeyBytes) (S
 		if row.RelayPackID == "" || (relayPackID != "" && row.RelayPackID != relayPackID) {
 			continue
 		}
-		if row.TransportFamily == string(bundle.TransportShadowsocks) || row.TrustState == "revoked" || row.TrustState == "expired" {
+		// Nor a quarantined row (core/trust owner_repair.go): its
+		// owner, and so whose key this is, is not proven.
+		if row.TransportFamily == string(bundle.TransportShadowsocks) || row.TrustState == "revoked" || row.TrustState == "expired" || row.NeedsReimport {
 			continue
 		}
 		raw, err := c.store.GetSecret(bundle.StandbyStoreKey(row.RouteID))

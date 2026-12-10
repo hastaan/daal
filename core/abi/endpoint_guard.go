@@ -62,6 +62,13 @@ type endpointSecrets interface {
 //   - a CDN-fronted endpoint (bundle.CDNEndpoint), checked by
 //     bundle.CheckCDNOutbound.
 func routeEndpointGuard(st endpointSecrets, row routestore.RouteRow, profile []byte) error {
+	// A row the one-time owner repair could not prove belongs to the
+	// publisher it names (core/trust owner_repair.go): its profile may
+	// hold one relay's address over another relay's credentials. It
+	// waits for its file to be imported again.
+	if row.NeedsReimport {
+		return fmt.Errorf("%w: route %s: its owner is not proven: %w", ErrRouteEndpoint, row.RouteID, ErrRouteNeedsNewFile)
+	}
 	raw, err := st.GetSecret(trust.RouteEndpointKey(row.RouteID))
 	if err != nil || len(raw) == 0 {
 		if row.RelayPackID != "" {

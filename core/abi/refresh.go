@@ -392,6 +392,7 @@ func (a revocationStoreAdapter) MarkRouteRevoked(publisherID, manifestRouteID st
 // errNoSuchRoute: a revocation list named a route this device does not
 // hold for that publisher (refresh counts only routes it revoked).
 var errNoSuchRoute = errors.New("abi: no such route for that publisher")
+
 func (a revocationStoreAdapter) MarkPublisherRoutesRevoked(id string) error {
 	return a.S.MarkPublisherRoutesRevoked(id)
 }

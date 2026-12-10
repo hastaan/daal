@@ -1144,6 +1144,12 @@ func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left
 		if row.RouteID == exclude {
 			continue
 		}
+		// A quarantined row (core/trust owner_repair.go) waits for its
+		// file; it is refused at connect, so it is not raced either.
+		if row.NeedsReimport {
+			left = append(left, AutoTried{RouteID: row.RouteID, Family: row.TransportFamily, Result: AutoResultRefused, Refused: ConnectRefusedNeedsNewFile})
+			continue
+		}
 		// The route's own word comes first: a route stored manual-only
 		// is never tried by itself, whatever its family or the gate.
 		if row.ManualOnly {
