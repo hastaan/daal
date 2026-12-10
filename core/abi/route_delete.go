@@ -3,12 +3,8 @@ package abi
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"daal/core/engine"
-	"daal/core/refresh"
-	"daal/core/routestore"
-	"daal/core/trust"
 )
 
 // RouteDelete is engine_route_delete: hard-remove a single imported route
@@ -57,8 +53,9 @@ func PublisherDelete(publisherID string) (int, error) {
 }
 
 // routesRemoved is core/trust StoreAdapter.OnRoutesRemoved: an import
-// has removed quarantined rows (core/trust owner_repair.go) that the
-// file it saved replaces. What the engine keeps beside them goes too.
+// has removed rows that the file it saved supersedes (quarantined ones,
+// and copies an old build saved under another relay's id: core/trust
+// removeSuperseded). What the engine keeps beside them goes too.
 // Takes no Core lock — an import may run under it.
 func (c *Core) routesRemoved(routeIDs []string) {
 	st := netmemStore()
@@ -69,40 +66,6 @@ func (c *Core) routesRemoved(routeIDs []string) {
 		c.pm.Forgive(id)
 	}
 	engine.LogInfo(fmt.Sprintf("route owners: removed=%d replaced", len(routeIDs)))
-}
-
-// packSignerFor is the proof the one-time owner repair asks for: the
-// pinned, not revoked publisher whose signed mirror document, as the
-// store keeps it for a pack (trust.FreshnessMirrorsKey), verifies for
-// that pack now. "" when there is none or it does not verify.
-func packSignerFor(s *routestore.Store) func(pack string) string {
-	pinned := map[string]bool{}
-	if pubs, err := s.ListPublishers(); err == nil {
-		for _, p := range pubs {
-			if p.TrustLevel != "revoked" && p.KeyStatus != "revoked" {
-				pinned[strings.ToLower(p.PublisherID)] = true
-			}
-		}
-	}
-	return func(pack string) string {
-		raw, err := s.GetSecret(trust.FreshnessMirrorsKey(pack))
-		if err != nil || len(raw) == 0 {
-			return ""
-		}
-		fp := refresh.MirrorDocumentSigner(raw, pack, func(fp string) bool { return pinned[strings.ToLower(fp)] }, nowUTC())
-		if fp == "" {
-			return ""
-		}
-		// The publisher id as the store spells it.
-		if pubs, err := s.ListPublishers(); err == nil {
-			for _, p := range pubs {
-				if strings.EqualFold(p.PublisherID, fp) {
-					return p.PublisherID
-				}
-			}
-		}
-		return ""
-	}
 }
 
 // routeRebound is core/trust StoreAdapter.OnRouteRebound: an import has

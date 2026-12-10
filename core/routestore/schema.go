@@ -229,6 +229,11 @@ var migrations = []string{
 	// nothing unauthenticated takes its place) and refused at connect
 	// until a file for it is imported again. UpsertRoute never writes it.
 	"ALTER TABLE routes ADD COLUMN needs_reimport                 INTEGER NOT NULL DEFAULT 0",
+	// owner_unchecked: a RelayPack row the store held before route ids
+	// were per publisher, whose owner no file has confirmed since
+	// (routestore ApplyOwnerRepair sets it once; the next save of the
+	// row by its publisher clears it). See RouteRow.OwnerUnchecked.
+	"ALTER TABLE routes ADD COLUMN owner_unchecked                INTEGER NOT NULL DEFAULT 0",
 }
 
 // postMigrations run after the migrations, on every open, best effort:

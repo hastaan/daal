@@ -9,9 +9,9 @@ import (
 	"daal/core/bootstrap"
 )
 
-// MirrorDocumentSigner is the proof the one-time owner repair asks for
-// (core/trust owner_repair.go): which pinned publisher signed a pack's
-// mirror document. Every check of VerifyMirrorDocument holds, expiry
+// MirrorDocumentSigner is what core/trust SaveImport checks a file's
+// mirror document with (StoreAdapter.VerifyMirrors): which accepted key
+// signed it. Every check of VerifyMirrorDocument holds, expiry
 // included.
 func TestMirrorDocumentSigner(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "abi", "testdata", "other-publisher.sbp"))

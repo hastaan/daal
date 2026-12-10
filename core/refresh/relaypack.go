@@ -734,10 +734,10 @@ func PublisherKeyForFingerprint(pubHex, pinnedFingerprintHex string) (ed25519.Pu
 // signed raw, a pack's `trust/freshness-mirrors.json` as stored, when
 // that publisher is pinned (pinned reports it) and the document
 // verifies for packID at now — signature, pack id and expiry, exactly as
-// VerifyMirrorDocument checks them. "" otherwise. It is the proof the
-// one-time owner repair (core/trust owner_repair.go) asks for: which
-// publisher a relay pack belongs to. An expired document proves
-// nothing.
+// VerifyMirrorDocument checks them. "" otherwise. core/trust SaveImport
+// uses it (StoreAdapter.VerifyMirrors) to store a file's document only
+// when the file's own signer signed it. It is never proof of who owns a
+// pack. An expired document verifies for nobody.
 func MirrorDocumentSigner(raw []byte, packID string, pinned func(fp string) bool, now time.Time) string {
 	if len(raw) == 0 || packID == "" || pinned == nil {
 		return ""

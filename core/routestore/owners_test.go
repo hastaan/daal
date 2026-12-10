@@ -3,6 +3,7 @@ package routestore
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -264,10 +265,7 @@ func TestApplyOwnerRepair_FailureRollsBackAndIsNotDamage(t *testing.T) {
 	seedPubRoute(t, s, "fpA", "r1")
 	seedPubRoute(t, s, "fpB", "r2")
 	restore := SetApplyOwnerRepairHookForTest(func() error { return errors.New("injected") })
-	err = s.ApplyOwnerRepair([]OwnerRepairAction{
-		{RouteID: "r1", Quarantine: true},
-		{RouteID: "r2", From: "fpB", To: "fpA"},
-	})
+	err = s.ApplyOwnerRepair([]OwnerRepairAction{{RouteID: "r1", Quarantine: true}})
 	restore()
 	if err == nil {
 		t.Fatal("injected failure not reported")
@@ -279,17 +277,14 @@ func TestApplyOwnerRepair_FailureRollsBackAndIsNotDamage(t *testing.T) {
 		t.Fatal("user_version set by a failed repair")
 	}
 	r1, _ := s.GetRoute("r1")
-	r2, _ := s.GetRoute("r2")
-	if r1.NeedsReimport || r2.PublisherID != "fpB" {
-		t.Fatalf("rows changed by a failed repair: %+v %+v", r1, r2)
+	if r1.NeedsReimport || r1.OwnerUnchecked {
+		t.Fatalf("row changed by a failed repair: %+v", r1)
 	}
-	// A repair whose compare-and-set misses aborts as a whole.
-	err = s.ApplyOwnerRepair([]OwnerRepairAction{
-		{RouteID: "r1", Quarantine: true},
-		{RouteID: "r2", From: "fpZ", To: "fpA"},
-	})
+	// An action that is not a quarantine aborts the whole: the repair
+	// never moves a row.
+	err = s.ApplyOwnerRepair([]OwnerRepairAction{{RouteID: "r1", Quarantine: true}, {RouteID: "r2"}})
 	if err == nil {
-		t.Fatal("a missed compare-and-set was applied")
+		t.Fatal("a non-quarantine action was applied")
 	}
 	if r1, _ = s.GetRoute("r1"); r1.NeedsReimport {
 		t.Fatal("half a repair applied")
@@ -309,48 +304,161 @@ func TestApplyOwnerRepair_FailureRollsBackAndIsNotDamage(t *testing.T) {
 	}
 }
 
-func TestDeleteQuarantined_OnlyMatchingRows(t *testing.T) {
+func TestDeleteSuperseded_OnlyMatchingRows(t *testing.T) {
 	s := ownerTestStore(t)
 	seedPubRoute(t, s, "fpA", "x")
 	seedPubRoute(t, s, "fpB", "y")
-	for _, r := range []RouteRow{
-		ownerRow("r1", "fpA", "rp-a"), // quarantined, pack matches
-		ownerRow("r2", "fpA", "rp-b"), // quarantined, publisher matches
-		ownerRow("r3", "fpB", "rp-c"), // quarantined, neither matches
-		ownerRow("r4", "fpA", "rp-a"), // live: never removed
-		ownerRow("r5", "fpA", "rp-a"), // quarantined, mid not listed
-	} {
-		if err := s.UpsertRoute(r); err != nil {
+	seedPubRoute(t, s, "fpC", "z")
+	rows := []struct {
+		row        RouteRow
+		label      string
+		quarantine bool
+	}{
+		{ownerRow("q1", "fpB", "rp-x"), "Beta", true},     // (a) quarantined, its label is the file's name
+		{ownerRow("q2", "fpA", "rp-x"), "Other", true},    // (a) quarantined, the signer's own
+		{ownerRow("q3", "fpP", "rp-y"), "Old", true},      // (a) quarantined, the rotation prior's
+		{ownerRow("q4", "fpC", "rp-x"), "Gamma", true},    // quarantined, someone else's: kept
+		{ownerRow("u1", "fpC", "rp-a"), " Alpha ", false}, // (b) unchecked, file's pack and name
+		{ownerRow("u2", "fpC", "rp-z"), "Alpha", false},   // unchecked, another pack: kept
+		{ownerRow("u3", "fpC", "rp-a"), "Gamma", false},   // unchecked, another name: kept
+		{ownerRow("u4", "fpA", "rp-a"), "Alpha", false},   // unchecked, the signer's own: kept
+		{ownerRow("l1", "fpC", "rp-a"), "Alpha", false},   // checked (written since): kept
+	}
+	for _, r := range rows {
+		r.row.PublisherLabel = r.label
+		r.row.OwnerUnchecked = r.row.RouteID[0] == 'u' || r.row.RouteID[0] == 'q'
+		if r.row.PublisherID == "fpP" {
+			if err := s.UpsertPublisher(PublisherRow{PublisherID: "fpP", DisplayName: "p", TrustLevel: "tofu_friend",
+				FirstSeen: "2026-01-01T00:00:00Z", LastSeenBundle: "2026-01-01T00:00:00Z", KeyStatus: "active"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.UpsertRoute(r.row); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutSecret("route:"+r.RouteID, []byte("p")); err != nil {
+		if err := s.PutSecret("route:"+r.row.RouteID, []byte("p")); err != nil {
 			t.Fatal(err)
 		}
+		if r.quarantine {
+			if err := s.ApplyOwnerRepair([]OwnerRepairAction{{RouteID: r.row.RouteID, Quarantine: true}}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if err := s.ApplyOwnerRepair([]OwnerRepairAction{
-		{RouteID: "r1", Quarantine: true}, {RouteID: "r2", Quarantine: true},
-		{RouteID: "r3", Quarantine: true}, {RouteID: "r5", Quarantine: true},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.DeleteQuarantined("rp-a", "fpA", []string{"r1", "r2", "r3", "r4"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Name match on a quarantined row needs a RelayPack save.
+	got, err := s.DeleteSuperseded("fpA", "fpP", "Beta", false, nil)
 	sort.Strings(got)
-	if strings.Join(got, ",") != "r1,r2" {
-		t.Fatalf("deleted %v, want r1,r2", got)
+	if err != nil || strings.Join(got, ",") != "q2,q3" {
+		t.Fatalf("no RelayPack: deleted %v %v, want q2,q3", got, err)
 	}
-	for _, id := range []string{"r3", "r4", "r5"} {
+	got, err = s.DeleteSuperseded("fpA", "", "Beta", true, []string{"rp-a"})
+	if err != nil || strings.Join(got, ",") != "q1" {
+		t.Fatalf("by name: deleted %v %v, want q1", got, err)
+	}
+	got, err = s.DeleteSuperseded("fpA", "", " Alpha", true, []string{"rp-a"})
+	if err != nil || strings.Join(got, ",") != "u1" {
+		t.Fatalf("unchecked copies: deleted %v %v, want u1", got, err)
+	}
+	for _, id := range []string{"q4", "u2", "u3", "u4", "l1"} {
 		if ok, _ := s.RouteExists(id); !ok {
 			t.Fatalf("%s removed", id)
 		}
 	}
-	if _, err := s.GetSecret("route:r1"); err == nil {
+	if _, err := s.GetSecret("route:u1"); err == nil {
 		t.Fatal("a removed row's profile stayed")
 	}
-	if _, err := s.GetSecret("route:r3"); err != nil {
+	if _, err := s.GetSecret("route:u2"); err != nil {
 		t.Fatal("a kept row's profile went")
+	}
+	// An empty name matches nothing.
+	if got, _ := s.DeleteSuperseded("fpZ", "", "", true, []string{"rp-a", "rp-z"}); len(got) != 0 {
+		t.Fatalf("empty name deleted %v", got)
+	}
+}
+
+// owner_unchecked round-trips: a save builds rows with false and clears
+// it; a read-modify-write (bootstrap) carries it back.
+func TestUpsertRoute_OwnerUncheckedRoundTrip(t *testing.T) {
+	s := ownerTestStore(t)
+	seedPubRoute(t, s, "fpA", "x")
+	in := ownerRow("r1", "fpA", "rp-a")
+	in.OwnerUnchecked = true
+	if err := s.UpsertRoute(in); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := s.GetRoute("r1")
+	if !row.OwnerUnchecked {
+		t.Fatal("not stored")
+	}
+	if err := s.UpsertRoute(row); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = s.GetRoute("r1"); !row.OwnerUnchecked {
+		t.Fatal("a read-modify-write cleared it")
+	}
+	if err := s.UpsertRoute(ownerRow("r1", "fpA", "rp-a")); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = s.GetRoute("r1"); row.OwnerUnchecked {
+		t.Fatal("a save did not clear it")
+	}
+}
+
+// The repair's own step: version 0 gets the quarantines and the mark,
+// version 1 (the first build of the repair) the mark only, version 2
+// nothing. Only RelayPack rows are marked.
+func TestApplyOwnerRepairOnce_Versions(t *testing.T) {
+	for _, v := range []int{0, 1, 2} {
+		s := ownerTestStore(t)
+		seedPubRoute(t, s, "fpA", "x")
+		for _, r := range []RouteRow{ownerRow("r1", "fpA", "rp-a"), ownerRow("r2", "fpA", "rp-a"), ownerRow("p1", "fpA", "")} {
+			if err := s.UpsertRoute(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v)); err != nil {
+			t.Fatal(err)
+		}
+		applied, err := s.ApplyOwnerRepairOnce([]OwnerRepairAction{{RouteID: "r1", Quarantine: true}})
+		if err != nil || applied != (v < 2) {
+			t.Fatalf("v%d: applied %v %v", v, applied, err)
+		}
+		r1, _ := s.GetRoute("r1")
+		r2, _ := s.GetRoute("r2")
+		p1, _ := s.GetRoute("p1")
+		if r1.NeedsReimport != (v == 0) {
+			t.Fatalf("v%d: quarantine %v", v, r1.NeedsReimport)
+		}
+		if r2.OwnerUnchecked != (v < 2) || r2.NeedsReimport || p1.OwnerUnchecked {
+			t.Fatalf("v%d: marks %+v %+v", v, r2, p1)
+		}
+		if got, _ := s.OwnerRepairVersion(); got != 2 {
+			t.Fatalf("v%d: version %d after", v, got)
+		}
+	}
+}
+
+func TestPackRowsOfOthers(t *testing.T) {
+	s := ownerTestStore(t)
+	seedPubRoute(t, s, "fpA", "x")
+	seedPubRoute(t, s, "fpB", "y")
+	a := ownerRow("r1", "fpA", "rp")
+	a.OwnerUnchecked = true
+	for _, r := range []RouteRow{a, ownerRow("r2", "fpB", "rp"), ownerRow("r3", "fpA", "rp-other")} {
+		if err := s.UpsertRoute(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.PackRowsOfOthers("rp", "FPB")
+	if err != nil || len(got) != 1 || got[0].RouteID != "r1" || !got[0].OwnerUnchecked || got[0].PublisherID != "fpA" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// An unchecked row does not hold the pack for PackHeldByOther.
+	if held, _ := s.PackHeldByOther("rp", "fpB"); held {
+		t.Fatal("an unchecked row held the pack")
+	}
+	if held, _ := s.PackHeldByOther("rp", "fpA"); !held {
+		t.Fatal("fpB's checked row did not hold the pack")
 	}
 }
 

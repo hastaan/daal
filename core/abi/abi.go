@@ -325,29 +325,34 @@ func Init(stateDir, logLevel string) error {
 	core.pm.SetNow(nowUTC)
 	core.adapter.OnRouteRebound = core.routeRebound
 	core.adapter.OnRoutesRemoved = core.routesRemoved
+	// A pack's mirror document is stored only when it is signed by the
+	// file's own signer (core/trust SaveImport): verified here, against
+	// the clock, exactly as core/refresh verifies it on every read.
+	core.adapter.VerifyMirrors = func(raw []byte, pack string, ok func(fp string) bool) string {
+		return refresh.MirrorDocumentSigner(raw, pack, ok, nowUTC())
+	}
 	// Once per store, before anything reads a route (core/trust
 	// owner_repair.go): rows a store kept from before route ids were per
-	// publisher may name the wrong owner. Nothing changes on a store
-	// with one relay's files. An error leaves the store as it was; the
-	// repair runs again before the next save (which waits for it, and
-	// is refused while it cannot run) and at the next launch.
+	// publisher may name the wrong owner. Only a row whose label names
+	// exactly one other publisher is quarantined, so nothing changes on
+	// a store with one relay's files. An error leaves the store as it
+	// was; the repair runs again before the next save (which waits for
+	// it, and is refused while it cannot run) and at the next launch.
 	// The counts are logged once, by the run that did it (0 and 0
-	// included: that is the line a phone check looks for).
-	// packSignerFor is built per call: its set of pinned keys must be
-	// the store's as it is now. The sharing key is read once, here, so
-	// a save never takes the share lock.
-	core.adapter.PackSigner = func(pack string) string { return packSignerFor(s)(pack) }
+	// included: that is the line a phone check looks for; the repair
+	// never moves a row, so repaired is always 0). The sharing key is
+	// read once, here, so a save never takes the share lock.
 	ownShare := ownShareFingerprint(core)
 	core.adapter.OwnerRepair = func() error {
 		if done, err := s.OwnerRepairDone(); err == nil && done {
 			return nil
 		}
-		rep, quar, err := trust.RepairRouteOwners(s, ownShare, packSignerFor(s))
+		quar, err := trust.RepairRouteOwners(s, ownShare)
 		if err != nil {
 			engine.LogError(fmt.Sprintf("route owners: %v", err))
 			return err
 		}
-		engine.LogInfo(fmt.Sprintf("route owners: repaired=%d quarantined=%d", len(rep), len(quar)))
+		engine.LogInfo(fmt.Sprintf("route owners: repaired=0 quarantined=%d", len(quar)))
 		return nil
 	}
 	_ = core.adapter.EnsureOwnerRepair()

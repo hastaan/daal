@@ -331,8 +331,8 @@ func TestAutoConnect_SkipsQuarantined(t *testing.T) {
 }
 
 // Init runs the one-time owner repair before anything reads a route:
-// rows a store kept from before route ids were per publisher that cannot
-// be proven are quarantined, once.
+// rows a store kept from before route ids were per publisher whose label
+// names another publisher are quarantined, once.
 func TestInit_RepairsRouteOwnersOnce(t *testing.T) {
 	dir := t.TempDir()
 	s, err := routestore.Open(dir)
@@ -361,7 +361,9 @@ func TestInit_RepairsRouteOwnersOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := mustCore()
-	want := map[string]bool{"r1": true, "r3": true, "r4": false}
+	// Only r3's label names another publisher (RT): r1 and r4 carry
+	// their own publisher's name and are kept.
+	want := map[string]bool{"r1": false, "r3": true, "r4": false}
 	for id, q := range want {
 		got, err := c.store.GetRoute(id)
 		if err != nil || got.NeedsReimport != q {
