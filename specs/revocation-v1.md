@@ -61,6 +61,18 @@ publisher_id is set to `trust_state = revoked`. The publisher row is
 For each id in `revoked_routes`: that single route's `trust_state` is
 set to `revoked`. A revoked route can never be activated again.
 
+Every publisher numbers its own routes (`r1`, `r2`, …), so a route id
+in a list is the manifest id **of the publisher that signed the list**:
+it revokes that publisher's route of that id and never another
+publisher's route that happens to share it. An id the device does not
+hold for that publisher is not counted as revoked.
+
+The same applies to a revocation carried inside a bundle: its
+`revoked_routes` are the signer's routes (and, after a verified key
+rotation, the prior key's), and its `revoked_publishers` are honoured
+only for the signer itself or the verified prior key, never for a third
+publisher.
+
 ## Cadence
 
 - **Default:** every 6 hours, opportunistically through the active
