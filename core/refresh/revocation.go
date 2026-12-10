@@ -17,7 +17,10 @@ import (
 type RevocationStore interface {
 	AuditWriter
 	ListPublishersWithRevocationURL() ([]routestore.PublisherRow, error)
-	MarkRouteRevoked(routeID string) error
+	// MarkRouteRevoked revokes publisherID's route with that manifest
+	// id; another publisher's route with the same number is not touched.
+	// An error (including "no such route") is not counted.
+	MarkRouteRevoked(publisherID, manifestRouteID string) error
 	MarkPublisherRoutesRevoked(publisherID string) error
 	MarkPublisherRevocationChecked(publisherID string, now time.Time) error
 }
@@ -142,7 +145,7 @@ func (r *RevocationRefresher) refreshOne(ctx context.Context, p routestore.Publi
 		}
 	}
 	for _, rid := range rev.RevokedRoutes {
-		if err := r.Store.MarkRouteRevoked(rid); err == nil {
+		if err := r.Store.MarkRouteRevoked(p.PublisherID, rid); err == nil {
 			res.RevokedRoutes++
 		}
 	}

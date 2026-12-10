@@ -508,7 +508,9 @@ func (a *StoreAdapter) MarkPublisherRevoked(fingerprint, source, reason string, 
 	return MarkRevoked(a.S, fingerprint, reason, source, now)
 }
 
-// MarkRouteRevoked implements importer.State.
-func (a *StoreAdapter) MarkRouteRevoked(routeID string) error {
-	return a.S.MarkRouteRevoked(routeID)
+// MarkRouteRevoked implements importer.State: publisherFP's route with
+// that manifest id, and no other publisher's route of the same number.
+func (a *StoreAdapter) MarkRouteRevoked(publisherFP, manifestRouteID string) error {
+	_, err := a.S.MarkPublisherRouteRevoked(publisherFP, manifestRouteID)
+	return err
 }

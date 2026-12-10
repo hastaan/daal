@@ -1271,7 +1271,7 @@ func (r *RelayPackRefresher) applyBundle(t RelayPackTarget, doc *FreshnessDocume
 	if parsed.Manifest.RelayPack != nil {
 		appliedPackID = parsed.Manifest.RelayPack.RelayPackID
 	}
-	verdict, err := ApplyRefresh(body, doc, r.Adapter, publisher.DefaultWordlists(), now)
+	verdict, err := ApplyRefresh(body, doc, t.RelayPackID, r.Adapter, publisher.DefaultWordlists(), now)
 	if err != nil {
 		return verdict, "", err
 	}

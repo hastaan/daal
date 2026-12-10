@@ -352,9 +352,14 @@ func FetchAndVerifyFreshness(
 // names. The importer is responsible for the atomic upsert; this
 // function is a thin adapter that propagates the verified
 // signed bundle digest.
+//
+// governedPackID is the pack the document was fetched for: its signed
+// statement of succession covers routes held in that pack only
+// (importer.ApplyVerifiedRefresh). "" governs nothing.
 func ApplyRefresh(
 	bundleBody []byte,
 	doc *FreshnessDocument,
+	governedPackID string,
 	st importer.State,
 	wordlists bundle.Wordlists,
 	now time.Time,
@@ -363,7 +368,7 @@ func ApplyRefresh(
 		return importer.Verdict{Kind: importer.VerdictRejected, Reason: "freshness_doc_nil"},
 			errors.New("freshness document required")
 	}
-	return importer.ApplyVerifiedRefresh(bundleBody, doc.CurrentBundleSHA256, st, wordlists, now)
+	return importer.ApplyVerifiedRefresh(bundleBody, doc.CurrentBundleSHA256, []string{governedPackID}, st, wordlists, now)
 }
 
 // VerifyFreshnessDocument parses + verifies a freshness document.

@@ -30,8 +30,11 @@ type State interface {
 	// MarkPublisherRevoked sets the publisher and all its routes to
 	// revoked.
 	MarkPublisherRevoked(fingerprint, source, reason string, now time.Time) error
-	// MarkRouteRevoked sets a single route to revoked.
-	MarkRouteRevoked(routeID string) error
+	// MarkRouteRevoked sets publisherFP's route with the manifest id
+	// manifestRouteID to revoked. A revocation names its signer's
+	// routes; another publisher's route with the same number is not
+	// touched.
+	MarkRouteRevoked(publisherFP, manifestRouteID string) error
 }
 
 // Pin is a small projection of routestore's publisher row.
@@ -51,11 +54,20 @@ type PublisherInput struct {
 	FirstSeen      string // hour-bucketed
 	LastSeenBundle string
 	RotationChain  []string
+	// RotatedFrom is the fingerprint of the publisher this one rotated
+	// from, when the file carries a rotation chain the importer verified
+	// against a pinned, not revoked, old key; "" otherwise. The store
+	// may move that publisher's routes to this one (and only then).
+	RotatedFrom string
 }
 
 // RouteInput carries one route plus its encrypted profile bytes.
 type RouteInput struct {
-	RouteID         string
+	// RouteID is the key the route is stored under on this device
+	// (RouteIDResolver; the manifest id when the State has none).
+	RouteID string
+	// ManifestRouteID is the route's id in the file.
+	ManifestRouteID string
 	TransportFamily string
 	ScarcityClass   string
 	Engine          string
@@ -290,7 +302,15 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	if verdict, err := validateRelayPackCurrent(parsed, fp, rendered); err != nil {
 		return verdict, err
 	}
-	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, false)
+	// A rotation chain, decided before the plan: the routes of the old
+	// key may be carried over only when the chain verifies against a
+	// pinned, not revoked, old key. Its refusals are reported below,
+	// after the plan's, as before.
+	var rot rotationCheck
+	if !pinned && rotationChain != nil {
+		rot = checkRotation(st, *rotationChain, rotationErr, parsed.PublisherPub, now)
+	}
+	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior})
 	if planErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: reason,
 			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
@@ -299,28 +319,15 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	switch {
 	case pinned:
 		// Known, not revoked — silent import.
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false)
+		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false, planScope{})
 
 	case rotationChain != nil:
 		// Unknown publisher *but* the bundle ships a rotation chain. We
 		// accept only if the OLD root is pinned and the chain verifies.
-		if rotationErr != nil {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"}, rotationErr
+		if rot.err != nil {
+			return Verdict{Kind: VerdictRejected, Reason: rot.reason}, rot.err
 		}
-		oldFP := rotationChain.OldRootFingerprintHex
-		oldPin, oldPinned, err := st.LookupPublisher(oldFP)
-		if err != nil || !oldPinned {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"},
-				fmt.Errorf("old publisher %s not pinned", oldFP)
-		}
-		if oldPin.TrustLevel == "revoked" {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_revoked"},
-				errors.New("old publisher revoked")
-		}
-		if err := verifyRotation(*rotationChain, parsed.PublisherPub, oldFP, now); err != nil {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"}, err
-		}
-		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, oldPin.TrustLevel, true)
+		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, rot.oldPin.TrustLevel, true, planScope{prior: rot.prior})
 		if err == nil {
 			v.Kind = VerdictRotationAccepted
 		}
@@ -359,9 +366,9 @@ func AcceptTrustPrompt(decision string, body []byte, st State, wordlists bundle.
 	bucket := hourBucket(now)
 	switch decision {
 	case "trust":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true)
+		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true, planScope{})
 	case "once":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true)
+		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true, planScope{})
 	case "cancel":
 		return Verdict{Kind: VerdictRejected, Reason: "user_cancelled",
 			Fingerprint: fp.Hex}, nil
@@ -418,14 +425,46 @@ func validateRelayPackCurrent(parsed *bundle.Bundle, fp bundle.Fingerprint, rend
 	return validateRelayPack(parsed, fp, rendered, relaypack.CurrentPhase)
 }
 
-func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
-	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool) (Verdict, error) {
-	return applyWithRelayPackPhase(st, parsed, members, fp, rendered, bucket, trustLevel, firstSeen, relaypack.CurrentPhase, false)
+// rotationCheck is checkRotation's verdict on a file's rotation chain.
+type rotationCheck struct {
+	// prior: the old fingerprint, set only when the chain verified.
+	prior  string
+	oldPin Pin
+	reason string
+	err    error
 }
 
-// applyWithRelayPackPhase persists an import. continuity is true only
-// on the freshness path, where a publisher-signed document has already
-// said that this pack replaces the one the device holds; see planRoutes.
+// checkRotation decides a rotation chain carried by a file whose
+// publisher is not pinned: accepted only if the OLD root is pinned, not
+// revoked, and the chain verifies.
+func checkRotation(st State, chain RotationChainDoc, readErr error, newPub []byte, now time.Time) rotationCheck {
+	if readErr != nil {
+		return rotationCheck{reason: "publisher_key_changed", err: readErr}
+	}
+	oldFP := chain.OldRootFingerprintHex
+	oldPin, oldPinned, err := st.LookupPublisher(oldFP)
+	if err != nil || !oldPinned {
+		return rotationCheck{reason: "publisher_key_changed", err: fmt.Errorf("old publisher %s not pinned", oldFP)}
+	}
+	if oldPin.TrustLevel == "revoked" {
+		return rotationCheck{reason: "publisher_revoked", err: errors.New("old publisher revoked")}
+	}
+	if err := verifyRotation(chain, newPub, oldFP, now); err != nil {
+		return rotationCheck{reason: "publisher_key_changed", err: err}
+	}
+	return rotationCheck{prior: oldFP, oldPin: oldPin}
+}
+
+func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
+	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool, scope planScope) (Verdict, error) {
+	return applyWithRelayPackPhase(st, parsed, members, fp, rendered, bucket, trustLevel, firstSeen, relaypack.CurrentPhase, scope)
+}
+
+// applyWithRelayPackPhase persists an import. scope.continuity is true
+// only on the freshness path, where a publisher-signed document has
+// already said that this pack replaces the one the device holds (and
+// scope.governed names that one); scope.prior is set only for a verified
+// key rotation. See planRoutes.
 //
 // members are the file's per-recipient update members (readFileMembers;
 // the zero value on the freshness path): they are handed to the store on
@@ -433,29 +472,38 @@ func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Finge
 // RouteInput.UpdateCarriers).
 func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
 	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool, phase relaypack.Phase,
-	continuity bool) (Verdict, error) {
+	scope planScope) (Verdict, error) {
 	if verdict, err := validateRelayPack(parsed, fp, rendered, phase); err != nil {
 		return verdict, err
 	}
 	// Re-planned here rather than passed in: this function is also
 	// reached from AcceptTrustPrompt and ApplyVerifiedRefresh, and the
 	// gate must hold on every one of them.
-	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, continuity)
+	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, scope)
 	if planErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: reason,
 			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
 	}
 
 	// In-archive RevocationList: revoke the listed routes/publishers
-	// before saving anything.
+	// before saving anything. A file speaks for its own signer only (and
+	// for the key it verifiably rotated from): a publisher's file may
+	// not revoke another publisher, nor another publisher's route that
+	// happens to carry the same number.
 	if parsed.Revocation != nil {
 		for _, p := range parsed.Revocation.RevokedPublishers {
+			if !equalHex(p, fp.Hex) && (scope.prior == "" || !equalHex(p, scope.prior)) {
+				continue
+			}
 			_ = st.MarkPublisherRevoked(p, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
 		}
 		// Routes referenced for revocation are revoked even if we are
 		// also importing them.
 		for _, rid := range parsed.Revocation.RevokedRoutes {
-			_ = st.MarkRouteRevoked(rid)
+			_ = st.MarkRouteRevoked(fp.Hex, rid)
+			if scope.prior != "" {
+				_ = st.MarkRouteRevoked(scope.prior, rid)
+			}
 		}
 	}
 
@@ -467,6 +515,7 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		FirstSeen:      bucket,
 		LastSeenBundle: bucket,
 		RotationChain:  []string{},
+		RotatedFrom:    scope.prior,
 	}
 
 	// FRP-2: bundle-level RelayPack metadata is denormalised onto
@@ -509,8 +558,13 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 	// already holds carries the MERGED profile, not the pack's.
 	for _, pr := range plan.routes {
 		r, profile := pr.route, pr.profile
+		storedID := pr.storedID
+		if storedID == "" {
+			storedID = r.ID
+		}
 		ri := RouteInput{
-			RouteID:         r.ID,
+			RouteID:         storedID,
+			ManifestRouteID: r.ID,
 			TransportFamily: r.TransportFamily,
 			ScarcityClass:   r.ScarcityClass,
 			Engine:          "sing-box",

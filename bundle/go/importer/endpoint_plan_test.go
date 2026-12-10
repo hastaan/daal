@@ -251,7 +251,7 @@ func TestApplyVerifiedRefresh_MergesSignedEndpointIntoDeviceCredentials(t *testi
 		"profiles/rB.json": `{"port":443,"_daal_unavailable":{"family":"vless-reality","reason":"x"}}`,
 	})
 	sum := sha256.Sum256(skeleton)
-	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), []string{"rp-importer-test-001"}, st, wordlists(), time.Now().UTC())
 	if err != nil || v.Kind != importer.VerdictImported {
 		t.Fatalf("refresh: %+v %v", v, err)
 	}
@@ -315,7 +315,7 @@ func TestApplyVerifiedRefresh_NeverReplacesAWorkingRouteWithOneThatCannotConnect
 	moved, _ := movedPack(t, pub, priv)
 	skeleton := skeletonOf(t, moved, nil)
 	sum := sha256.Sum256(skeleton)
-	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), []string{"rp-importer-test-001"}, st, wordlists(), time.Now().UTC())
 	if err != nil || v.Merged != 1 || v.RouteCount != 1 {
 		t.Fatalf("refresh: %+v %v", v, err)
 	}
@@ -473,7 +473,7 @@ func TestImport_SkeletonDoesNotMergeIntoARouteOfUnknownAge(t *testing.T) {
 	}
 	skeleton := skeletonOf(t, genuine, nil)
 	sum := sha256.Sum256(skeleton)
-	v, err = importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+	v, err = importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), []string{"rp-importer-test-001"}, st, wordlists(), time.Now().UTC())
 	if err != nil || v.Merged != 2 {
 		t.Fatalf("freshness: %+v %v", v, err)
 	}

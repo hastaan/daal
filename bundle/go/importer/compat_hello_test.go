@@ -224,7 +224,7 @@ func TestThisBuild_FollowsTheHelloSwitch(t *testing.T) {
 			for i, s := range steps {
 				next := skeletonOf(t, helloPack(t, pub, priv, f, s.server, s.name, base.Add(time.Duration(i+1)*30*time.Minute)), nil)
 				sum := sha256.Sum256(next)
-				v, err := importer.ApplyVerifiedRefresh(next, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+				v, err := importer.ApplyVerifiedRefresh(next, hex.EncodeToString(sum[:]), []string{"rp-hello-001"}, st, wordlists(), time.Now().UTC())
 				if err != nil || v.Kind != importer.VerdictImported || v.Merged != 2 {
 					t.Fatalf("step %d: %+v %v", i, v, err)
 				}
