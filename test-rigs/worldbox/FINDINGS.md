@@ -55,8 +55,25 @@ AUTO-2 ×1, SW-3 ×1; engine category right in 39 of 55 blocked sessions.
 No world was red. It is the first whole full run on record since the
 failed one of 2026-11-21. Report:
 `test-rigs/worldbox/out/e2e/20261205-023531-full-513198/report.txt`.
+**The pin moved to relay-v1.7.0 on 2026-12-10** (wave 3,
+`specs/relay-v1.7.0.md`; uploaded to `hastaan/daal` and, as the stopgap
+second host, `hastaan/assets`). On a relay built now it fixes: the relay
+renews its own certificate (op `renew`; backlog CERT-90D); a used
+management token stays refused after a daemon restart or a reboot (op
+`reboot`; backlog TW-12; LC-1's "What is left after v2" below); a new
+anytls padding on `/rotate-tls` (ANYTLS-padding); the daemon logs at
+fatal (op `journal`; RELAY-LOGS); the site name, not the cover name, on
+the pinned-certificate ports and ALPN `http/1.1` on the WebSocket port
+(prober `site_name.*`, `ws_alpn`; SITE-NAME, WS-FACE); `relay_release`
+on `/identity` (op `release`). The rig judges these on a pinned box from
+relay-v1.7.0 on (README.md, wave 3 ops). No `known-findings.json` entry
+was waiting for it (none is `box=pinned`). A relay built from
+relay-v1.6.0 keeps the old behaviour until it is rebuilt. Not yet seen on
+a rented relay or a phone (`docs/release-runbook.md` 6.8).
 None of it has been run on a phone. Below, "the pinned release"
-/ "the pinned box" in text written before 2026-11-19 means relay-v1.5.0.
+/ "the pinned box" in text written before 2026-11-19 means relay-v1.5.0;
+in text written from 2026-11-21 to 2026-12-09, relay-v1.6.0; from
+2026-12-10, relay-v1.7.0.
 Reproductions are run from `test-rigs/worldbox/`. "quick"/"full" are the
 modes of `./daal e2e` (`./e2e.sh`); a world name is a row of its report.
 
@@ -1650,6 +1667,15 @@ when it verifies, even if the handler then rejects the body. Not
 exercised by the rig: `mgmtauth` does not restart the daemon mid-op (the
 unit test does the equivalent); it does present a never-used token signed
 for another body, and a correctly signed v1 token — both refused.
+
+**Closed in relay-v1.7.0 (pinned 2026-12-10, backlog TW-12).** The daemon
+now keeps the used nonces of every mutating verb in
+`/var/lib/daal/mgmt-nonces.json` (`cmd/daal-relay-mgmt/nonces.go`), so a
+restart or a reboot no longer lets the same request through once more.
+Rig op `reboot`: a used token is refused after each restart, judged on a
+relay-v1.7.0 or tree box (the relay-v1.6.0 program, which keeps the set in
+memory, was seen to take it). A relay built from relay-v1.6.0 or older
+keeps the residual above until it is rebuilt.
 
 **Until relay-v1.5.1** this stayed true of any relay provisioned from the
 old pin: `./run.sh --ops mgmtauth clean vless-reality` against

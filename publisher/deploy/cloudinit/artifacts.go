@@ -7,9 +7,10 @@ import "strings"
 // verifies SHA-256 against `Sha256`, then verifies the Ed25519
 // signature in `SigHex` against the embedded /etc/daal/release.pub.
 //
-// Updated from the snippet tools/release/relay-v1.6.0.sh stages, on
-// each Daal relay release — as ONE commit with everything
-// tools/release/README.md ("The pin bump") lists. The signing key for SigHex is the Daal release Ed25519
+// Updated by tools/release/pin-bump.py from the files
+// tools/release/relay-release.sh stages, on each Daal relay release, as
+// ONE commit with everything tools/release/README.md ("The pin bump")
+// lists. The signing key for SigHex is the Daal release Ed25519
 // key whose public half is embedded as DaalReleasePubKeyPEM.
 //
 // RELEASE COUPLING — read before changing cmd/daal-relay-mgmt.
@@ -20,7 +21,7 @@ import "strings"
 // feature whose two halves live on opposite sides of that line is live
 // on one side and absent on the other for as long as the pin is stale,
 // and nothing in the build detects it. The couplings so far (none is
-// outstanding since the 2026-11-21 pin, relay-v1.6.0):
+// outstanding since the 2026-12-10 pin, relay-v1.7.0):
 //
 //   - COVER SNI (Wave 2 Step 4). RESOLVED 2026-08-17: the pin below was
 //     bumped to an artefact built from this tree, so a freshly provisioned
@@ -138,6 +139,17 @@ import "strings"
 //     files handed out before it stop connecting). A relay-v1.5.1 box
 //     keeps every one of the old names for its life.
 //
+//   - RELAY-V1.7.0 (finishing plan, wave 3). RESOLVED 2026-12-10: the
+//     pin below moved to relay-v1.7.0 (specs/relay-v1.7.0.md). Its
+//     daal-relay-mgmt renews the data-plane certificate by itself,
+//     keeps address-verb nonces across a restart, changes the anytls
+//     padding on /rotate-tls, logs at fatal and states relay_release on
+//     /identity; the template half (site name, journald caps, the pinned
+//     SSH host key, Hysteria 2 off) ships with this tree. A relay-v1.6.0
+//     box keeps its 90-day certificate, its in-memory nonces and the
+//     cover name on its pinned-certificate ports, and the helper calls it
+//     older (`relay.older`). sing-box is the same bytes as relay-v1.6.0.
+//
 //   - RELAY-V1.6.0. 2026-11-21: the pin below moved to relay-v1.6.0,
 //     built from this tree (go1.26.8, as relay-v1.5.1). sing-box is the
 //     same bytes as relay-v1.5.1; daal-relay-mgmt carries the three
@@ -171,18 +183,29 @@ import "strings"
 // releases is named ("owner/name" on github.com).
 const ReleaseRepo = "hastaan/daal"
 
-// SecondHost is a download address pattern on a host that is NOT
-// GitHub, with {tag} and {file} in it, for example
-// "https://dl.example.org/{tag}/{file}". Empty until the owner chooses
-// the host and uploads the same files there (backlog REL-MIRROR); while
-// it is empty every artefact has exactly the two GitHub addresses it
-// always had, byte for byte.
-const SecondHost = ""
+// SecondHost is the third download address of every artefact, a
+// pattern with {tag} and {file} in it (backlog REL-MIRROR). It is meant
+// to be on a host that is NOT GitHub, for example
+// "https://dl.example.org/{tag}/{file}". Since 2026-12-10 it is, as a
+// stopgap, the releases of a second GitHub repository, hastaan/assets,
+// which holds the same files (SecondHostIsGitHub below; backlog
+// SECOND-HOST-GITHUB). Empty, every artefact has exactly the two GitHub
+// addresses it had before wave 3, byte for byte.
+const SecondHost = "https://github.com/hastaan/assets/releases/download/{tag}/{file}"
+
+// SecondHostIsGitHub is true while SecondHost is, as a stopgap, a release
+// address in a second GitHub repository (owner, 2026-12-10, until a host
+// that is not GitHub is chosen; backlog SECOND-HOST-GITHUB). It is then a
+// different repository from ReleaseRepo, so a deleted or renamed
+// repository still leaves one address, but a closed account or GitHub
+// blocked at the hosting company leaves none. pin-bump.py sets both
+// together and only with --github-for-now; the test reads them together.
+const SecondHostIsGitHub = true
 
 // PinnedRelayRelease is the release tag the hashes below were built
 // for. The helper compares a relay's stated release with it (the
 // health report's `relay.older`).
-const PinnedRelayRelease = "relay-v1.6.0"
+const PinnedRelayRelease = "relay-v1.7.0"
 
 // mirrorsFor lists the download addresses of one release file, in the
 // order the box tries them: the GitHub release tag, the GitHub mirror
@@ -231,8 +254,8 @@ var V15Artifacts = ArtifactManifest{
 		{
 			Name:      "daal-relay-health-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-health",
-			Sha256:    "9c480da22a7a6c343f47a579001154859a7c511c2c1e437657b9b279c308301f",
-			SigHex:    "eb62d3bbf5f4239647a2c3fc251b9beb0847a7a7c0348a57d5b74b67e6fdc8a69b586e61d15b6c9e9306e2ed44f014869189c5454376d91dc0e0756ce073c70e",
+			Sha256:    "832cc1be94094dba4673781e4ad53207934a405f465d03b2cbb84f77160e1e53",
+			SigHex:    "7ca0a7c7f57a0e0b289f5df7d5cdacff620932745a7bdc220060bddb1f86fc4a704bd69e2feae96176d6f33383f59b36bdb1ce349dbf1dff7d038f98c7aa9d08",
 			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-health-0.1.0-linux-amd64"),
 		},
 	},
@@ -251,15 +274,15 @@ var V2Artifacts = ArtifactManifest{
 		{
 			Name:      "daal-relay-health-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-health",
-			Sha256:    "9c480da22a7a6c343f47a579001154859a7c511c2c1e437657b9b279c308301f",
-			SigHex:    "eb62d3bbf5f4239647a2c3fc251b9beb0847a7a7c0348a57d5b74b67e6fdc8a69b586e61d15b6c9e9306e2ed44f014869189c5454376d91dc0e0756ce073c70e",
+			Sha256:    "832cc1be94094dba4673781e4ad53207934a405f465d03b2cbb84f77160e1e53",
+			SigHex:    "7ca0a7c7f57a0e0b289f5df7d5cdacff620932745a7bdc220060bddb1f86fc4a704bd69e2feae96176d6f33383f59b36bdb1ce349dbf1dff7d038f98c7aa9d08",
 			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-health-0.1.0-linux-amd64"),
 		},
 		{
 			Name:      "daal-relay-mgmt-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-mgmt",
-			Sha256:    "73f84c2668c396bbcb9eb656454327e17ce11d1ab7b42a265cc211f20669bee1",
-			SigHex:    "90a6b6a074f5ec0b3b0b6c0a3a43c861a71c6891e764870cbebe9b9075a98180c75ab6226150301b0881c1c955b355f83d5bfb5258fb6149e8e99d7440a69d04",
+			Sha256:    "cdc89a489cd7ea32baa8fe7f289be49f45158dfac5fce1f08554bdfd191b774f",
+			SigHex:    "04728a4f7edaadd0bcf0a14a4dc826a1ba7e28aafb7ae9cd19cf04022cef2d1ffdb9705514a576880fd0f7f65d79abef19510938ca47a22274f4e7fb0581a80b",
 			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-mgmt-0.1.0-linux-amd64"),
 		},
 	},

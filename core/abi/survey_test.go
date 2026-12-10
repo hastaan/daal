@@ -326,7 +326,7 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return rig.stub.SideProbesInFlight() == 1 })
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
 		before := len(rig.sideProbed())
 		if err := ClearRoute(); err != nil {
 			t.Fatal(err)
@@ -351,7 +351,7 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return rig.stub.SideProbesInFlight() == 1 })
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
 		facts(t, NetKindWiFi, "home", 1, 0)
 		b := surveyOver(t)
 		if b["state"] != SurveyStopped || b["stop_reason"] != "network" {
@@ -366,7 +366,7 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return rig.stub.SideProbesInFlight() == 1 })
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
 		c := rig.c
 		if err := Shutdown(); err != nil {
 			t.Fatal(err)
@@ -599,3 +599,19 @@ var errFakeStart = errFake("engine: side instance: start outbound: boom")
 type errFake string
 
 func (e errFake) Error() string { return string(e) }
+
+// surveyCheckingR2: the stub counts a side probe in flight before it
+// calls the test's hook, and the hook records the route only then. A
+// test that takes its "before" count on the stub's number alone can
+// miss r2's record and then see it land after the stop.
+func surveyCheckingR2(rig *raceRig) bool {
+	if rig.stub.SideProbesInFlight() != 1 {
+		return false
+	}
+	for _, id := range rig.sideProbed() {
+		if id == "r2" {
+			return true
+		}
+	}
+	return false
+}

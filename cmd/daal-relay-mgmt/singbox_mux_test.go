@@ -123,14 +123,14 @@ func TestAddUserToSingbox_StampsMuxOnExistingRelay(t *testing.T) {
 // checks that the relay's own parser accepts what this service writes.
 func singboxBinaryForTest(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs(filepath.Join("..", "..", "dist-release", "relay-v1.6.0", "sing-box-1.13.12-linux-amd64"))
+	p, err := filepath.Abs(filepath.Join("..", "..", "dist-release", "relay-v1.7.0", "sing-box-1.13.12-linux-amd64"))
 	if err == nil {
 		if _, err = os.Stat(p); err == nil {
 			return p
 		}
 	}
 	if os.Getenv("DAAL_REQUIRE_RELAY_ARTIFACTS") == "1" {
-		t.Fatalf("the relay's sing-box is missing (%v) and DAAL_REQUIRE_RELAY_ARTIFACTS=1 says this real-parser check must run; fetch it with: gh release download relay-v1.6.0 --dir dist-release/relay-v1.6.0", err)
+		t.Fatalf("the relay's sing-box is missing (%v) and DAAL_REQUIRE_RELAY_ARTIFACTS=1 says this real-parser check must run; fetch it with: gh release download relay-v1.7.0 --dir dist-release/relay-v1.7.0", err)
 	}
 	t.Skip("dist-release sing-box artifact not present; skipping real-parser check")
 	return ""

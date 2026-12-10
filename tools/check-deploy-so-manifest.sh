@@ -21,6 +21,12 @@
 # .rodata, so this holds for release builds too — and it is arch-neutral,
 # which matters because the host cannot execute an Android arm64 binary.
 #
+# The same holds for the settings the download addresses are built
+# from: PinnedRelayRelease, ReleaseRepo and SecondHost (when set). Go
+# keeps each as a string in .rodata, so a helper built before a new
+# release, a moved repository or a new second host lacks one of them,
+# even when the pins are the same (a new host needs no new tag).
+#
 # A missing literal proves the .so predates the current artifacts.go.
 # (The converse is not proven: a .so can carry extra literals from a
 # manifest entry that was since deleted. Deletions are rare and this
@@ -78,6 +84,25 @@ if [ "${#PINS[@]}" -eq 0 ]; then
     echo "[check-deploy-so-manifest] FATAL: no pins parsed out of $MANIFEST_SRC" >&2
     exit 1
 fi
+
+# The settings the download addresses are built from (mirrorsFor). Each
+# must be there exactly once; SecondHost may be empty, the others not.
+SETTINGS=()
+for name in PinnedRelayRelease ReleaseRepo SecondHost; do
+    mapfile -t vals < <(sed -n "s/^const $name = \"\([^\"]*\)\"\$/\1/p" "$MANIFEST_SRC")
+    if [ "${#vals[@]}" -ne 1 ]; then
+        echo "[check-deploy-so-manifest] FATAL: const $name is not in $MANIFEST_SRC exactly once; fix the parse in this script" >&2
+        exit 1
+    fi
+    if [ -z "${vals[0]}" ]; then
+        if [ "$name" != SecondHost ]; then
+            echo "[check-deploy-so-manifest] FATAL: const $name is empty in $MANIFEST_SRC" >&2
+            exit 1
+        fi
+        continue
+    fi
+    SETTINGS+=("${vals[0]}")
+done
 
 # The verbs of the dispatch switch in Run(): one quoted name per case
 # line, up to its default branch. Help aliases ("-h", "--help", "help")
@@ -160,6 +185,12 @@ for so in "${SOS[@]}"; do
             missing=$((missing + 1))
         fi
     done
+    for v in "${SETTINGS[@]}"; do
+        if ! grep -a -F -q -- "$v" "$so"; then
+            echo "[check-deploy-so-manifest] FAIL: $so is missing the release setting $v (built before the pin, repository or second host moved)"
+            missing=$((missing + 1))
+        fi
+    done
     for verb in "${VERBS[@]}"; do
         if ! grep -a -F -q "$verb" "$so"; then
             echo "[check-deploy-so-manifest] FAIL: $so has no verb $verb (built before it was added)"
@@ -167,10 +198,10 @@ for so in "${SOS[@]}"; do
         fi
     done
     if [ "$missing" -ne 0 ]; then
-        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins, verbs or markers absent)"
+        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins, release settings, verbs or markers absent)"
         violations=$((violations + 1))
     else
-        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins, all ${#VERBS[@]} verbs and the ${#MARKERS[@]} markers"
+        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins, the ${#SETTINGS[@]} release settings, all ${#VERBS[@]} verbs and the ${#MARKERS[@]} markers"
     fi
 done
 
@@ -178,8 +209,9 @@ if [ "$violations" -ne 0 ]; then
     cat >&2 <<'MSG'
 
 ERROR: a shipped libdaal_deploy.so is stale. Either it does not match
-publisher/deploy/cloudinit/artifacts.go, and an APK built from this tree
-would provision relays from a stale artefact manifest, or it lacks a verb
+publisher/deploy/cloudinit/artifacts.go (its pins, release tag,
+repository or second host), and an APK built from this tree would
+provision relays from a stale artefact manifest, or it lacks a verb
 of publisher/deploy/cli/cli.go (sign-freshness, say), and the app would
 get "unknown subcommand" where it expects an answer.
 

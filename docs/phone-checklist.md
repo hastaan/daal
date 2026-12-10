@@ -1263,12 +1263,12 @@ Two kinds of new relay, and when each exists:
 
 - **A relay with a site name.** Every relay this build sets up at Hetzner
   gets a made-up site name. Relays at Vultr and Stark do not, and relays
-  built before this wave do not. Until queue step 11 such a relay still
-  runs the relay-v1.6.0 programs (the pin stays at relay-v1.6.0 for the
-  whole wave).
+  built before this wave do not. One set up before queue step 11 (the pin
+  stayed at relay-v1.6.0 for the whole wave, until 2026-12-10) runs the
+  relay-v1.6.0 programs.
 - **A relay-v1.7.0 relay.** Only after queue step 11 (the owner uploads
   relay-v1.7.0, the lead bumps the pin and rebuilds the helper library
-  and the APK). Only such a relay renews its own certificate ("Renews by
+  and the APK; uploaded and pinned 2026-12-10). Only such a relay renews its own certificate ("Renews by
   itself."), and only after that bump does an older relay show "This
   relay runs older relay software.".
 

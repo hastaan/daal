@@ -101,9 +101,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist-release/relay-v1.6.0
-          gh release download relay-v1.6.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.6.0
-          chmod +x dist-release/relay-v1.6.0/*-linux-amd64
+          mkdir -p dist-release/relay-v1.7.0
+          gh release download relay-v1.7.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.7.0
+          chmod +x dist-release/relay-v1.7.0/*-linux-amd64
       # Also what `./daal test` loads for the naive side-probe test in core:
       # the same libcronet.so, at the version core's go.mod pins.
       - name: Rig dependencies (libcronet for the naive family)
@@ -148,9 +148,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist-release/relay-v1.6.0
-          gh release download relay-v1.6.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.6.0
-          chmod +x dist-release/relay-v1.6.0/*-linux-amd64
+          mkdir -p dist-release/relay-v1.7.0
+          gh release download relay-v1.7.0 --repo "$DAAL_RELEASE_REPO" --dir dist-release/relay-v1.7.0
+          chmod +x dist-release/relay-v1.7.0/*-linux-amd64
       # The release before the pinned one: relays built from it stay in
       # the field until rebuilt (rig worlds previous.*). pin-bump.py
       # moves this to the outgoing tag; it never renames it to the new one.

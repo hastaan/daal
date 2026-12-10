@@ -141,7 +141,10 @@ python3 tools/release/pin-bump.py --second-host 'https://HOST/PATH/{tag}/{file}'
 ```
 
 `--second-host` refuses an address that is not https, lacks `{tag}` or
-`{file}`, or is on GitHub. Both change the first-boot file, so step 5
+`{file}`, or is on GitHub (unless `--github-for-now`, the stopgap of
+2026-12-10). `--repo` refuses the repository the GitHub second host
+names unless `--second-host` moves it in the same run (runbook Part 7
+step 2). Both change the first-boot file, so step 5
 (the golden) and step 8 (rebuild what embeds the pins) follow, and the
 files must already be at the new place before the commit is pushed.
 `docs/release-runbook.md`, Part 6, has the order.
