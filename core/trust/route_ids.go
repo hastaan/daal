@@ -47,11 +47,7 @@ func RouteNamespace(fp string) string {
 // StoredRouteIDs implements importer.RouteIDResolver.
 //
 // A file whose relay pack id is held by another publisher's live rows is
-// refused (a pack id names one relay of one publisher). Rows whose owner
-// was never checked (routestore RouteRow.OwnerUnchecked) do not count
-// here: this does not know the file's signed name, and the store's own
-// check (checkRouteOwners) decides on them before anything is written.
-// Then, for each
+// refused (a pack id names one relay of one publisher). Then, for each
 // manifest id: the key of the publisher's own live row (or, during a
 // verified rotation, the old key's row); else the bare id when no row
 // has it; else the namespaced id. Anything it cannot settle without

@@ -513,16 +513,12 @@ type RouteRow struct {
 	// row).
 	NeedsReimport bool
 
-	// OwnerUnchecked: the row was in the store before route ids were
-	// kept per publisher (routestore ApplyOwnerRepair marks every
-	// RelayPack row of such a store), so the publisher it names was
-	// never checked against the file that last wrote it. It changes
-	// nothing for the route; it only lets a file whose signed name the
-	// row carries take back a relay pack such a row sits in (core/trust
-	// checkRouteOwners). UpsertRoute writes it as given: a save of a
-	// file builds rows with false and so clears it, and a caller that
-	// reads a row and upserts it back keeps it.
-	OwnerUnchecked bool
+	// QuarantineOwner: for a quarantined row, the publisher whose file,
+	// imported again, replaces it (routestore DeleteSuperseded): the one
+	// other publisher the row's label names, as the owner repair found
+	// it. Empty: the publisher the row names. Read only here:
+	// UpsertRoute never writes it (ApplyOwnerRepair sets it).
+	QuarantineOwner string
 }
 
 // EncodeRedistributionPolicy renders a RouteRow's policy + cap
@@ -706,11 +702,11 @@ INSERT INTO routes
    exposure_mode, family_class, probing_risk_class,
    public_risk_tags_json, origin_risk_tags_json, modifiers_json,
    relay_pack_id, freshness_url, shared_risk_graph_json, manual_only,
-   manifest_route_id, owner_unchecked)
+   manifest_route_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, NULL, 0, 0,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?)
+        ?)
 ON CONFLICT(route_id) DO UPDATE SET
   transport_family = excluded.transport_family,
   scarcity_class = excluded.scarcity_class,
@@ -742,17 +738,14 @@ ON CONFLICT(route_id) DO UPDATE SET
   shared_risk_graph_json = excluded.shared_risk_graph_json,
   manual_only            = MAX(routes.manual_only, excluded.manual_only),
   manifest_route_id      = CASE WHEN ? = '' THEN routes.manifest_route_id
-                                ELSE excluded.manifest_route_id END,
-  owner_unchecked        = excluded.owner_unchecked
+                                ELSE excluded.manifest_route_id END
 WHERE lower(routes.publisher_id) = lower(excluded.publisher_id)
   -- The WHERE is the owner guard: a row is only ever updated by the
   -- publisher it belongs to (ErrRouteOwnerConflict otherwise). Moving a
   -- row to another publisher is RehomeRoute's, and only for a verified
-  -- key rotation. needs_reimport is NEVER written here: bootstrap reads
-  -- a row and upserts it back, and must not clear a quarantine.
-  -- owner_unchecked IS written, from the row given (RouteRow
-  -- OwnerUnchecked): a save of a file (core/trust SaveImport) clears
-  -- it, a read-modify-write (bootstrap) carries it back unchanged.
+  -- key rotation. needs_reimport and quarantine_owner are NEVER
+  -- written here: bootstrap reads a row and upserts it back, and must
+  -- not clear a quarantine.
   -- manual_only is sticky (RouteRow.ManualOnly): no upsert clears it.
   -- last_winning_rendezvous_channel is NEVER overwritten by an
   -- UpsertRoute (it is engine-recorded; bundle re-imports must
@@ -775,7 +768,7 @@ WHERE lower(routes.publisher_id) = lower(excluded.publisher_id)
 		r.ExposureMode, r.FamilyClass, r.ProbingRiskClass,
 		prt, ort, r.ModifiersJSON,
 		r.RelayPackID, r.FreshnessURL, srgj, manual,
-		mid, boolInt(r.OwnerUnchecked), r.ManifestRouteID)
+		mid, r.ManifestRouteID)
 	if err != nil {
 		return err
 	}
@@ -1015,7 +1008,7 @@ SELECT route_id, transport_family, engine, source_type, publisher_id, publisher_
        COALESCE(manual_only, 0),
        COALESCE(manifest_route_id, ''),
        COALESCE(needs_reimport, 0),
-       COALESCE(owner_unchecked, 0)
+       COALESCE(quarantine_owner, '')
 FROM routes ORDER BY imported_at, route_id`)
 	if err != nil {
 		return nil, err
@@ -1040,7 +1033,7 @@ FROM routes ORDER BY imported_at, route_id`)
 			&prt, &ort, &r.ModifiersJSON,
 			&r.RelayPackID, &r.FreshnessURL, &r.SharedRiskGraphJSON,
 			&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly,
-			&r.ManifestRouteID, &r.NeedsReimport, &r.OwnerUnchecked); err != nil {
+			&r.ManifestRouteID, &r.NeedsReimport, &r.QuarantineOwner); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(modes), &r.ModesAllowed)
@@ -1087,7 +1080,7 @@ SELECT route_id, transport_family, engine, source_type, publisher_id, publisher_
        COALESCE(manual_only, 0),
        COALESCE(manifest_route_id, ''),
        COALESCE(needs_reimport, 0),
-       COALESCE(owner_unchecked, 0)
+       COALESCE(quarantine_owner, '')
 FROM routes WHERE route_id = ?`, id)
 	var r RouteRow
 	var modes, rrp, prt, ort string
@@ -1106,7 +1099,7 @@ FROM routes WHERE route_id = ?`, id)
 		&prt, &ort, &r.ModifiersJSON,
 		&r.RelayPackID, &r.FreshnessURL, &r.SharedRiskGraphJSON,
 		&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly,
-		&r.ManifestRouteID, &r.NeedsReimport, &r.OwnerUnchecked); err != nil {
+		&r.ManifestRouteID, &r.NeedsReimport, &r.QuarantineOwner); err != nil {
 		return r, err
 	}
 	_ = json.Unmarshal([]byte(modes), &r.ModesAllowed)

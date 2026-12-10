@@ -203,8 +203,8 @@ func openLegacy(t *testing.T, stmts ...string) (string, *routestore.Store) {
 // A phone with one relay's file — the common case — opens under this
 // build and keeps every id, every history column, every per-route secret
 // (standby key, update secrets, endpoint and its date) and every pin,
-// byte for byte. The repair takes no action; it marks the RelayPack rows
-// (and only those) owner_unchecked and the store version 2.
+// byte for byte. The repair takes no action; it only marks the store
+// done (version 3).
 func TestRepairRouteOwners_SingleFileStoreUntouched(t *testing.T) {
 	dir := t.TempDir()
 	stmts := []string{legacyPublisher("aa11", "Family Relay Publisher"), legacyPublisher("cc33", "My Daal"),
@@ -245,8 +245,8 @@ func TestRepairRouteOwners_SingleFileStoreUntouched(t *testing.T) {
 		t.Fatalf("repair on a one-file store: %v %v", quar, err)
 	}
 	s.Close()
-	if v := userVersion(t, dir); v != 2 {
-		t.Fatalf("user_version %d, want 2", v)
+	if v := userVersion(t, dir); v != 3 {
+		t.Fatalf("user_version %d, want 3", v)
 	}
 	check := func(when string) {
 		if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
@@ -259,12 +259,12 @@ func TestRepairRouteOwners_SingleFileStoreUntouched(t *testing.T) {
 			t.Fatalf("%s: pins changed", when)
 		}
 		want := []string{
-			"[]interface {}{\"p1\", 1, 0, 0}",
-			"[]interface {}{\"r1\", 1, 0, 1}", "[]interface {}{\"r2\", 1, 0, 1}",
-			"[]interface {}{\"r3\", 1, 0, 1}", "[]interface {}{\"r4\", 1, 0, 1}",
+			"[]interface {}{\"p1\", 1, 0, \"\"}",
+			"[]interface {}{\"r1\", 1, 0, \"\"}", "[]interface {}{\"r2\", 1, 0, \"\"}",
+			"[]interface {}{\"r3\", 1, 0, \"\"}", "[]interface {}{\"r4\", 1, 0, \"\"}",
 		}
-		if got := rawRows(t, dir, "route_id, route_id = manifest_route_id, needs_reimport, owner_unchecked"); !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s: manifest id / quarantine / mark:\n%v", when, got)
+		if got := rawRows(t, dir, "route_id, route_id = manifest_route_id, needs_reimport, quarantine_owner"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: manifest id / quarantine:\n%v", when, got)
 		}
 	}
 	check("after the repair")
@@ -357,49 +357,61 @@ func TestPlanOwnerRepair_LabelRule(t *testing.T) {
 	}
 	var got []string
 	for _, a := range trust.PlanOwnerRepair(rows, pubs, "EE55") {
-		if !a.Quarantine {
-			t.Fatalf("%s: not a quarantine", a.RouteID)
+		if a.Owner != "bb22" {
+			t.Fatalf("%s: owner %q", a.RouteID, a.Owner)
 		}
-		got = append(got, a.RouteID)
+		got = append(got, fmt.Sprintf("%s:%v", a.RouteID, a.Quarantine))
 	}
-	if strings.Join(got, ",") != "q1,q2,q3,q4" {
-		t.Fatalf("quarantined %v", got)
+	// k10 is already quarantined: it is given its owner, not quarantined
+	// again; one that already has an owner keeps it.
+	if strings.Join(got, ",") != "q1:true,q2:true,q3:true,q4:true,k10:false" {
+		t.Fatalf("actions %v", got)
+	}
+	owned := already
+	owned.QuarantineOwner = "cc33"
+	if acts := trust.PlanOwnerRepair([]routestore.RouteRow{owned}, pubs, ""); len(acts) != 0 {
+		t.Fatalf("an owner replaced: %+v", acts)
 	}
 }
 
-// T4: a store the first build of the repair saw (version 1) gets the
-// mark only: no new quarantine, the old ones stay.
-func TestRepairRouteOwners_VersionOneGetsMarkOnly(t *testing.T) {
-	dir, s := openLegacy(t, legacyPublisher("aa11", "Alpha"), legacyPublisher("bb22", "Beta"),
-		legacyRoute("r1", "aa11", "Alpha", "rp-a", `[]`, 0),
-		legacyRoute("r2", "aa11", "Beta", "rp-b", `[]`, 0),
-		legacyRoute("r3", "aa11", "Alpha", "rp-a", `[]`, 0))
-	s.Close()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "daal.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, st := range []string{`UPDATE routes SET needs_reimport = 1 WHERE route_id = 'r3'`, `PRAGMA user_version = 1`} {
-		if _, err := db.Exec(st); err != nil {
+// T4: a store an earlier build of the repair saw (version 1 or 2)
+// gets no new quarantine; its quarantined rows are given the owner the
+// label names, where it names exactly one.
+func TestRepairRouteOwners_EarlierVersionGetsOwnersOnly(t *testing.T) {
+	for _, v := range []int{1, 2} {
+		dir, s := openLegacy(t, legacyPublisher("aa11", "Alpha"), legacyPublisher("bb22", "Beta"),
+			legacyRoute("r1", "aa11", "Alpha", "rp-a", `[]`, 0),
+			legacyRoute("r2", "aa11", "Beta", "rp-b", `[]`, 0),
+			legacyRoute("r3", "aa11", "Alpha", "rp-a", `[]`, 0),
+			legacyRoute("r4", "aa11", "Beta", "rp-b", `[]`, 0))
+		s.Close()
+		db, err := sql.Open("sqlite", filepath.Join(dir, "daal.db"))
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	db.Close()
-	s, err = routestore.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	quar, err := trust.RepairRouteOwners(s, "")
-	if err != nil || len(quar) != 0 {
-		t.Fatalf("quarantined %v (%v)", quar, err)
-	}
-	if got := rawRows(t, dir, "route_id, needs_reimport, owner_unchecked"); strings.Join(got, ";") !=
-		`[]interface {}{"r1", 0, 1};[]interface {}{"r2", 0, 1};[]interface {}{"r3", 1, 1}` {
-		t.Fatalf("%v", got)
-	}
-	if v, _ := s.OwnerRepairVersion(); v != 2 {
-		t.Fatalf("version %d", v)
+		for _, st := range []string{`UPDATE routes SET needs_reimport = 1 WHERE route_id IN ('r3', 'r4')`,
+			fmt.Sprintf(`PRAGMA user_version = %d`, v)} {
+			if _, err := db.Exec(st); err != nil {
+				t.Fatal(err)
+			}
+		}
+		db.Close()
+		s, err = routestore.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quar, err := trust.RepairRouteOwners(s, "")
+		if err != nil || len(quar) != 0 {
+			t.Fatalf("v%d: quarantined %v (%v)", v, quar, err)
+		}
+		if got := rawRows(t, dir, "route_id, needs_reimport, quarantine_owner"); strings.Join(got, ";") !=
+			`[]interface {}{"r1", 0, ""};[]interface {}{"r2", 0, ""};[]interface {}{"r3", 1, ""};[]interface {}{"r4", 1, "bb22"}` {
+			t.Fatalf("v%d: %v", v, got)
+		}
+		if got, _ := s.OwnerRepairVersion(); got != 3 {
+			t.Fatalf("v%d: version %d", v, got)
+		}
+		s.Close()
 	}
 }
 
@@ -430,10 +442,11 @@ func fieldDamage(t *testing.T) (stmts []string, ntFP, rtFP, rtPack string) {
 }
 
 // T6 / T7: the Sony's damage (G2). The repair quarantines the rows
-// whose label names RT (r3, and the Naive r6 in a pack nothing proves);
-// RT's file, imported again, removes both (by its signed name) and
-// leaves one card of RT's: every row labelled with RT's name is RT's
-// and live. NT's rows, hybrids included, are not touched.
+// whose label names RT (r3, and the Naive r6 in a pack nothing proves),
+// for RT. NT's own saves — its file again, its refresh — leave them:
+// they are RT's "Ask for a new file" card. RT's file, imported again,
+// removes both and leaves one card of RT's: every row labelled with RT's
+// name is RT's and live. NT's rows, hybrids included, are not touched.
 func TestRepairRouteOwners_FieldDamage(t *testing.T) {
 	stmts, ntFP, rtFP, _ := fieldDamage(t)
 	dir, s := openLegacy(t, stmts...)
@@ -441,6 +454,11 @@ func TestRepairRouteOwners_FieldDamage(t *testing.T) {
 	sort.Strings(quar)
 	if err != nil || strings.Join(quar, ",") != "r3,r6" {
 		t.Fatalf("quarantined %v (%v)", quar, err)
+	}
+	for _, id := range []string{"r3", "r6"} {
+		if row, _ := s.GetRoute(id); !row.NeedsReimport || row.QuarantineOwner != rtFP || row.PublisherID != ntFP {
+			t.Fatalf("%s: %+v", id, row)
+		}
 	}
 	ntRows := func() []string {
 		var out []string
@@ -451,9 +469,21 @@ func TestRepairRouteOwners_FieldDamage(t *testing.T) {
 		}
 		return out
 	}
-	before := ntRows()
 	var removed []string
 	a := &trust.StoreAdapter{S: s, OnRoutesRemoved: func(ids []string) { removed = append(removed, ids...) }}
+
+	// NT's file again (what NT's refresh also ends in): RT's rows stay.
+	trustImport(t, a, ntFixture(t))
+	if len(removed) != 0 {
+		t.Fatalf("NT's save removed %v", removed)
+	}
+	for _, id := range []string{"r3", "r6"} {
+		if row, err := s.GetRoute(id); err != nil || !row.NeedsReimport || strings.TrimSpace(row.PublisherLabel) != "Other Relay" {
+			t.Fatalf("%s after NT's save: %+v %v", id, row, err)
+		}
+	}
+
+	before := ntRows()
 	trustImport(t, a, rtFixture(t))
 	sort.Strings(removed)
 	if strings.Join(removed, ",") != "r3,r6" {
@@ -478,6 +508,38 @@ func TestRepairRouteOwners_FieldDamage(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("%d RT rows", n)
+	}
+}
+
+// The relay whose rows were set aside renamed itself after the upgrade
+// (its operator changed the nickname; the file is re-signed). Its new
+// file still removes them: the repair recorded whose they are, not the
+// name. One card of RT's is left.
+func TestRepairRouteOwners_RenamedRelayClearsItsQuarantine(t *testing.T) {
+	nt, rt := ntFixture(t), rtFixture(t)
+	ntFP, rtFP, rtPack := fixtureFP(t, nt), fixtureFP(t, rt), fixturePack(t, rt)
+	_, s := openLegacy(t, legacyPublisher(ntFP, "Family Relay Publisher"), legacyPublisher(rtFP, "RT-1.7.0"),
+		legacyRoute("r1", ntFP, "RT-1.7.0", rtPack, `[]`, 0),
+		legacyRoute("r2", ntFP, "RT-1.7.0", rtPack, `[]`, 0),
+		legacyRoute("r3", ntFP, "RT-1.7.0", rtPack, `[]`, 0))
+	quar, err := trust.RepairRouteOwners(s, "")
+	if sort.Strings(quar); err != nil || strings.Join(quar, ",") != "r1,r2,r3" {
+		t.Fatalf("quarantined %v (%v)", quar, err)
+	}
+	var removed []string
+	a := &trust.StoreAdapter{S: s, OnRoutesRemoved: func(ids []string) { removed = append(removed, ids...) }}
+	trustImport(t, a, rt) // signed "Other Relay"
+	if sort.Strings(removed); strings.Join(removed, ",") != "r1,r2,r3" {
+		t.Fatalf("removed %v", removed)
+	}
+	rows, _ := s.ListRoutes()
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	for _, r := range rows {
+		if r.PublisherID != rtFP || r.NeedsReimport || strings.TrimSpace(r.PublisherLabel) != "Other Relay" {
+			t.Fatalf("%+v", r)
+		}
 	}
 }
 
@@ -519,95 +581,81 @@ func tryImport(a *trust.StoreAdapter, body []byte) (importer.Verdict, error) {
 
 // T8: both relays kept one name, and the old build saved B's file over
 // every one of A's rows: each row is A's id, B's pack, the shared name.
-// No label rule can see it, so every row is kept, marked unchecked.
-// B's file, imported again, is let in by the mark (every other row in
-// its pack is unchecked and carries its signed name), and the copies
-// go: one card, under B, and B's pack has one publisher.
-func TestSaveImport_UncheckedCopiesLetTheirFileIn(t *testing.T) {
+// No label rule can see it, so every row is kept as it was. B's file is
+// then refused (A's live rows hold B's pack) and changes nothing: a
+// row's label is not proof enough to let a file take another
+// publisher's rows. Removing that card and importing B's file again
+// recovers.
+func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	rt := rtFixture(t)
 	rtFP, rtPack := fixtureFP(t, rt), fixturePack(t, rt)
 	const name = "Other Relay"
-	setup := func(t *testing.T, label string) *routestore.Store {
-		_, s := openLegacy(t, legacyPublisher("aa11", label), legacyPublisher(rtFP, name),
-			legacyRoute("r1", "aa11", label, rtPack, `[]`, 0),
-			legacyRoute("r2", "aa11", label, rtPack, `[]`, 0),
-			legacyRoute("r3", "aa11", label, rtPack, `[]`, 0))
-		if quar, err := trust.RepairRouteOwners(s, ""); err != nil || len(quar) != 0 {
-			t.Fatalf("quarantined %v (%v)", quar, err)
-		}
-		return s
+	dir, s := openLegacy(t, legacyPublisher("aa11", name), legacyPublisher(rtFP, name),
+		legacyRoute("r1", "aa11", name, rtPack, `[]`, 0),
+		legacyRoute("r2", "aa11", name, rtPack, `[]`, 0),
+		legacyRoute("r3", "aa11", name, rtPack, `[]`, 0))
+	if quar, err := trust.RepairRouteOwners(s, ""); err != nil || len(quar) != 0 {
+		t.Fatalf("quarantined %v (%v)", quar, err)
 	}
-
-	s := setup(t, name)
-	var removed []string
-	a := &trust.StoreAdapter{S: s, OnRoutesRemoved: func(ids []string) { removed = append(removed, ids...) }}
+	before := rawRows(t, dir, legacyColumns)
+	a := &trust.StoreAdapter{S: s}
+	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || !errors.Is(err, importer.ErrRouteOwnerConflict) {
+		t.Fatalf("the copies let the file in: %+v %v", v, err)
+	}
+	if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
+		t.Fatal("a refused file changed rows")
+	}
+	// The person removes that card (Remove file: the publisher and its
+	// rows) and imports B's file again.
+	if _, err := s.DeletePublisher("aa11"); err != nil {
+		t.Fatal(err)
+	}
 	trustImport(t, a, rt)
-	sort.Strings(removed)
-	if strings.Join(removed, ",") != "r1,r2,r3" {
-		t.Fatalf("removed %v", removed)
-	}
 	rows, _ := s.ListRoutes()
 	if len(rows) != 3 {
 		t.Fatalf("%d rows", len(rows))
 	}
 	for _, r := range rows {
-		if r.PublisherID != rtFP || r.RelayPackID != rtPack || r.OwnerUnchecked || r.NeedsReimport {
+		if r.PublisherID != rtFP || r.RelayPackID != rtPack || r.NeedsReimport {
 			t.Fatalf("%+v", r)
 		}
 	}
 	if got := endpointServer(t, s, rows[0].RouteID); got != "203.0.113.77" {
 		t.Fatalf("B's route points at %s", got)
 	}
-
-	// A row of A's written since the fix holds the pack: refused.
-	s = setup(t, name)
-	if err := s.UpsertRoute(routestore.RouteRow{RouteID: "x1", ManifestRouteID: "x1", TransportFamily: "vless-reality",
-		Engine: "sing-box", SourceType: "trusted_provider", PublisherID: "aa11", PublisherLabel: name, TrustState: "tofu",
-		ScarcityClass: "normal", ExpiresAt: "2030-01-01T00:00:00Z", ImportedAt: "2026-12-10T00:00:00Z", RelayPackID: rtPack}); err != nil {
-		t.Fatal(err)
-	}
-	a = &trust.StoreAdapter{S: s}
-	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || !errors.Is(err, importer.ErrRouteOwnerConflict) {
-		t.Fatalf("a checked row of another publisher let the file in: %+v %v", v, err)
-	}
-
-	// Unchecked rows with another name: refused, nothing removed.
-	s = setup(t, "Family Relay Publisher")
-	a = &trust.StoreAdapter{S: s}
-	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || !errors.Is(err, importer.ErrRouteOwnerConflict) {
-		t.Fatalf("rows with another name let the file in: %+v %v", v, err)
-	}
-	if rows, _ := s.ListRoutes(); len(rows) != 3 {
-		t.Fatalf("%d rows", len(rows))
-	}
 }
 
-// T8, the mark: a save by the row's own publisher clears it; a
-// read-modify-write (what bootstrap does) keeps it.
-func TestSaveImport_ClearsOwnerUnchecked(t *testing.T) {
-	nt := ntFixture(t)
-	ntFP, ntPack := fixtureFP(t, nt), fixturePack(t, nt)
-	const name = "Family Relay Publisher"
-	_, s := openLegacy(t, legacyPublisher(ntFP, name),
-		legacyRoute("r1", ntFP, name, ntPack, `[]`, 0),
-		legacyRoute("r2", ntFP, name, ntPack, `[]`, 0))
-	if _, err := trust.RepairRouteOwners(s, ""); err != nil {
+// A file whose name and pack id copy another relay's — what a pinned
+// publisher could send, or fetch as its own refresh — never removes or
+// takes that relay's rows, on a store from before the fix too.
+func TestSaveImport_CopiedNameAndPackTakeNothing(t *testing.T) {
+	rt := rtFixture(t)
+	rtFP, rtPack := fixtureFP(t, rt), fixturePack(t, rt)
+	// "aa11" is the relay; RT's file plays the copier: same name, same
+	// pack id.
+	dir, s := openLegacy(t, legacyPublisher("aa11", "Other Relay"),
+		legacyRoute("r1", "aa11", "Other Relay", rtPack, `[]`, 0),
+		legacyRoute("r2", "aa11", "Other Relay", rtPack, `[]`, 0))
+	if err := s.PutSecret("standby-key:r1", bytes.Repeat([]byte{7}, 16)); err != nil {
 		t.Fatal(err)
 	}
-	row, _ := s.GetRoute("r1")
-	if !row.OwnerUnchecked {
-		t.Fatal("not marked")
+	before := rawRows(t, dir, legacyColumns)
+	a := &trust.StoreAdapter{S: s}
+	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || err == nil {
+		t.Fatalf("a copied name and pack let the file in: %+v %v", v, err)
 	}
-	if err := s.UpsertRoute(row); err != nil {
-		t.Fatal(err)
+	if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
+		t.Fatal("rows changed")
 	}
-	if row, _ = s.GetRoute("r1"); !row.OwnerUnchecked {
-		t.Fatal("a read-modify-write cleared the mark")
+	if k, err := s.GetSecret("standby-key:r1"); err != nil || len(k) != 16 {
+		t.Fatal("the relay's standby key went")
 	}
-	trustImport(t, &trust.StoreAdapter{S: s}, nt)
-	for _, id := range []string{"r1", "r2"} {
-		if row, _ := s.GetRoute(id); row.OwnerUnchecked || row.PublisherID != ntFP {
-			t.Fatalf("%s after its file: %+v", id, row)
+	if _, err := s.GetPublisher(rtFP); err == nil {
+		rows, _ := s.ListRoutes()
+		for _, r := range rows {
+			if strings.EqualFold(r.PublisherID, rtFP) {
+				t.Fatalf("the copier holds %s", r.RouteID)
+			}
 		}
 	}
 }

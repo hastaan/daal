@@ -458,7 +458,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 		}
 	}
-	a.removeSuperseded(p, prior, routes)
+	a.removeSuperseded(p, prior)
 	return nil
 }
 
@@ -490,14 +490,8 @@ func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
 // checkRouteOwners refuses, before anything is written, a save that
 // would touch a row of another publisher, a quarantined row, or a relay
 // pack another publisher's live rows hold. prior is rotationSource(p).
-//
-// One exception, for the stores of the old build (owner_repair.go): a
-// pack is let in when EVERY live row another publisher has in it is a
-// row whose owner was never checked (owner_unchecked) AND carries this
-// file's signed name — the copies the old build saved of this very
-// file's routes under the first relay's id. removeSuperseded then
-// removes exactly those rows, so the pack is left with one publisher.
-// Anything else stays refused.
+// Nothing unsigned (a row's label, a mirror document) lets a file past
+// it.
 func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string, routes []importer.RouteInput) error {
 	packs := map[string]bool{}
 	for _, r := range routes {
@@ -519,43 +513,25 @@ func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string,
 		}
 		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
 	}
-	name := strings.TrimSpace(p.DisplayName)
 	for pack := range packs {
-		others, err := a.S.PackRowsOfOthers(pack, p.Fingerprint, prior)
+		held, err := a.S.PackHeldByOther(pack, p.Fingerprint, prior)
 		if err != nil {
 			return fmt.Errorf("save pack: %w", err)
 		}
-		for _, o := range others {
-			if !o.OwnerUnchecked || name == "" || strings.TrimSpace(o.PublisherLabel) != name {
-				return fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
-			}
+		if held {
+			return fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
 		}
 	}
 	return nil
 }
 
-// removeSuperseded removes, after a successful save, the rows the file
-// just saved supersedes (routestore DeleteSuperseded): quarantined rows
-// of its signer (or the key it rotated from) or — a RelayPack file only
-// — labelled with its signed name, and the unchecked copies of its
-// routes that checkRouteOwners let it in because of. A failure is not
-// the import's: the rows stay refused at connect (or stay as they
-// were) and the next import of the file tries again.
-func (a *StoreAdapter) removeSuperseded(p importer.PublisherInput, prior string, routes []importer.RouteInput) {
-	relayPack := false
-	var packs []string
-	seen := map[string]bool{}
-	for _, r := range routes {
-		if r.RelayPack == nil {
-			continue
-		}
-		relayPack = true
-		if id := r.RelayPack.RelayPackID; id != "" && !seen[id] {
-			seen[id] = true
-			packs = append(packs, id)
-		}
-	}
-	removed, err := a.S.DeleteSuperseded(p.Fingerprint, prior, p.DisplayName, relayPack, packs)
+// removeSuperseded removes, after a successful save, the quarantined
+// rows the file replaces (routestore DeleteSuperseded): those whose
+// owner is its signer or the key it verifiably rotated from. A failure
+// is not the import's: the rows stay refused at connect and the next
+// save of the file tries again.
+func (a *StoreAdapter) removeSuperseded(p importer.PublisherInput, prior string) {
+	removed, err := a.S.DeleteSuperseded(p.Fingerprint, prior)
 	if err != nil || len(removed) == 0 {
 		return
 	}

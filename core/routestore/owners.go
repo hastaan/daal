@@ -56,18 +56,16 @@ LIMIT 1`, publisherID, mid).Scan(&id)
 	return id, true, nil
 }
 
-// PackHeldByOther reports whether a live, checked row of relay pack
-// packID belongs to a publisher that is not one of owners (empty owners
-// are ignored). A pack id names one relay of one publisher; another
-// publisher's file that claims it is refused rather than guessed about.
-// Rows whose owner was never checked (owner_unchecked) are left out
-// here: whether they let a file in is checkRouteOwners' decision (core/
-// trust), which knows the file's signed name (PackRowsOfOthers).
+// PackHeldByOther reports whether a live (not quarantined) row of relay
+// pack packID belongs to a publisher that is not one of owners (empty
+// owners are ignored). A pack id names one relay of one publisher;
+// another publisher's file that claims it is refused rather than
+// guessed about.
 func (s *Store) PackHeldByOther(packID string, owners ...string) (bool, error) {
 	if packID == "" {
 		return false, nil
 	}
-	q := `SELECT 1 FROM routes WHERE relay_pack_id = ? AND needs_reimport = 0 AND owner_unchecked = 0`
+	q := `SELECT 1 FROM routes WHERE relay_pack_id = ? AND needs_reimport = 0`
 	args := []any{packID}
 	if not, a := notOwners(owners); not != "" {
 		q += not
@@ -101,44 +99,6 @@ func notOwners(owners []string) (string, []any) {
 		return "", nil
 	}
 	return ` AND lower(publisher_id) NOT IN (` + strings.Join(in, ",") + `)`, args
-}
-
-// PackRow is what a pack check needs of one row (PackRowsOfOthers).
-type PackRow struct {
-	RouteID        string
-	PublisherID    string
-	PublisherLabel string
-	OwnerUnchecked bool
-}
-
-// PackRowsOfOthers returns the live (not quarantined) rows of relay pack
-// packID whose publisher is not one of owners (empty owners are
-// ignored), checked or not.
-func (s *Store) PackRowsOfOthers(packID string, owners ...string) ([]PackRow, error) {
-	if packID == "" {
-		return nil, nil
-	}
-	q := `SELECT route_id, publisher_id, publisher_label, owner_unchecked FROM routes
-WHERE relay_pack_id = ? AND needs_reimport = 0`
-	args := []any{packID}
-	if not, a := notOwners(owners); not != "" {
-		q += not
-		args = append(args, a...)
-	}
-	rows, err := s.db.Query(q+` ORDER BY route_id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []PackRow
-	for rows.Next() {
-		var r PackRow
-		if err := rows.Scan(&r.RouteID, &r.PublisherID, &r.PublisherLabel, &r.OwnerUnchecked); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // RehomeRoute moves route id from publisher from to publisher to, only
@@ -200,57 +160,40 @@ FROM publishers ORDER BY publisher_id`)
 }
 
 // DeleteSuperseded removes, in one transaction and with their
-// per-route secrets, the rows a file just saved has superseded. fp is
-// the file's signer, prior the key it verifiably rotated from ("" for
-// none), label its signed display name, relayPack whether it carried a
-// RelayPack, packs its relay pack ids. Two kinds of row go:
-//
-//	(a) quarantined rows (needs_reimport) whose publisher is fp or prior,
-//	    or — on a RelayPack save only — whose trimmed label is the
-//	    file's (non-empty) name;
-//	(b) live rows whose owner was never checked (owner_unchecked), in
-//	    one of packs, labelled with the file's (non-empty) name, of a
-//	    publisher that is neither fp nor prior: the copies an old build
-//	    saved of THIS file's routes under the id of the first relay
-//	    (core/trust checkRouteOwners let the file in because of them).
-//
-// Manifest ids play no part: the file is that relay's whole file now.
+// per-route secrets, the quarantined rows (needs_reimport) a file just
+// saved replaces: those whose owner is the file's signer fp or the key
+// it verifiably rotated from (prior, "" for none). A quarantined row's
+// owner is its quarantine_owner (the one other publisher its label
+// named when the owner repair quarantined it) or, when that is empty,
+// the publisher the row names. So a save by the first relay — its
+// re-import, its automatic refresh — never removes the rows the repair
+// set aside for the second relay, and the second relay's file removes
+// them whatever its name is now. Live rows are never removed here.
 // Returns the keys removed.
-func (s *Store) DeleteSuperseded(fp, prior, label string, relayPack bool, packs []string) ([]string, error) {
-	label = strings.TrimSpace(label)
+func (s *Store) DeleteSuperseded(fp, prior string) ([]string, error) {
 	isSigner := func(pid string) bool {
 		return (fp != "" && strings.EqualFold(pid, fp)) || (prior != "" && strings.EqualFold(pid, prior))
-	}
-	inPack := map[string]bool{}
-	for _, p := range packs {
-		if p != "" {
-			inPack[p] = true
-		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.Query(`
-SELECT route_id, publisher_id, publisher_label, relay_pack_id, needs_reimport, owner_unchecked
-FROM routes WHERE needs_reimport = 1 OR owner_unchecked = 1`)
+	rows, err := tx.Query(`SELECT route_id, publisher_id, quarantine_owner FROM routes WHERE needs_reimport = 1`)
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
 	for rows.Next() {
-		var id, pid, lab, pack string
-		var quarantined, unchecked bool
-		if err := rows.Scan(&id, &pid, &lab, &pack, &quarantined, &unchecked); err != nil {
+		var id, pid, owner string
+		if err := rows.Scan(&id, &pid, &owner); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		named := label != "" && strings.TrimSpace(lab) == label
-		switch {
-		case quarantined && (isSigner(pid) || (relayPack && named)):
-			ids = append(ids, id)
-		case !quarantined && unchecked && named && inPack[pack] && !isSigner(pid):
+		if owner == "" {
+			owner = pid
+		}
+		if isSigner(owner) {
 			ids = append(ids, id)
 		}
 	}
@@ -271,20 +214,26 @@ FROM routes WHERE needs_reimport = 1 OR owner_unchecked = 1`)
 }
 
 // OwnerRepairAction is one step of the one-time owner repair
-// (core/trust owner_repair.go): quarantine one row (set needs_reimport).
-// The repair never moves a row to another publisher.
+// (core/trust owner_repair.go). Quarantine: set needs_reimport on a live
+// row, with Owner as its quarantine_owner. Not Quarantine: set Owner as
+// the quarantine_owner of a row that is already quarantined and has
+// none (a quarantine of the repair's first build). The repair never
+// moves a row to another publisher.
 type OwnerRepairAction struct {
 	RouteID    string
 	Quarantine bool
+	Owner      string
 }
 
 // ownerRepairVersion is the PRAGMA user_version the repair leaves.
 //
 //	1  the label quarantines were applied (the first build of the
 //	   repair, on the two test phones, also applied broader rules)
-//	2  every RelayPack row the store held then is marked
-//	   owner_unchecked
-const ownerRepairVersion = 2
+//	2  (a build of 2026-12-10: every RelayPack row marked
+//	   owner_unchecked; the mark is no longer read)
+//	3  every quarantined row the label rule can attribute names its
+//	   owner (quarantine_owner)
+const ownerRepairVersion = 3
 
 // OwnerRepairVersion is the store's PRAGMA user_version: how far the
 // one-time owner repair has run (ownerRepairVersion is done).
@@ -297,7 +246,7 @@ func (s *Store) OwnerRepairVersion() (int, error) {
 }
 
 // OwnerRepairDone reports whether the one-time owner repair has run on
-// this store to the end (PRAGMA user_version >= 2).
+// this store to the end (PRAGMA user_version >= ownerRepairVersion).
 func (s *Store) OwnerRepairDone() (bool, error) {
 	v, err := s.OwnerRepairVersion()
 	if err != nil {
@@ -317,9 +266,8 @@ func SetApplyOwnerRepairHookForTest(fn func() error) (restore func()) {
 	return func() { applyOwnerRepairHook = prev }
 }
 
-// ApplyOwnerRepair applies actions, marks the rows of a store that has
-// not been marked yet owner_unchecked, and marks the repair done, all in
-// one transaction: a failure leaves the store exactly as it was and the
+// ApplyOwnerRepair applies actions and marks the repair done, in one
+// transaction: a failure leaves the store exactly as it was and the
 // repair runs again at the next open. Errors are reported with %v so
 // they can never be mistaken for damage (routestore isDamage).
 func (s *Store) ApplyOwnerRepair(actions []OwnerRepairAction) error {
@@ -331,7 +279,7 @@ func (s *Store) ApplyOwnerRepair(actions []OwnerRepairAction) error {
 // version inside the transaction: nothing at all when the repair is
 // done (applied false: another caller ran it meanwhile); the
 // quarantines only on a store the repair never saw (version 0); the
-// owner_unchecked mark on any store below version 2.
+// owners of rows already quarantined on any store below version 3.
 func (s *Store) ApplyOwnerRepairOnce(actions []OwnerRepairAction) (applied bool, err error) {
 	return s.applyOwnerRepair(actions, true)
 }
@@ -349,19 +297,18 @@ func (s *Store) applyOwnerRepair(actions []OwnerRepairAction, once bool) (bool, 
 	if once && v >= ownerRepairVersion {
 		return false, nil
 	}
-	if !once || v < 1 {
-		for _, a := range actions {
-			if !a.Quarantine {
-				return false, fmt.Errorf("routestore: owner repair: %s: not a quarantine", a.RouteID)
-			}
-			if _, err := tx.Exec(`UPDATE routes SET needs_reimport = 1 WHERE route_id = ?`, a.RouteID); err != nil {
+	for _, a := range actions {
+		switch {
+		case a.Quarantine && (!once || v < 1):
+			if _, err := tx.Exec(`UPDATE routes SET needs_reimport = 1, quarantine_owner = ? WHERE route_id = ? AND needs_reimport = 0`,
+				a.Owner, a.RouteID); err != nil {
 				return false, fmt.Errorf("routestore: owner repair: quarantine: %v", err)
 			}
-		}
-	}
-	if v < 2 {
-		if _, err := tx.Exec(`UPDATE routes SET owner_unchecked = 1 WHERE relay_pack_id <> ''`); err != nil {
-			return false, fmt.Errorf("routestore: owner repair: mark unchecked: %v", err)
+		case !a.Quarantine && a.Owner != "":
+			if _, err := tx.Exec(`UPDATE routes SET quarantine_owner = ? WHERE route_id = ? AND needs_reimport = 1 AND quarantine_owner = ''`,
+				a.Owner, a.RouteID); err != nil {
+				return false, fmt.Errorf("routestore: owner repair: owner: %v", err)
+			}
 		}
 	}
 	if applyOwnerRepairHook != nil {
@@ -378,11 +325,4 @@ func (s *Store) applyOwnerRepair(actions []OwnerRepairAction, once bool) (bool, 
 		return false, fmt.Errorf("routestore: owner repair: commit: %v", err)
 	}
 	return true, nil
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

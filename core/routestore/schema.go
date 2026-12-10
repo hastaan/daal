@@ -229,11 +229,13 @@ var migrations = []string{
 	// nothing unauthenticated takes its place) and refused at connect
 	// until a file for it is imported again. UpsertRoute never writes it.
 	"ALTER TABLE routes ADD COLUMN needs_reimport                 INTEGER NOT NULL DEFAULT 0",
-	// owner_unchecked: a RelayPack row the store held before route ids
-	// were per publisher, whose owner no file has confirmed since
-	// (routestore ApplyOwnerRepair sets it once; the next save of the
-	// row by its publisher clears it). See RouteRow.OwnerUnchecked.
-	"ALTER TABLE routes ADD COLUMN owner_unchecked                INTEGER NOT NULL DEFAULT 0",
+	// quarantine_owner: for a quarantined row (needs_reimport), the
+	// publisher whose file, imported again, replaces it: the one other
+	// publisher its label names (core/trust owner_repair.go). '' means
+	// the publisher the row names. See RouteRow.QuarantineOwner.
+	// (A build of 2026-12-10 added an owner_unchecked column here; it is
+	// no longer read or written.)
+	"ALTER TABLE routes ADD COLUMN quarantine_owner               TEXT NOT NULL DEFAULT ''",
 }
 
 // postMigrations run after the migrations, on every open, best effort:
