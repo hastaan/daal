@@ -28,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"strings"
 
 	"daal/bundle-go/bundle"
 	"daal/publisher/deploy/relayports"
@@ -167,7 +169,7 @@ func RewriteProfilesForRecipientWithMembers(sbp []byte, params ClientConnParams,
 		if port == 0 {
 			port = defaultClientPort(route.TransportFamily)
 		}
-		ob, err := ClientOutboundForFamily(route.TransportFamily, port, params)
+		ob, err := ClientOutboundForFamily(route.TransportFamily, port, withSignedHello(route, params))
 		if err != nil {
 			skipped = append(skipped, SkippedRoute{
 				RouteID: route.ID,
@@ -336,4 +338,45 @@ func portFromProfile(profile []byte) int {
 // and cannot be dialled.
 func defaultClientPort(family string) int {
 	return relayports.For(family).Port
+}
+
+// withSignedHello returns params with HelloName set from the route's
+// signed endpoint, whatever the caller passed. The hello switch is signed
+// into the endpoint at bind time, and CheckOutbound refuses any outbound
+// that presents another name. So for a switched family the signature
+// decides: a signed hostname is presented, a signed address (or no
+// name) clears HelloName and the address is presented. A caller's
+// --hello-name that disagrees with the pack (the wizard's record and the
+// last signature can differ for a while) would otherwise fail the whole
+// pack as stale and leave the publisher unable to hand out files. Only a
+// signed value is ever copied, so nothing unsigned gets through. An
+// endpoint that cannot be read leaves params as they are; CheckOutbound
+// then judges the outbound as before.
+func withSignedHello(route bundle.RouteManifestEntry, params ClientConnParams) ClientConnParams {
+	if !helloSwitched(route.TransportFamily) {
+		return params
+	}
+	ep, err := bundle.ParseEndpoint(route.FamilySpecificConfig)
+	if err != nil || ep == nil {
+		return params
+	}
+	name := strings.TrimSpace(ep.ServerName)
+	if name == "" || net.ParseIP(strings.Trim(name, "[]")) != nil {
+		params.HelloName = ""
+		return params
+	}
+	params.HelloName = name
+	return params
+}
+
+// helloSwitched names the families whose TLS name is the hello switch.
+// naive derives its name from the certificate; REALITY presents the
+// cover host; shadowsocks has no TLS.
+func helloSwitched(family string) bool {
+	switch family {
+	case string(bundle.TransportWebSocketTLS), string(bundle.TransportHysteria2),
+		string(bundle.TransportAnyTLS), string(bundle.TransportTUIC):
+		return true
+	}
+	return false
 }

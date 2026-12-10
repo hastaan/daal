@@ -43,6 +43,8 @@
 #         hold, per-network memory, network_down on the host's word); and the
 #         pinned artefacts × all 7 families (FINDINGS F-002, kept visible);
 #         and a relay provisioned with two opt-in families only (FAM-4);
+#         the previous release's box managed by this tree's helper, with
+#         and without a site name (previous.*, previous.oldtemplate.*);
 #         and the add-on worlds below.
 # addons  the publisher add-ons (docs/optional-addons-plan.md): standby
 #         address (rent, sign sealed, switch under a connected phone, no
@@ -135,12 +137,37 @@ addon_worlds() { # [family…] for the scenario worlds; none = every family (ful
   plan+=("cdn-sni-block-ech.pinned"$'\t'"--ops cdn cdn-sni-block-ech${fams:+ $fams}")   # add-on 2 on the released relay: the door, the route through the edge with ECH, one censor
 }
 plan=()
+# The PREVIOUS release (rule 8 of wave 3): relays built from it stay in
+# the field until their publisher rebuilds them, and this tree's helper
+# and app must keep managing, health-checking, rotating and connecting
+# to them. run.sh --mgmt=previous:<dir> builds the box from <dir>'s
+# programs, signed with the real release key, then manages it with this
+# tree's helper. Until the pin moves past it, this is the same release as
+# the pinned worlds above. WB_PREVIOUS_DIR names another folder. A
+# missing folder makes these worlds SKIPPED (exit 77), never green.
+#
+# The previous.* worlds are set up by this tree's helper, which draws a
+# site name: a relay set up before the pin moves. The relays in the
+# field today were set up before wave 3, with no site name (the old
+# first-boot template, a certificate naming the address and the cover
+# host): the previous.oldtemplate.* worlds (run.sh --old-template,
+# driver/old_template.go) are those.
+previous_worlds() {
+  local prev="${WB_PREVIOUS_DIR:-$(cd "$RIG/../.." && pwd)/dist-release/relay-v1.6.0}"
+  plan+=("previous.lifecycle"$'\t'"--mgmt=previous:$prev --ops release,lifecycle clean @default")   # an old relay: the release it states (none), then recipients, revoke and the rotation rungs L1, L3, L2 by this tree's helper
+  plan+=("previous.standby"$'\t'"--mgmt=previous:$prev --ops standby,standby-promote clean vless-reality hysteria2")   # an old relay: rent a standby, switch to it under a connected phone
+  plan+=("previous.hello"$'\t'"--mgmt=previous:$prev --ops hello clean websocket-tls anytls hysteria2 tuic")   # an old relay: both hello forms on every pinned family
+  plan+=("previous.oldtemplate.lifecycle"$'\t'"--mgmt=previous:$prev --old-template --ops release,lifecycle clean @default")   # a relay as it is in the field today (no site name): recipients, revoke, L1, L3, L2 by this tree's helper
+  plan+=("previous.oldtemplate.standby"$'\t'"--mgmt=previous:$prev --old-template --ops standby,standby-promote clean vless-reality hysteria2")   # the same relay: rent a standby, switch to it under a connected phone
+  plan+=("previous.oldtemplate.l2"$'\t'"--mgmt=previous:$prev --old-template --ops l2,l3,hello,prober clean @default")   # the same relay: the cover host moves, then the address (naive follows the cover host); the hello switch changes nothing; a stranger sees the cover-named certificate
+}
 if [[ "$mode" == addons ]]; then
   addon_worlds vless-reality hysteria2
 elif [[ "$mode" == quick ]]; then
   plan+=("auto"$'\t'"--mgmt=tree --ops auto clean vless-reality hysteria2")   # the one button, on the four routes a default relay serves: ~70 s, the longest world of this mode, so it is its own and first
   plan+=("clean"$'\t'"--mgmt=tree --ops switch,revoke,l1,mgmtauth,tamper clean")   # switch first: it uses r1's pack as minted
   plan+=("release"$'\t'"--ops revoke,mgmtauth clean @default")
+  plan+=("gate.moves"$'\t'"--mgmt=tree --ops release,standby-promote,l3,renew,reboot,journal clean vless-reality websocket-tls")   # wave 3 gate lines: the tree daemon states relay_release "tree" (the switch every new behaviour is keyed on); phones follow a switch to the standby and an address move on the same server (hello on); a short-life certificate is renewed by itself; a rebooted box brings its standby back; the journal holds no client address after a connect
   for s in "${scenarios[@]}"; do plan+=("$s"$'\t'"--mgmt=tree $s vless-reality hysteria2"); done
 else
   plan+=("release.lifecycle"$'\t'"--ops lifecycle,tamper,wrongcreds clean @default")
@@ -163,7 +190,24 @@ else
   done
   addon_worlds
   plan+=("release.all-families"$'\t'"clean")
-  plan+=("clean.prober"$'\t'"--mgmt=tree --ops prober clean vless-reality websocket-tls")   # W1-E, docs/prober-audit.md: the engine's ClientHello and its JA4 against Chrome's, and what a stranger's handshake to every relay port shows
+  plan+=("clean.prober"$'\t'"--mgmt=tree --ops prober clean vless-reality websocket-tls hysteria2 tuic")   # W1-E, docs/prober-audit.md: the engine's ClientHello and its JA4 against Chrome's, and what a stranger's handshake to every relay port shows, 443/udp and tuic's port included (PROBER-QUIC); on a relay with a site name no port but 443/tcp shows the cover host (wave 3 SITE-NAME)
+  plan+=("prober.pinned"$'\t'"--ops prober clean @default")   # PROBER-5: the same stranger's look at the PINNED release box (its own daemons, the tree's first-boot file)
+  plan+=("hello"$'\t'"--mgmt=tree --ops hello clean websocket-tls anytls hysteria2 tuic")   # wave 3 NAME-HELLO: every pinned family connects with the hello switch on (the site name in the hello, read at the censor) and off (no name), then on again
+  plan+=("hello.pinned"$'\t'"--ops hello clean websocket-tls anytls hysteria2 tuic")   # the same switch on the PINNED release programs (a relay built by this tree's helper before relay-v1.7.0 is uploaded), every pinned family (the pinned management program serves the opt-in ones, PinnedMgmtServesOptInFamilies): the site-name hello still connects
+  plan+=("journal"$'\t'"--mgmt=tree --ops journal clean vless-reality websocket-tls hysteria2")   # wave 3 RELAY-LOGS (design 7.2): after real connects the box's logs hold no client address and no destination; sing-box logs at fatal; journald keeps nothing on disk
+  plan+=("journal.pinned"$'\t'"--ops journal clean @default")   # the same look at the PINNED release box
+  plan+=("renew"$'\t'"--mgmt=tree --ops release,renew,prober clean naive websocket-tls hysteria2 anytls")   # CERT-90D (design 7.4): with the daemon's test seam the certificate lives two minutes and is renewed twice by itself; same key and name; r1's file still connects on every TLS family. `release`: the tree daemon must state "tree". `prober` after the renewals: what a stranger sees on every port, the cover host on 443/tcp only
+  plan+=("renew.pinned"$'\t'"--ops renew clean @default")   # the same on the PINNED release box: judged when the pin is relay-v1.7.0 or later, recorded while it is relay-v1.6.0 (whose daemon renews nothing)
+  plan+=("reboot"$'\t'"--mgmt=tree --ops reboot,l3-fail clean vless-reality websocket-tls")   # RIG-REBOOT (design 7.7): the daemon restarts and the provider reboots the box; the bound standby comes back, the certificate stays, a used address token stays used; then an address move whose probe fails is undone
+  plan+=("reboot.pinned"$'\t'"--ops reboot clean vless-reality")   # the same on the PINNED release box (its standby boot unit; its used tokens are not judged: relay-v1.6.0 keeps them in memory)
+  if [[ -n "${WB_STAGED_DIR:-}" ]]; then
+    # A staged release (built and signed, not uploaded), when one is named:
+    # WB_STAGED_DIR and WB_STAGED_PUBKEY (see run.sh). Design 3.14 / 7.5.
+    plan+=("release.next"$'\t'"--mgmt=staged:$WB_STAGED_DIR --ops release,prober,hello,renew,reboot,journal clean @default")
+  fi
+  plan+=("rotation.anytls"$'\t'"--mgmt=tree --ops l2 clean anytls websocket-tls")   # wave 3 (design 3.6): a cover move ("Change the disguise") draws a new AnyTLS padding scheme; r1's file from before it still connects on anytls, and the new one too
+  previous_worlds
+  plan+=("certanchor"$'\t'"--ops certanchor clean vless-reality")   # CERT-ANCHOR (design 3.4/7.1): which held certificate Cronet accepts once the relay renews; the controls must refuse
   plan+=("narrow-relay"$'\t'"--mgmt=tree --relay-families=shadowsocks,anytls clean shadowsocks anytls")   # FINDINGS FAM-4
 fi
 if [[ -n "$only" ]]; then

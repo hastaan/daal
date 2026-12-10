@@ -13,6 +13,16 @@ What is stubbed (see box/shims/): systemctl, ufw, sleep, chown, sshd.
 
 Invoked as PID 1 of a fresh pid+mount namespace, inside the box's netns:
     init.py --box-dir D --user-data F --shims S [--ca PEM] [--hosts LINE]...
+
+With --reboot it plays a LATER boot of the same box (the fake cloud's
+reboot action, RIG-REBOOT): the disk (D's etc-upper, rootfs/var, rootfs/usr
+/local, ...) is what the last boot left; /run is empty again; cloud-init
+runs only its per-boot module (bootcmd), not write_files or runcmd, which
+are per-instance; then every unit enabled for multi-user.target is started,
+in After= order, as systemd would. Before all of that the box firewall is
+rebuilt from what ufw saved on disk (ufw.service runs early in a boot): a
+rule that only lived in the kernel is gone. It writes state/boot-done when that is
+over (state/boot.rc holds the result).
 """
 import argparse, os, signal, subprocess, sys, time
 
@@ -47,13 +57,17 @@ def mounts(box, hosts_lines, write_dirs, binds, resolver):
               "var/log", "var/lib", "run", "dev", "proc", "sys"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     os.chmod(os.path.join(root, "tmp"), 0o1777)
+    def link(target, path):
+        # A later boot (--reboot) finds the links of the first one.
+        if not os.path.lexists(path):
+            os.symlink(target, path)
     for name in os.listdir("/usr"):
         if name != "local":
-            os.symlink("/.host/usr/" + name, os.path.join(root, "usr", name))
+            link("/.host/usr/" + name, os.path.join(root, "usr", name))
     for name in os.listdir("/"):
         src = "/" + name
         if os.path.islink(src):  # merged-/usr symlinks: /bin → usr/bin, /lib64 → usr/lib64, …
-            os.symlink(os.readlink(src), os.path.join(root, name))
+            link(os.readlink(src), os.path.join(root, name))
 
     # /etc: directories that exist on this laptop are owned by the REAL
     # root, which a user namespace cannot write into even through an
@@ -122,6 +136,39 @@ def run_list(items, log, label):
     return 0
 
 
+def enabled_units(names):
+    """The units a boot starts: the box's multi-user.target.wants,
+    ordered so that a unit comes after every unit it names in After=
+    (ties: oneshots first, then by name). The shim's `enable` keeps
+    these links. names is read from the box's OWN layer of /etc (its
+    etc-upper) before the overlay is mounted: the lower layer is the
+    laptop's /etc, whose enabled units are not the box's to start."""
+    names = sorted(names)
+    after, oneshot = {}, {}
+    for n in names:
+        deps, typ = set(), "simple"
+        try:
+            with open(os.path.join("/etc/systemd/system", n)) as f:
+                for line in f:
+                    k, _, v = line.strip().partition("=")
+                    if k == "After":
+                        deps |= set(v.split())
+                    elif k == "Type":
+                        typ = v.strip()
+        except OSError:
+            continue
+        after[n], oneshot[n] = deps & set(names), typ == "oneshot"
+    order, done = [], set()
+    while len(done) < len(after):
+        ready = [n for n in after if n not in done and after[n] <= done]
+        if not ready:  # a cycle: start the rest as they come
+            ready = [n for n in after if n not in done]
+        ready.sort(key=lambda n: (not oneshot[n], n))
+        order.append(ready[0])
+        done.add(ready[0])
+    return order
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--box-dir", required=True)
@@ -131,6 +178,7 @@ def main():
     ap.add_argument("--hosts", action="append", default=[])
     ap.add_argument("--timescale", default="20")
     ap.add_argument("--resolver", default="")
+    ap.add_argument("--reboot", action="store_true")
     a = ap.parse_args()
 
     box = os.path.abspath(a.box_dir)
@@ -141,6 +189,19 @@ def main():
         sys.exit("user-data is not a #cloud-config document")
     cfg = yaml.safe_load(raw)
 
+    box_wants = []
+    if a.reboot:
+        try:
+            box_wants = os.listdir(os.path.join(box, "etc-upper", "systemd", "system", "multi-user.target.wants"))
+        except OSError:
+            pass
+        # The shim's view of running units lived in memory on a real box
+        # (systemd's): pid files and oneshot markers of the last boot
+        # name processes that no longer exist, and a pid number may be
+        # reused in the new pid namespace.
+        for name in os.listdir(state):
+            if name.endswith(".pid") or name.endswith(".exited-ok"):
+                os.remove(os.path.join(state, name))
     write_dirs = [d for wf in cfg.get("write_files") or [] for d in parents(wf["path"])]
     binds = ([os.path.dirname(os.path.abspath(a.ca))] if a.ca else []) + [os.path.abspath(a.shims), state]
     mounts(box, a.hosts, write_dirs, binds, a.resolver)
@@ -160,6 +221,24 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 
     pid = os.fork()
+    if pid == 0 and a.reboot:
+        os.setsid()
+        log = open("/var/log/cloud-init-output.log", "ab", buffering=0)
+        log.write(b"--- reboot: the firewall from ufw's files, bootcmd, then the enabled units ---\n")
+        rc = subprocess.run(["ufw", "wb-boot"], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+        if rc != 0:
+            log.write(f"ufw wb-boot failed: {rc}\n".encode())
+        rc = run_list(cfg.get("bootcmd"), log, "bootcmd") or rc
+        started = []
+        for unit in enabled_units(box_wants):
+            r = subprocess.run(["systemctl", "start", unit], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+            started.append(f"{unit}={r}")
+            rc = rc or r
+        log.write(("--- reboot: started " + " ".join(started) + " ---\n").encode())
+        with open(os.path.join(state, "boot.rc"), "w") as f:
+            f.write(str(rc) + "\n" + "\n".join(started) + "\n")
+        open(os.path.join(state, "boot-done"), "w").close()
+        os._exit(rc)
     if pid == 0:
         os.setsid()
         log = open("/var/log/cloud-init-output.log", "ab", buffering=0)

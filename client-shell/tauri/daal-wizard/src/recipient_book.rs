@@ -251,6 +251,8 @@ pub fn recipient_provision(
     let pack_is_current =
         crate::relay_identity::heal_after_reply(ctx, operator_id, &relay_said.view(), &mut |_| {})
             .is_ok();
+    // The file takes its site name (NAME-HELLO) from the signed pack:
+    // the helper copies it from there, so no name is passed here.
     let in_sbp_path = ctx.staging_dir.join(format!("{operator_id}.sbp"));
     if pack_is_current && in_sbp_path.exists() {
         // The person's update secret (specs/update-ladder-v2.md §3). Any
@@ -565,6 +567,8 @@ pub(crate) fn rewrite_shared_sbp(
     }
     let creds_json = zeroize::Zeroizing::new(serde_json::to_string(&creds_val).unwrap_or_default());
     let record_cover_sni = field("cover_sni");
+    // No site name is passed (NAME-HELLO): the helper copies the one
+    // the pack was signed with, so the file cannot disagree with it.
 
     // Rewrite the .sbp's profiles with the shared creds → shared .sbp.
     let out_path = ctx.staging_dir.join(format!("{operator_id}.shared.sbp"));
@@ -851,6 +855,8 @@ pub(crate) fn merge_and_pack_sbpx<C: Serialize>(
     }
     let creds_json = zeroize::Zeroizing::new(serde_json::to_string(&creds_val).unwrap_or_default());
     let record_cover_sni = field("cover_sni");
+    // No site name is passed (NAME-HELLO): the helper copies the one
+    // the pack was signed with, so the file cannot disagree with it.
 
     let out_path = ctx.staging_dir.join(format!("{operator_id}.{name}.sbpx"));
     let creds_path = ctx

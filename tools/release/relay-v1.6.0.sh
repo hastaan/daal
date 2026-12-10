@@ -13,8 +13,8 @@ set -euo pipefail
 # NAMES still say 0.1.0; the bytes changed, so the tag moves (below).
 #
 # WHY A NEW TAG, NOT A RE-UPLOAD. A pin is a (URL, sha256, signature)
-# triple. Uploading new bytes over an old URL (`gh release upload
-# --clobber`) would
+# triple. Uploading new bytes over an old URL (gh release upload with
+# its overwrite flag) would
 #
 #   * break every build that still pins the old hash — CI stages the
 #     published artefacts by exactly those URLs — and
@@ -31,12 +31,22 @@ set -euo pipefail
 # Without --upload this only builds, signs and stages under
 # dist-release/$TAG/ — nothing leaves the machine. tools/release/README.md
 # says what to do with the result.
+#
+# SOURCE (recorded 2026-12-09, REL-TAG). The tags relay-v1.6.0 and
+# relay-v1.6.0-mirror point at 53b6499, which does not hold the released
+# relay code. The published programs rebuild byte for byte from 53daa98
+# (the pin commit) with go1.26.8. docs/release-runbook.md, "relay-v1.6.0's
+# tags", says what the lead does about it.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=tools/release/repo.sh
+. "$ROOT/tools/release/repo.sh"
+# shellcheck source=tools/release/publish.sh
+. "$ROOT/tools/release/publish.sh"
 TAG="relay-v1.6.0"
 MIRROR_TAG="relay-v1.6.0-mirror"
-REPO="${DAAL_RELEASE_REPO:-hastaan/daal}"
+REPO="$(daal_release_repo)"
 KEY="${DAAL_RELEASE_KEY:-$ROOT/release-keys/release.key}"
-OUT="$ROOT/dist-release/$TAG"
+OUT="${DAAL_RELEASE_OUT:-$ROOT/dist-release/$TAG}"
 VENDOR="$ROOT/tools/vendor"
 GO_BIN="${GO_BIN:-go}"
 SING_BOX_VERSION="1.13.12"
@@ -78,6 +88,16 @@ need awk
 need od
 need tr
 need tar
+
+# This script is the record of a published release. Run from a later
+# tree it cannot give the published bytes, and its default folder holds
+# the published files that the rig and the Go tests read: never
+# overwrite them. (2026-12-09)
+if [[ -z "${DAAL_RELEASE_OUT:-}" && -e "$OUT/daal-relay-mgmt-0.1.0-linux-amd64" ]]; then
+  echo "refusing to overwrite $OUT: it holds the published $TAG files the rig reads." >&2
+  echo "Set DAAL_RELEASE_OUT to a scratch folder, or use tools/release/relay-release.sh for a new tag." >&2
+  exit 1
+fi
 
 if [[ ! -f "$KEY" ]]; then
   echo "release key not found: $KEY" >&2
@@ -196,15 +216,17 @@ emit_artifact() {
 GO
 }
 
-upload_release() {
+# 2026-12-09 (REL-CLOBBER): this used to replace published files with
+# gh's overwrite flag. It now goes through publish_record_upload in
+# publish.sh, which uploads nothing unless artifacts.go pins relay-v1.6.0 and
+# every file has the pinned bytes, never makes a missing release again,
+# and compares what is published before adding a missing file. A build
+# from a later tree, or a tree that pins a later tag, is refused. New
+# releases use relay-release.sh.
+upload_releases() {
   need gh
-  local tag=$1
-  shift
-  if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-    gh release upload "$tag" --repo "$REPO" --clobber "$@"
-  else
-    gh release create "$tag" --repo "$REPO" --title "$tag" --notes "Daal relay artifacts $tag" "$@"
-  fi
+  publish_record_upload "$REPO" "$TAG" "$MIRROR_TAG" "$ROOT/publisher/deploy/cloudinit/artifacts.go" \
+    "$(git -C "$ROOT" rev-parse HEAD)" "$@" || exit 1
 }
 
 # Fail the release rather than ship an unreproducible artefact. This
@@ -261,14 +283,7 @@ anything is uploaded, and when to run:  $0 --upload
 NEXT
 
 if [[ "$UPLOAD" -eq 1 ]]; then
-  upload_release "$TAG" \
-    "$OUT/sing-box-$SING_BOX_VERSION-linux-amd64" \
-    "$OUT/daal-relay-health-0.1.0-linux-amd64" \
-    "$OUT/daal-relay-mgmt-0.1.0-linux-amd64" \
-    "$OUT/sing-box-$SING_BOX_VERSION-linux-amd64.sig" \
-    "$OUT/daal-relay-health-0.1.0-linux-amd64.sig" \
-    "$OUT/daal-relay-mgmt-0.1.0-linux-amd64.sig"
-  upload_release "$MIRROR_TAG" \
+  upload_releases \
     "$OUT/sing-box-$SING_BOX_VERSION-linux-amd64" \
     "$OUT/daal-relay-health-0.1.0-linux-amd64" \
     "$OUT/daal-relay-mgmt-0.1.0-linux-amd64" \

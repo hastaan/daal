@@ -1248,3 +1248,245 @@ install.
 6. Sony, Files page: "Check for a new address" («بررسی آدرس جدید») is
    under ⋯, beside "My Daal address". The pages now say so. This closes
    row 2 of section 7.
+
+## Wave 3 (2026-12-09)
+
+Merged from build/finish/wave-3/phone-checks-3A.md, -3B.md, -3C.md,
+-3D.md and -3E.md. Nothing here has been run on a phone. Words in quotes
+are from `client-ui/src/i18n/d2/d2-extra.en.json` as it stands at the end
+of wave 3, checked against that file by script. Where the file has
+`{days}`, the screen shows the number. A Persian phone shows the same
+places in Persian (the 22 new keys, written by an Opus stand-in; Fable
+re-reads them, backlog CALM-FA-FABLE).
+
+Two kinds of new relay, and when each exists:
+
+- **A relay with a site name.** Every relay this build sets up at Hetzner
+  gets a made-up site name. Relays at Vultr and Stark do not, and relays
+  built before this wave do not. Until queue step 11 such a relay still
+  runs the relay-v1.6.0 programs (the pin stays at relay-v1.6.0 for the
+  whole wave).
+- **A relay-v1.7.0 relay.** Only after queue step 11 (the owner uploads
+  relay-v1.7.0, the lead bumps the pin and rebuilds the helper library
+  and the APK). Only such a relay renews its own certificate ("Renews by
+  itself."), and only after that bump does an older relay show "This
+  relay runs older relay software.".
+
+Lanes 3A (relay programs) and 3D (release tools and the download page)
+add no phone checks of their own. Lane 3E (rig) adds one, step 12.
+
+### The walk, in order
+
+The Sony is the person's phone (free to wipe). The Samsung is the
+publisher (real keys; never uninstall Daal on it).
+
+0. Build, no phone yet. Rebuild both Android libraries (this wave changed
+   the helper's sources a lot and touched one engine file):
+   `tools/build-engine-android.sh` and `tools/build-deploy-android.sh`,
+   then both manifest checks pass. Then the APK, as in the wave 2 walk,
+   step 0.
+1. Old APK first (lane 3B check 5). Before installing the new build on
+   the Sony, keep the build from before wave 3 on it for step 6.
+2. Samsung, new build installed over the old one (Release check A).
+   Start a new relay. On the second step open "More ways to connect".
+   Pass: four switches, "Hysteria 2" first with "Fast. Often blocked in
+   Iran.", then "Shadowsocks", "AnyTLS", "TUIC"; none on. Lane 3C H1
+   steps 1 and 2.
+3. Samsung: build the relay with no extra way (Hetzner, a small cost:
+   ask the owner). Pass: it finishes as before, and its page fills in on
+   the first "Check now" (the REALITY key and the certificate pin now
+   come from the relay itself, not from the build's SSH window). If the
+   build log mentions a refused host key, report it; do not work around
+   it. Lane 3B checks 1 and 7.
+4. Samsung, the new relay: Danger zone, "Change the ways". Pass: three
+   ways on (REALITY, WebSocket, Naive); Hysteria 2 off. Lane 3B check 1.
+5. Samsung, the new relay: tap ⋯. Pass: "Site name…" is in the menu.
+   On a relay built before this wave: no "Site name…". Lane 3C N1.
+6. Give the Sony a file from the new relay. With the old APK (step 1):
+   it imports and connects on REALITY, WebSocket and Naive. Then install
+   the new build over it: the same file still connects on those three.
+   The file is still good for about 180 days (unchanged; files made by
+   the app were 180 days before this wave too). Lane 3B checks 3, 5
+   and 6.
+7. Samsung, the new relay: ⋯, "Keep files working". The Sony takes a
+   site name change with no new file only when this relay's files update
+   themselves: set up an update address or the GitHub note there, until
+   the page says "People's apps can update themselves." or "Newer files
+   update through GitHub.". A file made before that cannot update itself:
+   if the Sony's file from step 6 is older, give it a new file now.
+   Then ⋯, "Site name…". Pass: the sheet "Site name" says "Change this
+   only if WebSocket, Hysteria 2, AnyTLS or TUIC stop working." with one
+   button "Turn off" and a closed "Details"; Details hold only "Some ways
+   connect with a site name.". Turn it off, then on again. Pass, after
+   each change: "Changed. People get it with their next update."; let the
+   Sony take its next update, and it connects on WebSocket with no new
+   file. On a relay without "Keep files working" set up the sheet says
+   "Changed." and "These files cannot update themselves. “Keep files
+   working” can change that for new files." instead. That is right too,
+   but no update reaches the Sony: give it a new file after each change,
+   then it connects on WebSocket. Lane 3C N2 steps 1 to 6, lane 3B
+   check 4.
+8. Samsung, the new relay: "Check now", open Details. Pass: "Certificate:
+   {days} days left."; on the card, no line about the certificate while
+   more than 30 days are left. Lane 3C C1 steps 1 and 2.
+9. Samsung, a relay built before this wave that serves Hysteria 2: it
+   still lists Hysteria 2 among its ways on the health card, its people
+   still connect with it, and nothing asks for a rebuild. Its Details
+   show "Certificate: {days} days left." too, with no "Renews by
+   itself.". Lane 3B check 2, lane 3C H1 step 3 and C1 step 4.
+10. Samsung: the new relay switched off at the cloud company, ⋯, "Site
+    name…", "Turn off". Pass: a red line, and the sheet still says
+    "Change this only if WebSocket, Hysteria 2, AnyTLS or TUIC stop
+    working." and "Turn off" after closing and opening it again. Lane 3C
+    N2 step 7.
+11. Only after queue step 11 (a relay-v1.7.0 relay, runbook Part 6.8):
+    on the relay-v1.7.0 relay, Details show "Renews by itself." and never
+    "This relay runs older relay software."; on a relay built before
+    wave 3, "Check now", Details show "This relay runs older relay
+    software." and "Only a rebuild updates it.", and nothing about it
+    on the card. Lane 3C C1 step 2 and R1.
+12. Only after queue step 11, and only when one is left running long
+    enough: a relay-v1.7.0 relay whose first-boot certificate has passed
+    its date (more than 90 days old), renewed by the relay. Pass: the
+    Sony, holding a file made at the start, still connects on Naive.
+    This is the phone proof of CERT-ANCHOR outcome A (lane 3E); the rig
+    showed it with Cronet for linux/amd64 only.
+13. The smaller phone (the Sony), the app in Persian, with a relay on it
+    (the from-zero publisher walk of queue step 17 puts one there): the
+    "Site name" sheet in both states (walk step 7), the certificate lines
+    in the health Details (walk step 8) and "More ways to connect" with
+    its four switches (walk step 2). Pass: no line is cut, and no
+    button wraps onto two lines or is pushed off the sheet. Asked for by
+    the wave 3 design; lane 3C's own list did not have it.
+14. Seen in the harness only (`docs/harness-scenarios.md`, "Open one";
+    scenarios `pub-relay-cert-soon`, `pub-relay-cert-soon-no-refresh`
+    and `pub-relay-cert-ended` in `client-ui/src/harness/scenarios.ts`):
+    the certificate line on the card within 30 days ("The relay's
+    certificate ends within {days} days.", "The relay's certificate ends
+    within a day.", "The relay's certificate has ended."), and Details
+    say "Naive does not work after that. Changing the disguise renews
+    it.". On a relay whose files update themselves, or with no people and
+    no file for everyone yet (`pub-relay-cert-soon`), the line has the
+    button "Change the
+    disguise", which opens the same confirm sheet as Danger zone,
+    "Change the disguise". On a relay with people whose files cannot
+    update themselves (`pub-relay-cert-soon-no-refresh`): no button.
+    On a real relay it needs a relay-v1.6.0 relay more than 60 days old,
+    or the rig's renewal seam. Lane 3C C1 step 3.
+
+### Phone checks, lane 3B (the relay's first boot, the pack, the hello name)
+
+1. New relay, defaults. Danger zone, "Change the ways": three ways on
+   (REALITY, WebSocket, Naive). Hysteria 2 is off and is offered under
+   "More ways to connect" when a relay is set up. The relay's firewall
+   has no 443/udp.
+2. A relay already serving Hysteria 2 (built before this wave) keeps
+   Hysteria 2 on. Nothing asks to rebuild.
+3. Site name, hello on (the default). On a relay built from this build,
+   give a person a file. On the phone the WebSocket and Naive ways
+   connect. The relay's Details show nothing new except the certificate
+   date.
+4. Hello switch off, then on (the relay's ⋯ menu, "Site name…"). After
+   each change the app signs again. The phone, after its next update,
+   still connects on WebSocket and Naive. No new file is needed on a
+   relay whose files update themselves ("Keep files working" set up, and
+   the phone's file made after that); on any other relay no update
+   reaches the phone, so it needs a new file (walk step 7).
+5. Old phone build (the APK from before wave 3) with a file from a relay
+   built from this build: it imports, connects on REALITY, WebSocket and
+   Naive, and takes the hello switch through its update like a new phone
+   (`bundle/go/importer/compat_hello_test.go` proves this on the frozen
+   old rules; this check is the same on a real phone).
+6. Pack expiry. A file made now is still good for about 180 days
+   (unchanged: the app asked for 180 days before this wave too). The
+   wave's change in `binder.go` reaches only a caller that passes no
+   life, and no shipped caller does; `binder_expiry_test.go` covers it.
+7. Provisioning window. Building a relay finishes as before, and the new
+   relay's Details fill in the REALITY key and certificate pin (they now
+   come from the relay's authenticated identity, not from SSH). If the
+   build log mentions a refused host key, report it; do not work around
+   it.
+
+### Phone checks, lane 3C (the site name, the certificate, older relays)
+
+N1. "Site name…" only on a relay that has one.
+1. Samsung: open the relay built with this build, tap ⋯.
+2. Pass: the menu has "Site name…".
+3. Open a relay built before this wave, tap ⋯.
+4. Pass: no "Site name…" in that menu.
+
+N2. Turning it off and on.
+1. On the new relay: ⋯, "Site name…".
+2. Pass: the sheet "Site name" says "Change this only if WebSocket,
+   Hysteria 2, AnyTLS or TUIC stop working." with one button "Turn off"
+   and a closed "Details".
+3. Open Details. Pass: "Some ways connect with a site name." and nothing
+   else.
+4. Tap "Turn off". Pass: "Changing…" shows, then "Some ways connect
+   without a name." and the button "Turn on". Under it, on a relay whose
+   files update themselves ("Keep files working" set up): "Changed.
+   People get it with their next update." On a relay without it:
+   "Changed." and "These files cannot update themselves. “Keep files
+   working” can change that for new files." If the update did not go
+   out: "Changed." and "The update did not go out. Send it under “Keep
+   files working”."
+5. On the Sony, update from this relay (or, on a relay without "Keep
+   files working", send a new file). Pass: it connects on WebSocket.
+6. Tap "Turn on". Pass: "Change this only if WebSocket, Hysteria 2,
+   AnyTLS or TUIC stop working." and the same result lines as step 4.
+   The Sony connects again after its next update (or a new file, as in
+   step 5).
+7. With the relay switched off at the cloud company, tap "Turn off".
+   Pass: a red line (the relay could not be reached), the line still
+   says "Change this only if WebSocket, Hysteria 2, AnyTLS or TUIC stop
+   working.", and closing and opening the sheet again shows the same.
+
+C1. The certificate on the health card.
+1. Open the new relay. Pass: the card says "Working" and, as long as more
+   than 30 days are left or the relay renews, no line about a
+   certificate.
+2. Open Details. Pass: "Certificate: {days} days left." and, on a
+   relay-v1.7.0 relay only, "Renews by itself.".
+3. Only in the harness or the rig (renewal seam), or with a relay whose
+   certificate ends within 30 days (20 for a relay that renews it, whose
+   renewal then failed): on the card, "The relay's certificate ends
+   within {days} days." (or "The relay's certificate ends within a day."
+   or "The relay's certificate has ended."), and Details no longer
+   repeat the days left or say "Renews by itself.". Details say "Naive
+   does not work after that. Changing the disguise renews it." and never
+   "Naive does not work after that. People need a new file." (the same
+   on "The relay's certificate has ended."). On a relay whose files
+   update themselves ("Keep files working" set up) the line has the
+   button "Change the disguise", which opens the same confirm sheet as
+   Danger zone, "Change the disguise". The same button shows on a relay
+   with no people and no file for everyone yet. On a relay with people,
+   or with a file for everyone, and without "Keep files working": no
+   button.
+4. A relay built before this wave: Details show "Certificate: {days} days
+   left." (its date is read from the check), and no "Renews by itself.".
+
+R1. An older relay (only after queue step 11, when the pin is
+relay-v1.7.0).
+1. Open a relay built before this wave, tap "Check now", open Details.
+2. Pass: "This relay runs older relay software." and "Only a rebuild
+   updates it." Nothing about it on the card.
+3. A relay-v1.7.0 relay: Pass: neither line.
+
+H1. Hysteria 2 off by default.
+1. Start a new relay. On the second step, open "More ways to connect".
+2. Pass: four switches, "Hysteria 2" first with "Fast. Often blocked in
+   Iran.", then "Shadowsocks", "AnyTLS", "TUIC"; none on.
+3. A relay built before this wave still lists Hysteria 2 among its ways
+   on the health card, and its people still connect with it.
+
+### Lane 3E (rig): what the rig proved, and the one phone check it leaves
+
+CERT-ANCHOR, outcome A: Cronet (the linux/amd64 build the engine's
+`go.mod` pins) holding the first-boot certificate as its only root still
+connects after that certificate's own date has passed, as long as the
+certificate the relay serves is in date. Controls refuse an unrelated
+certificate and an expired served certificate. Not run with the Android
+Cronet build: walk step 12 is the phone proof. The case table is kept in
+`specs/relay-v1.7.0.md` section 6.1. The worlds that passed are listed
+in `docs/backlog-finish.md`, Wave 3 table; the rig's own record is
+`test-rigs/worldbox/README.md`.

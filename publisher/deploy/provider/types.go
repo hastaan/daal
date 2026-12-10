@@ -109,6 +109,18 @@ type OperatorRecord struct {
 	// post-Wave-2 path either writes a chosen host or fails.
 	CoverSNI string `json:"cover_sni,omitempty"`
 
+	// SiteName is the relay's own site name (specs/relay-v1.7.0.md §3),
+	// drawn at random by the helper when it rendered the first-boot file
+	// (sni.NewSiteName) and written to /etc/daal/site-name. The relay's
+	// data-plane certificate names it and nothing else, and the pinned
+	// families can present it in their hello (the hello switch, bind-and-sign
+	// --hello-name).
+	//
+	// Empty on relays built before wave 3 and on providers that do not
+	// pass it (Vultr, Stark). A reader treats empty as "no site name":
+	// the hello stays the address and the switch is not offered.
+	SiteName string `json:"site_name,omitempty"`
+
 	// Standby is the standby-address add-on (docs/optional-addons-plan.md
 	// §1, specs/optional-addons-v1.md §3): a second Floating IPv4 that is
 	// assigned to this server and bound on the box, but is NOT the
@@ -219,6 +231,17 @@ type ProvisionOpts struct {
 	// rule when the door is turned on (add-on 2), so building a relay
 	// never contacts Cloudflare. Empty opens nothing.
 	CDNEdgeRanges []string `json:"cdn_edge_ranges,omitempty"`
+	// SiteName is the relay's own site name (OperatorRecord.SiteName),
+	// drawn by the caller with sni.NewSiteName from crypto/rand. A
+	// rebuild draws a new one. Empty renders today's certificate (the
+	// address and the cover host) and leaves the record without one.
+	SiteName string `json:"site_name,omitempty"`
+	// SSHHostKey is the SSH host key the new server presents during
+	// the provisioning window, made fresh per provision by the caller
+	// (specs/relay-v1.7.0.md §10). It goes into the first-boot file and
+	// the cloud-init log viewer accepts only it (ssh.FixedHostKey). Nil
+	// means no log viewer. Never serialised, never logged.
+	SSHHostKey ed25519.PrivateKey `json:"-"`
 	// WaitForHealth asks a provider's live Provision path to poll
 	// the bootstrap health endpoint and capture
 	// MgmtTLSFingerprint before returning. Tests and dry-runs leave

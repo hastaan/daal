@@ -85,7 +85,7 @@ func (l *liveClient) ServerRebuild(ctx context.Context, id string, image string,
 		return nil, fmt.Errorf("invalid server id %q: %w", id, err)
 	}
 	ud := userData
-	result, _, err := l.c.Server.RebuildWithResult(ctx, &hcloud.Server{ID: idInt}, hcloud.ServerRebuildOpts{
+	_, _, err = l.c.Server.RebuildWithResult(ctx, &hcloud.Server{ID: idInt}, hcloud.ServerRebuildOpts{
 		Image:    &hcloud.Image{Name: image},
 		UserData: &ud,
 	})
@@ -97,7 +97,8 @@ func (l *liveClient) ServerRebuild(ctx context.Context, id string, image string,
 	if err != nil {
 		return nil, err
 	}
-	info.RootPassword = result.RootPassword
+	// The rebuild answer's root password is dropped on purpose:
+	// nothing logs in with it (sshwindow.go).
 	return info, nil
 }
 

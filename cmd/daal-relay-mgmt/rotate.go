@@ -444,7 +444,7 @@ type tlsRotation struct {
 	SNI       string   // effective tls.server_name
 	Handshake string   // effective reality.handshake as host:port
 	WSPath    string   // effective shared ws transport.path ("" if no ws inbound)
-	Changed   []string // subset of {"cover_sni","reality_handshake","ws_path"}
+	Changed   []string // subset of {"cover_sni","reality_handshake","ws_path","anytls_padding"}
 }
 
 // rewriteSingboxTLS applies a cover-identity rotation and returns what the
@@ -519,6 +519,16 @@ func (s *server) rewriteSingboxTLS(path string, req rotateTLSReq) (tlsRotation, 
 	}
 	if len(out.Changed) == 0 {
 		return out, nil, errNothingToRotate
+	}
+	// ANYTLS-padding: every rotation that changes something also gives
+	// anytls a new padding shape, inside the same commit, so the same
+	// rollback undoes it (singbox_anytls.go, redrawAnyTLSPadding).
+	redrawn, err := redrawAnyTLSPadding(doc)
+	if err != nil {
+		return out, nil, err
+	}
+	if redrawn {
+		out.Changed = append(out.Changed, "anytls_padding")
 	}
 	// commitSingboxDoc proves sing-box will load the result BEFORE it
 	// replaces the live file. Requirement, not belt-and-braces: two shipped

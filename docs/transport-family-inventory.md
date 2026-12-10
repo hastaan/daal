@@ -88,13 +88,15 @@ overrides that plan's wording.
   crisis whitelister passes only DNS/53, HTTP/80 and HTTPS/443 over TCP
   (`:99`, `:253`). Do not write "blocked since mid-2025": the research
   does not say that of non-crisis periods. The label stays `stable` for
-  now (rationale in `core/routestore/family.go`). **Open decision for
-  the owner:** turn hysteria2 off by default in `iran-default.json`
-  (`default_enabled: true` today) — a QUIC flow to a graylisted host is
-  itself a signal (`publisher/deploy/profiles/loader.go`), and the
-  change rides a `libdaal_deploy.so` release. The plan's "order
-  hysteria2 after the TCP three" is already true (`iran-default.json`
-  lists it fourth; `iran-tcp443` drops UDP families).
+  now (rationale in `core/routestore/family.go`). **Decided in wave 3
+  (DEC-HY2, decision 9):** off by default in `iran-default.json`
+  (`default_enabled: false`), because a QUIC flow to a graylisted host is
+  itself a signal (`publisher/deploy/profiles/loader.go`). A publisher
+  can still turn it on under "More ways to connect"; relays already
+  serving it keep it. The default lives in the helper's profile, so it
+  reaches a phone with a `libdaal_deploy.so` built after wave 3, not
+  with a relay release. `iran-default.json` still lists it fourth, and
+  `iran-tcp443` drops UDP families.
 - **`webtunnel`: fails in Iran**, dated in row 11. Kept rather than
   softened to "contested" on one external report.
 - **TLS fragmentation is not a family, and is not a no-op everywhere.**
@@ -143,8 +145,8 @@ stranger like something else — `vless-reality`, then `naive` /
 merits (`shadowsocks` is the only family with no TLS fingerprint at all;
 `anytls` is the padding tier). The machine-readable form already agrees:
 both carry `probing_risk_class: "moderate"` in every shipped profile
-(`publisher/deploy/profiles/*.json`), the four default families `"low"`,
-and both are off by default. Do not raise them to `"high"` on this alone:
+(`publisher/deploy/profiles/*.json`), the three default families and
+hysteria2 `"low"`, and both are off by default. Do not raise them to `"high"` on this alone:
 `high` changes race planning for every network, and the tell matters only
 where something is probing.
 

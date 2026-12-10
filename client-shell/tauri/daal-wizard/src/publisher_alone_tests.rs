@@ -984,6 +984,59 @@ fn health_verdicts() {
     assert_eq!(nothing.overall, "unknown");
 }
 
+/// CERT-90D and M-NO-UPGRADE: the certificate's end and the relay's
+/// release reach the screen as they came, and an older helper (or a
+/// report with nothing to say) leaves both unknown, never "fine".
+#[test]
+fn health_passes_the_certificate_and_the_release_through() {
+    use crate::cli_bridge::{HealthCert, HealthRelayRelease, RelayHealthReport};
+    use crate::relay_health::{assess, Expectations};
+    let exp = Expectations { live_names: &[], everyone_file_exists: false, committed: None, record_families: &[] };
+
+    // An older helper: neither member.
+    let old: RelayHealthReport =
+        serde_json::from_str(r#"{"v":1,"server":{"state":"running"},"management":{"state":"answers"},"ways":[],"limits":[]}"#)
+            .unwrap();
+    let h = assess(1, 0, &old, &exp);
+    assert_eq!((h.cert_not_after_unix, h.cert_renews, h.relay_older), (None, None, None));
+
+    // The design's shape (specs/relay-v1.7.0.md section 12).
+    let new: RelayHealthReport = serde_json::from_str(
+        r#"{"v":1,"server":{"state":"running"},"management":{"state":"answers"},"ways":[],"limits":[],
+            "cert":{"not_after_unix":1777777777,"renews":true,"source":"handshake"},
+            "relay":{"release":"relay-v1.7.0","pinned":"relay-v1.7.0","older":false}}"#,
+    )
+    .unwrap();
+    let h = assess(1, 0, &new, &exp);
+    assert_eq!(h.cert_not_after_unix, Some(1_777_777_777));
+    assert_eq!(h.cert_renews, Some(true));
+    assert_eq!(h.relay_older, Some(false));
+
+    // A relay-v1.6.0 relay after the pin moved: older, never renews.
+    let r = RelayHealthReport {
+        cert: Some(HealthCert { not_after_unix: 1_800_000_000, renews: false, source: "handshake".into() }),
+        relay: Some(HealthRelayRelease { release: String::new(), pinned: "relay-v1.7.0".into(), older: true }),
+        ..old.clone()
+    };
+    let h = assess(1, 0, &r, &exp);
+    assert_eq!((h.cert_not_after_unix, h.cert_renews, h.relay_older), (Some(1_800_000_000), Some(false), Some(true)));
+
+    // A date that is not a date is no date.
+    let r = RelayHealthReport {
+        cert: Some(HealthCert { not_after_unix: 0, renews: false, source: String::new() }),
+        ..old.clone()
+    };
+    let h = assess(1, 0, &r, &exp);
+    assert_eq!((h.cert_not_after_unix, h.cert_renews), (None, None));
+
+    // A check saved by the build before this one still reads.
+    let saved = r#"{"operator_id":1,"checked_at_unix":5,"from_cache":false,"overall":"working","server":"running",
+        "management":"answers","management_reason":"","keys_match":true,"people_missing":0,"everyone_missing":false,
+        "ways":[],"details":[]}"#;
+    let h: crate::relay_health::RelayHealth = serde_json::from_str(saved).unwrap();
+    assert_eq!((h.cert_not_after_unix, h.cert_renews, h.relay_older), (None, None, None));
+}
+
 #[test]
 fn health_needs_a_finished_relay_and_a_new_enough_helper() {
     let f = fx();

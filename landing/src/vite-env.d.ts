@@ -2,8 +2,7 @@
 
 // Build-time constants injected by vite.config.ts. See that file for
 // where the values come from.
-declare const __APP_VERSION__: string;
-declare const __RELEASE_SIZES__: Record<string, string>;
+declare const __RELEASE_REPO__: string;
 
 // Brand assets imported via the @branding alias. Vite resolves these
 // at build time; TS needs explicit module declarations so the alias

@@ -146,6 +146,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "relay_addons_notes",
         sql: include_str!("../migrations/V021__relay_addons_notes.sql"),
     },
+    Migration {
+        version: 22,
+        name: "hello_name",
+        sql: include_str!("../migrations/V022__hello_name.sql"),
+    },
 ];
 
 /// The highest migration version this build knows. A publisher backup
@@ -2206,6 +2211,34 @@ impl OperatorDb {
         let n = conn.execute(
             "UPDATE operators SET shared_box_fp = mgmt_tls_fingerprint WHERE id = ?1",
             params![operator_id],
+        )?;
+        if n == 0 {
+            return Err(DbError::NotFound(operator_id));
+        }
+        Ok(())
+    }
+
+    /// V022: the relay's hello switch. True means the pinned ways may
+    /// send the relay's site name (when its record has one); false means
+    /// they send the address. See `hello_name::hello_name_for`.
+    pub fn hello_name(&self, operator_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT hello_name FROM operators WHERE id = ?1",
+            params![operator_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .map(|v| v != 0)
+        .ok_or(DbError::NotFound(operator_id))
+    }
+
+    /// V022: write the hello switch.
+    pub fn set_hello_name(&self, operator_id: i64, on: bool) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE operators SET hello_name = ?2 WHERE id = ?1",
+            params![operator_id, on as i64],
         )?;
         if n == 0 {
             return Err(DbError::NotFound(operator_id));
@@ -4373,6 +4406,59 @@ mod tests {
             ..sample_recipient(op, 2)
         })
         .unwrap();
+    }
+
+    /// V022 on a database written by the build before it: every relay
+    /// row stays as it was and gets the hello switch on (which changes
+    /// nothing for a relay with no site name).
+    #[test]
+    fn v022_keeps_every_relay_and_turns_the_hello_switch_on() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", &"ON").unwrap();
+        let db = OperatorDb {
+            conn: Mutex::new(conn),
+        };
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
+                     name TEXT NOT NULL, applied_at_unix INTEGER NOT NULL)",
+            )
+            .unwrap();
+            for m in MIGRATIONS.iter().filter(|m| m.version < 22) {
+                conn.execute_batch(m.sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_migrations VALUES (?1, ?2, 0)",
+                    params![m.version, m.name],
+                )
+                .unwrap();
+            }
+        }
+        let a = db
+            .insert_pre_provision(r#"{"public_ip":"1.2.3.4"}"#, "ab", "k1", "hetzner", "t1", 1)
+            .unwrap();
+        let b = db.insert_pre_provision("{}", "cd", "k2", "vultr", "t2", 2).unwrap();
+        db.set_nickname(a, "Home").unwrap();
+        let before = (db.get(a).unwrap(), db.get(b).unwrap());
+
+        db.run_migrations().unwrap();
+
+        let after = (db.get(a).unwrap(), db.get(b).unwrap());
+        assert_eq!(format!("{before:?}"), format!("{after:?}"));
+        assert!(db.hello_name(a).unwrap());
+        assert!(db.hello_name(b).unwrap());
+        db.set_hello_name(a, false).unwrap();
+        assert!(!db.hello_name(a).unwrap());
+        assert!(db.hello_name(b).unwrap());
+        // Only 0 and 1 are stored.
+        let bad = db
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE operators SET hello_name = 2 WHERE id = ?1", params![a]);
+        assert!(bad.is_err());
+        assert!(matches!(db.hello_name(999), Err(DbError::NotFound(999))));
+        assert!(matches!(db.set_hello_name(999, true), Err(DbError::NotFound(999))));
     }
 
     // ---- FRP-14 Layer 3c V010: recipient_identity tests ----

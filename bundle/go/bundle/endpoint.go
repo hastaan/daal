@@ -101,6 +101,10 @@ type Endpoint struct {
 	// authenticated by a key pin the name proves nothing, but when the
 	// publisher commits one the outbound must carry exactly it — a
 	// rewritten SNI is a way to make a recipient's traffic conspicuous.
+	// For websocket-tls, hysteria2, anytls and tuic the publisher's
+	// minter commits either the relay's address or, with the hello
+	// switch on, its site name (specs/relay-v1.7.0.md §5). Both are
+	// plain values of this member: no reader treats them differently.
 	//
 	// Never set for naive: its verification name is a function of the
 	// address and the certificate (NaiveVerificationName), so it can be

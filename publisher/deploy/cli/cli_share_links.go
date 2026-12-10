@@ -35,8 +35,13 @@ func runUsersShareLinks(_ context.Context, args []string, stdin io.Reader, stdou
 	coverSNI := fs.String("cover-sni", "", "OperatorRecord.cover_sni for this relay; used only when the creds carry none")
 	label := fs.String("label", "", "optional name put before each way's name in the link labels (e.g. the relay's name)")
 	cdnFlags := addCDNPackFlags(fs)
+	helloFlag := addHelloNameFlag(fs)
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
+	}
+	helloName, ok := checkHelloName("users-share-links", *helloFlag, stderr)
+	if !ok {
+		return 2
 	}
 	if err := requireAll(stderr, map[string]string{
 		"--in":         *inPath,
@@ -67,6 +72,7 @@ func runUsersShareLinks(_ context.Context, args []string, stdin io.Reader, stdou
 		fmt.Fprintf(stderr, "creds-file: %v\n", err)
 		return 2
 	}
+	params.HelloName = helloName
 	if err := cdnFlags.apply(&params); err != nil {
 		fmt.Fprintf(stderr, "users-share-links: %v\n", err)
 		return 2

@@ -20,6 +20,8 @@ Faithful on purpose:
 
 NOT modelled (say so, don't pretend): User=/Group=, capabilities,
 NoNewPrivileges, Restart= supervision, dependencies/ordering, journald.
+`enable`/`disable` do keep the [Install] WantedBy= links, which is what
+a reboot of the box (box/init.py --reboot) starts.
 
 Process supervision is where this shim REPLACES systemd, so a failure seen
 right after a restart is not evidence about the product until the shim is
@@ -311,15 +313,40 @@ class NotModelled(Exception):
     pass
 
 
+def wants_links(u, make):
+    """What `enable` / `disable` do on disk: the unit's [Install]
+    WantedBy= target gets (or loses) a <target>.wants/<unit> link. The
+    box's "reboot" (init.py --reboot) starts exactly the units linked
+    there, as systemd does at boot, so a unit that was only ever started
+    and never enabled does not come back."""
+    u_def = parse(u) or {}
+    for target in (u_def.get("WantedBy") or "").split():
+        d = os.path.join(UNIT_DIR, target + ".wants")
+        link = os.path.join(d, u)
+        if make:
+            os.makedirs(d, exist_ok=True)
+            if not os.path.lexists(link):
+                os.symlink(os.path.join("..", u), link)
+        else:
+            try:
+                os.remove(link)
+            except OSError:
+                pass
+
+
 def job(verb, u, now, flags, rc):
     if verb == "enable":
         if u not in BASE_IMAGE_UNITS and parse(u) is None:
             sys.stderr.write(f"Failed to enable unit: Unit file {u} does not exist.\n")
             rc = 1
             return rc
+        if u not in BASE_IMAGE_UNITS:
+            wants_links(u, True)
         if now:
             rc = start(u) or rc
     elif verb == "disable":
+        if u not in BASE_IMAGE_UNITS:
+            wants_links(u, False)
         if now:
             stop(u)
     elif verb == "start":

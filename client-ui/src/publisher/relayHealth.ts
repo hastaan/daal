@@ -137,6 +137,117 @@ export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLin
     return out;
 }
 
+// ---- the relay's own certificate (CERT-90D) and its release (M-NO-UPGRADE)
+
+/** The visible certificate line shows from this many days left. */
+export const CERT_WARN_DAYS = 30;
+/** A relay that renews its certificate does so at 30 days left. With
+ *  this many days or fewer, its renewal has failed for ten days, and the
+ *  line shows for it too (review W3-3C-R7). */
+export const CERT_RENEW_FAILED_DAYS = 20;
+
+/**
+ * What the publisher can do about a certificate that ends.
+ *
+ * `'disguise'`: changing the disguise makes the relay a new certificate
+ * on the same key, and phones keep connecting with the copy they hold
+ * (rig probe CERT-ANCHOR, outcome A). `'new_file'`: phones stop trusting
+ * the copy in their file once it has ended, so people need a new file
+ * (outcome B). Set from the probe's result in
+ * build/finish/wave-3/handoff.md; see specs/relay-v1.7.0.md section 6.1.
+ */
+export type CertFix = 'disguise' | 'new_file';
+export const CERT_FIX: CertFix = 'disguise';
+
+/** Whole days until `notAfterUnix`, counted up: 30 days and one second
+ *  is 31. Never below 0. A count, not a date: the lines that show it say
+ *  "within", which is true for any time left in the day counted
+ *  (review W3-3C-R2). */
+export function certDaysLeft(notAfterUnix: number, nowUnix: number): number {
+    return Math.max(0, Math.ceil((notAfterUnix - nowUnix) / 86400));
+}
+
+export interface CertLine {
+    key: 'pub.health.cert.soon' | 'pub.health.cert.soon.one' | 'pub.health.cert.ended';
+    days: number;
+}
+
+/**
+ * The certificate line a person sees on the card, or null.
+ *
+ * Shown when the relay does not renew it and 30 days or fewer are left,
+ * when it says it renews and 20 days or fewer are left (its renewal has
+ * failed), and always once the date has passed. The date comes from the
+ * check, so it works for a relay-v1.6.0 relay as well; a check without
+ * it shows nothing.
+ */
+export function certLine(h: RelayHealth | null | undefined, nowUnix: number): CertLine | null {
+    const at = h?.cert_not_after_unix;
+    if (!h || typeof at !== 'number' || at <= 0) return null;
+    if (at <= nowUnix) return { key: 'pub.health.cert.ended', days: 0 };
+    const days = certDaysLeft(at, nowUnix);
+    if (days > (h.cert_renews === true ? CERT_RENEW_FAILED_DAYS : CERT_WARN_DAYS)) return null;
+    return { key: days <= 1 ? 'pub.health.cert.soon.one' : 'pub.health.cert.soon', days };
+}
+
+/** The Details lines about the certificate and the relay's software, in
+ *  order, as `{key, n}`. Empty when the check said nothing about them. */
+export function certAndReleaseDetails(
+    h: RelayHealth | null | undefined,
+    nowUnix: number,
+    fix: CertFix = CERT_FIX,
+): { key: string; n?: number }[] {
+    const out: { key: string; n?: number }[] = [];
+    if (!h) return out;
+    const at = h.cert_not_after_unix;
+    if (typeof at === 'number' && at > 0) {
+        const shown = certLine(h, nowUnix) !== null;
+        if (shown) {
+            out.push({ key: fix === 'disguise' ? 'pub.health.cert.fix_detail' : 'pub.health.cert.new_file_detail' });
+        }
+        // The days left are already on the card when the line shows.
+        if (at > nowUnix && !shown) {
+            const n = certDaysLeft(at, nowUnix);
+            out.push(n <= 1 ? { key: 'pub.health.cert.left.one' } : { key: 'pub.health.cert.left', n });
+        }
+        // Not while the line shows: a renewing relay that close to its
+        // date has failed to renew.
+        if (h.cert_renews === true && !shown) out.push({ key: 'pub.health.cert.renews' });
+    }
+    if (h.relay_older === true) {
+        out.push({ key: 'pub.health.release.older' });
+        out.push({ key: 'pub.health.release.older_detail' });
+    }
+    return out;
+}
+
+/**
+ * Whether a disguise change costs nobody a new file, so the card may offer
+ * "Change the disguise" for a certificate that ends (CERT-90D). The same
+ * test as the disguise confirm: the pack names a refresh address; or there
+ * is no file for everyone (else the confirm adds "The file for everyone
+ * needs replacing.", reviews W3-LAST-APP-1 and REV-1) and either the
+ * GitHub note covers everyone (`noteKind` 'nobody') or the relay has no
+ * live people yet (its "No people on this relay yet." line, review
+ * W3-REP-APP-1).
+ * `liveRecipients` is null until the list has loaded, and `everyoneFile`
+ * null until the files have: a list or a file that was never read is not
+ * "no people".
+ */
+export function certHeals(
+    mirrorsInPack: number,
+    noteKind: string | null,
+    liveRecipients: number | null,
+    everyoneFile: boolean | null,
+): boolean {
+    if (mirrorsInPack > 0) return true;
+    // The confirm adds "The file for everyone needs replacing." whenever
+    // that file exists, after a note that covers everyone too (review
+    // REV-1), so neither path heals while it exists or is unread.
+    if (everyoneFile !== false) return false;
+    return liveRecipients === 0 || noteKind === 'nobody';
+}
+
 /** `fmt` writes the number in the reader's digits (the panel passes
  *  `num` with its locale); without it, plain digits. */
 export function renderLine(t: (k: string) => string, l: HealthLine, fmt: (n: number) => string = String): string {

@@ -172,6 +172,9 @@ type cliBox struct {
 	writes   []string
 	noList   bool
 	identity bool
+	// wave 3 identity members; zero values are a relay-v1.6.0 reply.
+	release string
+	renews  bool
 }
 
 func (b *cliBox) handler() http.Handler {
@@ -221,8 +224,8 @@ func (b *cliBox) handler() http.Handler {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mgmt.RelayIdentity{IdentityVersion: mgmt.IdentityVersion, CoverSNI: "cover.example.org",
-			TLSCertSHA256: "PIN-FROM-IDENTITY",
-			Families:      []mgmt.RelayIdentityFamily{{Family: "vless-reality", Port: 443}, {Family: "naive", Port: 8444}, {Family: "hysteria2", Port: 443}}})
+			TLSCertSHA256: "PIN-FROM-IDENTITY", RelayRelease: b.release, RenewsCert: b.renews,
+			Families: []mgmt.RelayIdentityFamily{{Family: "vless-reality", Port: 443}, {Family: "naive", Port: 8444}, {Family: "hysteria2", Port: 443}}})
 	})
 	return m
 }

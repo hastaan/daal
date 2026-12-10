@@ -53,6 +53,12 @@ type EndpointMaterial struct {
 	// relay's own identity (mgmt GET /identity). When set it is what
 	// the endpoint carries and SSServerKey is not consulted.
 	SSServerKeySHA256 string
+	// HelloName is the name the pinned families present (the hello
+	// switch, specs/relay-v1.7.0.md §5): the relay's site name when the
+	// publisher turned it on, empty for the address. It is the
+	// publisher's choice, never the relay's, so no source but the caller
+	// sets it (Overlay and PreferRelay keep it as it is).
+	HelloName string
 }
 
 // EndpointMaterialFromRecord reads what the OperatorRecord knows.
@@ -83,6 +89,7 @@ func EndpointMaterialFromParams(p ClientConnParams) EndpointMaterial {
 		TLSCertPEM:       p.TLSCertPEM,
 		SSMethod:         p.SSMethod,
 		SSServerKey:      bundle.SSServerKey(p.SSPassword),
+		HelloName:        p.HelloName,
 	}
 }
 
@@ -223,10 +230,16 @@ func endpointFor(family string, port int, m EndpointMaterial) (*bundle.Endpoint,
 		}
 		ep.TLSSPKISHA256 = pin
 		if family != string(bundle.TransportNaive) {
-			// The pinned families are minted with the address as the
-			// TLS name (pinnedTLSOpts); commit to it so a rewritten SNI
-			// is refused too.
+			// The pinned families are minted with the hello name as the
+			// TLS name (pinnedTLSOpts, ClientConnParams.helloName): the
+			// site name when the switch is on, else the address. Commit
+			// to it so a rewritten SNI is refused too. Old phones merge
+			// this member and refuse an outbound that differs
+			// (bundle/go/importer/compat_hello_test.go).
 			ep.ServerName = server
+			if h := strings.TrimSpace(m.HelloName); h != "" {
+				ep.ServerName = h
+			}
 		}
 	}
 	if err := ep.Validate(family); err != nil {

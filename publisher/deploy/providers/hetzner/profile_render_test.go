@@ -19,9 +19,19 @@ import (
 // NOT shipped (sing-box FATALs "missing users" on an empty naive
 // inbound); the mgmt service creates it with its first recipient.
 func TestDefaultSingBoxConfigStructure(t *testing.T) {
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(defaultSingBoxConfig("iran-default", "mirror.example.net")), &doc); err != nil {
+	// hysteria2 is opt-in since wave 3 (DEC-HY2), so the default relay
+	// starts with vless-in alone; a relay that opts into hysteria2 gets
+	// hy2-in beside it, checked below.
+	var def map[string]any
+	if err := json.Unmarshal([]byte(defaultSingBoxConfig("iran-default", "mirror.example.net")), &def); err != nil {
 		t.Fatalf("defaultSingBoxConfig is not valid JSON: %v", err)
+	}
+	if in, _ := def["inbounds"].([]any); len(in) != 1 {
+		t.Fatalf("default relay: want 1 inbound (vless-in), got %d", len(in))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(singBoxConfigForFamilies("mirror.example.net", []string{"vless-reality", "hysteria2"})), &doc); err != nil {
+		t.Fatalf("singBoxConfigForFamilies is not valid JSON: %v", err)
 	}
 
 	inbounds, _ := doc["inbounds"].([]any)
@@ -417,21 +427,25 @@ func TestProvision_NarrowFamilySetLeavesNothingElseOpen(t *testing.T) {
 		t.Errorf("/etc/daal/cover-sni = %q on a relay with no REALITY inbound", v)
 	}
 
-	// And a default relay still gets all four, and says so.
+	// And a default relay gets the three default families, and says
+	// so. hysteria2 is opt-in since wave 3 (DEC-HY2): no 443/udp.
 	f2 := newFake()
 	rec2, err := New(f2).Provision(context.Background(), seededOpts(0x22))
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	if got := f2.fwExtraPorts[rec2.ServerID]; len(got) != 4 {
-		t.Errorf("default relay cloud firewall ports = %+v, want the four default families'", got)
+	if got := f2.fwExtraPorts[rec2.ServerID]; len(got) != 3 {
+		t.Errorf("default relay cloud firewall ports = %+v, want the three default families'", got)
 	}
-	if fams, _ := fileFromCloudInit(t, f2.lastUserData, "/etc/daal/families"); len(strings.Fields(fams)) != 4 {
-		t.Errorf("default relay /etc/daal/families = %q, want four names", fams)
+	if fams, _ := fileFromCloudInit(t, f2.lastUserData, "/etc/daal/families"); fams != "vless-reality\nwebsocket-tls\nnaive" {
+		t.Errorf("default relay /etc/daal/families = %q, want the three default names", fams)
 	}
-	for _, w := range []string{"run ufw allow 443/tcp", "run ufw allow 443/udp", "run ufw allow 8444/tcp", "run ufw allow 8445/tcp"} {
+	for _, w := range []string{"run ufw allow 443/tcp", "run ufw allow 8444/tcp", "run ufw allow 8445/tcp"} {
 		if !strings.Contains(f2.lastUserData, w) {
 			t.Errorf("default relay cloud-init is missing %q", w)
 		}
+	}
+	if strings.Contains(f2.lastUserData, "run ufw allow 443/udp") {
+		t.Errorf("default relay opens 443/udp; hysteria2 is opt-in")
 	}
 }

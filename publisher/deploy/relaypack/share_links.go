@@ -179,7 +179,7 @@ func ShareLinksForRecipient(sbp []byte, p ClientConnParams, labelPrefix string) 
 		if port == 0 {
 			port = defaultClientPort(family)
 		}
-		ob, err := ClientOutboundForFamily(family, port, p)
+		ob, err := ClientOutboundForFamily(family, port, withSignedHello(route, p))
 		if err != nil {
 			leave(family, LeftOutMissingMaterial,
 				"this person's key for this way is not known here")

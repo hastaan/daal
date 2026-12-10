@@ -1,5 +1,7 @@
 package cloudinit
 
+import "strings"
+
 // Pinned artefact manifests. The boot-time verifier shim
 // (shim.sh.tmpl) downloads each artefact from the listed mirrors,
 // verifies SHA-256 against `Sha256`, then verifies the Ed25519
@@ -153,6 +155,54 @@ package cloudinit
 // since relay-v1.5.1 — and re-run the provisioner-vs-client cross-check
 // (publisher/deploy/providers/hetzner/cover_sni_singbox_test.go).
 
+// WHERE THE PROGRAMS ARE DOWNLOADED FROM (specs/relay-v1.7.0.md §11).
+//
+// Every download address of every pinned artefact is built by
+// mirrorsFor from the three settings below, so moving the repository or
+// adding a host is a change of one constant, not of ten addresses. The
+// box checks each file's SHA-256 and its Ed25519 signature against
+// release.pub whatever host served it (shim.sh.tmpl), so a host is
+// trusted for availability only and a hostile one can only fail.
+//
+// tools/release/pin-bump.py rewrites these constants (--tag, --repo,
+// --second-host) together with the hashes and signatures below.
+
+// ReleaseRepo is the one place the repository holding the relay
+// releases is named ("owner/name" on github.com).
+const ReleaseRepo = "hastaan/daal"
+
+// SecondHost is a download address pattern on a host that is NOT
+// GitHub, with {tag} and {file} in it, for example
+// "https://dl.example.org/{tag}/{file}". Empty until the owner chooses
+// the host and uploads the same files there (backlog REL-MIRROR); while
+// it is empty every artefact has exactly the two GitHub addresses it
+// always had, byte for byte.
+const SecondHost = ""
+
+// PinnedRelayRelease is the release tag the hashes below were built
+// for. The helper compares a relay's stated release with it (the
+// health report's `relay.older`).
+const PinnedRelayRelease = "relay-v1.6.0"
+
+// mirrorsFor lists the download addresses of one release file, in the
+// order the box tries them: the GitHub release tag, the GitHub mirror
+// tag, then SecondHost when it is set.
+func mirrorsFor(tag, file string) []string {
+	return mirrorsWith(ReleaseRepo, SecondHost, tag, file)
+}
+
+func mirrorsWith(repo, second, tag, file string) []string {
+	base := "https://github.com/" + repo + "/releases/download/"
+	out := []string{
+		base + tag + "/" + file,
+		base + tag + "-mirror/" + file,
+	}
+	if second != "" {
+		out = append(out, strings.NewReplacer("{tag}", tag, "{file}", file).Replace(second))
+	}
+	return out
+}
+
 // Artifact is one pinned binary the box fetches and installs.
 type Artifact struct {
 	Name      string   `json:"name"`       // versioned release name (e.g. "sing-box-1.10.0-linux-amd64")
@@ -176,20 +226,14 @@ var V15Artifacts = ArtifactManifest{
 			InstallAs: "sing-box",
 			Sha256:    "989e848637725005fdac7f1d3fa3d6eeb16992c5e0a68789da96b6b3fde06ea2",
 			SigHex:    "ff5ba04d6dddee1bd3350cccb828f366efc6f95d5b73ea98f49679001a45be543810fbfeb3c9d0737b12e0dd3fb050c48b7d629278d74bd0f9e4a4a1630eb10a",
-			Mirrors: []string{
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/sing-box-1.13.12-linux-amd64",
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/sing-box-1.13.12-linux-amd64",
-			},
+			Mirrors:   mirrorsFor(PinnedRelayRelease, "sing-box-1.13.12-linux-amd64"),
 		},
 		{
 			Name:      "daal-relay-health-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-health",
 			Sha256:    "9c480da22a7a6c343f47a579001154859a7c511c2c1e437657b9b279c308301f",
 			SigHex:    "eb62d3bbf5f4239647a2c3fc251b9beb0847a7a7c0348a57d5b74b67e6fdc8a69b586e61d15b6c9e9306e2ed44f014869189c5454376d91dc0e0756ce073c70e",
-			Mirrors: []string{
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/daal-relay-health-0.1.0-linux-amd64",
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/daal-relay-health-0.1.0-linux-amd64",
-			},
+			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-health-0.1.0-linux-amd64"),
 		},
 	},
 }
@@ -202,30 +246,21 @@ var V2Artifacts = ArtifactManifest{
 			InstallAs: "sing-box",
 			Sha256:    "989e848637725005fdac7f1d3fa3d6eeb16992c5e0a68789da96b6b3fde06ea2",
 			SigHex:    "ff5ba04d6dddee1bd3350cccb828f366efc6f95d5b73ea98f49679001a45be543810fbfeb3c9d0737b12e0dd3fb050c48b7d629278d74bd0f9e4a4a1630eb10a",
-			Mirrors: []string{
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/sing-box-1.13.12-linux-amd64",
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/sing-box-1.13.12-linux-amd64",
-			},
+			Mirrors:   mirrorsFor(PinnedRelayRelease, "sing-box-1.13.12-linux-amd64"),
 		},
 		{
 			Name:      "daal-relay-health-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-health",
 			Sha256:    "9c480da22a7a6c343f47a579001154859a7c511c2c1e437657b9b279c308301f",
 			SigHex:    "eb62d3bbf5f4239647a2c3fc251b9beb0847a7a7c0348a57d5b74b67e6fdc8a69b586e61d15b6c9e9306e2ed44f014869189c5454376d91dc0e0756ce073c70e",
-			Mirrors: []string{
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/daal-relay-health-0.1.0-linux-amd64",
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/daal-relay-health-0.1.0-linux-amd64",
-			},
+			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-health-0.1.0-linux-amd64"),
 		},
 		{
 			Name:      "daal-relay-mgmt-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-mgmt",
 			Sha256:    "73f84c2668c396bbcb9eb656454327e17ce11d1ab7b42a265cc211f20669bee1",
 			SigHex:    "90a6b6a074f5ec0b3b0b6c0a3a43c861a71c6891e764870cbebe9b9075a98180c75ab6226150301b0881c1c955b355f83d5bfb5258fb6149e8e99d7440a69d04",
-			Mirrors: []string{
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/daal-relay-mgmt-0.1.0-linux-amd64",
-				"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/daal-relay-mgmt-0.1.0-linux-amd64",
-			},
+			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-mgmt-0.1.0-linux-amd64"),
 		},
 	},
 }

@@ -34,6 +34,13 @@ type WayResult struct {
 	UDP    bool   `json:"udp"`
 	State  string `json:"state"`
 	Error  string `json:"error"`
+	// CertNotAfterUnix is when the relay's own certificate ends, read
+	// from the leaf this probe was served. Set only when the leaf's key
+	// is the relay's pinned key: a date from any other certificate (an
+	// impostor on the address, or no pin to compare with) says nothing
+	// about this relay. It works for relays of every release, because
+	// it comes from the handshake (specs/relay-v1.7.0.md §12).
+	CertNotAfterUnix int64 `json:"cert_not_after_unix,omitempty"`
 }
 
 // WayProbeOpts are the relay-specific expectations of a probe.
@@ -78,25 +85,25 @@ func ProbeWays(ctx context.Context, ip net.IP, ways []Way, opts WayProbeOpts) []
 		case ip == nil || ip.IsUnspecified():
 			r.State, r.Error = WayNoAnswer, "the relay has no address on record"
 		default:
-			r.State, r.Error = probeTCP(ctx, ip, w, opts)
+			r.State, r.Error, r.CertNotAfterUnix = probeTCP(ctx, ip, w, opts)
 		}
 		out = append(out, r)
 	}
 	return out
 }
 
-func probeTCP(ctx context.Context, ip net.IP, w Way, opts WayProbeOpts) (string, string) {
+func probeTCP(ctx context.Context, ip net.IP, w Way, opts WayProbeOpts) (state, errText string, notAfterUnix int64) {
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(w.Port))
 	dctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 	var d net.Dialer
 	conn, err := d.DialContext(dctx, "tcp", addr)
 	if err != nil {
-		return WayNoAnswer, err.Error()
+		return WayNoAnswer, err.Error(), 0
 	}
 	defer conn.Close()
 	if w.Family != "vless-reality" && !pinnedTLSFamilies[w.Family] {
-		return WayAnswers, ""
+		return WayAnswers, "", 0
 	}
 	_ = conn.SetDeadline(time.Now().Add(opts.Timeout))
 	cfg := &tls.Config{InsecureSkipVerify: true} //nolint:gosec // identity is checked by pin below, or not at all (REALITY serves the cover host's certificate)
@@ -105,20 +112,21 @@ func probeTCP(ctx context.Context, ip net.IP, w Way, opts WayProbeOpts) (string,
 	}
 	tc := tls.Client(conn, cfg)
 	if err := tc.HandshakeContext(dctx); err != nil {
-		return WayNoAnswer, err.Error()
+		return WayNoAnswer, err.Error(), 0
 	}
 	if w.Family == "vless-reality" || strings.TrimSpace(opts.CertPin) == "" {
-		return WayAnswers, ""
+		return WayAnswers, "", 0
 	}
 	certs := tc.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
-		return WayWrongServer, "no certificate presented"
+		return WayWrongServer, "no certificate presented", 0
 	}
 	sum := sha256.Sum256(certs[0].RawSubjectPublicKeyInfo)
 	if pinMatches(opts.CertPin, sum[:]) {
-		return WayAnswers, ""
+		// The pinned leaf: its end date is this relay's.
+		return WayAnswers, "", certs[0].NotAfter.Unix()
 	}
-	return WayWrongServer, "certificate key " + base64.StdEncoding.EncodeToString(sum[:]) + " is not the relay's " + opts.CertPin
+	return WayWrongServer, "certificate key " + base64.StdEncoding.EncodeToString(sum[:]) + " is not the relay's " + opts.CertPin, 0
 }
 
 // pinMatches accepts the pin in base64 (the record's and the identity's

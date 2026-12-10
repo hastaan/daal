@@ -104,9 +104,12 @@ fi
 # standby add or remove would fail and every note failure would read as
 # "may have been written". Each must still be in the Go source, so a
 # rename here cannot leave the check passing on nothing.
-MARKERS=(tag_tried keep-fip-id)
+# Wave 3 markers: --hello-name on bind-and-sign, its refusal code, and
+# the relay record's site_name. A helper built before wave 3 lacks all
+# three and would fail every signing with the site-name switch.
+MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name)
 for m in "${MARKERS[@]}"; do
-    if ! grep -rqF -- "\"$m" publisher/deploy/cli publisher/deploy/freshness --include='*.go'; then
+    if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider; then
         echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2
         exit 1
     fi
@@ -147,7 +150,7 @@ for so in "${SOS[@]}"; do
     fi
     for m in "${MARKERS[@]}"; do
         if ! grep -a -F -q -- "$m" "$so"; then
-            echo "[check-deploy-so-manifest] FAIL: $so has no $m (built before wave 2). Rebuild it with tools/build-deploy-android.sh"
+            echo "[check-deploy-so-manifest] FAIL: $so has no $m (an older helper). Rebuild it with tools/build-deploy-android.sh"
             missing=$((missing + 1))
         fi
     done
@@ -164,10 +167,10 @@ for so in "${SOS[@]}"; do
         fi
     done
     if [ "$missing" -ne 0 ]; then
-        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins or verbs absent)"
+        echo "[check-deploy-so-manifest]   -> $so is STALE ($missing problem(s): pins, verbs or markers absent)"
         violations=$((violations + 1))
     else
-        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins, all ${#VERBS[@]} verbs and the wave 2 markers"
+        echo "[check-deploy-so-manifest] OK: $so carries all ${#PINS[@]} pins, all ${#VERBS[@]} verbs and the ${#MARKERS[@]} markers"
     fi
 done
 

@@ -350,6 +350,16 @@ export interface FakeShell {
     /** `missing` (CALM-TEXT, publisher-daily): two people and the file
      *  for everyone are not on the server (the renew banner shows). */
     health?: 'good' | 'way_failing' | 'unreachable' | 'missing';
+    /** CERT-90D: the relay's own certificate (`soon`: 12 days left and
+     *  it does not renew; `ended`: the date has passed; `renews`: 80
+     *  days left and the relay renews it). Absent: the check did not see
+     *  it (an older shell). */
+    cert?: 'soon' | 'ended' | 'renews';
+    /** M-NO-UPGRADE: the relay runs older relay software. */
+    olderRelay?: boolean;
+    /** NAME-HELLO: the relay was built with a site name, and the switch
+     *  is `on` or `off`; `fails`: on, and changing it fails. */
+    siteName?: 'on' | 'off' | 'fails';
     /** PB-1: Baba was restored from a backup and waits for an answer. */
     waiting?: boolean;
     /** PB-2: the relay lets in someone this phone has no row for. */
@@ -2004,6 +2014,63 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-more',
             title: 'Relay page · the ⋯ menu',
         }, { steps: [...OPEN_RELAY, { click: 'btn:relay-more' }] }),
+    // Wave 3, lane 3C.
+    ...pub(
+        {
+            id: 'pub-relay-cert-soon',
+            title: 'Relay page · the certificate ends in 12 days, with «Change the disguise» (files update themselves)',
+        }, { cert: 'soon', params: { mirrors: '2' }, steps: OPEN_RELAY }),
+    ...pub(
+        {
+            id: 'pub-relay-cert-soon-no-refresh',
+            title: 'Relay page · the certificate ends in 12 days, files cannot update themselves: no button, Details names the disguise change',
+        }, { cert: 'soon', steps: [...OPEN_RELAY, { click: 'btn:health-details' }, { sleep: 200 }] }),
+    ...pub(
+        {
+            id: 'pub-relay-cert-ended',
+            title: 'Relay page · the certificate has ended, Details open',
+        }, { cert: 'ended', steps: [...OPEN_RELAY, { click: 'btn:health-details' }, { sleep: 200 }] }),
+    ...pub(
+        {
+            id: 'pub-relay-cert-renews',
+            title: 'Relay page · a relay that renews its certificate: nothing on the card, Details open',
+        }, { cert: 'renews', steps: [...OPEN_RELAY, { click: 'btn:health-details' }, { sleep: 200 }] }),
+    ...pub(
+        {
+            id: 'pub-relay-older',
+            title: 'Relay page · older relay software, Details open',
+        }, { olderRelay: true, cert: 'renews', steps: [...OPEN_RELAY, { click: 'btn:health-details' }, { sleep: 200 }] }),
+    ...pub(
+        {
+            id: 'pub-relay-more-sitename',
+            title: 'Relay page · the ⋯ menu of a relay with a site name',
+        }, { siteName: 'on', steps: [...OPEN_RELAY, { click: 'btn:relay-more' }] }),
+    ...pub(
+        {
+            id: 'pub-sitename-on',
+            title: 'Relay page · ⋯ → Site name, on',
+        }, { siteName: 'on', steps: [...OPEN_RELAY, ...relayMenu('site-name')] }),
+    ...pub(
+        {
+            id: 'pub-sitename-off',
+            title: 'Relay page · ⋯ → Site name, off',
+        }, { siteName: 'off', steps: [...OPEN_RELAY, ...relayMenu('site-name')] }),
+    ...pub(
+        {
+            id: 'pub-sitename-done',
+            title: 'Relay page · ⋯ → Site name, just turned off',
+        }, {
+        siteName: 'on',
+        steps: [...OPEN_RELAY, ...relayMenu('site-name'), { click: 'btn:site-name-off' }, { waitFor: 'css:[data-testid="site-name-done"]' }],
+    }),
+    ...pub(
+        {
+            id: 'pub-sitename-failed',
+            title: 'Relay page · ⋯ → Site name, the change failed',
+        }, {
+        siteName: 'fails',
+        steps: [...OPEN_RELAY, ...relayMenu('site-name'), { click: 'btn:site-name-off' }, { waitFor: 'css:[data-testid="site-name-failed"]' }],
+    }),
     ...pub(
         {
             id: 'pub-relay-everyone',

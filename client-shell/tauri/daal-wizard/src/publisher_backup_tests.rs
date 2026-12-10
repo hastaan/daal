@@ -2168,6 +2168,61 @@ fn an_empty_addon_ledger_leaves_the_digest_as_it_was_and_a_row_changes_it() {
     assert_ne!(state_digest(&a.ctx).unwrap(), with_empty);
 }
 
+/// V022: the hello switch. Updating the app keeps an up-to-date backup
+/// up to date while nobody turned the switch off; turning it off is a
+/// change a backup must carry; a backup from before the column restores
+/// with the switch on.
+#[test]
+fn the_hello_switch_counts_only_once_it_is_turned_off_and_old_backups_restore_it_on() {
+    let a = phone();
+    let pop = populate(&a);
+    let mut snap = collect_state(&a.ctx, SecretMode::Lenient).unwrap();
+    let with_column = digest_of(&snap);
+    // The same state as a V021 phone saw it: no hello_name column.
+    let ops = snap.tables.get_mut("operators").unwrap();
+    let i = ops.columns.iter().position(|c| c == "hello_name").expect("V022 column dumped");
+    ops.columns.remove(i);
+    for r in &mut ops.rows {
+        r.remove(i);
+    }
+    assert_eq!(digest_of(&snap), with_column, "an app update alone does not make the backup stale");
+
+    let words = set_words(&a);
+    let file_on = std::fs::read(make(&a)).unwrap();
+    a.ctx.db.set_hello_name(pop.live, false).unwrap();
+    assert_ne!(state_digest(&a.ctx).unwrap(), with_column, "turning it off is a change");
+    assert!(backup_status(&a.ctx).unwrap().stale);
+    let file_off = make(&a);
+
+    // A backup made with the switch off brings it back off.
+    let b = phone();
+    crate::recipient_identity::get_or_create(&b.ctx).unwrap();
+    let path = carry(&file_off, &b);
+    backup_restore(&b.ctx, &path, &words, None).unwrap();
+    assert!(!b.ctx.db.hello_name(pop.live).unwrap());
+
+    // What a V021 build wrote: no hello_name column, schema 21.
+    let e = entropy(&a);
+    let h = parse_header(&file_on).unwrap();
+    let pt = decrypt_with(&file_on, &h, &e).unwrap();
+    let mut v: Value = serde_json::from_slice(&pt).unwrap();
+    let t = v["tables"]["operators"].as_object_mut().unwrap();
+    let cols: Vec<String> = t["columns"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+    let i = cols.iter().position(|c| c == "hello_name").unwrap();
+    t["columns"].as_array_mut().unwrap().remove(i);
+    for r in t["rows"].as_array_mut().unwrap() {
+        r.as_array_mut().unwrap().remove(i);
+    }
+    v["db_schema_version"] = json!(21);
+    let old = seal(&e, &serde_json::to_vec(&v).unwrap(), make_params()).unwrap();
+    let c = phone();
+    crate::recipient_identity::get_or_create(&c.ctx).unwrap();
+    let path = c.dir.path().join("v021.daalbackup");
+    std::fs::write(&path, &old).unwrap();
+    backup_restore(&c.ctx, &path, &words, None).unwrap();
+    assert!(c.ctx.db.hello_name(pop.live).unwrap(), "a backup from before the switch restores it on");
+}
+
 #[test]
 fn a_backup_made_before_the_addon_ledger_restores() {
     let a = phone();

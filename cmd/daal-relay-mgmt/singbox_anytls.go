@@ -49,8 +49,9 @@
 // So each relay generates its own at the moment it first creates the
 // inbound, and keeps it in its sing-box config, exactly as it keeps its
 // ws path. Rotating it later is free by the same in-band mechanism (no
-// pack is invalidated, no recipient needs anything re-sent) — that is
-// worth wiring into /rotate-tls and is NOT wired here.
+// pack is invalidated, no recipient needs anything re-sent), so every
+// /rotate-tls that changes something draws a new one
+// (redrawAnyTLSPadding, relay-v1.7.0).
 //
 // HONEST LIMIT ON WHAT THE PER-RELAY SCHEME BUYS. The very first record
 // a client ever sends to a relay is padded from the client's own
@@ -181,6 +182,56 @@ func appendAnyTLSUser(doc map[string]any, c userCreds) error {
 	inbounds, _ := doc["inbounds"].([]any)
 	doc["inbounds"] = append(inbounds, inbound)
 	return nil
+}
+
+// redrawAnyTLSPadding gives anytls-in a new padding scheme and reports
+// whether it did. No anytls-in, nothing to do.
+//
+// WHY ON /rotate-tls. One padding shape for a relay's whole life is a
+// fingerprint that never moves. /rotate-tls is the publisher's "this
+// relay has been noticed" button, so it changes this too. The scheme
+// reaches clients in band (the settings exchange above), so no phone
+// needs a new file. The caller commits it with the rest of the rotation,
+// and the rotation's rollback puts the old scheme back with the rest.
+//
+// The new scheme is drawn again if it comes out equal to the old one,
+// a few times at most, so "anytls_padding" in changed is true.
+func redrawAnyTLSPadding(doc map[string]any) (bool, error) {
+	in := findInboundByTag(doc, tagAnyTLS)
+	if in == nil {
+		return false, nil
+	}
+	old := paddingSchemeKey(in["padding_scheme"])
+	for i := 0; i < 8; i++ {
+		scheme, err := generatePaddingScheme()
+		if err != nil {
+			return false, fmt.Errorf("anytls: padding scheme: %w", err)
+		}
+		if paddingSchemeKey(scheme) == old {
+			continue
+		}
+		in["padding_scheme"] = scheme
+		return true, nil
+	}
+	return false, nil
+}
+
+// paddingSchemeKey turns a padding scheme, as written ([]string) or as
+// read back from JSON ([]any), into one comparable string.
+func paddingSchemeKey(v any) string {
+	var lines []string
+	switch t := v.(type) {
+	case []string:
+		lines = t
+	case []any:
+		for _, x := range t {
+			s, _ := x.(string)
+			lines = append(lines, s)
+		}
+	case string:
+		lines = []string{t}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // removeAnyTLSUser removes the recipient from anytls-in, dropping the

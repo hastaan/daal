@@ -792,8 +792,13 @@ func tuicUserPresent(path, name string) bool {
 // on the one shared port, so every recipient rides one inbound and is
 // told apart by UUID (exactly like vless-in); they also share one ws
 // path, fixed by the first recipient (see addUserToSingbox). Idempotent.
+//
+// Every call also heals ws-in's TLS block (healWSInboundTLS): the ALPN
+// list, and on a relay with a site name, the name.
 func appendWSUser(doc map[string]any, c userCreds) error {
+	site, hasSite := readSiteName()
 	if in := findInboundByTag(doc, tagWS); in != nil {
+		healWSInboundTLS(in, site, hasSite)
 		users, _ := in["users"].([]any)
 		for _, raw := range users {
 			u, _ := raw.(map[string]any)
@@ -807,10 +812,14 @@ func appendWSUser(doc map[string]any, c userCreds) error {
 		})
 		return nil
 	}
-	// First ws recipient: create the shared inbound. Mirror the shared
-	// TLS SNI from vless-in.
+	// First ws recipient: create the shared inbound. On a relay with a
+	// site name the TLS name is that (sitename.go): the certificate names
+	// it and nothing else, and the cover host belongs to 443 alone.
+	// Otherwise mirror the shared TLS SNI from vless-in, as before.
 	sni := ""
-	if vl := findInboundByTag(doc, tagVLESS); vl != nil {
+	if hasSite {
+		sni = site
+	} else if vl := findInboundByTag(doc, tagVLESS); vl != nil {
 		if t, _ := vl["tls"].(map[string]any); t != nil {
 			if s, _ := t["server_name"].(string); s != "" {
 				sni = s
@@ -838,11 +847,41 @@ func appendWSUser(doc map[string]any, c userCreds) error {
 			"server_name":      sni,
 			"certificate_path": tlsCertPath,
 			"key_path":         tlsKeyPath,
+			"alpn":             append([]any(nil), wsALPN...),
 		},
 	}
 	inbounds, _ := doc["inbounds"].([]any)
 	doc["inbounds"] = append(inbounds, inbound)
 	return nil
+}
+
+// wsALPN is ws-in's server ALPN list (WS-FACE, PROBER-S-2). Without it
+// the WebSocket port negotiates no protocol at all, which an ordinary
+// web server never does: a prober that offers h2 and http/1.1 and gets
+// neither back has found a bare proxy. http/1.1 is what every Daal ws
+// client already offers (sing-box's ws transport sets it when the
+// outbound names none), so the server choosing it changes nothing for a
+// phone of any age. h2 is not offered: the ws transport cannot run over
+// it.
+var wsALPN = []any{"http/1.1"}
+
+// healWSInboundTLS sets ws-in's ALPN list when it has none, and on a
+// relay with a site name makes the TLS name the site name. It runs on
+// every ws user add, so an inbound made by an older program is healed by
+// the next provision. An ALPN list somebody set is left alone.
+func healWSInboundTLS(in map[string]any, site string, hasSite bool) {
+	tls, _ := in["tls"].(map[string]any)
+	if tls == nil {
+		return
+	}
+	if cur, ok := tls["alpn"].([]any); !ok || len(cur) == 0 {
+		tls["alpn"] = append([]any(nil), wsALPN...)
+	}
+	if hasSite {
+		if cur, _ := tls["server_name"].(string); cur != site {
+			tls["server_name"] = site
+		}
+	}
 }
 
 // removeWSUser removes the recipient from the shared ws-in inbound,
@@ -926,7 +965,7 @@ func loadSingboxDoc(path string) (map[string]any, error) {
 		// REALITY inbound whose advertised name and handshake dest are set
 		// independently is the exact mismatch the design forbids.
 		body = []byte(`{
-  "log": {"level": "info"},
+  "log": {"level": "fatal", "timestamp": false},
   "inbounds": [
     {"type":"vless","tag":"` + tagVLESS + `","listen":"0.0.0.0","listen_port":443,
      "users":[],
@@ -947,6 +986,7 @@ func loadSingboxDoc(path string) (map[string]any, error) {
 }
 
 func writeSingboxDoc(path string, doc map[string]any, validate func(string) error) error {
+	healLogLevel(doc)
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
@@ -965,4 +1005,45 @@ func writeSingboxDoc(path string, doc map[string]any, validate func(string) erro
 		}
 	}
 	return os.Rename(tmp, path)
+}
+
+// singboxLogLevel is the only level a relay runs sing-box at
+// (RELAY-LOGS, specs/relay-v1.7.0.md §9). sing-box 1.13.12 writes the
+// client's source address at info ("inbound connection from") and again
+// at error ("process connection from") in many protocols, so error
+// still leaks; at info it also writes the person's name in the user
+// table and every destination. fatal keeps nothing a seized relay could
+// give away.
+const singboxLogLevel = "fatal"
+
+// leakyLogLevels are the levels healLogLevel replaces: every level that
+// includes error lines, because those carry source addresses too. An
+// empty level is sing-box's default, info.
+var leakyLogLevels = map[string]bool{
+	"": true, "trace": true, "debug": true, "info": true, "warn": true, "error": true,
+}
+
+// healLogLevel sets sing-box's log level to fatal when the config has no
+// log block, or one at a level that writes client addresses. It runs on
+// every rewrite of the config by this program. A box that runs this
+// program was built from the relay-v1.7.0 first-boot file, which already
+// says fatal, so this is a repair, not a change of policy. "panic" (even
+// quieter) is kept, and so is a disabled log.
+func healLogLevel(doc map[string]any) {
+	if doc == nil {
+		return
+	}
+	lg, _ := doc["log"].(map[string]any)
+	if lg == nil {
+		doc["log"] = map[string]any{"level": singboxLogLevel, "timestamp": false}
+		return
+	}
+	if disabled, _ := lg["disabled"].(bool); disabled {
+		return
+	}
+	lvl, _ := lg["level"].(string)
+	if leakyLogLevels[lvl] {
+		lg["level"] = singboxLogLevel
+	}
+	lg["timestamp"] = false
 }

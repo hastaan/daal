@@ -116,6 +116,7 @@ type World struct {
 	ipsInUse map[string]bool
 
 	holdHealth     bool
+	relayRelease   string // SetRelayRelease: what boxes built from now on run
 	failFIPDeletes int
 	cfFetches      int
 	created        int
@@ -126,6 +127,8 @@ type World struct {
 
 	gh      *gittagtest.Fake
 	ghCalls []string
+
+	attacker *Attacker // attacker.go (TW-15c); nil = no machine in the middle
 }
 
 type server struct {
@@ -136,15 +139,22 @@ type server struct {
 
 // box is what runs on one server: re-created by every rebuild.
 type box struct {
-	ip          string
-	healthToken string
-	mgmtPub     ed25519.PublicKey
-	mgmtPort    int
-	mgmtFP      string // hex sha256 of the management cert DER
-	dataPin     string // base64 sha256 of the data-plane SPKI
-	dataCertPEM string
-	ssKey       string // the box-wide shadowsocks-2022 key
-	families    []string
+	ip           string
+	healthToken  string
+	mgmtPub      ed25519.PublicKey
+	mgmtPort     int
+	mgmtFP       string // hex sha256 of the management cert DER
+	dataPin      string // base64 sha256 of the data-plane SPKI
+	dataCertPEM  string
+	dataNotAfter time.Time
+	ssKey        string // the box-wide shadowsocks-2022 key
+	families     []string
+	// release is the relay release the box's management program was
+	// built for ("" = relay-v1.6.0 or older, which states none of the
+	// wave 3 members); siteName is what the first-boot file wrote to
+	// /etc/daal/site-name.
+	release  string
+	siteName string
 
 	mu        sync.Mutex
 	users     map[string]int
@@ -756,6 +766,7 @@ var (
 	reHealthToken = regexp.MustCompile(`"one_time_token":\s*"([^"]+)"`)
 	reMgmtPub     = regexp.MustCompile(`(?s)path: /etc/daal/mgmt/pubkey.*?content: \|\s*\n\s*([0-9a-fA-F]{64})`)
 	reMgmtPort    = regexp.MustCompile(`(?s)path: /etc/daal/mgmt/port.*?content: \|\s*\n\s*([0-9]+)`)
+	reSiteName    = regexp.MustCompile(`(?s)path: /etc/daal/site-name.*?content: \|\s*\n\s*([a-z0-9.-]+)`)
 )
 
 // boot builds a box from the user-data the product sent, the way
@@ -776,7 +787,11 @@ func (w *World) boot(ip, userData string) (*box, error) {
 		return nil, errors.New("user-data carries no management port")
 	}
 	port, _ := strconv.Atoi(portM[1])
-	b := &box{ip: ip, healthToken: m[1], mgmtPub: ed25519.PublicKey(pub), mgmtPort: port, users: map[string]int{}, families: w.Families}
+	b := &box{ip: ip, healthToken: m[1], mgmtPub: ed25519.PublicKey(pub), mgmtPort: port, users: map[string]int{}, families: w.Families,
+		release: w.relayRelease}
+	if sm := reSiteName.FindStringSubmatch(userData); sm != nil {
+		b.siteName = sm[1]
+	}
 
 	mgmtCert, mgmtDER, err := selfSigned("daal-relay-mgmt")
 	if err != nil {
@@ -789,6 +804,7 @@ func (w *World) boot(ip, userData string) (*box, error) {
 		return nil, err
 	}
 	leaf, _ := x509.ParseCertificate(dataDER)
+	b.dataNotAfter = leaf.NotAfter
 	spki := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
 	b.dataPin = base64.StdEncoding.EncodeToString(spki[:])
 	b.dataCertPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: dataDER}))
@@ -798,8 +814,16 @@ func (w *World) boot(ip, userData string) (*box, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := b.listen("9876", func(ln net.Listener) { _ = (&http.Server{Handler: hh}).Serve(ln) }); err != nil {
+	if err := b.listen("9876", func(ln net.Listener) { _ = (&http.Server{Handler: w.forgeHealth(hh)}).Serve(ln) }); err != nil {
 		return nil, err
+	}
+	// boot runs under w.mu (a cloud call), so the attacker is read here
+	// without taking it again.
+	if a := w.attacker; a != nil && a.SSHPort > 0 {
+		if err := w.attackBox(b, a); err != nil {
+			b.stop()
+			return nil, err
+		}
 	}
 	ml, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
@@ -913,9 +937,17 @@ func (b *box) mgmtHandler() http.Handler {
 		for _, f := range b.families {
 			fams = append(fams, mgmt.RelayIdentityFamily{Family: f, Port: relayports.For(f).Port, Listening: true})
 		}
-		writeJSON(rw, 200, mgmt.RelayIdentity{IdentityVersion: mgmt.IdentityVersion, TLSCertSHA256: b.dataPin,
+		id := mgmt.RelayIdentity{IdentityVersion: mgmt.IdentityVersion, TLSCertSHA256: b.dataPin,
 			SSMethod: ssMethod, SSServerKeySHA256: bundle.SSServerKeyDigest(b.ssKey),
-			Families: fams, PendingFamilies: []string{}, GeneratedAtUnix: time.Now().Unix()})
+			Families: fams, PendingFamilies: []string{}, GeneratedAtUnix: time.Now().Unix()}
+		if b.release != "" {
+			// A relay-v1.7.0 (or tree) management program also states
+			// these (specs/relay-v1.7.0.md section 4); an older one
+			// sends none of them.
+			id.RelayRelease, id.SiteName = b.release, b.siteName
+			id.TLSCertNotAfterUnix, id.RenewsCert = b.dataNotAfter.Unix(), true
+		}
+		writeJSON(rw, 200, id)
 	}))
 	m.HandleFunc("GET /users/list", auth(func(rw http.ResponseWriter, r *http.Request, _ []byte) {
 		out := []mgmt.UserMeta{}
@@ -1078,6 +1110,14 @@ func (w *World) State() State {
 // running"), as a slow boot does.
 func (w *World) HoldHealth(on bool) { w.mu.Lock(); w.holdHealth = on; w.mu.Unlock() }
 
+// SetRelayRelease sets the relay release the management program of
+// every box built from now on states in /identity: "" (the default) is
+// a relay-v1.6.0 box, which states none of the wave 3 members;
+// "relay-v1.7.0" or "tree" also states relay_release, site_name,
+// tls_cert_not_after_unix and renews_cert. A box keeps what it was
+// built with, as a real one does until it is rebuilt.
+func (w *World) SetRelayRelease(tag string) { w.mu.Lock(); w.relayRelease = tag; w.mu.Unlock() }
+
 // FailFloatingIPDeletes makes the next n releases fail.
 func (w *World) FailFloatingIPDeletes(n int) { w.mu.Lock(); w.failFIPDeletes = n; w.mu.Unlock() }
 
@@ -1220,6 +1260,10 @@ func (w *World) controlHandler() http.Handler {
 	m.HandleFunc("GET /state", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.State()) })
 	m.HandleFunc("POST /hold-health", func(rw http.ResponseWriter, r *http.Request) {
 		w.HoldHealth(r.URL.Query().Get("on") == "1")
+		ok(rw, nil)
+	})
+	m.HandleFunc("POST /relay-release", func(rw http.ResponseWriter, r *http.Request) {
+		w.SetRelayRelease(r.URL.Query().Get("tag"))
 		ok(rw, nil)
 	})
 	m.HandleFunc("POST /fail-fip-deletes", func(rw http.ResponseWriter, r *http.Request) {

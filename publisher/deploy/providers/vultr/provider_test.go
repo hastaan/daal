@@ -112,8 +112,9 @@ func TestProvision_BuildsARealRelay(t *testing.T) {
 	}
 
 	// Candidates come from the profile, with this relay's address.
-	if len(rec.Candidates) != 4 {
-		t.Fatalf("iran-default default-enabled families = %d candidates, want 4: %+v", len(rec.Candidates), rec.Candidates)
+	// Three: hysteria2 is opt-in since wave 3 (DEC-HY2).
+	if len(rec.Candidates) != 3 {
+		t.Fatalf("iran-default default-enabled families = %d candidates, want 3: %+v", len(rec.Candidates), rec.Candidates)
 	}
 	for _, c := range rec.Candidates {
 		if !hasTag(c.PublicRiskTags, "public_ip:78.141.10.5") {
@@ -131,9 +132,16 @@ func TestProvision_FirewallOpensExactlyTheServedPorts(t *testing.T) {
 	_, rec := mustProvision(t, f, mkOpts())
 
 	rules := f.rulesFor(t, rec.ServerID)
-	for _, want := range []string{"v4|tcp|0.0.0.0|0|443", "v6|tcp|::|0|443", "v4|udp|0.0.0.0|0|443", "v6|udp|::|0|443", "v4|tcp|0.0.0.0|0|80"} {
+	for _, want := range []string{"v4|tcp|0.0.0.0|0|443", "v6|tcp|::|0|443", "v4|tcp|0.0.0.0|0|80"} {
 		if !rules[want] {
 			t.Errorf("baseline rule %q missing; have %v", want, keys(rules))
+		}
+	}
+	// hysteria2 is opt-in since wave 3 (DEC-HY2), so 443/udp stays shut
+	// on a default relay: an open port serving nothing is a fingerprint.
+	for _, bad := range []string{"v4|udp|0.0.0.0|0|443", "v6|udp|::|0|443"} {
+		if rules[bad] {
+			t.Errorf("%q is open on a relay that does not serve hysteria2", bad)
 		}
 	}
 	// naive (8444) and websocket-tls (8445) are default-enabled in

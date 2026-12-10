@@ -46,7 +46,14 @@ type RunCtx struct {
 	// and signedPending the families the first signature had to leave
 	// without an endpoint because the relay said their key was not made
 	// yet. Both belong to the app's order of operations at mint.
-	identity      RelayIdentityDoc
+	identity  RelayIdentityDoc
+	artifacts string // the release folder the lab mirror serves (run.sh: dist-release/relay-v1.6.0, or a staged one)
+	// box is which relay programs the box runs (run.sh --box-release):
+	// what decides whether the wave 3 relay checks are judged.
+	box BoxRelease
+	// oldTemplate: the box was set up with the first-boot file of
+	// before wave 3, no site name (run --old-template, old_template.go).
+	oldTemplate   bool
 	signedPending []string
 	// desync: the strategy (JSON) the phone of every Session started
 	// while it is set connects with (op desync). Empty: off.
@@ -58,6 +65,10 @@ type RunCtx struct {
 	cdnWorld bool
 }
 
+// helloOff is run --hello=off: the publisher signs with the hello
+// switch off (Publisher.HelloOff).
+var helloOff bool
+
 func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	repo := fs.String("repo", "", "repository root")
@@ -68,8 +79,11 @@ func cmdRun(args []string) int {
 	opsFlag := fs.String("ops", "", "comma list of publisher ops to run after the matrix (see `wb list`)")
 	artifacts := fs.String("artifacts", "", "release artefact directory the lab mirror serves")
 	override := fs.String("override", "", "name=path[,…]: run a tree build of a box artefact instead of the pinned one")
+	boxRelease := fs.String("box-release", "", "which relay programs the box runs: tree, staged:<tag>, pinned:<tag> or previous:<tag> (run.sh sets it)")
 	timescale := fs.String("timescale", "20", "divide cloud-init's 300 s provisioning window by this")
 	relayFams := fs.String("relay-families", "", "comma list: families the relay is provisioned with (default: the profile's default-enabled families + any opt-in family under test)")
+	oldTemplate := fs.Bool("old-template", false, "the box was set up with no site name, as every relay before wave 3 (run.sh --old-template builds the provisioning helper so); only with --box-release previous:<tag> or pinned:<tag>")
+	hello := fs.String("hello", "on", "the wizard's hello switch: on (its default: bind-and-sign passes the record's site name as --hello-name) or off")
 	shell := fs.Bool("shell", false, "after the run, open a shell inside the world (it dies when you exit)")
 	_ = fs.Parse(args)
 	if fs.NArg() < 1 {
@@ -121,6 +135,26 @@ func cmdRun(args []string) int {
 			return 2
 		}
 		if _, err := scn.ExpectFor(f); err != nil {
+			fmt.Fprintln(os.Stderr, "wb:", err)
+			return 2
+		}
+	}
+	if *hello != "on" && *hello != "off" {
+		fmt.Fprintln(os.Stderr, "wb: --hello wants on or off")
+		return 2
+	}
+	helloOff = *hello == "off"
+	box, err := parseBoxRelease(*boxRelease)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "wb:", err)
+		return 2
+	}
+	if (box.Kind == "tree") != (*override != "") {
+		fmt.Fprintf(os.Stderr, "wb: --box-release=%s does not match --override %q\n", box, *override)
+		return 2
+	}
+	if *oldTemplate {
+		if err := oldTemplateAllowed(box); err != nil {
 			fmt.Fprintln(os.Stderr, "wb:", err)
 			return 2
 		}
@@ -183,9 +217,12 @@ func cmdRun(args []string) int {
 	rc := &RunCtx{Ctx: ctx, P: p, R: res, Scn: scn, Fams: fams, Want: want, Serve: serve, ExplicitFamilies: explicit}
 	rc.cdnWorld = contains(scn.World, "cdn") || contains(ops, "cdn") || contains(ops, "cdn-provision")
 	t0 := time.Now()
-	fmt.Fprintf(res.human, "worldbox: scenario=%s  under test: %s  relay serves: %s  ops: %s  box artefacts: %s\nworldbox: evidence in %s\n",
-		scn.Name, strings.Join(want, ","), strings.Join(serve, ","), strings.Join(ops, ","), got(*override == "", "pinned release", "TREE BUILD "+*override), p.Run)
+	fmt.Fprintf(res.human, "worldbox: scenario=%s  under test: %s  relay serves: %s  ops: %s  hello: %s  box artefacts: %s\nworldbox: evidence in %s\n",
+		scn.Name, strings.Join(want, ","), strings.Join(serve, ","), strings.Join(ops, ","), *hello, got(*override == "", "pinned release", "TREE BUILD "+*override), p.Run)
 
+	rc.artifacts = *artifacts
+	rc.box = box
+	rc.oldTemplate = *oldTemplate
 	if rc.world(*artifacts, *override, *timescale) && rc.provision() && rc.mint() {
 		var served []Family
 		for _, name := range serve {
@@ -244,6 +281,7 @@ func (rc *RunCtx) world(artifacts, override, timescale string) bool {
 		return r.Add("", "world", "internet.services", Pass, Fail, err.Error(), nil, t0)
 	}
 	rc.Pub = pub
+	pub.HelloOff = helloOff
 	wb := filepath.Join(p.Bin, "wb")
 	if _, err := Spawn(p, "target", nil, inNS(NSInternet, wb, "target")...); err != nil {
 		return r.Add("", "world", "internet.services", Pass, Fail, err.Error(), nil, t0)
@@ -357,6 +395,16 @@ func (rc *RunCtx) provision() bool {
 	if rec.CoverSNI == "" {
 		problems = append(problems, "cover_sni missing")
 	}
+	// Every rig relay is built by this tree's helper, which draws a
+	// site name for every build (specs/relay-v1.7.0.md 3.1). A record
+	// without one would put the cover host back on every TLS port (the
+	// tell TW-11b), and the hello and site_name checks would have
+	// nothing to judge: a red world, not a skipped check (finding R5).
+	// The exception is a box set up with the old template on purpose
+	// (--old-template): it must have none (old_template.go).
+	if p := siteNameRecordProblem(rc.oldTemplate, rec.SiteName); p != "" {
+		problems = append(problems, p)
+	}
 	candFam := map[string]int{}
 	for _, c := range rec.Candidates {
 		candFam[c.Family] = c.Port
@@ -374,7 +422,12 @@ func (rc *RunCtx) provision() bool {
 	}
 	if !r.Add("", "provision", "record", Pass, got(len(problems) == 0, Pass, Fail), strings.Join(problems, "; "),
 		map[string]any{"server_id": rec.ServerID, "public_ip": rec.PublicIP, "mgmt_port": rec.MgmtPort, "cover_sni": rec.CoverSNI,
-			"reality_public_key_in_record": rec.RealityPublicKey != "", "candidates": candFam}, t0) {
+			"reality_public_key_in_record": rec.RealityPublicKey != "", "site_name_in_record": rec.SiteName != "", "candidates": candFam}, t0) {
+		return false
+	}
+	// The world must really be the old template, or every check after
+	// this proves nothing about the relays in the field.
+	if rc.oldTemplate && !rc.oldTemplateShape() {
 		return false
 	}
 
@@ -404,7 +457,13 @@ func (rc *RunCtx) provision() bool {
 	for inst, art := range map[string]string{"sing-box": "sing-box-*-linux-amd64", "daal-relay-mgmt": "daal-relay-mgmt-*-linux-amd64", "daal-relay-health": "daal-relay-health-*-linux-amd64"} {
 		installed := fileSum(filepath.Join(box, "rootfs", "usr", "local", "bin", inst))
 		ev[inst] = installed
-		matches, _ := filepath.Glob(filepath.Join(p.Repo, "dist-release", "relay-v1.6.0", art))
+		// What the mirror served: the pinned release, or a staged one
+		// (--mgmt=staged), whose pins the helper was built with.
+		artDir := rc.artifacts
+		if artDir == "" {
+			artDir = filepath.Join(p.Repo, "dist-release", "relay-v1.6.0")
+		}
+		matches, _ := filepath.Glob(filepath.Join(artDir, art))
 		same := false
 		for _, m := range matches {
 			same = same || (installed != "" && fileSum(m) == installed)

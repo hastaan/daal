@@ -1,86 +1,42 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
-import { execSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// GitHub Pages serves the project at <user>.github.io/<repo>/, so we
-// build with a base of `/daal/`. Override via env for `npm run dev`
-// (root /) or for forks under different repo names.
-const BASE = process.env.VITE_BASE ?? '/daal/';
-
-// ---- Build-time release manifest -----------------------------------
-// We want the landing page's "12.8 MB" / "14 MB" sizes to come from
-// the actual artifact files, not be hand-maintained strings. To keep
-// the runtime page API-free (it must work in censorship contexts) we
-// resolve sizes ONCE at build time and inject them as a virtual
-// constant the page reads synchronously.
-//
-// Resolution order per filename:
-//   1. local `dist-release/v<VERSION>/<filename>` — Linux/Android
-//      artifacts built on the dev machine before upload.
-//   2. `gh release view <tag>` JSON — artifacts uploaded to the
-//      release by hand (AppVeyor was removed in wave 2).
-//   3. empty string — UI hides the size pill if missing.
-
+// The repository the page links to and is served from comes from one
+// setting, the same one the release scripts use (tools/release/repo.sh):
+// DAAL_RELEASE_REPO when set, else ReleaseRepo in
+// publisher/deploy/cloudinit/artifacts.go.
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const VERSION = readFileSync(join(REPO_ROOT, 'VERSION'), 'utf8').trim();
-const DIST_DIR = join(REPO_ROOT, 'dist-release', `v${VERSION}`);
-const TAG = `v${VERSION}`;
 
-function fmtBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '';
-  const kb = n / 1024;
-  if (kb < 1024) return `${Math.round(kb)} KB`;
-  const mb = kb / 1024;
-  if (mb >= 100) return `${Math.round(mb)} MB`;
-  if (mb >= 10) return `${mb.toFixed(1)} MB`;
-  return `${mb.toFixed(2)} MB`;
-}
-
-function localSizes(): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (!existsSync(DIST_DIR)) return out;
-  for (const name of readdirSync(DIST_DIR)) {
-    try {
-      out[name] = statSync(join(DIST_DIR, name)).size;
-    } catch {
-      /* ignore */
-    }
+function releaseRepo(): string {
+  let repo = process.env.DAAL_RELEASE_REPO ?? '';
+  if (!repo) {
+    const go = readFileSync(join(REPO_ROOT, 'publisher/deploy/cloudinit/artifacts.go'), 'utf8');
+    repo = /^const ReleaseRepo = "([^"]*)"$/m.exec(go)?.[1] ?? '';
   }
-  return out;
-}
-
-function ghSizes(): Record<string, number> {
-  // Best-effort. If `gh` is missing or unauthenticated we skip — the
-  // missing artifacts will simply render without a size pill.
-  try {
-    const json = execSync(
-      `gh release view ${TAG} --json assets 2>/dev/null`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-    const parsed = JSON.parse(json) as {
-      assets: { name: string; size: number }[];
-    };
-    return Object.fromEntries(parsed.assets.map((a) => [a.name, a.size]));
-  } catch {
-    return {};
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) {
+    throw new Error(`no usable repository name (${JSON.stringify(repo)}); set DAAL_RELEASE_REPO=owner/name`);
   }
+  return repo;
 }
 
-const sizes = { ...ghSizes(), ...localSizes() }; // local takes priority
-const SIZES: Record<string, string> = Object.fromEntries(
-  Object.entries(sizes).map(([k, v]) => [k, fmtBytes(v)]),
-);
+const REPO = releaseRepo();
+
+// GitHub Pages serves a project at <owner>.github.io/<name>/. Override
+// with VITE_BASE (for example '/' for `npm run dev`).
+const BASE = process.env.VITE_BASE ?? `/${REPO.split('/')[1]}/`;
+
+// What the page offers is src/published.json, checked by
+// check-downloads.mjs; nothing about the release is fetched here, so a
+// build never reaches the network.
 
 export default defineConfig({
   base: BASE,
   define: {
-    // Injected at build time, read by downloads.ts. Map of filename →
-    // formatted size string (e.g. "12.8 MB"). Empty for unbuilt assets.
-    __RELEASE_SIZES__: JSON.stringify(SIZES),
-    __APP_VERSION__: JSON.stringify(VERSION),
+    // Read by downloads.ts.
+    __RELEASE_REPO__: JSON.stringify(REPO),
   },
   plugins: [react()],
   resolve: {

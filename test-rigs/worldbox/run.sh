@@ -7,6 +7,14 @@
 #   ./run.sh --shell clean vless-reality   poke around inside the world afterwards
 #   ./run.sh --list                        scenarios, families, ops
 #   ./run.sh --mgmt=tree clean             run THIS TREE's daal-relay-mgmt and daal-relay-health instead of the pinned release
+#   WB_STAGED_PUBKEY=<pem> ./run.sh --mgmt=staged:<dir> clean
+#                                          run a STAGED release (built and signed, not uploaded): the helper pins <dir>'s files
+#   ./run.sh --mgmt=previous:<dir> clean   run an OLDER release's programs (one still in the field, e.g.
+#                                          dist-release/relay-v1.6.0 after the pin moved on): the box is built
+#                                          with <dir>'s files, then this tree's helper manages it
+#   ./run.sh --mgmt=previous:<dir> --old-template clean
+#                                          ...and set up with no site name, as every relay before wave 3
+#                                          (also with no --mgmt: the pinned release). Not with tree or staged
 #
 #   ./run.sh clean @default               the families a relay serves by default
 #
@@ -40,6 +48,7 @@ export GOCACHE="${GOCACHE:-/tmp/daal-go-build}"
 export GOFLAGS="${GOFLAGS:-} ${WB_GO_MOD:--mod=mod}"
 
 mgmt=pinned
+old_template=""
 build_only=""
 preflight_only=""
 pass=()
@@ -47,15 +56,58 @@ for a in "$@"; do
   case "$a" in
     --mgmt=tree)   mgmt=tree ;;
     --mgmt=pinned) mgmt=pinned ;;
+    --mgmt=staged:*) mgmt=staged; staged_dir="${a#--mgmt=staged:}" ;;
+    --mgmt=previous:*) mgmt=previous; staged_dir="${a#--mgmt=previous:}" ;;
+    --old-template) old_template=1 ;;
     --build-only)  build_only=1 ;;
     --preflight)   preflight_only=1 ;;
     --list)        mkdir -p "$BIN"; (cd "$RIG/driver" && go build -o "$BIN/wb" .); exec "$BIN/wb" list "$RIG" ;;
-    -h|--help)     sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '2,/^set /{/^#/p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)             pass+=("$a") ;;
   esac
 done
 
 die() { echo "worldbox: $*" >&2; exit 2; }
+# --mgmt=staged:<dir>: a release built and signed but not uploaded yet
+# (tools/release/relay-release.sh with DAAL_RELEASE_OUT). The box fetches
+# <dir>'s files; the helper pins them by digest and signature, against
+# WB_STAGED_PUBKEY, the public half of the key that signed them
+# (staged-pin.py). WB_STAGED_TAG names the release (default: the
+# folder's name without "staged-").
+if [[ "$mgmt" == staged ]]; then
+  staged_dir="$(cd "$staged_dir" 2>/dev/null && pwd)" || die "--mgmt=staged: no such folder"
+  [[ -n "${WB_STAGED_PUBKEY:-}" && -f "${WB_STAGED_PUBKEY:-}" ]] || die "--mgmt=staged needs WB_STAGED_PUBKEY: the PEM public key that signed the staged files"
+  staged_tag="${WB_STAGED_TAG:-$(basename "$staged_dir")}"; staged_tag="${staged_tag#staged-}"
+  ART="$staged_dir"
+  export WB_EXPECT_RELEASE="$staged_tag"   # op release judges /identity against it
+fi
+# --mgmt=previous:<dir>: an older release, signed with the real release
+# key (a dist-release/<tag> folder from `gh release download`). Relays
+# built from it stay in the field until their publisher rebuilds them,
+# and this tree's helper and app must keep managing them. The box is
+# provisioned by a helper that pins <dir>'s files (staged-pin.py, the
+# real public key kept); every later verb is this tree's own helper.
+# WB_PREVIOUS_TAG names the release (default: the folder's name).
+if [[ "$mgmt" == previous ]]; then
+  staged_dir="$(cd "$staged_dir" 2>/dev/null && pwd)" || cannot_previous=1
+  staged_tag="${WB_PREVIOUS_TAG:-$(basename "${staged_dir:-x}")}"
+  ART="${staged_dir:-/nonexistent}"
+fi
+# --old-template: the box is set up the way the relays in the field were
+# set up before wave 3, with no site name (old-template.py). They run
+# released programs, so only a previous or pinned box can be one.
+if [[ -n "$old_template" && "$mgmt" != previous && "$mgmt" != pinned ]]; then
+  die "--old-template models a relay already in the field: use it with --mgmt=previous:<dir> or the pinned release, not --mgmt=$mgmt"
+fi
+# The release the tree's helper pins: what a box with no --mgmt runs.
+pinned_tag="$(sed -n 's/^const PinnedRelayRelease = "\(.*\)"$/\1/p' "$REPO/publisher/deploy/cloudinit/artifacts.go")"
+[[ -n "$pinned_tag" ]] || die "no PinnedRelayRelease in publisher/deploy/cloudinit/artifacts.go"
+case "$mgmt" in
+  tree)     box_release=tree ;;
+  pinned)   box_release="pinned:$pinned_tag" ;;
+  staged)   box_release="staged:$staged_tag" ;;
+  previous) box_release="previous:$staged_tag" ;;
+esac
 # cannot: this MACHINE cannot host the rig. Distinct from a failure (the
 # rig is not broken and Daal was not tested) and from a pass.
 cannot() {
@@ -83,6 +135,7 @@ unshare --map-root-user --map-auto true 2>/dev/null || cannot "need a subordinat
 # kernel's nftables, conntrack (the wire tap) and NFQUEUE (the payload box).
 unshare -Urn sh -c 'nft add table inet wb_pre && nft add chain inet wb_pre f "{ type filter hook forward priority 0; }" && nft add rule inet wb_pre f ct state new counter && nft add rule inet wb_pre f tcp dport 1 queue num 1' 2>/dev/null \
   || cannot "nftables with conntrack and NFQUEUE is not usable inside a user namespace (modules nf_tables, nf_conntrack, nfnetlink_queue)"
+[[ -z "${cannot_previous:-}" ]] || cannot "--mgmt=previous: no such folder (download the older release: gh release download <tag> --dir dist-release/<tag>)"
 for f in sing-box-1.13.12-linux-amd64 daal-relay-mgmt-0.1.0-linux-amd64 daal-relay-health-0.1.0-linux-amd64; do
   [[ -f "$ART/$f" ]] || cannot "release artefact $ART/$f is missing — stage the release this tree pins: gh release download relay-v1.6.0 --dir $ART (see tools/release/README.md)"
 done
@@ -106,6 +159,11 @@ build "$RIG/driver"            wb
 LAB_TAGS="$ENGINE_TAGS"
 grep -qs '^func StandbyKey(' "$REPO"/core/abi/*.go && LAB_TAGS="$LAB_TAGS,wb_standby_key"
 build "$RIG/labclient"         wb-client   -tags "$LAB_TAGS"
+# The stranger's QUIC handshake (op prober, 443/udp) and the CERT-ANCHOR
+# probe (op certanchor: Cronet against sing-box's naive inbound). Both in
+# the lab client's module, which has the engine's QUIC stack and Cronet.
+build "$RIG/labclient/quicface"   wb-quicface
+build "$RIG/labclient/certanchor" wb-certanchor -tags "$ENGINE_TAGS"
 build "$REPO/cmd/daal-deploy"  daal-deploy
 # naive rides Cronet, loaded at run time (with_purego) from beside the
 # binary — the APK ships it in lib/<abi>/. sing-box's own dependency,
@@ -133,6 +191,51 @@ if [[ "$mgmt" == tree ]]; then
   (cd "$REPO/cmd/daal-relay-health" && CGO_ENABLED=0 go build -o "$BIN/daal-relay-health.tree" .) || die "build failed: daal-relay-health"
 fi
 fi # WB_NO_BUILD
+if [[ "$mgmt" == staged ]]; then
+  # Its own bin folder: the shared one's binaries, and a daal-deploy that
+  # pins the staged release. Built every time (e2e builds the tree once).
+  SBIN="$BIN/staged-$staged_tag"
+  mkdir -p "$SBIN"
+  for f in "$BIN"/*; do
+    [[ -f "$f" && "$(basename "$f")" != daal-deploy ]] && ln -sfn "$f" "$SBIN/$(basename "$f")"
+  done
+  python3 "$RIG/staged-pin.py" "$staged_dir" "$staged_tag" "$WB_STAGED_PUBKEY" "$SBIN/pin" >&2 || die "staged-pin failed"
+  (cd "$REPO/cmd/daal-deploy" && GOFLAGS="$GOFLAGS -overlay=$SBIN/pin/overlay.json" go build -o "$SBIN/daal-deploy" .) || die "build failed: daal-deploy (staged $staged_tag)"
+  BIN="$SBIN"
+fi
+if [[ "$mgmt" == previous || -n "$old_template" ]]; then
+  # Its own bin folder too. daal-deploy stays the tree's; the one that
+  # pins the older release (and, with --old-template, draws no site
+  # name) is daal-deploy.provision, used for the provision verb alone
+  # (driver/publisher.go): the box is what an older helper built,
+  # everything after is this tree's helper.
+  # Several previous.* worlds may start side by side (e2e.sh -j): links
+  # are made once, the pin and the binary land by rename, so no world
+  # ever runs a half-written file. An old-template box has a folder of
+  # its own, so the two kinds of daal-deploy.provision never meet.
+  if [[ "$mgmt" == previous ]]; then SBIN="$BIN/previous-$staged_tag"; else SBIN="$BIN/pinned-$pinned_tag"; fi
+  [[ -n "$old_template" ]] && SBIN="$SBIN-oldtemplate"
+  mkdir -p "$SBIN"
+  for f in "$BIN"/*; do
+    n="$(basename "$f")"
+    if [[ -f "$f" && ! -e "$SBIN/$n" && ! -L "$SBIN/$n" ]]; then
+      # A world starting beside this one may make the same link first.
+      ln -s "$f" "$SBIN/$n" 2>/dev/null || [[ -L "$SBIN/$n" ]] || die "cannot link $n into $SBIN"
+    fi
+  done
+  pin="$SBIN/pin.$$"
+  mkdir -p "$pin"
+  if [[ "$mgmt" == previous ]]; then
+    python3 "$RIG/staged-pin.py" "$staged_dir" "$staged_tag" --keep-key "$pin" >&2 || die "staged-pin failed (previous $staged_tag)"
+  fi
+  if [[ -n "$old_template" ]]; then
+    python3 "$RIG/old-template.py" "$pin" >&2 || die "old-template failed"
+  fi
+  (cd "$REPO/cmd/daal-deploy" && GOFLAGS="$GOFLAGS -overlay=$pin/overlay.json" go build -o "$SBIN/.daal-deploy.provision.$$" .) || die "build failed: daal-deploy (${box_release}${old_template:+, old template})"
+  mv -f "$SBIN/.daal-deploy.provision.$$" "$SBIN/daal-deploy.provision"
+  rm -rf "$pin"
+  BIN="$SBIN"
+fi
 override=()
 if [[ "$mgmt" == tree ]]; then
   [[ -x "$BIN/daal-relay-mgmt.tree" ]] || die "WB_NO_BUILD is set but $BIN/daal-relay-mgmt.tree does not exist"
@@ -173,4 +276,4 @@ echo "$$" >"$RUN/.running"
 exec unshare --user --map-root-user --map-auto --net --mount --pid --fork --kill-child \
      --mount-proc --propagation private \
      "$BIN/wb" run --repo "$REPO" --rig "$RIG" --bin "$BIN" --run-dir "$RUN" \
-     --artifacts "$ART" "${override[@]}" "${pass[@]}"
+     --artifacts "$ART" --box-release "$box_release" ${old_template:+--old-template} "${override[@]}" "${pass[@]}"

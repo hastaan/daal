@@ -129,3 +129,36 @@ func TestProbeWays_NoPinMeansAHandshakeIsEnough(t *testing.T) {
 		t.Fatalf("%+v", got[0])
 	}
 }
+
+// CERT-90D: the relay's certificate end date is read from the handshake,
+// and only from a leaf on the pinned key. A stranger's certificate (an
+// impostor on the address) and a handshake with no pin to compare give
+// no date.
+func TestProbeWays_CertEndDateOnlyFromThePinnedLeaf(t *testing.T) {
+	relayCert, pin := selfSigned(t)
+	strangerCert, _ := selfSigned(t)
+	relay := tlsListener(t, relayCert, nil)
+	impostor := tlsListener(t, strangerCert, nil)
+	reality := tlsListener(t, relayCert, nil)
+
+	got := ProbeWays(context.Background(), net.ParseIP("127.0.0.1"), []Way{
+		{Family: "naive", Port: relay},
+		{Family: "websocket-tls", Port: impostor},
+		{Family: "vless-reality", Port: reality},
+	}, WayProbeOpts{CoverSNI: "www.example.org", CertPin: pin, Timeout: 2 * time.Second})
+	if got[0].State != WayAnswers || got[0].CertNotAfterUnix != relayCert.Leaf.NotAfter.Unix() {
+		t.Errorf("pinned leaf: %+v, want answers with NotAfter %d", got[0], relayCert.Leaf.NotAfter.Unix())
+	}
+	if got[1].CertNotAfterUnix != 0 {
+		t.Errorf("impostor: a date %d was taken from a certificate that is not the relay's", got[1].CertNotAfterUnix)
+	}
+	if got[2].CertNotAfterUnix != 0 {
+		t.Errorf("REALITY serves the cover host's certificate; its date %d is not the relay's", got[2].CertNotAfterUnix)
+	}
+
+	unpinned := ProbeWays(context.Background(), net.ParseIP("127.0.0.1"), []Way{{Family: "naive", Port: relay}},
+		WayProbeOpts{Timeout: 2 * time.Second})
+	if unpinned[0].CertNotAfterUnix != 0 {
+		t.Errorf("no pin: date %d taken from a leaf nothing vouched for", unpinned[0].CertNotAfterUnix)
+	}
+}

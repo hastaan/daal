@@ -655,6 +655,13 @@ pub struct OperatorSummary {
     /// Never in `unreleased_addresses`.
     #[serde(default)]
     pub kept_addresses: Vec<KeptAddressSummary>,
+    /// The relay was built with a site name (SITE-NAME), so its hello
+    /// switch can be shown. The name itself never leaves this crate.
+    #[serde(default)]
+    pub has_site_name: bool,
+    /// V022: the hello switch. Means something only with a site name.
+    #[serde(default)]
+    pub hello_name_on: bool,
 }
 
 /// One kept address as the relay card shows it (design-2G A2).
@@ -1859,7 +1866,12 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
         let served_families = record_served_families(&rec);
         let setup_interrupted = row.status == "pre-provision"
             && crate::provision_journal::journal_path(&ctx.journal_dir, row.id).exists();
+        let has_site_name =
+            crate::hello_name::record_site_name(&row.operator_record_json).is_some();
+        let hello_name_on = ctx.db.hello_name(row.id)?;
         out.push(OperatorSummary {
+            has_site_name,
+            hello_name_on,
             has_cloud_token: !row.cloud_token_keystore_alias.is_empty(),
             setup_interrupted,
             people_needing_renewal: ctx.db.count_people_needing_renewal(row.id)?,
@@ -3597,6 +3609,18 @@ pub fn sign_relaypack_with(
         }
         return Err(e);
     }
+    // The name the pinned ways send in their hello (NAME-HELLO), read
+    // after the relay was asked, so a site name it stated is in the
+    // record. Every file made from this pack passes the same value.
+    let hello_name = match ctx.db.hello_name(operator_id) {
+        Ok(on) => crate::hello_name::hello_name_from(&row.operator_record_json, on),
+        Err(e) => {
+            if let Some(p) = identity_path.as_ref() {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e.into());
+        }
+    };
     // The name the family sees on this file is the relay's own name
     // (owner, 2026-11-22: "make it simple"). A relay without one keeps
     // what the caller passed, the old default.
@@ -3660,6 +3684,7 @@ pub fn sign_relaypack_with(
                 freshness_mirrors: &mirrors,
                 relay_identity_path: identity_path.as_deref(),
                 report_to: report_to.as_deref(),
+                hello_name: hello_name.as_deref(),
             },
             priv_buf.as_slice(),
             on_progress,
@@ -3678,6 +3703,14 @@ pub fn sign_relaypack_with(
             return coded(
                 E_DEPLOY_TOO_OLD,
                 "the setup helper bundled with this app cannot sign a test relay",
+            );
+        }
+        // Likewise a helper from before the hello switch. Signing the
+        // address instead would quietly undo the publisher's choice.
+        if hello_name.is_some() && crate::cli_bridge::flag_not_defined(&e, "hello-name") {
+            return coded(
+                E_DEPLOY_TOO_OLD,
+                "the setup helper bundled with this app cannot sign a relay's site name",
             );
         }
         // A signing failure is the helper's, not pricing's: labelled

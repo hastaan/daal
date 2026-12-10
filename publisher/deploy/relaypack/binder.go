@@ -24,13 +24,15 @@ import (
 	"daal/publisher/deploy/freshness"
 	"daal/publisher/deploy/modifiers"
 	"daal/publisher/deploy/provider"
+	"daal/publisher/deploy/sni"
 )
 
 // defaultExpiry is the bundle validity window when BindOpts.Expiry
-// is zero. 30 days is the V1.5 ship default agreed at FRP-4b spec
-// review (rotation lands at FRP-7; recipients re-import on next
-// QR scan).
-const defaultExpiry = 30 * 24 * time.Hour
+// is zero. 180 days, the same as `bind-and-sign --expiry-days`
+// (specs/update-ladder-v2.md §6.2): a person's file lives from the day
+// the pack was signed, so a shorter default stranded people who were
+// given a file late in a pack's life. It was 30 days until wave 3.
+const defaultExpiry = 180 * 24 * time.Hour
 
 // defaultPublisherDisplayName is used when BindOpts.PublisherDisplayName
 // is empty. Kept neutral; the Helper UI lets the operator override.
@@ -112,6 +114,13 @@ type BindOpts struct {
 	// EndpointMaterial.Overlay for the precedence.
 	Endpoint *EndpointMaterial
 
+	// HelloName, when set, is the name the pinned families present in
+	// their hello: the relay's site name, with the publisher's hello
+	// switch on (bind-and-sign --hello-name, specs/relay-v1.7.0.md §5).
+	// Empty signs the address, as every pack did before wave 3. Must
+	// pass sni.ValidHelloName.
+	HelloName string
+
 	// RelayIdentity, when non-nil, is what the relay itself said it is
 	// just before this signature (mgmt GET /identity). Where it speaks
 	// it outranks the record — see EndpointMaterial.PreferRelay — and
@@ -183,6 +192,10 @@ const ReportToKey = "_report_to"
 // ErrBadReportTo is returned when BindOpts.ReportTo is not a valid
 // `daal1…` address.
 var ErrBadReportTo = errors.New("relaypack: ReportTo must be a daal1… report address")
+
+// ErrBadHelloName is returned when BindOpts.HelloName is not a hostname
+// (an IP literal, a bad label, too long).
+var ErrBadHelloName = errors.New("relaypack: the hello name is not a valid site name")
 
 // BindResult is returned by BindAndSign. Carries the signed .sbp
 // bytes plus the metadata the wizard renders on screen 6.
@@ -314,6 +327,11 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 	if err != nil {
 		return nil, err
 	}
+	if opts.HelloName != "" {
+		if err := sni.ValidHelloName(opts.HelloName); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBadHelloName, err)
+		}
+	}
 	reportTo := strings.TrimSpace(opts.ReportTo)
 	if reportTo != "" {
 		if _, err := fieldreport.DecodeAddress(reportTo); err != nil {
@@ -342,6 +360,9 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 	if opts.Endpoint != nil {
 		material = material.Overlay(*opts.Endpoint)
 	}
+	// The switch is the caller's alone: a saved users-provision reply
+	// (Overlay) never turns it on or off.
+	material.HelloName = opts.HelloName
 	renderRec := rec
 	cdnRouteID := ""
 	if opts.CDN != nil {

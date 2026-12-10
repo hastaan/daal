@@ -122,6 +122,8 @@ func cmdFakeCloud(args []string) int {
 	api("POST /v1/servers", c.serverCreate)
 	api("GET /v1/servers/{id}", c.serverGet)
 	api("DELETE /v1/servers/{id}", c.serverDelete)
+	api("POST /v1/servers/{id}/actions/reboot", c.serverReboot)
+	api("POST /v1/servers/{id}/actions/reset", c.serverReboot)
 	api("POST /v1/ssh_keys", c.sshKeyCreate)
 	api("GET /v1/ssh_keys", c.sshKeyList)
 	api("DELETE /v1/ssh_keys/{id}", c.sshKeyDelete)
@@ -133,6 +135,18 @@ func cmdFakeCloud(args []string) int {
 	api("POST /v1/firewalls/{id}/actions/apply_to_resources", c.firewallApply)
 	api("POST /v1/firewalls/{id}/actions/remove_from_resources", c.firewallRemove)
 	c.registerFloatingIPs(api)
+	// The standby add-on shows what a floating address costs before it
+	// rents one (providers/hetzner standby.go FloatingIPMonthlyPrice).
+	// Lab prices, every location the lab may be asked for.
+	api("GET /v1/pricing", func(w http.ResponseWriter, r *http.Request) {
+		var prices []schema.PricingFloatingIPTypePrice
+		for _, loc := range []string{"fsn1", "nbg1", "hel1", "ash", "hil", "sin"} {
+			prices = append(prices, schema.PricingFloatingIPTypePrice{Location: loc,
+				PriceMonthly: schema.Price{Net: "3.0000000000", Gross: "3.5700000000"}})
+		}
+		writeJSON(w, 200, schema.PricingGetResponse{Pricing: schema.Pricing{Currency: "EUR", VATRate: "19.00",
+			FloatingIPs: []schema.PricingFloatingIPType{{Type: "ipv4", Prices: prices}}}})
+	})
 	api("GET /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		writeJSON(w, 200, schema.ActionGetResponse{Action: doneAction(id, "noop")})
@@ -291,7 +305,7 @@ func (c *cloud) serverCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Labels != nil {
 		s.Labels = *req.Labels
 	}
-	if err := c.boot(s); err != nil {
+	if err := c.boot(s, false); err != nil {
 		// A real cloud returns the server and lets cloud-init fail in
 		// private; the operator learns of it through the SSH log
 		// observer, which the lab has no sshd for. Failing the create
@@ -328,13 +342,61 @@ func (c *cloud) serverDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, schema.ServerDeleteResponse{Action: doneAction(c.id(), "delete_server")})
 }
 
+// serverReboot is the provider's reboot (and reset) of a server
+// (RIG-REBOOT): the box loses everything that lived in memory, and comes
+// back from its disk.
+//
+// What a reboot takes away here, as on a VPS: every process (the box's
+// pid namespace dies with its init), /run, and the addresses the box put
+// on its NIC itself (an operator-bound floating IP is kernel state: only
+// the boot unit the management daemon wrote can bring it back). What it
+// keeps: the box's disk (etc-upper, rootfs) and the provider's routing of
+// floating IPs. The box-side firewall is rebuilt at boot from ufw's
+// saved rules (box/init.py --reboot), as ufw.service does: a rule that
+// was only in the kernel does not come back.
+func (c *cloud) serverReboot(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	s, ok := c.servers[id]
+	if !ok {
+		apiError(w, 404, "not_found", "server not found")
+		return
+	}
+	if s.init != nil && s.init.Process != nil {
+		_ = s.init.Process.Kill()
+	}
+	// Power is off when nothing of the box listens any more (its pid
+	// namespace takes every unit with it, a moment after its init).
+	_ = waitFor(context.Background(), 10*time.Second, func() bool {
+		out, _ := sh(context.Background(), inNS(s.slot.NS, "ss", "-Hltnu")...)
+		return strings.TrimSpace(out) == ""
+	})
+	// The NIC keeps only the address the provider configures it with.
+	out, _ := sh(context.Background(), inNS(s.slot.NS, "ip", "-4", "-o", "addr", "show", "dev", "eth0")...)
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		for i, tok := range f {
+			if tok == "inet" && i+1 < len(f) && strings.SplitN(f[i+1], "/", 2)[0] != s.slot.IPv4 {
+				_, _ = sh(context.Background(), inNS(s.slot.NS, "ip", "addr", "del", f[i+1], "dev", "eth0")...)
+			}
+		}
+	}
+	if err := c.boot(s, true); err != nil {
+		apiError(w, 500, "server_error", "worldbox: box failed to boot again: "+err.Error())
+		return
+	}
+	writeJSON(w, 201, map[string]any{"action": doneAction(c.id(), "reboot_server")})
+}
+
 // boot runs first boot for a server and returns once the box has reached
-// its provisioning window (services enabled), or failed.
-func (c *cloud) boot(s *server) error {
+// its provisioning window (services enabled), or failed. With reboot it
+// runs a later boot of the same disk (box/init.py --reboot) and returns
+// once the enabled units were started.
+func (c *cloud) boot(s *server, reboot bool) error {
 	state := filepath.Join(s.boxDir, "state")
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(state, "boot-done"))
 	ud := filepath.Join(s.boxDir, "user-data.yaml")
 	if err := os.WriteFile(ud, []byte(s.userData), 0o600); err != nil {
 		return err
@@ -361,6 +423,9 @@ func (c *cloud) boot(s *server) error {
 	for _, h := range LabHosts() {
 		argv = append(argv, "--hosts", h)
 	}
+	if reboot {
+		argv = append(argv, "--reboot")
+	}
 	logf, err := os.OpenFile(filepath.Join(c.p.Logs(), "box-"+strconv.FormatInt(s.ID, 10)+"-init.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
@@ -383,6 +448,13 @@ func (c *cloud) boot(s *server) error {
 	}
 
 	exists := func(name string) bool { _, err := os.Stat(filepath.Join(state, name)); return err == nil }
+	if reboot {
+		if !waitFor(context.Background(), 90*time.Second, func() bool { return exists("boot-done") || gone() }) || !exists("boot-done") {
+			initLog, _ := os.ReadFile(logf.Name())
+			return fmt.Errorf("the box did not come back from a reboot:\n%s", initLog)
+		}
+		return nil
+	}
 	ok := waitFor(context.Background(), 90*time.Second, func() bool {
 		return exists("provision-window-open") || exists("cloud-init.rc") || gone()
 	})

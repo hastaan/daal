@@ -41,6 +41,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"daal/publisher/deploy/health"
 	"encoding/base64"
 	"encoding/json"
@@ -70,6 +71,7 @@ import (
 	"daal/publisher/deploy/provjournal"
 	"daal/publisher/deploy/relaypack"
 	"daal/publisher/deploy/rotation"
+	"daal/publisher/deploy/sni"
 )
 
 // Run is the package entry point invoked by cmd/daal-deploy/main.
@@ -449,6 +451,10 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	progressJSON := fs.Bool("progress-json", false, "emit one JSON line per provisioning step on stderr (FRP-4b)")
 	journalPath := fs.String("journal", "", "append a JSON-lines record of everything this run creates, as it creates it, to this file (locked for the run's life); see provjournal")
 	cancelFile := fs.String("cancel-file", "", "stop when this file appears (polled every half second): the app's Cancel. Ctrl-C and SIGTERM do the same. A stop after the server exists rolls it back with --rollback-on-failure, or names it otherwise")
+	// For test worlds only: their boxes live on loopback addresses where
+	// port 22 cannot be bound. The log viewer still accepts only this
+	// run's host key and never sends a password.
+	sshPort := fs.Int("ssh-port", 0, "port the optional cloud-init log viewer dials (test worlds; 0 means 22)")
 	cdnEdgeRanges := fs.Bool("cdn-edge-ranges", false, "contact Cloudflare now for its published ranges and open the CDN door's port to them at the box firewall from first boot (add-on 2). Not needed: the door opens its own box-firewall rule when it is turned on (cdn-door), and the app never passes this, so building a relay contacts no one but the hosting company. Skipped with --dry-run; a failed fetch is a warning, not an error")
 
 	if rc := parseFlags(fs, args); rc >= 0 {
@@ -517,13 +523,29 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		}
 	}
 
-	var ephem ed25519.PrivateKey
+	var ephem, hostKey ed25519.PrivateKey
 	if !*dryRun {
 		_, ephem, err = ed25519.GenerateKey(nil)
 		if err != nil {
 			fmt.Fprintf(stderr, "generate ephemeral ssh key: %v\n", err)
 			return 1
 		}
+		// The host key the new box presents while the provisioning
+		// window is open, one per run (specs/relay-v1.7.0.md §10). The
+		// log viewer accepts it and nothing else. Never printed.
+		_, hostKey, err = ed25519.GenerateKey(nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "generate ssh host key: %v\n", err)
+			return 1
+		}
+	}
+	// The relay's own site name, drawn fresh for every build and every
+	// rebuild (specs/relay-v1.7.0.md §3.1). There is no flag to choose
+	// it: it must not be derived from anything a censor can know.
+	siteName, err := sni.NewSiteName(rand.Reader)
+	if err != nil {
+		fmt.Fprintf(stderr, "draw site name: %v\n", err)
+		return 1
 	}
 
 	// The journal is opened (and locked) BEFORE the provider exists, so
@@ -590,6 +612,11 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		}
 		return 1
 	}
+	if *sshPort != 0 {
+		if sp, ok := p.(interface{ SetSSHPort(int) }); ok {
+			sp.SetSSHPort(*sshPort)
+		}
+	}
 
 	emitProgress(*progressJSON, stderr, "provision_start", "starting provisioning", nil)
 	var edgeRanges []string
@@ -611,6 +638,8 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		HelperIP:          hip,
 		MgmtPort:          *mgmtPort,
 		CoverSNI:          *coverSNI,
+		SiteName:          siteName,
+		SSHHostKey:        hostKey,
 		CDNEdgeRanges:     edgeRanges,
 		WaitForHealth:     !*dryRun,
 		EphemeralSSHKey:   ephem,
@@ -2828,9 +2857,14 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	cdnSeeds := fs.String("cdn-edge-seeds", "", "comma-separated 1–8 prefixes from Cloudflare's published ranges, read abroad at sign time (with --cdn-front)")
 	cdnRoots := fs.String("cdn-roots-file", "", "PEM bundle of the roots the edge chains to; their SPKI digests are signed (default: the roots the app ships, relaypack.CDNShippedRootDigests)")
 	cdnPlain := fs.Bool("cdn-plain-fallback", false, "allow a hello without ECH (shows the zone name) on the Cloudflare route (D-2; off by default)")
+	helloFlag := addHelloNameFlag(fs)
 
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
+	}
+	helloName, ok := checkHelloName("bind-and-sign", *helloFlag, stderr)
+	if !ok {
+		return 2
 	}
 	if err := requireAll(stderr, map[string]string{
 		"--operator-record": *recordFile,
@@ -3020,6 +3054,7 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		RevocationURL:        *revocationURL,
 		RevocationPubHex:     *revocationPubHex,
 		ReportTo:             *reportTo,
+		HelloName:            helloName,
 	})
 	if err != nil {
 		emitProgress(*progressJSON, stderr, "bind_error", err.Error(), nil)

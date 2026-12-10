@@ -752,3 +752,37 @@ func TestAddonPlanRunsTheAddonsOnThePinnedBox(t *testing.T) {
 		}
 	}
 }
+
+// Relays built from the previous release stay in the field until their
+// publisher rebuilds them (wave 3, rule 8; review finding R6). After a
+// pin bump the *.pinned worlds run the NEW release, so full mode must
+// still build a box from the previous one and manage it with this
+// tree's helper: lifecycle (rotation and revoke), the standby, and the
+// hello switch.
+func TestFullPlanRunsThePreviousRelease(t *testing.T) {
+	plan := e2ePlan(t, "full")
+	need := map[string]bool{"lifecycle": false, "standby-promote": false, "hello": false, "release": false}
+	for label, args := range plan {
+		if !strings.Contains(args, "--mgmt=previous:") {
+			continue
+		}
+		if !strings.HasPrefix(label, "previous.") {
+			t.Errorf("%s: a previous-release world is named previous.*", label)
+		}
+		f := strings.Fields(args)
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "--ops" {
+				for _, o := range strings.Split(f[i+1], ",") {
+					if _, ok := need[o]; ok {
+						need[o] = true
+					}
+				}
+			}
+		}
+	}
+	for o, seen := range need {
+		if !seen {
+			t.Errorf("full mode runs op %s on no --mgmt=previous: box", o)
+		}
+	}
+}

@@ -1,0 +1,93 @@
+package cloudinit
+
+import (
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// With SecondHost empty the addresses are exactly the two GitHub ones
+// every relay was built from before wave 3: the change to mirrorsFor
+// moved no byte of user data.
+func TestMirrorsFor_TodayIsTheTwoGitHubAddresses(t *testing.T) {
+	got := mirrorsWith("hastaan/daal", "", "relay-v1.6.0", "sing-box-1.13.12-linux-amd64")
+	want := []string{
+		"https://github.com/hastaan/daal/releases/download/relay-v1.6.0/sing-box-1.13.12-linux-amd64",
+		"https://github.com/hastaan/daal/releases/download/relay-v1.6.0-mirror/sing-box-1.13.12-linux-amd64",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+// Every pinned address is https, names the pinned tag and the file,
+// and the artefacts all come from the one repository setting.
+func TestPinnedMirrors_HTTPSTagAndFile(t *testing.T) {
+	for _, m := range []ArtifactManifest{V15Artifacts, V2Artifacts} {
+		for _, a := range m.Artefacts {
+			if len(a.Mirrors) < 2 {
+				t.Errorf("%s: %d mirrors, want at least 2", a.Name, len(a.Mirrors))
+			}
+			for _, raw := range a.Mirrors {
+				u, err := url.Parse(raw)
+				if err != nil || u.Scheme != "https" || u.Host == "" {
+					t.Errorf("%s: mirror %q is not an https address", a.Name, raw)
+					continue
+				}
+				if !strings.Contains(raw, PinnedRelayRelease) {
+					t.Errorf("%s: mirror %q does not name the pinned tag %s", a.Name, raw, PinnedRelayRelease)
+				}
+				if !strings.HasSuffix(raw, "/"+a.Name) {
+					t.Errorf("%s: mirror %q does not end in the file name", a.Name, raw)
+				}
+			}
+			if !strings.Contains(a.Mirrors[0], "/"+ReleaseRepo+"/") {
+				t.Errorf("%s: first mirror %q is not in %s", a.Name, a.Mirrors[0], ReleaseRepo)
+			}
+		}
+	}
+}
+
+// A second host fills the third place, on a host that is not GitHub.
+func TestMirrorsWith_SecondHostIsThirdAndNotGitHub(t *testing.T) {
+	got := mirrorsWith("someone/else", "https://dl.example.org/r/{tag}/{file}", "relay-v1.7.0", "daal-relay-mgmt-0.1.0-linux-amd64")
+	if len(got) != 3 {
+		t.Fatalf("got %d mirrors, want 3: %v", len(got), got)
+	}
+	if got[2] != "https://dl.example.org/r/relay-v1.7.0/daal-relay-mgmt-0.1.0-linux-amd64" {
+		t.Errorf("third mirror = %q", got[2])
+	}
+	if !strings.HasPrefix(got[0], "https://github.com/someone/else/releases/download/relay-v1.7.0/") {
+		t.Errorf("first mirror = %q, want the repository setting", got[0])
+	}
+	u, _ := url.Parse(got[2])
+	if h := strings.ToLower(u.Hostname()); h == "github.com" || strings.HasSuffix(h, ".github.com") {
+		t.Errorf("third mirror is on GitHub: %q", got[2])
+	}
+}
+
+// The constants themselves: a second host, once set, must be https,
+// name both {tag} and {file}, and not be GitHub (pin-bump.py refuses
+// the same; this catches a hand edit).
+func TestReleaseSettings_AreWellFormed(t *testing.T) {
+	if parts := strings.Split(ReleaseRepo, "/"); len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		t.Errorf("ReleaseRepo %q is not owner/name", ReleaseRepo)
+	}
+	if !strings.HasPrefix(PinnedRelayRelease, "relay-v") {
+		t.Errorf("PinnedRelayRelease %q is not a relay-vX.Y.Z tag", PinnedRelayRelease)
+	}
+	if SecondHost == "" {
+		return
+	}
+	u, err := url.Parse(strings.NewReplacer("{tag}", "t", "{file}", "f").Replace(SecondHost))
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		t.Errorf("SecondHost %q is not an https pattern", SecondHost)
+	}
+	if !strings.Contains(SecondHost, "{tag}") || !strings.Contains(SecondHost, "{file}") {
+		t.Errorf("SecondHost %q must contain {tag} and {file}", SecondHost)
+	}
+	if h := strings.ToLower(u.Hostname()); h == "github.com" || strings.HasSuffix(h, ".github.com") || strings.HasSuffix(h, "githubusercontent.com") {
+		t.Errorf("SecondHost %q is on GitHub; it must be another host", SecondHost)
+	}
+}

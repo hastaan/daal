@@ -83,7 +83,9 @@ export const TOOLBOX_PROFILES: ToolboxProfile[] = [
             { family: 'vless-reality', defaultEnabled: true, udpGated: false },
             { family: 'websocket-tls', defaultEnabled: true, udpGated: false },
             { family: 'naive', defaultEnabled: true, udpGated: false },
-            { family: 'hysteria2', defaultEnabled: true, udpGated: true },
+            // Opt-in since relay-v1.7.0 (DEC-HY2): a QUIC flow to a
+            // graylisted host is itself a signal.
+            { family: 'hysteria2', defaultEnabled: false, udpGated: true },
             { family: 'shadowsocks', defaultEnabled: false, udpGated: false },
             { family: 'anytls', defaultEnabled: false, udpGated: false },
             { family: 'tuic', defaultEnabled: false, udpGated: true },

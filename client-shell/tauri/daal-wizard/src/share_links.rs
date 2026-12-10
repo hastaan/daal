@@ -143,6 +143,10 @@ pub fn recipient_share_links(
         args.push("--label".into());
         args.push(nick.to_string());
     }
+    // No `--hello-name` (NAME-HELLO): a link's `sni` must be the one
+    // the signed endpoint commits to, and the helper copies it from the
+    // signed pack. A name read from the record here could be one the
+    // pack was not signed with (review W3-3C-R4).
     let stdout = ctx
         .cli
         .run_addon(

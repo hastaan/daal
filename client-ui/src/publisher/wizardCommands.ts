@@ -456,6 +456,29 @@ export interface OperatorSummary {
     /** Old addresses an address move kept answering (design-2G A2).
      *  Absent from an older app. */
     kept_addresses?: KeptAddressSummary[];
+    /** The relay was built with a site name (relay-v1.7.0 first boot):
+     *  its hello switch can be shown. The name itself is never sent to
+     *  the screen. Absent from an older shell: no switch. */
+    has_site_name?: boolean;
+    /** The hello switch (V022): the pinned ways send the site name.
+     *  Means something only with `has_site_name`. */
+    hello_name_on?: boolean;
+}
+
+/** `wizard_set_hello_name` (Rust `hello_name::HelloNameSet`). */
+export interface HelloNameSet {
+    operator_id: number;
+    on: boolean;
+    /** The relay's pack was signed again with the change. */
+    resigned: boolean;
+    /** The update telling people's apps was sent. */
+    refresh_note_published: boolean;
+    /** The files people hold name a refresh address (read before the
+     *  new signature). Absent from an older shell. */
+    prior_pack_had_refresh_addresses?: boolean;
+    /** Why the update did not go out ('' when it did, or when there was
+     *  nowhere to send it). Absent from an older shell. */
+    refresh_note_problem_code?: string;
 }
 
 /** One kept old address (Rust `KeptAddressSummary`). */
@@ -1345,6 +1368,15 @@ export interface RelayHealth {
     people_needing_answer?: number;
     ways: { family: string; state: HealthWayState }[];
     details: string[];
+    /** CERT-90D. When the relay's own certificate ends (unix seconds),
+     *  from a handshake whose key matched the pin. Absent or null from
+     *  an older shell or helper, and when no pinned way answered. */
+    cert_not_after_unix?: number | null;
+    /** The relay renews that certificate by itself (relay-v1.7.0). */
+    cert_renews?: boolean | null;
+    /** M-NO-UPGRADE. The relay runs older relay software than a new
+     *  relay would get. Null when not known. */
+    relay_older?: boolean | null;
 }
 
 // ---- After a restore (PB-1 / PB-2) ----
@@ -2061,6 +2093,11 @@ export const Wizard = {
      *  path `PickedFile.stage` returned) with a report key on this
      *  phone. Answers the report JSON, validated; UNTRUSTED. */
     reportOpen: (path: string) => invoke<string>('wizard_report_open', { path }),
+    /** NAME-HELLO. Turn the site name in the hello on or off and sign
+     *  the relay's pack again; people get it with their next update. The
+     *  switch goes back when the signature fails. Reaches the relay. */
+    setHelloName: (operator_id: number, on: boolean) =>
+        invoke<HelloNameSet>('wizard_set_hello_name', { operatorId: operator_id, on }),
     /** D3. Rust returns a cached result younger than 10 minutes unless
      *  `force` is true. Read-only. */
     relayHealth: (operator_id: number, force: boolean) =>

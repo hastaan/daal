@@ -1155,6 +1155,120 @@ The wire tap uses connection tracking in the censor namespace (to tell a
 flow the client opened from a straggler of the previous session); it needs
 the `nf_conntrack` module, which `nft … ct state` loads or finds loaded.
 
+#### Wave 3 ops — site name, hello, renewal, reboot, journal, staged release
+
+```sh
+./run.sh --mgmt=tree --ops prober clean vless-reality websocket-tls hysteria2  # + 443/udp (wb-quicface), site name only on 443/tcp
+./run.sh --mgmt=tree --ops hello clean websocket-tls anytls hysteria2 tuic     # --hello-name on, off, on again; the hello read at the censor
+./run.sh --ops certanchor clean vless-reality       # CERT-ANCHOR: which held certificate Cronet accepts after a renewal (wb-certanchor)
+./run.sh --mgmt=tree --ops renew clean naive websocket-tls hysteria2 anytls    # the daemon's test seam: two renewals by itself, same key
+./run.sh --mgmt=tree --ops reboot,l3-fail clean vless-reality websocket-tls    # daemon restart and provider reboot; an address move whose probe fails
+./run.sh --mgmt=tree --ops journal clean            # run last: no client address and no destination in the box's logs
+WB_STAGED_PUBKEY=<pem> ./run.sh --mgmt=staged:<dir> --ops release,prober,hello,renew,reboot,journal clean @default
+./run.sh --mgmt=previous:../../dist-release/relay-v1.6.0 --ops release,lifecycle clean @default   # an OLDER release's box, managed by this tree's helper
+./run.sh --mgmt=previous:../../dist-release/relay-v1.6.0 --old-template --ops l2,l3,hello,prober clean @default   # ...set up with no site name, as the relays in the field are
+```
+
+Which programs the box runs is what the rig built, passed to the driver
+as `--box-release` (`driver/box_release.go`): `tree`, `staged:<tag>`,
+`pinned:<tag>` (the `PinnedRelayRelease` of `artifacts.go`) or
+`previous:<tag>`. That, never the relay's own `/identity`, decides
+whether the wave 3 relay checks are judged: always on a tree or staged
+box, and on a pinned or previous box from relay-v1.7.0 on. A daemon that
+stops stating its release turns `release` red instead of turning the
+checks into "recorded".
+
+Every rig relay is built by this tree's helper, which draws a site name:
+a record without one is red at `provision` (`site_name missing`), and op
+`hello` and the prober's `site_name` are red too if it is lost later.
+The one exception is a box set up on purpose with the old template
+(`--old-template`, below), which must have none.
+
+* `--hello on|off` (default on): whether the rig's bind-and-sign passes
+  `--hello-name <record site_name>`. Op `hello` switches it itself.
+* `hello`: per mode, the signed endpoints' `server_name` and, for TCP
+  families, the SNI the censor read. QUIC families are recorded only (the
+  flow tap keeps no decrypted Initial).
+* `prober` (wave 3 additions): `stranger.udp443` (a stranger's QUIC
+  handshake to 443/udp: silent when hysteria2 is not served), and on a
+  relay with a site name `site_name.cover_only_on_443`,
+  `site_name.no_ip_san`, `site_name.data_plane_names_site` and `ws_alpn`
+  (judged on a relay-v1.7.0 or tree box). tuic's port gets the same QUIC
+  handshake when the relay serves tuic. On a port that chose h2 (naive)
+  the stranger speaks HTTP/2: GET / and a CONNECT with no credentials (a
+  2xx is an open proxy: red). On other TLS ports it also sends HEAD /,
+  GET /x and 16 random bytes and records each answer and its timing.
+* `certanchor`: runs `wb-certanchor`, which makes the certificates with
+  openssl and Go, serves each through sing-box's naive inbound and dials
+  it with Cronet holding the first-boot certificate. Case `2-probe` is the
+  answer (outcome A on 2026-12-09); cases 3, 4 and 5x are controls that
+  must refuse.
+* `renew`: writes `/etc/daal/cert-renew-test.json` (two-minute
+  certificates, renewed with 90 s left) through `BoxExec` and restarts the
+  daemon; asserts two renewals, the same key and site name, the served
+  certificate, and r1's file on every family; removes the seam after.
+  Recorded, not judged, on a box built from a release older than
+  relay-v1.7.0.
+* `reboot`: rents a standby (sealed), then `systemctl restart
+  daal-relay-mgmt` in the box, then the fake cloud's
+  `POST /v1/servers/{id}/actions/reboot`: the box's processes and the
+  addresses it put on its NIC are gone, and `box/init.py --reboot` boots
+  the same disk (bootcmd, then the units enabled for multi-user.target,
+  read from the box's own `/etc` layer). Before bootcmd the box firewall
+  is rebuilt from ufw's saved rules (`ufw wb-boot`, as ufw.service does):
+  a rule put into the kernel alone before the reboot must be gone
+  (`reboot.firewall_from_ufw_files`). Asserts the standby is back and
+  answers 443, the certificate is the same, and a used address token is
+  refused after each restart (judged on a relay-v1.7.0 or tree box).
+  The systemctl shim keeps the `WantedBy=` links on `enable`/`disable`.
+* `l3-fail`: drops the helper's probe of every pool address at the
+  relay; `assign-fip` must fail, leave the record, unbind and give back.
+* `journal`: scans the box's `/var/log` for the client's address and the
+  destinations, reads sing-box's log level and journald's drop-in.
+* `release`: `/identity`'s `relay_release` against what the box runs:
+  `tree`, the staged tag (`WB_EXPECT_RELEASE`, set by `--mgmt=staged`),
+  a pinned or previous tag from relay-v1.7.0 on, or nothing for an older
+  release.
+* `--mgmt=previous:<dir>` (tag from `WB_PREVIOUS_TAG` or the folder
+  name): a release older than the pin, signed with the real release
+  key. `staged-pin.py --keep-key` pins `<dir>`'s files, and run.sh builds
+  `daal-deploy.provision` with it into `$WB_BIN/previous-<tag>/`. Only the
+  `provision` verb uses it (`driver/publisher.go`); every later verb is
+  this tree's helper. The box gets this tree's first-boot file and a
+  drawn site name: it is a relay that this build sets up before the pin
+  moves, not one already in the field (for that, add `--old-template`).
+  `e2e.sh full` runs `previous.lifecycle`, `previous.standby`,
+  `previous.hello` and `previous.oldtemplate.lifecycle`, `.standby` and
+  `.l2` on
+  `WB_PREVIOUS_DIR` (default `dist-release/relay-v1.6.0`); a missing
+  folder makes them SKIPPED (exit 77).
+* `--old-template` (with `--mgmt=previous:<dir>` or the pinned release;
+  run.sh refuses it with tree or staged): the box is set up the way every
+  relay in the field was set up before wave 3. `old-template.py` writes a
+  copy of `publisher/deploy/cli/cli.go` that throws the drawn site name
+  away, added to the provisioning helper's overlay. The first-boot file
+  then writes no `/etc/daal/site-name` and the old certificate (the
+  address and the cover host), and the record holds no `site_name`.
+  `provision` checks that shape (`old_template.shape`) and that the record
+  has no site name. Then (`driver/old_template.go`): l2 expects the
+  certificate re-issued for the new cover host, not renewed; l3 expects a
+  new file's naive route on the cover host; `hello` expects the address
+  signed and no name in the hello in every mode; the prober expects the
+  cover host first on every data-plane certificate
+  (`old_template.data_plane_names_cover`) in place of the `site_name.*`
+  checks. `e2e.sh full` runs `previous.oldtemplate.lifecycle`,
+  `previous.oldtemplate.standby` and `previous.oldtemplate.l2` (ops
+  `l2,l3,hello,prober`). The rest of the old first-boot file (before
+  wave 3) is not reproduced: only the site name and what follows from it.
+* `--mgmt=staged:<dir>` (needs `WB_STAGED_PUBKEY`; tag from
+  `WB_STAGED_TAG` or the folder name without `staged-`): `staged-pin.py`
+  writes a copy of `publisher/deploy/cloudinit/artifacts.go` pinning the
+  staged files (each `.sha256` checked against its file) and the staged
+  public key, and run.sh builds a daal-deploy with it into
+  `$WB_BIN/staged-<tag>/`. The box still checks every digest and
+  signature. `e2e.sh full` adds world `release.next` when `WB_STAGED_DIR`
+  and `WB_STAGED_PUBKEY` are set.
+
 ## Known gaps (next)
 
 * **Censor fidelity**: the scenario library models techniques, not
@@ -1165,10 +1279,9 @@ the `nf_conntrack` module, which `nft … ct state` loads or finds loaded.
   fingerprint classifiers, and per-scenario clocks (a censor that changes
   mid-session, which is what the rotation rungs react to).
 * **Rotation rungs**: L1, L2, L3 are ops (`l1`, `l2`, `l3`). L3's cloud
-  half is the lab's; a real reboot of the box (does the bound address come
-  back?) is not performed — the boot unit and the persistence record are
-  asserted to exist. L3's failure paths (probe fails after the bind →
-  unbind → give the address back) are not driven. L4–L6 (`reprovision`,
+  half is the lab's. A reboot of the box is op `reboot` and the failed
+  probe after a bind is op `l3-fail`; a reboot keeps the box's nft rules
+  in place rather than reloading them from ufw's files. L4–L6 (`reprovision`,
   second provider) need server rebuild/delete-recreate (delete is modelled)
   and more than one slot; a Vultr fake is a second file next to
   `fakecloud.go`.

@@ -94,6 +94,7 @@ import { PeopleSection, joinPeople, personLabel, personStateOf } from './PeopleS
 import type { PersonRow } from './PeopleSection';
 import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { TestRelaySheet } from './TestRelaySheet';
+import { SiteNameSheet } from './SiteNameSheet';
 import { ReportViewer } from './ReportViewer';
 import { Notice, PageColumn, RelayBadge, SendSheet, num, relayLook, useConfirm, useLocale } from './ui';
 import { WhatIsThis } from './Disclosure';
@@ -102,7 +103,7 @@ import { rotateTlsVerdict } from './rotateTlsVerdict';
 // Publisher-alone wave: health (D3), renew after a rebuild (D2), one
 // person's file as QR / text (D5).
 import { HealthPanel } from './HealthPanel';
-import { checkHealth, healthFailure, nowUnix } from './relayHealth';
+import { certHeals as certHealsFor, checkHealth, healthFailure, nowUnix } from './relayHealth';
 import { RenewBanner, RenewSheet } from './RenewSheet';
 import { renewBannerText, renewBannerVisible } from './renew';
 import { recipientArtifact } from './wizardCommands';
@@ -332,7 +333,13 @@ export default function PublisherRecipientsPage({
     // "nothing can tell people" when a real note can (S-9).
     const [noteRow, setNoteRow] = useState<AddonRow | null>(null);
     const [recipients, setRecipients] = useState<RecipientSummary[]>([]);
+    // The list was read at least once: before that, an empty list is not
+    // "no people on this relay" (CERT-90D button, review W3-REP-APP-1).
+    const [recipientsRead, setRecipientsRead] = useState(false);
     const [artifacts, setArtifacts] = useState<ArtifactInfo[]>([]);
+    // The same for the files: before they are read, "no file for
+    // everyone" is not known (CERT-90D button, review W3-LAST-APP-1).
+    const [artifactsRead, setArtifactsRead] = useState(false);
     const [custody, setCustody] = useState<PublisherCustodyStatus | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -349,6 +356,7 @@ export default function PublisherRecipientsPage({
     const [everyoneOpen, setEveryoneOpen] = useState(false);
     // Network test: "Use as test relay" and the report opener.
     const [testRelayOpen, setTestRelayOpen] = useState(false);
+    const [siteNameOpen, setSiteNameOpen] = useState(false);
     const [reportOpen, setReportOpen] = useState(false);
     const [keepOpen, setKeepOpen] = useState(false);
     // A refresh address is set up and its last publish failed.
@@ -494,6 +502,7 @@ export default function PublisherRecipientsPage({
     const reloadRecipients = useCallback(async () => {
         try {
             setRecipients(await Wizard.recipientList(operatorId));
+            setRecipientsRead(true);
         } catch (e) {
             setError(failureBlock(t, e));
         }
@@ -504,6 +513,7 @@ export default function PublisherRecipientsPage({
             // Pure fs::metadata on the Rust side — safe to call after
             // every action that could have produced or invalidated a file.
             setArtifacts(await Wizard.listArtifacts(operatorId));
+            setArtifactsRead(true);
         } catch (e) {
             setError(failureBlock(t, e));
         }
@@ -1191,6 +1201,16 @@ export default function PublisherRecipientsPage({
     // The disguise confirm sheet: a no-mirror relay whose GitHub note is
     // real does not say "their apps cannot learn about it" (S-9).
     const tlsCover = mirrorsInPack === 0 ? noteCover(noteRow, Math.floor(Date.now() / 1000)) : null;
+    // The certificate button (CERT-90D) is offered only where the disguise
+    // confirm would say nobody needs a new file (review W3-3C-R3), which
+    // includes a relay with no people yet (review W3-REP-APP-1) and no
+    // file for everyone (review W3-LAST-APP-1).
+    const certHeals = certHealsFor(
+        mirrorsInPack,
+        tlsCover !== null ? tlsNoteAnswer(tlsCover, liveRecipientCount).kind : null,
+        recipientsRead ? liveRecipientCount : null,
+        artifactsRead ? sharedArtifact?.exists === true : null,
+    );
     // The disguise confirm's one line (CALM-TEXT 2, part C): C2/C3 the
     // state's line, C4 the helper's three answers, C1 the count. `everyone`:
     // the fixed sentence for the file for everyone follows (EF). `who`:
@@ -1371,6 +1391,21 @@ export default function PublisherRecipientsPage({
 
     const everyoneExists = sharedArtifact?.exists === true;
 
+    /** "Change the disguise", its confirm sheet. From the Danger zone and
+     *  from the health card's certificate line (CERT-90D). */
+    const openRotateTls = () => {
+        setRotateTlsError(null);
+        setRotateTlsErrCode(null);
+        setConfirmRotateTls(true);
+        // The GitHub switch can change on this page without a reload
+        // (REV2-9): read the row again. Until it answers the sheet says
+        // the safe sentence.
+        setNoteRow(null);
+        Addons.list(operatorId)
+            .then((rows) => setNoteRow(gittagRow(Array.isArray(rows) ? rows : [])))
+            .catch(() => setNoteRow(null));
+    };
+
     const relayMenu: MenuItem[] = [
         {
             id: 'rename',
@@ -1384,6 +1419,10 @@ export default function PublisherRecipientsPage({
         },
         { id: 'everyone', label: t('pub.more.everyone'), icon: 'people', onSelect: () => setEveryoneOpen(true) },
         { id: 'keep', label: t('pub.more.keep'), icon: 'refresh', onSelect: () => setKeepOpen(true) },
+        // NAME-HELLO: only a relay built with a site name has the switch.
+        ...(provisioned && operator?.has_site_name === true
+            ? [{ id: 'site-name', label: t('pub.more.sitename'), icon: 'globe' as const, onSelect: () => setSiteNameOpen(true) }]
+            : []),
         ...(provisioned
             ? [{ id: 'test-relay', label: t('pub.more.testRelay'), icon: 'signal' as const, onSelect: () => setTestRelayOpen(true) }]
             : []),
@@ -1626,6 +1665,8 @@ export default function PublisherRecipientsPage({
                     onCheck={() => void runHealth(true)}
                     onRenew={notice === 'renew' ? undefined : () => setRenewOpen(true)}
                     bannerKey={notice === 'renew' ? renewBannerText(operator, healthShown, justRebuilt).key : undefined}
+                    onCertFix={dangerBusy || rotateTlsBusy ? undefined : openRotateTls}
+                    certHeals={certHeals}
                 />
             )}
 
@@ -1872,17 +1913,7 @@ export default function PublisherRecipientsPage({
                                 aria-label={t('pub.danger.rotate_tls.title')}
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    setRotateTlsError(null);
-                                    setRotateTlsErrCode(null);
-                                    setConfirmRotateTls(true);
-                                    // The GitHub switch can change on this
-                                    // page without a reload (REV2-9): read
-                                    // the row again. Until it answers the
-                                    // sheet says the safe sentence.
-                                    setNoteRow(null);
-                                    Addons.list(operatorId)
-                                        .then((rows) => setNoteRow(gittagRow(Array.isArray(rows) ? rows : [])))
-                                        .catch(() => setNoteRow(null));
+                                    openRotateTls();
                                 }}
                                 disabled={dangerBusy || rotateTlsBusy}
                                 dataButton="rotate-tls"
@@ -2096,6 +2127,19 @@ export default function PublisherRecipientsPage({
                 </Sheet>
             )}
 
+            {siteNameOpen && operator && (
+                <SiteNameSheet
+                    t={t}
+                    operatorId={operatorId}
+                    on={operator.hello_name_on !== false}
+                    onClose={() => setSiteNameOpen(false)}
+                    onChanged={() => {
+                        void reloadOperator();
+                        void reloadArtifacts();
+                        void recheckBackup();
+                    }}
+                />
+            )}
             {testRelayOpen && (
                 <TestRelaySheet
                     t={t}

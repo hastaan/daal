@@ -619,6 +619,42 @@ pub struct RelayHealthReport {
     pub ways: Vec<HealthWayLeg>,
     #[serde(default, deserialize_with = "null_default")]
     pub limits: Vec<String>,
+    /// The relay's own certificate, as seen in the way handshakes whose
+    /// key matched the pin (specs/relay-v1.7.0.md section 12). Absent
+    /// from a helper before relay-v1.7.0 and when no pinned way answered.
+    #[serde(default)]
+    pub cert: Option<HealthCert>,
+    /// The relay's software release against the pinned one. Absent from
+    /// an older helper and when `/identity` could not be read.
+    #[serde(default)]
+    pub relay: Option<HealthRelayRelease>,
+}
+
+/// `cert` of `daal-deploy relay-health`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct HealthCert {
+    /// When the certificate ends, unix seconds. 0 means not stated.
+    #[serde(default)]
+    pub not_after_unix: i64,
+    /// The relay renews it by itself (`/identity` `renews_cert`).
+    #[serde(default)]
+    pub renews: bool,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// `relay` of `daal-deploy relay-health`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct HealthRelayRelease {
+    /// `/identity` `relay_release`; empty when the relay states none.
+    #[serde(default)]
+    pub release: String,
+    /// The release this app's helper builds new relays from.
+    #[serde(default)]
+    pub pinned: String,
+    /// The relay runs older software than `pinned`.
+    #[serde(default)]
+    pub older: bool,
 }
 
 /// What `decommission --release-addresses` did with one address.
@@ -646,6 +682,15 @@ pub fn flag_not_defined(e: &BridgeError, flag: &str) -> bool {
             stderr.contains("flag provided but not defined") && stderr.contains(flag)
         }
         _ => false,
+    }
+}
+
+/// `--hello-name <name>` when there is one. Left out for the address,
+/// so a call for a relay without a site name is byte for byte what it
+/// was before the switch existed.
+fn push_hello_name(cmd: &mut Command, hello_name: Option<&str>) {
+    if let Some(n) = hello_name.map(str::trim).filter(|n| !n.is_empty()) {
+        cmd.arg("--hello-name").arg(n);
     }
 }
 
@@ -1365,6 +1410,11 @@ pub struct UsersPackSbpxArgs<'a> {
     /// pack advertises the legacy fleet-wide constant against a box
     /// serving a pool host, and the REALITY tier dies silently.
     pub cover_sni: Option<&'a str>,
+    // No `--hello-name` here, on purpose (review W3-3C-R4). The helper
+    // takes the name from the signed pack it rewrites (relaypack
+    // withSignedHello), so a file always says what the signature says.
+    // A name passed from the record could differ from the signed one
+    // and make files a phone refuses.
 }
 
 /// FRP-14 Layer 3b.5: JSON returned by `daal-deploy users-pack-sbpx`.
@@ -1389,6 +1439,7 @@ pub struct UsersPackSbpArgs<'a> {
     pub out_sbp_path: &'a Path,
     /// See `UsersPackSbpxArgs::cover_sni`.
     pub cover_sni: Option<&'a str>,
+    // No `--hello-name`: see `UsersPackSbpxArgs`.
 }
 
 /// JSON returned by `daal-deploy users-pack-sbp`.
@@ -2106,6 +2157,12 @@ pub struct BindAndSignArgs<'a> {
     /// relay is the Test relay (`--report-to`). Every route of the pack
     /// then carries it as `_report_to`. `None` = an ordinary pack.
     pub report_to: Option<&'a str>,
+    /// `--hello-name`: the relay's site name when its hello switch is on
+    /// (`hello_name::hello_name_for`); `None` signs the address, which
+    /// every relay without a site name uses. Only the signature takes
+    /// it: every file is then made from the signed pack, and the helper
+    /// copies the name from there.
+    pub hello_name: Option<&'a str>,
 }
 
 /// Extension trait so `.apply_env()` can be chained on `Command`.
@@ -3430,6 +3487,7 @@ impl CliRunner for SubprocessRunner {
         if let Some(addr) = args.report_to.map(str::trim).filter(|a| !a.is_empty()) {
             cmd.arg("--report-to").arg(addr);
         }
+        push_hello_name(&mut cmd, args.hello_name);
         let mut child = cmd
             .apply_env()
             .stdin(Stdio::piped())
@@ -4094,6 +4152,9 @@ pub struct MockRelay {
     /// The box-wide shadowsocks key, once a recipient has caused it to
     /// be made. Empty before that.
     pub ss_server_key: String,
+    /// `site_name` as a relay-v1.7.0 states it; empty states none (as
+    /// relay-v1.6.0 and older).
+    pub site_name: String,
 }
 
 impl Default for MockRelay {
@@ -4104,6 +4165,7 @@ impl Default for MockRelay {
             cover_sni: "ftp.plusline.net".into(),
             serves_shadowsocks: true,
             ss_server_key: String::new(),
+            site_name: String::new(),
         }
     }
 }
@@ -4138,6 +4200,9 @@ impl MockRelay {
             }
         }
         doc["families"] = serde_json::Value::Array(families);
+        if !self.site_name.is_empty() {
+            doc["site_name"] = self.site_name.clone().into();
+        }
         doc.to_string()
     }
 }
@@ -4153,6 +4218,8 @@ pub struct MockBindCall {
     pub publisher_name: String,
     /// `--expiry-days`, as passed.
     pub expiry_days: u32,
+    /// `--hello-name`, as passed (`None` = left out).
+    pub hello_name: Option<String>,
 }
 
 /// The signer's own default publisher name (`relaypack.defaultPublisherDisplayName`).
@@ -5181,6 +5248,10 @@ impl CliRunner for MockRunner {
                 error: String::new(),
             }],
             limits: vec!["inside_country_unknown".into()],
+            // A helper of this release on a relay-v1.6.0 relay: no
+            // `cert` (no pinned way in this report), the release older
+            // than nothing.
+            ..Default::default()
         })
     }
 
@@ -5673,6 +5744,7 @@ impl CliRunner for MockRunner {
             relay_identity_json: relay_identity_json.clone(),
             publisher_name: args.publisher_name.to_string(),
             expiry_days: args.expiry_days,
+            hello_name: args.hello_name.map(str::to_string),
         });
         // The digest a written pack is reported with is the digest of
         // its bytes, as the real signer's is: the event checks the file

@@ -229,8 +229,13 @@ func SingBoxConfigForFamilies(coverSNI string, families []string) string {
 	if len(inbounds) > 0 {
 		body = "\n" + strings.Join(inbounds, ",\n") + "\n  "
 	}
+	// Log level fatal, no timestamps (RELAY-LOGS, specs/relay-v1.7.0.md
+	// §9). sing-box 1.13.12 writes the phone's source address at info
+	// ("inbound connection from") and again at error ("process
+	// connection from"), so error still leaks; a seized relay must hold
+	// no family's address. daal-relay-mgmt's scaffold says the same.
 	return fmt.Sprintf(`{
-  "log": {"level": "info"},
+  "log": {"level": "fatal", "timestamp": false},
   "inbounds": [%s],
   "outbounds": [{"type": "direct"}]
 }`, body)

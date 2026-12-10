@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# tools/deploy-landing.sh — build landing/ and push to the `gh-pages`
-# branch so GitHub Pages can serve it from
-# https://hastaan.github.io/daal/.
+# tools/deploy-landing.sh: build landing/ and push to the `gh-pages`
+# branch so GitHub Pages can serve it from https://<owner>.github.io/<name>/.
+# The repository comes from one setting (tools/release/repo.sh).
+#
+# Only the owner or the lead runs this (it publishes). Before it builds,
+# it checks that the page offers only files that work and exist
+# (landing/check-downloads.mjs, PUB-DL): every file listed in
+# landing/src/published.json must be in that release on GitHub with the
+# listed size. If GitHub cannot be asked, nothing is published.
 #
 # We use the gh-pages branch method rather than `/docs` on main because
 # `docs/` already contains markdown documentation (handovers, threat
@@ -18,8 +24,7 @@
 #   Settings → Pages → Source: "Deploy from a branch"
 #                     → Branch: gh-pages / (root) → Save
 #
-# After the first push the site goes live at
-# https://hastaan.github.io/daal/ in about a minute.
+# After the first push the site goes live in about a minute.
 
 set -euo pipefail
 
@@ -30,12 +35,31 @@ fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LANDING="$ROOT/landing"
+# shellcheck source=tools/release/repo.sh
+. "$ROOT/tools/release/repo.sh"
+REPO="$(daal_release_repo)"
+SITE_URL="https://${REPO%%/*}.github.io/${REPO#*/}/"
+export DAAL_RELEASE_REPO="$REPO"
 WORKTREE="$(mktemp -d -t daal-ghpages-XXXX)"
 trap 'echo "==> cleanup worktree $WORKTREE"; git -C "$ROOT" worktree remove --force "$WORKTREE" 2>/dev/null || rm -rf "$WORKTREE"' EXIT
 
 if [ ! -d "$LANDING" ]; then
   echo "FATAL: $LANDING does not exist" >&2
   exit 1
+fi
+
+echo "==> check what the page offers (landing/check-downloads.mjs)"
+TAG="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tag)' "$LANDING/src/published.json")"
+if [ -n "$TAG" ]; then
+  PUBLISHED="$(mktemp)"
+  if ! gh release view "$TAG" --repo "$REPO" --json tagName,isDraft,assets > "$PUBLISHED"; then
+    echo "FATAL: could not read release $TAG of $REPO; the page would link to it. Nothing published." >&2
+    exit 1
+  fi
+  node "$LANDING/check-downloads.mjs" --published "$PUBLISHED"
+  rm -f "$PUBLISHED"
+else
+  node "$LANDING/check-downloads.mjs"
 fi
 
 echo "==> npm install (landing/)"
@@ -69,14 +93,12 @@ if ! git rev-parse --verify gh-pages >/dev/null 2>&1; then
       git checkout --orphan gh-pages
       git rm -rf --cached . >/dev/null 2>&1 || true
       find . -mindepth 1 -maxdepth 1 -not -name '.git' -exec rm -rf {} +
-      echo "Daal landing page — see https://hastaan.github.io/daal/" > README.md
+      echo "Daal landing page: $SITE_URL" > README.md
       touch .nojekyll
       git add README.md .nojekyll
-      GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-hastaan}" \
-      GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-hastaan@gmail.com}" \
-      GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-hastaan}" \
-      GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-hastaan@gmail.com}" \
-        git commit -m "init gh-pages branch"
+      # The author is whoever runs this (git's own settings). No name or
+      # mail address is written into this script.
+      git commit -m "init gh-pages branch"
     )
     git worktree remove --force "$WORKTREE"
   fi
@@ -106,11 +128,16 @@ if git diff --cached --quiet; then
   echo "==> no changes to publish; gh-pages already up to date"
   exit 0
 fi
-VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
-git commit -m "publish landing page (v$VERSION)"
+git commit -m "publish landing page (${TAG:-no downloads})"
+
+ORIGIN_URL="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"
+case "$ORIGIN_URL" in
+  *"$REPO"|*"$REPO.git"|*"$REPO/") ;;
+  *) echo "FATAL: origin is '$ORIGIN_URL' but the repository setting says $REPO. Not pushing." >&2; exit 1 ;;
+esac
 
 echo "==> pushing gh-pages → origin"
-echo "    (this command requires push permission on hastaan/daal)"
+echo "    (this command requires push permission on $REPO; origin must be that repository)"
 echo "    git push origin gh-pages"
 echo ""
 echo "If you'd rather review locally first, run the push by hand:"
@@ -126,7 +153,7 @@ if [ "${ans:-N}" = "y" ] || [ "${ans:-N}" = "Y" ]; then
   echo "  Settings → Pages → Source: 'Deploy from a branch'"
   echo "                  → Branch: gh-pages / (root) → Save"
   echo ""
-  echo "Site URL: https://hastaan.github.io/daal/"
+  echo "Site URL: $SITE_URL"
 else
   echo "==> not pushed; gh-pages branch updated locally"
 fi
