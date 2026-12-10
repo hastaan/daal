@@ -330,10 +330,14 @@ func Init(stateDir, logLevel string) error {
 	// publisher may name the wrong owner. Nothing changes on a store
 	// with one relay's files. An error leaves the store as it was and
 	// the repair runs again at the next launch.
-	if rep, quar, err := trust.RepairRouteOwners(s, ownShareFingerprint(core), packSignerFor(s)); err != nil {
-		engine.LogError(fmt.Sprintf("route owners: %v", err))
-	} else if len(rep)+len(quar) > 0 {
-		engine.LogInfo(fmt.Sprintf("route owners: repaired=%d quarantined=%d", len(rep), len(quar)))
+	// The counts are logged once, on the launch that ran it (0 and 0
+	// included: that is the line a phone check looks for).
+	if done, _ := s.OwnerRepairDone(); !done {
+		if rep, quar, err := trust.RepairRouteOwners(s, ownShareFingerprint(core), packSignerFor(s)); err != nil {
+			engine.LogError(fmt.Sprintf("route owners: %v", err))
+		} else {
+			engine.LogInfo(fmt.Sprintf("route owners: repaired=%d quarantined=%d", len(rep), len(quar)))
+		}
 	}
 	core.driver.Subscribe(core.subs)
 	// From what this Init just did, not only from the marker on disk:
