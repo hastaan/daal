@@ -53,7 +53,8 @@ import TrustPrompt from './TrustPrompt';
 import ImportResult, { importOutcome, trustOutcome, type ImportOutcome } from './ImportResult';
 import RecipientImport from '../recipient/RecipientImport';
 import { syntheticSubscriptionFingerprint, subscriptionDisplayName } from '../lib/subscriptionIdentity';
-import { errorParts, parseVerdict, type ImportVerdict, type TrustResolution } from '../lib/importVerdict';
+import { errorParts, parseVerdict, REASON_PACK_HELD, KIND_REJECTED, type HeldBy, type ImportVerdict, type TrustResolution } from '../lib/importVerdict';
+import { heldCard, replaceHeldCard } from '../lib/replaceHeldCard';
 import { StandbyCodeEntry } from './StandbyCodeEntry';
 import { readClipboardText } from '../lib/clipboard';
 import { errorText } from '../lib/errorText';
@@ -130,9 +131,33 @@ type Stage =
     | { at: 'working' }
     | { at: 'unlock'; path: string }
     | { at: 'trust'; preview: PreviewedBundle; origin: Origin }
-    | { at: 'result'; outcome: Exclude<ImportOutcome, { kind: 'trust' }>; name?: string; title?: string };
+    | {
+          at: 'result';
+          outcome: Exclude<ImportOutcome, { kind: 'trust' }>;
+          name?: string;
+          title?: string;
+          /** pack_held_by_other_card: the card that holds the file's
+           *  relay, and what "Replace" needs. */
+          replace?: HeldReplace;
+      };
 
 type Origin = 'paste' | 'file' | 'sealed_file' | 'scan';
+
+/** "Replace {name}": the card's name, the refusal it answers, and how
+ *  to add the same file again when the engine kept no copy of it. */
+interface HeldReplace {
+    name: string;
+    held: HeldBy;
+    fingerprint: string;
+    preview: PreviewedBundle | null;
+    origin: Origin;
+    retry: () => Promise<void>;
+}
+
+/** A refusal another card on this phone causes, naming that card. */
+function packHeld(v: ImportVerdict | null): boolean {
+    return !!v && v.Kind === KIND_REJECTED && v.Reason === REASON_PACK_HELD && !!v.HeldBy;
+}
 
 function errText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
@@ -202,8 +227,10 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
         }
     };
 
-    /** One verdict, read the same way for every lane. */
-    const settle = async (v: ImportVerdict | null, preview: PreviewedBundle | null, origin: Origin) => {
+    /** One verdict, read the same way for every lane. `retry` adds the
+     *  same file again (used by "Replace" only when the engine kept no
+     *  copy of it). */
+    const settle = async (v: ImportVerdict | null, preview: PreviewedBundle | null, origin: Origin, retry?: () => Promise<void>) => {
         const o = importOutcome(t, v, preview);
         if (o.kind === 'trust') {
             if (alive.current) setStage({ at: 'trust', preview: o.preview, origin });
@@ -214,7 +241,44 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             onImported?.();
         }
         const name = o.kind === 'done' ? await nameFor(v?.Fingerprint || preview?.fingerprintHex, preview) : undefined;
-        if (alive.current) setStage({ at: 'result', outcome: o, name });
+        const replace = retry && packHeld(v) ? await replaceFor(v!, preview, origin, retry) : undefined;
+        if (alive.current) setStage({ at: 'result', outcome: o, name, replace });
+    };
+
+    /** The card a pack_held_by_other_card refusal names, when the list
+     *  shows it: its name goes on the "Replace" button. */
+    const replaceFor = async (v: ImportVerdict, preview: PreviewedBundle | null, origin: Origin, retry: () => Promise<void>): Promise<HeldReplace | undefined> => {
+        const held = v.HeldBy!;
+        if (!v.Fingerprint) return undefined;
+        try {
+            const card = heldCard(await contract.listPublishers(), held);
+            return card ? { name: card.displayName, held, fingerprint: v.Fingerprint, preview, origin, retry } : undefined;
+        } catch {
+            return undefined;
+        }
+    };
+
+    /** The person confirmed: the engine puts the file it kept in that
+     *  card's place, and removes the card only once the file is saved
+     *  (lib/replaceHeldCard.ts). Whatever it answers is shown as any
+     *  verdict is. When it kept no copy, nothing was removed and the
+     *  same file is added again the ordinary way (a scanned code is
+     *  scanned again). */
+    const replaceAndRetry = async (r: HeldReplace) => {
+        setStage({ at: 'working' });
+        try {
+            const raw = await replaceHeldCard(contract, r.fingerprint, r.held);
+            if (raw === null) {
+                await r.retry();
+                return;
+            }
+            const v = parseVerdict(raw);
+            // The picked copy is kept only while "Replace" may need it.
+            if (!packHeld(v)) releasePicked();
+            await settle(v, r.preview, r.origin, r.retry);
+        } catch (e) {
+            fail(e, { at: 'choose' });
+        }
     };
 
     /** A thrown error: the refused screen when the file must not be
@@ -270,7 +334,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             // Device custody opens a sealed file with this phone's key;
             // the plaintext path is read once and used for both calls.
             const target = sealed ? await Sbpx.import(path) : path;
-            let v: ImportVerdict | null;
+            let v: ImportVerdict | null = null;
             let preview: PreviewedBundle | null = null;
             try {
                 try {
@@ -285,11 +349,13 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
             } finally {
                 // The unsealed file is the connection file in plain. The
                 // engine keeps its own copy for a trust question, so it
-                // goes now, whatever the answer (review 2C-R1).
+                // goes now, whatever the answer (review 2C-R1). The
+                // picked copy stays only while "Replace" may add it
+                // again; the sheet's close takes it.
                 if (target !== path) releaseOpenedFile(target);
-                if (path === pickedCopy.current) releasePicked();
+                if (path === pickedCopy.current && !packHeld(v)) releasePicked();
             }
-            await settle(v, preview, sealed ? 'sealed_file' : 'file');
+            await settle(v, preview, sealed ? 'sealed_file' : 'file', () => importPath(path, sealed, back));
         } catch (e) {
             fail(e, back);
         }
@@ -349,7 +415,7 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                 // file picker runs; a sealed one still needs this
                 // phone's Daal address.
                 const v = parseVerdict(await contract.importSbpBytes(text));
-                await settle(v, null, 'paste');
+                await settle(v, null, 'paste', () => importPasted(text, k));
                 return;
             }
             // One link: the same reading as the list (lib/pasteImport.ts):
@@ -436,7 +502,9 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
 
     const onScanVerdict = (raw: string) => {
         setScanBlocks(0);
-        void settle(parseVerdict(raw), null, 'scan');
+        // The engine keeps the scanned file for "Replace"; only when it
+        // has no copy any more is the code scanned again.
+        void settle(parseVerdict(raw), null, 'scan', async () => setStage({ at: 'scan' }));
     };
 
     const requestClose = () => {
@@ -638,6 +706,11 @@ export default function AddSheet({ t, onClose, onImported, onConnect, initialTab
                     name={stage.name}
                     title={stage.title}
                     onConnect={stage.outcome.kind === 'done' ? connect : undefined}
+                    replace={
+                        stage.replace
+                            ? { name: stage.replace.name, onConfirm: () => void replaceAndRetry(stage.replace!) }
+                            : undefined
+                    }
                     onClose={onClose}
                 />
             )}

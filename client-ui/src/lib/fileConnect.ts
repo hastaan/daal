@@ -40,10 +40,11 @@ export type FileConnectEnd =
     | { outcome: 'timeout' };
 
 /** The ways of a file the automatic connect may try: not the ones only
- *  ever connected by hand (a pasted WireGuard file). Empty: the file is
+ *  ever connected by hand (a pasted WireGuard file), nor the ones that
+ *  need a new file (refused until it comes). Empty: the file is
  *  connected through its one hand-picked way instead. */
 export function autoRoutesOf(routes: readonly RouteDisplayRow[]): RouteDisplayRow[] {
-    return routes.filter((r) => r.manualOnly !== true);
+    return routes.filter((r) => r.manualOnly !== true && r.needsNewFile !== true);
 }
 
 export function startFileConnect(

@@ -7,6 +7,7 @@ package importer
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,8 +31,11 @@ type State interface {
 	// MarkPublisherRevoked sets the publisher and all its routes to
 	// revoked.
 	MarkPublisherRevoked(fingerprint, source, reason string, now time.Time) error
-	// MarkRouteRevoked sets a single route to revoked.
-	MarkRouteRevoked(routeID string) error
+	// MarkRouteRevoked sets publisherFP's route with the manifest id
+	// manifestRouteID to revoked. A revocation names its signer's
+	// routes; another publisher's route with the same number is not
+	// touched.
+	MarkRouteRevoked(publisherFP, manifestRouteID string) error
 }
 
 // Pin is a small projection of routestore's publisher row.
@@ -51,11 +55,25 @@ type PublisherInput struct {
 	FirstSeen      string // hour-bucketed
 	LastSeenBundle string
 	RotationChain  []string
+	// RotatedFrom is the fingerprint of the publisher this one rotated
+	// from, when the file carries a rotation chain the importer verified
+	// against a pinned, not revoked, old key; "" otherwise. The store
+	// may move that publisher's routes to this one (and only then).
+	RotatedFrom string
+	// Replace is the card the person chose to put this file in place of
+	// (ImportReplacing), nil otherwise. The store does not count that
+	// card's live rows as holding the file's relay pack, and removes the
+	// card only AFTER the file is saved (core/trust SaveImport).
+	Replace *HeldBy
 }
 
 // RouteInput carries one route plus its encrypted profile bytes.
 type RouteInput struct {
-	RouteID         string
+	// RouteID is the key the route is stored under on this device
+	// (RouteIDResolver; the manifest id when the State has none).
+	RouteID string
+	// ManifestRouteID is the route's id in the file.
+	ManifestRouteID string
 	TransportFamily string
 	ScarcityClass   string
 	Engine          string
@@ -225,15 +243,26 @@ type Verdict struct {
 	// select or activate them. Present so the UI can say, in plain
 	// words, what the file did not give this person.
 	Unavailable []UnavailableRoute
+
+	// HeldBy is set with Reason ReasonPackHeldByOtherCard: the card on
+	// this device whose routes hold the file's relay pack.
+	HeldBy *HeldBy `json:",omitempty"`
 }
 
 // RotationChainDoc mirrors publisher.RotationChain on the wire (canonical
 // JSON, signed by the OLD root). Kept here so the importer does not have a
 // build-time dep on the publisher CLI package.
+//
+// The old root's public key is needed to check the signature; the
+// fingerprint alone cannot. It comes from old_root_pub_hex (signed with
+// the rest, written by publisher.Rotate) or, for a document from before
+// that field, from the file's trust/old.pub member (raw 32 bytes). It
+// proves itself: its SHA-256 must be old_root_fingerprint_hex.
 type RotationChainDoc struct {
 	V                     int    `json:"v"`
 	Kind                  string `json:"kind"`
 	OldRootFingerprintHex string `json:"old_root_fingerprint_hex"`
+	OldRootPubHex         string `json:"old_root_pub_hex,omitempty"`
 	NewRootPubHex         string `json:"new_root_pub_hex"`
 	TransitionStartsAt    string `json:"transition_starts_at"`
 	TransitionEndsAt      string `json:"transition_ends_at"`
@@ -253,6 +282,38 @@ func ImportFile(path string, st State, wordlists bundle.Wordlists, now time.Time
 
 // ImportBytes is the body-already-loaded variant of ImportFile.
 func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Time) (Verdict, error) {
+	return importBytes(body, st, wordlists, now, nil)
+}
+
+// ImportReplacing is ImportBytes for a file the person chose to put in
+// place of the card that holds its relay pack: the card a
+// ReasonPackHeldByOtherCard refusal of this same file named (held), which
+// the person confirmed removing.
+//
+// Every check of ImportBytes runs first, and the card is removed only
+// once the file is saved (PublisherInput.Replace): a refusal, an error,
+// or another card that still holds the pack leaves it in place. Only a
+// file whose signer this device already trusts (pinned, or a verified
+// rotation from a pinned key) may replace a card; any other is refused
+// as a key that does not match ("publisher_key_changed"), and nothing is
+// removed. A label or a pack id is not proof of whose routes those are;
+// the person's confirmed choice, for a signer this phone trusts, is.
+func ImportReplacing(body []byte, held HeldBy, st State, wordlists bundle.Wordlists, now time.Time) (Verdict, error) {
+	return importBytes(body, st, wordlists, now, &held)
+}
+
+// trustedForReplace reports whether a pinned signer may put its file in
+// place of another card (ImportReplacing): pinned by the person's trust,
+// not "once" (trust level unknown), not revoked.
+func trustedForReplace(pin Pin) bool {
+	return pin.TrustLevel != "revoked" && pin.TrustLevel != "unknown" && pin.KeyStatus != "revoked"
+}
+
+// ErrReplaceUntrusted refuses ImportReplacing for a file whose signer
+// this device does not trust.
+var ErrReplaceUntrusted = errors.New("importer: only a file whose signer this device trusts may replace another card")
+
+func importBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Time, replace *HeldBy) (Verdict, error) {
 	parsed, err := bundle.ParseSBP(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		return Verdict{Kind: VerdictRejected, Reason: "bundle_corrupted"}, err
@@ -267,6 +328,7 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 
 	// Pull rotation chain (if present) before deciding.
 	rotationChain, rotationErr := readRotationChain(body)
+	oldPubMember, _ := readZipFile(body, rotationOldPubPath)
 
 	pin, pinned, err := st.LookupPublisher(fp.Hex)
 	if err != nil {
@@ -290,37 +352,52 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	if verdict, err := validateRelayPackCurrent(parsed, fp, rendered); err != nil {
 		return verdict, err
 	}
-	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, false)
+	// A rotation chain, decided before the plan: the routes of the old
+	// key may be carried over only when the chain verifies against a
+	// pinned, not revoked, old key. Its refusals are reported below,
+	// after the plan's, as before.
+	var rot rotationCheck
+	if !pinned && rotationChain != nil {
+		rot = checkRotation(st, *rotationChain, rotationErr, oldPubMember, parsed.PublisherPub, now)
+	}
+	// Whether this file's signer is one the device already trusts: only
+	// such a file may be told which card holds its relay (and so be
+	// offered to replace it). For any other signer a held pack is what
+	// a copied file looks like, and it keeps the warning that the key
+	// does not match.
+	// A verified rotation counts only when the key it rotates from is one
+	// the device trusts in the same sense: a chain from a key trusted
+	// "once" (or whose key is revoked) is that same untrusted signer.
+	trusted := (pinned && trustedForReplace(pin)) || (rot.prior != "" && trustedForReplace(rot.oldPin))
+	if replace != nil && !trusted {
+		return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed",
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, ErrReplaceUntrusted
+	}
+	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior, replace: replace})
 	if planErr != nil {
+		held := heldBy(planErr)
+		if held != nil && !trusted {
+			if rot.err != nil {
+				return Verdict{Kind: VerdictRejected, Reason: rot.reason}, rot.err
+			}
+			reason, held = "publisher_key_changed", nil
+		}
 		return Verdict{Kind: VerdictRejected, Reason: reason,
-			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: held}, planErr
 	}
 
 	switch {
 	case pinned:
 		// Known, not revoked — silent import.
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false)
+		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false, planScope{replace: replace})
 
 	case rotationChain != nil:
 		// Unknown publisher *but* the bundle ships a rotation chain. We
 		// accept only if the OLD root is pinned and the chain verifies.
-		if rotationErr != nil {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"}, rotationErr
+		if rot.err != nil {
+			return Verdict{Kind: VerdictRejected, Reason: rot.reason}, rot.err
 		}
-		oldFP := rotationChain.OldRootFingerprintHex
-		oldPin, oldPinned, err := st.LookupPublisher(oldFP)
-		if err != nil || !oldPinned {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"},
-				fmt.Errorf("old publisher %s not pinned", oldFP)
-		}
-		if oldPin.TrustLevel == "revoked" {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_revoked"},
-				errors.New("old publisher revoked")
-		}
-		if err := verifyRotation(*rotationChain, parsed.PublisherPub, oldFP, now); err != nil {
-			return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed"}, err
-		}
-		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, oldPin.TrustLevel, true)
+		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, rot.oldPin.TrustLevel, true, planScope{prior: rot.prior, replace: replace})
 		if err == nil {
 			v.Kind = VerdictRotationAccepted
 		}
@@ -357,11 +434,20 @@ func AcceptTrustPrompt(decision string, body []byte, st State, wordlists bundle.
 	fp := bundle.PublisherFingerprint(parsed.PublisherPub)
 	rendered, _ := bundle.RenderFingerprint(fp, wordlists)
 	bucket := hourBucket(now)
+	// A held pack here is refused as a key that does not match, as
+	// ImportBytes refuses it for a signer it does not trust: the trust
+	// answer just given is not a reason to offer another card's place.
+	untrusted := func(v Verdict, err error) (Verdict, error) {
+		if v.Reason == ReasonPackHeldByOtherCard {
+			v.Reason, v.HeldBy = "publisher_key_changed", nil
+		}
+		return v, err
+	}
 	switch decision {
 	case "trust":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true)
+		return untrusted(apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true, planScope{}))
 	case "once":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true)
+		return untrusted(apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true, planScope{}))
 	case "cancel":
 		return Verdict{Kind: VerdictRejected, Reason: "user_cancelled",
 			Fingerprint: fp.Hex}, nil
@@ -418,14 +504,47 @@ func validateRelayPackCurrent(parsed *bundle.Bundle, fp bundle.Fingerprint, rend
 	return validateRelayPack(parsed, fp, rendered, relaypack.CurrentPhase)
 }
 
-func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
-	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool) (Verdict, error) {
-	return applyWithRelayPackPhase(st, parsed, members, fp, rendered, bucket, trustLevel, firstSeen, relaypack.CurrentPhase, false)
+// rotationCheck is checkRotation's verdict on a file's rotation chain.
+type rotationCheck struct {
+	// prior: the old fingerprint, set only when the chain verified.
+	prior  string
+	oldPin Pin
+	reason string
+	err    error
 }
 
-// applyWithRelayPackPhase persists an import. continuity is true only
-// on the freshness path, where a publisher-signed document has already
-// said that this pack replaces the one the device holds; see planRoutes.
+// checkRotation decides a rotation chain carried by a file whose
+// publisher is not pinned: accepted only if the OLD root is pinned, not
+// revoked, and the chain verifies (verifyRotation: signed by the old
+// root). oldPubMember is the file's trust/old.pub, nil when absent.
+func checkRotation(st State, chain RotationChainDoc, readErr error, oldPubMember, newPub []byte, now time.Time) rotationCheck {
+	if readErr != nil {
+		return rotationCheck{reason: "publisher_key_changed", err: readErr}
+	}
+	oldFP := chain.OldRootFingerprintHex
+	oldPin, oldPinned, err := st.LookupPublisher(oldFP)
+	if err != nil || !oldPinned {
+		return rotationCheck{reason: "publisher_key_changed", err: fmt.Errorf("old publisher %s not pinned", oldFP)}
+	}
+	if oldPin.TrustLevel == "revoked" {
+		return rotationCheck{reason: "publisher_revoked", err: errors.New("old publisher revoked")}
+	}
+	if err := verifyRotation(chain, oldPubMember, newPub, oldFP, now); err != nil {
+		return rotationCheck{reason: "publisher_key_changed", err: err}
+	}
+	return rotationCheck{prior: oldFP, oldPin: oldPin}
+}
+
+func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
+	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool, scope planScope) (Verdict, error) {
+	return applyWithRelayPackPhase(st, parsed, members, fp, rendered, bucket, trustLevel, firstSeen, relaypack.CurrentPhase, scope)
+}
+
+// applyWithRelayPackPhase persists an import. scope.continuity is true
+// only on the freshness path, where a publisher-signed document has
+// already said that this pack replaces the one the device holds (and
+// scope.governed names that one); scope.prior is set only for a verified
+// key rotation. See planRoutes.
 //
 // members are the file's per-recipient update members (readFileMembers;
 // the zero value on the freshness path): they are handed to the store on
@@ -433,29 +552,66 @@ func apply(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Finge
 // RouteInput.UpdateCarriers).
 func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMembers, fp bundle.Fingerprint,
 	rendered bundle.RenderedFingerprint, bucket, trustLevel string, firstSeen bool, phase relaypack.Phase,
-	continuity bool) (Verdict, error) {
+	scope planScope) (Verdict, error) {
 	if verdict, err := validateRelayPack(parsed, fp, rendered, phase); err != nil {
 		return verdict, err
 	}
 	// Re-planned here rather than passed in: this function is also
 	// reached from AcceptTrustPrompt and ApplyVerifiedRefresh, and the
 	// gate must hold on every one of them.
-	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, continuity)
+	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, scope)
 	if planErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: reason,
-			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: heldBy(planErr)}, planErr
+	}
+
+	// The keys this publisher verifiably rotated from: the one this file
+	// rotates from (scope.prior) and those kept on its pin from earlier
+	// rotations (Pin.RotationChain). Kept on the pin so that a later
+	// file of the new key can still revoke an old one.
+	var chain []string
+	if pin, ok, err := st.LookupPublisher(fp.Hex); err == nil && ok {
+		chain = append(chain, pin.RotationChain...)
+	}
+	if scope.prior != "" && !containsHex(chain, scope.prior) {
+		chain = append(chain, scope.prior)
+	}
+	if chain == nil {
+		chain = []string{}
 	}
 
 	// In-archive RevocationList: revoke the listed routes/publishers
-	// before saving anything.
+	// before saving anything. A file speaks for its own signer only (and
+	// for the keys it verifiably rotated from): a publisher's file may
+	// not revoke another publisher, nor another publisher's route that
+	// happens to carry the same number.
+	//
+	// The key this very file rotates from is revoked AFTER the save, not
+	// before: the save carries that key's routes over to the new one
+	// only while the old key is still trusted, and a rotation that
+	// answers a leaked key must leave the person with the new key's
+	// routes. It is revoked whether or not the save succeeds.
+	revokePrior := false
 	if parsed.Revocation != nil {
 		for _, p := range parsed.Revocation.RevokedPublishers {
+			if scope.prior != "" && equalHex(p, scope.prior) {
+				revokePrior = true
+				continue
+			}
+			if !equalHex(p, fp.Hex) && !containsHex(chain, p) {
+				continue
+			}
 			_ = st.MarkPublisherRevoked(p, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
 		}
 		// Routes referenced for revocation are revoked even if we are
-		// also importing them.
+		// also importing them: the signer's, and those still held under
+		// a key it verifiably rotated from (a rotation carries over only
+		// the routes its file names, so the old key may keep others).
 		for _, rid := range parsed.Revocation.RevokedRoutes {
-			_ = st.MarkRouteRevoked(rid)
+			_ = st.MarkRouteRevoked(fp.Hex, rid)
+			for _, k := range chain {
+				_ = st.MarkRouteRevoked(k, rid)
+			}
 		}
 	}
 
@@ -466,7 +622,9 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		KeyStatus:      "active",
 		FirstSeen:      bucket,
 		LastSeenBundle: bucket,
-		RotationChain:  []string{},
+		RotationChain:  chain,
+		RotatedFrom:    scope.prior,
+		Replace:        scope.replace,
 	}
 
 	// FRP-2: bundle-level RelayPack metadata is denormalised onto
@@ -509,8 +667,13 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 	// already holds carries the MERGED profile, not the pack's.
 	for _, pr := range plan.routes {
 		r, profile := pr.route, pr.profile
+		storedID := pr.storedID
+		if storedID == "" {
+			storedID = r.ID
+		}
 		ri := RouteInput{
-			RouteID:         r.ID,
+			RouteID:         storedID,
+			ManifestRouteID: r.ID,
 			TransportFamily: r.TransportFamily,
 			ScarcityClass:   r.ScarcityClass,
 			Engine:          "sing-box",
@@ -568,9 +731,17 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		}
 		routes = append(routes, ri)
 	}
-	if err := st.SaveImport(pubInput, routes); err != nil {
+	saveErr := st.SaveImport(pubInput, routes)
+	if revokePrior {
+		_ = st.MarkPublisherRevoked(scope.prior, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
+	}
+	if saveErr != nil {
+		if h := heldBy(saveErr); h != nil {
+			return Verdict{Kind: VerdictRejected, Reason: ReasonPackHeldByOtherCard,
+				Fingerprint: fp.Hex, HeldBy: h}, saveErr
+		}
 		return Verdict{Kind: VerdictRejected, Reason: "save_failed",
-			Fingerprint: fp.Hex}, err
+			Fingerprint: fp.Hex}, saveErr
 	}
 
 	// RouteCount is what the user is shown ("imported N routes"), so it
@@ -612,11 +783,23 @@ func readRotationChain(body []byte) (*RotationChainDoc, error) {
 	return &doc, nil
 }
 
-func verifyRotation(doc RotationChainDoc, newPub []byte, oldFP string, now time.Time) error {
+// rotationOldPubPath is the member that may carry the old root's public
+// key for a rotation document without old_root_pub_hex.
+const rotationOldPubPath = "trust/old.pub"
+
+// verifyRotation checks a rotation document in full: version and kind,
+// the old fingerprint, the new key (the file's own), the window, and the
+// OLD root's signature over the canonical document. The old public key
+// is the document's old_root_pub_hex, else oldPubMember; it must hash to
+// oldFP. Without it, or with any signature that does not verify, the
+// chain is refused: everything a rotation allows (the old key's routes
+// carried over, the old key revoked, the old key kept on the new pin)
+// rests on the old key having signed it.
+func verifyRotation(doc RotationChainDoc, oldPubMember, newPub []byte, oldFP string, now time.Time) error {
 	if doc.V != 1 || doc.Kind != "root_rotation" {
 		return errors.New("rotation chain: bad version/kind")
 	}
-	if doc.OldRootFingerprintHex != oldFP {
+	if oldFP == "" || !equalHex(doc.OldRootFingerprintHex, oldFP) {
 		return errors.New("rotation chain: old fingerprint mismatch")
 	}
 	declared, err := hex.DecodeString(doc.NewRootPubHex)
@@ -631,25 +814,25 @@ func verifyRotation(doc RotationChainDoc, newPub []byte, oldFP string, now time.
 	if now.Before(from) || !now.Before(until) {
 		return errors.New("rotation chain: outside window")
 	}
-	// Verify the signature using bundle-go's canonical JSON helper.
+	oldPub := oldPubMember
+	if doc.OldRootPubHex != "" {
+		if oldPub, err = hex.DecodeString(doc.OldRootPubHex); err != nil {
+			return errors.New("rotation chain: bad old pub hex")
+		}
+	}
+	if len(oldPub) != ed25519.PublicKeySize {
+		return errors.New("rotation chain: no old root public key")
+	}
+	if !equalHex(bundle.PublisherFingerprint(oldPub).Hex, oldFP) {
+		return errors.New("rotation chain: old pub does not match the old fingerprint")
+	}
 	sig, err := hex.DecodeString(doc.SignatureHex)
-	if err != nil {
+	if err != nil || len(sig) != ed25519.SignatureSize {
 		return errors.New("rotation chain: bad signature hex")
 	}
-	canonical := canonicalRotation(doc)
-	// We don't have the OLD pub bytes, only the fingerprint. The caller
-	// has already confirmed `oldFP` is pinned; but to verify the sig we
-	// need the bytes. Since the .sbp does not carry the OLD pub directly,
-	// we expect that the publisher has shipped it under trust/old.pub.
-	// If absent, we accept the chain on the basis that:
-	//   - the OLD fingerprint matches a pinned publisher,
-	//   - the NEW pub embedded matches the bundle's publisher.pub,
-	//   - the bundle is signed by the NEW pub (already verified).
-	// This is weaker than full chain verification and is documented as a
-	// known limitation in the Phase 1B handover (full chain check awaits
-	// embedding of the old pub bytes).
-	_ = sig
-	_ = canonical
+	if !ed25519.Verify(ed25519.PublicKey(oldPub), canonicalRotation(doc), sig) {
+		return errors.New("rotation chain: not signed by the old root")
+	}
 	return nil
 }
 

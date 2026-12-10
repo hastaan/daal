@@ -41,6 +41,8 @@ import {
 import { BackupCheckSheet, BackupLine, drillSentence, type BackupCheckState } from '../components/files/BackupCheck';
 import type { BackupRoute } from '../contract/D2Contract';
 import { sep } from '../lib/format';
+import { removeFile } from '../lib/removeFile';
+import { followOpenFile } from '../contract/derive_tree';
 import { useEffect, useRef, useState } from 'react';
 import AddSheet from '../components/AddSheet';
 import MyAddressSheet from '../components/MyAddressSheet';
@@ -107,7 +109,7 @@ import {
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
 import { EngineStartNotice, FailureBox, NoticeRow, StoreResetNotice } from './PageNotices';
 import { useEngineStartProblem } from '../lib/engineStart';
-import { autoIsUsing, autoVerdictKey, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
+import { autoIsUsing, autoVerdictKey, effectivePin, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
 import { chipHereText, chipScoreText, localDigits } from '../lib/measured';
 import { effectiveLocale } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
@@ -145,7 +147,8 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // The add sheet, and where it opens (null = closed).
     const [addStep, setAddStep] = useState<AddStep | null>(null);
     const [addrOpen, setAddrOpen] = useState(false);
-    // The file whose sheet is open, by display name (unique in the tree).
+    // The file whose sheet is open, by its fileKey (publisher id and
+    // name: two relays' files can share a name).
     const [openName, setOpenName] = useState<string | null>(null);
     // A file Android handed to Daal while this page is open.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
@@ -197,7 +200,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     tRef.current = t;
     const [check, setCheckState] = useState<BackupCheckState | null>(() => {
         const k = keptCheck();
-        return k?.running ? { name: k.fileName, running: true, open: false } : null;
+        return k?.running ? { name: k.fileName, fileKey: k.fileKey, running: true, open: false } : null;
     });
     const checkRef = useRef<BackupCheckState | null>(null);
     const setCheck = (c: BackupCheckState | null) => {
@@ -244,6 +247,17 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // (lib/networkRows.ts connectionsModeLine).
     const [summaryNow, setSummaryNow] = useState<ConnectionSummary | null>(null);
     const modeTexts = modeLineTexts(t, connectionsModeLine(pinnedId, summaryNow));
+    // A choice of a way that now needs a new file is no choice (the
+    // engine refuses it): back to Automatic, as the main screen does
+    // (lib/autoConnect.ts effectivePin).
+    useEffect(() => {
+        if (!tree || pinnedId === null) return;
+        const routes = tree.flatMap((p) => p.cells.flatMap((c) => c.routes));
+        if (routes.some((r) => r.routeId === pinnedId) && effectivePin(pinnedId, routes) === null) {
+            setPinnedRoute(null);
+            setPinnedId(null);
+        }
+    }, [tree, pinnedId]);
     // Why the engine refused the last connect, as a closed code. On
     // Android it is the only way the reason arrives (the connect call
     // resolves when the VPN service starts, before the engine decides).
@@ -529,7 +543,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         const onKept = () => {
             const k = keptCheck();
             const c = checkRef.current;
-            if (!k || k.running || !k.answer || !c || !c.running || c.name !== k.fileName) return;
+            if (!k || k.running || !k.answer || !c || !c.running || c.fileKey !== k.fileKey) return;
             if (c.open) {
                 setCheck({ ...c, running: false, answer: k.answer, at: k.at });
             } else {
@@ -550,30 +564,30 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         const running = keptCheck();
         if (running?.running) {
             // One check at a time: its sheet, named, whichever file it is.
-            setCheck({ name: running.fileName, running: true, open: true });
+            setCheck({ name: running.fileName, fileKey: running.fileKey, running: true, open: true });
             return;
         }
         const at = Date.now();
         // Checked a few minutes ago: the engine would refuse. Its lines
         // again, and when a new check may run.
-        const before = keptAnswerFor(p.displayName, at, true);
+        const before = keptAnswerFor(p.fileKey, at, true);
         if (before) {
             setCheck(keptSheet(before));
             return;
         }
         const routeId = drillRouteOf(p);
         if (!routeId) return;
-        const started: KeptCheck = { fileName: p.displayName, running: true, startedAt: at };
-        setCheck({ name: p.displayName, running: true, open: true });
+        const started: KeptCheck = { fileKey: p.fileKey, fileName: p.displayName, running: true, startedAt: at };
+        setCheck({ name: p.displayName, fileKey: p.fileKey, running: true, open: true });
         setKeptCheck(started);
         const a = await contract.backupCheck(routeId);
         if (a.outcome === 'rate_limited') {
             // The engine still holds a stamp: show the lines it gave last
             // time, if they are kept.
-            const last = keptAnswerFor(p.displayName, Date.now(), false);
+            const last = keptAnswerFor(p.fileKey, Date.now(), false);
             if (last) {
                 const c = checkRef.current;
-                if (c && c.running && c.name === p.displayName) {
+                if (c && c.running && c.fileKey === p.fileKey) {
                     if (c.open) setCheck(keptSheet(last, a.retryAfterS));
                     else {
                         setCheck(null);
@@ -595,7 +609,16 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     const connectingOpenFile = (p: PublisherTreeRow | null): boolean =>
         fileConnect !== null && p !== null && p.cells.some((c) => c.routes.some((r) => fileConnect.routeIds.includes(r.routeId)));
     const locale = effectiveLocale();
-    const openFile = tree?.find((p) => p.displayName === openName) ?? null;
+    const openFile = tree?.find((p) => p.fileKey === openName) ?? null;
+    // What the open sheet is about, kept while it resolves: after a
+    // reload that moved its file to another key (a key rotation), the
+    // sheet follows the file instead of closing under the person.
+    const openWasRef = useRef<{ displayName: string; subscriptionId?: string } | null>(null);
+    if (openFile) openWasRef.current = { displayName: openFile.displayName, subscriptionId: openFile.subscription?.subscriptionId };
+    useEffect(() => {
+        if (!tree || openName === null || tree.some((p) => p.fileKey === openName)) return;
+        setOpenName(followOpenFile(tree, openWasRef.current));
+    }, [tree, openName]);
     const stateOf = (routeId: string) => rowState(routeId, activeRouteId, pendingId, verifying);
     // "Back to automatic": the choice goes, and a connection on the way
     // that was chosen by hand is handed to the engine now (as the main
@@ -623,25 +646,12 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     };
     const onRemoveFile = async (p: PublisherTreeRow) => {
         try {
-            if (p.publisherId === '' && p.subscription) {
-                // A subscription whose first refresh has not landed has
-                // no publisher to remove: its subscription is the file.
-                await contract.subscriptionRemove(p.subscription.subscriptionId);
-            } else {
-                // Drop the tunnel ONLY if the live route belongs to this
-                // publisher: tidying up publisher B must not kill a
-                // working tunnel through publisher A.
-                const ownsActiveRoute =
-                    activeRouteId !== null && p.cells.some((c) => c.routes.some((r) => r.routeId === activeRouteId));
-                if (ownsActiveRoute) {
-                    await contract.disconnect().catch(() => {});
-                }
-                await contract.publisherDelete(p.publisherId);
-            }
+            await removeFile(contract, p, tree ?? [], activeRouteId);
             setOpenName(null);
             await load();
         } catch (e) {
             setFailure({ key: 'network.action_failed', detail: errorText(e) });
+            await load().catch(() => {});
         }
     };
 
@@ -817,19 +827,19 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                             .join(sep());
                         return (
                             <FileCard
-                                // displayName, not publisherId: the tree is
-                                // grouped by display name (unique by
-                                // construction) and publisherId is empty for
-                                // a subscription whose first refresh has not
-                                // landed.
-                                key={p.displayName}
+                                // fileKey: publisher id and name together.
+                                // A name alone is not unique (two relays'
+                                // files can share it) and publisherId is
+                                // empty for a subscription whose first
+                                // refresh has not landed.
+                                key={p.fileKey}
                                 t={t}
                                 p={p}
                                 state={state}
                                 summary={summary}
                                 restingUntil={until !== undefined ? formatTime(locale, new Date(until)) : undefined}
                                 last={i === tree.length - 1}
-                                onOpen={() => setOpenName(p.displayName)}
+                                onOpen={() => setOpenName(p.fileKey)}
                             />
                         );
                     })}
@@ -934,6 +944,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
 function keptSheet(k: KeptCheck, retryAfterS = 0): BackupCheckState {
     return {
         name: k.fileName,
+        fileKey: k.fileKey,
         running: false,
         open: true,
         answer: k.answer,

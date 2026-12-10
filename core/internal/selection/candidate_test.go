@@ -121,3 +121,14 @@ func TestProjectFromRouteRow_AllNineRelayPackFieldsPreserved(t *testing.T) {
 		t.Error("ModifiersJSON lost")
 	}
 }
+
+func TestProjectFromRouteRow_ManifestRouteID(t *testing.T) {
+	c, err := ProjectFromRouteRow(routestore.RouteRow{RouteID: "ns/r1", ManifestRouteID: "r1"})
+	if err != nil || c.ManifestRouteID != "r1" || c.RouteID != "ns/r1" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	c, _ = ProjectFromRouteRow(routestore.RouteRow{RouteID: "r9"})
+	if c.ManifestRouteID != "r9" {
+		t.Fatalf("a row with no manifest id: %q", c.ManifestRouteID)
+	}
+}

@@ -352,9 +352,14 @@ func FetchAndVerifyFreshness(
 // names. The importer is responsible for the atomic upsert; this
 // function is a thin adapter that propagates the verified
 // signed bundle digest.
+//
+// governedPackID is the pack the document was fetched for: its signed
+// statement of succession covers routes held in that pack only
+// (importer.ApplyVerifiedRefresh). "" governs nothing.
 func ApplyRefresh(
 	bundleBody []byte,
 	doc *FreshnessDocument,
+	governedPackID string,
 	st importer.State,
 	wordlists bundle.Wordlists,
 	now time.Time,
@@ -363,7 +368,7 @@ func ApplyRefresh(
 		return importer.Verdict{Kind: importer.VerdictRejected, Reason: "freshness_doc_nil"},
 			errors.New("freshness document required")
 	}
-	return importer.ApplyVerifiedRefresh(bundleBody, doc.CurrentBundleSHA256, st, wordlists, now)
+	return importer.ApplyVerifiedRefresh(bundleBody, doc.CurrentBundleSHA256, []string{governedPackID}, st, wordlists, now)
 }
 
 // VerifyFreshnessDocument parses + verifies a freshness document.
@@ -723,6 +728,36 @@ func PublisherKeyForFingerprint(pubHex, pinnedFingerprintHex string) (ed25519.Pu
 		return nil, ErrFreshnessPublisher
 	}
 	return ed25519.PublicKey(pub), nil
+}
+
+// MirrorDocumentSigner returns the fingerprint of the publisher that
+// signed raw, a pack's `trust/freshness-mirrors.json` as stored, when
+// that publisher is pinned (pinned reports it) and the document
+// verifies for packID at now — signature, pack id and expiry, exactly as
+// VerifyMirrorDocument checks them. "" otherwise. core/trust SaveImport
+// uses it (StoreAdapter.VerifyMirrors) to store a file's document only
+// when the file's own signer signed it. It is never proof of who owns a
+// pack. An expired document verifies for nobody.
+func MirrorDocumentSigner(raw []byte, packID string, pinned func(fp string) bool, now time.Time) string {
+	if len(raw) == 0 || packID == "" || pinned == nil {
+		return ""
+	}
+	pub, err := hex.DecodeString(peekPublisherPubHex(raw))
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return ""
+	}
+	sum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(sum[:])
+	if !pinned(fp) {
+		return ""
+	}
+	if now.IsZero() {
+		return ""
+	}
+	if _, err := VerifyMirrorDocument(raw, ed25519.PublicKey(pub), packID, now); err != nil {
+		return ""
+	}
+	return fp
 }
 
 // peekPublisherPubHex extracts publisher_pub_hex from raw document

@@ -74,7 +74,7 @@ func (p *Provider) PinTier1() error {
 	bucket := routestore.HourBucket(p.now())
 	pinOne := func(pub ed25519.PublicKey, displayName string) error {
 		fp := bundle.PublisherFingerprint(pub).Hex
-		if _, err := p.store.GetPublisher(fp); err == nil {
+		if row, err := p.store.GetPublisher(fp); err == nil && !row.Removed() {
 			return nil // already pinned
 		}
 		row := routestore.PublisherRow{
@@ -133,9 +133,12 @@ func (p *Provider) InstallSeeds() (InstallSeedsResult, error) {
 		if err != nil {
 			continue
 		}
+		// By the seed publisher's own keys (core/trust route_ids.go): a
+		// route another publisher numbers the same is not this seed's.
+		fp := bundle.PublisherFingerprint(parsed.PublisherPub).Hex
 		alreadyHave := true
 		for _, r := range parsed.Manifest.Routes {
-			if _, err := p.store.GetRoute(r.ID); err != nil {
+			if _, ok, err := p.store.RouteIDFor(fp, r.ID); err != nil || !ok {
 				alreadyHave = false
 				break
 			}
@@ -153,7 +156,11 @@ func (p *Provider) InstallSeeds() (InstallSeedsResult, error) {
 		}
 		// Annotate routes: source_type = tier2_seed, scarcity = emergency.
 		for _, r := range parsed.Manifest.Routes {
-			row, err := p.store.GetRoute(r.ID)
+			id, ok, err := p.store.RouteIDFor(fp, r.ID)
+			if err != nil || !ok {
+				continue
+			}
+			row, err := p.store.GetRoute(id)
 			if err != nil {
 				continue
 			}
@@ -232,9 +239,15 @@ func (p *Provider) applyDirectory(body []byte, now time.Time) (added, updated in
 		return 0, 0, expiresAt, fmt.Errorf("apply: directory not silent-imported (kind=%d, reason=%s)",
 			v.Kind, v.Reason)
 	}
-	// Walk imported routes; mark as tier-3.
+	// Walk imported routes; mark as tier-3. By the directory
+	// publisher's own keys (core/trust route_ids.go).
+	fp := bundle.PublisherFingerprint(parsed.PublisherPub).Hex
 	for _, r := range parsed.Manifest.Routes {
-		row, err := p.store.GetRoute(r.ID)
+		id, ok, err := p.store.RouteIDFor(fp, r.ID)
+		if err != nil || !ok {
+			continue
+		}
+		row, err := p.store.GetRoute(id)
 		if err != nil {
 			continue
 		}

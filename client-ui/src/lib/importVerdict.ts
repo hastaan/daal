@@ -40,7 +40,21 @@ export interface ImportVerdict {
     /** Routes of the pack that were NOT stored, and why. They are not
      *  routes on this device: nothing can list or select them. */
     Unavailable?: UnavailableRoute[] | null;
+    /** With Reason `pack_held_by_other_card`: the card on this phone
+     *  whose routes hold the file's relay (lib/replaceHeldCard.ts). */
+    HeldBy?: HeldBy | null;
 }
+
+/** The card that holds a relay pack. Mirrors
+ *  `bundle/go/importer.HeldBy`. */
+export interface HeldBy {
+    PublisherID: string;
+    Label: string;
+    RouteID: string;
+}
+
+/** The refusal of a file whose relay another card on this phone holds. */
+export const REASON_PACK_HELD = 'pack_held_by_other_card';
 
 /** One pack route that did not become a route on the device. Mirrors
  *  `bundle/go/importer.UnavailableRoute`; `Reason` is one of

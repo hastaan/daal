@@ -221,10 +221,10 @@ describe('connect_refused', () => {
             expect(parseConnectRefused(v)).toBeUndefined();
         }
     });
-    it('tells a person with an old file to ask for a new one, in both languages', () => {
+    it('tells a person whose file cannot be used to ask for a new one, in both languages', () => {
         const key = connectRefusedKey('needs_new_file');
         expect(key).toBe('conn.refused.needs_new_file');
-        expect((en as Record<string, string>)[key]).toBe('This file is from an older Daal. Ask for a new file.');
+        expect((en as Record<string, string>)[key]).toBe("This file can't be used. Ask for a new file.");
         expect((fa as Record<string, string>)[key]).toBeTruthy();
         expect((fa as Record<string, string>)[key]).not.toBe((en as Record<string, string>)[key]);
     });

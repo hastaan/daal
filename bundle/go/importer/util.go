@@ -98,8 +98,8 @@ func readSingleZipEntry(body []byte, name string) ([]byte, bool) {
 }
 
 // canonicalRotation re-emits a RotationChainDoc as canonical JSON with
-// signature_hex stripped. Reserved for future strict chain verification;
-// kept here so the file-of-truth lives next to RotationChainDoc.
+// signature_hex stripped: the bytes the old root signed (verifyRotation;
+// publisher signCanonical writes the same form).
 func canonicalRotation(doc RotationChainDoc) []byte {
 	raw, _ := json.Marshal(doc)
 	var asMap map[string]any

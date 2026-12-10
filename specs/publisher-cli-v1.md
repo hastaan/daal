@@ -104,6 +104,7 @@ When a sub-key is used to sign a bundle, the cert is embedded under
   "v": 1,
   "kind": "root_rotation",
   "old_root_fingerprint_hex": "...",
+  "old_root_pub_hex": "...",
   "new_root_pub_hex": "...",
   "transition_starts_at": "RFC3339",
   "transition_ends_at": "RFC3339",
@@ -112,7 +113,11 @@ When a sub-key is used to sign a bundle, the cert is embedded under
 ```
 
 Signed by the **old** root key. Embedded under `trust/rotation.json` in the
-first bundle signed by the new root.
+first bundle signed by the new root. `old_root_pub_hex` (signed with the
+rest) lets a phone that pinned only the old fingerprint check the
+signature; a document without it needs the old key's raw 32 bytes in the
+bundle under `trust/old.pub`. The phone refuses a chain whose signature it
+cannot check against a key hashing to `old_root_fingerprint_hex`.
 
 ## Revocation
 

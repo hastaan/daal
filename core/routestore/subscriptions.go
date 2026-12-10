@@ -2,6 +2,7 @@ package routestore
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -160,6 +161,7 @@ ORDER BY publisher_id`)
 		p.RevocationURL = _u
 		p.RevocationFingerprintHex = _f
 		p.LastRevocationCheck = _l
+		_ = json.Unmarshal([]byte(rotation), &p.RotationChain)
 		out = append(out, p)
 	}
 	return out, rows.Err()

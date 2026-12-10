@@ -30,6 +30,20 @@
 #                                    superseding the pre-rotation id
 #   freshness-doc-foreign.json       the rotated pack WITHOUT supersedes
 #
+# With the argument `other`, ONLY the second publisher's set is minted
+# (a second generated key, its own relay and name; the files above are
+# left alone). It is what a phone holding two relays' files holds
+# (route ids per publisher, core/trust route_ids.go): both packs number
+# their routes r1, r2, ….
+#
+#   other-publisher.sbp              a RECIPIENT's pack of the second
+#                                    publisher ("Other Relay", r1..r3,
+#                                    203.0.113.77)
+#   other-publisher-rotated.sbp      its SIGNED, CREDENTIAL-LESS pack after
+#                                    an L3 move to 203.0.113.202
+#   other-doc-rotated.json           document for that pack, superseding
+#                                    the first one
+#
 # The key is generated here and thrown away: after a re-mint, paste the
 # three values this script prints into freshness_rotation_wire_test.go.
 # The credentials and the certificate are made up; no host is real.
@@ -56,6 +70,76 @@ if [ -n "${DAAL_DEPLOY_BIN:-}" ]; then
 else
     (cd "$repo/cmd/daal-deploy" && go build -o "$tmp/daal-deploy" .)
     dd="$tmp/daal-deploy"
+fi
+
+if [ "${1:-}" = "other" ]; then
+    k="$tmp/other"; mkdir -p "$k"
+    openssl genpkey -algorithm ed25519 -outform DER -out "$k/k.der"
+    tail -c 32 "$k/k.der" > "$k/seed"
+    openssl pkey -inform DER -in "$k/k.der" -pubout -outform DER | tail -c 32 > "$k/pub.bin"
+    cat "$k/seed" "$k/pub.bin" > "$k/priv.bin"
+    opub="$(od -An -tx1 -v "$k/pub.bin" | tr -d ' \n')"
+    "$dd" provision --dry-run --pubkey-file "$k/pub.bin" --region hel1 \
+        --toolbox-profile iran-default --helper-ip 203.0.113.9 -o "$k/rec0.json" >/dev/null
+    # Its own address (and so its own pack id), and an L3 move of it.
+    python3 - "$k/rec0.json" "$k/rec.json" "$k/rec-rotated.json" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1]))
+def at(ip):
+    r = json.loads(json.dumps(rec))
+    r["public_ip"] = ip
+    for c in r["candidates"]:
+        c["public_risk_tags"] = [("public_ip:" + ip) if t.startswith("public_ip:") else t for t in c["public_risk_tags"]]
+    return r
+json.dump(at("203.0.113.77"), open(sys.argv[2], "w"))
+json.dump(at("203.0.113.202"), open(sys.argv[3], "w"))
+PY
+    cover="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cover_sni"])' "$k/rec.json")"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout "$k/tls-key.pem" \
+        -out "$k/tls-cert.pem" -days 3650 -nodes -subj /CN=daal-relay \
+        -addext "subjectAltName=IP:203.0.113.77,DNS:${cover}" 2>/dev/null
+    pin="$(openssl x509 -in "$k/tls-cert.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64)"
+    python3 - "$k/tls-cert.pem" "$pin" "$cover" > "$k/creds.json" <<'PY'
+import json, sys
+print(json.dumps({
+    "name": "r1",
+    "vless_uuid": "99999999-8888-7777-6666-555555555555",
+    "reality_short_id": "0badf00d",
+    "reality_public_key": "b3RoZXItcmVsYXktcmVhbGl0eS1wdWJsaWMta2V5LTMy",
+    "hy2_password": "other-hy2-password",
+    "naive_password": "other-naive-password",
+    "ws_path": "/r1/0ddba11",
+    "tls_cert_sha256": sys.argv[2],
+    "tls_cert_pem": open(sys.argv[1]).read(),
+    "cover_sni": sys.argv[3],
+}))
+PY
+    osign() { # record out
+        "$dd" bind-and-sign --operator-record "$1" --priv-key "$k/priv.bin" --output "$2" \
+            --publisher-name "Other Relay" \
+            --endpoint-creds "$k/creds.json" --expiry-days 3650 --now-unix 1755388800 \
+            --freshness-mirror ghpages=https://other.pages.invalid/f/def.json \
+            --freshness-mirror r2=https://other-r2.invalid/daal/f/def.json \
+            --freshness-mirror bunny=https://other.b-cdn.invalid/daal/freshness/def.json
+    }
+    ofield() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
+    osign "$k/rec.json" "$k/signed.sbp" > "$k/signed.json"
+    "$dd" users-pack-sbp --in "$k/signed.sbp" --out "$here/other-publisher.sbp" \
+        --creds-file "$k/creds.json" --server 203.0.113.77 >/dev/null
+    osign "$k/rec-rotated.json" "$here/other-publisher-rotated.sbp" > "$k/rotated.json"
+    o_old="$(ofield "$k/signed.json" relay_pack_id)"
+    o_new="$(ofield "$k/rotated.json" relay_pack_id)"; o_sha="$(ofield "$k/rotated.json" sbp_sha256)"
+    "$dd" publish-freshness --relay-pack-id "$o_new" --current-bundle-sha256 "$o_sha" \
+        --current-signed-url https://other-r2.invalid/daal/packs/def.sbp \
+        --publisher-pub-hex "$opub" --root-priv-file "$k/priv.bin" \
+        --now-unix 1755392400 --sequence 1755392400 --ttl-hours 72 --out-file "$here/other-doc-rotated.json" \
+        --mirror ghpages=https://other.pages.invalid/f/def.json --mirror r2=https://other-r2.invalid/daal/f/def.json \
+        --mirror bunny=https://other.b-cdn.invalid/daal/freshness/def.json --supersedes "$o_old" >/dev/null 2>&1 || true
+    test -s "$here/other-doc-rotated.json"
+    echo "otherPubHex        = \"$opub\""
+    echo "otherPackID        = \"$o_old\""
+    echo "otherRotatedPackID = \"$o_new\""
+    exit 0
 fi
 
 # Ed25519 keypair in the CLI's raw form: priv = seed||pub (64 bytes).

@@ -59,7 +59,7 @@ export async function importSbpBytes(text: string): Promise<string> {
 
 export async function resolveTrustPrompt(
     fingerprint: string,
-    decision: 0 | 1 | 2,
+    decision: 0 | 1 | 2 | 3,
 ): Promise<string> {
     return invoke<string>('resolve_trust_prompt', { fingerprint, decision });
 }

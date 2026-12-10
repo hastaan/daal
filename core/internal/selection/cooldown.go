@@ -218,13 +218,26 @@ func propagateOnPrefixes(plan *CooldownPlan, failed Candidate, peers []Candidate
 	}
 }
 
+// sharedRiskAllowsPropagation: the failed route's signed shared-risk
+// graph names peer. The graph is its pack's and names routes by their
+// manifest ids, so a peer is named only from the SAME pack: another
+// relay's r2 is not this pack's r2 (route ids per publisher, core/trust
+// route_ids.go). No edge for the tag: plain tag equality decides, as
+// before.
 func sharedRiskAllowsPropagation(failed, peer Candidate, tag string) bool {
 	members, ok := failed.SharedRiskMembers(tag)
 	if !ok {
 		return true
 	}
+	if peer.RelayPackID != failed.RelayPackID {
+		return false
+	}
+	pm := peer.ManifestRouteID
+	if pm == "" {
+		pm = peer.RouteID
+	}
 	for _, m := range members {
-		if m == peer.RouteID {
+		if m == pm {
 			return true
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"daal/bundle-go/publisher"
@@ -17,7 +18,10 @@ import (
 type RevocationStore interface {
 	AuditWriter
 	ListPublishersWithRevocationURL() ([]routestore.PublisherRow, error)
-	MarkRouteRevoked(routeID string) error
+	// MarkRouteRevoked revokes publisherID's route with that manifest
+	// id; another publisher's route with the same number is not touched.
+	// An error (including "no such route") is not counted.
+	MarkRouteRevoked(publisherID, manifestRouteID string) error
 	MarkPublisherRoutesRevoked(publisherID string) error
 	MarkPublisherRevocationChecked(publisherID string, now time.Time) error
 }
@@ -141,9 +145,20 @@ func (r *RevocationRefresher) refreshOne(ctx context.Context, p routestore.Publi
 			res.RevokedPublishers++
 		}
 	}
+	// The signer's routes, and those still held under a key it
+	// verifiably rotated from (its pin's rotation chain): a rotation
+	// carries over only the routes its file names.
 	for _, rid := range rev.RevokedRoutes {
-		if err := r.Store.MarkRouteRevoked(rid); err == nil {
+		if err := r.Store.MarkRouteRevoked(p.PublisherID, rid); err == nil {
 			res.RevokedRoutes++
+		}
+		for _, k := range p.RotationChain {
+			if k == "" || strings.EqualFold(k, p.PublisherID) {
+				continue
+			}
+			if err := r.Store.MarkRouteRevoked(k, rid); err == nil {
+				res.RevokedRoutes++
+			}
 		}
 	}
 

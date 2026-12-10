@@ -76,6 +76,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"daal/bundle-go/bundle"
@@ -174,8 +175,106 @@ type CommittedRoutes interface {
 	RouteCommitted(routeID string) (bool, error)
 }
 
+// ErrRouteOwnerConflict: a route of the file would land on a route
+// that belongs to another publisher on this device, or the file's relay
+// pack id is already held by another publisher. Nothing is written; the
+// import is refused (reason "publisher_key_changed", or
+// ReasonPackHeldByOtherCard for a held pack) rather than guessed about.
+var ErrRouteOwnerConflict = errors.New("importer: a route of this file belongs to another publisher on this device")
+
+// ReasonPackHeldByOtherCard: the file's relay pack is held by the live
+// routes of another publisher's card on this device. The import is
+// refused as any ErrRouteOwnerConflict is (a label or a pack id is not
+// proof of whose routes they are); the verdict names the card
+// (Verdict.HeldBy) so the person can choose to remove it and add the
+// file again.
+const ReasonPackHeldByOtherCard = "pack_held_by_other_card"
+
+// HeldBy names the card that holds a relay pack: a publisher and the
+// label its routes are listed under (the card a person sees is keyed by
+// both), and one of those routes' keys.
+type HeldBy struct {
+	PublisherID string
+	Label       string
+	RouteID     string
+}
+
+// PackHeldError is the ErrRouteOwnerConflict of a relay pack held by
+// another publisher's card (ReasonPackHeldByOtherCard).
+type PackHeldError struct {
+	PackID string
+	HeldBy HeldBy
+}
+
+func (e *PackHeldError) Error() string {
+	return fmt.Sprintf("%v: relay pack %s is held by another publisher's routes", ErrRouteOwnerConflict, e.PackID)
+}
+
+func (e *PackHeldError) Unwrap() error { return ErrRouteOwnerConflict }
+
+// heldBy is the card a refusal names, or nil.
+func heldBy(err error) *HeldBy {
+	var pe *PackHeldError
+	if errors.As(err, &pe) {
+		h := pe.HeldBy
+		return &h
+	}
+	return nil
+}
+
+// RouteIDResolver is implemented by a State that keeps routes under
+// device-side keys (core/trust route_ids.go): every RelayPack numbers its
+// routes r1, r2, …, so two publishers' files cannot both be stored under
+// the manifest ids. It maps each manifest id of a file signed by
+// publisherFP (or, during a verified key rotation, still held under
+// priorFP) to the key the route is or will be stored under. A conflict
+// it cannot settle without guessing is ErrRouteOwnerConflict.
+//
+// Optional: a State without it stores routes under their manifest ids.
+type RouteIDResolver interface {
+	StoredRouteIDs(publisherFP, priorFP, relayPackID string, manifestIDs []string) (map[string]string, error)
+}
+
+// CardReplacer is implemented by a State that can put a file in place of
+// the card that holds its relay pack (core/trust): StoredRouteIDs that
+// does not count the live rows of the card replace as holding the pack.
+// Any other card that holds it still refuses the file.
+//
+// Optional: a State without it cannot replace a card (ImportReplacing
+// refuses).
+type CardReplacer interface {
+	StoredRouteIDsReplacing(publisherFP, priorFP, relayPackID string, manifestIDs []string, replace HeldBy) (map[string]string, error)
+}
+
+// planScope is what an import may do to routes the device already holds.
+type planScope struct {
+	// prior: the fingerprint of the publisher this one rotated from
+	// (a verified rotation chain); "" otherwise.
+	prior string
+	// replace: the card the person chose to put this file in place of
+	// (ImportReplacing); nil otherwise. Set only for a signer this
+	// device trusts.
+	replace *HeldBy
+	// continuity: the caller holds a publisher-signed statement that
+	// this pack replaces a pack the device holds (the freshness
+	// document). It covers only the packs in governed: the pack the
+	// document was fetched for. A held route of the same publisher in
+	// any OTHER pack is merged only when the pack ids are equal.
+	continuity bool
+	governed   map[string]bool
+}
+
+// continuesFrom reports whether the scope's signed statement of
+// succession covers a route held in heldPack.
+func (s planScope) continuesFrom(heldPack string) bool {
+	return s.continuity && heldPack != "" && s.governed[heldPack]
+}
+
 // plannedRoute is one route the import will store.
 type plannedRoute struct {
+	// storedID is the key the route is stored under on this device
+	// (RouteIDResolver); route.ID is its id in the file.
+	storedID string
 	route    bundle.RouteManifestEntry
 	profile  []byte
 	endpoint []byte // the signed commitment, as JSON; nil for a non-RelayPack route
@@ -192,15 +291,35 @@ type routePlan struct {
 	merged      int
 }
 
-// planRoutes applies the rules above. continuity says the caller
+// planRoutes applies the rules above. scope.continuity says the caller
 // has a publisher-signed statement that this pack REPLACES the one the
 // device holds (the freshness document, which names the packs it
-// supersedes); without it a merge additionally requires the pack ids to
-// be equal, so a skeleton for one relay can never rewrite routes that
-// belong to another relay of the same publisher.
-func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continuity bool) (routePlan, string, error) {
+// supersedes), for the packs in scope.governed only; without it a merge
+// additionally requires the pack ids to be equal, so a skeleton for one
+// relay can never rewrite routes that belong to another relay of the
+// same publisher.
+//
+// Every route is looked at under the key it is stored under on this
+// device (RouteIDResolver), never under its bare manifest id: two
+// relays' files both number their routes r1, r2, ….
+func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, scope planScope) (routePlan, string, error) {
 	var plan routePlan
+	seen := map[string]bool{}
+	for _, r := range parsed.Manifest.Routes {
+		if seen[r.ID] {
+			return plan, "bundle_corrupted", fmt.Errorf("importer: route id %q appears twice in the manifest", r.ID)
+		}
+		seen[r.ID] = true
+	}
 	usable := bundle.UsableRoutes(parsed)
+	packID := ""
+	if parsed.Manifest.RelayPack != nil {
+		packID = parsed.Manifest.RelayPack.RelayPackID
+	}
+	ids, reason, err := storedRouteIDs(st, fingerprintHex, scope.prior, packID, usable, scope.replace)
+	if err != nil {
+		return plan, reason, err
+	}
 	if parsed.Manifest.RelayPack == nil {
 		// Not a RelayPack: no route carries a commitment, and the
 		// profile bytes are covered by NO signature (sbp-v1 signs the
@@ -210,7 +329,7 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 		committed, _ := st.(CommittedRoutes)
 		for _, r := range usable {
 			if committed != nil {
-				held, err := committed.RouteCommitted(r.ID)
+				held, err := committed.RouteCommitted(ids[r.ID])
 				if err != nil {
 					return plan, "lookup_failed", err
 				}
@@ -218,11 +337,10 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 					return plan, ReasonEndpointDowngrade, errRoute(r.ID, ErrEndpointDowngrade)
 				}
 			}
-			plan.routes = append(plan.routes, plannedRoute{route: r, profile: parsed.Profiles[r.ConfigPath]})
+			plan.routes = append(plan.routes, plannedRoute{storedID: ids[r.ID], route: r, profile: parsed.Profiles[r.ConfigPath]})
 		}
 		return plan, "", nil
 	}
-	packID := parsed.Manifest.RelayPack.RelayPackID
 	device, _ := st.(DeviceRoutes)
 
 	for _, r := range usable {
@@ -240,7 +358,7 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 				return plan, ReasonEndpointMalformed,
 					errRoute(r.ID, errors.New("importer: a route carries both _endpoint and _cdn_endpoint"))
 			}
-			reason, err := planCDNRoute(&plan, r, profile, device, fingerprintHex, packID, continuity, parsed.Manifest.Bundle.CreatedAt)
+			reason, err := planCDNRoute(&plan, r, ids[r.ID], profile, device, fingerprintHex, packID, scope, parsed.Manifest.Bundle.CreatedAt)
 			if err != nil {
 				return plan, reason, err
 			}
@@ -272,7 +390,7 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 			if err := bundle.CheckOutboundStandby(r.TransportFamily, ep, sb, nil, profile); err != nil {
 				return plan, ReasonEndpointMismatch, errRoute(r.ID, err)
 			}
-			plan.routes = append(plan.routes, plannedRoute{route: r, profile: profile, endpoint: epJSON, standby: sbJSON})
+			plan.routes = append(plan.routes, plannedRoute{storedID: ids[r.ID], route: r, profile: profile, endpoint: epJSON, standby: sbJSON})
 			continue
 		}
 
@@ -282,22 +400,22 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 			reason = UnavailableNotOffered
 		}
 		if ep != nil && device != nil {
-			cur, ok, err := device.DeviceRoute(r.ID)
+			cur, ok, err := device.DeviceRoute(ids[r.ID])
 			if err != nil {
 				return plan, "lookup_failed", err
 			}
 			if ok && sameFingerprint(cur.PublisherFingerprint, fingerprintHex) &&
 				cur.TransportFamily == r.TransportFamily &&
-				(continuity || (packID != "" && cur.RelayPackID == packID)) &&
+				((packID != "" && cur.RelayPackID == packID) || scope.continuesFrom(cur.RelayPackID)) &&
 				bundle.ProfileOutboundType(cur.Profile) != "" {
-				forward := succession(continuity, parsed.Manifest.Bundle.CreatedAt, epJSON, cur)
+				forward := succession(scope.continuesFrom(cur.RelayPackID), parsed.Manifest.Bundle.CreatedAt, epJSON, cur)
 				var merged []byte
 				mErr := errors.New("importer: not a later signing than the route holds")
 				if forward == successionOK {
 					merged, mErr = bundle.MergeEndpoint(r.TransportFamily, ep, cur.Profile)
 				}
 				if mErr == nil {
-					plan.routes = append(plan.routes, plannedRoute{route: r, profile: merged, endpoint: epJSON, standby: sbJSON, merged: true})
+					plan.routes = append(plan.routes, plannedRoute{storedID: ids[r.ID], route: r, profile: merged, endpoint: epJSON, standby: sbJSON, merged: true})
 					plan.merged++
 					continue
 				}
@@ -335,8 +453,8 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, continui
 //     route; the unwrapped outbound is what is stored;
 //   - no outbound: merged into the device's own CDN outbound for the
 //     route under the same conditions as a direct merge, or reported.
-func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, profile []byte, device DeviceRoutes,
-	fingerprintHex, packID string, continuity bool, createdAt string) (string, error) {
+func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, storedID string, profile []byte, device DeviceRoutes,
+	fingerprintHex, packID string, scope planScope, createdAt string) (string, error) {
 	cep, err := bundle.ParseCDNEndpoint(r.TransportFamily, r.FamilySpecificConfig)
 	if err != nil {
 		plan.unavailable = append(plan.unavailable, UnavailableRoute{
@@ -349,7 +467,7 @@ func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, profile []byte, 
 		if err := bundle.CheckCDNOutbound(cep, ob); err != nil {
 			return ReasonEndpointMismatch, errRoute(r.ID, err)
 		}
-		plan.routes = append(plan.routes, plannedRoute{route: r, profile: ob, endpoint: epJSON})
+		plan.routes = append(plan.routes, plannedRoute{storedID: storedID, route: r, profile: ob, endpoint: epJSON})
 		return "", nil
 	}
 	reason := UnavailableNoCredentials
@@ -357,23 +475,23 @@ func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, profile []byte, 
 		reason = UnavailableNotOffered
 	}
 	if device != nil {
-		cur, ok, err := device.DeviceRoute(r.ID)
+		cur, ok, err := device.DeviceRoute(storedID)
 		if err != nil {
 			return "lookup_failed", err
 		}
 		if ok && sameFingerprint(cur.PublisherFingerprint, fingerprintHex) &&
 			cur.TransportFamily == r.TransportFamily &&
-			(continuity || (packID != "" && cur.RelayPackID == packID)) &&
+			((packID != "" && cur.RelayPackID == packID) || scope.continuesFrom(cur.RelayPackID)) &&
 			bundle.IsCDNCommitment(cur.Endpoint) &&
 			bundle.ProfileOutboundType(cur.Profile) != "" {
-			forward := succession(continuity, createdAt, epJSON, cur)
+			forward := succession(scope.continuesFrom(cur.RelayPackID), createdAt, epJSON, cur)
 			var merged []byte
 			mErr := errors.New("importer: not a later signing than the route holds")
 			if forward == successionOK {
 				merged, mErr = bundle.MergeCDNEndpoint(cep, cur.Profile)
 			}
 			if mErr == nil {
-				plan.routes = append(plan.routes, plannedRoute{route: r, profile: merged, endpoint: epJSON, merged: true})
+				plan.routes = append(plan.routes, plannedRoute{storedID: storedID, route: r, profile: merged, endpoint: epJSON, merged: true})
 				plan.merged++
 				return "", nil
 			}
@@ -387,6 +505,50 @@ func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, profile []byte, 
 		RouteID: r.ID, Family: r.TransportFamily, Reason: reason,
 	})
 	return "", nil
+}
+
+// storedRouteIDs maps each usable route's manifest id to the key it is
+// stored under (RouteIDResolver), or to itself when st cannot say. With
+// replace, the live rows of that card do not hold the pack (CardReplacer).
+func storedRouteIDs(st State, fingerprintHex, prior, packID string, usable []bundle.RouteManifestEntry, replace *HeldBy) (map[string]string, string, error) {
+	ids := make(map[string]string, len(usable))
+	mids := make([]string, 0, len(usable))
+	for _, r := range usable {
+		ids[r.ID] = r.ID
+		mids = append(mids, r.ID)
+	}
+	var got map[string]string
+	var err error
+	if replace != nil {
+		replacer, ok := st.(CardReplacer)
+		if !ok {
+			return nil, "lookup_failed", errors.New("importer: this device cannot replace a card")
+		}
+		got, err = replacer.StoredRouteIDsReplacing(fingerprintHex, prior, packID, mids, *replace)
+	} else {
+		resolver, ok := st.(RouteIDResolver)
+		if !ok || len(mids) == 0 {
+			return ids, "", nil
+		}
+		got, err = resolver.StoredRouteIDs(fingerprintHex, prior, packID, mids)
+	}
+	if heldBy(err) != nil {
+		return nil, ReasonPackHeldByOtherCard, err
+	}
+	if errors.Is(err, ErrRouteOwnerConflict) {
+		return nil, "publisher_key_changed", err
+	}
+	if err != nil {
+		return nil, "lookup_failed", err
+	}
+	for _, mid := range mids {
+		id := got[mid]
+		if id == "" {
+			return nil, "lookup_failed", fmt.Errorf("importer: no stored id for route %q", mid)
+		}
+		ids[mid] = id
+	}
+	return ids, "", nil
 }
 
 const (

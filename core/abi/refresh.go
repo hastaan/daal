@@ -381,9 +381,18 @@ type revocationStoreAdapter struct{ S *routestore.Store }
 func (a revocationStoreAdapter) ListPublishersWithRevocationURL() ([]routestore.PublisherRow, error) {
 	return a.S.ListPublishersWithRevocationURL()
 }
-func (a revocationStoreAdapter) MarkRouteRevoked(id string) error {
-	return a.S.MarkRouteRevoked(id)
+func (a revocationStoreAdapter) MarkRouteRevoked(publisherID, manifestRouteID string) error {
+	n, err := a.S.MarkPublisherRouteRevoked(publisherID, manifestRouteID)
+	if err == nil && n == 0 {
+		return errNoSuchRoute
+	}
+	return err
 }
+
+// errNoSuchRoute: a revocation list named a route this device does not
+// hold for that publisher (refresh counts only routes it revoked).
+var errNoSuchRoute = errors.New("abi: no such route for that publisher")
+
 func (a revocationStoreAdapter) MarkPublisherRoutesRevoked(id string) error {
 	return a.S.MarkPublisherRoutesRevoked(id)
 }

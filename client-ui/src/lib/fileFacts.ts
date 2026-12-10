@@ -90,9 +90,15 @@ function digits(n: number | string, locale: string): string {
 
 // ---- one way ------------------------------------------------------------
 
+/** "Ask for a new file." — the step the connect refusal needs_new_file
+ *  asks for, said on a way and a file that cannot be used until its file
+ *  is imported again. */
+const NEEDS_FILE_KEY = 'auto.verdict.all_need_new_file.do';
+
 /** What one way's row says, first match wins:
  *    in_use      the engine has it up and proved
  *    checking    the engine is proving it, or lost it and is retrying
+ *    needs_file  refused until its file is imported again (needsNewFile)
  *    unsupported this build cannot dial the kind
  *    resting     in its cooldown now
  *    good/ok/slow/failing/untried   the engine's grade on THIS network
@@ -101,6 +107,7 @@ function digits(n: number | string, locale: string): string {
 export type WayState =
     | 'in_use'
     | 'checking'
+    | 'needs_file'
     | 'unsupported'
     | 'resting'
     | MeasuredGrade
@@ -111,6 +118,7 @@ export type WayState =
 export function wayState(r: RouteDisplayRow, st: RowState, nowMs: number): WayState {
     if (st === 'connected') return 'in_use';
     if (st === 'checking' || st === 'lost') return 'checking';
+    if (r.needsNewFile === true) return 'needs_file';
     if (r.familyMaturity === 'unsupported') return 'unsupported';
     if (restingNow(r, nowMs)) return 'resting';
     const g = r.measured?.grade;
@@ -133,6 +141,7 @@ export function wayGlyph(s: WayState): Glyph {
         case 'resting':
             return 'warn';
         case 'failing':
+        case 'needs_file':
             return 'bad';
         case 'unsupported':
             return 'off';
@@ -149,6 +158,8 @@ export function wayStateKey(s: WayState): string | undefined {
             return 'network.in_use';
         case 'checking':
             return 'conn.headline_connecting';
+        case 'needs_file':
+            return NEEDS_FILE_KEY;
         case 'unsupported':
             return 'files.way.unsupported';
         case 'resting':
@@ -201,6 +212,7 @@ export type FileState =
     | 'failing'
     | 'some_failed'
     | 'untried'
+    | 'needs_file'
     | 'unsupported'
     | 'proven'
     | 'none';
@@ -208,6 +220,9 @@ export type FileState =
 /** The one state of a file, as its card shows it:
  *    revoked      the sender took it back
  *    in_use       one of its ways is up (checking: being proved)
+ *    needs_file   no way is left once those refused until the file is
+ *                 imported again (needsNewFile) are set aside, and there
+ *                 is one such way: "Ask for a new file."
  *    works        one of its ways carried on THIS network
  *    resting      every way it could use is resting
  *    failing      every way tried here failed, and none is left untried
@@ -230,8 +245,10 @@ export function fileState(
         return st === 'checking' || st === 'lost' ? 'checking' : 'in_use';
     }
     if (routes.length === 0) return 'none';
-    const usable = routes.filter((r) => r.familyMaturity !== 'unsupported');
-    if (usable.length === 0) return 'unsupported';
+    const live = routes.filter((r) => r.needsNewFile !== true);
+    if (live.length === 0) return 'needs_file';
+    const usable = live.filter((r) => r.familyMaturity !== 'unsupported');
+    if (usable.length === 0) return routes.length > live.length ? 'needs_file' : 'unsupported';
     const grades = usable.map((r) => r.measured?.grade);
     if (grades.some((g) => g === 'good' || g === 'ok' || g === 'slow')) return 'works';
     const free = usable.filter((r) => !restingNow(r, nowMs));
@@ -250,7 +267,7 @@ export function fileState(
 /** Where a file stands in the list: the one carrying traffic first,
  *  then the ones that work here, resting, untried, the rest. */
 export function fileOrder(s: FileState): number {
-    const order: FileState[] = ['in_use', 'checking', 'works', 'proven', 'resting', 'some_failed', 'untried', 'none', 'failing', 'unsupported', 'revoked'];
+    const order: FileState[] = ['in_use', 'checking', 'works', 'proven', 'resting', 'some_failed', 'untried', 'none', 'failing', 'needs_file', 'unsupported', 'revoked'];
     const i = order.indexOf(s);
     return i < 0 ? order.length : i;
 }
@@ -273,6 +290,7 @@ export function fileGlyph(s: FileState): Glyph {
             return 'warn';
         case 'failing':
         case 'revoked':
+        case 'needs_file':
             return 'bad';
         case 'unsupported':
             return 'off';
@@ -302,6 +320,8 @@ export function fileBadge(s: FileState): { key: string; tone: Tone } | undefined
             return { key: 'files.state.some_failed', tone: 'warn' };
         case 'untried':
             return { key: 'measure.grade.unknown', tone: 'neutral' };
+        case 'needs_file':
+            return { key: NEEDS_FILE_KEY, tone: 'bad' };
         case 'unsupported':
             return { key: 'files.state.unsupported', tone: 'neutral' };
         case 'proven':

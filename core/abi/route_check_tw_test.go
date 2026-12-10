@@ -182,7 +182,8 @@ func TestConnectRefused_OldFileSaysSo(t *testing.T) {
 		t.Fatalf("connect_refused = %q before any connect", got)
 	}
 	old, _ := c.store.GetRoute("r-st")
-	old.RouteID, old.RelayPackID = "r-old", "rp-before-endpoints"
+	// A row of its own: its own id in its file, too.
+	old.RouteID, old.ManifestRouteID, old.RelayPackID = "r-old", "r-old", "rp-before-endpoints"
 	if err := c.store.UpsertRoute(old); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestConnectRefused_Codes(t *testing.T) {
 		t.Fatalf("connect_refused = %q, want other", got)
 	}
 	row, _ := c.store.GetRoute("r-st")
-	row.RouteID, row.TrustState = "r-rev", "revoked"
+	row.RouteID, row.ManifestRouteID, row.TrustState = "r-rev", "r-rev", "revoked"
 	_ = c.store.UpsertRoute(row)
 	if err := SetRoute("r-rev"); err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("revoked route: %v", err)

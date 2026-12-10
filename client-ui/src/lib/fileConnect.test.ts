@@ -71,4 +71,9 @@ describe('the ways the automatic connect may choose', () => {
         expect(autoRoutesOf([r('a'), r('w', true)]).map((x) => x.routeId)).toEqual(['a']);
         expect(autoRoutesOf([r('w', true)])).toEqual([]);
     });
+    it('not the ones that need a new file', () => {
+        const q = { routeId: 'q', needsNewFile: true } as RouteDisplayRow;
+        const a = { routeId: 'a' } as RouteDisplayRow;
+        expect(autoRoutesOf([q, a]).map((x) => x.routeId)).toEqual(['a']);
+    });
 });

@@ -122,6 +122,10 @@ func openDB(dbPath string) (*sql.DB, error) {
 	for _, m := range migrations {
 		_, _ = db.Exec(m)
 	}
+	// Best effort, never through fail(): see postMigrations.
+	for _, m := range postMigrations {
+		_, _ = db.Exec(m)
+	}
 	// A file can carry a valid header and still be unusable further in
 	// (truncated, pages overwritten). quick_check reads every page once;
 	// the store is a few hundred kilobytes.
@@ -492,6 +496,29 @@ type RouteRow struct {
 	// finishes the import: at once, after the trust prompt, or after a
 	// restart). No upsert clears it.
 	ManualOnly bool
+
+	// ManifestRouteID is the route's id in the file it came from (r1,
+	// r2, …). RouteID is the row's key on this phone: the manifest id
+	// itself when it was free, "<namespace>/<manifest id>" when another
+	// publisher already held it (core/trust route_ids.go). Never
+	// recomputed. Empty on input means "the same as RouteID" for a new
+	// row and "keep what the row holds" for an existing one.
+	ManifestRouteID string
+
+	// NeedsReimport: the one-time owner repair (core/trust
+	// owner_repair.go) could not prove this row belongs to the publisher
+	// it names. The route is refused at connect until a file for it is
+	// imported again. Read only here: UpsertRoute never writes it
+	// (routestore ApplyOwnerRepair sets it, DeleteSuperseded removes the
+	// row).
+	NeedsReimport bool
+
+	// QuarantineOwner: for a quarantined row, the publisher whose file,
+	// imported again, replaces it (routestore DeleteSuperseded): the one
+	// other publisher the row's label names, as the owner repair found
+	// it. Empty: the publisher the row names. Read only here:
+	// UpsertRoute never writes it (ApplyOwnerRepair sets it).
+	QuarantineOwner string
 }
 
 // EncodeRedistributionPolicy renders a RouteRow's policy + cap
@@ -585,7 +612,13 @@ VALUES (?, ?, ?, ?, ?)`,
 	return err
 }
 
-// UpsertRoute writes a route row.
+// ErrRouteOwnerConflict: a write would change a route row that belongs
+// to another publisher. Nothing was written.
+var ErrRouteOwnerConflict = errors.New("routestore: the route belongs to another publisher")
+
+// UpsertRoute writes a route row. An existing row is updated only when
+// it belongs to r.PublisherID; otherwise nothing is written and the
+// error wraps ErrRouteOwnerConflict.
 func (s *Store) UpsertRoute(r RouteRow) error {
 	modes, _ := json.Marshal(r.ModesAllowed)
 	// Phase 3A: pass-through of the SBP-v1 widening fields. Default
@@ -652,7 +685,11 @@ func (s *Store) UpsertRoute(r RouteRow) error {
 	} else if m, ok := s.GetRouteMeta(r.RouteID); ok && m.ManualOnly {
 		manual = 1
 	}
-	_, err := s.db.Exec(`
+	mid := r.ManifestRouteID
+	if mid == "" {
+		mid = r.RouteID
+	}
+	res, err := s.db.Exec(`
 INSERT INTO routes
   (route_id, transport_family, engine, source_type, publisher_id, publisher_label,
    trust_state, scarcity_class, modes_allowed_json, expires_at, imported_at,
@@ -664,10 +701,12 @@ INSERT INTO routes
    conjure_decoy_pool_json, transport_module_slug, redistribution_policy,
    exposure_mode, family_class, probing_risk_class,
    public_risk_tags_json, origin_risk_tags_json, modifiers_json,
-   relay_pack_id, freshness_url, shared_risk_graph_json, manual_only)
+   relay_pack_id, freshness_url, shared_risk_graph_json, manual_only,
+   manifest_route_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, NULL, 0, 0,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?)
 ON CONFLICT(route_id) DO UPDATE SET
   transport_family = excluded.transport_family,
   scarcity_class = excluded.scarcity_class,
@@ -697,7 +736,16 @@ ON CONFLICT(route_id) DO UPDATE SET
   relay_pack_id          = excluded.relay_pack_id,
   freshness_url          = excluded.freshness_url,
   shared_risk_graph_json = excluded.shared_risk_graph_json,
-  manual_only            = MAX(routes.manual_only, excluded.manual_only)
+  manual_only            = MAX(routes.manual_only, excluded.manual_only),
+  manifest_route_id      = CASE WHEN ? = '' THEN routes.manifest_route_id
+                                ELSE excluded.manifest_route_id END
+WHERE lower(routes.publisher_id) = lower(excluded.publisher_id)
+  -- The WHERE is the owner guard: a row is only ever updated by the
+  -- publisher it belongs to (ErrRouteOwnerConflict otherwise). Moving a
+  -- row to another publisher is RehomeRoute's, and only for a verified
+  -- key rotation. needs_reimport and quarantine_owner are NEVER
+  -- written here: bootstrap reads a row and upserts it back, and must
+  -- not clear a quarantine.
   -- manual_only is sticky (RouteRow.ManualOnly): no upsert clears it.
   -- last_winning_rendezvous_channel is NEVER overwritten by an
   -- UpsertRoute (it is engine-recorded; bundle re-imports must
@@ -719,8 +767,19 @@ ON CONFLICT(route_id) DO UPDATE SET
 		psi, cps, r.ConjureStationPubkeyHex, cdp, r.TransportModuleSlug, rrp,
 		r.ExposureMode, r.FamilyClass, r.ProbingRiskClass,
 		prt, ort, r.ModifiersJSON,
-		r.RelayPackID, r.FreshnessURL, srgj, manual)
-	return err
+		r.RelayPackID, r.FreshnessURL, srgj, manual,
+		mid, r.ManifestRouteID)
+	if err != nil {
+		return err
+	}
+	if n, nErr := res.RowsAffected(); nErr == nil && n == 0 {
+		// Nothing inserted and nothing updated: the row exists and
+		// belongs to another publisher.
+		if exists, _ := s.RouteExists(r.RouteID); exists {
+			return fmt.Errorf("%w: route %s", ErrRouteOwnerConflict, r.RouteID)
+		}
+	}
+	return nil
 }
 
 // RecordRendezvousWinner persists the channel ID that just
@@ -946,7 +1005,10 @@ SELECT route_id, transport_family, engine, source_type, publisher_id, publisher_
        COALESCE(shared_risk_graph_json, '[]'),
        COALESCE(last_degraded_bucket, ''),
        COALESCE(last_degraded_category, ''),
-       COALESCE(manual_only, 0)
+       COALESCE(manual_only, 0),
+       COALESCE(manifest_route_id, ''),
+       COALESCE(needs_reimport, 0),
+       COALESCE(quarantine_owner, '')
 FROM routes ORDER BY imported_at, route_id`)
 	if err != nil {
 		return nil, err
@@ -970,7 +1032,8 @@ FROM routes ORDER BY imported_at, route_id`)
 			&r.ExposureMode, &r.FamilyClass, &r.ProbingRiskClass,
 			&prt, &ort, &r.ModifiersJSON,
 			&r.RelayPackID, &r.FreshnessURL, &r.SharedRiskGraphJSON,
-			&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly); err != nil {
+			&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly,
+			&r.ManifestRouteID, &r.NeedsReimport, &r.QuarantineOwner); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(modes), &r.ModesAllowed)
@@ -1014,7 +1077,10 @@ SELECT route_id, transport_family, engine, source_type, publisher_id, publisher_
        COALESCE(shared_risk_graph_json, '[]'),
        COALESCE(last_degraded_bucket, ''),
        COALESCE(last_degraded_category, ''),
-       COALESCE(manual_only, 0)
+       COALESCE(manual_only, 0),
+       COALESCE(manifest_route_id, ''),
+       COALESCE(needs_reimport, 0),
+       COALESCE(quarantine_owner, '')
 FROM routes WHERE route_id = ?`, id)
 	var r RouteRow
 	var modes, rrp, prt, ort string
@@ -1032,7 +1098,8 @@ FROM routes WHERE route_id = ?`, id)
 		&r.ExposureMode, &r.FamilyClass, &r.ProbingRiskClass,
 		&prt, &ort, &r.ModifiersJSON,
 		&r.RelayPackID, &r.FreshnessURL, &r.SharedRiskGraphJSON,
-		&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly); err != nil {
+		&r.LastDegradedBucket, &r.LastDegradedCategory, &r.ManualOnly,
+		&r.ManifestRouteID, &r.NeedsReimport, &r.QuarantineOwner); err != nil {
 		return r, err
 	}
 	_ = json.Unmarshal([]byte(modes), &r.ModesAllowed)

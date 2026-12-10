@@ -307,9 +307,11 @@ export function usingLine(t: T, name: string | undefined, conn: ConnectionSummar
 
 /** A way automatic connect will not dial while the experimental kinds
  *  are off — the default, and this app cannot read the setting: the
- *  engine refuses them ('experimental_off'). Never counted as "ready". */
+ *  engine refuses them ('experimental_off'). Never counted as "ready".
+ *  Nor is a way that needs a new file (`needsNewFile`): the engine
+ *  refuses it until its file is imported again (lib/fileFacts.ts). */
 function counted(r: RouteDisplayRow): boolean {
-    return r.familyMaturity !== 'unsupported' && r.familyMaturity !== 'experimental';
+    return r.familyMaturity !== 'unsupported' && r.familyMaturity !== 'experimental' && r.needsNewFile !== true;
 }
 
 const GRADE_RANK: Record<string, number> = { good: 3, ok: 2, slow: 1 };
@@ -365,7 +367,7 @@ export function readyKinds(
     const by = new Map<string, RouteDisplayRow[]>();
     const order: string[] = [];
     for (const r of routes ?? []) {
-        if (r.familyMaturity === 'unsupported') continue;
+        if (r.familyMaturity === 'unsupported' || r.needsNewFile === true) continue;
         const n = familyLabel(t, r);
         if (!n) continue;
         if (!by.has(n)) {
@@ -603,9 +605,15 @@ export function wayRows(input: {
         const mine = tried?.filter((x) => x.routeId === r.routeId).pop();
         let state: WayRow['state'];
         let status: string | undefined;
+        const needsFile = r.needsNewFile === true && r.routeId !== activeId;
         if (r.routeId === activeId) {
             state = 'ok';
             status = t('home.details.in_use');
+        } else if (needsFile) {
+            // Refused until its file is imported again: never "not tried
+            // here yet", never a score.
+            state = 'bad';
+            status = t('auto.verdict.all_need_new_file.do');
         } else if (r.familyMaturity === 'unsupported') {
             state = 'off';
             status = t('files.way.unsupported_short');
@@ -628,7 +636,11 @@ export function wayRows(input: {
             state = g === 'good' || g === 'ok' ? 'ok' : g === 'slow' ? 'warn' : g === 'failing' ? 'bad' : 'none';
             status = r.measured ? gradeText(t, r.measured) : r.familyMaturity === 'experimental' ? t('files.way.experimental') : undefined;
         }
-        const pct = typeof r.healthPct === 'number' && Number.isFinite(r.healthPct) ? r.healthPct : scores?.get(r.routeId);
+        const pct = needsFile
+            ? undefined
+            : typeof r.healthPct === 'number' && Number.isFinite(r.healthPct)
+            ? r.healthPct
+            : scores?.get(r.routeId);
         const scored = typeof pct === 'number' && Number.isFinite(pct);
         const nick = meaningfulNickname(r);
         return {
@@ -639,7 +651,9 @@ export function wayRows(input: {
             state,
             active: r.routeId === activeId,
             ...(scored ? { scorePct: Math.max(0, Math.min(100, Math.round(pct))) } : {}),
-            ...(!scored && r.checkedWhenUsed && r.routeId !== activeId && r.familyMaturity !== 'unsupported' ? { whenUsed: true } : {}),
+            ...(!scored && !needsFile && r.checkedWhenUsed && r.routeId !== activeId && r.familyMaturity !== 'unsupported'
+                ? { whenUsed: true }
+                : {}),
         };
     });
 }

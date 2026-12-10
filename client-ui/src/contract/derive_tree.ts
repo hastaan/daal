@@ -245,6 +245,28 @@ function cellsFor(
     ];
 }
 
+/** The fileKey of a file that carries a subscription. */
+export function subKey(subscriptionId: string): string {
+    return `sub\u0000${subscriptionId}`;
+}
+
+/** Where an open sheet goes when its fileKey is gone after a reload (a
+ *  key rotation moved the file's routes to a new publisher id): the
+ *  card of the same subscription, else the only card of the same name;
+ *  null (close) when there is none or more than one. */
+export function followOpenFile(
+    tree: readonly PublisherTreeRow[],
+    was: { displayName: string; subscriptionId?: string } | null,
+): string | null {
+    if (!was) return null;
+    if (was.subscriptionId) {
+        const bySub = tree.find((p) => p.subscription?.subscriptionId === was.subscriptionId);
+        if (bySub) return bySub.fileKey;
+    }
+    const byName = tree.filter((p) => p.displayName === was.displayName);
+    return byName.length === 1 ? byName[0].fileKey : null;
+}
+
 /** Build the publisher tree from the existing flat engine projections. */
 export function buildPublisherTree(
     routes: RouteDisplayRow[],
@@ -255,40 +277,58 @@ export function buildPublisherTree(
     const skipMap = new Map<string, SkippedFamilyRow>();
     for (const s of skippedFamilies) skipMap.set(s.family, s);
 
-    // Group routes by publisherName. The flat row's publisherName is
-    // already the display name; we use it as the identity key in M1
-    // because the engine projection does not surface publisher fingerprint
-    // on RouteDisplayRow yet. M5 will replace this with the real
-    // publisher_id from routestore.
-    const byPub = new Map<string, RouteDisplayRow[]>();
+    // Group routes by publisher id AND display name: a name alone joins
+    // two relays' files that happen to share it (their routes then went
+    // together on Remove file), and an id alone joins a subscription
+    // with the pasted links made on the same device.
+    const keyOf = (publisherId: string, name: string) => `${publisherId}\u0000${name}`;
+    const groups = new Map<string, { name: string; publisherId: string; list: RouteDisplayRow[] }>();
     for (const r of routes) {
-        const key = r.publisherName || '(unknown)';
-        const list = byPub.get(key) ?? [];
-        list.push(r);
-        byPub.set(key, list);
+        const name = r.publisherName || '(unknown)';
+        const key = keyOf(r.publisherId ?? '', name);
+        const g = groups.get(key) ?? { name, publisherId: r.publisherId ?? '', list: [] };
+        g.list.push(r);
+        groups.set(key, g);
     }
 
-    // Index subscriptions by display name (same key as publisherName).
-    const subByPub = new Map<string, SubscriptionRow>();
-    for (const s of subs) {
-        const existing = subByPub.get(s.displayName);
-        if (
-            !existing ||
-            (s.lastGoodRefreshBucket || s.lastRefreshBucket || '') >
-                (existing.lastGoodRefreshBucket || existing.lastRefreshBucket || '')
-        ) {
-            subByPub.set(s.displayName, s);
+    // A subscription goes to a file of its name whose routes it made:
+    // one under its own publisher id, or one of links made on this
+    // device (a web subscription keeps its 'sub:<hex>' id, while the
+    // routes its refresh imports are signed with the device's own key,
+    // so the ids never match). Two files that share a name with it, a
+    // relay's and its own, do not both get it. The newest subscription
+    // wins, each one goes to at most one file, and one that no file
+    // takes gets a card of its own (its first refresh has not landed,
+    // or every file of its name is someone else's).
+    const time = (s: SubscriptionRow) => s.lastGoodRefreshBucket || s.lastRefreshBucket || '';
+    const byNewest = [...subs].sort((a, b) => time(b).localeCompare(time(a)) || a.subscriptionId.localeCompare(b.subscriptionId));
+    const subOf = new Map<string, SubscriptionRow>();
+    const sameId = (a: string, b: string) => a !== '' && a.toLowerCase() === b.toLowerCase();
+    for (const s of byNewest) {
+        let pick: string | undefined;
+        for (const [key, g] of groups) {
+            if (g.name !== s.displayName || subOf.has(key)) continue;
+            if (sameId(s.publisherId, g.publisherId)) {
+                pick = key;
+                break;
+            }
+            if (pick === undefined && g.list.length > 0 && g.list.every((r) => r.pastedByYou === true)) pick = key;
         }
-    }
-    // Publishers that have subscriptions but no current routes yet (e.g.
-    // refresh hasn't run) still deserve a row.
-    for (const s of subs) {
-        if (!byPub.has(s.displayName)) byPub.set(s.displayName, []);
+        if (pick !== undefined) subOf.set(pick, s);
+        else {
+            const key = subKey(s.subscriptionId);
+            groups.set(key, { name: s.displayName, publisherId: '', list: [] });
+            subOf.set(key, s);
+        }
     }
 
     const out: PublisherTreeRow[] = [];
-    for (const [name, list] of byPub) {
-        const sub = subByPub.get(name);
+    for (const [groupKey, { name, publisherId, list }] of groups) {
+        const sub = subOf.get(groupKey);
+        // A file with a subscription is keyed by it, before its first
+        // refresh lands and after (its routes' publisher id appears
+        // then), so an open sheet stays on it.
+        const fileKey = sub ? subKey(sub.subscriptionId) : groupKey;
         const cells = cellsFor(list, skipMap, labelLookup);
         // Display heuristic for trust level (M1): trusted if every
         // route says so, else pinned, else unknown.
@@ -313,7 +353,8 @@ export function buildPublisherTree(
             // still tore the tunnel down: the button looked broken and
             // cost the user their connection. Callers must treat "" as
             // "no publisher row to remove".
-            publisherId: list[0]?.publisherId ?? '',
+            fileKey,
+            publisherId,
             displayName: name,
             trustLevel,
             sourceKind: sub ? 'subscription' : inferSourceKind(list),
@@ -331,7 +372,7 @@ export function buildPublisherTree(
         });
     }
 
-    out.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    out.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.fileKey.localeCompare(b.fileKey));
     return out;
 }
 

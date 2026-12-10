@@ -94,7 +94,7 @@ func (s *fakeStore) SaveImport(p importer.PublisherInput, routes []importer.Rout
 	return nil
 }
 func (s *fakeStore) MarkPublisherRevoked(_, _, _ string, _ time.Time) error { return nil }
-func (s *fakeStore) MarkRouteRevoked(_ string) error                        { return nil }
+func (s *fakeStore) MarkRouteRevoked(_, _ string) error                     { return nil }
 
 func mustIdentity(t *testing.T) bundleshare.PublisherIdentity {
 	t.Helper()

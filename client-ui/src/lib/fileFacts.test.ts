@@ -158,6 +158,30 @@ describe('one file', () => {
         expect(fileState(file([fail, untried]), null, idle, NOW)).toBe('some_failed');
         expect(fileState(file([untried]), null, idle, NOW)).toBe('untried');
     });
+    it('a file whose ways all need a new file says so, never "works", whatever was measured', () => {
+        // The engine sends a quarantined row with nothing healthy; even
+        // a measured block that says good must not make it "works".
+        const q = (id: string, over: Partial<RouteDisplayRow> = {}) =>
+            route(id, 'vless-reality', { needsNewFile: true, proven: true, measured: { grade: 'good', samples: 2, carried: 2, failed: 0 }, ...over });
+        const st = fileState(file([q('a'), q('b', { family: 'naive' })]), null, idle, NOW);
+        expect(st).toBe('needs_file');
+        expect(fileBadge(st)).toEqual({ key: 'auto.verdict.all_need_new_file.do', tone: 'bad' });
+        expect(fileGlyph(st)).toBe('bad');
+        expect(EN['auto.verdict.all_need_new_file.do']).toBe('Ask for a new file.');
+        expect(FA['auto.verdict.all_need_new_file.do']).toBeTruthy();
+        // A quarantined way beside only ways this build cannot dial.
+        expect(fileState(file([q('a'), unsupported]), null, idle, NOW)).toBe('needs_file');
+        // Beside a usable way, the file is judged by that way alone.
+        expect(fileState(file([q('a'), fail]), null, idle, NOW)).toBe('failing');
+        expect(fileState(file([q('a'), route('n', 'naive')]), null, idle, NOW)).toBe('none');
+        // Each such way says it too, before any grade.
+        const ws = wayState(q('a'), 'idle', NOW);
+        expect(ws).toBe('needs_file');
+        expect(wayStateKey(ws)).toBe('auto.verdict.all_need_new_file.do');
+        expect(wayStateKey(ws)).not.toMatch(/^measure\.grade\./);
+        expect(wayGlyph(ws)).toBe('bad');
+        expect(wayState(q('a'), 'connected', NOW)).toBe('in_use');
+    });
     it('resting and unsupported', () => {
         expect(fileState(file([resting, unsupported]), null, idle, NOW)).toBe('resting');
         expect(fileState(file([unsupported]), null, idle, NOW)).toBe('unsupported');

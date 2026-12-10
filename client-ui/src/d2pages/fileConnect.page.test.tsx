@@ -167,3 +167,26 @@ describe("the person's pin", () => {
         expect(getPinnedRoute()).toBeNull();
     });
 });
+
+describe('a pin on a way that now needs a new file', () => {
+    const quarantined = {
+        ...scenario,
+        availableRoutes: [route('r1'), route('q1', { publisherId: 'q', publisherName: 'Other', needsNewFile: true })],
+    } as unknown as Scenario;
+
+    it('is let go when the page reads the list: Daal chooses again', async () => {
+        setPinnedRoute('q1');
+        fake = new HarnessContract({ stepMs: 1, scenario: quarantined });
+        await rig.mount(<NetworkPage t={t} onNavigate={() => {}} />);
+        await rig.settle(6);
+        expect(getPinnedRoute()).toBeNull();
+    });
+
+    it('a pin on a way that works stays', async () => {
+        setPinnedRoute('r1');
+        fake = new HarnessContract({ stepMs: 1, scenario: quarantined });
+        await rig.mount(<NetworkPage t={t} onNavigate={() => {}} />);
+        await rig.settle(6);
+        expect(getPinnedRoute()).toBe('r1');
+    });
+});

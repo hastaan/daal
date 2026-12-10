@@ -170,7 +170,7 @@ func TestApplyVerifiedRefresh_MergesCDNEndpoint(t *testing.T) {
 		endpoint: moved, standby: bundle.OpenStandby("203.0.113.20"), cdn: newCDN})
 	skeleton := skeletonOf(t, next, nil)
 	sum := sha256.Sum256(skeleton)
-	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+	v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), []string{"rp-addons-001"}, st, wordlists(), time.Now().UTC())
 	if err != nil || v.Kind != importer.VerdictImported || v.Merged != 3 {
 		t.Fatalf("refresh: %+v %v", v, err)
 	}
@@ -191,7 +191,7 @@ func TestApplyVerifiedRefresh_MergesCDNEndpoint(t *testing.T) {
 	third := buildAddonPack(t, pub, priv, root, addonPackOpts{packID: "rp-addons-003", endpoint: moved, cdn: newCDN})
 	skeleton = skeletonOf(t, third, nil)
 	sum = sha256.Sum256(skeleton)
-	if v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC()); err != nil || v.Merged != 3 {
+	if v, err := importer.ApplyVerifiedRefresh(skeleton, hex.EncodeToString(sum[:]), []string{"rp-addons-002"}, st, wordlists(), time.Now().UTC()); err != nil || v.Merged != 3 {
 		t.Fatalf("third: %+v %v", v, err)
 	}
 	if s := savedByID(t, st)["rA"].Standby; s != nil {

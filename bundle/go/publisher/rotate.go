@@ -11,10 +11,14 @@ import (
 )
 
 // RotationChain is the canonical-JSON document signed by the OLD root.
+// OldRootPubHex carries the old root's public key, so a phone that
+// pinned only its fingerprint can check the signature (importer
+// verifyRotation refuses a chain it cannot check).
 type RotationChain struct {
 	V                     int    `json:"v"`
 	Kind                  string `json:"kind"`
 	OldRootFingerprintHex string `json:"old_root_fingerprint_hex"`
+	OldRootPubHex         string `json:"old_root_pub_hex,omitempty"`
 	NewRootPubHex         string `json:"new_root_pub_hex"`
 	TransitionStartsAt    string `json:"transition_starts_at"`
 	TransitionEndsAt      string `json:"transition_ends_at"`
@@ -48,6 +52,7 @@ func Rotate(opts RotateOptions) (*RotationChain, error) {
 		V:                     1,
 		Kind:                  "root_rotation",
 		OldRootFingerprintHex: bundle.PublisherFingerprint(oldPub).Hex,
+		OldRootPubHex:         hex.EncodeToString(oldPub),
 		NewRootPubHex:         hex.EncodeToString(newPub),
 		TransitionStartsAt:    now.Format(time.RFC3339),
 		TransitionEndsAt:      now.Add(opts.TransitionWindow).Format(time.RFC3339),
@@ -76,6 +81,9 @@ func VerifyRotationChain(chain RotationChain, oldPub, newPub ed25519.PublicKey, 
 	}
 	if bundle.PublisherFingerprint(oldPub).Hex != chain.OldRootFingerprintHex {
 		return fmt.Errorf("rotation chain: old root fingerprint mismatch")
+	}
+	if chain.OldRootPubHex != "" && chain.OldRootPubHex != hex.EncodeToString(oldPub) {
+		return fmt.Errorf("rotation chain: old root pub mismatch")
 	}
 	declared, err := hex.DecodeString(chain.NewRootPubHex)
 	if err != nil || len(declared) != ed25519.PublicKeySize {

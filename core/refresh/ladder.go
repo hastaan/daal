@@ -203,11 +203,23 @@ func (r *RelayPackRefresher) loadLadderHeld(relayPackID string) *ladderHeld {
 	if err != nil {
 		return nil
 	}
+	// The pack's live rows only: a quarantined row (core/trust
+	// owner_repair.go) may hold another relay's secrets. And one
+	// publisher's: a pack whose live rows name two publishers is not
+	// one this walk can tell the owner of (route ids per publisher,
+	// core/trust route_ids.go, keeps that from happening).
 	var ids []string
+	owner := ""
 	for _, row := range rows {
-		if row.RelayPackID == relayPackID && row.RouteID != "" {
-			ids = append(ids, row.RouteID)
+		if row.RelayPackID != relayPackID || row.RouteID == "" || row.NeedsReimport {
+			continue
 		}
+		if owner == "" {
+			owner = row.PublisherID
+		} else if !equalHex(owner, row.PublisherID) {
+			return nil
+		}
+		ids = append(ids, row.RouteID)
 	}
 	sort.Strings(ids)
 	h := &ladderHeld{sealed: map[string]*bundle.Standby{}}

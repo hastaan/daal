@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"daal/bundle-go/bundle"
@@ -31,6 +32,12 @@ type StoreAdapter struct {
 	ModifierRuntimeGOOS string
 	ModifierDesktopHint bool
 
+	// OnRoutesRemoved, when set, is called after SaveImport has removed
+	// rows that the file it saved supersedes (removeSuperseded), with
+	// their keys: the engine drops what it keeps beside them (core/abi).
+	// Called without any lock of the store's.
+	OnRoutesRemoved func(routeIDs []string)
+
 	// OnRouteRebound, when set, is called after SaveImport has saved a
 	// route whose id now names another server than before (route
 	// identity: route_identity.go) and has reset the row's history: the
@@ -38,6 +45,46 @@ type StoreAdapter struct {
 	// without any lock of the store's, once per such route, right after
 	// its row is saved.
 	OnRouteRebound func(routeID string)
+
+	// VerifyMirrors, when set, returns the fingerprint of the publisher
+	// whose signature on raw (a pack's trust/freshness-mirrors.json)
+	// verifies for pack now, among those ok accepts; "" when none does.
+	// core/abi sets it to refresh.MirrorDocumentSigner. SaveImport
+	// stores a file's document only when it is signed by the file's own
+	// signer (or the key it verifiably rotated from): the member is not
+	// covered by manifest.sig, and another key's document under this
+	// pack's slot would make the pack's mirrors fail verification.
+	// Unset, the document is stored as it came (as before).
+	VerifyMirrors func(raw []byte, pack string, ok func(fp string) bool) string
+
+	// OwnerRepair, when set, runs the one-time owner repair
+	// (owner_repair.go) on S; core/abi sets it to log what it did.
+	// Unset, EnsureOwnerRepair runs RepairRouteOwners.
+	OwnerRepair func() error
+}
+
+// EnsureOwnerRepair runs the one-time owner repair if it has not run on
+// this store, and returns an error when it still has not: nothing may
+// be saved beside rows the repair has not looked at (its label rule
+// would then judge rows this build wrote, which are fine).
+func (a *StoreAdapter) EnsureOwnerRepair() error {
+	if done, err := a.S.OwnerRepairDone(); err == nil && done {
+		return nil
+	}
+	var runErr error
+	if a.OwnerRepair != nil {
+		runErr = a.OwnerRepair()
+	} else {
+		_, runErr = RepairRouteOwners(a.S, "")
+	}
+	done, err := a.S.OwnerRepairDone()
+	if err == nil && done {
+		return nil
+	}
+	if runErr == nil {
+		runErr = err
+	}
+	return fmt.Errorf("trust: route owners not checked yet: %v", runErr)
 }
 
 // ModifierPlatformPolicy is the trust-package view of the FRP-12
@@ -97,8 +144,10 @@ func (a *StoreAdapter) DeviceRoute(routeID string) (importer.DeviceRoute, bool, 
 	if err != nil {
 		return importer.DeviceRoute{}, false, err
 	}
-	// A revoked or expired route is not something to carry forward.
-	if row.TrustState == "revoked" || row.TrustState == "expired" {
+	// A revoked or expired route is not something to carry forward, nor
+	// is one whose owner could not be proven (owner_repair.go): its
+	// credentials may be another relay's.
+	if row.TrustState == "revoked" || row.TrustState == "expired" || row.NeedsReimport {
 		return importer.DeviceRoute{}, false, nil
 	}
 	profile, err := a.S.GetSecret("route:" + routeID)
@@ -158,6 +207,12 @@ func (a *StoreAdapter) LookupPublisher(fingerprint string) (importer.Pin, bool, 
 	if err != nil {
 		return importer.Pin{}, false, err
 	}
+	if row.Removed() {
+		// The person removed this publisher; the row is only kept for
+		// another relay's quarantined rows (routestore DeletePublisher).
+		// It pins nothing: its next file asks the trust question.
+		return importer.Pin{}, false, nil
+	}
 	return importer.Pin{
 		TrustLevel:    row.TrustLevel,
 		KeyStatus:     row.KeyStatus,
@@ -177,6 +232,18 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 		if err := a.rejectDisallowedModifiers(r.RelayPack.ModifiersJSON); err != nil {
 			return fmt.Errorf("modifier platform gate route %s: %w", r.RouteID, err)
 		}
+	}
+	// A route is only ever written by the publisher it belongs to (or,
+	// after a verified key rotation, by the key that replaced it). The
+	// importer maps every route to a key of its own publisher
+	// (StoredRouteIDs); the store holds the line itself, BEFORE writing
+	// anything, for any State wrapper and any caller.
+	if err := a.EnsureOwnerRepair(); err != nil {
+		return err
+	}
+	prior := a.rotationSource(p)
+	if err := a.checkRouteOwners(p, prior, routes); err != nil {
+		return err
 	}
 	// A commitment is sticky (bundle/go/importer endpoint_plan.go,
 	// rule 5). The importer refuses this before it gets here; the store
@@ -210,7 +277,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	}
 	// First-seen path keeps any existing FirstSeen; LookupPublisher would
 	// have caught a pinned row earlier. We always overwrite LastSeenBundle.
-	if existing, err := a.S.GetPublisher(p.Fingerprint); err == nil {
+	if existing, err := a.S.GetPublisher(p.Fingerprint); err == nil && !existing.Removed() {
 		pubRow.FirstSeen = existing.FirstSeen
 		pubRow.RevocationSources = existing.RevocationSources
 		if pubRow.TrustLevel == "" {
@@ -223,6 +290,15 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	if err := a.S.AppendTrustAudit(p.Fingerprint, "*", p.TrustLevel,
 		"import via Phase 1B importer", time.Now().UTC()); err != nil {
 		return err
+	}
+	// A verified key rotation carries the old key's routes over to the
+	// new one (compare and set: only rows the old key still holds).
+	if prior != "" {
+		for _, r := range routes {
+			if _, err := a.S.RehomeRoute(r.RouteID, p.RotatedFrom, p.Fingerprint); err != nil {
+				return fmt.Errorf("rehome route %s: %w", r.RouteID, err)
+			}
+		}
 	}
 	// A route id that now names another server (route_identity.go):
 	// read before anything of the route is overwritten, reset as soon as
@@ -245,8 +321,13 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	// candidates; write it once.
 	mirrorsSaved := map[string]bool{}
 	for _, r := range routes {
+		mid := r.ManifestRouteID
+		if mid == "" {
+			mid = r.RouteID
+		}
 		row := routestore.RouteRow{
 			RouteID:         r.RouteID,
+			ManifestRouteID: mid,
 			TransportFamily: r.TransportFamily,
 			Engine:          r.Engine,
 			SourceType:      r.SourceType,
@@ -307,20 +388,25 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 		// succeeds, and the recipient who needs the other two is by
 		// definition the one whose refreshes are failing.
 		//
-		// Stored raw and UNVERIFIED, deliberately: this entry is not
-		// covered by manifest.sig, so it is attacker-writable in
-		// transit. core/refresh verifies its publisher signature
-		// against the pinned key on every read, before any URL in it
-		// is dialled. Nothing here may treat it as trusted, and a
-		// failure to store it must not fail the import — the pack and
-		// its routes are the thing the user asked for; losing the
-		// spare endpoints degrades recovery, refusing the import
-		// destroys the route.
+		// This entry is not covered by manifest.sig, so it is
+		// attacker-writable in transit: a repackaged file can carry any
+		// key's document. It is stored only when its signature is the
+		// file's own signer's (or the key it verifiably rotated from),
+		// for this pack, now (mirrorsSignedBy); anything else leaves
+		// the slot as it was. core/refresh still verifies it against
+		// the pinned key on every read, before any URL in it is
+		// dialled, and nothing uses it as proof of who owns a pack.
+		// Not storing it never fails the import — the pack and its
+		// routes are the thing the user asked for; losing the spare
+		// endpoints degrades recovery, refusing the import destroys
+		// the route.
 		if r.RelayPack != nil && r.RelayPack.RelayPackID != "" &&
 			r.RelayPack.FreshnessMirrorsJSON != "" && !mirrorsSaved[r.RelayPack.RelayPackID] {
 			mirrorsSaved[r.RelayPack.RelayPackID] = true
-			_ = a.S.PutSecret(FreshnessMirrorsKey(r.RelayPack.RelayPackID),
-				[]byte(r.RelayPack.FreshnessMirrorsJSON))
+			raw := []byte(r.RelayPack.FreshnessMirrorsJSON)
+			if a.mirrorsSignedBy(raw, r.RelayPack.RelayPackID, p.Fingerprint, prior) {
+				_ = a.S.PutSecret(FreshnessMirrorsKey(r.RelayPack.RelayPackID), raw)
+			}
 		}
 		if len(r.Profile) > 0 {
 			if err := a.S.PutSecret("route:"+r.RouteID, r.Profile); err != nil {
@@ -377,8 +463,111 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 		}
 	}
+	a.replaceCard(p)
+	a.removeSuperseded(p, prior)
 	return nil
 }
+
+// replaceCard removes, after a successful save, the card the person
+// chose to put this file in place of (p.Replace; routestore
+// ReplaceCard). It runs only here, once every check has passed and the
+// file's rows are written, so a refused or failed import leaves that
+// card in place. A failure is not the import's: the card stays listed
+// and Remove file takes it.
+func (a *StoreAdapter) replaceCard(p importer.PublisherInput) {
+	c := replacedCard(p.Replace)
+	if c == nil || sameFP(c.PublisherID, p.Fingerprint) || sameFP(c.PublisherID, p.RotatedFrom) {
+		return
+	}
+	removed, err := a.S.ReplaceCard(*c)
+	if err != nil || len(removed) == 0 {
+		return
+	}
+	if a.OnRoutesRemoved != nil {
+		a.OnRoutesRemoved(removed)
+	}
+}
+
+// mirrorsSignedBy reports whether raw is a mirror document for pack,
+// valid now, signed by fp or prior (VerifyMirrors). Without a verifier
+// it is true: the document is stored as it came.
+func (a *StoreAdapter) mirrorsSignedBy(raw []byte, pack, fp, prior string) bool {
+	if a.VerifyMirrors == nil {
+		return true
+	}
+	ok := func(s string) bool { return sameFP(s, fp) || sameFP(s, prior) }
+	s := a.VerifyMirrors(raw, pack, ok)
+	return s != "" && ok(s)
+}
+
+// rotationSource is p.RotatedFrom when it names a pinned publisher that
+// is not revoked (the importer verified the chain), "" otherwise.
+func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
+	if p.RotatedFrom == "" || sameFP(p.RotatedFrom, p.Fingerprint) {
+		return ""
+	}
+	old, err := a.S.GetPublisher(p.RotatedFrom)
+	if err != nil || old.TrustLevel == "revoked" || old.KeyStatus == "revoked" || old.Removed() {
+		return ""
+	}
+	return p.RotatedFrom
+}
+
+// checkRouteOwners refuses, before anything is written, a save that
+// would touch a row of another publisher, a quarantined row, or a relay
+// pack another publisher's live rows hold (other than the card the
+// person chose to replace, p.Replace). prior is rotationSource(p).
+// Nothing unsigned (a row's label, a mirror document) lets a file past
+// it.
+func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string, routes []importer.RouteInput) error {
+	packs := map[string]bool{}
+	for _, r := range routes {
+		if r.RelayPack != nil && r.RelayPack.RelayPackID != "" {
+			packs[r.RelayPack.RelayPackID] = true
+		}
+		row, err := a.S.GetRoute(r.RouteID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("save route %s: %w", r.RouteID, err)
+		}
+		if row.NeedsReimport {
+			return fmt.Errorf("save route %s: %w (quarantined)", r.RouteID, importer.ErrRouteOwnerConflict)
+		}
+		if sameFP(row.PublisherID, p.Fingerprint) || (prior != "" && sameFP(row.PublisherID, prior)) {
+			continue
+		}
+		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
+	}
+	for pack := range packs {
+		h, held, err := a.S.PackHeldByOtherThan(pack, replacedCard(p.Replace), p.Fingerprint, prior)
+		if err != nil {
+			return fmt.Errorf("save pack: %w", err)
+		}
+		if held {
+			return fmt.Errorf("save pack %s: %w", pack, packHeld(pack, h))
+		}
+	}
+	return nil
+}
+
+// removeSuperseded removes, after a successful save, the quarantined
+// rows the file replaces (routestore DeleteSuperseded): those whose
+// owner is its signer or the key it verifiably rotated from. A failure
+// is not the import's: the rows stay refused at connect and the next
+// save of the file tries again.
+func (a *StoreAdapter) removeSuperseded(p importer.PublisherInput, prior string) {
+	removed, err := a.S.DeleteSuperseded(p.Fingerprint, prior)
+	if err != nil || len(removed) == 0 {
+		return
+	}
+	if a.OnRoutesRemoved != nil {
+		a.OnRoutesRemoved(removed)
+	}
+}
+
+func sameFP(a, b string) bool { return a != "" && strings.EqualFold(a, b) }
 
 // saveUpdateSecret keeps the update secrets of the files a route came in
 // (bundle.UpdateSecretStoreKey: a short list of members, newest first)
@@ -508,7 +697,9 @@ func (a *StoreAdapter) MarkPublisherRevoked(fingerprint, source, reason string, 
 	return MarkRevoked(a.S, fingerprint, reason, source, now)
 }
 
-// MarkRouteRevoked implements importer.State.
-func (a *StoreAdapter) MarkRouteRevoked(routeID string) error {
-	return a.S.MarkRouteRevoked(routeID)
+// MarkRouteRevoked implements importer.State: publisherFP's route with
+// that manifest id, and no other publisher's route of the same number.
+func (a *StoreAdapter) MarkRouteRevoked(publisherFP, manifestRouteID string) error {
+	_, err := a.S.MarkPublisherRouteRevoked(publisherFP, manifestRouteID)
+	return err
 }

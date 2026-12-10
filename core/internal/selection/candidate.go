@@ -14,8 +14,11 @@ import (
 // the load-bearing detail that lets the cooldown-propagation step
 // run in O(edges) without re-parsing JSON.
 type Candidate struct {
-	// Identity / family.
+	// Identity / family. RouteID is the route's key on the device;
+	// ManifestRouteID its id in its file — what the pack's shared-risk
+	// graph names (route ids per publisher, core/trust route_ids.go).
 	RouteID         string
+	ManifestRouteID string
 	TransportFamily string
 	ScarcityClass   string
 	ModesAllowed    []string
@@ -67,8 +70,13 @@ type SharedRiskEdge struct {
 // project cleanly: ExposureMode == "", PublicRiskTags == nil,
 // SharedRiskGraph == nil.
 func ProjectFromRouteRow(r routestore.RouteRow) (Candidate, error) {
+	mid := r.ManifestRouteID
+	if mid == "" {
+		mid = r.RouteID
+	}
 	c := Candidate{
 		RouteID:          r.RouteID,
+		ManifestRouteID:  mid,
 		TransportFamily:  r.TransportFamily,
 		ScarcityClass:    r.ScarcityClass,
 		ModesAllowed:     r.ModesAllowed,
@@ -117,7 +125,8 @@ func (c Candidate) SiblingsOnTag(tag string) []string {
 	return out
 }
 
-// SharedRiskMembers returns the sibling route IDs for tag and a bool
+// SharedRiskMembers returns the sibling MANIFEST route ids for tag (the
+// graph is the pack's, and names routes as its file does) and a bool
 // indicating whether the signed shared-risk graph contained an edge
 // for that tag. The bool matters: "edge exists with no other members"
 // means do not propagate; "edge absent" lets legacy callers fall
@@ -127,9 +136,13 @@ func (c Candidate) SharedRiskMembers(tag string) ([]string, bool) {
 		if edge.Tag != tag {
 			continue
 		}
+		self := c.ManifestRouteID
+		if self == "" {
+			self = c.RouteID
+		}
 		out := make([]string, 0, len(edge.Members))
 		for _, m := range edge.Members {
-			if m == c.RouteID {
+			if m == self {
 				continue
 			}
 			out = append(out, m)

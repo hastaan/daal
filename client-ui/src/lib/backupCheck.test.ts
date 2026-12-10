@@ -213,25 +213,34 @@ describe('the kept check', () => {
         const t0 = 1_000_000;
         const seen: number[] = [];
         const off = subscribeKeptCheck(() => seen.push(1));
-        setKeptCheck({ fileName: 'A', running: false, startedAt: t0, answer, at: t0 + 60_000 });
+        setKeptCheck({ fileKey: 'kA', fileName: 'A', running: false, startedAt: t0, answer, at: t0 + 60_000 });
         off();
         expect(seen).toEqual([1]);
         expect(keptCheck()?.fileName).toBe('A');
-        expect(keptAnswerFor('A', t0 + 5 * 60_000, true)).not.toBeNull();
-        expect(keptAnswerFor('B', t0 + 5 * 60_000, true)).toBeNull();
-        expect(keptAnswerFor('A', t0 + CHECK_AGAIN_MS, true)).toBeNull();
+        expect(keptAnswerFor('kA', t0 + 5 * 60_000, true)).not.toBeNull();
+        expect(keptAnswerFor('kB', t0 + 5 * 60_000, true)).toBeNull();
+        expect(keptAnswerFor('kA', t0 + CHECK_AGAIN_MS, true)).toBeNull();
+        setKeptCheck(null);
+    });
+
+    it('two files that share a name do not share an answer', () => {
+        const t0 = 1_000_000;
+        setKeptCheck({ fileKey: 'aa11\u0000Relay', fileName: 'Relay', running: false, startedAt: t0, answer, at: t0 + 1000 });
+        expect(keptAnswerFor('aa11\u0000Relay', t0 + 2000, true)).not.toBeNull();
+        expect(keptAnswerFor('bb22\u0000Relay', t0 + 2000, true)).toBeNull();
+        expect(keptAnswerFor('Relay', t0 + 2000, true)).toBeNull();
         setKeptCheck(null);
     });
 
     it('an answer with no lines, or one after which the engine may not hold its stamp, is not used to skip the engine', () => {
         const t0 = 1_000_000;
-        setKeptCheck({ fileName: 'A', running: false, startedAt: t0, answer: { outcome: 'tunnel_required', retryAfterS: 0, classes: {} }, at: t0 });
-        expect(keptAnswerFor('A', t0 + 1000, false)).toBeNull();
-        setKeptCheck({ fileName: 'A', running: false, startedAt: t0, answer: { ...answer, outcome: 'cancelled' }, at: t0 });
-        expect(keptAnswerFor('A', t0 + 1000, true)).toBeNull();
-        expect(keptAnswerFor('A', t0 + 1000, false)).not.toBeNull();
-        setKeptCheck({ fileName: 'A', running: true, startedAt: t0 });
-        expect(keptAnswerFor('A', t0 + 1000, false)).toBeNull();
+        setKeptCheck({ fileKey: 'kA', fileName: 'A', running: false, startedAt: t0, answer: { outcome: 'tunnel_required', retryAfterS: 0, classes: {} }, at: t0 });
+        expect(keptAnswerFor('kA', t0 + 1000, false)).toBeNull();
+        setKeptCheck({ fileKey: 'kA', fileName: 'A', running: false, startedAt: t0, answer: { ...answer, outcome: 'cancelled' }, at: t0 });
+        expect(keptAnswerFor('kA', t0 + 1000, true)).toBeNull();
+        expect(keptAnswerFor('kA', t0 + 1000, false)).not.toBeNull();
+        setKeptCheck({ fileKey: 'kA', fileName: 'A', running: true, startedAt: t0 });
+        expect(keptAnswerFor('kA', t0 + 1000, false)).toBeNull();
         setKeptCheck(null);
     });
 });
@@ -249,6 +258,16 @@ describe('TauriContract', () => {
         ] }));
         const rows = await new TauriContract().availableRoutes();
         expect(rows.map((r) => r.backupRoutes)).toEqual([['gittag', 'dns'], ['dns'], undefined]);
+    });
+
+    it('reads needs_new_file off the summary rows; absent is a live route', async () => {
+        const raw = (id: string, extra: Record<string, unknown>) => ({
+            route_id: id, publisher_id: 'p', publisher_name: 'Test', route_nickname: id, trust_class: 'trusted',
+            family: 'vless-reality', in_cooldown: null, budget_exhausted: null, health_pct: null, ...extra,
+        });
+        handlers.set('available_routes', () => JSON.stringify({ routes: [raw('r1', { needs_new_file: true }), raw('r2', {})] }));
+        const rows = await new TauriContract().availableRoutes();
+        expect(rows.map((r) => r.needsNewFile)).toEqual([true, undefined]);
     });
 
     it('the check is relaypack_refresh with the JSON request', async () => {

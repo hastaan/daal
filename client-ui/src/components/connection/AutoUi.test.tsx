@@ -68,6 +68,14 @@ describe('WayChooser', () => {
         // Automatic is the selected one.
         expect(html).toMatch(/aria-checked="true"[^>]*>.*?Automatic/s);
     });
+    it('a way that needs a new file is not a choice', () => {
+        const routes = [...ROUTES.slice(0, 3), { ...ROUTES[3], needsNewFile: true }];
+        const html = chooser({ open: true, routes });
+        expect(html).toContain(`>${EN['network.family.naive']}<`);
+        expect(html).not.toContain(`>${EN['network.family.hysteria2']}<`);
+        const bare = chooser({ bare: true, routes: [{ ...ROUTES[3], needsNewFile: true }] });
+        expect(bare).not.toContain(`>${EN['network.family.hysteria2']}<`);
+    });
     it('a pinned route is said in words, with the way back right there — also folded', () => {
         const html = chooser({ pinned: ROUTES[2] });
         expect(html).toContain('Only this one: Pars · Naive');

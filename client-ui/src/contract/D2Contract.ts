@@ -127,6 +127,11 @@ export interface RouteDisplayRow {
   /** Pasted on this phone (`pasted_by_you`): its group gets the app's
    *  own title, never publisherName ("My Daal"). */
   pastedByYou?: boolean;
+  /** Quarantined (`needs_new_file`): the route may hold another relay's
+   *  credentials and is refused at connect until its file is imported
+   *  again. The engine sends it with nothing healthy (no proven, health
+   *  or grade); the app shows "Ask for a new file.", never "works". */
+  needsNewFile?: boolean;
   /** routeNickname is the link's own #name (`name_from_link`). */
   nameFromLink?: boolean;
   /** The route reaches its relay through Cloudflare (`via_cdn`: a
@@ -478,6 +483,11 @@ export interface CellRow {
 
 /** One top-level row in the new Connections page. */
 export interface PublisherTreeRow {
+  /** The file's identity on this screen: publisher id and display name
+   *  together. Two relays' files can carry the same name, and one
+   *  publisher id (a subscription and pasted links both made on this
+   *  device) can hold two files. */
+  fileKey: string;
   publisherId: string;       // fingerprint hex
   displayName: string;
   trustLevel: string;        // 'trusted' | 'pinned' | 'unknown' | ...
@@ -519,8 +529,12 @@ export interface BurnpressureVerdict {
   highestLadderStep: number;
 }
 
-/** Trust prompt decision values (locked at FRP-1.5A). */
-export type TrustDecision = 0 | 1 | 2;
+/** Trust prompt decision values (locked at FRP-1.5A): 0 trust, 1 once,
+ *  2 cancel. 3 answers a file refused because another card holds its
+ *  relay (`pack_held_by_other_card`): the person confirmed putting it in
+ *  that card's place (core/abi DecisionReplace); the engine removes the
+ *  card only once the file is saved. */
+export type TrustDecision = 0 | 1 | 2 | 3;
 
 /** Diagnostics blob — a narrow projection over the raw engine JSON
  *  used by Status & Diagnostics panels. */

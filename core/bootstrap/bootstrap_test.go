@@ -257,3 +257,51 @@ func splitHostPort(addr string) (string, string) {
 	h, p, _ := net.SplitHostPort(addr)
 	return h, p
 }
+
+// Route ids per publisher (core/trust route_ids.go): another publisher's
+// route that carries the same id as a seed's is neither taken for the
+// seed (the seed is installed beside it) nor annotated as one.
+func TestInstallSeeds_MapsIDsPerPublisher(t *testing.T) {
+	s := openStore(t)
+	adapter := &trust.StoreAdapter{S: s}
+	now := time.Now().UTC().Truncate(time.Second)
+	pubPub, pubPriv := makeKeyPair(t)
+	pubFP := bundle.PublisherFingerprint(pubPub).Hex
+
+	// Another publisher's "seed-1", already on the phone.
+	if err := s.UpsertPublisher(routestore.PublisherRow{PublisherID: "0ther", DisplayName: "Other", TrustLevel: "tofu_friend",
+		FirstSeen: routestore.HourBucket(now), LastSeenBundle: routestore.HourBucket(now), KeyStatus: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertRoute(routestore.RouteRow{RouteID: "seed-1", TransportFamily: "vless-reality", Engine: "sing-box",
+		SourceType: "friend_shared", PublisherID: "0ther", TrustState: "tofu", ScarcityClass: "normal",
+		ModesAllowed: []string{"normal"}, ExpiresAt: now.Add(time.Hour).Format(time.RFC3339), ImportedAt: routestore.HourBucket(now)}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &Manifest{
+		PublisherRootPubs:     map[string]ed25519.PublicKey{pubFP: pubPub},
+		PublisherDisplayNames: map[string]string{pubFP: "TestPub"},
+		Tier2Seeds:            [][]byte{makeSeedSBP(t, pubPub, pubPriv, "seed-1", now, "emergency")},
+	}
+	p := NewProvider(s, adapter, m, nil, func() time.Time { return now })
+	res, err := p.InstallSeeds()
+	if err != nil || res.InstalledCount != 1 || res.SkippedCount != 0 {
+		t.Fatalf("install: %+v %v", res, err)
+	}
+	other, err := s.GetRoute("seed-1")
+	if err != nil || other.PublisherID != "0ther" || other.SourceType != "friend_shared" || other.ScarcityClass != "normal" {
+		t.Fatalf("the other publisher's route was re-tagged: %+v %v", other, err)
+	}
+	id, ok, err := s.RouteIDFor(pubFP, "seed-1")
+	if err != nil || !ok || id == "seed-1" {
+		t.Fatalf("seed stored under %q %v %v", id, ok, err)
+	}
+	seed, _ := s.GetRoute(id)
+	if seed.SourceType != SourceTypeTier2Seed || seed.ScarcityClass != "emergency" {
+		t.Fatalf("seed not annotated: %+v", seed)
+	}
+	if res2, err := p.InstallSeeds(); err != nil || res2.InstalledCount != 0 || res2.SkippedCount != 1 {
+		t.Fatalf("second install: %+v %v", res2, err)
+	}
+}

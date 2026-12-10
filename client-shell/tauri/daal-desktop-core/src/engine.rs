@@ -895,7 +895,8 @@ impl Engine {
     }
 
     /// `engine_resolve_trust_prompt`.
-    /// decision: 0=trust, 1=once, 2=cancel.
+    /// decision: 0=trust, 1=once, 2=cancel; 3=replace (a file refused
+    /// because another card holds its relay, put in that card's place).
     pub fn resolve_trust_prompt(&self, fingerprint: &str, decision: i32) -> Result<String> {
         self.ensure_ready()?;
         let f =

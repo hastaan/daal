@@ -306,6 +306,11 @@ describe('the pinned route', () => {
         expect(effectivePin('gone', undefined)).toBe('gone');
         expect(effectivePin(null, FOUR)).toBeNull();
     });
+    it('a pin for a way that now needs a new file is no pin: the engine refuses it', () => {
+        const quarantined = FOUR.map((r) => (r.routeId === 'r3' ? { ...r, needsNewFile: true } : r));
+        expect(effectivePin('r3', quarantined)).toBeNull();
+        expect(effectivePin('r2', quarantined)).toBe('r2');
+    });
 });
 
 describe('progress: "Trying way 2 of 4…"', () => {

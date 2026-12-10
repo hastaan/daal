@@ -319,6 +319,35 @@ describe('ready: what automatic connect will try, in its order', () => {
 });
 const NOW_READY = 1_000_000;
 
+describe('a way that needs a new file is never ready', () => {
+    it('Home counts and lists only the ways the engine will try', () => {
+        const q = { needsNewFile: true } as const;
+        // Every way set aside: no "N ways ready", no kinds.
+        const all = [way('r1', q), way('r2', { family: 'naive', ...q }), way('r3', { family: 'hysteria2', ...q })];
+        expect(readyLine(t, 'en', all)).toBeUndefined();
+        expect(readyKinds(t, all, 4, NOW_READY).names).toEqual([]);
+        // Mixed (the field Sony): only the live ways count; the kinds
+        // only the set-aside rows have are not offered.
+        const mixed = [way('q1', { family: 'naive', ...q }), way('r1'), way('r2', { family: 'hysteria2' })];
+        expect(readyLine(t, 'en', mixed)).toBe('2 ways ready');
+        expect(readyKinds(t, mixed, 4, NOW_READY).names).toEqual(['VLESS Reality', 'Hysteria 2']);
+    });
+    it('in the drawer it says "Ask for a new file.", never "not tried here yet" or a score', () => {
+        const rows = wayRows({
+            t,
+            locale: 'en',
+            routes: [way('r1', { needsNewFile: true, healthPct: 90, checkedWhenUsed: true }), way('r2')],
+            activeId: undefined,
+            scores: new Map([['r1', 80]]),
+            nowMs: NOW_READY,
+        });
+        expect(rows[0]).toMatchObject({ state: 'bad', status: 'Ask for a new file.' });
+        expect(rows[0].scorePct).toBeUndefined();
+        expect(rows[0].whenUsed).toBeUndefined();
+        expect(rows[1].state).toBe('none');
+    });
+});
+
 describe('numbers as people read them', () => {
     it('rates and seconds, in Persian digits in Persian', () => {
         expect(rateText(318 * 1024, 'en')).toBe('318 KB/s');

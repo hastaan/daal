@@ -214,4 +214,41 @@ var migrations = []string{
 	// existing row: nothing was stored manual-only before, because
 	// core/abi URIImport refused such a profile until this column.
 	"ALTER TABLE routes ADD COLUMN manual_only                    INTEGER NOT NULL DEFAULT 0",
+	// Route ids per publisher (2026-12-10). Every RelayPack numbers its
+	// routes r1, r2, …, so two relays' files on one phone used to land
+	// on the same rows. manifest_route_id is the id the route has in its
+	// file; route_id stays the row's key and is never recomputed: a
+	// route keeps its bare manifest id when that id is free, and gets
+	// "<namespace>/<id>" only when another publisher already holds it
+	// (core/trust route_ids.go). openDB backfills manifest_route_id from
+	// route_id for every existing row, so no existing id changes.
+	"ALTER TABLE routes ADD COLUMN manifest_route_id              TEXT NOT NULL DEFAULT ''",
+	// needs_reimport: a row the one-time owner repair
+	// (core/trust owner_repair.go) could not prove belongs to the
+	// publisher it names. It is kept (it still counts as committed, so
+	// nothing unauthenticated takes its place) and refused at connect
+	// until a file for it is imported again. UpsertRoute never writes it.
+	"ALTER TABLE routes ADD COLUMN needs_reimport                 INTEGER NOT NULL DEFAULT 0",
+	// quarantine_owner: for a quarantined row (needs_reimport), the
+	// publisher whose file, imported again, replaces it: the one other
+	// publisher its label names (core/trust owner_repair.go). '' means
+	// the publisher the row names. See RouteRow.QuarantineOwner.
+	// (A build of 2026-12-10 added an owner_unchecked column here; it is
+	// no longer read or written.)
+	"ALTER TABLE routes ADD COLUMN quarantine_owner               TEXT NOT NULL DEFAULT ''",
+}
+
+// postMigrations run after the migrations, on every open, best effort:
+// an error is ignored and never reaches isDamage (openDB), so a store is
+// never set aside because of them. Each is idempotent.
+var postMigrations = []string{
+	// Rows written before manifest_route_id existed: the id they hold
+	// IS the id in their file. (RouteIDFor also matches a row whose
+	// manifest_route_id is still '' by its route_id, so a backfill that
+	// failed is harmless.)
+	"UPDATE routes SET manifest_route_id = route_id WHERE manifest_route_id = ''",
+	// One live row per (publisher, manifest id). A quarantined row is
+	// left out: it waits beside the row its re-import creates.
+	"CREATE UNIQUE INDEX IF NOT EXISTS routes_owner_mid ON routes(publisher_id, manifest_route_id) WHERE manifest_route_id <> '' AND needs_reimport = 0",
+	"CREATE INDEX IF NOT EXISTS routes_by_pack ON routes(relay_pack_id)",
 }

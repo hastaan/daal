@@ -49,6 +49,7 @@ function route(id: string, over: Partial<RouteDisplayRow> = {}): RouteDisplayRow
 
 function file(routes: RouteDisplayRow[]): PublisherTreeRow {
     return {
+        fileKey: 'b7e1\u0000Test',
         publisherId: 'b7e1',
         displayName: 'Test',
         trustLevel: 'trusted',
@@ -170,7 +171,7 @@ describe("the file's backup update routes", () => {
 describe('the check sheet', () => {
     it('says it can take up to two minutes while it runs', async () => {
         const m = await rig.mount(
-            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', running: true, open: true }} onClose={vi.fn()} />,
+            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', fileKey: 'k', running: true, open: true }} onClose={vi.fn()} />,
         );
         const text = rig.win.document.body.textContent ?? '';
         expect(text).toContain(t('files.check.running'));
@@ -192,7 +193,7 @@ describe('the check sheet', () => {
             }),
         );
         await rig.mount(
-            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', running: false, answer: a, at: Date.now(), open: true }} onClose={vi.fn()} />,
+            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', fileKey: 'k', running: false, answer: a, at: Date.now(), open: true }} onClose={vi.fn()} />,
         );
         const body = rig.win.document.body;
         const rows = all(body, (n) => !!n.getAttribute?.('data-check-family'));
@@ -214,7 +215,7 @@ describe('the check sheet', () => {
             <BackupCheckSheet
                 t={t}
                 locale="en"
-                state={{ name: 'Test', running: false, answer: { outcome: 'rate_limited', retryAfterS: 420 }, at, open: true }}
+                state={{ name: 'Test', fileKey: 'k', running: false, answer: { outcome: 'rate_limited', retryAfterS: 420 }, at, open: true }}
                 onClose={vi.fn()}
             />,
         );
@@ -223,7 +224,7 @@ describe('the check sheet', () => {
     });
 
     it('names the file it is about', async () => {
-        await rig.mount(<BackupCheckSheet t={t} locale="en" state={{ name: 'Relay of Sara', running: true, open: true }} onClose={vi.fn()} />);
+        await rig.mount(<BackupCheckSheet t={t} locale="en" state={{ name: 'Relay of Sara', fileKey: 'k', running: true, open: true }} onClose={vi.fn()} />);
         expect(byAttr(rig.win.document.body, 'data-check-file')?.textContent).toBe('Relay of Sara');
     });
 
@@ -231,7 +232,7 @@ describe('the check sheet', () => {
         const a = parseDrill(JSON.stringify({ outcome: 'unchanged', drill: { github: { result: 'verified' } } }));
         const againAt = new Date(2026, 10, 23, 14, 10, 0).getTime();
         await rig.mount(
-            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', running: false, answer: a, at: Date.now(), open: true, againAt }} onClose={vi.fn()} />,
+            <BackupCheckSheet t={t} locale="en" state={{ name: 'Test', fileKey: 'k', running: false, answer: a, at: Date.now(), open: true, againAt }} onClose={vi.fn()} />,
         );
         const body = rig.win.document.body;
         expect(all(body, (n) => !!n.getAttribute?.('data-check-family')).map((n) => n.textContent)).toEqual(['GitHubWorks']);
@@ -243,7 +244,7 @@ describe('the check sheet', () => {
             <BackupCheckSheet
                 t={t}
                 locale="en"
-                state={{ name: 'Test', running: false, answer: { outcome: 'tunnel_required', retryAfterS: 0 }, at: Date.now(), open: true }}
+                state={{ name: 'Test', fileKey: 'k', running: false, answer: { outcome: 'tunnel_required', retryAfterS: 0 }, at: Date.now(), open: true }}
                 onClose={vi.fn()}
             />,
         );

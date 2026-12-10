@@ -141,6 +141,7 @@ describe('friendlyReason', () => {
             'endpoint_downgrade',
             'pack_has_no_credentials',
             'pack_is_older',
+            'pack_held_by_other_card',
         ];
         const enMap = en as Record<string, string>;
         const faMap = fa as Record<string, string>;

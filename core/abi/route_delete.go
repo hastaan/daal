@@ -26,8 +26,10 @@ func RouteDelete(routeID string) error {
 	return nil
 }
 
-// PublisherDelete is engine_publisher_delete: hard-remove a publisher and
-// ALL of its imported routes. Returns the number of routes removed.
+// PublisherDelete is engine_publisher_delete: hard-remove a publisher —
+// its pin and its imported routes — except another relay's quarantined
+// rows set aside under its id, which stay as that relay's card
+// (routestore DeletePublisher). Returns the number of routes removed.
 func PublisherDelete(publisherID string) (int, error) {
 	if loadedCore() == nil {
 		return 0, errors.New("abi: not initialized")
@@ -45,11 +47,29 @@ func PublisherDelete(publisherID string) (int, error) {
 	if err == nil {
 		if st := netmemStore(); st != nil {
 			for _, id := range ids {
-				_ = st.ForgetRoute(id)
+				if kept, _ := c.store.RouteExists(id); !kept {
+					_ = st.ForgetRoute(id)
+				}
 			}
 		}
 	}
 	return n, err
+}
+
+// routesRemoved is core/trust StoreAdapter.OnRoutesRemoved: an import
+// has removed rows that the file it saved supersedes (quarantined ones,
+// and copies an old build saved under another relay's id: core/trust
+// removeSuperseded). What the engine keeps beside them goes too.
+// Takes no Core lock — an import may run under it.
+func (c *Core) routesRemoved(routeIDs []string) {
+	st := netmemStore()
+	for _, id := range routeIDs {
+		if st != nil {
+			_ = st.ForgetRoute(id)
+		}
+		c.pm.Forgive(id)
+	}
+	engine.LogInfo(fmt.Sprintf("route owners: removed=%d replaced", len(routeIDs)))
 }
 
 // routeRebound is core/trust StoreAdapter.OnRouteRebound: an import has

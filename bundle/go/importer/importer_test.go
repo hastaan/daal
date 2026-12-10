@@ -64,8 +64,8 @@ func (f *fakeState) MarkPublisherRevoked(fp, source, reason string, now time.Tim
 	return nil
 }
 
-func (f *fakeState) MarkRouteRevoked(routeID string) error {
-	f.revokedRoutes = append(f.revokedRoutes, routeID)
+func (f *fakeState) MarkRouteRevoked(publisherFP, routeID string) error {
+	f.revokedRoutes = append(f.revokedRoutes, publisherFP+"/"+routeID)
 	return nil
 }
 
@@ -630,7 +630,7 @@ func TestApplyVerifiedRefresh_UsesV16Phase(t *testing.T) {
 	}
 	sum := sha256.Sum256(body)
 
-	v, err := importer.ApplyVerifiedRefresh(body, hex.EncodeToString(sum[:]), st, wordlists(), time.Now().UTC())
+	v, err := importer.ApplyVerifiedRefresh(body, hex.EncodeToString(sum[:]), []string{"rp-importer-test-001"}, st, wordlists(), time.Now().UTC())
 	if err != nil {
 		t.Fatalf("ApplyVerifiedRefresh err: %v verdict=%+v", err, v)
 	}

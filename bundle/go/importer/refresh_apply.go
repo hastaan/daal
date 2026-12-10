@@ -66,10 +66,17 @@ var ErrFreshnessFingerprintMismatch = errors.New("freshness current_bundle_sha25
 //     pinned + revoked, refuses.
 //  5. Upserts atomically via State.SaveImport.
 //
+// governedPackIDs are the packs the freshness document was fetched for
+// (the pack the device held when it asked). The document's signed
+// statement of succession covers routes held in THOSE packs only: a
+// route of the same publisher in any other pack is merged only when the
+// pack ids are equal, exactly as on the file path. Empty: no continuity.
+//
 // Returns the resulting Verdict on success.
 func ApplyVerifiedRefresh(
 	body []byte,
 	freshnessBundleSHA256Hex string,
+	governedPackIDs []string,
 	st State,
 	wordlists bundle.Wordlists,
 	now time.Time,
@@ -117,7 +124,15 @@ func ApplyVerifiedRefresh(
 				Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA},
 			errors.New("publisher revoked")
 	}
-	return applyWithRelayPackPhase(st, parsed, fileMembers{}, fp, rendered, bucket, pin.TrustLevel, false, relaypack.CurrentPhase, true)
+	scope := planScope{continuity: true, governed: map[string]bool{}}
+	for _, id := range governedPackIDs {
+		if id != "" {
+			scope.governed[id] = true
+		}
+	}
+	// An empty list governs nothing: no continuity at all (fail closed).
+	scope.continuity = len(scope.governed) > 0
+	return applyWithRelayPackPhase(st, parsed, fileMembers{}, fp, rendered, bucket, pin.TrustLevel, false, relaypack.CurrentPhase, scope)
 }
 
 // equalHex compares two hex strings case-insensitively.
@@ -139,4 +154,14 @@ func equalHex(a, b string) bool {
 		}
 	}
 	return true
+}
+
+// containsHex reports whether list holds fp (equalHex).
+func containsHex(list []string, fp string) bool {
+	for _, x := range list {
+		if equalHex(x, fp) {
+			return true
+		}
+	}
+	return false
 }

@@ -265,3 +265,29 @@ func hasTag(entries []CooldownEntry, tag string) bool {
 func tagPresent(entries []CooldownEntry, tag string) bool {
 	return hasTag(entries, tag)
 }
+
+// TestSharedRisk_NoPropagationAcrossPacks: a pack's signed shared-risk
+// graph names routes by their ids in that pack's file. Another relay's
+// route with the same number is not named by it, even on the same tag;
+// the pack's own route is, whatever key the device stores it under.
+func TestSharedRisk_NoPropagationAcrossPacks(t *testing.T) {
+	edges := []SharedRiskEdge{{Tag: "public_ip:5.75.0.1", Members: []string{"r1", "r2"}}}
+	failed := candWithGraph("r1", "direct_vps", []string{"public_ip:5.75.0.1"}, nil, edges)
+	failed.RelayPackID, failed.ManifestRouteID = "rp-a", "r1"
+	own := candWithGraph("abcd0123abcd0123/r2", "direct_vps", []string{"public_ip:5.75.0.1"}, nil, nil)
+	own.RelayPackID, own.ManifestRouteID = "rp-a", "r2"
+	other := candWithGraph("r2", "direct_vps", []string{"public_ip:5.75.0.1"}, nil, nil)
+	other.RelayPackID, other.ManifestRouteID = "rp-b", "r2"
+	plan := PropagateCooldown(failed, "", []Candidate{own, other}, fixedT)
+	if len(plan.OnSiblings["abcd0123abcd0123/r2"]) == 0 {
+		t.Errorf("the pack's own r2 must be cooled: %+v", plan.OnSiblings)
+	}
+	if len(plan.OnSiblings["r2"]) != 0 {
+		t.Errorf("another pack's r2 must not be cooled by this pack's graph: %+v", plan.OnSiblings["r2"])
+	}
+	// The failed route itself is left out of its members by its
+	// manifest id.
+	if m, _ := failed.SharedRiskMembers("public_ip:5.75.0.1"); len(m) != 1 || m[0] != "r2" {
+		t.Errorf("members %v, want [r2]", m)
+	}
+}

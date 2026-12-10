@@ -284,6 +284,17 @@ describe('the main screen: no dead ends', () => {
         expect(bare.failure!.restText).toBeUndefined();
     });
 
+    it('a saved choice of a way that now needs a new file is no choice: the tap connects automatically', () => {
+        // Pinned before the upgrade; the owner repair then set the way
+        // aside (core/trust owner_repair.go). Connect never dials it.
+        const set = routes.map((r) => (r.routeId === 'r2' ? { ...r, needsNewFile: true } : r));
+        const v = view({ pinnedRaw: 'r2', routes: set });
+        expect(v.pinnedId).toBeNull();
+        expect(v.plan).toEqual({ kind: 'auto' });
+        // Before that, the same pin was in force.
+        expect(view({ pinnedRaw: 'r2' }).plan).toEqual({ kind: 'pinned', routeId: 'r2' });
+    });
+
     it('the way the person chose failed: says so and offers Daal choosing', () => {
         const own: ConnectionSummary = { state: 'error', mode: 'normal', routeCheck: 'failed', routeRunning: false, auto: auto({}) };
         const v = view({ conn: own, pinnedRaw: 'r2' });
