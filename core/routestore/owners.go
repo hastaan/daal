@@ -80,6 +80,21 @@ func (s *Store) PackHeldByOther(packID string, owners ...string) (bool, error) {
 // publisher, label and key. It is for the person to see (and, if they
 // choose, remove); it decides nothing.
 func (s *Store) PackHeldBy(packID string, owners ...string) (PackHolder, bool, error) {
+	return s.PackHeldByOtherThan(packID, nil, owners...)
+}
+
+// Card is one card a person sees: a publisher and the label its routes
+// are listed under.
+type Card struct {
+	PublisherID string
+	Label       string
+}
+
+// PackHeldByOtherThan is PackHeldBy that does not count the live rows of
+// the card skip (nil: none). It is for a file the person chose to put in
+// place of that card (ReplaceCard): any OTHER card that holds the pack
+// still refuses it.
+func (s *Store) PackHeldByOtherThan(packID string, skip *Card, owners ...string) (PackHolder, bool, error) {
 	if packID == "" {
 		return PackHolder{}, false, nil
 	}
@@ -88,6 +103,10 @@ func (s *Store) PackHeldBy(packID string, owners ...string) (PackHolder, bool, e
 	if not, a := notOwners(owners); not != "" {
 		q += not
 		args = append(args, a...)
+	}
+	if skip != nil {
+		q += ` AND NOT (lower(publisher_id) = lower(?) AND publisher_label = ?)`
+		args = append(args, skip.PublisherID, skip.Label)
 	}
 	q += ` ORDER BY publisher_id, publisher_label, route_id LIMIT 1`
 	var h PackHolder

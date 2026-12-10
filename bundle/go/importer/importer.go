@@ -60,6 +60,11 @@ type PublisherInput struct {
 	// against a pinned, not revoked, old key; "" otherwise. The store
 	// may move that publisher's routes to this one (and only then).
 	RotatedFrom string
+	// Replace is the card the person chose to put this file in place of
+	// (ImportReplacing), nil otherwise. The store does not count that
+	// card's live rows as holding the file's relay pack, and removes the
+	// card only AFTER the file is saved (core/trust SaveImport).
+	Replace *HeldBy
 }
 
 // RouteInput carries one route plus its encrypted profile bytes.
@@ -277,6 +282,38 @@ func ImportFile(path string, st State, wordlists bundle.Wordlists, now time.Time
 
 // ImportBytes is the body-already-loaded variant of ImportFile.
 func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Time) (Verdict, error) {
+	return importBytes(body, st, wordlists, now, nil)
+}
+
+// ImportReplacing is ImportBytes for a file the person chose to put in
+// place of the card that holds its relay pack: the card a
+// ReasonPackHeldByOtherCard refusal of this same file named (held), which
+// the person confirmed removing.
+//
+// Every check of ImportBytes runs first, and the card is removed only
+// once the file is saved (PublisherInput.Replace): a refusal, an error,
+// or another card that still holds the pack leaves it in place. Only a
+// file whose signer this device already trusts (pinned, or a verified
+// rotation from a pinned key) may replace a card; any other is refused
+// as a key that does not match ("publisher_key_changed"), and nothing is
+// removed. A label or a pack id is not proof of whose routes those are;
+// the person's confirmed choice, for a signer this phone trusts, is.
+func ImportReplacing(body []byte, held HeldBy, st State, wordlists bundle.Wordlists, now time.Time) (Verdict, error) {
+	return importBytes(body, st, wordlists, now, &held)
+}
+
+// trustedForReplace reports whether a pinned signer may put its file in
+// place of another card (ImportReplacing): pinned by the person's trust,
+// not "once" (trust level unknown), not revoked.
+func trustedForReplace(pin Pin) bool {
+	return pin.TrustLevel != "revoked" && pin.TrustLevel != "unknown" && pin.KeyStatus != "revoked"
+}
+
+// ErrReplaceUntrusted refuses ImportReplacing for a file whose signer
+// this device does not trust.
+var ErrReplaceUntrusted = errors.New("importer: only a file whose signer this device trusts may replace another card")
+
+func importBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Time, replace *HeldBy) (Verdict, error) {
 	parsed, err := bundle.ParseSBP(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		return Verdict{Kind: VerdictRejected, Reason: "bundle_corrupted"}, err
@@ -323,16 +360,33 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	if !pinned && rotationChain != nil {
 		rot = checkRotation(st, *rotationChain, rotationErr, oldPubMember, parsed.PublisherPub, now)
 	}
-	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior})
+	// Whether this file's signer is one the device already trusts: only
+	// such a file may be told which card holds its relay (and so be
+	// offered to replace it). For any other signer a held pack is what
+	// a copied file looks like, and it keeps the warning that the key
+	// does not match.
+	trusted := (pinned && trustedForReplace(pin)) || rot.prior != ""
+	if replace != nil && !trusted {
+		return Verdict{Kind: VerdictRejected, Reason: "publisher_key_changed",
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, ErrReplaceUntrusted
+	}
+	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior, replace: replace})
 	if planErr != nil {
+		held := heldBy(planErr)
+		if held != nil && !trusted {
+			if rot.err != nil {
+				return Verdict{Kind: VerdictRejected, Reason: rot.reason}, rot.err
+			}
+			reason, held = "publisher_key_changed", nil
+		}
 		return Verdict{Kind: VerdictRejected, Reason: reason,
-			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: heldBy(planErr)}, planErr
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: held}, planErr
 	}
 
 	switch {
 	case pinned:
 		// Known, not revoked — silent import.
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false, planScope{})
+		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, pin.TrustLevel, false, planScope{replace: replace})
 
 	case rotationChain != nil:
 		// Unknown publisher *but* the bundle ships a rotation chain. We
@@ -340,7 +394,7 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 		if rot.err != nil {
 			return Verdict{Kind: VerdictRejected, Reason: rot.reason}, rot.err
 		}
-		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, rot.oldPin.TrustLevel, true, planScope{prior: rot.prior})
+		v, err := apply(st, parsed, readFileMembers(body), fp, rendered, bucket, rot.oldPin.TrustLevel, true, planScope{prior: rot.prior, replace: replace})
 		if err == nil {
 			v.Kind = VerdictRotationAccepted
 		}
@@ -377,11 +431,20 @@ func AcceptTrustPrompt(decision string, body []byte, st State, wordlists bundle.
 	fp := bundle.PublisherFingerprint(parsed.PublisherPub)
 	rendered, _ := bundle.RenderFingerprint(fp, wordlists)
 	bucket := hourBucket(now)
+	// A held pack here is refused as a key that does not match, as
+	// ImportBytes refuses it for a signer it does not trust: the trust
+	// answer just given is not a reason to offer another card's place.
+	untrusted := func(v Verdict, err error) (Verdict, error) {
+		if v.Reason == ReasonPackHeldByOtherCard {
+			v.Reason, v.HeldBy = "publisher_key_changed", nil
+		}
+		return v, err
+	}
 	switch decision {
 	case "trust":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true, planScope{})
+		return untrusted(apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "tofu_friend", true, planScope{}))
 	case "once":
-		return apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true, planScope{})
+		return untrusted(apply(st, parsed, readFileMembers(body), fp, rendered, bucket, "unknown", true, planScope{}))
 	case "cancel":
 		return Verdict{Kind: VerdictRejected, Reason: "user_cancelled",
 			Fingerprint: fp.Hex}, nil
@@ -558,6 +621,7 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		LastSeenBundle: bucket,
 		RotationChain:  chain,
 		RotatedFrom:    scope.prior,
+		Replace:        scope.replace,
 	}
 
 	// FRP-2: bundle-level RelayPack metadata is denormalised onto

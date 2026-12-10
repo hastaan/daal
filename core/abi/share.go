@@ -276,12 +276,7 @@ func SharePullURL(shareURI, pin, sessionID string) (string, error) {
 func importBytesAndPersistPending(body []byte) (string, error) {
 	c := mustCore()
 	v, err := importer.ImportBytes(body, c.adapter, publisher.DefaultWordlists(), time.Now().UTC())
-	if v.Kind == importer.VerdictTrustPromptNeeded {
-		c.mu.Lock()
-		c.pending[v.Fingerprint] = &pendingPrompt{body: append([]byte(nil), body...)}
-		c.mu.Unlock()
-		_ = c.persistPendingPrompt(v.Fingerprint, body)
-	}
+	c.notePending(v, body)
 	out, _ := json.Marshal(v)
 	return string(out), err
 }
@@ -345,14 +340,11 @@ func FountainFeedFrame(sessionID, frameB64 string) (string, error) {
 		return string(out), nil
 	}
 	if done {
-		v, _ := importer.ImportBytes(decoded, mustCore().adapter, publisher.DefaultWordlists(), time.Now().UTC())
-		if v.Kind == importer.VerdictTrustPromptNeeded {
-			c := mustCore()
-			c.mu.Lock()
-			c.pending[v.Fingerprint] = &pendingPrompt{body: append([]byte(nil), decoded...)}
-			c.mu.Unlock()
-			_ = c.persistPendingPrompt(v.Fingerprint, decoded)
-		}
+		c := mustCore()
+		v, _ := importer.ImportBytes(decoded, c.adapter, publisher.DefaultWordlists(), time.Now().UTC())
+		// A trust question, or a file another card holds the relay of
+		// (kept for "Replace": the code need not be scanned again).
+		c.notePending(v, decoded)
 		resp["verdict"] = v
 	}
 	out, _ := json.Marshal(resp)

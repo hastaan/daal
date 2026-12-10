@@ -2,6 +2,7 @@ package routestore
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -123,59 +124,136 @@ func (s *Store) DeletePublisher(publisherID string) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	routeIDs, err := deletePublisherTx(tx, publisherID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(routeIDs), nil
+}
 
+// ReplaceCard removes the card c, as Remove file on it does (the UI's
+// lib/removeFile.ts), in one transaction: its live rows with their
+// per-route secrets, and then its publisher (DeletePublisher) when no
+// live row of that publisher is left on any other card. Quarantined
+// rows are left as they are. Returns the keys of the rows removed.
+//
+// For core/trust SaveImport only, AFTER it has saved a file the person
+// chose to put in place of c: nothing is removed unless that file went
+// in.
+func (s *Store) ReplaceCard(c Card) ([]string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.Query(`
+SELECT route_id FROM routes
+WHERE lower(publisher_id) = lower(?) AND publisher_label = ? AND needs_reimport = 0
+ORDER BY route_id`, c.PublisherID, c.Label)
+	if err != nil {
+		return nil, fmt.Errorf("list card routes: %w", err)
+	}
+	var removed []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		removed = append(removed, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	for _, id := range removed {
+		if err := deleteRouteTx(tx, id); err != nil {
+			return nil, err
+		}
+	}
+	var pub string
+	err = tx.QueryRow(`SELECT publisher_id FROM publishers WHERE lower(publisher_id) = lower(?)`, c.PublisherID).Scan(&pub)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("read card publisher: %w", err)
+	}
+	if pub != "" {
+		var live int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM routes WHERE publisher_id = ? AND needs_reimport = 0`, pub).Scan(&live); err != nil {
+			return nil, fmt.Errorf("count publisher routes: %w", err)
+		}
+		if live == 0 {
+			more, err := deletePublisherTx(tx, pub)
+			if err != nil {
+				return nil, err
+			}
+			removed = append(removed, more...)
+		}
+	}
+	if err := dropRemovedPublishersTx(tx); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// deletePublisherTx is DeletePublisher inside tx; it returns the keys of
+// the rows it removed.
+func deletePublisherTx(tx *sql.Tx, publisherID string) ([]string, error) {
 	rows, err := tx.Query(`
 SELECT route_id FROM routes
 WHERE publisher_id = ?1
   AND NOT (needs_reimport = 1 AND COALESCE(quarantine_owner, '') <> ''
            AND lower(quarantine_owner) <> lower(?1))`, publisherID)
 	if err != nil {
-		return 0, fmt.Errorf("list publisher routes: %w", err)
+		return nil, fmt.Errorf("list publisher routes: %w", err)
 	}
 	var routeIDs []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
-			return 0, err
+			return nil, err
 		}
 		routeIDs = append(routeIDs, id)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return 0, err
+		return nil, err
 	}
 	_ = rows.Close()
 
 	for _, id := range routeIDs {
 		if err := deleteRouteTx(tx, id); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	// trust_audit rows are keyed by publisher_id but carry no FK; drop them
 	// so a re-import starts clean.
 	if _, err := tx.Exec(`DELETE FROM trust_audit WHERE publisher_id = ?`, publisherID); err != nil {
-		return 0, fmt.Errorf("delete trust audit: %w", err)
+		return nil, fmt.Errorf("delete trust audit: %w", err)
 	}
 	var kept int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM routes WHERE publisher_id = ?`, publisherID).Scan(&kept); err != nil {
-		return 0, fmt.Errorf("count kept routes: %w", err)
+		return nil, fmt.Errorf("count kept routes: %w", err)
 	}
 	if kept == 0 {
 		if _, err := tx.Exec(`DELETE FROM publishers WHERE publisher_id = ?`, publisherID); err != nil {
-			return 0, fmt.Errorf("delete publisher: %w", err)
+			return nil, fmt.Errorf("delete publisher: %w", err)
 		}
 	} else if _, err := tx.Exec(`
 UPDATE publishers SET trust_level = ?, key_status = ?, rotation_chain_json = '[]',
   revocation_sources_json = '[]', user_assigned_label = NULL, revocation_url = '',
   revocation_fp_hex = '', last_revocation_check = ''
 WHERE publisher_id = ?`, TrustLevelRemoved, TrustLevelRemoved, publisherID); err != nil {
-		return 0, fmt.Errorf("unpin publisher: %w", err)
+		return nil, fmt.Errorf("unpin publisher: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return len(routeIDs), nil
+	return routeIDs, nil
 }
 
 // dropRemovedPublishersTx deletes every removed publisher

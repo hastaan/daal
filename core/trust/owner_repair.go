@@ -55,9 +55,11 @@ import (
 //   - Two relays with the same name (the wizard's default): no label
 //     rule, every row is kept as it is. The second relay's file is
 //     refused while the first relay's card holds its pack, and the
-//     refusal names that card (importer.ReasonPackHeldByOtherCard); the
-//     add sheet offers to replace it. Removing that card, as the person
-//     confirms, and importing both files again recovers.
+//     refusal names that card (importer.ReasonPackHeldByOtherCard) when
+//     the second relay's key is pinned here; the add sheet offers to
+//     replace it, and the engine removes the card only once the file is
+//     saved (importer.ImportReplacing). Removing that card by hand and
+//     importing both files again recovers too.
 //   - A HYBRID row: the first relay's later refresh merged its address
 //     into a row holding the second relay's credentials, and wrote its
 //     own label and pack back. Nothing signed tells it from a healthy

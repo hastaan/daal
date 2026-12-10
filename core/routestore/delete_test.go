@@ -1,6 +1,7 @@
 package routestore
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -189,4 +190,70 @@ func TestDeletePublisher_KeepsAnotherRelaysQuarantinedRows(t *testing.T) {
 			t.Fatalf("%s: fpB went", clear)
 		}
 	}
+}
+
+// ReplaceCard takes one card (a publisher and a label): its live rows
+// with their secrets, and its publisher only when no live row of that
+// publisher is left on another card. Quarantined rows stay, and another
+// relay's quarantined rows keep the publisher as a placeholder that
+// pins nothing (as DeletePublisher does).
+func TestReplaceCard(t *testing.T) {
+	label := func(s *Store, id, l, pack string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE routes SET publisher_label = ?, relay_pack_id = ? WHERE route_id = ?`, l, pack, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("the publisher keeps another card", func(t *testing.T) {
+		s := ownerTestStore(t)
+		for _, id := range []string{"r1", "r2", "r9"} {
+			seedPubRoute(t, s, "fpA", id)
+		}
+		label(s, "r1", "Relay", "rp-1")
+		label(s, "r2", "Relay", "rp-1")
+		label(s, "r9", "Second", "rp-9")
+		if h, held, err := s.PackHeldByOtherThan("rp-1", &Card{PublisherID: "FPA", Label: "Relay"}, "fpB"); err != nil || held {
+			t.Fatalf("the skipped card holds: %+v %v %v", h, held, err)
+		}
+		if h, held, _ := s.PackHeldByOtherThan("rp-1", &Card{PublisherID: "fpA", Label: "Second"}, "fpB"); !held || h.RouteID != "r1" {
+			t.Fatalf("another card of the same publisher: %+v %v", h, held)
+		}
+		removed, err := s.ReplaceCard(Card{PublisherID: "FPA", Label: "Relay"})
+		if err != nil || strings.Join(removed, ",") != "r1,r2" {
+			t.Fatalf("removed %v %v", removed, err)
+		}
+		if _, err := s.GetSecret("standby-key:r1"); err == nil {
+			t.Fatal("a removed row's secret stayed")
+		}
+		if ok, _ := s.RouteExists("r9"); !ok {
+			t.Fatal("the other card went")
+		}
+		if p, err := s.GetPublisher("fpA"); err != nil || p.Removed() {
+			t.Fatalf("the pin went: %+v %v", p, err)
+		}
+	})
+	t.Run("the last card takes the pin", func(t *testing.T) {
+		s := ownerTestStore(t)
+		for _, id := range []string{"r1", "r2", "r3"} {
+			seedPubRoute(t, s, "fpA", id)
+			label(s, id, "Relay", "rp-1")
+		}
+		seedPubRoute(t, s, "fpB", "b1")
+		if err := s.ApplyOwnerRepair([]OwnerRepairAction{{RouteID: "r3", Quarantine: true, Owner: "fpB"}}); err != nil {
+			t.Fatal(err)
+		}
+		removed, err := s.ReplaceCard(Card{PublisherID: "fpA", Label: "Relay"})
+		if err != nil || strings.Join(removed, ",") != "r1,r2" {
+			t.Fatalf("removed %v %v", removed, err)
+		}
+		if ok, _ := s.RouteExists("r3"); !ok {
+			t.Fatal("another relay's quarantined row went")
+		}
+		if p, err := s.GetPublisher("fpA"); err != nil || !p.Removed() {
+			t.Fatalf("still pinned: %+v %v", p, err)
+		}
+		if ok, _ := s.RouteExists("b1"); !ok {
+			t.Fatal("another publisher's row went")
+		}
+	})
 }

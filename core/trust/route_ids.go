@@ -49,20 +49,43 @@ func RouteNamespace(fp string) string {
 //
 // A file whose relay pack id is held by another publisher's live rows is
 // refused (a pack id names one relay of one publisher) with an
-// importer.PackHeldError that names the card holding it: the person may
-// remove that card and add the file again, and nothing else lets the
-// file in. Then, for each
+// importer.PackHeldError that names the card holding it. For a signer
+// this device trusts, the person may choose to put the file in that
+// card's place (importer.ImportReplacing, StoredRouteIDsReplacing), or
+// remove the card and add the file again; nothing else lets the file
+// in. Then, for each
 // manifest id: the key of the publisher's own live row (or, during a
 // verified rotation, the old key's row); else the bare id when no row
 // has it; else the namespaced id. Anything it cannot settle without
 // guessing — the namespaced id taken too, two manifest ids on one key —
 // is importer.ErrRouteOwnerConflict.
 func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (map[string]string, error) {
+	return a.storedRouteIDs(fp, prior, packID, mids, nil)
+}
+
+// StoredRouteIDsReplacing implements importer.CardReplacer: StoredRouteIDs
+// for a file the person chose to put in place of the card replace. That
+// card's live rows do not hold the pack; any other card's still do. Its
+// rows keep their keys (the file's routes do not take them): the card
+// goes only after the file is saved (SaveImport).
+func (a *StoreAdapter) StoredRouteIDsReplacing(fp, prior, packID string, mids []string, replace importer.HeldBy) (map[string]string, error) {
+	return a.storedRouteIDs(fp, prior, packID, mids, replacedCard(&replace))
+}
+
+// replacedCard is the routestore card a replace names, or nil.
+func replacedCard(h *importer.HeldBy) *routestore.Card {
+	if h == nil {
+		return nil
+	}
+	return &routestore.Card{PublisherID: h.PublisherID, Label: h.Label}
+}
+
+func (a *StoreAdapter) storedRouteIDs(fp, prior, packID string, mids []string, skip *routestore.Card) (map[string]string, error) {
 	if err := a.EnsureOwnerRepair(); err != nil {
 		return nil, err
 	}
 	if packID != "" {
-		h, held, err := a.S.PackHeldBy(packID, fp, prior)
+		h, held, err := a.S.PackHeldByOtherThan(packID, skip, fp, prior)
 		if err != nil {
 			return nil, err
 		}
@@ -121,4 +144,7 @@ func packHeld(packID string, h routestore.PackHolder) error {
 	}}
 }
 
-var _ importer.RouteIDResolver = (*StoreAdapter)(nil)
+var (
+	_ importer.RouteIDResolver = (*StoreAdapter)(nil)
+	_ importer.CardReplacer    = (*StoreAdapter)(nil)
+)

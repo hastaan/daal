@@ -463,8 +463,29 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 		}
 	}
+	a.replaceCard(p)
 	a.removeSuperseded(p, prior)
 	return nil
+}
+
+// replaceCard removes, after a successful save, the card the person
+// chose to put this file in place of (p.Replace; routestore
+// ReplaceCard). It runs only here, once every check has passed and the
+// file's rows are written, so a refused or failed import leaves that
+// card in place. A failure is not the import's: the card stays listed
+// and Remove file takes it.
+func (a *StoreAdapter) replaceCard(p importer.PublisherInput) {
+	c := replacedCard(p.Replace)
+	if c == nil || sameFP(c.PublisherID, p.Fingerprint) || sameFP(c.PublisherID, p.RotatedFrom) {
+		return
+	}
+	removed, err := a.S.ReplaceCard(*c)
+	if err != nil || len(removed) == 0 {
+		return
+	}
+	if a.OnRoutesRemoved != nil {
+		a.OnRoutesRemoved(removed)
+	}
 }
 
 // mirrorsSignedBy reports whether raw is a mirror document for pack,
@@ -494,7 +515,8 @@ func (a *StoreAdapter) rotationSource(p importer.PublisherInput) string {
 
 // checkRouteOwners refuses, before anything is written, a save that
 // would touch a row of another publisher, a quarantined row, or a relay
-// pack another publisher's live rows hold. prior is rotationSource(p).
+// pack another publisher's live rows hold (other than the card the
+// person chose to replace, p.Replace). prior is rotationSource(p).
 // Nothing unsigned (a row's label, a mirror document) lets a file past
 // it.
 func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string, routes []importer.RouteInput) error {
@@ -519,7 +541,7 @@ func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string,
 		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
 	}
 	for pack := range packs {
-		h, held, err := a.S.PackHeldBy(pack, p.Fingerprint, prior)
+		h, held, err := a.S.PackHeldByOtherThan(pack, replacedCard(p.Replace), p.Fingerprint, prior)
 		if err != nil {
 			return fmt.Errorf("save pack: %w", err)
 		}

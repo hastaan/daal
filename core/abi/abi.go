@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,24 @@ type pendingPrompt struct {
 	body []byte
 }
 
+// pendingReplace is a file refused because another card holds its relay
+// pack (importer.ReasonPackHeldByOtherCard), with the card the refusal
+// named. It is kept so that the person's "Replace" puts these same bytes
+// in that card's place (ResolveTrustPrompt, DecisionReplace) whichever
+// lane they came by: a scanned code need not be in front of the person
+// again. In memory only: unlike a trust question it need not outlive the
+// process, and it holds connection secrets in plain.
+type pendingReplace struct {
+	body []byte
+	held importer.HeldBy
+}
+
+// DecisionReplace is ResolveTrustPrompt's decision for a file refused
+// with importer.ReasonPackHeldByOtherCard: the person confirmed putting
+// it in place of the card the refusal named. 0, 1 and 2 answer a trust
+// question (trust, once, cancel).
+const DecisionReplace = 3
+
 // Core is the singleton state held behind the ABI.
 type Core struct {
 	mu                  sync.Mutex
@@ -59,6 +78,7 @@ type Core struct {
 	driver              engine.Driver
 	pm                  *pathmanager.Manager
 	pending             map[string]*pendingPrompt
+	pendingReplace      map[string]*pendingReplace // by fingerprint; c.mu
 	mode                string
 	logLevel            string
 	stateDir            string
@@ -936,21 +956,69 @@ func ImportSBP(path string) (string, error) {
 		return "", err
 	}
 	v, err := importer.ImportBytes(body, c.adapter, publisher.DefaultWordlists(), nowUTC())
-	if v.Kind == importer.VerdictTrustPromptNeeded {
+	c.notePending(v, body)
+	out, _ := json.Marshal(v)
+	return string(out), err
+}
+
+// notePending keeps what a verdict leaves to the person: the file of a
+// trust question (in memory and on disk, so the answer survives a
+// restart), or the file of a pack held by another card, for "Replace"
+// (pendingReplace). Every lane that imports a file's bytes calls it.
+func (c *Core) notePending(v importer.Verdict, body []byte) {
+	switch {
+	case v.Kind == importer.VerdictTrustPromptNeeded:
 		c.mu.Lock()
 		c.pending[v.Fingerprint] = &pendingPrompt{body: append([]byte(nil), body...)}
 		c.mu.Unlock()
 		// Persist pending prompt across process invocations.
 		_ = c.persistPendingPrompt(v.Fingerprint, body)
+	case v.Reason == importer.ReasonPackHeldByOtherCard && v.HeldBy != nil && v.Fingerprint != "":
+		// The device's own card (links pasted here) is never replaced:
+		// its key is the one this phone shares with.
+		if own := ownShareFingerprint(c); own != "" && strings.EqualFold(own, v.HeldBy.PublisherID) {
+			return
+		}
+		c.mu.Lock()
+		if c.pendingReplace == nil {
+			c.pendingReplace = map[string]*pendingReplace{}
+		}
+		c.pendingReplace[v.Fingerprint] = &pendingReplace{body: append([]byte(nil), body...), held: *v.HeldBy}
+		c.mu.Unlock()
 	}
+}
+
+// replaceHeld is ResolveTrustPrompt's DecisionReplace: the file kept for
+// fingerprint goes in place of the card its refusal named
+// (importer.ImportReplacing). Every check of an import runs again, and
+// the card is removed only once the file is saved; a refusal or an error
+// leaves it. A refusal that names another card keeps the file for that
+// one. With nothing kept (the engine restarted, or it was answered
+// already) it is an error and nothing changes: the file is added again
+// the ordinary way.
+func (c *Core) replaceHeld(fingerprint string) (string, error) {
+	c.mu.Lock()
+	p := c.pendingReplace[fingerprint]
+	delete(c.pendingReplace, fingerprint)
+	c.mu.Unlock()
+	if p == nil {
+		return "", fmt.Errorf("abi: no file waiting to replace a card for %s", fingerprint)
+	}
+	v, err := importer.ImportReplacing(p.body, p.held, c.adapter, publisher.DefaultWordlists(), nowUTC())
+	c.notePending(v, p.body)
 	out, _ := json.Marshal(v)
 	return string(out), err
 }
 
 // ResolveTrustPrompt is engine_resolve_trust_prompt.
-// decision: 0=trust, 1=once, 2=cancel.
+// decision: 0=trust, 1=once, 2=cancel; 3=replace (DecisionReplace: a
+// file refused because another card holds its relay, put in that card's
+// place as the person confirmed).
 func ResolveTrustPrompt(fingerprint string, decision int) (string, error) {
 	c := mustCore()
+	if decision == DecisionReplace {
+		return c.replaceHeld(fingerprint)
+	}
 	c.mu.Lock()
 	pending, ok := c.pending[fingerprint]
 	if ok {

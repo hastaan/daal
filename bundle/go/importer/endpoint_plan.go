@@ -235,11 +235,26 @@ type RouteIDResolver interface {
 	StoredRouteIDs(publisherFP, priorFP, relayPackID string, manifestIDs []string) (map[string]string, error)
 }
 
+// CardReplacer is implemented by a State that can put a file in place of
+// the card that holds its relay pack (core/trust): StoredRouteIDs that
+// does not count the live rows of the card replace as holding the pack.
+// Any other card that holds it still refuses the file.
+//
+// Optional: a State without it cannot replace a card (ImportReplacing
+// refuses).
+type CardReplacer interface {
+	StoredRouteIDsReplacing(publisherFP, priorFP, relayPackID string, manifestIDs []string, replace HeldBy) (map[string]string, error)
+}
+
 // planScope is what an import may do to routes the device already holds.
 type planScope struct {
 	// prior: the fingerprint of the publisher this one rotated from
 	// (a verified rotation chain); "" otherwise.
 	prior string
+	// replace: the card the person chose to put this file in place of
+	// (ImportReplacing); nil otherwise. Set only for a signer this
+	// device trusts.
+	replace *HeldBy
 	// continuity: the caller holds a publisher-signed statement that
 	// this pack replaces a pack the device holds (the freshness
 	// document). It covers only the packs in governed: the pack the
@@ -301,7 +316,7 @@ func planRoutes(parsed *bundle.Bundle, st State, fingerprintHex string, scope pl
 	if parsed.Manifest.RelayPack != nil {
 		packID = parsed.Manifest.RelayPack.RelayPackID
 	}
-	ids, reason, err := storedRouteIDs(st, fingerprintHex, scope.prior, packID, usable)
+	ids, reason, err := storedRouteIDs(st, fingerprintHex, scope.prior, packID, usable, scope.replace)
 	if err != nil {
 		return plan, reason, err
 	}
@@ -493,19 +508,30 @@ func planCDNRoute(plan *routePlan, r bundle.RouteManifestEntry, storedID string,
 }
 
 // storedRouteIDs maps each usable route's manifest id to the key it is
-// stored under (RouteIDResolver), or to itself when st cannot say.
-func storedRouteIDs(st State, fingerprintHex, prior, packID string, usable []bundle.RouteManifestEntry) (map[string]string, string, error) {
+// stored under (RouteIDResolver), or to itself when st cannot say. With
+// replace, the live rows of that card do not hold the pack (CardReplacer).
+func storedRouteIDs(st State, fingerprintHex, prior, packID string, usable []bundle.RouteManifestEntry, replace *HeldBy) (map[string]string, string, error) {
 	ids := make(map[string]string, len(usable))
 	mids := make([]string, 0, len(usable))
 	for _, r := range usable {
 		ids[r.ID] = r.ID
 		mids = append(mids, r.ID)
 	}
-	resolver, ok := st.(RouteIDResolver)
-	if !ok || len(mids) == 0 {
-		return ids, "", nil
+	var got map[string]string
+	var err error
+	if replace != nil {
+		replacer, ok := st.(CardReplacer)
+		if !ok {
+			return nil, "lookup_failed", errors.New("importer: this device cannot replace a card")
+		}
+		got, err = replacer.StoredRouteIDsReplacing(fingerprintHex, prior, packID, mids, *replace)
+	} else {
+		resolver, ok := st.(RouteIDResolver)
+		if !ok || len(mids) == 0 {
+			return ids, "", nil
+		}
+		got, err = resolver.StoredRouteIDs(fingerprintHex, prior, packID, mids)
 	}
-	got, err := resolver.StoredRouteIDs(fingerprintHex, prior, packID, mids)
 	if heldBy(err) != nil {
 		return nil, ReasonPackHeldByOtherCard, err
 	}

@@ -644,9 +644,10 @@ func tryImport(a *trust.StoreAdapter, body []byte) (importer.Verdict, error) {
 // No label rule can see it, so every row is kept as it was. B's file is
 // then refused (A's live rows hold B's pack) and changes nothing: a
 // row's label is not proof enough to let a file take another
-// publisher's rows; the refusal names that card (pack_held_by_other_card).
-// Removing that card, as the person confirms, and importing B's file again
-// recovers.
+// publisher's rows; the refusal names that card (pack_held_by_other_card),
+// since B's key is pinned here. The person confirms putting B's file in
+// that card's place (importer.ImportReplacing): the file goes in and
+// only then does the card go, with its pin.
 func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	rt := rtFixture(t)
 	rtFP, rtPack := fixtureFP(t, rt), fixturePack(t, rt)
@@ -681,17 +682,19 @@ func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	if v2, _ := tryImport(a, rt); v2.Reason != importer.ReasonPackHeldByOtherCard {
 		t.Fatalf("second refusal %+v", v2)
 	}
-	// The person chooses to replace that card (Remove file on it: its
-	// routes, then its publisher) and the same file is imported again.
-	for _, id := range []string{"r1", "r2", "r3"} {
-		if err := s.DeleteRoute(id); err != nil {
-			t.Fatal(err)
-		}
+	// The person chooses to put the file in that card's place.
+	var removed []string
+	a.OnRoutesRemoved = func(ids []string) { removed = append(removed, ids...) }
+	v, err = importer.ImportReplacing(rt, *v.HeldBy, a, wordlists(), time.Now().UTC())
+	if err != nil || v.Kind != importer.VerdictImported {
+		t.Fatalf("replace: %+v %v", v, err)
 	}
-	if _, err := s.DeletePublisher("aa11"); err != nil {
-		t.Fatal(err)
+	if sort.Strings(removed); strings.Join(removed, ",") != "r1,r2,r3" {
+		t.Fatalf("removed %v", removed)
 	}
-	trustImport(t, a, rt)
+	if _, err := s.GetPublisher("aa11"); err == nil {
+		t.Fatal("the replaced card's publisher is still pinned")
+	}
 	rows, _ := s.ListRoutes()
 	if len(rows) != 3 {
 		t.Fatalf("%d rows", len(rows))
@@ -704,6 +707,64 @@ func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	if got := endpointServer(t, s, rows[0].RouteID); got != "203.0.113.77" {
 		t.Fatalf("B's route points at %s", got)
 	}
+}
+
+// Replace takes the card the person confirmed and nothing else: another
+// card of the same publisher stays, and so does that publisher's pin.
+// When another card holds the pack too, the file is refused, that card
+// is named, and nothing is removed.
+func TestImportReplacing_TakesOnlyThatCard(t *testing.T) {
+	rt := rtFixture(t)
+	rtFP, rtPack := fixtureFP(t, rt), fixturePack(t, rt)
+	const name = "Other Relay"
+	card := importer.HeldBy{PublisherID: "aa11", Label: name, RouteID: "r1"}
+
+	t.Run("another holder", func(t *testing.T) {
+		dir, s := openLegacy(t, legacyPublisher("aa11", name), legacyPublisher("cc33", "Third"), legacyPublisher(rtFP, name),
+			legacyRoute("r1", "aa11", name, rtPack, `[]`, 0),
+			legacyRoute("x1", "cc33", "Third", rtPack, `[]`, 0))
+		if _, err := trust.RepairRouteOwners(s, ""); err != nil {
+			t.Fatal(err)
+		}
+		before := rawRows(t, dir, legacyColumns)
+		pubs := rawPublishers(t, dir)
+		a := &trust.StoreAdapter{S: s}
+		v, err := importer.ImportReplacing(rt, card, a, wordlists(), time.Now().UTC())
+		if v.Reason != importer.ReasonPackHeldByOtherCard || v.HeldBy == nil || v.HeldBy.PublisherID != "cc33" || err == nil {
+			t.Fatalf("verdict %+v %v", v, err)
+		}
+		if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
+			t.Fatal("a refused replace changed rows")
+		}
+		if got := rawPublishers(t, dir); !reflect.DeepEqual(got, pubs) {
+			t.Fatal("a refused replace changed pins")
+		}
+	})
+
+	t.Run("only that card", func(t *testing.T) {
+		_, s := openLegacy(t, legacyPublisher("aa11", name), legacyPublisher(rtFP, name),
+			legacyRoute("r1", "aa11", name, rtPack, `[]`, 0),
+			legacyRoute("r2", "aa11", name, rtPack, `[]`, 0),
+			legacyRoute("r9", "aa11", "Second", "rp-second", `[]`, 0))
+		if _, err := trust.RepairRouteOwners(s, ""); err != nil {
+			t.Fatal(err)
+		}
+		var removed []string
+		a := &trust.StoreAdapter{S: s, OnRoutesRemoved: func(ids []string) { removed = append(removed, ids...) }}
+		v, err := importer.ImportReplacing(rt, card, a, wordlists(), time.Now().UTC())
+		if err != nil || v.Kind != importer.VerdictImported {
+			t.Fatalf("replace: %+v %v", v, err)
+		}
+		if sort.Strings(removed); strings.Join(removed, ",") != "r1,r2" {
+			t.Fatalf("removed %v", removed)
+		}
+		if p, err := s.GetPublisher("aa11"); err != nil || p.Removed() {
+			t.Fatalf("aa11's pin went with one of its cards: %+v %v", p, err)
+		}
+		if r, err := s.GetRoute("r9"); err != nil || r.PublisherID != "aa11" {
+			t.Fatalf("aa11's other card: %+v %v", r, err)
+		}
+	})
 }
 
 // A file whose name and pack id copy another relay's — what a pinned
@@ -722,11 +783,25 @@ func TestSaveImport_CopiedNameAndPackTakeNothing(t *testing.T) {
 	}
 	before := rawRows(t, dir, legacyColumns)
 	a := &trust.StoreAdapter{S: s}
-	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || err == nil {
+	v, err := tryImport(a, rt)
+	if v.Kind == importer.VerdictImported || err == nil {
 		t.Fatalf("a copied name and pack let the file in: %+v %v", v, err)
+	}
+	// The copier's key is not pinned here: the refusal keeps the warning
+	// that the key does not match, and names no card to replace.
+	if v.Reason != "publisher_key_changed" || v.HeldBy != nil {
+		t.Fatalf("refusal %+v", v)
+	}
+	// Even asked directly, the copier's file replaces nothing.
+	held := importer.HeldBy{PublisherID: "aa11", Label: "Other Relay", RouteID: "r1"}
+	if v, err := importer.ImportReplacing(rt, held, a, wordlists(), time.Now().UTC()); v.Kind == importer.VerdictImported || !errors.Is(err, importer.ErrReplaceUntrusted) {
+		t.Fatalf("replace by the copier: %+v %v", v, err)
 	}
 	if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
 		t.Fatal("rows changed")
+	}
+	if _, err := s.GetPublisher("aa11"); err != nil {
+		t.Fatal("the relay's pin went")
 	}
 	if k, err := s.GetSecret("standby-key:r1"); err != nil || len(k) != 16 {
 		t.Fatal("the relay's standby key went")
