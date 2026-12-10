@@ -444,6 +444,9 @@ func TestPackHeldByOtherAndRehome(t *testing.T) {
 	if held, _ := s.PackHeldByOther("rp-a", "fpB", "FPA"); held {
 		t.Fatal("fpA is listed as an owner")
 	}
+	if h, held, err := s.PackHeldBy("rp-a", "fpB"); err != nil || !held || h.PublisherID != "fpA" || h.RouteID != "r1" || h.Label != "label-fpA" {
+		t.Fatalf("holder %+v %v %v", h, held, err)
+	}
 	if moved, err := s.RehomeRoute("r1", "fpZ", "fpB"); err != nil || moved {
 		t.Fatalf("rehome from a non-owner: %v %v", moved, err)
 	}

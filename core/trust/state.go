@@ -513,12 +513,12 @@ func (a *StoreAdapter) checkRouteOwners(p importer.PublisherInput, prior string,
 		return fmt.Errorf("save route %s: %w", r.RouteID, importer.ErrRouteOwnerConflict)
 	}
 	for pack := range packs {
-		held, err := a.S.PackHeldByOther(pack, p.Fingerprint, prior)
+		h, held, err := a.S.PackHeldBy(pack, p.Fingerprint, prior)
 		if err != nil {
 			return fmt.Errorf("save pack: %w", err)
 		}
 		if held {
-			return fmt.Errorf("save pack %s: %w", pack, importer.ErrRouteOwnerConflict)
+			return fmt.Errorf("save pack %s: %w", pack, packHeld(pack, h))
 		}
 	}
 	return nil

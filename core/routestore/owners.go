@@ -56,31 +56,49 @@ LIMIT 1`, publisherID, mid).Scan(&id)
 	return id, true, nil
 }
 
+// PackHolder is the card that holds a relay pack: the publisher and
+// label of one of the pack's live rows (the card a person sees is keyed
+// by both), and that row's key.
+type PackHolder struct {
+	PublisherID string
+	Label       string
+	RouteID     string
+}
+
 // PackHeldByOther reports whether a live (not quarantined) row of relay
 // pack packID belongs to a publisher that is not one of owners (empty
 // owners are ignored). A pack id names one relay of one publisher;
 // another publisher's file that claims it is refused rather than
 // guessed about.
 func (s *Store) PackHeldByOther(packID string, owners ...string) (bool, error) {
+	_, held, err := s.PackHeldBy(packID, owners...)
+	return held, err
+}
+
+// PackHeldBy is PackHeldByOther that also says which card holds the
+// pack: the live row of another publisher that sorts first by
+// publisher, label and key. It is for the person to see (and, if they
+// choose, remove); it decides nothing.
+func (s *Store) PackHeldBy(packID string, owners ...string) (PackHolder, bool, error) {
 	if packID == "" {
-		return false, nil
+		return PackHolder{}, false, nil
 	}
-	q := `SELECT 1 FROM routes WHERE relay_pack_id = ? AND needs_reimport = 0`
+	q := `SELECT publisher_id, publisher_label, route_id FROM routes WHERE relay_pack_id = ? AND needs_reimport = 0`
 	args := []any{packID}
 	if not, a := notOwners(owners); not != "" {
 		q += not
 		args = append(args, a...)
 	}
-	q += ` LIMIT 1`
-	var one int
-	err := s.db.QueryRow(q, args...).Scan(&one)
+	q += ` ORDER BY publisher_id, publisher_label, route_id LIMIT 1`
+	var h PackHolder
+	err := s.db.QueryRow(q, args...).Scan(&h.PublisherID, &h.Label, &h.RouteID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return PackHolder{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return PackHolder{}, false, err
 	}
-	return true, nil
+	return h, true, nil
 }
 
 // notOwners is the " AND lower(publisher_id) NOT IN (…)" clause for the

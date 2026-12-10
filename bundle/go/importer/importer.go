@@ -238,6 +238,10 @@ type Verdict struct {
 	// select or activate them. Present so the UI can say, in plain
 	// words, what the file did not give this person.
 	Unavailable []UnavailableRoute
+
+	// HeldBy is set with Reason ReasonPackHeldByOtherCard: the card on
+	// this device whose routes hold the file's relay pack.
+	HeldBy *HeldBy `json:",omitempty"`
 }
 
 // RotationChainDoc mirrors publisher.RotationChain on the wire (canonical
@@ -322,7 +326,7 @@ func ImportBytes(body []byte, st State, wordlists bundle.Wordlists, now time.Tim
 	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, planScope{prior: rot.prior})
 	if planErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: reason,
-			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: heldBy(planErr)}, planErr
 	}
 
 	switch {
@@ -492,7 +496,7 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 	plan, reason, planErr := planRoutes(parsed, st, fp.Hex, scope)
 	if planErr != nil {
 		return Verdict{Kind: VerdictRejected, Reason: reason,
-			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA}, planErr
+			Fingerprint: fp.Hex, HexEN: rendered.EN, HexFA: rendered.FA, HeldBy: heldBy(planErr)}, planErr
 	}
 
 	// The keys this publisher verifiably rotated from: the one this file
@@ -665,6 +669,10 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 		_ = st.MarkPublisherRevoked(scope.prior, "in-archive", "carried in bundle revocation.json", time.Now().UTC())
 	}
 	if saveErr != nil {
+		if h := heldBy(saveErr); h != nil {
+			return Verdict{Kind: VerdictRejected, Reason: ReasonPackHeldByOtherCard,
+				Fingerprint: fp.Hex, HeldBy: h}, saveErr
+		}
 		return Verdict{Kind: VerdictRejected, Reason: "save_failed",
 			Fingerprint: fp.Hex}, saveErr
 	}

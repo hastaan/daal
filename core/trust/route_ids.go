@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"daal/bundle-go/importer"
+	"daal/core/routestore"
 )
 
 // ROUTE IDS PER PUBLISHER (2026-12-10).
@@ -47,7 +48,10 @@ func RouteNamespace(fp string) string {
 // StoredRouteIDs implements importer.RouteIDResolver.
 //
 // A file whose relay pack id is held by another publisher's live rows is
-// refused (a pack id names one relay of one publisher). Then, for each
+// refused (a pack id names one relay of one publisher) with an
+// importer.PackHeldError that names the card holding it: the person may
+// remove that card and add the file again, and nothing else lets the
+// file in. Then, for each
 // manifest id: the key of the publisher's own live row (or, during a
 // verified rotation, the old key's row); else the bare id when no row
 // has it; else the namespaced id. Anything it cannot settle without
@@ -58,12 +62,12 @@ func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (
 		return nil, err
 	}
 	if packID != "" {
-		held, err := a.S.PackHeldByOther(packID, fp, prior)
+		h, held, err := a.S.PackHeldBy(packID, fp, prior)
 		if err != nil {
 			return nil, err
 		}
 		if held {
-			return nil, fmt.Errorf("%w: relay pack %s belongs to another publisher", importer.ErrRouteOwnerConflict, packID)
+			return nil, packHeld(packID, h)
 		}
 	}
 	ns := RouteNamespace(fp)
@@ -108,6 +112,13 @@ func (a *StoreAdapter) StoredRouteIDs(fp, prior, packID string, mids []string) (
 		out[mid] = id
 	}
 	return out, nil
+}
+
+// packHeld is the refusal of a file whose relay pack the card h holds.
+func packHeld(packID string, h routestore.PackHolder) error {
+	return &importer.PackHeldError{PackID: packID, HeldBy: importer.HeldBy{
+		PublisherID: h.PublisherID, Label: h.Label, RouteID: h.RouteID,
+	}}
 }
 
 var _ importer.RouteIDResolver = (*StoreAdapter)(nil)

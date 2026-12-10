@@ -178,9 +178,49 @@ type CommittedRoutes interface {
 // ErrRouteOwnerConflict: a route of the file would land on a route
 // that belongs to another publisher on this device, or the file's relay
 // pack id is already held by another publisher. Nothing is written; the
-// import is refused (reason "publisher_key_changed") rather than guessed
-// about.
+// import is refused (reason "publisher_key_changed", or
+// ReasonPackHeldByOtherCard for a held pack) rather than guessed about.
 var ErrRouteOwnerConflict = errors.New("importer: a route of this file belongs to another publisher on this device")
+
+// ReasonPackHeldByOtherCard: the file's relay pack is held by the live
+// routes of another publisher's card on this device. The import is
+// refused as any ErrRouteOwnerConflict is (a label or a pack id is not
+// proof of whose routes they are); the verdict names the card
+// (Verdict.HeldBy) so the person can choose to remove it and add the
+// file again.
+const ReasonPackHeldByOtherCard = "pack_held_by_other_card"
+
+// HeldBy names the card that holds a relay pack: a publisher and the
+// label its routes are listed under (the card a person sees is keyed by
+// both), and one of those routes' keys.
+type HeldBy struct {
+	PublisherID string
+	Label       string
+	RouteID     string
+}
+
+// PackHeldError is the ErrRouteOwnerConflict of a relay pack held by
+// another publisher's card (ReasonPackHeldByOtherCard).
+type PackHeldError struct {
+	PackID string
+	HeldBy HeldBy
+}
+
+func (e *PackHeldError) Error() string {
+	return fmt.Sprintf("%v: relay pack %s is held by another publisher's routes", ErrRouteOwnerConflict, e.PackID)
+}
+
+func (e *PackHeldError) Unwrap() error { return ErrRouteOwnerConflict }
+
+// heldBy is the card a refusal names, or nil.
+func heldBy(err error) *HeldBy {
+	var pe *PackHeldError
+	if errors.As(err, &pe) {
+		h := pe.HeldBy
+		return &h
+	}
+	return nil
+}
 
 // RouteIDResolver is implemented by a State that keeps routes under
 // device-side keys (core/trust route_ids.go): every RelayPack numbers its
@@ -466,6 +506,9 @@ func storedRouteIDs(st State, fingerprintHex, prior, packID string, usable []bun
 		return ids, "", nil
 	}
 	got, err := resolver.StoredRouteIDs(fingerprintHex, prior, packID, mids)
+	if heldBy(err) != nil {
+		return nil, ReasonPackHeldByOtherCard, err
+	}
 	if errors.Is(err, ErrRouteOwnerConflict) {
 		return nil, "publisher_key_changed", err
 	}

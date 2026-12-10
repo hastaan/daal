@@ -584,7 +584,8 @@ func tryImport(a *trust.StoreAdapter, body []byte) (importer.Verdict, error) {
 // No label rule can see it, so every row is kept as it was. B's file is
 // then refused (A's live rows hold B's pack) and changes nothing: a
 // row's label is not proof enough to let a file take another
-// publisher's rows. Removing that card and importing B's file again
+// publisher's rows; the refusal names that card (pack_held_by_other_card).
+// Removing that card, as the person confirms, and importing B's file again
 // recovers.
 func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	rt := rtFixture(t)
@@ -599,14 +600,34 @@ func TestSaveImport_SameNameCopiesRefuseTheirFile(t *testing.T) {
 	}
 	before := rawRows(t, dir, legacyColumns)
 	a := &trust.StoreAdapter{S: s}
-	if v, err := tryImport(a, rt); v.Kind == importer.VerdictImported || !errors.Is(err, importer.ErrRouteOwnerConflict) {
+	v, err := tryImport(a, rt)
+	if v.Kind != importer.VerdictRejected || !errors.Is(err, importer.ErrRouteOwnerConflict) {
 		t.Fatalf("the copies let the file in: %+v %v", v, err)
+	}
+	// The refusal says which card holds the pack, so the person can
+	// choose to remove it: the publisher and the label it is listed
+	// under, and one of its routes.
+	if v.Reason != importer.ReasonPackHeldByOtherCard || v.HeldBy == nil ||
+		v.HeldBy.PublisherID != "aa11" || v.HeldBy.Label != name || v.HeldBy.RouteID != "r1" {
+		t.Fatalf("refusal %+v held by %+v", v, v.HeldBy)
+	}
+	if raw, _ := json.Marshal(v); !strings.Contains(string(raw), `"HeldBy":{"PublisherID":"aa11","Label":"Other Relay","RouteID":"r1"}`) {
+		t.Fatalf("verdict JSON %s", raw)
 	}
 	if got := rawRows(t, dir, legacyColumns); !reflect.DeepEqual(got, before) {
 		t.Fatal("a refused file changed rows")
 	}
-	// The person removes that card (Remove file: the publisher and its
-	// rows) and imports B's file again.
+	// Importing it again changes nothing and says the same.
+	if v2, _ := tryImport(a, rt); v2.Reason != importer.ReasonPackHeldByOtherCard {
+		t.Fatalf("second refusal %+v", v2)
+	}
+	// The person chooses to replace that card (Remove file on it: its
+	// routes, then its publisher) and the same file is imported again.
+	for _, id := range []string{"r1", "r2", "r3"} {
+		if err := s.DeleteRoute(id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := s.DeletePublisher("aa11"); err != nil {
 		t.Fatal(err)
 	}

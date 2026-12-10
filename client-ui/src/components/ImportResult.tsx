@@ -8,6 +8,10 @@
 //            Daal, ask for a new file), with only those lines.
 //   refused  "File not added" + the reason, and only Close. The raw text
 //            of an error nothing matched sits under "Details".
+//            When another card on this phone holds the file's relay
+//            (pack_held_by_other_card), one more button: "Replace {name}",
+//            which asks "Remove {name} from this phone?" first; only then
+//            is that card removed and the file added again.
 //   changed  the publisher's key changed or was withdrawn: "Don't use
 //            this file", the warning to check with them, and only Close.
 //            Blocking: nothing to accept here.
@@ -16,6 +20,7 @@
 // paste, file and scan lanes share: a verdict that needs the trust
 // question, one that was refused (and how), or one that was imported.
 
+import { useState } from 'react';
 import type { PreviewedBundle } from '../contract/D2Contract';
 import { Button, Disclosure, StateIcon } from '../design/primitives';
 import { RawDetails } from './RawDetails';
@@ -83,6 +88,9 @@ interface Props {
     title?: string;
     /** Present when "Connect" can start a connection from here. */
     onConnect?: () => void;
+    /** A refusal another card causes: that card's name, and what runs
+     *  once the person confirms its removal. */
+    replace?: { name: string; onConfirm: () => void };
     onClose: () => void;
 }
 
@@ -105,8 +113,27 @@ function Heading({ state, title }: { state: 'ok' | 'bad'; title: string }) {
     );
 }
 
-export default function ImportResult({ t, outcome, name, title, onConnect, onClose }: Props) {
+export default function ImportResult({ t, outcome, name, title, onConnect, replace, onClose }: Props) {
     const dev = useDeveloperMode();
+    const [confirmReplace, setConfirmReplace] = useState(false);
+    if (outcome.kind === 'refused' && replace && confirmReplace) {
+        // The same question Remove file asks on that card.
+        return (
+            <div role="alert" data-testid="import-replace-confirm" style={{ display: 'grid', gap: 14, padding: '8px 0 4px' }}>
+                <p style={{ margin: 0, fontSize: 15, color: 'var(--fg)' }}>
+                    <bdi>{t('network.remove_publisher_confirm').replace('{name}', replace.name)}</bdi>
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button variant="danger" onClick={replace.onConfirm} dataButton="import-replace-confirm">
+                        {t('network.remove')}
+                    </Button>
+                    <Button variant="secondary" onClick={() => setConfirmReplace(false)} dataButton="import-replace-cancel">
+                        {t('common.cancel')}
+                    </Button>
+                </div>
+            </div>
+        );
+    }
     if (outcome.kind === 'refused') {
         return (
             <div role="alert" data-testid="import-refused" style={{ display: 'grid', gap: 16, padding: '8px 0 4px' }}>
@@ -118,6 +145,11 @@ export default function ImportResult({ t, outcome, name, title, onConnect, onClo
                     <div style={{ display: 'flex', justifyContent: 'center' }}>
                         <RawDetails t={t} raw={outcome.raw} dataButton="import-raw" />
                     </div>
+                )}
+                {replace && (
+                    <Button block onClick={() => setConfirmReplace(true)} dataButton="import-replace">
+                        <bdi>{t('add.held.replace').replace('{name}', replace.name)}</bdi>
+                    </Button>
                 )}
                 <Button variant="secondary" block onClick={onClose} dataButton="import-close">
                     {t('ui.close')}
