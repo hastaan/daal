@@ -273,7 +273,8 @@ answer arrives with a rationale attached. These two are the gate.
   means either an ABI export for the wordlists or embedding them in
   bundle-rs with a gate proving the two copies are byte-identical (the same
   discipline the i18n copies already get). Size: `1d`.
-- [ ] **W3-11. The L3 button is enabled on relays that cannot do L3.**
+- [x] **W3-11. The L3 button is enabled on relays that cannot do L3.**
+  Done 2026-12-11 (wave 7 L3): the health check reads `bind-address` from the relay and the button is off with "too old" when it is missing.
   `AddressSwap.tsx:141` — `const available = canReserve || currentFloatingIpId !== '';`
   — consults the provider's reservation capability and whether a floating IP
   is already attached, and **never** whether the relay's mgmt binary can bind
@@ -454,8 +455,9 @@ These are what a censored device falls back to. All five re-verified true.
   and *are* wired.) Each missing rung needs its own confirm sheet,
   consequence copy in en+fa, and inputs for region / provider / profile.
   Size: `wave` — this is a design job, not plumbing.
-- [ ] **W3-12. A reused server keeps a name that no longer identifies it,
-  and a guard silently stopped guarding.** Observed on live hardware.
+- [x] **W3-12. A reused server keeps a name that no longer identifies it,
+  and a guard silently stopped guarding.** Done 2026-12-11 (wave 7 L3):
+  liveness by the record's server id first. Observed on live hardware.
   Hetzner server names are derived from (publisher pubkey, region)
   (`derivedServerName`, `providers/hetzner/provider.go:799`), and the
   wizard's "choose an existing server" path rebuilds in place, keeping the
@@ -3947,6 +3949,7 @@ known limits are in `core/trust/owner_repair.go`.
 **Findings (UI honesty and wording; none of them block)**
 - F1. Relay health Details shows raw lines such as `limit:
   inside_country_unknown` and `udp_not_tested`.
+  Done (wave 7 L3): no `limit:` lines; one raw line per address instead.
 - F2. The new relay size defaults to CPX12 although CPX02 has the "Best
   value" badge.
 - F3. The way list re-orders while it is open, so a tap lands on the wrong
@@ -3959,15 +3962,18 @@ known limits are in `core/trust/owner_repair.go`.
 - F7. A picked way applies only from the next connection.
 - F8. After the switch, the standby toggle shows off while the row says
   "In use".
+  Done (wave 7 L3): the switch shows on and cannot be turned off while in use.
 - F9. The failed manual-way screen offers only "Automatic choice", with no
   retry of the chosen way.
 - F10. The Publisher list says "Not checked" while each relay page says
   "Working".
+  Done (wave 7 L3): the list shows the last result any screen had until its own check lands.
 - F11. "Connect with this file" ignores a way pinned with "Use only this
   way". Check this again on the PR #28 build: the pin handling changed
   there.
 - F12. The Server fold and the relay file time are not updated after the
   standby switch.
+  Done (wave 7 L3): the page reads the relay and its files again after the switch.
 - F13. "Hide behind Cloudflare" starts "Setting up…" at the first tap.
   There is no confirm step, although the row names a cost and the switch
   changes a real Cloudflare zone.
@@ -4079,6 +4085,27 @@ known limits are in `core/trust/owner_repair.go`.
   management and health. Name the standby when it is the only one that is
   dead. Read a timeout as "can't reach", not E_HELPER_IP_STALE. Change the
   address through whichever address answers.
+  Done 2026-12-11 (wave 7 L3), not yet seen on a phone: the helper tries
+  the in-use address, then the others (standby, the server's own
+  `server_ipv4`, the account's list) by a pinned handshake; a wrong
+  certificate is refused, never given a token. Nothing answering is
+  E_RELAY_UNREACHABLE, or E_HELPER_IP_STALE only when the data port answers
+  and the management port does not. Health has one list per address and
+  the card says "Address … does not answer." or "The standby address does
+  not answer."; the standby is probed only on "Check now". Bind and unbind
+  go through whichever address answers.
+- F20 (money). "Delete the server too" left the promoted standby address
+  reserved and billing; the sheet said "Standby address: removed with the
+  relay", called that address "Server", and showed the old keep sentence
+  instead of the provider's error. Cause: the server delete did not wait
+  for Hetzner's action, so the address delete ran once while still locked.
+  Done 2026-12-11 (wave 7 L3), not yet seen on a phone: the delete waits
+  (120 s), the address delete retries while locked (60 s) and gone counts
+  as given back; the report carries the provider text; the standby line
+  follows its own address (none for a promoted one); the sheet names the
+  server by its own address and lists reserved addresses apart, with each
+  provider error under Details. Device check left: delete a relay that
+  switched to its standby and see nothing billing at Hetzner.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
