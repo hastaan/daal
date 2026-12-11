@@ -81,7 +81,11 @@ type Snapshot struct {
 	// only families that have been exercised on this network appear.
 	RouteFamilyStats map[string]FamilyStats `json:"route_family_stats,omitempty"`
 
-	// RouteHealth — per-route current FSM at swap-out time.
+	// RouteHealth — per-route FSM at swap-out time. NO LONGER WRITTEN
+	// (B2-d): nothing ever read it back, and the durable
+	// routes.cooldown_until column and RouteMemory below hold what it
+	// was meant to restore. Kept only so records written by older
+	// builds still parse; the next write of such a record drops it.
 	RouteHealth map[string]RouteHealthSlim `json:"route_health,omitempty"`
 
 	// BudgetUsage — per-route consumed bytes for THE LAST observed
@@ -96,6 +100,9 @@ type Snapshot struct {
 	UDPProbeAt  time.Time `json:"udp_probe_at,omitempty"`
 	DNSPoisoned bool      `json:"dns_poisoned,omitempty"`
 
+	// DEAD HINT (B5): nothing in the field sets or reads this; see
+	// Store.RecordWinningRendezvousChannel.
+	//
 	// Phase 3B. The rendezvous channel that most recently
 	// completed a successful Solicit on THIS network. Empty
 	// string means "no winner recorded on this network." The
@@ -107,6 +114,9 @@ type Snapshot struct {
 	// and specs/rendezvous-channels-v1.md.
 	LastWinningRendezvousChannel string `json:"last_winning_rendezvous_channel,omitempty"`
 
+	// DEAD HINT (B5): nothing in the field sets or reads this; see
+	// Store.RecordLastUsedMasqueSubmode.
+	//
 	// Phase 3C. The MASQUE sub-mode that most recently
 	// completed a successful Dial on THIS network. One of
 	// {"masque_h3_quic", "masque_h2_connect", "masque_lifeline"}

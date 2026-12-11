@@ -92,8 +92,11 @@ func (s *Store) Get(networkID string) (Snapshot, error) {
 // sequence) — those are written when a route carries or fails, by
 // RecordRouteOutcome, and a rewrite of everything else must not undo
 // one that landed a moment ago. The connect ladder's name count
-// (CoverNamesShown) is kept the same way. The read and the write are
-// one step.
+// (CoverNamesShown) is kept the same way, and so are the two per-network
+// hints (LastWinningRendezvousChannel, LastUsedMasqueSubmode) when snap
+// does not carry its own: they are written by their own Record calls,
+// never by the roam capture, and a roam away must not wipe them. The
+// read and the write are one step.
 func (s *Store) PutKeepingRouteMemory(networkID string, snap Snapshot, now time.Time) error {
 	if networkID == "" {
 		return errors.New("netmem: empty networkID")
@@ -103,6 +106,12 @@ func (s *Store) PutKeepingRouteMemory(networkID string, snap Snapshot, now time.
 	if prev, err := s.Get(networkID); err == nil {
 		snap.RouteMemory, snap.RouteMemorySeq = prev.RouteMemory, prev.RouteMemorySeq
 		snap.CoverNamesShown = prev.CoverNamesShown
+		if snap.LastWinningRendezvousChannel == "" {
+			snap.LastWinningRendezvousChannel = prev.LastWinningRendezvousChannel
+		}
+		if snap.LastUsedMasqueSubmode == "" {
+			snap.LastUsedMasqueSubmode = prev.LastUsedMasqueSubmode
+		}
 	}
 	return s.Put(networkID, snap, now)
 }
@@ -148,7 +157,16 @@ func (s *Store) All() ([]string, error) {
 
 // RecordWinningRendezvousChannel updates the per-network
 // `LastWinningRendezvousChannel` hint without rewriting the
-// rest of the snapshot. Phase 3B; consumed by the rendezvous
+// rest of the snapshot.
+//
+// DEAD HINT (B5): no production code reaches this. The only caller,
+// abi.RecordRendezvousWinner, has no Go caller and no ABI export, and
+// the rendezvous selector it was meant to feed is off the dial path.
+// Kept, tested and carried across a roam so the field means the same
+// thing if the transports are ever wired; read nothing into its
+// absence.
+//
+// Phase 3B; meant to be consumed by the rendezvous
 // Selector via the engine layer's wired callback. If no
 // snapshot exists yet for networkID, a fresh one is created
 // carrying only this hint and the supplied LastSeen timestamp.
@@ -168,6 +186,7 @@ func (s *Store) RecordWinningRendezvousChannel(networkID, channelID string, now 
 
 // LookupWinningRendezvousChannel returns the per-network hint
 // for the supplied networkID, or "" if absent. Pure read.
+// DEAD HINT (B5): no production caller.
 func (s *Store) LookupWinningRendezvousChannel(networkID string) string {
 	if networkID == "" {
 		return ""
@@ -181,7 +200,13 @@ func (s *Store) LookupWinningRendezvousChannel(networkID string) string {
 
 // RecordLastUsedMasqueSubmode updates the per-network
 // `LastUsedMasqueSubmode` hint without rewriting the rest of
-// the snapshot. Phase 3C; consumed by the masque handler's
+// the snapshot.
+//
+// DEAD HINT (B5): no production code reaches this. The only caller,
+// abi.RecordChosenMasqueSubmode, has no Go caller and no ABI export,
+// and core/transports/masque is off the production dial path.
+//
+// Phase 3C; meant to be consumed by the masque handler's
 // chooseSubmode cascade via the engine layer's wired callback.
 // If no snapshot exists yet for networkID, a fresh one is
 // created carrying only this hint and the supplied LastSeen
@@ -207,6 +232,7 @@ func (s *Store) RecordLastUsedMasqueSubmode(networkID, submode string, now time.
 
 // LookupLastUsedMasqueSubmode returns the per-network MASQUE
 // sub-mode hint for networkID, or "" if absent. Pure read.
+// DEAD HINT (B5): no production caller.
 func (s *Store) LookupLastUsedMasqueSubmode(networkID string) string {
 	if networkID == "" {
 		return ""
