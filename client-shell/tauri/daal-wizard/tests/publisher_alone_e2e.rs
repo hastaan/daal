@@ -1072,6 +1072,14 @@ impl World {
             let _ = std::fs::remove_file(&self.old_helper);
         }
     }
+
+    /// An app update: the helper knows `sign-freshness` again and is
+    /// another file (its size changes, so `helper_identity` does).
+    fn update_helper(&self) {
+        self.old_helper(false);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&self.wrapper).unwrap();
+        std::io::Write::write_all(&mut f, b"# updated\n").unwrap();
+    }
 }
 
 /// What a person's file made now carries for reading notes: the update
@@ -1225,11 +1233,12 @@ fn notes_a_switch_that_was_on_before_gets_a_real_note_at_the_next_pass() {
 }
 
 /// Rule B4, the retry: a signing that failed this build's way (the
-/// helper had no verb) keeps its code on the row. The pass right after
-/// leaves it, and the pass once RETRY_AFTER_SECONDS have gone signs and
-/// writes a real note.
+/// helper had no verb) keeps its code on the row. The same helper is
+/// not asked again, not even once RETRY_AFTER_SECONDS have gone
+/// (PUB-5: `helper_too_old` waits for another helper). The pass after
+/// an app update brings a new helper signs and writes a real note.
 #[test]
-fn notes_a_failed_signing_is_tried_again_after_the_wait_and_then_real() {
+fn notes_a_failed_signing_waits_for_a_new_helper_and_then_real() {
     let Some(w) = World::start() else { return };
     let ctx = w.phone("publisher");
     let op = relay_with_no_mirror(&w, &ctx);
@@ -1237,13 +1246,17 @@ fn notes_a_failed_signing_is_tried_again_after_the_wait_and_then_real() {
     let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("the switch turns on anyway");
     let d = detail(&row);
     assert_eq!(d.sign_code, "helper_too_old", "{d:?}");
-    w.old_helper(false);
 
     let rep = notes_tick(&ctx).unwrap();
     assert_eq!((rep.written, rep.failed), (0, 0), "too soon: {rep:?}");
     assert_eq!(w.notes(&d).len(), 1);
 
     w.clock_offset.store(daal_wizard::addon_notes::RETRY_AFTER_SECONDS + 60, Ordering::SeqCst);
+    let rep = notes_tick(&ctx).unwrap();
+    assert_eq!((rep.written, rep.failed), (0, 0), "the same helper: {rep:?}");
+    assert_eq!(w.notes(&d).len(), 1);
+
+    w.update_helper();
     let rep = notes_tick(&ctx).unwrap();
     assert_eq!((rep.written, rep.failed), (1, 0), "{rep:?}");
     let d = detail(&gittag_row(&ctx, op));
