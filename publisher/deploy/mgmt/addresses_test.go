@@ -383,3 +383,46 @@ func TestBindAddressWithFW_FallbackOverTheServerAddress(t *testing.T) {
 	}
 	assertWindowBalanced(t, prov, 1)
 }
+
+// W3-11: the health check says whether the relay can bind an address,
+// from its unauthenticated /health in the same window; unknown when that
+// read fails.
+func TestHealthWithFW_CanBindAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps []string
+		want *bool
+	}{
+		{"advertises bind-address", []string{CapBindAddress}, func() *bool { b := true; return &b }()},
+		{"does not", []string{CapRotateTLSScoped}, func() *bool { b := false; return &b }()},
+		{"no /health", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, priv, prov, _ := newRosterBox(t, "r1")
+			b.identityOK = true
+			pub := priv.Public().(ed25519.PublicKey)
+			inner := b.mux(pub)
+			mux := http.NewServeMux()
+			mux.Handle("/", inner)
+			if tc.caps != nil {
+				caps := tc.caps
+				mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+					_ = json.NewEncoder(w).Encode(BoxCapabilities{OK: true, MgmtAPIVersion: MgmtAPIVersionSplitRotation, Capabilities: caps})
+				})
+			}
+			rec, closeFn := mkLiveRec(t, mux)
+			defer closeFn()
+			h := HealthWithFW(context.Background(), prov, rec, priv, "198.51.100.7", 2*time.Second)
+			if h.State != MgmtAnswers {
+				t.Fatalf("health = %+v", h)
+			}
+			switch {
+			case tc.want == nil && h.CanBindAddress != nil:
+				t.Fatalf("CanBindAddress = %v, want unknown", *h.CanBindAddress)
+			case tc.want != nil && (h.CanBindAddress == nil || *h.CanBindAddress != *tc.want):
+				t.Fatalf("CanBindAddress = %v, want %v", h.CanBindAddress, *tc.want)
+			}
+			assertWindowBalanced(t, prov, 1)
+		})
+	}
+}

@@ -38,6 +38,11 @@ type MgmtHealth struct {
 	AnsweredOn    string         `json:"answered_on,omitempty"`
 	CallerSuspect bool           `json:"caller_suspect"`
 	Addresses     []AddressState `json:"addresses,omitempty"`
+
+	// W3-11: whether the relay advertises bind-address (an address
+	// change needs it), from the same window's unauthenticated GET
+	// /health. Absent when that read failed: unknown, never "no".
+	CanBindAddress *bool `json:"can_bind_address,omitempty"`
 }
 
 // HealthWithFW asks the relay two signed questions inside ONE firewall
@@ -87,6 +92,14 @@ func HealthWithFWOpts(ctx context.Context, prov provider.Provider, rec *provider
 			}
 		}
 		out.State, out.Error = classifyMgmt(idErr, uErr)
+		// Only from a relay that answered as itself: a refusal or a
+		// silence says nothing about its software.
+		if out.State == MgmtAnswers || out.State == MgmtTooOld {
+			if caps, cerr := cli.Capabilities(ctx, rec); cerr == nil {
+				b := caps.Has(CapBindAddress)
+				out.CanBindAddress = &b
+			}
+		}
 		return struct{}{}, nil
 	})
 	switch {

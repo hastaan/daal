@@ -103,6 +103,10 @@ pub struct RelayHealth {
     /// F19/F18: one state per address (for Details).
     #[serde(default)]
     pub addresses: Vec<HealthAddress>,
+    /// W3-11: the relay can bind an address (an address change needs
+    /// it). `None` when not known; the screen then leaves the button on.
+    #[serde(default)]
+    pub can_bind_address: Option<bool>,
 }
 
 /// One address of the relay (F19/F18), as the screen keeps it.
@@ -333,6 +337,7 @@ pub(crate) fn assess(
                 data: a.data.clone(),
             })
             .collect(),
+        can_bind_address: report.management.can_bind_address,
     }
 }
 

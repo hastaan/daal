@@ -69,6 +69,7 @@ import type { MenuItem } from '../design/primitives';
 import { formatDate } from '../lib/format';
 import {
     detectPublicIp,
+    helperIpCode,
     setHelperIpManually,
     withHelperIp,
 } from './helperIp';
@@ -213,6 +214,10 @@ type MgmtRunner = (
     setErr: (s: string | null) => void,
     /** Gets the untouched error, for callers that explain it themselves. */
     onRaw?: (e: unknown) => void,
+    /** REBUILD-AUTO-RETRY: `autoRetry: false` for an action that must
+     *  never run twice by itself (rebuild, disguise change, address
+     *  move); the repair card's button is then the only retry. */
+    opts?: { autoRetry?: boolean },
 ) => Promise<boolean>;
 
 /** A failure held in one string: the plain explanation, a blank line,
@@ -613,22 +618,20 @@ export default function PublisherRecipientsPage({
     // behaviour, which was an inertly disabled button and a hint saying
     // "need helper IP".
     const runMgmt: MgmtRunner = useCallback(
-        async (fn, setErr, onRaw) => {
+        async (fn, setErr, onRaw, opts) => {
             setErr(null);
             try {
-                await withHelperIp(operatorId, fn);
+                await withHelperIp(operatorId, fn, opts);
                 setIpRepair(null);
                 return true;
             } catch (e) {
                 onRaw?.(e);
-                const code = classifyPublisherError(e);
-                if (
-                    code === 'E_HELPER_IP_MISSING' ||
-                    code === 'E_HELPER_IP_STALE'
-                ) {
+                // HELPER-IP-IN-UNDONE: the inner code of an undone
+                // address move opens the same repair card.
+                if (helperIpCode(e) !== null) {
                     const detected = await detectPublicIp();
                     setIpDraft(detected?.ip ?? '');
-                    setIpRepair({ retry: () => runMgmt(fn, setErr, onRaw) });
+                    setIpRepair({ retry: () => runMgmt(fn, setErr, onRaw, opts) });
                 }
                 // Plain words first, then the relay's own words under
                 // them. The raw tail is not noise: for a relay too old
@@ -1096,6 +1099,7 @@ export default function PublisherRecipientsPage({
             },
             setRotateTlsError,
             (e) => setRotateTlsErrCode(classifyPublisherError(e)),
+            { autoRetry: false },
         );
         setRotateTlsBusy(false);
         if (ok && out.v) {
@@ -1928,6 +1932,7 @@ export default function PublisherRecipientsPage({
                         relayLabel={title}
                         currentFloatingIpId={operator?.floating_ip_id ?? ''}
                         canReserve={operator?.can_reserve_address ?? false}
+                        canBindAddress={health?.can_bind_address ?? null}
                         mirrorsInPack={mirrorsInPack}
                         liveRecipients={operator?.live_recipient_count ?? 0}
                         everyoneFile={sharedArtifact?.exists === true}

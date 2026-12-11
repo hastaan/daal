@@ -217,14 +217,18 @@ export function KeptAddresses({
 }) {
     const confirm = useConfirm();
     if (kept.length === 0) return null;
-    // One state line for the block: the first old address's. A spare
-    // address has no update to wait for.
-    const first = kept.find(isOldAddress);
-    // A safe address has no state line: its button says "Give it back".
-    // Every wait line stays beside "Give it back anyway": it is the only
-    // thing that says why the address is not safe (lead ruling C, OE2-07
-    // reversed).
-    const state = first && !first.safe_to_release ? keptWaitKey(first.wait_on) : '';
+    // KEPT-STATE-LINE (RR-9): a wait line under each old address that is
+    // not safe to give back, so a second one's "Give it back anyway" is
+    // never without its reason. A safe address has no state line: its
+    // button says "Give it back". A spare address has no update to wait
+    // for. The same line twice in a row is said once, under the first.
+    const stateOf = (k: KeptAddressSummary): string =>
+        isOldAddress(k) && !k.safe_to_release ? keptWaitKey(k.wait_on) : '';
+    const lineUnder = (i: number): string => {
+        const s = stateOf(kept[i]);
+        if (s === '') return '';
+        return i > 0 && stateOf(kept[i - 1]) === s ? '' : s;
+    };
     const ask = async (ip: string) => {
         const yes = await confirm.ask({
             title: t('pub.relays.kept.anyway.title'),
@@ -237,14 +241,14 @@ export function KeptAddresses({
     };
     return (
         <div style={{ display: 'grid', gap: 6 }} data-testid="kept-addresses">
-            {kept.map((k) => (
+            {kept.map((k, i) => (
                 <div key={k.fip_id || k.ip} style={{ display: 'grid', gap: 6 }} data-kept={k.kept}>
                     <div style={{ ...LINE, color: k.kept === 'release_failed' || k.failed ? 'var(--red)' : 'var(--fg)' }}>
                         {t(keptLineKey(k.kept, k.failed)).replace('{ip}', isolate(k.ip))}
                     </div>
-                    {k === first && state !== '' && (
+                    {lineUnder(i) !== '' && (
                         <div style={{ ...LINE, color: 'var(--gold)' }} data-testid="kept-state">
-                            {t(state)}
+                            {t(lineUnder(i))}
                         </div>
                     )}
                     {canAct && (

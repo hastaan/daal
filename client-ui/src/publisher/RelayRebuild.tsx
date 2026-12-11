@@ -145,6 +145,8 @@ interface Props {
         /** Gets the untouched error: a rotation that stands although it
          *  failed (E_ROTATION_NOT_RECORDED) still changed the relay. */
         onRaw?: (e: unknown) => void,
+      /** `autoRetry: false`: never run again by itself (REBUILD-AUTO-RETRY). */
+      opts?: { autoRetry?: boolean },
     ) => Promise<boolean>;
     onDone: () => void;
     /** D2: open "Renew everyone's files". The rebuilt server knows none
@@ -573,7 +575,8 @@ export function RelayRebuild({
                 setStands(true);
                 onDone();
             }
-        });
+            // A rebuild deletes the old server: never run twice by itself.
+        }, { autoRetry: false });
         setBusy(false);
         if (ok && out.v) {
             setDone(out.v);

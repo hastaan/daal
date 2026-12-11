@@ -22,6 +22,7 @@ import type { AddressOutcome, RelayHealth } from './wizardCommands';
 import healthPanelSource from './HealthPanel.tsx?raw';
 import pageSource from './PublisherRecipientsPage.tsx?raw';
 import listSource from './RelayListPage.tsx?raw';
+import rebuildSource from './RelayRebuild.tsx?raw';
 
 const EN = { ...(uiEn as Record<string, string>), ...(en as Record<string, string>) };
 const FA = fa as Record<string, string>;
@@ -178,5 +179,17 @@ describe('F20: the delete sheet never calls a reserved address the server', () =
         expect(none).not.toContain('destroy-address-details');
         // The line itself never carries the provider text.
         expect(none).not.toContain('locked');
+    });
+});
+
+describe('REBUILD-AUTO-RETRY and HELPER-IP-IN-UNDONE on the relay page', () => {
+    it('the rebuild and the disguise change are never run twice by themselves', () => {
+        expect(rebuildSource).toContain('{ autoRetry: false }');
+        const tls = pageSource.slice(pageSource.indexOf('const onRotateTlsConfirm'));
+        expect(tls.slice(0, tls.indexOf('reloadArtifacts, reloadOperator, runMgmt]'))).toContain('{ autoRetry: false }');
+    });
+
+    it('the repair card opens on the inner code of an undone address move', () => {
+        expect(pageSource).toContain('if (helperIpCode(e) !== null)');
     });
 });

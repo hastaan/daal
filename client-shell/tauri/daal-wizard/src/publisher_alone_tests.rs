@@ -1052,6 +1052,11 @@ fn assess_per_address_and_caller_suspect() {
     assert_eq!(standby.overall, "partly");
     assert_eq!(standby.address_problem, "standby_dead");
     assert_eq!(standby.dead_address, None, "the standby is never named on the card");
+    // W3-11: an older helper never says; the check carries it through.
+    assert_eq!(standby.can_bind_address, None);
+    let mut r = report("answers", Some(false), vec![], "answers");
+    r.management.can_bind_address = Some(false);
+    assert_eq!(assess(1, 0, &r, &exp).can_bind_address, Some(false));
 
     // Nothing on management, and the helper says nothing answers people
     // either: a timeout is not the operator's address.

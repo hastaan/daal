@@ -604,6 +604,10 @@ pub struct HealthManagementLeg {
     /// F19/F18: one state per address of the relay.
     #[serde(default, deserialize_with = "null_default")]
     pub addresses: Vec<HealthAddressLeg>,
+    /// W3-11: the relay advertises `bind-address` (an address change
+    /// needs it). `None`: not read, or a helper older than wave 7.
+    #[serde(default)]
+    pub can_bind_address: Option<bool>,
 }
 
 /// One address of the relay in a `relay-health` report (F19/F18): the

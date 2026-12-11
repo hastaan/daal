@@ -1390,6 +1390,9 @@ export interface RelayHealth {
     dead_address?: string | null;
     /** F19/F18. One state per address, for Details. */
     addresses?: { ip: string; role: string; mgmt: string; data: string }[];
+    /** W3-11. The relay can bind an address (an address change needs
+     *  it). Null or absent: not known. */
+    can_bind_address?: boolean | null;
 }
 
 // ---- After a restore (PB-1 / PB-2) ----
