@@ -44,13 +44,11 @@ const (
 	// AutoSilentBudget: what the engine SAYS one route to an address that
 	// answers nothing costs a pass — one attempt, 4 s
 	// (ProofConfig.StopAtUnreachedRelay; backlog AC-30).
-	// AutoSilentCost: what it costs on this rig when the censor drops the
-	// SYN — both attempts, 8 s: a timed-out connect does not say which
-	// phase it died in, the check that settles it runs beside the second
-	// attempt, and the stop is only looked at between attempts (FINDINGS
-	// AUTO-2). The race is held to both: it must beat two routes one
-	// after the other as they really cost (green), and it should be done
-	// in one stated budget (red, known, until AUTO-2 is closed).
+	// AutoSilentCost: what it cost on this rig, before AUTO-2 was fixed,
+	// when the censor drops the SYN — both attempts, 8 s (FINDINGS
+	// AUTO-2, fixed 2026-12-11). The race is held to both: it must beat
+	// two routes one after the other at that old cost, and be done in one
+	// stated budget (green since the fix; red is a regression).
 	AutoSilentBudget = 4 * time.Second
 	AutoSilentCost   = 2 * AutoSilentBudget
 	// AutoRaceDelayMin / Max: the second probe of a pair starts this long
