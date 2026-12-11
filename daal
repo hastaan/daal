@@ -308,12 +308,14 @@ cmd_test() {
         fail=1
       fi
       # The packet stack (gVisor) is only linked under `with_gvisor`,
-      # which every shipped engine has and neither run above does. One
-      # test lives there: a closed sing-box instance must stop reading
-      # its TUN, which holds only while this module builds against
+      # which every shipped engine has and neither run above does. Two
+      # tests live there (TestSingTunDetach*): a closed sing-box instance
+      # must stop reading its TUN and must not leave its stop eventfd
+      # open, which holds only while this module builds against
       # third_party/sing-tun (third_party/DAAL-PATCH.md). Without that
       # `replace`, a route switch on Android loses about half of all
-      # packets while the engine says Connected.
+      # packets while the engine says Connected, and every
+      # connect/disconnect leaks a descriptor.
       log "go test -tags singbox,with_gvisor ./engine -run TestSingTunDetach ($m)"
       if go_test_named "$REPO_ROOT/$m" -tags singbox,with_gvisor ./engine -run TestSingTunDetach -count=1; then
         ok "$m (sing-tun detach)"
