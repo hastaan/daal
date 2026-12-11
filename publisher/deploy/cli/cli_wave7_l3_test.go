@@ -108,3 +108,12 @@ func TestReleaseFIP_ReleaseChecksIPOfID(t *testing.T) {
 		t.Fatalf("touched after an unreadable id: %v", box.calls)
 	}
 }
+
+// STARK-and-soon: the adapter with an invented API cannot be picked.
+func TestBuildProvider_StarkIsRefused(t *testing.T) {
+	for _, dry := range []bool{true, false} {
+		if _, err := buildProvider("stark", "", dry); err == nil || !strings.Contains(err.Error(), "not available") {
+			t.Fatalf("dry=%v: err=%v", dry, err)
+		}
+	}
+}

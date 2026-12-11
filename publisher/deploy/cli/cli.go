@@ -66,7 +66,6 @@ import (
 	"daal/publisher/deploy/mgmt"
 	"daal/publisher/deploy/provider"
 	"daal/publisher/deploy/providers/hetzner"
-	"daal/publisher/deploy/providers/stark"
 	"daal/publisher/deploy/providers/vultr"
 	"daal/publisher/deploy/provjournal"
 	"daal/publisher/deploy/relaypack"
@@ -428,7 +427,7 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs.SetOutput(stderr)
 	pubkeyFile := fs.String("pubkey-file", "", "path to publisher Ed25519 public key (32 raw bytes)")
 	pubkeyAlias := fs.String("pubkey", "", "alias for --pubkey-file")
-	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr | stark)")
+	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr)")
 	region := fs.String("region", "", "cloud region (e.g. fsn1)")
 	serverType := fs.String("server-type", "cx22", "server type (e.g. cx22)")
 	toolboxProfile := fs.String("toolbox-profile", "iran-default", "toolbox profile (V1.5: iran-default)")
@@ -1117,7 +1116,7 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 func runPricing(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pricing", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr | stark)")
+	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr)")
 	region := fs.String("region", "", "cloud region (e.g. fsn1)")
 	serverType := fs.String("server-type", "", "server type (e.g. cx22)")
 	recordFile := fs.String("record-file", "", "optional OperatorRecord JSON path")
@@ -2067,6 +2066,13 @@ var buildProviderFn = buildProvider
 // with a client/token path that Provision's DryRun branch never
 // reaches.
 func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, error) {
+	// STARK-and-soon. The stark adapter speaks an API that was written
+	// from guesses, not from a real hosting company's documentation, and
+	// its relays carry a placeholder config. It is not selectable until
+	// it is built against a real API; the package stays for its tests.
+	if providerName == "stark" {
+		return nil, errors.New("--provider stark is not available: its API is not a real hosting company's yet (use hetzner or vultr)")
+	}
 	if dryRun && tokenFile == "" {
 		switch providerName {
 		case "hetzner":
@@ -2075,8 +2081,6 @@ func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, e
 			// DryRun returns before the client is touched, so an
 			// empty token never reaches the wire.
 			return vultr.New(vultr.NewLiveClient("")), nil
-		case "stark":
-			return stark.New(stark.NewClient(), func() string { return "" }), nil
 		default:
 			return nil, fmt.Errorf("unsupported --provider %q", providerName)
 		}
@@ -2097,8 +2101,6 @@ func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, e
 		return hetzner.New(hetzner.NewLiveClient(token)), nil
 	case "vultr":
 		return vultr.New(vultr.NewLiveClient(token)), nil
-	case "stark":
-		return stark.New(stark.NewClient(), func() string { return token }), nil
 	default:
 		return nil, fmt.Errorf("unsupported --provider %q", providerName)
 	}
