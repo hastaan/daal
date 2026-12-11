@@ -240,7 +240,9 @@ write_files:
     content: |
       [Unit]
       Description=Daal relay V2 management plane (§9.5.2)
-      After=sing-box.service network-online.target
+      # After time-sync.target, not pulling it in (systemd.special(7)):
+      # the certificate check at start must not read an unset clock.
+      After=sing-box.service network-online.target time-sync.target
       Wants=sing-box.service network-online.target
       [Service]
       Type=simple
