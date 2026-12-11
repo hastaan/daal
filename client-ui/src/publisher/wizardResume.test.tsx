@@ -15,6 +15,7 @@ import type { FakeNode } from '../test/miniDom';
 import { createRig } from '../test/rig';
 import type { Rig } from '../test/rig';
 import { recoveryFixture } from './setupRecovery';
+import type { SetupRecoveryOwn } from './setupRecovery';
 
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 let handlers: Record<string, Handler> = {};
@@ -252,7 +253,12 @@ describe('PA-5: a resumed setup, pressed for real', () => {
 describe('PA-2: the person\'s own server beside a rented one', () => {
     it('is named on the card; never when the card is about the own server', async () => {
         const { SetupRecoveryCard } = await import('./SetupRecoveryCard');
-        const rec = { ...recoveryFixture('server_running'), also_own_server_id: '555', also_own_public_ip: '192.0.2.9' };
+        const rec: SetupRecoveryOwn = { ...recoveryFixture('server_running'), also_own_server_id: '555', also_own_public_ip: '192.0.2.9' };
+        const byIdRec: SetupRecoveryOwn = { ...recoveryFixture('server_running'), also_own_server_id: '555' };
+        const ownRec: SetupRecoveryOwn = {
+            ...recoveryFixture('server_running', { server_origin: 'yours', server_id: '555' }),
+            also_own_server_id: '555',
+        };
         const m = await rig.mount(
             <SetupRecoveryCard t={t} rec={rec} busy={false} error={null} outcome={null} onButton={() => {}} />,
         );
@@ -262,7 +268,7 @@ describe('PA-2: the person\'s own server beside a rented one', () => {
         const byId = await rig.mount(
             <SetupRecoveryCard
                 t={t}
-                rec={{ ...recoveryFixture('server_running'), also_own_server_id: '555' }}
+                rec={byIdRec}
                 busy={false}
                 error={null}
                 outcome={null}
@@ -274,7 +280,7 @@ describe('PA-2: the person\'s own server beside a rented one', () => {
         const own = await rig.mount(
             <SetupRecoveryCard
                 t={t}
-                rec={{ ...recoveryFixture('server_running', { server_origin: 'yours', server_id: '555' }), also_own_server_id: '555' }}
+                rec={ownRec}
                 busy={false}
                 error={null}
                 outcome={null}
