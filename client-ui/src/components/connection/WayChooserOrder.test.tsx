@@ -87,6 +87,41 @@ describe('the open list (F3)', () => {
         await rig.click(radios(m.container)[1]);
         expect(picked).toEqual(['r1']);
     });
+
+    it('a re-read that failed (routes undefined) does not forget the order: the next good read keeps it', async () => {
+        const first = [
+            route('r1', { family: 'vless-reality' }),
+            route('r2', { family: 'hysteria2' }),
+            route('r3', { family: 'naive' }),
+        ];
+        const React = await import('react');
+        let set: (r: RouteDisplayRow[] | undefined) => void = () => {};
+        function Host() {
+            const [routes, setRoutes] = React.useState<RouteDisplayRow[] | undefined>(first);
+            set = setRoutes;
+            return (
+                <WayChooser
+                    t={t}
+                    bare
+                    pinned={null}
+                    routes={routes}
+                    busy={false}
+                    open
+                    onToggle={() => {}}
+                    onPick={() => {}}
+                    onBackToAuto={() => {}}
+                    onManage={() => {}}
+                />
+            );
+        }
+        const m = await rig.mount(<Host />);
+        const before = radios(m.container).map((n) => n.textContent);
+        await React.act(async () => set(undefined));
+        await rig.settle();
+        await React.act(async () => set([first[2], first[1], first[0]]));
+        await rig.settle();
+        expect(radios(m.container).map((n) => n.textContent)).toEqual(before);
+    });
 });
 
 describe('two relays from one owner (F4)', () => {
@@ -143,5 +178,17 @@ describe('two relays from one owner (F4)', () => {
         expect(names.get('a1')).toBe('Pars');
         expect(names.get('b1')).toBe('Pars · 2');
         expect(routeLabel(t, same[1], same)).toContain('Pars · 2');
+    });
+
+    it('which one is "· 2" does not follow the order the routes come in', () => {
+        const a = route('a1', { relayPackId: 'rp-a' });
+        const b = route('b1', { relayPackId: 'rp-b' });
+        // The engine's health order flipped: b first now.
+        const flipped = fileNames(t, [b, a]);
+        expect(flipped.get('a1')).toBe('Pars');
+        expect(flipped.get('b1')).toBe('Pars · 2');
+        // The list (one order) and the Home chip (another) agree.
+        expect(routeLabel(t, b, [a, b])).toBe(routeLabel(t, b, [b, a]));
+        expect(routeLabel(t, a, [b, a])).not.toContain('· 2');
     });
 });

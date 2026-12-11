@@ -69,7 +69,11 @@ export function fileKeyOf(r: RouteDisplayRow): string {
 
 /** The name of each way's file, by route id: the relay's own name (the
  *  publisher name a relay pack carries), the pasted group's own words,
- *  and, when two files carry the same name, "· 2" on the second. */
+ *  and, when two files carry the same name, "· 2" on the second. Which
+ *  one is the second is decided by the file's key (fileKeyOf), never by
+ *  the order the routes come in: the engine sorts by live health, so an
+ *  order-based number would call one relay "Frankfurt" in the frozen
+ *  list and "Frankfurt · 2" on the Home chip, and flip between polls. */
 export function fileNames(t: (k: string) => string, routes: readonly RouteDisplayRow[]): Map<string, string> {
     const keysByName = new Map<string, string[]>();
     for (const r of routes) {
@@ -78,6 +82,7 @@ export function fileNames(t: (k: string) => string, routes: readonly RouteDispla
         if (!keys.includes(fileKeyOf(r))) keys.push(fileKeyOf(r));
         keysByName.set(name, keys);
     }
+    for (const keys of keysByName.values()) keys.sort();
     const out = new Map<string, string>();
     for (const r of routes) {
         const name = groupName(t, r);
@@ -255,10 +260,15 @@ function ChoiceList({
 }) {
     // F3: the order the list had when it opened (this list is mounted
     // when it opens: the sheet, or the fold's `open && list`).
+    // A read that failed (`routes` undefined) leaves the kept order alone:
+    // emptying it would let the next good read re-sort the open list.
     const orderRef = useRef<string[] | null>(null);
-    const kept = keepOrder(orderRef.current, routes ?? []);
-    orderRef.current = kept.order;
-    const rows = routes === undefined ? undefined : kept.rows;
+    let rows: RouteDisplayRow[] | undefined;
+    if (routes !== undefined) {
+        const kept = keepOrder(orderRef.current, routes);
+        orderRef.current = kept.order;
+        rows = kept.rows;
+    }
     // Every way from one file: its name on every row would say the same
     // thing four times. One file is one relay's pack (F4): two relays of
     // one owner are two files, each row then names its relay.
