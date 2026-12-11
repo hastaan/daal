@@ -24,6 +24,8 @@
 #   C  keep loop: the real daemon puts a deleted address back within 40 s,
 #      and its journal names no address
 #   D  `netplan generate` leaves the drop-in alone
+#   T  RELAY-TIME-SYNC: the wait unit exists, the 90 s drop-in applies, it
+#      is not enabled into boot, and a unit ordered like mgmt starts
 #   E  trigger: `unattended-upgrade -d` on the fresh image; whether networkd
 #      restarted (recorded, not judged) and whether the address survived
 set -euo pipefail
@@ -147,6 +149,26 @@ judge "C3 the daemon's journal names no bound address" "$(vm "journalctl -u nk-m
 before="$(vm "sha256sum $DROPIN")"
 vm "netplan generate"
 judge "D1 netplan generate leaves the drop-in alone" "$([[ "$(vm "sha256sum $DROPIN" 2>/dev/null)" == "$before" ]] && echo yes || echo no)"
+
+# T. RELAY-TIME-SYNC: the first-boot file's wait on the real image. The
+#    drop-in and the Wants=/After= pair are copied from v2.yaml.tmpl.
+judge "T0 the image ships systemd-time-wait-sync.service" "$(vm "systemctl cat systemd-time-wait-sync.service >/dev/null 2>&1" && echo yes || echo no)"
+vm "install -d /etc/systemd/system/systemd-time-wait-sync.service.d && printf '[Service]\nTimeoutStartSec=90s\n' > /etc/systemd/system/systemd-time-wait-sync.service.d/50-daal.conf
+cat > /etc/systemd/system/nk-ts.service <<'U'
+[Unit]
+After=time-sync.target systemd-time-wait-sync.service
+Wants=systemd-time-wait-sync.service
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+U
+systemctl daemon-reload"
+judge "T1 the drop-in bounds the wait to 90 s" "$([[ "$(vm "systemctl show systemd-time-wait-sync -p TimeoutStartUSec --value")" == "1min 30s" ]] && echo yes || echo no)"
+judge "T1 the wait is not enabled into boot" "$([[ "$(vm "systemctl is-enabled systemd-time-wait-sync 2>/dev/null || true")" != enabled ]] && echo yes || echo no)"
+s0=$SECONDS
+vm "timeout 120 systemctl start nk-ts.service" || true
+judge "T2 a unit with the mgmt Wants=/After= starts within 100 s" "$([[ $((SECONDS - s0)) -le 100 ]] && vm "systemctl show nk-ts -p Result --value | grep -qx success" && echo yes || echo no)"
+say "INFO T2 took $((SECONDS - s0)) s; wait $(vm "systemctl show systemd-time-wait-sync -p ActiveState,Result --value | tr '\n' ' '"); time-sync.target $(vm "systemctl is-active time-sync.target || true")"
 
 # E. The likely trigger: Ubuntu's own unattended upgrade on a fresh image.
 if [[ "${NK_SKIP_UPGRADE:-}" != 1 ]]; then

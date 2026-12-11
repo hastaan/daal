@@ -270,10 +270,13 @@ func TestRenderV2_FullestRenderFitsHetzner(t *testing.T) {
 	t.Logf("fullest user data: %d bytes", len(body))
 }
 
-// RELAY-TIME-SYNC (review R3A-4): the management service is ordered after
-// time-sync.target, so its certificate renewal check at start does not
-// run on an unset clock. Ordered only: systemd.special(7) says a service
-// that needs the right time must not pull the target in.
+// RELAY-TIME-SYNC (review R3A-4): the management service waits for an
+// NTP-set clock before its certificate renewal check at start. After=
+// time-sync.target alone did nothing: on Ubuntu only
+// systemd-time-wait-sync reaches that target and it is disabled. So the
+// unit pulls the wait service in (Wants=, never the target itself,
+// systemd.special(7)) and a drop-in bounds the wait, which upstream
+// leaves infinite.
 func TestRenderV2_MgmtOrderedAfterTimeSync(t *testing.T) {
 	out, err := RenderV2(fixedInputV2())
 	if err != nil {
@@ -304,7 +307,38 @@ func TestRenderV2_MgmtOrderedAfterTimeSync(t *testing.T) {
 	if !strings.Contains(after, "network-online.target") || !strings.Contains(after, "sing-box.service") {
 		t.Errorf("the existing ordering was lost: %q", after)
 	}
-	if strings.Contains(wants, "time-sync.target") {
+	if strings.Contains(" "+strings.TrimPrefix(wants, "Wants=")+" ", " time-sync.target ") {
 		t.Errorf("time-sync.target is pulled in (%q); order after it only", wants)
+	}
+	// Something has to start the wait, or the ordering is against a
+	// target nothing reaches.
+	const wait = "systemd-time-wait-sync.service"
+	if !strings.Contains(wants, wait) || !strings.Contains(after, wait) {
+		t.Errorf("daal-relay-mgmt.service does not pull in and order after %s: %q / %q", wait, wants, after)
+	}
+	// Upstream TimeoutStartSec=infinity: without the drop-in a relay
+	// whose NTP never answers never starts mgmt.
+	k := strings.Index(s, "path: /etc/systemd/system/systemd-time-wait-sync.service.d/")
+	if k < 0 {
+		t.Fatal("no drop-in bounding systemd-time-wait-sync")
+	}
+	dropin := s[k:]
+	if e := strings.Index(dropin[1:], "- path:"); e > 0 {
+		dropin = dropin[:e+1]
+	}
+	var timeout string
+	for _, l := range strings.Split(dropin, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "TimeoutStartSec=") {
+			timeout = strings.TrimPrefix(l, "TimeoutStartSec=")
+		}
+	}
+	if timeout == "" || timeout == "infinity" || timeout == "0" {
+		t.Errorf("the time-wait-sync drop-in does not bound the wait: TimeoutStartSec=%q", timeout)
+	}
+	// Not enabled into sysinit.target: that would hold all of boot,
+	// sing-box included, on NTP.
+	if strings.Contains(s, "enable systemd-time-wait-sync") || strings.Contains(s, "enable --now systemd-time-wait-sync") {
+		t.Error("systemd-time-wait-sync is enabled; boot would wait on NTP")
 	}
 }

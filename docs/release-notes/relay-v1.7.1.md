@@ -20,8 +20,9 @@ the "what changed" part to add under it when the release is staged. Spec:
   files get no naive certificate instead of the renewed one, which the next
   renewal could not chain to.
 - **Clock before the first certificate check (RELAY-TIME-SYNC).** The
-  management service starts after `time-sync.target`. First-boot file
-  only: relays built from now on.
+  management service waits up to 90 seconds for an NTP-set clock, then
+  starts anyway. sing-box does not wait. First-boot file only: relays
+  built from now on.
 - Comments only: single-use tokens are kept on disk; the service holds
   CAP_NET_ADMIN.
 

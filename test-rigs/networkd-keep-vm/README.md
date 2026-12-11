@@ -28,6 +28,7 @@ non-zero on any FAIL.
 | B2 | with `KeepConfiguration=static` the address survives a networkd restart, `networkctl reload` and `netplan apply`; `networkctl reconfigure` is recorded only | the systemd 255 semantics in `address_keep.go` are wrong: fall back to an `[Address]` drop-in (spec, "Risks") |
 | C1-C3 | the daemon's keep loop puts a deleted address back within 40 s and its journal names no address | `keepBoundOnce` / `boundAddrKeepLoop` |
 | D1 | `netplan generate` leaves `/etc/systemd/network/*.network.d` alone | netplan owns the folder after all |
+| T0-T2 | RELAY-TIME-SYNC on the real image: `systemd-time-wait-sync.service` exists, the first-boot drop-in bounds it to 90 s, it is not enabled into boot, and a unit with mgmt's `Wants=`/`After=` starts within 100 s whether or not NTP answers (INFO says which) | the unit name or the drop-in in `v2.yaml.tmpl`; a T2 hang means mgmt would not start on a box with no NTP |
 | E1-E2 | whether Ubuntu's unattended upgrade restarts networkd on a fresh image (recorded), and that the address is still held after it | E2 is the field case end to end |
 
 `NK_SKIP_UPGRADE=1` skips E (no apt traffic from the VM).

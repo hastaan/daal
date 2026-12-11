@@ -105,7 +105,7 @@ or anything that leaves the device.
 |---|---|
 | CERT-ROOT-FALLBACK | When `/etc/daal/tls-root.pem` exists but is empty, unreadable, not a certificate, or on another key, `/users/provision`, `/rotate-credentials` and `/rotate-tls` hand out no naive root ("") instead of the served, renewed certificate, which the next renewal could not chain to. An absent root still means "not renewed yet" |
 | MGMT-NONCE-COMMENT | Comments only: the single-use set is kept on disk (since relay-v1.7.0); the service holds CAP_NET_ADMIN |
-| RELAY-TIME-SYNC | First-boot file: `daal-relay-mgmt.service` is ordered `After=time-sync.target`, not pulling it in (systemd.special(7)), so the certificate check at start does not read an unset clock where `systemd-time-wait-sync` is enabled. Fresh relays only |
+| RELAY-TIME-SYNC | First-boot file: `daal-relay-mgmt.service` has `Wants=` and `After=` on `systemd-time-wait-sync.service` (disabled on Ubuntu, so `After=time-sync.target` alone ordered against a target nothing reached) and keeps `After=time-sync.target`, never pulling the target in (systemd.special(7)). A drop-in sets the wait's `TimeoutStartSec=90s` (upstream: infinity): if NTP never answers, mgmt starts 90 s late on the local clock, as on relay-v1.7.0. The wait is not enabled into `sysinit.target`, so boot and sing-box never wait. Fresh relays only. The VM gate checks the unit and drop-in on the real image (T0-T2), not the first-boot file itself |
 
 ## 6. Release coupling
 

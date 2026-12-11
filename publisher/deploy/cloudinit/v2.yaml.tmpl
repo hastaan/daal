@@ -235,15 +235,28 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  # RELAY-TIME-SYNC: systemd-time-wait-sync is disabled on Ubuntu, so
+  # nothing reaches time-sync.target and After= alone orders against
+  # nothing. The mgmt unit pulls the wait in itself (not enabled into
+  # sysinit.target, so sing-box and the rest of boot never wait). Upstream
+  # waits forever; here a clock NTP never sets delays mgmt 90 s, then the
+  # wait fails and mgmt starts on the local clock, as before.
+  - path: /etc/systemd/system/systemd-time-wait-sync.service.d/50-daal.conf
+    permissions: '0644'
+    content: |
+      [Service]
+      TimeoutStartSec=90s
+
   - path: /etc/systemd/system/daal-relay-mgmt.service
     permissions: '0644'
     content: |
       [Unit]
       Description=Daal relay V2 management plane (§9.5.2)
-      # After time-sync.target, not pulling it in (systemd.special(7)):
-      # the certificate check at start must not read an unset clock.
-      After=sing-box.service network-online.target time-sync.target
-      Wants=sing-box.service network-online.target
+      # Waits up to 90 s for an NTP-set clock before the certificate
+      # check at start (RELAY-TIME-SYNC, drop-in above). Wants= on the
+      # wait service, never on time-sync.target (systemd.special(7)).
+      After=sing-box.service network-online.target time-sync.target systemd-time-wait-sync.service
+      Wants=sing-box.service network-online.target systemd-time-wait-sync.service
       [Service]
       Type=simple
       ExecStart=/usr/local/bin/daal-relay-mgmt
