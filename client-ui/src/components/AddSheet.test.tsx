@@ -260,6 +260,23 @@ describe('the add sheet: one sheet, three ways in', () => {
         expect(calls.indexOf('release_opened_file:/staging/maman.sbp')).toBeGreaterThan(imp);
     });
 
+    it('a picked copy kept for "Replace" is released when the sheet goes away (RELEASE-UNMOUNT-TEST)', async () => {
+        verdict = JSON.stringify({
+            Kind: 3,
+            Reason: 'pack_held_by_other_card',
+            Fingerprint: 'ab12',
+            HeldBy: { PublisherID: 'cd34', Label: 'Old card', RouteID: 'r1' },
+        });
+        const m = await open();
+        await rig.click(btn(m.container, 'add-choose-file'));
+        await rig.settle(8);
+        expect(calls).toContain('importSbp:/staging/maman.sbp');
+        // Kept while "Replace" may need it.
+        expect(calls).not.toContain('release_opened_file:/staging/maman.sbp');
+        await m.unmount();
+        expect(calls).toContain('release_opened_file:/staging/maman.sbp');
+    });
+
     it('a sealed file whose import is refused still releases the plain file (2C-R1)', async () => {
         sealed = true;
         verdict = JSON.stringify({ Kind: 3, Reason: 'bundle_signature_invalid' });
