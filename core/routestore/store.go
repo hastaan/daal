@@ -1114,3 +1114,22 @@ func zero(b []byte) {
 		b[i] = 0
 	}
 }
+
+// ChangeStamp says whether anything in the store may have changed since
+// an earlier stamp: two equal stamps mean no row was written in between.
+// It is SQLite's own count of rows this process's one connection has
+// inserted, updated or deleted (total_changes; see openDB: one
+// connection), plus the file's data_version, which moves when ANOTHER
+// connection (a CLI on the same directory) commits. A cache keyed on it
+// is never stale, only sometimes thrown away for nothing (a write that
+// did not touch what it holds). Cheap: two small queries, no table read.
+func (s *Store) ChangeStamp() (string, error) {
+	var changes, version int64
+	if err := s.db.QueryRow(`SELECT total_changes()`).Scan(&changes); err != nil {
+		return "", fmt.Errorf("routestore: change stamp: %w", err)
+	}
+	if err := s.db.QueryRow(`PRAGMA data_version`).Scan(&version); err != nil {
+		return "", fmt.Errorf("routestore: change stamp: %w", err)
+	}
+	return fmt.Sprintf("%d/%d", changes, version), nil
+}
