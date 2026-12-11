@@ -275,7 +275,10 @@ describe('network test page', () => {
             doc.visibilityState = 'hidden';
             doc.dispatchEvent(new FakeEvent('visibilitychange'));
         });
-        await rig.settle(4);
+        // The page reads the stopped run on its next poll (5 ms), which a
+        // loaded runner can push past one settle (main push 48678093826).
+        const abortLine = () => byAttr(m.container, 'data-testid', 'nettest-abort');
+        for (let i = 0; i < 20 && !abortLine(); i++) await rig.settle(4);
         doc.visibilityState = 'visible';
         expect(e.calls).toContain('cancel:backgrounded');
         expect(byAttr(m.container, 'data-testid', 'nettest-abort')?.textContent).toBe(t('netTest.aborted.backgrounded'));

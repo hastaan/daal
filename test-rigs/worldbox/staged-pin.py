@@ -21,7 +21,9 @@ COPY of that file into <out-dir>, with:
 With --keep-key in place of the key, DaalReleasePubKeyPEM is left as it
 is: run.sh --mgmt=previous:<dir> pins an OLDER release that the real
 release key signed (a relay still in the field), and its signatures
-must verify against that key, not a throwaway one.
+must verify against that key, not a throwaway one. Such a folder may be
+a plain `gh release download` (the file and its .sig only); the digest
+is then taken from the file and the hex from the .sig.
 
 and an overlay.json for `go build -overlay`, so the rig's daal-deploy is
 built against the staged release. Nothing in the tree changes. The box
@@ -37,6 +39,7 @@ import sys
 
 def main():
     staged, tag, pub, out = sys.argv[1:5]
+    keep_key = pub == "--keep-key"
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     src = os.path.join(repo, "publisher", "deploy", "cloudinit", "artifacts.go")
     text = open(src).read()
@@ -53,8 +56,21 @@ def main():
         f = os.path.join(staged, name)
         try:
             body = open(f, "rb").read()
-            want = open(f + ".sha256").read().split()[0].strip().lower()
-            sig = open(f + ".sig.hex").read().strip().lower()
+            if keep_key and not os.path.exists(f + ".sha256"):
+                # A published release (gh release download) carries only
+                # the file and its raw .sig: the .sha256 and .sig.hex are
+                # staging-only. Under --keep-key the box still checks the
+                # digest and the signature against the real release key.
+                want = hashlib.sha256(body).hexdigest()
+            else:
+                want = open(f + ".sha256").read().split()[0].strip().lower()
+            if keep_key and not os.path.exists(f + ".sig.hex"):
+                raw = open(f + ".sig", "rb").read()
+                if len(raw) != 64:
+                    sys.exit(f"staged-pin: {name}: .sig is not an Ed25519 signature")
+                sig = raw.hex()
+            else:
+                sig = open(f + ".sig.hex").read().strip().lower()
         except OSError as e:
             sys.exit(f"staged-pin: {name}: {e}")
         if hashlib.sha256(body).hexdigest() != want:

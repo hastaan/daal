@@ -1,5 +1,20 @@
 # Daal — GUI Design Brief, v2
 
+> **Superseded (2026-12-11, DOC-2).** This brief is history. What the
+> app shows is decided by the code, `docs/style/screen-text.md` (the
+> owner's minimal-text rule), `docs/style/farsi.md` and the specs under
+> `specs/`. Where this brief and the app differ, the app is right.
+>
+> Its intake paths, as the tree stands (checked 2026-12-11):
+> - built: paste (text and links of the formats the add sheet reads),
+>   scan a QR (mobile), choose a file, and a file opened from another
+>   app ("Open with Daal", Android VIEW intents, `daal://opened-file`);
+> - not built, and not planned: `daal://sub/...` and other `daal://` URL
+>   schemes from a browser or messenger, receive from a friend over the
+>   LAN (mDNS and a PIN), drop or paste a QR image on the desktop;
+> - refused on purpose: text shared into Daal through the share sheet
+>   (UX-15: Daal is not in every share menu for text).
+
 > **Supersedes** `daal-gui-design-brief.md`. This version folds in the
 > three reference HTMLs in `/home/daal/src/` as canonical visual DNA,
 > renames the product to Daal end-to-end, renames

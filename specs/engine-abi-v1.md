@@ -1587,11 +1587,16 @@ source: a library built before `engine_network_facts` exports 61.)
 
 ### Caveat on `./daal release-check`
 
-`daal:425-427` counts symbols from `$BUILD_DIR/libdaalcore.so`, i.e.
-`build/`, **not** from the copy tracked under
-`client-shell/tauri/src-tauri/resources/`. On a fresh clone `build/` does
-not exist, so the ABI check reports 0 or is skipped. `release-check`'s
-ABI number is only meaningful after `./daal build` in the same tree.
+`release-check` counts symbols in the engines under `build/`, **not**
+in the copy tracked under `client-shell/tauri/src-tauri/resources/`.
+In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only
+`build/test/libdaalcore.so`, the engine `./daal test` just built, and
+fails when that engine is missing. Run by hand, it counts every engine
+present (`build/libdaalcore.so` and `build/test/libdaalcore.so`); with
+none it warns, which is not a pass, and `DAAL_RELEASE_STRICT=1` makes
+that a failure. A missing `nm` with an engine present always fails.
+`docs/build-and-release.md` ("What `release-check` enforces") says the
+same.
 
 ### Symbols previously absent from every spec
 

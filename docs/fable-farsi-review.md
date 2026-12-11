@@ -1,0 +1,31 @@
+# Persian waiting for Fable
+
+Persian written by a stand-in while Fable is away. Each key below has a
+draft value in the catalogs; Fable reads it in context, rewrites it if it
+does not read like a native app (docs/style/farsi.md), and removes the
+line. Nothing on this list goes to the family before Fable's pass.
+
+Source of truth: client-shared/i18n/*.json (mirrored into
+client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
+
+## Wave 7 (2026-12-11, stubbed by L0 before the lanes branched)
+
+- home.always_on.line: draft, needs Fable review (F17-D nudge)
+- home.always_on.turn_on: draft, needs Fable review (F17-D nudge button)
+- home.always_on.dismiss: draft, needs Fable review (F17-D nudge)
+- home.always_on.more: draft, needs Fable review (F17-D, behind Details; names Android's own labels for Always-on VPN and Block connections without VPN, check them on a Persian phone)
+- conn.recovery.retry_way: draft, needs Fable review (F9)
+- files.refresh.unchanged_at: draft, needs Fable review (F14)
+- files.check.why.no_resolver: draft, needs Fable review (WALK-DNS-why, Details)
+- files.check.why.budget: draft, needs Fable review (WALK-DNS-why, Details)
+- files.check.why.not_held: draft, needs Fable review (WALK-DNS-why, Details)
+- files.check.why.route_up: draft, needs Fable review (WALK-DNS-why, Details; same words as files.check.connected)
+- pub.health.addr.standby_dead: draft, needs Fable review (F19)
+- pub.health.addr.in_use_dead: draft, needs Fable review (F19)
+- pub.relays.kept.old_dead: draft, needs Fable review (F19, kept card)
+- pub.relays.destroy.reserved: draft, needs Fable review (F20 delete sheet)
+- pub.relays.destroy.gives_back: draft, needs Fable review (F20 delete sheet)
+- pub.danger.address.unavailable.too_old: draft, needs Fable review (W3-11)
+- pub.setup.recover.also_yours: draft, needs Fable review (PA-2)
+- pub.rotate.next.e_custody_locked: draft, needs Fable review (LOCKED-ONE-FORM: now the same sentence as pub.fail.locked)
+- pub.setup.recover.why.custody_locked: draft, needs Fable review (LOCKED-ONE-FORM)

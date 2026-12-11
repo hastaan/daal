@@ -248,7 +248,8 @@ answer arrives with a rationale attached. These two are the gate.
 
 ## 2. Things the app currently tells the user that are not true
 
-- [ ] **H1. The trust word-grid falls back to placeholder words.**
+- [x] **H1. The trust word-grid falls back to placeholder words.**
+  *Done (checked 2026-12-11, wave 7 L0): no engine words gives one red line and only "No" (backlog-finish row H1, 2026-12-05), and `preview_bundle` no longer has placeholder words to fall back to (RS1). The text below is the original entry.*
   `client-ui/src/lib/importVerdict.ts` `trustFromVerdict` fills
   `fingerprintEN/FA` from the engine verdict's `HexEN`/`HexFA`, and falls
   back to `base?.fingerprintEN` when the verdict carries none. `base` comes
@@ -263,8 +264,9 @@ answer arrives with a rationale attached. These two are the gate.
   The right behaviour is to **fail closed** — refuse to render a grid
   without engine words — which needs a refusal state and copy in en+fa.
   Size: `½d`. **Related root cause:** RS1 below.
-- [ ] **RS1. `preview_bundle`'s recovery-phrase preview uses placeholder
+- [x] **RS1. `preview_bundle`'s recovery-phrase preview uses placeholder
   wordlists.** `daal-desktop-core/src/commands.rs:59-60`. The
+  *Done (checked 2026-12-11, wave 7 L0): `preview_bundle` renders with the real 2048-word lists embedded in bundle-rs (`render_fingerprint_with_check_words`, `daal-desktop-core/src/commands.rs:71`), held to the Go lists by `bundle-rs/tests/check_words.rs` (shared vectors and pinned SHA-256). Since wave 7 `render_fingerprint` also refuses lists of any other length (FP-RENDER-ANYLEN). The text below is the original entry.*
   authoritative lists are `publisher.DefaultWordlists()` on the Go side and
   Rust has no binding to them. This is the source of H1, and it is why the
   preview panel could not show words at all (see §7). Fixing it properly
@@ -324,8 +326,9 @@ answer arrives with a rationale attached. These two are the gate.
 
 These are what a censored device falls back to. All five re-verified true.
 
-- [ ] **W3-1. The bootstrap pointer hosts are placeholders, so the layer
+- [x] **W3-1. The bootstrap pointer hosts are placeholders, so the layer
   beneath freshness is inert in production.**
+  *Done (checked 2026-12-11, wave 7 L0): the pointer layer is retired (wave 1: `core/bootstrap/bootstrap.go` `ErrPointerLayerRetired`; Refresh dials and looks up nothing). The text below is the original entry.*
   `core/abi/refresh_freshness.go`'s `recoverViaBootstrapPointers` is what
   runs when every freshness mirror in a pack is blocked. It walks the
   embedded pointer list, and that list ships pointing at
@@ -555,7 +558,8 @@ These are what a censored device falls back to. All five re-verified true.
   is left: the toggle's help text still says "Route selection does not
   consult it yet" (`settings.advanced.experimental.help`,
   `client-ui/src/i18n/en.json:81`). That sentence is now wrong and belongs
-  to the strings owner of the next wave that touches Settings.*
+  to the strings owner of the next wave that touches Settings. Fixed by 2026-12-05 (checked 2026-12-11): the help text now reads
+  "Off: Daal does not choose experimental ways by itself."*
   `pathmanager.RankWithExperimentalGate` (`family_filter.go:80`) has no
   production caller — only tests. The tree already *knew*: both
   `core/abi/abi.go:96` and `core/routestore/family.go:117` say so in code
@@ -728,7 +732,8 @@ These are what a censored device falls back to. All five re-verified true.
   - `build-deploy-android.sh` is **not** wired into anything (that is C3).
   Size: `1d` — an AppVeyor job that runs the six gates, plus installing the
   pre-push hook. The Android *build* job is separate and larger.
-- [ ] **C3. `libdaal_deploy.so` is not built by any build script.**
+- [x] **C3. `libdaal_deploy.so` is not built by any build script.**
+  *Done (checked 2026-12-11, wave 7 L0): `tools/release/build-apk.sh` builds `libdaal_deploy.so` and runs `tools/check-deploy-so-manifest.sh` on every build (backlog-finish row C3; first real Gradle build 2026-12-09). The text below is the original entry.*
   `tools/build-deploy-android.sh` builds it for arm64-v8a, armeabi-v7a and
   x86_64 (`:60-62`) and nothing invokes it — not `android:patch`, not
   `android:build`, not AppVeyor. It has been produced ad-hoc on-device.
@@ -736,7 +741,8 @@ These are what a censored device falls back to. All five re-verified true.
   Tier-2 code reaches the phone only through this `.so`.
   Size: `1h` to add it to `android:patch`; the value is that W3-6 stops
   being blocked on somebody remembering.
-- [ ] **C1. APK size, and a fourth ABI that cannot work.**
+- [x] **C1. APK size, and a fourth ABI that cannot work.**
+  *Done (checked 2026-12-11, wave 7 L0): one APK per processor, no x86, and the script refuses an APK holding another ABI's libraries (backlog-finish row C1). The text below is the original entry.*
   Installed universal APK is ~92 MB (4 ABIs × libdaalcore 39 MB +
   libcronet 24 MB + libdaal_deploy 13 MB + tauri 12 MB). Two concrete
   findings from the staged tree today (`gen/` is gitignored build state,
@@ -838,7 +844,8 @@ These are what a censored device falls back to. All five re-verified true.
 
 Evidence in `docs/platform-reality.md` §2.
 
-- [ ] **I1. `client-ios/` does not exist in this repository.** `ls
+- [x] **I1. `client-ios/` does not exist in this repository.** `ls
+  *Done (checked 2026-12-11, wave 7 L0): the specs no longer credit an iOS project (backlog-finish row I1, papers 2026-12-05); the orphan Swift file is deleted (I3). The text below is the original entry.*
   client-ios` fails. `specs/ios-build-v1.md:5` ("**Implementation:**
   `client-ios/`"), `specs/wireguard-subengine-v1.md:5,80`,
   `development-phases/18-phase-2e-ios.md` and
@@ -864,7 +871,8 @@ Evidence in `docs/platform-reality.md` §2.
   `packet-tunnel-provider` entitlement is not granted to free personal
   teams. Size: `wave`, with a procurement dependency.
 
-- [ ] **I3. One orphaned Swift file.**
+- [x] **I3. One orphaned Swift file.**
+  *Done 2026-12-11 (wave 7 L0, I1-SWIFT): the file is deleted, and the plugin README says there is no iOS half; git history keeps it. The text below is the original entry.*
   `client-shell/tauri/plugins/daal-platform/ios/PacketTunnelProvider.swift`
   — the plugin README labels it "preserved from client-ios; not yet
   wired", and no Xcode target references it. Wire it or delete it.
@@ -2932,7 +2940,8 @@ Open:
   (`cargo check --target aarch64-linux-android --lib`), never linked or
   run. Publisher screens other than the wizard have no dev-harness
   mocks.
-- [ ] **PA-24. A defence-in-depth guard no test can see.** In
+- [x] **PA-24. A defence-in-depth guard no test can see.** In
+  *Done 2026-12-11 (wave 7 L0): a comment at the guard in `publisher/deploy/providers/hetzner/reclaim_server.go` says it is unreachable behind the audit verdict, why it stays, and not to read the missing test as coverage. The text below is the original entry.*
   `hetzner/reclaim_server.go`, "a record claims this server id" is
   already refused by the audit verdict, so removing the guard fails no
   test. Kept; noted so nobody reads its absence of a test as coverage.

@@ -306,7 +306,22 @@ sequence and stops at the first thing that is wrong:
 * it refuses an APK signed with the debug key, and prints each file's
   size and SHA-256;
 * it refuses to run while a `keystore.properties` sits in
-  `gen/android`, because that keeps a password in the project folder.
+  `gen/android`, because that keeps a password in the project folder,
+  and refuses a key store kept anywhere inside the project folder;
+* new files that are not added to git make the tree dirty, the same as
+  changed ones (add them, or move them out, before a release);
+* a second run while one is building is refused (one lock per clone;
+  without `flock` installed it says so and stops);
+* Gradle's own APKs under `gen/android` are deleted after every run,
+  whatever happened, so only the checked copies in `dist-release/apk`
+  are left;
+* the finished APK's merged manifest must hold the stay-on parts (F17):
+  `RECEIVE_BOOT_COMPLETED`, the `StayOnReceiver` for `BOOT_COMPLETED`
+  and `MY_PACKAGE_REPLACED`, and the `StayOnJob` guarded by
+  `BIND_JOB_SERVICE`.
+
+The first run after 2026-12-09 rebuilds the Android Rust once; it takes
+longer than later runs.
 
 Pass: two files in `dist-release/apk/<version>-<commit>/`,
 `daal-<version>-<commit>-arm64.apk` and `daal-<version>-<commit>-arm32.apk`,
@@ -658,11 +673,13 @@ In order:
    cannot be downloaded by a relay.
 
 Places that still name the old repository and are edited at the move
-(backlog REPO-REST): `appveyor.yml`, `tools/watch-appveyor.sh`,
-`README.md`, `CHANGELOG.md`, `docs/build-and-release.md` (which also
-prints a name and mail address), the Rust test
+(backlog REPO-REST): `README.md`, `CHANGELOG.md`,
+`docs/build-and-release.md` (which also prints a name and mail
+address), `docs/release-snapshot-policy.md`, the history notes under
+`development-phases/`, the Rust test
 `client-shell/tauri/daal-desktop-core/tests/engine_load.rs`, and the
-placeholder in `client-shell/tauri/Cargo.toml`. The landing deploy pushes
+placeholder in `client-shell/tauri/Cargo.toml`. (`appveyor.yml` and
+`tools/watch-appveyor.sh` were deleted in wave 2.) The landing deploy pushes
 to `origin` and refuses when `origin` is not the repository the setting
 names.
 

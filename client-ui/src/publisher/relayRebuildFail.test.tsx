@@ -210,9 +210,11 @@ describe('a rebuild that fails', () => {
         // The line above ("The old server may be deleted.") does not say
         // that Daal is locked, so the step comes with its reason (L5,
         // ruling C as written): never the step alone.
+        // (LOCKED-ONE-FORM: the address sheet's step now reads the same
+        // whole sentence, so "the step alone" cannot appear anywhere.)
         const step = en('pub.fail.locked');
         expect(shown).toContain(step);
-        expect(shown).not.toContain(en('pub.rotate.next.e_custody_locked'));
+        expect(en('pub.rotate.next.e_custody_locked')).toBe(step);
         // Drawn once, in view and red, after the sheet's own line.
         const errs = all(body(), (n) => n.getAttribute?.('data-testid') === 'rebuild-error');
         expect(errs).toHaveLength(1);

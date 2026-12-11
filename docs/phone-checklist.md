@@ -551,7 +551,7 @@ Where: a relay page, section 'More protection', switch 'Updates through GitHub' 
    - `unknown`: "Last update empty" (a row written by an older app build (before this build writes its first note))
    - Harness only (`docs/harness-scenarios.md`): scenario `pub-relay-notes-pack-missing` (`sign_code` `pack_missing`) shows "The relay's file is lost. Restore a backup." and nothing that says Daal tries again. Scenario `pub-relay-notes-filler-pack-too-big` shows, under the `pack_too_big` row, the next step "Add a download address under “Keep files working”."
 4. A switch that was just turned on and has not written yet: nothing after "On" about the note at all.
-5. While the last write failed ("On · Last update not sent"), the real/empty line still describes the last note that did go out.
+5. While the last write failed: "On · Last update not sent", and nothing after it about what the last note carried (no real or empty word): that note may name a file from before a move, so the row does not claim it (`noteCarriesOf`, review S-7).
 6. After a switch to the standby while the GitHub note is filler (for example a relay signed more than 30 days ago): "Last update incomplete" in amber after "On", not "Last update empty".
 7. A bundled helper too old to sign (unit test only): "Last update empty" then "Update Daal to do this."
 8. A GitHub row whose last good write is from before last week (the note week, so 7 to 14 days old) shows only "On · Updated {when}" and nothing about what the note carries. 14 days is only the limit for a row written by an older build, which has no week stored.
@@ -861,7 +861,9 @@ the download address, counts only while the current signed pack is
 seen at a usable download address. Daal does not put the file there
 itself (W3-9), so any move on a relay with an R2 or Pages refresh
 address, or with such a note, keeps the old address until the person
-puts the file there and sends the update.
+puts the file there and sends the update. Such an entry waits on the
+pack, and its card says so: "Put the relay's file at your download
+address, then send the update." (`pub.relays.kept.wait.pack`).
 
 Before any pack step: the APK carries a `libdaal_deploy.so` rebuilt
 after the pack check (`check-deploy-so-manifest` green), and the

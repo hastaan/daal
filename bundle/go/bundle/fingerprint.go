@@ -37,6 +37,13 @@ func RenderFingerprint(fp Fingerprint, wordlists Wordlists) (RenderedFingerprint
 	if len(bytes) < 6 {
 		return RenderedFingerprint{}, fmt.Errorf("fingerprint too short")
 	}
+	// A list of another length gives words that carry fewer bits (or,
+	// longer, words a list of 2048 never shows): refused, not wrapped
+	// (FP-RENDER-ANYLEN). Every product caller passes the pinned lists.
+	if len(wordlists.English) != CheckWordListSize || len(wordlists.Persian) != CheckWordListSize {
+		return RenderedFingerprint{}, fmt.Errorf("check-word lists must hold %d words each (English %d, Persian %d)",
+			CheckWordListSize, len(wordlists.English), len(wordlists.Persian))
+	}
 	return RenderedFingerprint{
 		Hex:    fp.Hex,
 		EN:     renderWords(bytes, wordlists.English),
@@ -74,23 +81,19 @@ func CheckWordIndexes(fp []byte) ([CheckWordCount]int, error) {
 	}, nil
 }
 
-// renderWords joins the four words with "-". With a real 2048-word list
-// the modulo below does nothing. It stays only for the short lists some
-// older tests pass in; a short list gives words that carry fewer bits,
-// which is why every caller in the product takes its lists from
-// publisher.DefaultWordlists, whose length and SHA-256 are pinned by
-// tests.
+// renderWords joins the four words with "-". RenderFingerprint has
+// already refused a list that is not CheckWordListSize long, so every
+// 11-bit index names a word. Every caller in the product takes its lists
+// from publisher.DefaultWordlists, whose length and SHA-256 are pinned
+// by tests.
 func renderWords(bytes []byte, words []string) string {
-	if len(words) == 0 {
-		return ""
-	}
 	indexes, err := CheckWordIndexes(bytes)
-	if err != nil {
+	if err != nil || len(words) != CheckWordListSize {
 		return ""
 	}
 	out := make([]string, len(indexes))
 	for i, idx := range indexes {
-		out[i] = words[idx%len(words)]
+		out[i] = words[idx]
 	}
 	return strings.Join(out, "-")
 }

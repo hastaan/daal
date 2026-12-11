@@ -35,6 +35,12 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		rep.Add(out)
 		return
 	}
+	// Defence in depth (PA-24). Today this cannot be reached: a server a
+	// supplied record names never gets the unclaimed verdict above, so
+	// removing this check fails no test. It stays on purpose, because a
+	// delete here cannot be undone and a later change to the audit must
+	// not be the only thing between a claimed server and its deletion.
+	// Do not read the missing test as coverage.
 	if _, claimed := claims.serverIDs[res.ID]; claimed {
 		out.Code = provider.ReclaimKeptClaimed
 		out.Reason = "refused: a record you supplied names this server"
