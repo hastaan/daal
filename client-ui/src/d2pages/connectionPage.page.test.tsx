@@ -19,13 +19,14 @@ vi.mock('../contract/ContractProvider', () => ({ useContract: () => fake }));
 // system's settings through it; nothing else of the bridge is reached
 // with the harness backend.
 let android = false;
+let vpnOpens = true;
 const opened: string[] = [];
 vi.mock('../lib/bridge', async (orig) => ({
     ...(await orig<typeof import('../lib/bridge')>()),
     isAndroid: () => android,
     openVpnSettings: async () => {
         opened.push('vpn');
-        return true;
+        return vpnOpens;
     },
     openBatterySettings: async () => {
         opened.push('battery');
@@ -64,6 +65,7 @@ beforeEach(() => {
     resetAlwaysOnNudgeMemoryForTest();
     resetStoreNoticeMemoryForTest();
     android = false;
+    vpnOpens = true;
     opened.length = 0;
 });
 afterEach(async () => {
@@ -192,9 +194,23 @@ describe('one notice at most', () => {
         await rig.click(btn(body, 'always-on-turn-on'));
         expect(opened).toEqual(['vpn']);
         expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        // The battery step comes next, on its own line.
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeTruthy();
         await nextPoll();
         expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
     }, 10_000);
+
+    it('"Turn on" that opened no settings screen keeps the nudge', async () => {
+        android = true;
+        vpnOpens = false;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: false });
+        const body = await mount();
+        await rig.click(btn(body, 'always-on-turn-on'));
+        expect(opened).toEqual(['vpn']);
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeTruthy();
+        expect(store.get('daal.d2.always_on_nudge.done')).toBeUndefined();
+    });
 
     it('no nudge when Daal is the Always-on VPN, off Android, or not connected', async () => {
         const e = home();
@@ -202,6 +218,9 @@ describe('one notice at most', () => {
         e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: true });
         let body = await mount();
         expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        // Always-on already: the battery line is still offered (the
+        // watchdog restarts Daal where the system does not).
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeTruthy();
         await rig.unmountAll();
         e.set({ alwaysOn: undefined, state: 'disconnected' });
         body = await mount();
@@ -211,19 +230,44 @@ describe('one notice at most', () => {
         e.set({ state: 'connected', alwaysOn: false });
         body = await mount();
         expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeFalsy();
     });
 
-    it('"Not now" ends the nudge; the battery line opens its screen', async () => {
+    it('"Not now" ends the nudge; the battery line follows, opens its screen and is asked once', async () => {
         android = true;
         const e = home();
         e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: false });
         const body = await mount();
-        await rig.click(btn(body, 'notice-details'));
-        await rig.click(btn(body, 'always-on-battery'));
-        expect(opened).toEqual(['battery']);
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeFalsy();
         await rig.click(btn(body, 'always-on-dismiss'));
         expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
         expect(store.get('daal.d2.always_on_nudge.done')).toBe('1');
+        expect(opened).toEqual([]);
+        expect(body.textContent).toContain(t('home.always_on.battery'));
+        await rig.click(btn(body, 'battery-allow'));
+        expect(opened).toEqual(['battery']);
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeFalsy();
+        expect(store.get('daal.d2.battery_nudge.done')).toBe('1');
+    });
+
+    it('no battery line when Android says Daal is already left out of battery optimisation', async () => {
+        android = true;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: true, batteryExempt: true });
+        const body = await mount();
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeFalsy();
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+    });
+
+    it('"Not now" on the battery line ends it for good', async () => {
+        android = true;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: true });
+        const body = await mount();
+        await rig.click(btn(body, 'battery-dismiss'));
+        expect(byAttr(body, 'data-testid', 'battery-nudge')).toBeFalsy();
+        expect(store.get('daal.d2.battery_nudge.done')).toBe('1');
+        expect(opened).toEqual([]);
     });
 });
 

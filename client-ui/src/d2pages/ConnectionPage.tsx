@@ -66,7 +66,7 @@ import PointerBanner from '../components/connection/PointerBanner';
 import ModePickerSheet from '../components/connection/ModePickerSheet';
 import { idOnlyRoute, routeForDisplay, summaryExtras } from '../lib/activeRoute';
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
-import { alwaysOnNudgeDue, markAlwaysOnNudgeDone } from '../lib/alwaysOnNudge';
+import { alwaysOnNudgeDue, batteryNudgeDue, markAlwaysOnNudgeDone, markBatteryNudgeDone } from '../lib/alwaysOnNudge';
 import { isAndroid, openBatterySettings, openVpnSettings } from '../lib/bridge';
 import { EngineStartNotice, NoticeRow, StoreResetNotice } from './PageNotices';
 import { tapAllowedWithStartProblem, useEngineStartProblem } from '../lib/engineStart';
@@ -135,6 +135,8 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // F17-D: the person answered the Always-on nudge in this page's life
     // (lib/alwaysOnNudge.ts remembers it for good).
     const [nudgeAnswered, setNudgeAnswered] = useState(false);
+    // The battery line, answered in this page's life (the same).
+    const [batteryAnswered, setBatteryAnswered] = useState(false);
     // Daal could not start its engine. Without this the page drew an
     // ordinary "not connected" with a Connect button, as if it had read
     // that from somewhere.
@@ -583,9 +585,19 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         markAlwaysOnNudgeDone();
         setNudgeAnswered(true);
     };
+    // F17-D (owner, 2026-12-11): the battery exemption on its own line,
+    // after the Always-on nudge and whether or not Daal is the Always-on
+    // VPN: the watchdog is what restarts Daal on old Samsung phones.
+    const batteryNudge =
+        !batteryAnswered &&
+        batteryNudgeDue({ android: isAndroid(), state: conn?.state, batteryExempt: conn?.batteryExempt });
+    const answerBattery = () => {
+        markBatteryNudgeDone();
+        setBatteryAnswered(true);
+    };
     // One notice at most: Daal did not start > the saved files were
     // reset > this build cannot carry traffic > the engine refused >
-    // the Always-on nudge.
+    // the Always-on nudge > the battery line.
     const notice = startProblem ? (
         <EngineStartNotice t={t} detail={startProblem.detail} />
     ) : storeReset ? (
@@ -612,8 +624,11 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                         size="sm"
                         variant="secondary"
                         onClick={() => {
-                            answerNudge();
-                            void openVpnSettings();
+                            // Ended only when a settings screen opened: a
+                            // phone that opened nothing keeps the nudge.
+                            void openVpnSettings().then((opened) => {
+                                if (opened) answerNudge();
+                            });
                         }}
                         dataButton="always-on-turn-on"
                     >
@@ -624,11 +639,32 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                     </Button>
                 </>
             }
-            more={
+            more={t('home.always_on.more')}
+        />
+    ) : batteryNudge ? (
+        <NoticeRow
+            t={t}
+            tone="warn"
+            dataTestId="battery-nudge"
+            text={t('home.always_on.battery')}
+            action={
                 <>
-                    <div>{t('home.always_on.more')}</div>
-                    <Button variant="link" onClick={() => void openBatterySettings()} dataButton="always-on-battery">
-                        {t('home.always_on.battery')}
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                            // Asked once: Android's own dialog is the
+                            // question (false = already left out, or no
+                            // screen to open on this phone; asking again
+                            // would not change either).
+                            void openBatterySettings().then(answerBattery);
+                        }}
+                        dataButton="battery-allow"
+                    >
+                        {t('home.battery.allow')}
+                    </Button>
+                    <Button size="sm" variant="link" onClick={answerBattery} dataButton="battery-dismiss">
+                        {t('home.always_on.dismiss')}
                     </Button>
                 </>
             }

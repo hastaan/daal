@@ -17,6 +17,7 @@
   "home.always_on.dismiss": "فعلاً نه",
   "home.always_on.more": "چرخ‌دندهٔ کنار دال را انتخاب کنید، بعد «VPN همیشه روشن» را. «مسدود کردن اتصال‌های بدون VPN» انتخاب خودتان است: تا دال خاموش است، هیچ چیز کار نمی‌کند.",
   "home.always_on.battery": "اجازهٔ کار در پس‌زمینه",
+  "home.battery.allow": "اجازه دادن",
   "conn.headline_disconnected": "اتصال",
   "conn.headline_connecting": "در حال اتصال…",
   "conn.headline_checking": "در حال بررسی اتصال…",

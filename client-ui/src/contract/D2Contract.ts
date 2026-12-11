@@ -256,6 +256,10 @@ export interface ConnectionSummary {
    *  not told (desktop, older Android, the service down). Read by
    *  lib/alwaysOnNudge.ts (F17-D). */
   alwaysOn?: boolean;
+  /** Android, while the VPN service runs: whether Daal is already left
+   *  out of battery optimisation (`vpn_status.battery_exempt`).
+   *  `undefined` = not told. Read by lib/alwaysOnNudge.ts. */
+  batteryExempt?: boolean;
   /** `route_count` from the diagnostics blob: a HINT only (the engine
    *  reads it with the store error dropped, so 0 can mean "could not
    *  read"). Pages use a change in it as the cue to re-read the real

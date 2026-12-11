@@ -20,7 +20,7 @@ import {
 } from '../lib/activeRoute';
 import { errorText } from '../lib/errorText';
 import { parseAuto, parseAutoNote, parseAutoResult, parseHolding, stateWithAuto } from '../lib/autoConnect';
-import { parseAlwaysOn } from '../lib/alwaysOnNudge';
+import { parseAlwaysOn, parseBatteryExempt } from '../lib/alwaysOnNudge';
 import { clearLocalTraces, forgetPublisher, forgetRoute } from '../lib/localTraces';
 import { MissingRoutes } from '../lib/missingRoutes';
 import { parseMeasured, rowForThisNetwork } from '../lib/measured';
@@ -560,6 +560,7 @@ export class TauriContract implements D2Contract {
             // F17-D: whether Daal is the phone's Always-on VPN (Android 10
             // and later, while the service runs); undefined elsewhere.
             alwaysOn: parseAlwaysOn(vpnStatus),
+            batteryExempt: parseBatteryExempt(vpnStatus),
             // Only 'none' and 'singbox' are meaningful. Anything else —
             // including the absent field an older engine emits — stays
             // undefined so the UI claims nothing rather than accusing a

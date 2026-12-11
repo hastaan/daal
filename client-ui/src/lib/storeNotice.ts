@@ -81,6 +81,26 @@ export function markStoreResetNoticeSeen(id?: string, stores: NoticeStores = def
     }
 }
 
+/** Panic wipe (lib/localTraces.ts): forget that a reset was read, on
+ *  disk and in memory. A kept id would say Daal was used here. */
+export function forgetStoreResetNotice(
+    stores: { session?: Pick<Storage, 'removeItem'>; local?: Pick<Storage, 'removeItem'> } = defaultStores() as {
+        session?: Storage;
+        local?: Storage;
+    },
+): void {
+    seenInMemory = false;
+    seenIdInMemory = undefined;
+    for (const [store, key] of [
+        [stores.session, KEY],
+        [stores.local, KEY_ID],
+    ] as const) {
+        try {
+            store?.removeItem(key);
+        } catch { /* storage unavailable */ }
+    }
+}
+
 /** Test seam: forget the in-memory half. */
 export function resetStoreNoticeMemoryForTest(): void {
     seenInMemory = false;

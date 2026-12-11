@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
     alwaysOnNudgeDue,
+    batteryNudgeDue,
+    forgetNudges,
     markAlwaysOnNudgeDone,
+    markBatteryNudgeDone,
     parseAlwaysOn,
+    parseBatteryExempt,
     resetAlwaysOnNudgeMemoryForTest,
 } from './alwaysOnNudge';
 
@@ -11,6 +15,7 @@ function memStore() {
     return {
         getItem: (k: string) => m.get(k) ?? null,
         setItem: (k: string, v: string) => void m.set(k, v),
+        removeItem: (k: string) => void m.delete(k),
     };
 }
 
@@ -65,5 +70,41 @@ describe('alwaysOnNudgeDue', () => {
         markAlwaysOnNudgeDone(broken);
         expect(alwaysOnNudgeDue({ android: true, state: 'connected', alwaysOn: false }, broken)).toBe(false);
         expect(alwaysOnNudgeDue({ android: true, state: 'connected', alwaysOn: false }, undefined)).toBe(false);
+    });
+});
+
+describe('the battery line', () => {
+    it('parses battery_exempt as a boolean only', () => {
+        expect(parseBatteryExempt({ battery_exempt: true })).toBe(true);
+        expect(parseBatteryExempt({ battery_exempt: false })).toBe(false);
+        expect(parseBatteryExempt({ battery_exempt: 'yes' })).toBeUndefined();
+        expect(parseBatteryExempt(null)).toBeUndefined();
+    });
+
+    it('Android, connected, not already left out; asked once, separately from the Always-on nudge', () => {
+        const s = memStore();
+        const due = (over: Partial<{ android: boolean; state: string; batteryExempt: boolean | undefined }> = {}) =>
+            batteryNudgeDue({ android: true, state: 'connected', batteryExempt: undefined, ...over }, s);
+        expect(due()).toBe(true);
+        expect(due({ batteryExempt: false })).toBe(true);
+        expect(due({ batteryExempt: true })).toBe(false);
+        expect(due({ android: false })).toBe(false);
+        expect(due({ state: 'connecting' })).toBe(false);
+        markAlwaysOnNudgeDone(s);
+        expect(due()).toBe(true);
+        markBatteryNudgeDone(s);
+        resetAlwaysOnNudgeMemoryForTest();
+        expect(due()).toBe(false);
+    });
+
+    it('a wipe forgets both answers, on disk and in memory', () => {
+        const s = memStore();
+        markAlwaysOnNudgeDone(s);
+        markBatteryNudgeDone(s);
+        forgetNudges(s);
+        expect(s.getItem('daal.d2.always_on_nudge.done')).toBeNull();
+        expect(s.getItem('daal.d2.battery_nudge.done')).toBeNull();
+        expect(alwaysOnNudgeDue({ android: true, state: 'connected', alwaysOn: false }, s)).toBe(true);
+        expect(batteryNudgeDue({ android: true, state: 'connected', batteryExempt: undefined }, s)).toBe(true);
     });
 });

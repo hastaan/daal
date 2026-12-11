@@ -9,13 +9,19 @@
 // (lib/autoConnect.ts). Left behind, they are readable in clear text
 // after a wipe whose whole purpose is that nothing is. The list of
 // relays whose new check words were shown (lib/checkWordsSeen.ts) says
-// the phone runs relays, so it goes too.
+// the phone runs relays, so it goes too. So do the answers to Home's
+// Always-on and battery lines (lib/alwaysOnNudge.ts: those are only
+// shown while connected, so they say Daal connected here, and a new
+// setup must be asked again) and the id of a store reset already read
+// (lib/storeNotice.ts).
 //
 // Language, theme and the other display preferences (lib/prefs.ts) say
 // nothing about routes and are left alone.
+import { forgetNudges } from './alwaysOnNudge';
 import { forgetPinnedRoute, setPinnedRoute } from './autoConnect';
 import { clearCheckWordsSeen } from './checkWordsSeen';
 import { clearImportOrigins, forgetImportOrigin } from './importOrigin';
+import { forgetStoreResetNotice } from './storeNotice';
 
 /** Panic wipe. Called BEFORE the engine is asked: if that call fails, or
  *  the app is killed half-way, this side is already clean. */
@@ -23,6 +29,8 @@ export function clearLocalTraces(): void {
     setPinnedRoute(null);
     clearImportOrigins();
     clearCheckWordsSeen();
+    forgetNudges();
+    forgetStoreResetNotice();
 }
 
 /** A publisher (and every route under it) was removed. */

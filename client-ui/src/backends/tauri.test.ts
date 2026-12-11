@@ -436,6 +436,11 @@ describe('wipe and delete forget what the webview wrote down', () => {
         });
         store.set('daal.d2.import_origin', JSON.stringify({ aabbcc: 'file', ddeeff: 'paste' }));
         store.set('daal.d2.connect.pinned_route', 'r3');
+        // Written only while connected on Android (F17-D), and by the
+        // store-reset notice (PH-24a): each says Daal was used here.
+        store.set('daal.d2.always_on_nudge.done', '1');
+        store.set('daal.d2.battery_nudge.done', '1');
+        store.set('daal.d2.store_reset_notice.seen_id', 'abc123');
     };
     it('panicWipe clears them BEFORE the engine is asked, so a failed or interrupted wipe still leaves none', async () => {
         withStorage();

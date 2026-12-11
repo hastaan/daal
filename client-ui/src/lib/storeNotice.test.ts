@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+    forgetStoreResetNotice,
     markStoreResetNoticeSeen,
     resetStoreNoticeMemoryForTest,
     storeResetNoticeDue,
@@ -12,6 +13,7 @@ function fakeStore() {
     return {
         getItem: (k: string) => m.get(k) ?? null,
         setItem: (k: string, v: string) => void m.set(k, v),
+        removeItem: (k: string) => void m.delete(k),
     };
 }
 
@@ -19,6 +21,16 @@ describe('the "saved connections were reset" notice', () => {
     beforeEach(() => resetStoreNoticeMemoryForTest());
     const stores = () => ({ session: fakeStore(), local: fakeStore() });
 
+    it('a panic wipe forgets a read reset, on disk and in memory', () => {
+        const s = stores();
+        markStoreResetNoticeSeen('r1', s);
+        markStoreResetNoticeSeen(undefined, s);
+        forgetStoreResetNotice(s);
+        expect(s.local.getItem('daal.d2.store_reset_notice.seen_id')).toBeNull();
+        expect(s.session.getItem('daal.d2.store_reset_notice.seen')).toBeNull();
+        expect(storeResetNoticeDue(true, 'r1', s)).toBe(true);
+        expect(storeResetNoticeDue(true, undefined, s)).toBe(true);
+    });
     it('is not shown unless the engine reports store_recovered', () => {
         expect(storeResetNoticeDue(false, undefined, stores())).toBe(false);
         expect(storeResetNoticeDue(false, 'abc', stores())).toBe(false);
