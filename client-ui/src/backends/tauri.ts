@@ -46,7 +46,6 @@ import type {
     PreviewedBundle,
     ProbeResult,
     PublisherTreeRow,
-    RedistributeResult,
     RouteDisplayRow,
     RouteHealthDisplayRow,
     SchedulerStatus,
@@ -937,29 +936,6 @@ export class TauriContract implements D2Contract {
         });
     }
 
-    async redistributeRoute(
-        routeId: string,
-        recipientFp = '',
-    ): Promise<RedistributeResult> {
-        try {
-            const raw = await invoke<string>('redistribute_route', {
-                routeId,
-                recipientFp,
-            });
-            try {
-                const parsed = JSON.parse(raw) as {
-                    error?: string;
-                    envelope?: string;
-                };
-                return { ...parsed, raw };
-            } catch {
-                return { envelope: raw, raw };
-            }
-        } catch (e) {
-            return { error: String(e), raw: '' };
-        }
-    }
-
     async setRouteBudget(routeId: string, budgetTag: string): Promise<string> {
         return invoke<string>('set_route_budget', { routeId, budgetTag });
     }
@@ -998,22 +974,8 @@ export class TauriContract implements D2Contract {
         }
     }
 
-    async setRendezvousPriority(order: string[]): Promise<void> {
-        await invoke<void>('set_rendezvous_priority', {
-            priorityJson: JSON.stringify(order),
-        });
-    }
-    async setPushRendezvousEnabled(enabled: boolean): Promise<void> {
-        await invoke<void>('set_push_rendezvous_enabled', { enabled });
-    }
     async setAutoPromotion(enabled: boolean): Promise<void> {
         await invoke<void>('set_auto_promotion', { enabled });
-    }
-    async setMasqueSubmodeOverride(submode: string): Promise<void> {
-        await invoke<void>('set_masque_submode_override', { submode });
-    }
-    async setExperimentalFamiliesEnabled(enabled: boolean): Promise<void> {
-        await invoke<void>('set_experimental_families_enabled', { enabled });
     }
 
     async loadedWasmModules(): Promise<string[]> {
@@ -1028,10 +990,6 @@ export class TauriContract implements D2Contract {
     async wasmKillSwitchPubkey(): Promise<string> {
         try { return await invoke<string>('wasm_kill_switch_pubkey'); }
         catch { return ''; }
-    }
-
-    async revocationRefreshAll(timeoutMs: number): Promise<string> {
-        return invoke<string>('revocation_refresh_all', { timeoutMs });
     }
 
     // engine_uri_detect returns `{"hits":[{Scheme,URI,Preview}]}` —
@@ -1085,8 +1043,6 @@ export class TauriContract implements D2Contract {
     // from the same data the old Routes + Sources pages already
     // consume. No new engine commands; ABI stays frozen.
 
-    private cellLabelCache = new Map<string, string>();
-
     async listPublishers(): Promise<PublisherTreeRow[]> {
         // The routes are the page: if they cannot be listed this
         // rejects, and the page says so. The subscription rows only
@@ -1109,9 +1065,9 @@ export class TauriContract implements D2Contract {
             }),
             this.skippedFamilies(),
         ]);
-        return buildPublisherTree(routes, subs, skipped, (k) =>
-            this.cellLabelCache.get(k) ?? '',
-        );
+        // Cells carry no label: the in-memory label stub had no screen
+        // and no engine store behind it (T1).
+        return buildPublisherTree(routes, subs, skipped, () => '');
     }
 
     // Real data, from the real producer.
@@ -1155,17 +1111,5 @@ export class TauriContract implements D2Contract {
     // "no burn pressure" derived from an empty list nobody produced.
     async burnpressureVerdict(): Promise<BurnpressureVerdict> {
         return deriveBurnpressureVerdict(await this.rawSkippedFamilies());
-    }
-
-    async cellLabelGet(cellIdFpHex: string): Promise<string> {
-        // M5 swaps this for the engine LabelStore call. In M1 we keep
-        // labels in memory so the UI plumbing is testable and the
-        // Connections page render stays deterministic.
-        return this.cellLabelCache.get(cellIdFpHex) ?? '';
-    }
-
-    async cellLabelSet(cellIdFpHex: string, label: string): Promise<void> {
-        if (label) this.cellLabelCache.set(cellIdFpHex, label);
-        else this.cellLabelCache.delete(cellIdFpHex);
     }
 }

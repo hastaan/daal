@@ -336,9 +336,6 @@ pub fn subscription_list(state: &AppState) -> Result<String> {
     state.engine.subscription_list()
 }
 
-pub fn revocation_refresh_all(state: &AppState, timeout_ms: i32) -> Result<String> {
-    state.engine.revocation_refresh_all(timeout_ms)
-}
 
 /// Spawn the sing-box sidecar (if not yet running).
 ///
@@ -573,28 +570,13 @@ pub fn field_probe_discard(state: &AppState) -> Result<i32> {
         .ok_or_else(|| field_probe_missing("engine_field_probe_discard"))
 }
 
-pub fn redistribute_route(state: &AppState, route_id: &str, recipient_fp: &str) -> Result<String> {
-    state.engine.redistribute_route(route_id, recipient_fp)
-}
 
 pub fn set_route_budget(state: &AppState, route_id: &str, budget_tag: &str) -> Result<String> {
     state.engine.set_route_budget(route_id, budget_tag)
 }
 
-pub fn set_rendezvous_priority(state: &AppState, priority_json: &str) -> Result<()> {
-    state.engine.set_rendezvous_priority(priority_json)
-}
-pub fn set_push_rendezvous_enabled(state: &AppState, enabled: bool) -> Result<()> {
-    state.engine.set_push_rendezvous_enabled(enabled)
-}
 pub fn set_auto_promotion(state: &AppState, enabled: bool) {
     state.engine.set_auto_promotion(enabled);
-}
-pub fn set_masque_submode_override(state: &AppState, submode: &str) -> Result<()> {
-    state.engine.set_masque_submode_override(submode)
-}
-pub fn set_experimental_families_enabled(state: &AppState, enabled: bool) -> Result<()> {
-    state.engine.set_experimental_families_enabled(enabled)
 }
 
 // The pointer layer is retired (LAD-3B, wave 1): no shell road leads to

@@ -574,7 +574,7 @@ function DetailFold({ t, detail }: { t: (k: string) => string; detail: string })
 
 // ---- [dev] developer tools ------------------------------------------
 
-type DevKey = 'bulk' | 'autopromote' | 'push' | 'experimental' | 'masque';
+type DevKey = 'bulk' | 'autopromote';
 
 function DevTools({
     t,
@@ -590,10 +590,6 @@ function DevTools({
     // defaults this page always assumed and show a line when refused.
     const [allowBulk, setAllowBulk] = useState(false);
     const [autoPromote, setAutoPromote] = useState(true);
-    const [pushRendez, setPushRendez] = useState(true);
-    const [expFamilies, setExpFamilies] = useState(false);
-    const [detailedNotif, setDetailedNotif] = useState(true);
-    const [masque, setMasque] = useState<'' | 'h3' | 'h2' | 'h1'>('');
     const [failed, setFailed] = useState<Partial<Record<DevKey, string>>>({});
     const [wasm, setWasm] = useState<{ modules: string[]; killPub: string } | null>(null);
 
@@ -625,14 +621,14 @@ function DevTools({
         failed[k] !== undefined ? <FailLine t={t} text={t('settings.failed')} detail={failed[k] || undefined} /> : null;
 
     const toggleRow = (
-        key: DevKey | 'notif',
+        key: DevKey,
         title: string,
         help: string,
         checked: boolean,
         onChange: (v: boolean) => void,
         last?: boolean,
     ) => (
-        <div key={key} style={{ borderBottom: last ? 'none' : '1px solid var(--line-soft)', paddingBlockEnd: key !== 'notif' && failed[key as DevKey] !== undefined ? 8 : 0 }}>
+        <div key={key} style={{ borderBottom: last ? 'none' : '1px solid var(--line-soft)', paddingBlockEnd: failed[key] !== undefined ? 8 : 0 }}>
             <ListRow
                 title={title}
                 subtitle={help}
@@ -641,7 +637,7 @@ function DevTools({
                 last
                 trailing={<Toggle checked={checked} onChange={onChange} ariaLabel={title} dataButton={`dev-${key}`} />}
             />
-            {key !== 'notif' && fail(key as DevKey)}
+            {fail(key)}
         </div>
     );
 
@@ -657,34 +653,11 @@ function DevTools({
                 {toggleRow('autopromote', t('settings.advanced.autopromote'), t('settings.advanced.autopromote.help'), autoPromote, (v) =>
                     void apply('autopromote', v, autoPromote, setAutoPromote, (x) => contract.setAutoPromotion(x)),
                 )}
-                {toggleRow('push', t('settings.advanced.push'), t('settings.advanced.push.help'), pushRendez, (v) =>
-                    void apply('push', v, pushRendez, setPushRendez, (x) => contract.setPushRendezvousEnabled(x)),
-                )}
-                {/* Records a preference and nothing else: the 3A gate it was
-                    written for is unwired (see core/abi/abi.go's note on
-                    experimentalFamiliesEnabled); the help text says so. */}
-                {toggleRow('experimental', t('settings.advanced.experimental'), t('settings.advanced.experimental.help'), expFamilies, (v) =>
-                    void apply('experimental', v, expFamilies, setExpFamilies, (x) => contract.setExperimentalFamiliesEnabled(x)),
-                )}
-                <div style={{ borderBottom: '1px solid var(--line-soft)', paddingBlock: '11px' }}>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{t('settings.advanced.masque')}</div>
-                    <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.4, marginBlock: '2px 8px' }}>
-                        {t('settings.advanced.masque.help')}
-                    </div>
-                    <Segmented<'' | 'h3' | 'h2' | 'h1'>
-                        dataButton="dev-masque"
-                        value={masque}
-                        items={[
-                            { value: '', label: t('settings.masque.auto') },
-                            { value: 'h3', label: 'h3' },
-                            { value: 'h2', label: 'h2' },
-                            { value: 'h1', label: 'h1' },
-                        ]}
-                        onChange={(v) => void apply('masque', v, masque, setMasque, (x) => contract.setMasqueSubmodeOverride(x))}
-                    />
-                    {fail('masque')}
-                </div>
-                {toggleRow('notif', t('settings.notifications.detailed'), t('settings.notifications.detailed.help'), detailedNotif, setDetailedNotif)}
+                {/* SETTINGS-dead: push rendezvous (nothing on this app
+                    delivers a push), the experimental gate (stored, read by
+                    nothing), the MASQUE sub-mode (stored, never read: CM-6)
+                    and "detailed notifications" (page state only) were
+                    switches that did nothing; they are gone. */}
                 <ListRow title={t('settings.engine_version')} subtitle={<span style={mono}>{version?.engineVersion || '—'}</span>} />
                 <ListRow
                     title={t('settings.about.wasm')}

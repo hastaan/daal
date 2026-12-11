@@ -82,9 +82,6 @@ function engine(over: Record<string, (...a: unknown[]) => Promise<unknown>> = {}
         wasmKillSwitchPubkey: async () => 'abcd',
         setAllowBulkCapable: async () => undefined,
         setAutoPromotion: async () => undefined,
-        setPushRendezvousEnabled: async () => undefined,
-        setExperimentalFamiliesEnabled: async () => undefined,
-        setMasqueSubmodeOverride: async () => undefined,
         subscriptionList: async () => [],
         subscriptionRefresh: async () => undefined,
         subscriptionRemove: async () => undefined,
@@ -217,14 +214,17 @@ describe('Settings → Advanced (C5.2)', () => {
         expect(btn(m.container, 'mode-normal')!.getAttribute('aria-selected')).toBe('true');
     });
 
-    it('developer tools: every switch kept, a refused one flips back and shows a line, and the card turns itself off', async () => {
+    it('developer tools: only switches that do something, a refused one flips back and shows a line, and the card turns itself off', async () => {
         setDeveloperMode(true);
         engine({ setAutoPromotion: async () => Promise.reject('no such setting') });
         const m = await rig.mount(<SettingsPage {...settingsProps} subPage="advanced" onSubPageChange={() => {}} />);
         const s = text(m.container);
-        for (const k of ['settings.network.bulk', 'settings.advanced.autopromote', 'settings.advanced.push', 'settings.advanced.experimental', 'settings.advanced.masque', 'settings.notifications.detailed', 'settings.engine_version', 'settings.about.wasm', 'settings.about.killswitch']) {
+        for (const k of ['settings.network.bulk', 'settings.advanced.autopromote', 'settings.engine_version', 'settings.about.wasm', 'settings.about.killswitch']) {
             expect(s, k).toContain(t(k));
         }
+        // SETTINGS-dead, CM-6: switches that did nothing are gone.
+        for (const id of ['dev-push', 'dev-experimental', 'dev-masque', 'dev-notif']) expect(btn(m.container, id), id).toBeNull();
+        expect(s).not.toContain('MASQUE');
         const ap = btn(m.container, 'dev-autopromote')!;
         expect(ap.getAttribute('aria-checked')).toBe('true');
         await rig.click(ap);

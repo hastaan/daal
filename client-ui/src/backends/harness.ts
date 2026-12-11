@@ -24,7 +24,6 @@ import type {
     PreviewedBundle,
     ProbeResult,
     PublisherTreeRow,
-    RedistributeResult,
     RouteDisplayRow,
     RouteHealthDisplayRow,
     SchedulerStatus,
@@ -112,7 +111,6 @@ function afterAttempt(m: Measured, carried: boolean, setupMs: number): Measured 
 }
 
 export class HarnessContract implements D2Contract {
-    private cellLabels = new Map<string, string>();
     // What the person did in this harness session, laid over the
     // scenario's canned connection: connect, connectAuto and disconnect
     // move a small state machine shaped like the engine's, so the main
@@ -538,9 +536,6 @@ export class HarnessContract implements D2Contract {
     }
     async lifecycleEvent(_t: LifecycleToken): Promise<void> { /* no-op */ }
     async applyCooldown(_r: string, _d: number, _why: string): Promise<void> { /* no-op */ }
-    async redistributeRoute(_r: string, _fp?: string): Promise<RedistributeResult> {
-        return { envelope: 'harness-envelope', raw: 'harness' };
-    }
     async setRouteBudget(_r: string, _tag: string): Promise<string> {
         return 'harness-budget-set';
     }
@@ -562,21 +557,13 @@ export class HarnessContract implements D2Contract {
         };
     }
 
-    async setRendezvousPriority(_order: string[]): Promise<void> { /* no-op */ }
-    async setPushRendezvousEnabled(_v: boolean): Promise<void> { /* no-op */ }
     async setAutoPromotion(_v: boolean): Promise<void> { /* no-op */ }
-    async setMasqueSubmodeOverride(_v: string): Promise<void> { /* no-op */ }
-    async setExperimentalFamiliesEnabled(_v: boolean): Promise<void> { /* no-op */ }
 
     async loadedWasmModules(): Promise<string[]> {
         return this.s.wasmModules ?? ['hello-https'];
     }
     async wasmKillSwitchPubkey(): Promise<string> {
         return this.s.wasmKillSwitchPubkey ?? 'a1b2c3d4e5f6'.repeat(4);
-    }
-
-    async revocationRefreshAll(_t: number): Promise<string> {
-        return '{"checked":3,"updated":0}';
     }
 
     async uriDetect(text: string): Promise<UriDetectResult> {
@@ -597,9 +584,9 @@ export class HarnessContract implements D2Contract {
         const routes = await this.availableRoutes();
         const subs = await this.subscriptionList();
         const skipped = await this.skippedFamilies();
-        return buildPublisherTree(routes, subs, skipped, (k) =>
-            this.cellLabels.get(k) ?? '',
-        );
+        // Cells carry no label: the in-memory label stub had no screen
+        // and no engine store behind it (T1).
+        return buildPublisherTree(routes, subs, skipped, () => '');
     }
 
     async skippedFamilies(): Promise<SkippedFamilyRow[]> {
@@ -608,14 +595,5 @@ export class HarnessContract implements D2Contract {
 
     async burnpressureVerdict(): Promise<BurnpressureVerdict> {
         return deriveBurnpressureVerdict(await this.skippedFamilies());
-    }
-
-    async cellLabelGet(cellIdFpHex: string): Promise<string> {
-        return this.cellLabels.get(cellIdFpHex) ?? '';
-    }
-
-    async cellLabelSet(cellIdFpHex: string, label: string): Promise<void> {
-        if (label) this.cellLabels.set(cellIdFpHex, label);
-        else this.cellLabels.delete(cellIdFpHex);
     }
 }

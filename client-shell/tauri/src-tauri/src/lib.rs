@@ -1093,13 +1093,6 @@ fn subscription_list(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn revocation_refresh_all(state: State<'_, AppState>, timeout_ms: i32) -> Result<String, String> {
-    cmdlog::logged("revocation_refresh_all", || {
-    cmd::revocation_refresh_all(&state, timeout_ms).map_err(|e| e.to_string())
-    })
-}
-
-#[tauri::command]
 fn start_sidecar(state: State<'_, AppState>) -> Result<(), String> {
     cmdlog::logged("start_sidecar", || cmd::start_sidecar(&state).map_err(|e| e.to_string()))
 }
@@ -1159,17 +1152,6 @@ fn stats_redacted(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn redistribute_route(
-    state: State<'_, AppState>,
-    route_id: String,
-    recipient_fp: String,
-) -> Result<String, String> {
-    cmdlog::logged("redistribute_route", || {
-    cmd::redistribute_route(&state, &route_id, &recipient_fp).map_err(|e| e.to_string())
-    })
-}
-
-#[tauri::command]
 fn set_route_budget(
     state: State<'_, AppState>,
     route_id: String,
@@ -1181,38 +1163,8 @@ fn set_route_budget(
 }
 
 #[tauri::command]
-fn set_rendezvous_priority(
-    state: State<'_, AppState>,
-    priority_json: String,
-) -> Result<(), String> {
-    cmdlog::logged("set_rendezvous_priority", || {
-    cmd::set_rendezvous_priority(&state, &priority_json).map_err(|e| e.to_string())
-    })
-}
-#[tauri::command]
-fn set_push_rendezvous_enabled(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
-    cmdlog::logged("set_push_rendezvous_enabled", || {
-    cmd::set_push_rendezvous_enabled(&state, enabled).map_err(|e| e.to_string())
-    })
-}
-#[tauri::command]
 fn set_auto_promotion(state: State<'_, AppState>, enabled: bool) {
     cmd::set_auto_promotion(&state, enabled)
-}
-#[tauri::command]
-fn set_masque_submode_override(state: State<'_, AppState>, submode: String) -> Result<(), String> {
-    cmdlog::logged("set_masque_submode_override", || {
-    cmd::set_masque_submode_override(&state, &submode).map_err(|e| e.to_string())
-    })
-}
-#[tauri::command]
-fn set_experimental_families_enabled(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
-    cmdlog::logged("set_experimental_families_enabled", || {
-    cmd::set_experimental_families_enabled(&state, enabled).map_err(|e| e.to_string())
-    })
 }
 
 // The bootstrap pointer layer is retired (LAD-3B, wave 1): no screen may
@@ -4516,7 +4468,6 @@ pub fn run() {
             route_delete,
             publisher_delete,
             subscription_list,
-            revocation_refresh_all,
             start_sidecar,
             stop_sidecar,
             heartbeat_tick,
@@ -4694,13 +4645,8 @@ pub fn run() {
             scheduler_status,
             scheduler_tick,
             stats_redacted,
-            redistribute_route,
             set_route_budget,
-            set_rendezvous_priority,
-            set_push_rendezvous_enabled,
             set_auto_promotion,
-            set_masque_submode_override,
-            set_experimental_families_enabled,
             bootstrap_status,
             uri_detect,
             uri_import,

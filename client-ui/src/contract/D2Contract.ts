@@ -656,12 +656,6 @@ export interface UriImportResult {
   raw: string;
 }
 
-export interface RedistributeResult {
-  envelope?: string;
-  error?: string;
-  raw: string;
-}
-
 export interface WasmModule {
   slug: string;
   sha256Prefix: string;
@@ -714,7 +708,6 @@ export interface D2Contract {
   panicWipe(): Promise<void>;
   exportDiagnostics(): Promise<string>;
   applyCooldown(routeId: string, durationMs: number, reason: string): Promise<void>;
-  redistributeRoute(routeId: string, recipientFp?: string): Promise<RedistributeResult>;
   setRouteBudget(routeId: string, budgetTag: string): Promise<string>;
 
   // ---- network probes
@@ -734,11 +727,9 @@ export interface D2Contract {
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles
-  setRendezvousPriority(order: string[]): Promise<void>;
-  setPushRendezvousEnabled(enabled: boolean): Promise<void>;
+  // (rendezvous order, push opt-in, MASQUE sub-mode and the experimental
+  // gate are engine/soak-rig verbs with no screen: CM-3, CM-6.)
   setAutoPromotion(enabled: boolean): Promise<void>;
-  setMasqueSubmodeOverride(submode: string): Promise<void>;
-  setExperimentalFamiliesEnabled(enabled: boolean): Promise<void>;
 
   // ---- wasm intro
   loadedWasmModules(): Promise<string[]>;
@@ -753,7 +744,6 @@ export interface D2Contract {
   /** Hard-delete a publisher and all its routes; resolves to the count removed. */
   publisherDelete(publisherId: string): Promise<number>;
   subscriptionRefresh(subscriptionId: string, timeoutMs: number): Promise<string>;
-  revocationRefreshAll(timeoutMs: number): Promise<string>;
 
   // ---- Connections page tree (D-2 redesign, FRP-14 follow-up)
   /** Publisher-rooted tree the new Network page renders. M1 implementations
@@ -766,10 +756,6 @@ export interface D2Contract {
   /** Auto-promotion verdict from burnpressure. M1 returns a deterministic
    *  no-promote stub when the engine ABI isn't wired yet. */
   burnpressureVerdict(): Promise<BurnpressureVerdict>;
-  /** Read a FRP-11 cell trust label. Returns empty string when unset.
-   *  M1 stubs this in memory; M5 plumbs it to the engine LabelStore. */
-  cellLabelGet(cellIdFpHex: string): Promise<string>;
-  cellLabelSet(cellIdFpHex: string, label: string): Promise<void>;
 
   // ---- bundle / publisher trust flow
   previewBundle(path: string): Promise<PreviewedBundle>;
