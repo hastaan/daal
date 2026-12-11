@@ -14,8 +14,8 @@ use tauri::{
 
 use crate::error::{Error, Result};
 use crate::models::{
-    ClipboardReadResponse, ClipboardWriteRequest, ClipboardWriteResponse, FieldProbeHost, ForgetResponse,
-    FieldProbeWatchRequest, OpenedResponse, SecureScreenRequest, SecureScreenResponse, VpnStartResponse,
+    ClipboardReadResponse, ClipboardWriteRequest, ClipboardWriteResponse, FieldProbeHost,
+    FieldProbeWatchRequest, ForgetResponse, OpenedResponse, SecureScreenRequest, SecureScreenResponse, VpnStartResponse,
     VpnStatusResponse, VpnStopResponse,
 };
 
