@@ -1059,7 +1059,8 @@ promises it is):
     `up_bps: number` over a value Go now sends as `null`, and its doc still
     described counters that had been deleted. Both corrected. (That wrapper
     has no caller — `backends/tauri.ts` invokes the command directly — which
-    is now stated in place; it is one of the CM-4 rows.)
+    is now stated in place; it is one of the CM-4 rows.) *2026-12-11
+    (wave 7 L5r): the dead wrapper is deleted (BRIDGE-TP).*
 
 ---
 
@@ -1463,7 +1464,10 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   name or "One way to connect" — `not_offered` is decided by an unsigned
   marker in the profile, so the file may pick the code and never the
   text. **Not verified:** on a phone (TW-4 e); nothing renders the page
-  in a test, the component is rendered to markup.
+  in a test, the component is rendered to markup. *2026-12-11 (wave 7 L5r):
+  `components/ImportResult.test.tsx` mounts the live result with mixed
+  left-out ways, person vs developer view; the dead
+  `UnavailableRoutes.tsx` is gone (TW-6-TEST).*
 - [x] **TW-7. A tap stops whatever is running** (CEN-5 remainder). On the
   Connection page and the Network page a route that is still being
   checked, or lost and being retried, now offers Cancel / Disconnect
@@ -1821,7 +1825,10 @@ first.)
   the system killed without telling the service would be reused;
   `src-tauri/src/lib.rs` command bodies are wrapped but not
   re-indented; `go build -tags gomobile ./abi` was already broken
-  (`share_gomobile.go`) and still is.
+  (`share_gomobile.go`) and still is. *2026-12-11 (wave 7 L5r): the notice is
+  said once per reset across launches (`store_recovered_id`, a hash of
+  the marker's time; PH-24a), and the extra summary fields live on
+  `ConnectionSummary` (PH-24b).*
 - [x] Routes still read "not measured yet" — telemetry, a later stage.
   *(Section 16: routes are measured per network and graded, MP-23 /
   MP-28; shown only while the service runs, MP-16.)*
@@ -2167,7 +2174,10 @@ Open:
 - [ ] **AC-25. A phone holding only experimental-family routes is told
   to choose by hand.** Whether automatic connect should use them when
   there is nothing else is a product decision.
-- [~] **AC-26. No page is rendered in a test** *Part done (checked
+- [x] **AC-26. No page is rendered in a test** *Done 2026-12-11 (wave 7 L5r):
+  `d2pages/connectionPage.page.test.tsx` mounts the Connection page with
+  the harness backend (tap, Cancel, Try again, the store-reset notice, the
+  Always-on nudge).* *Part done (checked
   2026-12-04): a small test DOM now exists (`client-ui/src/test/rig`,
   `test/miniDom`) and the Network page, the file sheet, the wizard and
   the publisher page are mounted and driven in tests
@@ -2256,8 +2266,9 @@ To check on the phone (build with the new `.so`, same signing key):
   back to automatic, cancel while trying. The home network blocks
   nothing; these need a network that does, or the checks in "To check
   on the phone" done by hand.
-- [ ] `route_summary` for a missing route was still asked once at launch
-  (one log line, not a loop).
+- [x] `route_summary` for a missing route was still asked once at launch
+  (one log line, not a loop). *2026-12-11 (wave 7 L5r): the Tauri backend reads
+  the route list before the first summary (AC-37-launch).*
 
 ## 16. Selection stage, second slice: measured routes and a race of two (2026-11-19)
 
@@ -2530,9 +2541,11 @@ Open:
   `captureAndPersist` rewrites the outgoing record from scratch and
   keeps only the route memory. Older than this wave; seen while fixing
   MP-7 and left as it was.
-- [ ] **MP-21. The grade of a way graded "slow" from old samples has no
+- [x] **MP-21. The grade of a way graded "slow" from old samples has no
   expiry in the sentence**: "Slow here." is said while the check of
   this moment is fine (MP-11 took the promise out, not the phrase).
+  *Done 2026-12-11 (wave 7 L5r): `lib/measured.ts` says it only when no check
+  of this moment says the way is fine.*
 - [ ] **MP-22. Farsi of `measure.*` and `auto.note.moved_faster`,
   `measure.connected.slow` needs a native reader** (as AC-41).
 - [ ] **MP-32. The first report on a new network may be late.** The
@@ -3926,7 +3939,8 @@ known limits are in `core/trust/owner_repair.go`.
   the Sony. The answer is "Your file is up to date.", with GitHub, Google
   and Other at "Works". "Works" means a note was opened and verified
   (`core/refresh/drill.go`). DNS says "Not tested here", and the screen
-  does not say why.
+  does not say why. **Done 2026-12-11 (wave 7 L5r)** (WALK-DNS-why): the reason
+  sits behind Details on the check's answer.
 - Check the Sony picked up the site-name change: superseded. The Sony's
   RT file was made again (R30) after the site-name step.
 
@@ -3950,8 +3964,11 @@ known limits are in `core/trust/owner_repair.go`.
 - F2. The new relay size defaults to CPX12 although CPX02 has the "Best
   value" badge.
 - F3. The way list re-orders while it is open, so a tap lands on the wrong
-  row.
+  row. **Done 2026-12-11 (wave 7 L5r)**: the list keeps the order it opened with
+  (`keepOrder` in `WayChooser.tsx`); new ways go at the end.
 - F4. Way rows don't name their relay; two relays' ways look the same.
+  **Done 2026-12-11 (wave 7 L5r)**: rows carry `relay_pack_id`; ways are grouped by pack and
+  named by the relay's own name, "· 2" when two relays share one.
 - F5. "Keep files working" shows the whole Google Apps Script URL, keys
   included.
 - F6. It says "Google is the only update address." while GitHub and DNS
@@ -3960,7 +3977,8 @@ known limits are in `core/trust/owner_repair.go`.
 - F8. After the switch, the standby toggle shows off while the row says
   "In use".
 - F9. The failed manual-way screen offers only "Automatic choice", with no
-  retry of the chosen way.
+  retry of the chosen way. **Done 2026-12-11 (wave 7 L5r)**: the recovery sheet offers
+  "Try this way again" when a way was picked.
 - F10. The Publisher list says "Not checked" while each relay page says
   "Working".
 - F11. "Connect with this file" ignores a way pinned with "Use only this
@@ -3974,7 +3992,9 @@ known limits are in `core/trust/owner_repair.go`.
 - F14. "Check for a new address" shows "Looking for a new address…" for
   about 12 s, then "No new address" for only 3.5 s (the toast default).
   That is easy to miss, and the walk writes nothing to the log. (First
-  written as "says nothing"; that was wrong.)
+  written as "says nothing"; that was wrong.) **UI part done 2026-12-11
+  (wave 7 L5r)**: "No new address at {time}" stays 8 s. Left: the shell
+  log line (lib.rs, with PH-24e).
 - F15. After the Cloudflare door goes "On", every person's row still says
   "Ready". Nothing tells the owner that files made before it lack the new
   way and that "Give a new file" is the only way to add it.
