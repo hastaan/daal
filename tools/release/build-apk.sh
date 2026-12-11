@@ -1017,10 +1017,14 @@ run_build() {
   setup_env
   local triples=""
   for t in $targets; do triples="$triples $(rust_triple "$t")"; done
-  # shellcheck disable=SC2086
-  check_tools $triples || die "tools are missing (above)"
+  # The key store is checked first: it needs only keytool, so a wrong or
+  # debug key is refused with its own reason even on a host without the
+  # Android SDK or NDK (the gate runs this self-test on such a host).
+  [ -x "$JAVA_HOME/bin/keytool" ] || die "keytool not found in JAVA_HOME ($JAVA_HOME/bin)"
   read_keystore_inputs
   check_keystore "$mode"
+  # shellcheck disable=SC2086
+  check_tools $triples || die "tools are missing (above)"
   check_version_and_tree "$mode"
   check_wordlists "$mode"
   if [ "$WORDS_TEST" = 1 ]; then
