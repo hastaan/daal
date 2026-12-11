@@ -882,7 +882,12 @@ Decisions D-P1 to D-P7, taken 2026-12-09; the design is
   (`relay_only_revoke`) names a person this phone's list does not
   hold, and no locked change makes such a person again. Changing a
   refresh address or the download address on the main thread reads as
-  not seen or as a removed address, the safe side.
+  not seen or as a removed address, the safe side. A person's plain
+  links (`share_links::recipient_share_links`, command
+  `wizard_recipient_share_links`, main thread) read `public_ip` and
+  `cover_sni` from the record with no lock and write nothing. Plain
+  links have no refresh path, so a move breaks them whenever they were
+  made, and the lock would not help (SHARE-LINKS-UNLOCKED).
 - The address rule removes one trailing dot before its checks, refuses
   an empty label, and refuses a name whose last label is all digits or
   starts with `0x` unless it is a plain dotted quad (review
