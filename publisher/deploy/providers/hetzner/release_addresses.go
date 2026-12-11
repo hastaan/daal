@@ -95,6 +95,34 @@ func plainReleaseError(err error) string {
 	return err.Error()
 }
 
+var _ provider.AddressLister = (*Provider)(nil)
+
+// RelayAddresses lists the addresses Hetzner routes to rec's server
+// (F19): its own IPv4 and every floating IP attached to it. Read-only.
+func (p *Provider) RelayAddresses(ctx context.Context, rec *provider.OperatorRecord) ([]net.IP, error) {
+	if rec == nil || rec.ServerID == "" {
+		return nil, errors.New("hetzner: record names no server")
+	}
+	srv, err := p.c.ServerByID(ctx, rec.ServerID)
+	if err != nil {
+		return nil, fmt.Errorf("hetzner: read server: %w", err)
+	}
+	var out []net.IP
+	if len(srv.PublicIP) > 0 {
+		out = append(out, srv.PublicIP)
+	}
+	fips, err := p.c.FloatingIPList(ctx)
+	if err != nil {
+		return out, fmt.Errorf("hetzner: list floating ips: %w", err)
+	}
+	for _, f := range fips {
+		if f != nil && f.ServerID == rec.ServerID && len(f.IP) > 0 {
+			out = append(out, f.IP)
+		}
+	}
+	return out, nil
+}
+
 var _ provider.ServerStater = (*Provider)(nil)
 
 // ServerState reports whether the record's server exists and runs

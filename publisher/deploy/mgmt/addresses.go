@@ -1,0 +1,440 @@
+package mgmt
+
+// F19: REACH THE RELAY ON ANY ADDRESS IT HAS.
+//
+// Every management call used to dial rec.PublicIP and nothing else.
+// After the standby switch that address is the old standby; when it
+// died (F18) nothing tried the server's own address, which still
+// answered, and a timeout was read as "your network address changed".
+//
+// This file collects the addresses the record knows (in use, standby,
+// the server's own IPv4), proves which one answers with a pinned TLS
+// handshake inside the one firewall window (Hetzner's rule matches the
+// source only, so one window covers every address of the server), and
+// tells a dead relay apart from a firewall that does not know the
+// caller's address.
+//
+// Rules that keep it safe:
+//   - choosing happens only while connecting: the probe is a bare TLS
+//     handshake, no request byte is written, so a signed call is never
+//     sent twice;
+//   - the handshake checks the pinned certificate, so an address that
+//     answers with another certificate is marked wrong_server and never
+//     receives a token;
+//   - a record with one known address makes no extra handshake.
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"daal/publisher/deploy/provider"
+)
+
+// Address roles.
+const (
+	RoleInUse    = "in_use"
+	RoleStandby  = "standby"
+	RoleServer   = "server"
+	RoleAttached = "attached"
+)
+
+// Per-address states for the management port and the data port.
+const (
+	AddrAnswers     = "answers"
+	AddrNoAnswer    = "no_answer"
+	AddrWrongServer = "wrong_server"
+	AddrNotChecked  = "not_checked"
+)
+
+// AddressState is one address of the relay as this run saw it. It is
+// the ONE per-address list (F18 and F19 share it): the management and
+// data probes from outside, joined with what the relay says about the
+// addresses it bound (/identity bound_addresses), when it says it.
+type AddressState struct {
+	IP   string `json:"ip"`
+	Role string `json:"role"`
+	// Mgmt is the pinned handshake on the management port.
+	Mgmt string `json:"mgmt"`
+	// Data is a TCP connect to the data port (443), when it was tried.
+	Data  string `json:"data,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Relay's own statement (F18), present only when it named this
+	// address in bound_addresses.
+	Bound          bool  `json:"bound,omitempty"`
+	OnInterface    *bool `json:"on_interface,omitempty"`
+	AcceptsLocally *bool `json:"accepts_locally,omitempty"`
+	LostCount      int   `json:"lost_count,omitempty"`
+	RestoredCount  int   `json:"restored_count,omitempty"`
+}
+
+// ErrRelayUnreachable: no address of the relay answered on any port.
+// Its text starts with the CLI's error code so the app can read it
+// from stderr wherever the verb prints it.
+var ErrRelayUnreachable = errors.New("E_RELAY_UNREACHABLE")
+
+// ErrCallerNotAllowed: the relay answers on its data port but not on
+// the management port. That fits a firewall rule opened for an address
+// that is no longer the caller's (E_HELPER_IP_STALE).
+var ErrCallerNotAllowed = errors.New("E_HELPER_IP_STALE")
+
+// reachError carries one of the two codes, a plain detail and the
+// transport error underneath.
+type reachError struct {
+	code   error
+	detail string
+	cause  error
+}
+
+func (e *reachError) Error() string {
+	if e.cause != nil {
+		return fmt.Sprintf("%s: %s: %v", e.code.Error(), e.detail, e.cause)
+	}
+	return fmt.Sprintf("%s: %s", e.code.Error(), e.detail)
+}
+
+func (e *reachError) Unwrap() []error {
+	if e.cause != nil {
+		return []error{e.code, e.cause}
+	}
+	return []error{e.code}
+}
+
+// Test seams.
+var (
+	// locateTimeout bounds each pinned handshake while locating.
+	locateTimeout = 5 * time.Second
+	// dataProbeTimeout bounds the TCP connect to the data port.
+	dataProbeTimeout = 3 * time.Second
+	// dataPort is where the relay serves people (vless-reality).
+	dataPort = 443
+	// probeData is the data-port probe. Tests replace it: they cannot
+	// listen on 443.
+	probeData = func(ctx context.Context, ip net.IP) error {
+		d := net.Dialer{Timeout: dataProbeTimeout}
+		c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(dataPort)))
+		if err != nil {
+			return err
+		}
+		_ = c.Close()
+		return nil
+	}
+)
+
+// reachOpts tunes which addresses a call may use.
+type reachOpts struct {
+	// exclude is never used to reach the relay (the address being
+	// bound or removed).
+	exclude net.IP
+	// only: reach the relay at rec.PublicIP and nowhere else (the
+	// standby-add check exists to prove one address answers).
+	only bool
+	// full: probe every address (health on "Check now"), not just
+	// until one answers.
+	full bool
+	// skipStandby: do not contact the standby (automatic health
+	// checks; a sealed standby stays unlinked for an operator inside).
+	skipStandby bool
+}
+
+type candidate struct {
+	ip   net.IP
+	role string
+}
+
+// usableAddr drops what can never be a relay's address.
+func usableAddr(ip net.IP) bool {
+	return len(ip) > 0 && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast()
+}
+
+// candidates lists the record's addresses in order: in use, standby,
+// server. Duplicates and the excluded address are dropped.
+func candidates(rec *provider.OperatorRecord, o reachOpts) []candidate {
+	var out []candidate
+	add := func(ip net.IP, role string) {
+		if !usableAddr(ip) {
+			return
+		}
+		if len(o.exclude) > 0 && ip.Equal(o.exclude) {
+			return
+		}
+		for _, c := range out {
+			if c.ip.Equal(ip) {
+				return
+			}
+		}
+		out = append(out, candidate{ip: append(net.IP(nil), ip...), role: role})
+	}
+	add(rec.PublicIP, RoleInUse)
+	if o.only {
+		return out
+	}
+	if rec.Standby != nil && !o.skipStandby {
+		add(rec.Standby.IP, RoleStandby)
+	}
+	add(rec.ServerIPv4, RoleServer)
+	return out
+}
+
+// pinnedHandshake does a TLS handshake with the client's pinned config
+// and closes the connection. No request byte is written.
+func (c *Client) pinnedHandshake(ctx context.Context, ip net.IP, port int) error {
+	if c.handshake != nil {
+		return c.handshake(ctx, ip, port)
+	}
+	if c.tlsConfig == nil {
+		return errors.New("mgmt: no TLS config")
+	}
+	hctx, cancel := context.WithTimeout(ctx, locateTimeout)
+	defer cancel()
+	d := tls.Dialer{NetDialer: &net.Dialer{}, Config: c.tlsConfig.Clone()}
+	conn, err := d.DialContext(hctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+type probeResult struct {
+	i   int
+	err error
+}
+
+// probeAll runs the pinned handshake on cands[from:] at once and
+// records the states. It returns the index of the best answering
+// address (lowest index), or -1.
+func (c *Client) probeAll(ctx context.Context, port int, cands []candidate, states []AddressState, from int, waitAll bool) int {
+	n := len(cands) - from
+	if n <= 0 {
+		return -1
+	}
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch := make(chan probeResult, n)
+	for i := from; i < len(cands); i++ {
+		go func(i int) {
+			ch <- probeResult{i: i, err: c.pinnedHandshake(pctx, cands[i].ip, port)}
+		}(i)
+	}
+	best := -1
+	done := make([]bool, len(cands))
+	for k := 0; k < n; k++ {
+		r := <-ch
+		done[r.i] = true
+		setMgmtState(&states[r.i], r.err)
+		if r.err == nil && (best == -1 || r.i < best) {
+			best = r.i
+		}
+		if waitAll || best == -1 {
+			continue
+		}
+		// Stop once every address ranked above the best has finished.
+		settled := true
+		for j := from; j < best; j++ {
+			if !done[j] {
+				settled = false
+				break
+			}
+		}
+		if settled {
+			break
+		}
+	}
+	return best
+}
+
+func setMgmtState(s *AddressState, err error) {
+	switch {
+	case err == nil:
+		s.Mgmt, s.Error = AddrAnswers, ""
+	case errors.Is(err, ErrFingerprintMismatch):
+		s.Mgmt, s.Error = AddrWrongServer, err.Error()
+	default:
+		s.Mgmt, s.Error = AddrNoAnswer, err.Error()
+	}
+}
+
+// locate picks the address this run reaches the relay on. It sets
+// c.route and c.states. A record with one known address (and no
+// provider lookup to make) is left alone: c.route stays empty and the
+// request dials rec.PublicIP as before.
+//
+// It returns an error only when it has proved that no address answers
+// on the management port; the error is ErrCallerNotAllowed or
+// ErrRelayUnreachable (see classifyUnreached).
+func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, o reachOpts) error {
+	cands := candidates(rec, o)
+	c.states = nil
+	c.route = nil
+	if len(cands) == 0 {
+		if len(o.exclude) > 0 && len(rec.PublicIP) > 0 {
+			return errors.New("mgmt: no address to reach the relay on other than the one being changed")
+		}
+		return nil
+	}
+	if len(cands) == 1 && !o.full {
+		// One known address: no extra handshake. When it is not
+		// rec.PublicIP (that one is excluded), the call goes there.
+		if !cands[0].ip.Equal(rec.PublicIP) {
+			c.route = cands[0].ip
+		}
+		return nil
+	}
+	states := make([]AddressState, len(cands))
+	for i, cand := range cands {
+		states[i] = AddressState{IP: cand.ip.String(), Role: cand.role, Mgmt: AddrNotChecked}
+	}
+	best := -1
+	if len(cands) > 0 {
+		if o.full {
+			best = c.probeAll(ctx, rec.MgmtPort, cands, states, 0, true)
+		} else {
+			// The in-use address first and alone: when it answers, no
+			// other address is contacted (the standby stays quiet).
+			err := c.pinnedHandshake(ctx, cands[0].ip, rec.MgmtPort)
+			setMgmtState(&states[0], err)
+			if err == nil {
+				best = 0
+			} else {
+				best = c.probeAll(ctx, rec.MgmtPort, cands, states, 1, false)
+			}
+		}
+	}
+	// Nothing on the record answered: ask the hosting company which
+	// addresses it routes to the server, and try the new ones.
+	if best == -1 && !o.only && prov != nil {
+		if lister, ok := prov.(provider.AddressLister); ok {
+			if ips, err := lister.RelayAddresses(ctx, rec); err == nil {
+				from := len(cands)
+				for _, ip := range ips {
+					if !usableAddr(ip) || (len(o.exclude) > 0 && ip.Equal(o.exclude)) {
+						continue
+					}
+					dup := false
+					for _, cand := range cands {
+						if cand.ip.Equal(ip) {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						cands = append(cands, candidate{ip: append(net.IP(nil), ip...), role: RoleAttached})
+						states = append(states, AddressState{IP: ip.String(), Role: RoleAttached, Mgmt: AddrNotChecked})
+					}
+				}
+				best = c.probeAll(ctx, rec.MgmtPort, cands, states, from, o.full)
+			}
+		}
+	}
+	c.states = states
+	if best >= 0 {
+		c.route = cands[best].ip
+		return nil
+	}
+	return c.classifyUnreached(ctx, cands, states, nil)
+}
+
+// classifyUnreached probes the data port of every address that did not
+// answer on the management port and says which of the two it is:
+// something answers on 443 (the relay lives; the firewall does not let
+// this caller in) or nothing answers at all. cause is the transport
+// error a call failed with, when there was one.
+func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, states []AddressState, cause error) error {
+	var wg sync.WaitGroup
+	data := make([]error, len(cands))
+	for i := range cands {
+		if states[i].Mgmt == AddrWrongServer {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			data[i] = probeData(ctx, cands[i].ip)
+		}(i)
+	}
+	wg.Wait()
+	alive := false
+	for i := range cands {
+		if states[i].Mgmt == AddrWrongServer {
+			continue
+		}
+		if data[i] == nil {
+			states[i].Data = AddrAnswers
+			alive = true
+		} else {
+			states[i].Data = AddrNoAnswer
+		}
+	}
+	if alive {
+		return &reachError{code: ErrCallerNotAllowed,
+			detail: "the relay answers people but not on its management port; this network's address may not be the one the firewall was opened for",
+			cause:  cause}
+	}
+	return &reachError{code: ErrRelayUnreachable,
+		detail: "no address of the relay answered", cause: cause}
+}
+
+// reachFailure turns a call's transport error into a typed one. Other
+// errors (an HTTP status, a refusal, a parse error) are returned as
+// they are: the relay answered.
+func (c *Client) reachFailure(ctx context.Context, rec *provider.OperatorRecord, o reachOpts, err error) error {
+	if !isTransportFailure(err) {
+		return err
+	}
+	var re *reachError
+	if errors.As(err, &re) {
+		return err
+	}
+	if len(c.states) > 0 && c.route == nil {
+		// locate already classified; it would have returned.
+		return err
+	}
+	var cands []candidate
+	var states []AddressState
+	if len(c.route) > 0 {
+		cands = []candidate{{ip: c.route, role: RoleInUse}}
+	} else {
+		cands = candidates(rec, reachOpts{exclude: o.exclude, only: true})
+	}
+	states = make([]AddressState, len(cands))
+	for i := range cands {
+		states[i] = AddressState{IP: cands[i].ip.String(), Role: cands[i].role, Mgmt: AddrNoAnswer}
+	}
+	if len(cands) == 0 {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dataProbeTimeout+time.Second)
+	defer cancel()
+	return c.classifyUnreached(cctx, cands, states, err)
+}
+
+// isTransportFailure: the call got no answer at all (refused, reset,
+// timed out). Not a refusal, a status, a wrong certificate or the
+// caller giving up.
+func isTransportFailure(err error) bool {
+	if err == nil || errors.Is(err, ErrFingerprintMismatch) || errors.Is(err, context.Canceled) || HTTPStatus(err) != 0 {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// Route is the address this client reaches the relay on, when locate
+// chose one; nil means rec.PublicIP.
+func (c *Client) Route() net.IP { return c.route }
+
+// AddressStates is the per-address picture locate left, or nil when it
+// did not run (one known address).
+func (c *Client) AddressStates() []AddressState { return c.states }

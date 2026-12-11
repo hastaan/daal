@@ -265,9 +265,22 @@ func (p *Provider) AssignFloatingIP(ctx context.Context, rec *provider.OperatorR
 		fip = after
 	}
 
+	keepServerIPv4(rec)
 	rec.FloatingIPID = fipID
 	adoptPublicIP(rec, fip.IP)
 	return nil
+}
+
+// keepServerIPv4 remembers the server's own address before the record
+// moves onto a floating IP (F19): when the record is still on it
+// (FloatingIPID empty), PublicIP IS the server's own IPv4.
+func keepServerIPv4(rec *provider.OperatorRecord) {
+	if rec == nil || len(rec.ServerIPv4) > 0 || rec.FloatingIPID != "" || len(rec.PublicIP) == 0 {
+		return
+	}
+	if v4 := rec.PublicIP.To4(); v4 != nil {
+		rec.ServerIPv4 = append(net.IP(nil), v4...)
+	}
 }
 
 // UnassignFloatingIP detaches the recorded floating IP and puts the
@@ -307,6 +320,9 @@ func (p *Provider) UnassignFloatingIP(ctx context.Context, rec *provider.Operato
 	}
 	rec.FloatingIPID = ""
 	adoptPublicIP(rec, srv.PublicIP)
+	if v4 := srv.PublicIP.To4(); v4 != nil {
+		rec.ServerIPv4 = append(net.IP(nil), v4...)
+	}
 	return nil
 }
 

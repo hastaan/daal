@@ -293,6 +293,7 @@ func (p *Provider) PromoteStandby(ctx context.Context, rec *provider.OperatorRec
 	}
 	priorFIPID = rec.FloatingIPID
 	priorIP = append(net.IP(nil), rec.PublicIP...)
+	keepServerIPv4(rec)
 	rec.FloatingIPID = f.ID
 	adoptPublicIP(rec, f.IP.To4())
 	rec.Standby = nil

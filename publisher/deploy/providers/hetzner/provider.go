@@ -1376,6 +1376,7 @@ func (p *Provider) recordFromServer(s *ServerInfo, opts provider.ProvisionOpts) 
 		Region:          region,
 		PublicIP:        s.PublicIP,
 		PublicIPv6:      s.PublicIPv6,
+		ServerIPv4:      s.PublicIP.To4(),
 		ToolboxProfile:  opts.ToolboxProfile,
 		PublisherPubKey: opts.PublisherPubKey,
 		Candidates:      cands,

@@ -499,6 +499,9 @@ func runStandbyAdd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	env.step("standby_checking", "checking the relay answers on the standby", nil)
 	ctrl := *rec
 	ctrl.PublicIP = append(net.IP(nil), sbIP...)
+	// Only the standby: no fallback to another address (F19), or a
+	// standby that does not answer would pass this check.
+	ctrl.Standby, ctrl.ServerIPv4 = nil, nil
 	if _, err := l3BoxCapabilities(ctx, env.p, &ctrl, env.helperIP); err != nil {
 		return fail(1, "standby add: the relay's management key could not be checked over %s: %v", sbIP, err)
 	}
