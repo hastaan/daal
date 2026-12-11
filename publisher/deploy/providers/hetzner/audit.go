@@ -264,12 +264,47 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 	}
 
 	p.auditServers(audit, servers, claims)
-	p.auditFloatingIPs(ctx, audit, byName, claims)
-	p.auditSSHKeys(ctx, audit, byName)
+	alive := aliveRelays(byName, byID, claims)
+	p.auditFloatingIPs(ctx, audit, alive, claims)
+	p.auditSSHKeys(ctx, audit, alive)
 	p.auditFirewalls(ctx, audit, byID)
 
 	audit.Sort()
 	return audit, nil
+}
+
+// aliveRelays maps a relay name to a running server that stands behind
+// it (W3-12). The derived NAME alone is not proof: a server reused
+// through "choose an existing server" keeps its old name while the
+// record gets a fresh publisher key, so a name lookup says "gone" for a
+// relay that is running. A relay is alive when any of these holds:
+//
+//   - a server carries its derived name (the old proof),
+//   - a server carries its daal-relay label,
+//   - a record for it names a server id that exists (proof by id).
+func aliveRelays(byName, byID map[string]*ServerInfo, claims recordClaims) map[string]*ServerInfo {
+	alive := map[string]*ServerInfo{}
+	for name, s := range byName {
+		alive[name] = s
+	}
+	for _, s := range byID {
+		if r, ok := markedRelay(s.Labels); ok {
+			if _, have := alive[r]; !have {
+				alive[r] = s
+			}
+		}
+	}
+	for relay, rec := range claims.relays {
+		if rec == nil || rec.ServerID == "" {
+			continue
+		}
+		if s, ok := byID[rec.ServerID]; ok {
+			if _, have := alive[relay]; !have {
+				alive[relay] = s
+			}
+		}
+	}
+	return alive
 }
 
 func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerInfo, claims recordClaims) {
@@ -427,8 +462,9 @@ func (p *Provider) auditSSHKeys(ctx context.Context, audit *provider.AccountAudi
 			res.Reason = "the server list could not be read, so there is no way to tell whether the relay this key provisioned is still running"
 			res.Hint = "re-run the audit; Hetzner console → Security → SSH keys → " + k.Name
 		case byName[relay] != nil:
-			// Liveness proof, identical to sweepEphemeralKeys': the
-			// relay this key built is still running, so the key is not
+			// Liveness proof, as in sweepEphemeralKeys: the relay this
+			// key built is still running (by name, label or the
+			// record's server id; see aliveRelays), so the key is not
 			// ours to remove.
 			res.Verdict = provider.VerdictInUse
 			res.Reason = fmt.Sprintf("relay %s is still running, so its one-shot provisioning key is left in place", relay)

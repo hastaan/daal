@@ -119,12 +119,34 @@ func (l *liveClient) ServerDelete(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("invalid server id %q: %w", id, err)
 	}
-	_, _, err = l.c.Server.DeleteWithResult(ctx, &hcloud.Server{ID: idInt})
+	res, _, err := l.c.Server.DeleteWithResult(ctx, &hcloud.Server{ID: idInt})
 	if hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
 		return nil // idempotent
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// WAIT FOR THE DELETE ACTION (F20). Hetzner detaches the server's
+	// floating IPs while delete_server runs and locks them meanwhile.
+	// Returning as soon as the API accepted the delete let the release
+	// step that follows (ReleaseRelayAddresses) hit "locked" and leave
+	// the address reserved and billing. A wait that fails is returned
+	// wrapped: Decommission still asks serverProvablyGone before it
+	// calls the server kept.
+	if res.Action == nil {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, serverDeleteSettleTimeout)
+	defer cancel()
+	if err := l.c.Action.WaitFor(wctx, res.Action); err != nil {
+		return fmt.Errorf("waiting for server %s to be deleted: %w", id, err)
+	}
+	return nil
 }
+
+// serverDeleteSettleTimeout bounds the wait for Hetzner's delete_server
+// action. It usually takes a few seconds.
+const serverDeleteSettleTimeout = 120 * time.Second
 
 func (l *liveClient) ServerTypePrice(ctx context.Context, region, serverType string) (float64, float64, error) {
 	st, _, err := l.c.ServerType.GetByName(ctx, serverType)
@@ -236,11 +258,52 @@ func (l *liveClient) FloatingIPDelete(ctx context.Context, fipID string) error {
 	if err != nil {
 		return fmt.Errorf("invalid floating-ip id %q: %w", fipID, err)
 	}
-	_, err = l.c.FloatingIP.Delete(ctx, &hcloud.FloatingIP{ID: fipInt})
-	if hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
+	// RETRY WHILE LOCKED (F20). Hetzner locks a floating IP while an
+	// action against it runs (a server delete detaching it, an
+	// unassign). The delete is refused with "locked" or "conflict"
+	// meanwhile; one try made a relay delete leave its address
+	// billing. Retry with a pause, bounded, honouring ctx. An address
+	// that disappears between tries is released.
+	deadline := fipDeleteNow().Add(fipDeleteRetryLimit)
+	pause := fipDeleteFirstPause
+	for {
+		_, err = l.c.FloatingIP.Delete(ctx, &hcloud.FloatingIP{ID: fipInt})
+		if err == nil || hcloud.IsError(err, hcloud.ErrorCodeNotFound) {
+			return nil
+		}
+		if !hcloud.IsError(err, hcloud.ErrorCodeLocked) && !hcloud.IsError(err, hcloud.ErrorCodeConflict) {
+			return err
+		}
+		if !fipDeleteNow().Add(pause).Before(deadline) {
+			return fmt.Errorf("the hosting company was still busy with this address (locked) after %s: %w", fipDeleteRetryLimit, err)
+		}
+		if serr := fipDeleteSleep(ctx, pause); serr != nil {
+			return fmt.Errorf("%w (stopped waiting: %v)", err, serr)
+		}
+		if pause < 8*time.Second {
+			pause *= 2
+		}
+	}
+}
+
+// Floating-IP delete retry knobs; package vars so tests run instantly.
+var (
+	fipDeleteRetryLimit = 60 * time.Second
+	fipDeleteFirstPause = 2 * time.Second
+	fipDeleteNow        = time.Now
+	fipDeleteSleep      = sleepCtx
+)
+
+// sleepCtx waits d or until ctx ends.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
 		return nil
 	}
-	return err
 }
 
 // FloatingIPByID resolves an id to an address + home location + current

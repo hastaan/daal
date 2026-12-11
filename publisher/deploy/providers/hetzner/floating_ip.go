@@ -162,6 +162,19 @@ func (p *Provider) ReleaseFloatingIP(ctx context.Context, rec *provider.Operator
 	return true, nil
 }
 
+// FloatingIPAddress reads the address Hetzner gives for fipID
+// (KEPT-ID-CHECK). found=false when the id does not exist. Read-only.
+func (p *Provider) FloatingIPAddress(ctx context.Context, fipID string) (net.IP, bool, error) {
+	fip, err := p.c.FloatingIPByID(ctx, fipID)
+	switch {
+	case errors.Is(err, errFloatingIPNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("hetzner: read floating ip %s: %w", fipID, err)
+	}
+	return fip.IP, true, nil
+}
+
 // ownsFloatingIP reports whether daal-deploy created this address FOR
 // THIS RELAY. Label match only — never a name prefix, for the same
 // reason ownsEphemeralKey refuses one.

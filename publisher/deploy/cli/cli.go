@@ -1056,32 +1056,60 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 		if a.Code == provider.AddrReleaseFailed {
 			failed = true
 		}
-		if a.ID != "" && a.Code != provider.AddrReleaseFailed {
+		// Any outcome for an id, release_failed included, speaks for
+		// that address (F20): the decommission's "stays reserved"
+		// sentence must not sit next to it, and the row carries the
+		// provider's own text instead.
+		if a.ID != "" {
 			handled[a.ID] = true
+		}
+	}
+	for _, a := range addrs {
+		if a.Code != provider.AddrReleaseFailed || a.Error == "" {
+			continue
+		}
+		who := a.IP
+		if who == "" {
+			who = a.ID
+		}
+		if who == "" {
+			rep.Warnf("an address could not be given back: %s", a.Error)
+		} else {
+			rep.Warnf("address %s could not be given back: %s", who, a.Error)
 		}
 	}
 	// The decommission's own words about rec.FloatingIPID ("stays
 	// reserved and keeps billing ... run ...") are superseded by the
 	// outcome above whenever that address was handled.
-	if rec.FloatingIPID != "" && handled[rec.FloatingIPID] {
-		kept := rep.Warnings[:0]
-		for _, w := range rep.Warnings {
-			if strings.Contains(w, rec.FloatingIPID) && (strings.Contains(w, "floating IP") || strings.Contains(w, "reserved IP")) {
-				continue
-			}
-			kept = append(kept, w)
-		}
-		rep.Warnings = kept
+	recIDs := []string{rec.FloatingIPID}
+	if rec.Standby != nil {
+		recIDs = append(recIDs, rec.Standby.FloatingIPID)
 	}
-	if rec.FloatingIPID != "" && released[rec.FloatingIPID] {
-		pres := rep.Preserved[:0]
-		for _, r := range rep.Preserved {
-			if r == "floating-ip:"+rec.FloatingIPID || r == "reserved-ip:"+rec.FloatingIPID {
-				continue
-			}
-			pres = append(pres, r)
+	for _, id := range recIDs {
+		if id == "" {
+			continue
 		}
-		rep.Preserved = pres
+		if handled[id] {
+			kept := rep.Warnings[:0]
+			for _, w := range rep.Warnings {
+				if strings.Contains(w, id) && (strings.Contains(w, "floating IP") || strings.Contains(w, "reserved IP")) &&
+					!strings.Contains(w, "could not be given back") {
+					continue
+				}
+				kept = append(kept, w)
+			}
+			rep.Warnings = kept
+		}
+		if released[id] {
+			pres := rep.Preserved[:0]
+			for _, r := range rep.Preserved {
+				if r == "floating-ip:"+id || r == "reserved-ip:"+id {
+					continue
+				}
+				pres = append(pres, r)
+			}
+			rep.Preserved = pres
+		}
 	}
 	return failed
 }
@@ -1140,6 +1168,14 @@ func runPricing(ctx context.Context, args []string, stdout, stderr io.Writer) in
 type floatingIPReserver interface {
 	CreateFloatingIP(ctx context.Context, rec *provider.OperatorRecord) (string, net.IP, error)
 	ReleaseFloatingIP(ctx context.Context, rec *provider.OperatorRecord, fipID string) (bool, error)
+}
+
+// floatingIPAddressReader reads the address the provider gives for a
+// floating-IP id (KEPT-ID-CHECK). found=false means the id does not
+// exist on the account. Optional: an adapter without it keeps the old
+// trust in the stored pair.
+type floatingIPAddressReader interface {
+	FloatingIPAddress(ctx context.Context, fipID string) (ip net.IP, found bool, err error)
 }
 
 // l3ProbePort/l3ProbeTimeout bound the post-swap reachability probe. 443 is
@@ -1640,6 +1676,34 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	if msg := releaseInUse(rec, id, releasedAddr); msg != "" {
 		fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: %s; nothing was changed\n", msg)
 		return 2
+	}
+	// KEPT-ID-CHECK. The pair (id, address) comes from the caller or the
+	// record; the app stores it when it keeps an old address after a
+	// move. Read the address the hosting company gives for that id
+	// before anything is changed: a wrong pair would make the relay drop
+	// one address while another one is given back.
+	if rd, ok := p.(floatingIPAddressReader); ok {
+		got, found, rerr := rd.FloatingIPAddress(ctx, id)
+		switch {
+		case rerr != nil:
+			fmt.Fprintf(stderr, "floating-ip release: could not read floating IP %s from the provider: %v; nothing was changed\n", id, rerr)
+			return 1
+		case !found:
+			// Already gone from the account. The release below is then
+			// a no-op on the provider side, as before.
+		default:
+			if len(releasedAddr) > 0 && !got.Equal(releasedAddr) {
+				fmt.Fprintf(stderr, "E_ADDRESS_MISMATCH: floating IP %s has a different address at the provider than the one given; nothing was changed\n", id)
+				return 2
+			}
+			if msg := releaseInUse(rec, id, got); msg != "" {
+				fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: %s; nothing was changed\n", msg)
+				return 2
+			}
+			if len(releasedAddr) == 0 {
+				releasedAddr = got
+			}
+		}
 	}
 	if len(releasedAddr) == 0 && !*skipUnbind {
 		fmt.Fprintf(stderr, "floating-ip release: floating IP %s is not the address this record names, so its address is not "+
