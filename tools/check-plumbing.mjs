@@ -173,6 +173,12 @@ const UNINVOKED_ALLOWLIST = new Map([
         'appear — a scheduler driven from the UI would stop the moment the ' +
         'window closed, which is the bug, not the fix.',
     ],
+    ...['platform_open_vpn_settings', 'platform_open_battery_settings'].map((c) => [
+        c,
+        'F17-D, wave 7: the native half landed in lane L1; the Home nudge ' +
+        'that calls it (bridge openVpnSettings / openBatterySettings) is lane ' +
+        'L5. Delete this entry when that lane merges.',
+    ]),
 ]);
 
 // ---- 5. desktop-core wrappers reached by a Tauri command ----
