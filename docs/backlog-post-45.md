@@ -3913,17 +3913,25 @@ known limits are in `core/trust/owner_repair.go`.
   way, "WebSocket TLS · Cloudflare". "Connect only with this way" connects
   and exits at the relay's address. The phone's only HTTPS peer is a
   Cloudflare edge address (104.16.0.1), with no direct socket to the relay.
+- Read one full note (2026-12-11), through the RT card's "Update test" on
+  the Sony. The answer is "Your file is up to date.", with GitHub, Google
+  and Other at "Works". "Works" means a note was opened and verified
+  (`core/refresh/drill.go`). DNS says "Not tested here", and the screen
+  does not say why.
+- Check the Sony picked up the site-name change: superseded. The Sony's
+  RT file was made again (R30) after the site-name step.
 
 **Still open from 6.8**
 - Block the first address for one phone and see it recover by itself. The
   relay has no SSH, and a Hetzner firewall is per server (inbound rules
   match the source only), so it would block the standby too. This needs a
   block on the home router, or the phone on another network.
-- Read one full note.
 - Change the address on the same server and see the phones follow. This
   rents a new address, so it needs the owner's OK.
 - Give the old address back once the card says it is safe.
-- Check the Sony picked up the site-name change.
+- A cold R26 (the code typed on a phone that does not hold the standby
+  key). It can't be done on this relay: every file made now carries the
+  standby, so it needs a file made before the standby is turned on.
 
 **Findings (UI honesty and wording; none of them block)**
 - F1. Relay health Details shows raw lines such as `limit:
@@ -3952,14 +3960,29 @@ known limits are in `core/trust/owner_repair.go`.
 - F13. "Hide behind Cloudflare" starts "Setting up…" at the first tap.
   There is no confirm step, although the row names a cost and the switch
   changes a real Cloudflare zone.
-- F14. "Check for a new address" that finds nothing says nothing, and
-  logs nothing. The person can't tell that it ran.
+- F14. "Check for a new address" shows "Looking for a new address…" for
+  about 12 s, then "No new address" for only 3.5 s (the toast default).
+  That is easy to miss, and the walk writes nothing to the log. (First
+  written as "says nothing"; that was wrong.)
 - F15. After the Cloudflare door goes "On", every person's row still says
   "Ready". Nothing tells the owner that files made before it lack the new
   way and that "Give a new file" is the only way to add it.
 - F16. "Save to phone" gives back the stored file, byte for byte. Only
   "Give a new file" makes one with the new way, and that also stops the
   old file.
+- F17 (resilience, the most important finding of the walk). When the Play
+  Store updates Android System WebView, Android force-stops every app that
+  uses it, Daal included (exit-info on the Sony, 2026-12-11 01:02: "stop
+  org.daal.desktop due to installPackageLI" of `com.google.android.webview`).
+  The tunnel goes down with the process, and nothing brings it back until
+  the person opens the app. Reproduced: connected, `am force-stop`, then at
+  +5, +30 and +90 s no process and no VPN; the phone's traffic left from
+  the home address. The VPN service runs in the app's main process, which
+  also loads WebView (the plugin's `AndroidManifest.xml`). The service's
+  system-start path (`DaalVpnService.onStartCommand`, the `else` branch)
+  stops when the engine is not loaded, and the engine is loaded only by
+  the activity. So even Android's "Always-on VPN" could not reconnect
+  without the app's screen.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
