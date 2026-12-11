@@ -76,9 +76,9 @@ describe('Android: no engine call on the service main thread', () => {
         expect(kt.match(/checkedConnectAuto\(/g)).toHaveLength(2);
         const start = body(kt, 'private fun start(', nextFun);
         expect(start).toContain('override fun connectAuto() = checkedConnectAuto(gen)');
-        expect(start).toContain('sequence.runAuto(reconnect)');
+        expect(start).toContain('sequence.runAuto(reconnect, origin)');
         // start() itself has one caller, inside beginStart's control.execute.
-        expect(kt.match(/[^.\w]start\(routeId, gen, reconnect\)/g)).toHaveLength(1);
+        expect(kt.match(/[^.\w]start\(routeId, gen, reconnect, origin\)/g)).toHaveLength(1);
         expect((kt.match(/[^.\w]start\(/g) ?? []).length).toBe(2); // definition + that call
     });
 
@@ -110,7 +110,7 @@ describe('Android: no engine call on the service main thread', () => {
         const exec = begin.indexOf('control.execute');
         expect(exec).toBeGreaterThanOrEqual(0);
         const before = begin.slice(0, exec);
-        expect(begin.indexOf('start(routeId, gen, reconnect)')).toBeGreaterThan(exec);
+        expect(begin.indexOf('start(routeId, gen, reconnect, origin)')).toBeGreaterThan(exec);
         expect(before).not.toMatch(/[^.\w]start\(/);
         expect(before).not.toContain('teardownEngine(');
         for (const call of ['DaalCoreBridge.', 'setRoute(', 'connectAuto(', 'setTunFd(', 'clearTunFd(', 'setTunnelRefresh(', 'establishTun(']) {
