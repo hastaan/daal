@@ -808,7 +808,16 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
                     firewall_deleted: false,
                     local_removed: false,
                     warnings: ['hetzner: delete firewall 4411: resource in use'],
-                    addresses: [{ id: '81234', ip: '203.0.113.24', released: false, code: 'release_failed' }],
+                    // F20: the provider's own words, under Details.
+                    addresses: [
+                        {
+                            id: '81234',
+                            ip: '203.0.113.24',
+                            released: false,
+                            code: 'release_failed',
+                            error: 'the hosting company was still busy with this address (locked) after 1m0s: hcloud: floating IP is locked (locked)',
+                        },
+                    ],
                     retry_needed: true,
                 };
             }
