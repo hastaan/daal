@@ -386,7 +386,6 @@ func TestProveSubject_SlowPathConnectsSlowInsteadOfFailing(t *testing.T) {
 // a failure in attempts × attempt_timeout. Nothing was seen moving, so
 // there is no long attempt to wait through.
 func TestProveSubject_SwallowedHelloGetsNoLongAttempt(t *testing.T) {
-	skipMuxUnderRace(t)
 	sub, cancel := startTestSubject(t, fmt.Sprintf(muxedTrojan, silentRelay(t)))
 	defer closeInstance(sub.inst, cancel)
 	cfg := ProofConfig{Targets: []string{"192.0.2.1:443", "192.0.2.2:443"},

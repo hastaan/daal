@@ -241,7 +241,6 @@ const plainVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid"
 // (timeoutPhaseIsUnknown). Without the reach check this test gets
 // tcp_connect_timeout.
 func TestProveInstance_SwallowedHelloIsNotADeadAddress(t *testing.T) {
-	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, kind, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	defer closeInstance(inst, cancel)
@@ -267,7 +266,6 @@ func TestProveInstance_SwallowedHelloIsNotADeadAddress(t *testing.T) {
 // instance's context first ends the dial at once; closeInstance does
 // that. Remove the cancel and this takes seconds.
 func TestCloseInstance_DoesNotWaitForADialToADeadRelay(t *testing.T) {
-	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, _, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	in := pendingRefreshInletForTest()

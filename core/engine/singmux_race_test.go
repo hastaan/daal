@@ -5,19 +5,26 @@ import (
 	"testing"
 )
 
-// skipMuxUnderRace skips a test that dials a multiplexed (h2mux)
-// outbound when it runs under the race detector (backlog MP-41,
-// RACE-SINGMUX). Under `-race -tags singbox` a data race fires that was
-// put down to the upstream sing-mux library; which test trips it, and
-// so whether it is really theirs, is not yet known (MP-41 stays open
-// until a `DAAL_RACE_SINGMUX=1 go test -race -tags singbox ./engine/`
-// run names it). Only tests whose point IS the multiplexed path use
-// this skip; the engine's concurrency tests (the side probes) dial a
-// plain outbound under -race instead (muxUnlessRace), so they still run
-// with the race detector on.
+// skipMuxUnderRace skips a test whose relay answers a multiplexed
+// (h2mux) outbound when it runs under the race detector (backlog MP-41,
+// RACE-SINGMUX). The race is upstream, in sing-mux v0.3.4
+// h2mux_conn.go: httpConn.Read checks c.reader (line 45) with no lock
+// while the stream's RoundTrip goroutine (h2mux.go:219-228) writes it
+// in setup (line 39). It needs a stream that was opened on a session
+// that came up, so only a test whose relay answers can trip it. A
+// DAAL_RACE_SINGMUX=1 run names three, all in
+// proof_midsession_singbox_test.go:
+//   - TestProveSubject_MidSessionBlockIsClassifiedLikeAFailedConnect
+//   - TestProveSubject_RelayThatReachesNothingIsRelayNoEgress
+//   - TestProveSubject_CarryTimeoutMakesNoBareConnectToTheRelay
 //
-// DAAL_RACE_SINGMUX=1 runs them anyway, to find the one that fires and
-// report it upstream.
+// They fire about one run in two; only they skip. The multiplexed
+// tests against a silent relay or address open no session, so they
+// never make an httpConn, and run under -race. The engine's
+// concurrency tests (the side probes) dial a plain outbound under -race
+// instead (muxUnlessRace), so they still run with the race detector on.
+//
+// DAAL_RACE_SINGMUX=1 runs them anyway (for the upstream report).
 func skipMuxUnderRace(t *testing.T) {
 	t.Helper()
 	if muxRaceSkipped() {

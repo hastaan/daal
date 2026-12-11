@@ -66,11 +66,6 @@ func silentListener(t *testing.T) (fd, port int) {
 // StopAtUnreachedRelay the proof keeps every attempt, as before.
 func TestProveInstance_SilentAddressCostsOneAttempt(t *testing.T) {
 	for _, profile := range []string{plainVless, muxedVless} {
-		if profile == muxedVless {
-			// Only the multiplexed case dials sing-mux; the plain one
-			// still runs under -race.
-			skipMuxUnderRace(t)
-		}
 		port := silentAddress(t)
 		inst, kind, cancel := startTestBox(t, fmt.Sprintf(profile, port))
 		cfg := quickProof("192.0.2.1:443", "192.0.2.2:443")
@@ -106,7 +101,6 @@ func TestProveInstance_SilentAddressCostsOneAttempt(t *testing.T) {
 // a swallowed ClientHello is tls_handshake_failed and every attempt is
 // made.
 func TestProveInstance_StopAtUnreachedRelayKeepsAnAnsweringAddress(t *testing.T) {
-	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, kind, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	defer closeInstance(inst, cancel)

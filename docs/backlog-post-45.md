@@ -2579,8 +2579,8 @@ Open:
   neither `route_memory` nor the measurement fields nor the host id
   (adds to AC-42); the service notification follows the phone's
   language, not the app's.
-- [ ] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
-  *Partly done 2026-12-11, wave 7 L5e: `./daal race` adds a `-tags singbox` pass over `core/engine`; the eight tests whose point is the multiplexed path skip under -race (`DAAL_RACE_SINGMUX=1` runs them), and the side-probe concurrency tests dial a plain outbound under -race so they still run. The vet half was done earlier. Open until Heavy runs `DAAL_RACE_SINGMUX=1 go test -race -tags singbox ./engine/`, names the test that fires, and the skip is narrowed to it; not yet seen green. The text below is the original entry.*
+- [x] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+  *Done 2026-12-11, wave 7 L5e Heavy: the race is upstream, sing-mux v0.3.4 `h2mux_conn.go` (`httpConn.Read` reads `c.reader` unlocked while the stream's RoundTrip goroutine writes it in `setup`); it needs a relay that answers, and fires in three tests (`TestProveSubject_MidSessionBlockIsClassifiedLikeAFailedConnect`, `_RelayThatReachesNothingIsRelayNoEgress`, `_CarryTimeoutMakesNoBareConnectToTheRelay`), about one run in two. Only those three skip under -race now; the other five multiplexed tests run. `./daal race` green, both passes. An upstream report is still to file. Earlier: `./daal race` adds a `-tags singbox` pass over `core/engine`; the eight tests whose point is the multiplexed path skip under -race (`DAAL_RACE_SINGMUX=1` runs them), and the side-probe concurrency tests dial a plain outbound under -race so they still run. The vet half was done earlier. Open until Heavy runs `DAAL_RACE_SINGMUX=1 go test -race -tags singbox ./engine/`, names the test that fires, and the skip is narrowed to it; not yet seen green. The text below is the original entry.*
   a data race inside upstream sing-mux in an older test; and
   `go vet -tags cshared ./abi/` fails on an older test file
   (`rendezvous_test.go`). Neither is in a gate.

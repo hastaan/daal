@@ -525,10 +525,10 @@ cmd_e2e() {
 #
 # Two runs: core with default tags, then the engine with sing-box linked
 # (`-tags singbox`), which is where routes are proved, switched and
-# probed for real. A race put down to the upstream sing-mux library
-# fires under -race (backlog MP-41, still open: which test trips it is not
-# yet known). The tests whose point is the multiplexed path skip
-# themselves under -race (core/engine/singmux_race_test.go;
+# probed for real. A race in the upstream sing-mux library (v0.3.4,
+# h2mux_conn.go: httpConn.Read against setup) fires under -race in three
+# tests whose relay answers a multiplexed outbound (backlog MP-41); those
+# three skip themselves under -race (core/engine/singmux_race_test.go;
 # DAAL_RACE_SINGMUX=1 runs them anyway); the side-probe concurrency tests
 # dial a plain outbound under -race instead, so they still run.
 cmd_race() {
