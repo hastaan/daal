@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.Os
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.daal.desktop.platform.DaalCoreBridge
 import org.daal.desktop.platform.R
+import org.daal.desktop.vpn.StartSequence.Origin
 import org.daal.desktop.vpn.StartSequence.Outcome
 
 /**
@@ -167,6 +169,14 @@ import org.daal.desktop.vpn.StartSequence.Outcome
  * called only while the older start is actually inside its connection
  * check (SwitchPolicy.cancelStep).
  *
+ * STAYING ON (F17). A WebView update force-stops the app with its
+ * tunnel. The person's wish to be connected is saved (StayOnStore) and
+ * acted on by Always-on VPN (a start by the system), the boot / app
+ * update receiver and a 15-minute watchdog job (ACTION_RESTORE). In
+ * such a process no activity has loaded the engine: every start first
+ * asks DaalCoreBridge.ensureEngine, which loads and starts it once per
+ * process. The decisions are StayOn (pure, unit tested).
+ *
  * LOGGING. Every start, stop, supersede and teardown writes Log.i lines
  * with the generation, the route id and the return code of each engine
  * call (tag DaalVpnService). Route ids and closed codes only: nothing
@@ -202,27 +212,63 @@ class DaalVpnService : VpnService() {
       ACTION_START -> {
         // No route id = connect automatically: the engine picks.
         val routeId = intent.getStringExtra(EXTRA_ROUTE_ID)?.trim().orEmpty()
-        beginStart(routeId.ifEmpty { null }, reconnect = false, attempt = 0, why = "ACTION_START")
+        stayOnAfterStart(Origin.PERSON)
+        beginStart(routeId.ifEmpty { null }, reconnect = false, attempt = 0, why = "ACTION_START", origin = Origin.PERSON)
         return START_STICKY
       }
       ACTION_STOP -> {
-        requestStop("ACTION_STOP")
+        requestStop("ACTION_STOP", StayOn.Stop.PERSON)
         stopSelf()
         return START_NOT_STICKY
+      }
+      ACTION_RESTORE -> {
+        // The watchdog job or the boot / update receiver, after a kill.
+        // The person may have disconnected since it decided: then go
+        // foreground (Android requires it after startForegroundService)
+        // and stop at once.
+        if (!StayOn.afterStart(Origin.RESTORE, StayOnStore.wanted(this))) {
+          // Nothing in flight and no TUN: this start is the only reason
+          // the service exists. Otherwise leave what runs alone.
+          val idle = !tunUp && finishedStartGen == lastStartGen
+          Log.i(TAG, "restore: no longer wanted; ${if (idle) "stopping" else "leaving what runs"}")
+          try {
+            promoteToForeground(
+              when {
+                idle -> getString(R.string.daal_vpn_note_connecting)
+                connected -> noteActive(if (autoMode) null else activeRouteId)
+                else -> noteHolding()
+              },
+            )
+          } catch (_: Throwable) {}
+          if (!idle) return START_STICKY
+          stopForeground(STOP_FOREGROUND_REMOVE)
+          stopSelf()
+          return START_NOT_STICKY
+        }
+        beginStart(null, reconnect = false, attempt = 0, why = "restore", origin = Origin.RESTORE)
+        return START_STICKY
       }
       else -> {
         // Started by the system, with no route: always-on VPN (and the
         // start at boot that comes with it), or a restart after the
         // process was killed. There is no route id to go back to and
-        // none is needed — the engine picks. When the engine is not
-        // loaded in this process (it is loaded by the app's activity),
-        // runAuto finds that out before it builds anything, and the
-        // service stops as it always did.
+        // none is needed — the engine picks. The engine is loaded and
+        // started here if no activity did (ensureEngine, first step of
+        // runAuto); one that cannot be is found out before anything is
+        // built, and the service stops.
         Log.i(TAG, "onStartCommand by the system (action=${if (intent == null) "none" else "other"}); connecting automatically")
-        beginStart(null, reconnect = false, attempt = 0, why = "system start")
+        stayOnAfterStart(Origin.SYSTEM)
+        beginStart(null, reconnect = false, attempt = 0, why = "system start", origin = Origin.SYSTEM)
         return START_STICKY
       }
     }
+  }
+
+  /** Main thread. Save the wish to be connected and keep the watchdog. */
+  private fun stayOnAfterStart(origin: Origin) {
+    val now = StayOn.afterStart(origin, StayOnStore.wanted(this))
+    StayOnStore.setWanted(this, now)
+    if (now) StayOnStore.scheduleWatchdog(this)
   }
 
   /**
@@ -231,7 +277,7 @@ class DaalVpnService : VpnService() {
    * service's own retry after the engine ran out of routes ([attempt]
    * counts them); it is never set for a request by a person.
    */
-  private fun beginStart(routeId: String?, reconnect: Boolean, attempt: Int, why: String) {
+  private fun beginStart(routeId: String?, reconnect: Boolean, attempt: Int, why: String, origin: Origin = startOrigin) {
     val auto = routeId == null
     // Main thread: only what Android requires here, promptly. A start
     // by the system may not be allowed to go foreground (Android 12+,
@@ -264,9 +310,12 @@ class DaalVpnService : VpnService() {
       // A route picked by hand takes the connection back from the
       // engine's automatic connect; an automatic start hands it over.
       autoMode = auto
+      // Retries (and the network-is-back search) carry the origin of
+      // the start they continue.
+      startOrigin = origin
     }
     val what = if (auto) "auto" else "route=$routeId"
-    Log.i(TAG, "start requested gen=$gen $what ($why)" + if (reconnect) " retry=$attempt" else "")
+    Log.i(TAG, "start requested gen=$gen $what origin=$origin ($why)" + if (reconnect) " retry=$attempt" else "")
     if (finishedStartGen < previousStart) {
       // An older start is queued or running. This one is queued
       // BEHIND it on the control thread, and the older one may be
@@ -286,8 +335,9 @@ class DaalVpnService : VpnService() {
       } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
       }
+      var downVerdict: String? = null
       val outcome = try {
-        start(routeId, gen, reconnect)
+        start(routeId, gen, reconnect, origin) { downVerdict = it }
       } catch (t: Throwable) {
         Log.e(TAG, "start gen=$gen $what threw: ${t.javaClass.simpleName}: ${t.message}")
         // Where it stopped is unknown, so nothing is assumed to be
@@ -302,6 +352,7 @@ class DaalVpnService : VpnService() {
         synchronized(cancelLock) { finishedStartGen = gen }
       }
       Log.i(TAG, "start end gen=$gen $what outcome=$outcome connected=$connected on=${activeRouteId ?: "-"}")
+      if (generation.get() == gen) stayOnAfterOutcome(outcome, origin, downVerdict)
       if (outcome == Outcome.DOWN && generation.get() == gen) {
         // Nothing is connected and nothing replaced this request:
         // there is no tunnel to keep a foreground service for. (If
@@ -326,6 +377,28 @@ class DaalVpnService : VpnService() {
    * route picked by hand, another Connect): [gen] is then no longer the
    * newest request.
    */
+  /**
+   * Control thread. What the end of a start means for the wish to be
+   * connected (StayOn.afterDown): a person's start that failed, or a
+   * verdict after which searching cannot help, ends it; a start nobody
+   * watched says so once ("off" notification). A route that is up
+   * takes an "off" notification away.
+   */
+  private fun stayOnAfterOutcome(outcome: Outcome, origin: Origin, verdict: String?) {
+    when (outcome) {
+      Outcome.UP -> StayOnStore.cancelOffNote(this)
+      Outcome.DOWN -> {
+        val before = StayOnStore.wanted(this)
+        val after = StayOn.afterDown(origin, verdict, before)
+        val noted = StayOnStore.noted(this)
+        if (after != before) StayOnStore.setWanted(this, after)
+        if (StayOn.noteAfterDown(origin, before, after, noted)) StayOnStore.notifyOff(this)
+        Log.i(TAG, "stay on: origin=$origin verdict=${verdict ?: "-"} wanted=$before->$after")
+      }
+      else -> {}
+    }
+  }
+
   private fun scheduleRetry(gen: Int, attempt: Int) {
     val delay = SwitchPolicy.retryDelayMs(attempt)
     Log.i(TAG, "auto: retry=$attempt in ${delay / 1000}s (after gen=$gen)")
@@ -337,12 +410,12 @@ class DaalVpnService : VpnService() {
   }
 
   override fun onRevoke() {
-    requestStop("onRevoke")
+    requestStop("onRevoke", StayOn.Stop.REVOKE)
     super.onRevoke()
   }
 
   override fun onDestroy() {
-    requestStop("onDestroy")
+    requestStop("onDestroy", StayOn.Stop.DESTROY)
     if (live === this) live = null
     super.onDestroy()
   }
@@ -353,10 +426,21 @@ class DaalVpnService : VpnService() {
    * does not come up — is StartSequence (pure, unit tested); this
    * supplies the Android and engine halves of each step.
    */
-  private fun start(routeId: String?, gen: Int, reconnect: Boolean): Outcome {
+  private fun start(routeId: String?, gen: Int, reconnect: Boolean, origin: Origin, down: (String?) -> Unit): Outcome {
     val host = object : StartSequence.Host {
+      override fun ensureEngine(): Int {
+        val rc = try {
+          DaalCoreBridge.ensureEngine(filesDir.absolutePath, cacheDir.absolutePath)
+        } catch (t: Throwable) {
+          // UnsatisfiedLinkError: a native library older than this class.
+          Log.w(TAG, "start gen=$gen ensureEngine unavailable: ${t.javaClass.simpleName}")
+          -1
+        }
+        if (rc != 0) Log.w(TAG, "start gen=$gen engine boot=${StayOn.bootFromCode(rc)} rc=$rc")
+        return rc
+      }
       override fun superseded() = generation.get() != gen
-      override fun tunHeld() = tunUp
+      override fun tunHeld() = tunStillHeld(gen)
       override fun lastGood() = lastGoodRouteId
       override fun setLastGood(routeId: String) { lastGoodRouteId = routeId }
       override fun registerProtect(): Int {
@@ -381,7 +465,60 @@ class DaalVpnService : VpnService() {
       override fun log(message: String) { Log.i(TAG, "start gen=$gen $message") }
     }
     val sequence = StartSequence(host)
-    return if (routeId == null) sequence.runAuto(reconnect) else sequence.run(routeId)
+    val outcome = if (routeId == null) sequence.runAuto(reconnect, origin) else sequence.run(routeId)
+    down(sequence.downVerdict)
+    return outcome
+  }
+
+  /**
+   * Control thread. PH-24d: the TUN counts as held only while the
+   * descriptor the engine holds is still the one built (TunCheck). One
+   * that went stale is released here — tunnel refresh, route, TUN; not
+   * the protect callback, which the start has just wired — so the start
+   * builds a fresh one instead of handing the engine a route with
+   * nothing behind it.
+   */
+  private fun tunStillHeld(gen: Int): Boolean {
+    if (!tunUp) return false
+    if (TunCheck.stillHeld(true, tunStamp, stampOf(tunFd))) return true
+    val refreshRc = try { DaalCoreBridge.setTunnelRefresh(false) } catch (_: Throwable) { RC_THREW }
+    val routeRc = try { DaalCoreBridge.clearRoute() } catch (_: Throwable) { RC_THREW }
+    val tunRc = try { DaalCoreBridge.clearTunFd() } catch (_: Throwable) { RC_THREW }
+    synchronized(lifecycleLock) {
+      connected = false
+      activeRouteId = null
+    }
+    lastGoodRouteId = null
+    tunUp = false
+    tunFd = -1
+    tunStamp = null
+    Log.w(
+      TAG,
+      "start gen=$gen the TUN held went stale; released it " +
+        "(set_tunnel_refresh_rc=$refreshRc clear_route_rc=$routeRc clear_tun_fd_rc=$tunRc)",
+    )
+    return false
+  }
+
+  /**
+   * What `fstat` says about descriptor [fd] now, through a duplicate
+   * that is closed again at once (the engine owns [fd]); null when it is
+   * closed or cannot be read.
+   */
+  private fun stampOf(fd: Int): TunCheck.Stamp? {
+    if (fd < 0) return null
+    return try {
+      ParcelFileDescriptor.fromFd(fd).use { stampOf(it) }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun stampOf(pfd: ParcelFileDescriptor): TunCheck.Stamp? = try {
+    val st = Os.fstat(pfd.fileDescriptor)
+    TunCheck.Stamp(st.st_dev, st.st_ino, st.st_rdev)
+  } catch (_: Throwable) {
+    null
   }
 
   /**
@@ -440,6 +577,9 @@ class DaalVpnService : VpnService() {
     // Hand the fd to the engine. Use ParcelFileDescriptor.getFd()
     // first so we can still close(pfd) if the engine rejects it;
     // on success we detach so the engine owns the lifetime.
+    // Taken while this side still owns the descriptor; tunStillHeld
+    // compares against it (PH-24d).
+    val stamp = stampOf(pfd)
     val setRc = DaalCoreBridge.setTunFd(pfd.fd)
     Log.i(TAG, "start gen=$gen set_tun_fd_rc=$setRc")
     if (setRc < 0) {
@@ -451,7 +591,8 @@ class DaalVpnService : VpnService() {
     // the copy the engine now owns. It keeps that copy until
     // clearTunFd and gives each route's instance a duplicate, which is
     // why the next start can switch routes without a new TUN.
-    pfd.detachFd()
+    tunFd = pfd.detachFd()
+    tunStamp = stamp
     tunUp = true
     return null
   }
@@ -1010,7 +1151,12 @@ class DaalVpnService : VpnService() {
    * flight, and queues the engine teardown behind whatever the control
    * thread is doing. Safe to call any number of times.
    */
-  private fun requestStop(why: String) {
+  private fun requestStop(why: String, stop: StayOn.Stop) {
+    // The wish to be connected: a Disconnect or another VPN ends it; the
+    // service being destroyed does not (that is the kill F17 is about).
+    val wanted = StayOnStore.wanted(this)
+    val stillWanted = StayOn.afterStop(stop, wanted)
+    if (stillWanted != wanted) StayOnStore.setWanted(this, stillWanted)
     val pendingStart: Int
     val gen: Int
     synchronized(lifecycleLock) {
@@ -1096,6 +1242,8 @@ class DaalVpnService : VpnService() {
     activeRouteId = null
     lastGoodRouteId = null
     tunUp = false
+    tunFd = -1
+    tunStamp = null
     // Retract the tunnel dialer BEFORE the route (and with it the
     // loopback inlet) goes away, so no in-flight or newly-started fetch
     // can be handed a dialer pointing at a listener that is already
@@ -1214,6 +1362,10 @@ class DaalVpnService : VpnService() {
    *    androidx.work dependency to a module that has three. It would
    *    also put periodic un-tunnelled network on a fixed cadence, which
    *    is the fingerprint objection above with a scheduler attached.
+   *    (Since F17 the headless path exists — DaalCoreBridge.ensureEngine
+   *    — and a JobScheduler job, StayOnJob, runs every 15 minutes. It
+   *    only restarts this service when the person wants to be
+   *    connected; it ticks nothing and makes no network call itself.)
    *
    *  - AlarmManager setExactAndAllowWhileIdle. Needs SCHEDULE_EXACT_ALARM
    *    / USE_EXACT_ALARM on Android 12+ — a user-visible, Play-scrutinised
@@ -1349,6 +1501,8 @@ class DaalVpnService : VpnService() {
   companion object {
     const val ACTION_START = "org.daal.desktop.vpn.START"
     const val ACTION_STOP = "org.daal.desktop.vpn.STOP"
+    /** An unattended start after a kill: StayOnJob, StayOnReceiver (F17). */
+    const val ACTION_RESTORE = "org.daal.desktop.vpn.RESTORE"
     const val EXTRA_ROUTE_ID = "route_id"
     const val NOTIFICATION_ID = 0xDAA1
     const val CHANNEL_ID = "daal.vpn"
@@ -1384,6 +1538,17 @@ class DaalVpnService : VpnService() {
      * that finds it true is a switch and builds no new TUN.
      */
     @Volatile private var tunUp: Boolean = false
+
+    /**
+     * CONTROL THREAD ONLY. The TUN's descriptor as handed to the engine
+     * (which owns it), and what fstat said about it then; -1 / null
+     * while no TUN is held. See tunStillHeld (PH-24d).
+     */
+    @Volatile private var tunFd: Int = -1
+    @Volatile private var tunStamp: TunCheck.Stamp? = null
+
+    /** Who asked for the newest start; its retries carry it on. */
+    @Volatile private var startOrigin: Origin = Origin.PERSON
 
     /**
      * CONTROL THREAD ONLY. The route that last passed its connection
@@ -1477,6 +1642,18 @@ class DaalVpnService : VpnService() {
 
     /** The engine's automatic connect is in charge of the connection. */
     @JvmStatic fun isAuto(): Boolean = autoMode
+
+    /**
+     * F17-D: whether Daal is the phone's Always-on VPN
+     * (VpnService.isAlwaysOn, Android 10 and later). Null below that and
+     * while the service is not running: only a running VpnService can
+     * tell.
+     */
+    @JvmStatic fun alwaysOn(): Boolean? {
+      val s = live ?: return null
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+      return try { s.isAlwaysOn } catch (_: Throwable) { null }
+    }
 
     /**
      * The service is up and is itself telling the engine about the

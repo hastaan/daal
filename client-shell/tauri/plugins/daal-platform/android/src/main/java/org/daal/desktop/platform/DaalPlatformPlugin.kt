@@ -5,7 +5,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
+import android.os.PowerManager
+import android.provider.Settings
 import android.graphics.Color
 import android.os.PersistableBundle
 import android.view.View
@@ -66,7 +69,10 @@ class ClipboardWriteArgs {
  *       if needed) and starts DaalVpnService with the chosen route —
  *       or, with no routeId, lets the engine choose (automatic
  *       connect). The consent flow is the same either way.
- *   vpnStop():          stops DaalVpnService (engine_clear_tun_fd).
+ *   vpnStop():          stops DaalVpnService (engine_clear_tun_fd), and
+ *                       with it the wish to stay connected (F17).
+ *   openVpnSettings() / openBatterySettings(): F17-D, Always-on VPN and
+ *                       the battery exemption.
  *   vpnStatus():        thin status read; the engine itself does
  *                       not currently expose a "connected" boolean,
  *                       so we mirror the in-Kotlin lifecycle flag
@@ -434,6 +440,9 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       // network itself (from a start until the stop, connected or
       // not): the page keeps its own network_changed call to itself.
       put("running", DaalVpnService.isReportingNetwork())
+      // F17-D: whether Daal is the phone's Always-on VPN (Android 10+,
+      // while the service runs). Absent when it cannot be told.
+      DaalVpnService.alwaysOn()?.let { put("always_on", it) }
       // The last switch that did not take (see SwitchPolicy.SwitchNote):
       // which route was asked for, which one the service stayed on, and
       // a closed code for why. Absent when there is nothing to say.
@@ -451,6 +460,56 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
     invoke.resolve(response)
+  }
+
+  /**
+   * F17-D: the system's VPN settings, where Daal can be made the
+   * Always-on VPN (the gear next to Daal). Falls back to the wireless
+   * settings on a phone without that screen.
+   */
+  @Command
+  fun openVpnSettings(invoke: Invoke) {
+    activity.runOnUiThread {
+      val opened = openFirst(Intent(Settings.ACTION_VPN_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+      invoke.resolve(JSObject().apply { put("opened", opened) })
+    }
+  }
+
+  /**
+   * F17-D (owner, 2026-12-11): ask Android to leave Daal out of battery
+   * optimisation, so the watchdog job may restart the tunnel after a
+   * kill on Android 12 and later. The system's own one-tap dialog when
+   * it is offered; else the list of apps' battery settings. Answers
+   * opened=false when Daal is already left out (nothing to ask).
+   */
+  @Command
+  fun openBatterySettings(invoke: Invoke) {
+    activity.runOnUiThread {
+      val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      val exempt = try {
+        pm?.isIgnoringBatteryOptimizations(activity.packageName) == true
+      } catch (_: Throwable) {
+        false
+      }
+      val opened = !exempt && openFirst(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${activity.packageName}")),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+      )
+      invoke.resolve(JSObject().apply { put("opened", opened) })
+    }
+  }
+
+  /** Main thread. Start the first of [intents] the phone can open. */
+  private fun openFirst(vararg intents: Intent): Boolean {
+    for (i in intents) {
+      try {
+        activity.startActivity(i)
+        return true
+      } catch (_: Throwable) {
+        // ActivityNotFoundException, SecurityException: try the next.
+      }
+    }
+    return false
   }
 
   /** [routeId] null or empty = automatic connect (no extra is sent). */

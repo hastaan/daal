@@ -19,5 +19,7 @@
     <string name="daal_vpn_note_connecting">Connecting…</string>
     <string name="daal_vpn_note_reconnecting">Reconnecting…</string>
     <!-- Holding, and the phone itself has no network at all. -->
+    <!-- F17: Daal is off after Android stopped it, and could not start again by itself. A tap connects. -->
+    <string name="daal_vpn_note_off">Off. Tap to connect.</string>
     <string name="daal_vpn_note_waiting_for_network">This phone has no internet right now. Daal reconnects when it is back.</string>
 </resources>
