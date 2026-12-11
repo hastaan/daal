@@ -4,8 +4,8 @@
 //! Two commands and one event, fixed for the UI lanes:
 //!
 //! * `take_opened_file() -> string | null`: the file Android handed the
-//!   app (VIEW from a messenger or a file manager, SEND with one file,
-//!   or SEND with text), copied into `<staging>/opened/`. Returned once,
+//!   app (VIEW from a messenger or a file manager, SEND with one file),
+//!   copied into `<staging>/opened/`. Returned once,
 //!   then null. On desktop: a `.sbp` / `.sbpx` path given on the command
 //!   line (a file manager's "Open with"), once.
 //! * event `daal://opened-file` with `{ path }`: one that arrives while
@@ -30,12 +30,13 @@
 //! person decide, exactly as for a file picked with "Choose a file".
 //!
 //! Daal no longer offers itself in the share menu for text (decision 3:
-//! being seen to have the app is a risk), so no text should arrive. The
-//! Kotlin side still reads a text it is handed, so one that comes anyway
-//! is handled safely: it is decoded with the paste decoder, a Daal file
-//! pasted as text is staged as the `.sbp` / `.sbpx` it holds, and text
-//! that holds no Daal file is emptied and staged as `opened-<tag>.txt`,
-//! which the page refuses ("not a Daal file").
+//! being seen to have the app is a risk), and the Kotlin side no longer
+//! reads a shared text at all (KOTLIN-EXTRA-TEXT). `finish_staged` stays
+//! as a guard for a `.txt` that is staged anyway: it is decoded with the
+//! paste decoder, a Daal file pasted as text is staged as the `.sbp` /
+//! `.sbpx` it holds, and text that holds no Daal file is emptied and
+//! staged as `opened-<tag>.txt`, which the page refuses ("not a Daal
+//! file").
 //!
 //! The Android side is `platform/OpenedFiles.kt` and
 //! `platform/ShareText.kt` in the daal-platform plugin; which intents
