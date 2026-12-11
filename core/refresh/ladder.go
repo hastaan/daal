@@ -922,15 +922,17 @@ func notGenuine(err error) bool {
 
 // phoneClockSuspect: a document the publisher did sign, refused only
 // because of where the phone's clock stands: its sub-key certificate is
-// outside its window here (ErrFreshnessSubkeyWindow), or it is dated
-// further ahead of the phone than any genuine note can be
-// (ErrFreshnessFromFuture). Both walks answer freshness_clock for it,
-// whose sentence asks the person to check the phone's date (CLOCK-REASON).
-// Never notGenuine. An expired document is not here: a stale note and a
-// phone clock that runs ahead look the same, and the first is the
+// not yet valid here (ErrFreshnessSubkeyNotYetValid, returned only once
+// every other check has passed), or it is dated further ahead of the
+// phone than any genuine note can be (ErrFreshnessFromFuture). Both
+// walks answer freshness_clock for it, whose sentence asks the person to
+// check the phone's date (CLOCK-REASON). Never notGenuine. An expired
+// document is not here, nor a sub-key past its valid_until
+// (ErrFreshnessSubkeyExpired): a stale note or a rotated-out sub-key and
+// a phone clock that runs ahead look the same, and the first is the
 // common one.
 func phoneClockSuspect(err error) bool {
-	return errors.Is(err, ErrFreshnessSubkeyWindow) ||
+	return errors.Is(err, ErrFreshnessSubkeyNotYetValid) ||
 		errors.Is(err, ErrFreshnessFromFuture)
 }
 

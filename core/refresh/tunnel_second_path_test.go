@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"daal/core/bootstrap"
 	"daal/bundle-go/bundle"
+	"daal/core/bootstrap"
 )
 
 // E2-SECOND-PATH. The person's button for a file with no mirror (the
