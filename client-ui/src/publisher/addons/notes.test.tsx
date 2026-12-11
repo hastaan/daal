@@ -624,6 +624,30 @@ describe('the plumbing', () => {
         expect(ticks()).toBe(2);
     });
 
+    it('the notes pass runs for the whole app from the start, again once its floor passed, and stops (NOTE-3)', async () => {
+        const { startNotesPass, NOTES_PASS_LOOK_MS } = await import('./wizardAddons');
+        handlers.wizard_notes_tick = () => ({ written: 0, failed: 0 });
+        const ticks = () => cmds().filter((c) => c === 'wizard_notes_tick').length;
+        vi.useFakeTimers();
+        try {
+            let now = 7_000_000_000_000;
+            const stop = startNotesPass(() => now);
+            expect(ticks()).toBe(1);
+            now += NOTES_PASS_LOOK_MS;
+            vi.advanceTimersByTime(NOTES_PASS_LOOK_MS);
+            expect(ticks()).toBe(1);
+            now += NOTES_TICK_EVERY_MS;
+            vi.advanceTimersByTime(NOTES_PASS_LOOK_MS);
+            expect(ticks()).toBe(2);
+            stop();
+            now += 3 * NOTES_TICK_EVERY_MS;
+            vi.advanceTimersByTime(3 * NOTES_PASS_LOOK_MS);
+            expect(ticks()).toBe(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('the app-open notes pass runs again after the wizard\'s own 10 minutes, not a day (S-13)', () => {
         expect(NOTES_TICK_EVERY_MS).toBeLessThanOrEqual(10 * 60 * 1000);
     });
