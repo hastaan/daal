@@ -2268,7 +2268,10 @@ To check on the phone (build with the new `.so`, same signing key):
   on the phone" done by hand.
 - [x] `route_summary` for a missing route was still asked once at launch
   (one log line, not a loop). *2026-12-11 (wave 7 L5r): the Tauri backend reads
-  the route list before the first summary (AC-37-launch).*
+  the route list before the first summary (AC-37-launch). Repair: the list leaves
+  revoked routes out, so absence is not proof; a route it leaves out is still asked
+  once (the one log line stays for a gone route), and the launch list then spares
+  the second list read.*
 
 ## 16. Selection stage, second slice: measured routes and a race of two (2026-11-19)
 

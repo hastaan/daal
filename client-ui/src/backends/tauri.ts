@@ -385,47 +385,49 @@ export class TauriContract implements D2Contract {
     private missing = new MissingRoutes();
 
     // AC-37-launch: the route list, read once before the first summary
-    // of this run. The engine names its active route from memory, and
-    // after a store reset or a removed file that route is gone: without
-    // this the first poll still asked the store for it (one logged
-    // `sql: no rows` per launch) before the list could say it was gone.
+    // of this run; what it holds exists. It is NOT proof that a route it
+    // leaves out is gone: Go AvailableRoutes skips revoked routes
+    // (d2_summaries.go) while RouteSummary still returns them, so a
+    // revoked active route would read as gone for the whole run. A route
+    // the list leaves out is therefore asked once; only a summary with
+    // no row, beside this list, says it is gone (and spares the second
+    // list read that a failed summary otherwise costs).
     private launchList: Promise<string[] | undefined> | null = null;
     private launchChecked = false;
 
-    /** True when the launch list answered without `routeId`: it is gone,
-     *  and no summary is asked for it. Only for calls of the first poll;
-     *  after that, imports clear `missing` and later lists say `listed`. */
-    private async goneAtLaunch(routeId: string): Promise<boolean> {
-        if (this.launchChecked) return false;
+    /** The launch list for calls of the first poll, `undefined` after
+     *  that or when it could not be read. */
+    private async launchIds(): Promise<string[] | undefined> {
+        if (this.launchChecked) return undefined;
         this.launchList ??= rawAvailableRoutesStrict().then(
             (rows) => rows.map((x) => x.route_id),
             () => undefined,
         );
         const ids = await this.launchList;
         this.launchChecked = true;
-        if (ids === undefined) return false;
-        this.missing.listed(ids);
-        if (ids.includes(routeId)) return false;
-        this.missing.failed(routeId, Date.now(), ids);
-        return true;
+        if (ids !== undefined) this.missing.listed(ids);
+        return ids;
     }
 
     private async rawRouteSummary(routeId: string): Promise<RawRouteSummary | null> {
         if (!this.missing.shouldAsk(routeId, Date.now())) return null;
-        if (await this.goneAtLaunch(routeId)) return null;
+        const atLaunch = await this.launchIds();
         const r = await invokeRouteSummary(routeId);
         if (r && r.route_id) {
             this.missing.found(routeId);
             return r;
         }
         // Could not be read. Is the route gone, or did the store not
-        // answer? The list says: read once, and if it answers without
-        // this route there is nothing left to ask for.
-        let listed: string[] | undefined;
-        try {
-            listed = (await rawAvailableRoutesStrict()).map((x) => x.route_id);
-        } catch {
-            listed = undefined;
+        // answer? The list says: read once (the launch list, when this
+        // is the first poll), and if it answers without this route there
+        // is nothing left to ask for.
+        let listed = atLaunch;
+        if (listed === undefined) {
+            try {
+                listed = (await rawAvailableRoutesStrict()).map((x) => x.route_id);
+            } catch {
+                listed = undefined;
+            }
         }
         this.missing.failed(routeId, Date.now(), listed);
         return r;

@@ -332,11 +332,14 @@ describe('routesStrict', () => {
 describe('a route that no longer exists is not asked for on every poll', () => {
     const count = (cmd: string) => calls.filter((c) => c === cmd).length;
 
-    it('at launch the list is read first: zero summary calls for a route that is gone (AC-37-launch)', async () => {
+    it('at launch the list is read first: a route that is gone costs one summary and one list read, then nothing (AC-37-launch)', async () => {
         // After the store reset: the engine still names r9 from memory,
         // the store has no such row, and the list answers without it.
         handlers.set('export_diagnostics', diag({ active_route: 'r9', active_route_family: 'naive', route_check: 'ok', route_running: true }));
         handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', () => {
+            throw new Error('sql: no rows in result set');
+        });
         const c = new TauriContract();
         for (let i = 0; i < 5; i++) {
             const s = await c.connectionSummary();
@@ -344,7 +347,23 @@ describe('a route that no longer exists is not asked for on every poll', () => {
             expect(s.activeRoute?.routeId).toBe('r9');
             expect(isIdOnlyRoute(s.activeRoute!)).toBe(true);
         }
-        expect(count('route_summary')).toBe(0);
+        expect(count('route_summary')).toBe(1);
+        expect(count('available_routes')).toBe(1);
+    });
+
+    it('a revoked active route, left out of the list but still in the store, is not taken for gone at launch', async () => {
+        // Go AvailableRoutes skips revoked routes; RouteSummary returns them.
+        handlers.set('export_diagnostics', diag({ active_route: 'r5', route_check: 'ok', route_running: true }));
+        handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', (a) => JSON.stringify({ ...ROUTE(String(a?.routeId)), trust_state: 'revoked' }));
+        const c = new TauriContract();
+        for (let i = 0; i < 3; i++) {
+            const s = await c.connectionSummary();
+            expect(s.activeRoute?.routeId).toBe('r5');
+            expect(isIdOnlyRoute(s.activeRoute!)).toBe(false);
+            expect(s.activeRoute?.routeNickname).toBe('nick-r5');
+        }
+        expect(count('route_summary')).toBe(3);
         expect(count('available_routes')).toBe(1);
     });
 
@@ -371,13 +390,14 @@ describe('a route that no longer exists is not asked for on every poll', () => {
         const c = new TauriContract();
         await c.connectionSummary();
         await c.connectionSummary();
-        expect(count('route_summary')).toBe(0);
+        // Asked once (no row), then not again.
+        expect(count('route_summary')).toBe(1);
         // The person adds their file again.
         handlers.set('import_sbp', () => '{"Kind":0}');
         handlers.set('route_summary', (a) => JSON.stringify(ROUTE(String(a?.routeId))));
         await c.importSbp('/tmp/x.sbp');
         const s = await c.connectionSummary();
-        expect(count('route_summary')).toBe(1);
+        expect(count('route_summary')).toBe(2);
         expect(s.activeRoute?.routeNickname).toBe('nick-r9');
     });
 
