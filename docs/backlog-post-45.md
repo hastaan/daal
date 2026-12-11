@@ -2566,12 +2566,12 @@ Open:
   third route started in the last second of a silent one would not be
   seen (FINDINGS AUTO-O3). Three started together are.
 - [x] **MP-38. A silent address costs 8 s, not the 4 s AC-30 states**
-  *Done 2026-12-11, wave 7 L5e: with `StopAtUnreachedRelay` the reach check starts inside the first attempt and settles its timeout as it ends (`earlyReachTiming`, `TestProveInstance_SilentAddressCostsOneAttempt`, singbox). The rig has not run it, so AUTO-2 stays in known-findings until it does. The text below is the original entry.*
+  *Done 2026-12-11, wave 7 L5e: with `StopAtUnreachedRelay` the reach check starts a short lead (at most 1 s) into the first attempt, with a whole attempt's SYN window, and settles its timeout as it ends (`earlyReachTiming`, `TestProveInstance_SilentAddressCostsOneAttempt`, `TestProveInstance_StopAtUnreachedRelayKeepsALateSYN`, singbox): a silent address costs one attempt and the lead, and a SYN answered late is still a slow path (CEN-O5). The rig has not run it, so AUTO-2 stays in known-findings until it does. The text below is the original entry.*
   (FINDINGS AUTO-2, in `known-findings.json`): the stop is looked at
   between attempts only (`core/engine/proof.go`). Racing halves the
   wait, from twice the stated base.
 - [x] **MP-39. Every TUN-attached connect leaves one eventfd open**
-  *Done 2026-12-11, wave 7 L5e: the vendored sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2, `core/engine/singtun_stopfd_test.go`); SW-3 out of known-findings. The text below is the original entry.*
+  *Done 2026-12-11, wave 7 L5e: the vendored sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2, `core/engine/singtun_stopfd_test.go`). SW-3 stays in known-findings until a green `./e2e.sh full --only auto-deep` run takes it out. The text below is the original entry.*
   for the life of the process (FINDINGS SW-3, vendored sing-tun /
   gVisor `stopfd`; older than this wave, found by the leak check).
   Needs a second line in `third_party/DAAL-PATCH.md`.
@@ -2579,8 +2579,8 @@ Open:
   neither `route_memory` nor the measurement fields nor the host id
   (adds to AC-42); the service notification follows the phone's
   language, not the app's.
-- [x] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
-  *Done 2026-12-11, wave 7 L5e: `./daal race` adds a `-tags singbox` pass over `core/engine`; the tests that dial a multiplexed outbound skip under -race (`DAAL_RACE_SINGMUX=1` runs them). The vet half was done earlier. Not yet seen green. The text below is the original entry.*
+- [ ] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+  *Partly done 2026-12-11, wave 7 L5e: `./daal race` adds a `-tags singbox` pass over `core/engine`; the eight tests whose point is the multiplexed path skip under -race (`DAAL_RACE_SINGMUX=1` runs them), and the side-probe concurrency tests dial a plain outbound under -race so they still run. The vet half was done earlier. Open until Heavy runs `DAAL_RACE_SINGMUX=1 go test -race -tags singbox ./engine/`, names the test that fires, and the skip is narrowed to it; not yet seen green. The text below is the original entry.*
   a data race inside upstream sing-mux in an older test; and
   `go vet -tags cshared ./abi/` fails on an older test file
   (`rendezvous_test.go`). Neither is in a gate.

@@ -168,7 +168,6 @@ func TestProveInstance_DeadRelayFailsAndIsClassified(t *testing.T) {
 // nothing comes back through it. Not a connect timeout, not a handshake
 // failure — and above all not a success.
 func TestProveInstance_RelayThatCarriesNothingFails(t *testing.T) {
-	skipMuxUnderRace(t)
 	proxy, _ := connectProxy(t)
 	// The target accepts and never answers the ClientHello.
 	silent, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -224,6 +223,11 @@ func silentRelay(t *testing.T) int {
 
 const muxedVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811",` +
 	`"multiplex":{"enabled":true,"protocol":"h2mux","max_streams":64,"padding":true},` +
+	`"tls":{"enabled":true,"server_name":"cover.example","insecure":true}}`
+
+// plainVless is muxedVless without the multiplex: its dial is a new
+// TCP connection and TLS handshake, with no sing-mux session.
+const plainVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811",` +
 	`"tls":{"enabled":true,"server_name":"cover.example","insecure":true}}`
 
 // CEN-2, the row the string table cannot get right: a ClientHello that

@@ -180,14 +180,13 @@ func TestSideProbe_LeavesTheRunningRouteCarrying(t *testing.T) {
 // stopped. Afterwards nothing is left: no instance in flight, no file
 // descriptor, no goroutine. And a third at the same time is refused.
 func TestSideProbe_TwoRunConcurrentlyAndTheLoserLeavesNothing(t *testing.T) {
-	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	proxyA, _ := connectProxy(t)
 	proxyB, _ := connectProxy(t)
 	dead := swallowingRelay(t)
 	s := runningDriver(t, httpRoute(proxyA.Port))
 	cfgB := sideCfgFor(t, "other", httpRoute(proxyB.Port))
-	cfgDead := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, dead))
+	cfgDead := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), dead))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1, SlowAfter: time.Second}
 
 	// Warm everything that allocates once per process (the registries,
@@ -277,14 +276,13 @@ func TestSideProbe_TwoRunConcurrentlyAndTheLoserLeavesNothing(t *testing.T) {
 // never answer, are back within a second, and say nothing about their
 // routes.
 func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
-	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	proxyA, _ := connectProxy(t)
 	s := runningDriver(t, httpRoute(proxyA.Port))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1, SlowAfter: time.Second}
 	cfgs := [][]byte{
-		sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, silentRelay(t))),
-		sideCfgFor(t, "other", fmt.Sprintf(muxedTrojan, silentRelay(t))),
+		sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), silentRelay(t))),
+		sideCfgFor(t, "other", fmt.Sprintf(muxUnlessRace(muxedTrojan, plainTrojan), silentRelay(t))),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	results := make([]ProofResult, 2)
@@ -330,10 +328,9 @@ func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
 // Engine shutdown: StopSideProbes returns only when the instances are
 // closed.
 func TestSideProbe_StopSideProbesWaitsForTeardown(t *testing.T) {
-	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	s := newSingBox()
-	cfg := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, silentRelay(t)))
+	cfg := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), silentRelay(t)))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1}
 	got := make(chan ProofResult, 1)
 	go func() {

@@ -59,9 +59,6 @@ func silentListener(t *testing.T) (fd, port int) {
 	return fd, port
 }
 
-const plainVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811",` +
-	`"tls":{"enabled":true,"server_name":"cover.example","insecure":true}}`
-
 // AUTO-2 / MP-38. The automatic connect's proof (StopAtUnreachedRelay)
 // of a route whose address answers nothing ends after ONE attempt
 // budget: the reach check settles the first attempt's timeout as it

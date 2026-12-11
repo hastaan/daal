@@ -174,6 +174,10 @@ const muxedTrojan = `{"type":"trojan","server":"127.0.0.1","server_port":%d,"pas
 	`"multiplex":{"enabled":true,"protocol":"h2mux","max_streams":64},` +
 	`"tls":{"enabled":true,"server_name":"relay.test","insecure":true}}`
 
+// plainTrojan is muxedTrojan without the multiplex.
+const plainTrojan = `{"type":"trojan","server":"127.0.0.1","server_port":%d,"password":"pw",` +
+	`"tls":{"enabled":true,"server_name":"relay.test","insecure":true}}`
+
 // silentTarget accepts and never answers: the far side of a relay whose
 // way out is a black hole.
 func silentTarget(t *testing.T) string {
@@ -360,7 +364,6 @@ func slowHop(t *testing.T, relayPort int, first, each time.Duration) int {
 // and says "slow". Before: `unknown` or tls_handshake_failed, "could not
 // connect", and 5–30 minutes of cooldown.
 func TestProveSubject_SlowPathConnectsSlowInsteadOfFailing(t *testing.T) {
-	skipMuxUnderRace(t)
 	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer target.Close()
 	// No multiplexing: every attempt opens its own connection and pays
