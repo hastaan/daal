@@ -144,6 +144,14 @@ type Snapshot struct {
 	// address. Not keyed by route, so forgetting or re-minting a route
 	// does not reset it; it goes with the snapshot (Sweep, Forget).
 	CoverNamesShown map[string][]string `json:"cover_names_shown,omitempty"`
+
+	// SideProbeHours — the hourly side-probe allowance spent on THIS
+	// network (abi connect_race.go sideProbesPerHour): hour bucket (unix
+	// seconds, truncated, as RouteMemory keeps its times) → how many side
+	// probes started in it. Only the last two hours are kept. Written
+	// when a probe starts, read when the engine adopts the network, so a
+	// restart does not hand the network a fresh allowance (MP-34).
+	SideProbeHours map[int64]int `json:"side_probe_hours,omitempty"`
 }
 
 // RouteMemory is one route's record on one network.
@@ -204,7 +212,8 @@ func (s Snapshot) Empty() bool {
 		s.LastWinningRendezvousChannel == "" &&
 		s.LastUsedMasqueSubmode == "" &&
 		len(s.RouteMemory) == 0 && s.RouteMemorySeq == 0 &&
-		len(s.CoverNamesShown) == 0
+		len(s.CoverNamesShown) == 0 &&
+		len(s.SideProbeHours) == 0
 }
 
 // MarshalCanonical returns the canonical-JSON encoding (sorted keys

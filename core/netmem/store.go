@@ -92,7 +92,8 @@ func (s *Store) Get(networkID string) (Snapshot, error) {
 // sequence) — those are written when a route carries or fails, by
 // RecordRouteOutcome, and a rewrite of everything else must not undo
 // one that landed a moment ago. The connect ladder's name count
-// (CoverNamesShown) is kept the same way, and so are the two per-network
+// (CoverNamesShown) and the side-probe allowance spent here
+// (SideProbeHours) are kept the same way, and so are the two per-network
 // hints (LastWinningRendezvousChannel, LastUsedMasqueSubmode) when snap
 // does not carry its own: they are written by their own Record calls,
 // never by the roam capture, and a roam away must not wipe them. The
@@ -111,6 +112,9 @@ func (s *Store) PutKeepingRouteMemory(networkID string, snap Snapshot, now time.
 		}
 		if snap.LastUsedMasqueSubmode == "" {
 			snap.LastUsedMasqueSubmode = prev.LastUsedMasqueSubmode
+		}
+		if snap.SideProbeHours == nil {
+			snap.SideProbeHours = prev.SideProbeHours
 		}
 	}
 	return s.Put(networkID, snap, now)
@@ -394,4 +398,53 @@ func (s *Store) Sweep(now time.Time) ([]string, error) {
 		}
 	}
 	return deleted, nil
+}
+
+// SideProbeHours keeps two hour buckets: the current one and the one
+// before it, whose probes still count until an hour after they started.
+
+// RecordSideProbes replaces the side-probe allowance spent on networkID
+// (hour bucket → count) without rewriting the rest of the snapshot.
+// Buckets older than the previous hour are dropped; an empty map
+// clears the field. The read and the write are one step.
+func (s *Store) RecordSideProbes(networkID string, hours map[int64]int, now time.Time) error {
+	if networkID == "" {
+		return errors.New("netmem: empty networkID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, err := s.Get(networkID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	snap.SideProbeHours = keepSideProbeHours(hours, now)
+	return s.Put(networkID, snap, now)
+}
+
+// LookupSideProbes returns the side-probe allowance spent on networkID
+// in the current and the previous hour (hour bucket → count), or nil.
+func (s *Store) LookupSideProbes(networkID string, now time.Time) map[int64]int {
+	if networkID == "" {
+		return nil
+	}
+	snap, err := s.Get(networkID)
+	if err != nil {
+		return nil
+	}
+	return keepSideProbeHours(snap.SideProbeHours, now)
+}
+
+func keepSideProbeHours(hours map[int64]int, now time.Time) map[int64]int {
+	cutoff := now.UTC().Add(-time.Hour).Truncate(time.Hour).Unix()
+	var out map[int64]int
+	for h, n := range hours {
+		if h < cutoff || n <= 0 {
+			continue
+		}
+		if out == nil {
+			out = map[int64]int{}
+		}
+		out[h] = n
+	}
+	return out
 }

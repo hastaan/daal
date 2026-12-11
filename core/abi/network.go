@@ -103,8 +103,8 @@ func seedNetmemForInit() {
 //
 // The function:
 //
-//  1. Captures the current network's per-route hourly budget
-//     usage and per-route health into a netmem.Snapshot, persisted
+//  1. Captures the current network's mode and per-route hourly
+//     budget usage into a netmem.Snapshot, persisted
 //     under the OUTGOING network ID. (No-op if outgoing == incoming.)
 //  2. Reads the snapshot for the INCOMING network ID, if present.
 //  3. Restores mode + per-route budget counters + posture state.
@@ -212,7 +212,6 @@ func (c *Core) switchNetwork(incoming string, adoptFrom []string) (fresh bool, r
 
 	// 3. Restore. Mode goes through SetMode so the posture axis
 	// follows. Budget counters seed via budget.Engine.RestoreNetwork.
-	// RouteHealth restore is intentionally additive (see note below).
 	if snap.Mode != "" {
 		// SetMode validates and rejects 2D's "lifeline-strict" at
 		// 2C — if a previously-saved snapshot carries the 2D mode
@@ -223,6 +222,13 @@ func (c *Core) switchNetwork(incoming string, adoptFrom []string) (fresh bool, r
 	}
 	if eng := budgetEngineIfPresent(); eng != nil {
 		restored = eng.RestoreNetwork(snap.BudgetUsage, snap.BudgetBucket)
+	}
+	// The side-probe allowance already spent here (MP-34): a restart
+	// must not hand the network a fresh one.
+	if hours := store.LookupSideProbes(incoming, now); len(hours) > 0 {
+		c.mu.Lock()
+		c.sideAdoptLocked(incoming, hours, now)
+		c.mu.Unlock()
 	}
 
 	// 4. Switch active-network labels on every 2C-aware subsystem.
