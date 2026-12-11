@@ -117,7 +117,9 @@ export function ReleaseResults({
                         fontSize: 12,
                         lineHeight: 1.55,
                         color:
-                            r.code === 'release_failed' || r.code === 'still_attached' ? 'var(--red)' : 'var(--fg)',
+                            r.code === 'release_failed' || r.code === 'still_attached' || r.code === 'address_mismatch'
+                                ? 'var(--red)'
+                                : 'var(--fg)',
                     }}
                 >
                     <span dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>

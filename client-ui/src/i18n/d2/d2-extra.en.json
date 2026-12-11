@@ -2114,6 +2114,8 @@
   "pub.relays.kept.anyway.title": "Give the old address back now?",
   "pub.relays.kept.anyway.body": "Anyone still on it is cut off.\nThis cannot be undone.",
   "pub.relays.kept.result.detached_only": "Taken off the relay. It still costs money.",
+  "pub.relays.kept.mismatch_line": "Address {ip} differs at the hosting company. It may still cost money.",
+  "pub.relays.kept.result.address_mismatch": "Not given back: the hosting company's records differ. Nothing was changed.",
   "pub.relays.kept.still_needed": "People's apps may not have the new address yet.",
   "pub.relays.destroy.report.not_deleted": "Server not deleted",
   "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update."

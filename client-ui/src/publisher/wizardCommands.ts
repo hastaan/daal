@@ -499,6 +499,9 @@ export interface KeptAddressSummary {
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */
     failed?: boolean;
+    /** KEPT-ID-CHECK: the hosting company names another address for
+     *  this id. No give-back is offered. */
+    mismatch?: boolean;
 }
 
 /**
@@ -1042,7 +1045,7 @@ export interface ReleaseAddressResult {
     address: string;
     /** `detached_only`: a kept address the person reserved themselves;
      *  the relay dropped it and it stays in their account. */
-    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed' | 'detached_only';
+    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed' | 'detached_only' | 'address_mismatch';
     /** The hosting company's own words on a failure. Details only. */
     error?: string;
     /** What the relay row still lists as costing money afterwards. */

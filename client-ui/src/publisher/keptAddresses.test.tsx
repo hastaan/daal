@@ -142,6 +142,16 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(en('pub.relays.kept.anyway.body')).toMatch(/cut off/);
     });
 
+    it('KEPT-ID-CHECK: a pair the hosting company does not match has its own line and no button, so no endless retry', async () => {
+        await mountCard([entry({ mismatch: true, wait_on: 'none' })], []);
+        expect(body().textContent).toContain(en('pub.relays.kept.mismatch_line').replace('{ip}', '⁨198.51.100.40⁩'));
+        expect(btn('kept-give-back-anyway')).toBeNull();
+        expect(btn('kept-give-back')).toBeNull();
+        expect(tid('kept-state')).toBeNull();
+        expect(releaseResultKey('address_mismatch')).toBe('pub.relays.kept.result.address_mismatch');
+        expect(keptLineKey('not_told', true, true)).toBe('pub.relays.kept.mismatch_line');
+    });
+
     it('no buttons on a relay that is not working; the lines stay', async () => {
         await mountCard([entry()], [], false);
         expect(btn('kept-give-back-anyway')).toBeNull();
@@ -171,6 +181,8 @@ describe('the relay card lists kept addresses (S1)', () => {
             'pub.relays.kept.wait.refresh',
             'pub.relays.kept.wait.none',
             'pub.relays.kept.result.detached_only',
+            'pub.relays.kept.mismatch_line',
+            'pub.relays.kept.result.address_mismatch',
             'pub.relays.kept.still_needed',
             'pub.rotate.addresses_full',
             'pub.rotate.undone.leaked',

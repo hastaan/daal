@@ -165,7 +165,8 @@ export function UnreleasedAddresses({
 
 /** The line of one kept old address (design-2G S1). `failed`: a
  *  give-back was tried and failed; the entry keeps its reason (G-10). */
-export function keptLineKey(kept: string, failed = false): string {
+export function keptLineKey(kept: string, failed = false, mismatch = false): string {
+    if (mismatch) return 'pub.relays.kept.mismatch_line';
     if (failed) return 'pub.relays.kept.failed_line';
     switch (kept) {
         case 'leaked_new':
@@ -223,7 +224,7 @@ export function KeptAddresses({
     // button says "Give it back". A spare address has no update to wait
     // for. The same line twice in a row is said once, under the first.
     const stateOf = (k: KeptAddressSummary): string =>
-        isOldAddress(k) && !k.safe_to_release ? keptWaitKey(k.wait_on) : '';
+        isOldAddress(k) && !k.safe_to_release && !k.mismatch ? keptWaitKey(k.wait_on) : '';
     const lineUnder = (i: number): string => {
         const s = stateOf(kept[i]);
         if (s === '') return '';
@@ -243,15 +244,20 @@ export function KeptAddresses({
         <div style={{ display: 'grid', gap: 6 }} data-testid="kept-addresses">
             {kept.map((k, i) => (
                 <div key={k.fip_id || k.ip} style={{ display: 'grid', gap: 6 }} data-kept={k.kept}>
-                    <div style={{ ...LINE, color: k.kept === 'release_failed' || k.failed ? 'var(--red)' : 'var(--fg)' }}>
-                        {t(keptLineKey(k.kept, k.failed)).replace('{ip}', isolate(k.ip))}
+                    <div
+                        style={{ ...LINE, color: k.kept === 'release_failed' || k.failed || k.mismatch ? 'var(--red)' : 'var(--fg)' }}
+                        data-mismatch={k.mismatch ? 'true' : undefined}
+                    >
+                        {t(keptLineKey(k.kept, k.failed, k.mismatch)).replace('{ip}', isolate(k.ip))}
                     </div>
                     {lineUnder(i) !== '' && (
                         <div style={{ ...LINE, color: 'var(--gold)' }} data-testid="kept-state">
                             {t(lineUnder(i))}
                         </div>
                     )}
-                    {canAct && (
+                    {/* A wrong (id, address) pair: a give-back can only fail
+                        again (KEPT-ID-CHECK); the line says where to look. */}
+                    {canAct && !k.mismatch && (
                         <div>
                             {k.safe_to_release ? (
                                 <Button

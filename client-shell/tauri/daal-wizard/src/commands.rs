@@ -726,6 +726,10 @@ pub struct KeptAddressSummary {
     /// its reason). The card shows the failed line for it.
     #[serde(default)]
     pub failed: bool,
+    /// KEPT-ID-CHECK: the hosting company names another address for this
+    /// id. No give-back is offered; the card says so.
+    #[serde(default)]
+    pub mismatch: bool,
 }
 
 /// `OperatorState` is the full resumable state returned by
@@ -2787,6 +2791,7 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
                 kept: k.kept,
                 at_unix: k.at,
                 failed: k.failed,
+                mismatch: k.mismatch,
             }
         })
         .collect())
@@ -2960,6 +2965,16 @@ pub fn release_kept_address(
         ctx.db.set_kept_addresses(operator_id, &rest)?;
         Ok(())
     };
+    // KEPT-ID-CHECK: the provider already said this pair is wrong. The
+    // same call would fail the same way: say it again, change nothing.
+    if entry.mismatch {
+        return Ok(ReleaseAddressResult {
+            address: entry.ip.clone(),
+            code: "address_mismatch".into(),
+            error: String::new(),
+            still_billing: still_billing(ctx),
+        });
+    }
     let row = ctx.db.get(operator_id)?;
     // The relay uses this address now (a later move landed on it, or it
     // became the standby): the entry is wrong, and the give-back would
@@ -3070,6 +3085,24 @@ pub fn release_kept_address(
         {
             drop_entry(ctx)?;
             ("in_use".to_string(), String::new())
+        }
+        // KEPT-ID-CHECK: the hosting company has another address under
+        // this id. Nothing was changed. The entry stays listed (the
+        // address may still cost money) but is marked, so the card stops
+        // offering a give-back that can only fail again. It is not
+        // repaired from the provider's address: which of the two is the
+        // old address people may be on is not known.
+        Err(crate::cli_bridge::BridgeError::SubprocessFailed { rc: 2, stderr })
+            if stderr.contains("E_ADDRESS_MISMATCH") =>
+        {
+            let mut entry = entry.clone();
+            entry.mismatch = true;
+            entry.failed = false;
+            let _ = ctx.db.add_kept_address(operator_id, entry);
+            (
+                "address_mismatch".to_string(),
+                crate::freshness::redact_detail(stderr.trim()),
+            )
         }
         Err(e @ crate::cli_bridge::BridgeError::SubprocessFailed { rc: 3, .. }) => {
             return Err(map_rotation_err(e));
@@ -14404,6 +14437,35 @@ mod tests {
             )
             .unwrap();
         id
+    }
+
+    /// KEPT-ID-CHECK: the hosting company names another address for the
+    /// stored id (E_ADDRESS_MISMATCH). Nothing changed; the entry stays
+    /// listed (it may cost money), marked, and a second press does not
+    /// call the helper again to fail the same way.
+    #[test]
+    fn release_kept_address_mismatch_stops_the_endless_retry() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        *mock.release_fip_fail.lock().unwrap() = Some((
+            2,
+            "E_ADDRESS_MISMATCH: floating IP fip-old has a different address at the provider than the one given; nothing was changed\n".into(),
+        ));
+        let r = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap();
+        assert_eq!(r.code, "address_mismatch");
+        assert!(r.error.contains("E_ADDRESS_MISMATCH"), "{}", r.error);
+        assert_eq!(r.still_billing, vec!["203.0.113.5".to_string()]);
+        let stored = ctx.db.kept_addresses(id).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert!(stored[0].mismatch && !stored[0].failed, "{stored:?}");
+        assert_eq!((stored[0].fip_id.as_str(), stored[0].ip.as_str()), ("fip-old", "203.0.113.5"));
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].mismatch);
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+        // Again: the same answer, no second helper call.
+        *mock.release_fip_fail.lock().unwrap() = None;
+        let r = release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+        assert_eq!(r.code, "address_mismatch");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
     }
 
     /// CUT (test 13). The give-back from the card.
