@@ -353,14 +353,46 @@ func (s *server) readTLSCertSHA256() string {
 // one, else the certificate kept before the first renewal, else the
 // served one (a relay that has not renewed yet). All are on the same
 // key, so the SPKI pin is the same whichever it is.
+//
+// A KEPT ROOT THAT CANNOT BE USED IS NOT A REASON TO HAND OUT THE SERVED
+// ONE (CERT-ROOT-FALLBACK). When /etc/daal/tls-root.pem exists, the served
+// certificate is a renewal, and a phone that took the renewal as its root
+// could not chain the next renewal to it: naive would stop for that phone
+// at the next renewal instead of the last day. So an empty, unreadable or
+// unparsable root, or one on another key, gives "" (what a box without a
+// certificate gives): the file is minted without the naive root, and the
+// publisher shows the missing field. The same broken root already stops
+// every later renewal and withdraws renews_cert from /identity
+// (planRenewal), so the relay says so there too. Only a root that is
+// ABSENT means "not renewed yet" and lets the served certificate stand in.
 func (s *server) readTLSCertPEM() string {
 	if a := s.readAnchorPEM(); a != "" {
 		return a
 	}
-	if r := readCertPEMFile(s.tlsRootPath); r != "" {
-		return r
+	if s.tlsRootPath != "" {
+		if _, err := os.Lstat(s.tlsRootPath); err == nil || !os.IsNotExist(err) {
+			return s.usableRootPEM()
+		}
 	}
 	return readCertPEMFile(s.tlsCertPath)
+}
+
+// usableRootPEM returns the kept root as PEM when it is a certificate on
+// the served certificate's key, else "". See readTLSCertPEM.
+func (s *server) usableRootPEM() string {
+	r := readCertPEMFile(s.tlsRootPath)
+	if r == "" {
+		return ""
+	}
+	block, _ := pem.Decode([]byte(r))
+	root, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	if served := s.servedCert(); served != nil && !samePublicKey(root.PublicKey, served.PublicKey) {
+		return ""
+	}
+	return r
 }
 
 // readAnchorPEM returns the anchor certificate as PEM, or "" when this

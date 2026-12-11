@@ -269,3 +269,42 @@ func TestRenderV2_FullestRenderFitsHetzner(t *testing.T) {
 	}
 	t.Logf("fullest user data: %d bytes", len(body))
 }
+
+// RELAY-TIME-SYNC (review R3A-4): the management service is ordered after
+// time-sync.target, so its certificate renewal check at start does not
+// run on an unset clock. Ordered only: systemd.special(7) says a service
+// that needs the right time must not pull the target in.
+func TestRenderV2_MgmtOrderedAfterTimeSync(t *testing.T) {
+	out, err := RenderV2(fixedInputV2())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	i := strings.Index(s, "path: /etc/systemd/system/daal-relay-mgmt.service")
+	if i < 0 {
+		t.Fatal("no daal-relay-mgmt.service in the render")
+	}
+	unit := s[i:]
+	if j := strings.Index(unit, "[Service]"); j > 0 {
+		unit = unit[:j]
+	}
+	var after, wants string
+	for _, l := range strings.Split(unit, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "After=") {
+			after = l
+		}
+		if strings.HasPrefix(l, "Wants=") {
+			wants = l
+		}
+	}
+	if !strings.Contains(" "+strings.TrimPrefix(after, "After=")+" ", " time-sync.target ") {
+		t.Errorf("daal-relay-mgmt.service is not ordered after time-sync.target: %q", after)
+	}
+	if !strings.Contains(after, "network-online.target") || !strings.Contains(after, "sing-box.service") {
+		t.Errorf("the existing ordering was lost: %q", after)
+	}
+	if strings.Contains(wants, "time-sync.target") {
+		t.Errorf("time-sync.target is pulled in (%q); order after it only", wants)
+	}
+}

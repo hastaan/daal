@@ -4048,6 +4048,18 @@ known limits are in `core/trust/owner_repair.go`.
   Add a timer that re-applies the bound set and checks the address
   answers. To confirm first, on a fresh relay: which event drops it, and
   that the drop-in survives netplan regenerating its files.
+
+  **Code done 2026-12-11 (wave 7 L2), for relay-v1.7.1**: a constant
+  networkd drop-in `KeepConfiguration=static` (no `[Address]`: nothing to
+  take out at unbind, no caller bytes in /etc), a 30 s keep loop in the
+  service under addrMu (only adds records; not a timer, which could race
+  unbind), and `bound_addresses` / `networkd_started_unix` on the signed
+  `/identity` (never `/health`), mirrored in `mgmt.RelayIdentity`
+  (`specs/relay-v1.7.1.md`). Severity is higher than written: after a
+  standby promotion or an L3 move the dropped address is the one every
+  phone dials. Left: the VM gate `test-rigs/networkd-keep-vm`, the
+  release (tag, pin bump, APK), the publisher's health line (lane L3,
+  with F19), and one throwaway Hetzner relay deleted straight after.
 - F19 (UI honesty). The publisher reaches a relay only at the record's
   current address (`rec.PublicIP`, `boxURL` in
   `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
