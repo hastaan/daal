@@ -7,15 +7,9 @@ import "C"
 import "errors"
 
 // engine_unlock_secrets is one of two Phase 2D release ABI symbols.
-// For the "vault" storage profile, derives an AES key over the PIN
-// via Argon2id and unseals the on-disk age identity. For the
-// "keystore" storage profile returns -2 (vault profile not enabled).
-//
-// Returns:
-//
-//	0  — unlocked
-//	-1 — wrong PIN, empty PIN, or other unlock failure
-//	-2 — engine is not running under the vault storage profile
+// The PIN vault it opened is gone (VAULT-shell-rest); the symbol stays
+// because the C ABI is append-only, and it now always returns -2
+// (vault profile not enabled). Its argument is never read or logged.
 
 //export engine_unlock_secrets
 func engine_unlock_secrets(pin *C.char) C.int {

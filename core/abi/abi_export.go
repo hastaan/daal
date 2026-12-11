@@ -12,9 +12,13 @@ import (
 	"unsafe"
 )
 
+// engine_init starts the Core once per process (InitOnce): a second
+// call on the same state directory keeps the running Core and returns
+// 0, a call on another directory fails.
+//
 //export engine_init
 func engine_init(stateDir *C.char, logLevel *C.char) C.int {
-	if err := Init(C.GoString(stateDir), C.GoString(logLevel)); err != nil {
+	if _, err := InitOnce(C.GoString(stateDir), C.GoString(logLevel)); err != nil {
 		return exportFail("engine_init", err)
 	}
 	return 0

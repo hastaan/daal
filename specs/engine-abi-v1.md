@@ -300,9 +300,9 @@ Phase 2D additions:
 
 - `engine_set_mode` widens its accepted mode set to include
   `lifeline-strict` (signature unchanged).
-- `engine_unlock_secrets(const char* pin) -> int` — Argon2id PIN-vault
-  unlock. Returns 0 on success, -1 on wrong/empty PIN, -2 if the
-  engine is running under the keystore storage profile.
+- `engine_unlock_secrets(const char* pin) -> int` — was the Argon2id
+  PIN-vault unlock. Since 2026-12-11 (VAULT-shell-rest) there is no
+  vault: the symbol stays (append-only ABI) and always returns -2.
 - `engine_set_allow_bulk_capable(int allow) -> int` — flips the
   per-session bulk-capable opt-in flag honoured by the
   lifeline-strict ranker. Always returns 0; cleared by NewSession.
@@ -320,8 +320,9 @@ The 2D PIN never crosses any other ABI surface, never appears in
 diagnostics, and is wiped from the derived-key buffer immediately
 after Argon2id returns. Canonical regressions:
 
-- `core/abi/secrets_test.go::TestPINDoesNotLeakIntoDiagnostics`
-- `core/keyvault/vault_test.go::TestPINNotEmbeddedInBlob`
+- `core/abi/secrets_test.go::TestUnlockSecretsNeverEchoesItsArgument`
+  (the vault itself and `core/keyvault` were removed 2026-12-11,
+  VAULT-shell-rest; `engine_unlock_secrets` always returns -2)
 - `test-rigs/.../invariants.go::ruleNoPINLeakInDiagnostics`
 
 ## Surface (Phase 1B — 14 functions)

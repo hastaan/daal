@@ -94,12 +94,10 @@ func TestLifecycleEventDoesNotBumpSessionEpoch(t *testing.T) {
 	// Read auto_promotion_last_fired_at as a stand-in for "session
 	// state was untouched": auto-promotion's hour bucket would
 	// reset across a session epoch. Instead, fire a series of
-	// lifecycle events and assert that the auto-promotion flag,
-	// the manual-override hour, and the storage profile are
-	// untouched.
+	// lifecycle events and assert that the auto-promotion flag
+	// and the manual-override hour are untouched.
 	c := mustCore()
 	beforeFlag := c.autoPromotionEnabled
-	beforeProfile := c.storageProfile
 
 	for _, tok := range []string{
 		LifecycleWillSleep,
@@ -114,9 +112,6 @@ func TestLifecycleEventDoesNotBumpSessionEpoch(t *testing.T) {
 
 	if c.autoPromotionEnabled != beforeFlag {
 		t.Error("lifecycle event mutated autoPromotionEnabled")
-	}
-	if c.storageProfile != beforeProfile {
-		t.Error("lifecycle event mutated storageProfile")
 	}
 	snap := LastLifecycleEvent()
 	if snap.Token != LifecycleWillSleep {
