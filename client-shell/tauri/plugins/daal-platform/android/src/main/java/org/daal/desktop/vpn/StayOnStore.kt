@@ -18,8 +18,10 @@ import org.daal.desktop.platform.R
  * job, and the one quiet "off" notification (F17 plan B).
  *
  * The flag lives in the app's private SharedPreferences ("daal_vpn"):
- * a boolean and nothing else, no route, no address. A panic wipe
- * disconnects first, which clears it and cancels the job.
+ * a boolean and nothing else, no route, no address. A panic wipe calls
+ * [forget] itself (the shell's panic_wipe, through the plugin), whether
+ * or not the page disconnected first: the flag can be set while the
+ * service is not running (after a kill, before the watchdog restores it).
  */
 object StayOnStore {
   private const val TAG = "StayOn"
@@ -176,11 +178,39 @@ object StayOnStore {
     }
   }
 
-  /** Take the "off" notification away and allow the next one. */
+  /**
+   * Take the "off" notification away and allow the next one. Writes
+   * only when one was noted, so a connect after [forget] does not bring
+   * the prefs file back.
+   */
   fun cancelOffNote(ctx: Context) {
     try {
       (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(OFF_NOTE_ID)
     } catch (_: Throwable) {}
-    setNoted(ctx, false)
+    if (noted(ctx)) setNoted(ctx, false)
+  }
+
+  /**
+   * Panic wipe: nothing may be left that connects again or shows Daal's
+   * name. The flag is cleared, the watchdog job cancelled, the "off"
+   * notification taken away, and the prefs file deleted. Does not touch
+   * the service or the engine (the wipe shuts the engine down itself).
+   */
+  fun forget(ctx: Context) {
+    cancelWatchdog(ctx)
+    try {
+      (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(OFF_NOTE_ID)
+    } catch (_: Throwable) {}
+    try {
+      // commit, not apply: it waits for every earlier write, so none of
+      // them can bring the file back after the delete below.
+      prefs(ctx).edit().clear().commit()
+    } catch (_: Throwable) {}
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      try {
+        ctx.applicationContext.deleteSharedPreferences(PREFS)
+      } catch (_: Throwable) {}
+    }
+    Log.i(TAG, "forgotten (panic wipe)")
   }
 }

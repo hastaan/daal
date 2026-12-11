@@ -14,7 +14,7 @@ use tauri::{
 
 use crate::error::{Error, Result};
 use crate::models::{
-    ClipboardReadResponse, ClipboardWriteRequest, ClipboardWriteResponse, FieldProbeHost,
+    ClipboardReadResponse, ClipboardWriteRequest, ClipboardWriteResponse, FieldProbeHost, ForgetResponse,
     FieldProbeWatchRequest, OpenedResponse, SecureScreenRequest, SecureScreenResponse, VpnStartResponse,
     VpnStatusResponse, VpnStopResponse,
 };
@@ -113,6 +113,11 @@ impl<R: Runtime> Platform<R> {
     /// optimisation, so the watchdog may restart the tunnel.
     pub fn open_battery_settings(&self) -> Result<OpenedResponse> {
         Ok(self.0.run_mobile_plugin::<OpenedResponse>("openBatterySettings", ())?)
+    }
+    /// Panic wipe (F17): forget the wish to stay connected, the
+    /// watchdog job and the "off" notification.
+    pub fn stay_on_forget(&self) -> Result<ForgetResponse> {
+        Ok(self.0.run_mobile_plugin::<ForgetResponse>("stayOnForget", ())?)
     }
     pub fn field_probe_watch(&self, on: bool) -> Result<FieldProbeHost> {
         Ok(self

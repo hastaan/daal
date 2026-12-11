@@ -4056,9 +4056,16 @@ known limits are in `core/trust/owner_repair.go`.
   - B: `StayOn` (pure, JVM tables) decides; `StayOnStore` keeps the
     flag; `StayOnReceiver` (boot, update) and `StayOnJob` (15 min,
     persisted) restart via `ACTION_RESTORE` or post one "Off. Tap to
-    connect." notification. An unattended start keeps holding while
-    searching can help and gives up on a give-up verdict. The release
-    script's `stay-on` manifest check covers the parts.
+    connect." notification. An unattended first start keeps holding
+    while searching can help and gives up on a give-up verdict; a
+    reconnect during a session holds whatever the verdict, and a busy
+    store (`store_unreadable`) is not a give-up verdict. When a tap
+    could not connect (no VPN permission, or after a give-up) the
+    notification says only "Off." and its tap opens Daal. A panic wipe
+    forgets the flag, the job and the notification natively
+    (`StayOnStore.forget`, plugin `stayOnForget`, called by the shell's
+    `panic_wipe`; check-plumbing rule 6 checks plugin call names). The
+    release script's `stay-on` manifest check covers the parts.
   - D, native half: `vpnStatus.always_on`, `openVpnSettings`,
     `openBatterySettings` (battery exemption, owner 2026-12-11). The
     screen half is lane L5's.

@@ -28,6 +28,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.daal.desktop.vpn.BACK_JS
+import org.daal.desktop.vpn.StayOnStore
 import org.daal.desktop.vpn.DaalVpnService
 import org.daal.desktop.vpn.LinkResolvers
 import org.daal.desktop.vpn.SecureFlagChange
@@ -417,6 +418,23 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     } catch (t: Throwable) {
       Logger.error("DaalPlatformPlugin.vpnStop failed: ${t.message}")
       invoke.reject(t.message ?: "vpnStop failed")
+    }
+  }
+
+  /**
+   * Panic wipe (the shell's panic_wipe calls it, whatever the page did
+   * first): forget the wish to stay connected, the watchdog job and the
+   * "off" notification (StayOnStore.forget), so nothing reconnects or
+   * shows Daal's name after the wipe.
+   */
+  @Command
+  fun stayOnForget(invoke: Invoke) {
+    try {
+      StayOnStore.forget(activity.applicationContext)
+      invoke.resolve(JSObject().apply { put("applied", true) })
+    } catch (t: Throwable) {
+      Logger.error("DaalPlatformPlugin.stayOnForget failed: ${t.javaClass.simpleName}")
+      invoke.reject("stayOnForget failed")
     }
   }
 

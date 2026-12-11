@@ -43,7 +43,7 @@ object StayOn {
 
   /** Why the service is stopping. */
   enum class Stop {
-    /** Disconnect, or a panic wipe (which disconnects first). */
+    /** Disconnect. (A panic wipe also forgets the flag itself: StayOnStore.forget.) */
     PERSON,
 
     /** Another VPN took over, or the person turned Daal off in the system's VPN settings. */

@@ -737,12 +737,31 @@ fn throughput_snapshot(state: State<'_, AppState>) -> Result<String, String> {
 ///
 /// On any step's failure we still proceed to subsequent steps —
 /// panic-wipe must be best-effort once initiated.
+///
+/// Step 0, Android (F17): the saved wish to stay connected, the
+/// watchdog job and the "off" notification are forgotten natively,
+/// whatever the page did first. The flag can be set while the VPN
+/// service is not running (after a kill, before the watchdog restores
+/// it); left behind, the watchdog would re-create the wiped state dir
+/// and post Daal's name. Sent off the main thread (the plugin call waits
+/// for the Kotlin side) and not waited for: it touches no engine state.
 #[tauri::command]
 fn panic_wipe(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     wstate: State<'_, WizardStateMgr>,
 ) -> Result<(), String> {
     cmdlog::logged("panic_wipe", || {
+    // 0. The wish to stay connected (a no-op on desktop).
+    {
+        let app = app.clone();
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            use tauri_plugin_daal_platform::PlatformExt;
+            if let Err(e) = app.platform().stay_on_forget() {
+                log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
+            }
+        }));
+    }
     let now = (wstate.0.clock)();
     let level = wstate.0.custody.level().as_str().to_string();
 

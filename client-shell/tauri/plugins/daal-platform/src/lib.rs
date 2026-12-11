@@ -30,7 +30,9 @@
 //! and Copy, which the Android web view's own clipboard refuses; `None`
 //! / `false` on desktop, where the page's clipboard works), and
 //! `open_vpn_settings()` / `open_battery_settings()` (F17-D: Always-on
-//! VPN and the battery exemption; `false` on desktop).
+//! VPN and the battery exemption; `false` on desktop), and
+//! `stay_on_forget()` (panic wipe: the saved wish to stay connected,
+//! the watchdog job, the "off" notification; `false` on desktop).
 
 use tauri::{
     plugin::{Builder, TauriPlugin},
@@ -105,6 +107,11 @@ impl<R: Runtime> PlatformHandle<R> {
     pub fn open_battery_settings(&self) -> Result<bool> {
         self.inner.open_battery_settings().map(|r| r.opened)
     }
+    /// Panic wipe (F17): forget the saved wish to stay connected, the
+    /// watchdog job and the "off" notification. True once done.
+    pub fn stay_on_forget(&self) -> Result<bool> {
+        self.inner.stay_on_forget().map(|r| r.applied)
+    }
     /// Paste: the clipboard's text, `Some("")` when there is none. The
     /// text may be a key: never logged.
     pub fn clipboard_read(&self) -> Result<Option<String>> {
@@ -172,6 +179,10 @@ impl<R: Runtime> PlatformHandle<R> {
     }
     /// F17-D: desktop has no battery optimisation; nothing opened.
     pub fn open_battery_settings(&self) -> Result<bool> {
+        Ok(false)
+    }
+    /// Desktop keeps no wish to stay connected; nothing to forget.
+    pub fn stay_on_forget(&self) -> Result<bool> {
         Ok(false)
     }
     /// Desktop: the page's own clipboard works; `None` says so and the

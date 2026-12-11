@@ -102,6 +102,14 @@ pub struct OpenedResponse {
     pub opened: bool,
 }
 
+/// What the Kotlin `stayOnForget` command answers (panic wipe, F17):
+/// whether the saved wish to stay connected was forgotten.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForgetResponse {
+    #[serde(default)]
+    pub applied: bool,
+}
+
 /// Arguments of the Kotlin `secureScreen` command (PB-20): `on` while a
 /// screen showing the recovery words is mounted.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
