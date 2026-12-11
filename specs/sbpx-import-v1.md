@@ -115,12 +115,11 @@ The React import modal:
    plaintext path through the **existing** `contract.previewBundle`
    + `contract.importSbp` flow. The trust prompt then takes over
    unchanged.
-3. If plain `.sbp`: existing path, **plus** a yellow toast at
-   the top of the trust prompt with key
-   `recipient.import.legacy_warning`: *“This pack was not
-   encrypted. Anyone who could read the file in transit could see
-   the credentials inside. Ask the publisher for a `.sbpx` next
-   time.”*
+3. If plain `.sbp`: existing path. (This spec first added a yellow
+   toast at the top of the trust prompt, key
+   `recipient.import.legacy_warning`, saying the pack was not
+   encrypted. The key was removed in the CALM-TEXT pass, 6d5885e, and
+   no screen shows such a warning now.)
 
 The plaintext tempfile is unlinked when the trust prompt closes
 (accept or reject) — the existing import flow's

@@ -530,7 +530,7 @@ the pack is too big to sign beside (`sign_code` `pack_too_big`), or when
 the signed pack is not at the app's path or is past its end date (no
 note carries it until the file is back; review K-3). The refresh side
 can never be confirmed when an asked address does not bring the pack
-(D-B2) or "Publish now" would not upload. A kept entry made while the
+(D-B2) or "Send" under "Send the update" would not upload. A kept entry made while the
 note switch was on carries `note_on`; when the switch is gone later, its
 note never confirms (P7 b). An entry without the member reads the switch
 as it is now.
@@ -621,10 +621,12 @@ S1. **The relay's card** (`RelayListPage.tsx`, `DestroyAddresses.tsx`):
 under the left addresses, one group per kept entry: the line
 (`pub.relays.kept.old`, `.spare` for `leaked_new`, `.failed_line` for
 `release_failed`), the state line once under the first old address
-(`pub.relays.kept.safe` or `pub.relays.kept.wait.<wait_on>`), a closed
-"Details" (`pub.relays.kept.details`), and the button: "Give it back"
+(`pub.relays.kept.wait.<wait_on>`; a safe entry has no state line, its
+button says it), and the button: "Give it back"
 when safe, else "Give it back anyway", which first opens a confirm sheet
-(`pub.relays.kept.anyway.title`, `.anyway.body`). Only for a relay that
+(`pub.relays.kept.anyway.title`, `.anyway.body`). (The safe line
+`pub.relays.kept.safe` and the "Details" text `pub.relays.kept.details`
+were removed in the CALM-TEXT pass, 6d5885e.) Only for a relay that
 is set up.
 
 S2. **The address sheets** (`AddressSwap.tsx`, `failureText.ts`): the
