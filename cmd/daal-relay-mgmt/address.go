@@ -424,18 +424,23 @@ func prefixLen(ip net.IP) int {
 // rejected today is rejected at boot too, and there is no shell script
 // to drift.
 //
-// The rejected alternative worth naming: a drop-in in
-// /etc/systemd/network. A .network file there matching eth0 would
-// SHADOW netplan's generated unit in /run/systemd/network instead of
-// adding to it, taking DHCP with it. Same unrecoverable outcome as (3).
+// The rejected alternative worth naming: a .network file in
+// /etc/systemd/network. One matching eth0 would SHADOW netplan's
+// generated unit in /run/systemd/network instead of adding to it, taking
+// DHCP with it. Same unrecoverable outcome as (3). (The keep rule of
+// address_keep.go is NOT that: it is a drop-in in <unit>.network.d,
+// which extends netplan's unit and cannot shadow it, and its body is a
+// constant that names no address.)
 //
-// KNOWN LIMIT, stated rather than papered over: an address added with
-// `ip addr add` is "foreign" to systemd-networkd. A full
-// `networkctl reconfigure` or a `netplan apply` run by something else
-// on the box can flush it before the next reboot. Nothing on this box
-// does either today, and the address is restored at the next boot;
-// re-asserting it live is one `systemctl restart daal-bound-addresses`
-// away, and the reapply path is idempotent precisely so that is safe.
+// THE LIMIT THIS FILE USED TO STATE, AND WHAT HAPPENED (F18). An address
+// added with `ip addr add` is "foreign" to systemd-networkd, and networkd
+// drops foreign addresses whenever it starts or reconfigures the link.
+// This comment said nothing on the box did that. On 2026-12-11 the
+// standby stopped answering on two relays while the provider still had
+// it attached, most likely because an Ubuntu update restarted networkd.
+// relay-v1.7.1 answers it in three layers (address_keep.go): a constant
+// networkd drop-in with KeepConfiguration=static, a 30 s keep loop under
+// addrMu that puts a lost record back, and bound_addresses on /identity.
 
 // boundRecordFile maps an address to its persistence filename.
 //
@@ -1346,6 +1351,12 @@ func (s *server) handleBindAddress(w http.ResponseWriter, r *http.Request) {
 			http.StatusInternalServerError)
 		return
 	}
+	// The networkd keep rule (F18, address_keep.go): before the record,
+	// so a recorded address is never left without it. Not fatal: the
+	// keep loop puts a dropped address back whether or not it is there.
+	if _, kw := s.ensureNetworkdKeep(iface); kw != "" {
+		warns = append(warns, kw)
+	}
 	// Persistence, half two: the record itself. Before the live half.
 	if !alreadyRecorded {
 		if err := writeBoundRecord(s.boundAddrDir, ip); err != nil {
@@ -1370,6 +1381,9 @@ func (s *server) handleBindAddress(w http.ResponseWriter, r *http.Request) {
 					") — this box may claim " + canonicalIP(ip) + " at its next reboot"
 			} else {
 				undone = "persistence record removed; nothing was left behind"
+				if left, _, lerr := listBoundRecords(s.boundAddrDir); lerr == nil && len(left) == 0 {
+					_ = s.removeNetworkdKeep()
+				}
 			}
 		}
 		http.Error(w, err.Error()+" — "+undone, http.StatusInternalServerError)
@@ -1534,9 +1548,17 @@ func (s *server) handleUnbindAddress(w http.ResponseWriter, r *http.Request) {
 			failures = append(failures, "`ip addr del` reported success but "+canonicalIP(ip)+" is still on "+iface)
 		}
 	}
-	after, moreWarns, _ := listBoundRecords(s.boundAddrDir)
+	after, moreWarns, lerr := listBoundRecords(s.boundAddrDir)
 	warns = append(warns, moreWarns...)
 	resp.BoundAddresses = renderIPs(after)
+	if removedRec || derr == nil {
+		s.pruneAddrState(after)
+	}
+	// The keep rule goes with the last record (F18). With records left
+	// it stays: it names no address, so there is nothing to take out.
+	if lerr == nil && len(after) == 0 {
+		warns = append(warns, s.removeNetworkdKeep()...)
+	}
 	resp.Warnings = dedupeWarnings(warns)
 
 	if len(failures) > 0 {
@@ -1577,11 +1599,23 @@ func dedupeWarnings(in []string) []string {
 // reboot".
 func reapplyBoundAddresses(dir string, logf func(string, ...any)) error {
 	s := &server{
-		boundAddrDir: dir,
-		addrList:     defaultAddrList,
-		addrAdd:      defaultAddrAdd,
-		now:          time.Now,
+		boundAddrDir:         dir,
+		addrList:             defaultAddrList,
+		addrAdd:              defaultAddrAdd,
+		primaryIface:         detectPrimaryInterface,
+		ifaceIndex:           defaultIfaceIndex,
+		networkdLinkStateDir: defaultNetworkdLinkStateDir,
+		networkdRunDir:       defaultNetworkdRunDir,
+		networkdEtcDir:       defaultNetworkdEtcDir,
+		now:                  time.Now,
 	}
+	return s.reapplyBoundAddresses(logf)
+}
+
+// reapplyBoundAddresses is the boot run on a server whose seams are set,
+// so a test can drive it against a temporary tree.
+func (s *server) reapplyBoundAddresses(logf func(string, ...any)) error {
+	dir := s.boundAddrDir
 	records, warns, err := listBoundRecords(dir)
 	for _, w := range warns {
 		logf("bound-addresses: %s", w)
@@ -1593,9 +1627,16 @@ func reapplyBoundAddresses(dir string, logf func(string, ...any)) error {
 		logf("bound-addresses: no records in %s; nothing to apply", dir)
 		return nil
 	}
-	iface, err := detectPrimaryInterface()
+	iface, err := s.primaryIface()
 	if err != nil {
 		return err
+	}
+	// The networkd keep rule (F18): healed at every boot that has records,
+	// so a relay whose file went missing gets it back. Not fatal.
+	if state, kw := s.ensureNetworkdKeep(iface); kw != "" {
+		logf("bound-addresses: %s", kw)
+	} else {
+		logf("bound-addresses: networkd keep rule: %s", state)
 	}
 	applied, _, applyErr := s.applyBoundRecords(iface)
 	for _, ip := range applied {

@@ -204,9 +204,20 @@ func run(paths configPaths) error {
 	srv.tlsRootPath = defaultTLSRootPath
 	srv.certRenewSeamPath = defaultCertRenewSeamPath
 	srv.loadNonceState()
+	// The keep rule and the keep loop (address_keep.go, F18), and what
+	// /identity says about them. Set here, not in newServer, for the same
+	// reason as the paths above.
+	srv.networkdLinkStateDir = defaultNetworkdLinkStateDir
+	srv.networkdRunDir = defaultNetworkdRunDir
+	srv.networkdEtcDir = defaultNetworkdEtcDir
+	srv.mgmtPort = port
+	srv.networkdStarted = defaultNetworkdStarted
 	// The certificate renews itself (certrenew.go). Serve mode only: the
 	// -reapply-addresses boot run exits before this.
 	go srv.certRenewLoop(nil)
+	// A bound address that networkd (or anything else) took off the
+	// interface is put back within 30 s. Serve mode only, like the above.
+	go srv.boundAddrKeepLoop(nil)
 	// State the address-binding verdict once, at startup, into the
 	// journal. /health carries it too, but the journal is the only
 	// record that survives a box the publisher cannot reach, and "this
@@ -309,6 +320,32 @@ type server struct {
 	// See probeAddressBinding for why it is a runtime probe and not a
 	// build-time constant.
 	addrCapability func() (bool, string)
+
+	// --- keeping a bound address on the interface (address_keep.go, F18) ---
+
+	// networkdLinkStateDir / networkdRunDir / networkdEtcDir are networkd's
+	// link state, its runtime units (netplan's output) and the folder the
+	// keep drop-in goes in. Empty in newServer and set in run() and the
+	// boot path, so a unit test never touches the host's networkd files;
+	// empty means "do not write a keep rule".
+	networkdLinkStateDir string
+	networkdRunDir       string
+	networkdEtcDir       string
+	ifaceIndex           func(name string) (int, error)
+	// keepEvery is the keep loop's period (defaultKeepEvery when zero).
+	keepEvery time.Duration
+	// addrStateMu guards addrState and keepState, which the keep loop
+	// writes under addrMu and /identity reads without it.
+	addrStateMu sync.Mutex
+	addrState   map[string]*boundAddrState
+	keepState   string
+	// dialLocal and mgmtPort: /identity's accepts_locally check. No check
+	// when mgmtPort is 0 (every test server).
+	dialLocal func(ip net.IP, port int) error
+	mgmtPort  int
+	// networkdStarted: when systemd-networkd last started (unix
+	// seconds, 0 unknown). Nil in tests.
+	networkdStarted func() int64
 
 	// seenAddrNonces makes an address-verb token SINGLE USE. See
 	// consumeAddressNonce.
@@ -441,6 +478,8 @@ func newServer(pubkey ed25519.PublicKey, singboxConfig string) *server {
 		systemdStart:      defaultSystemdStart,
 		systemdReload:     defaultSystemdReload,
 		addrCapability:    probeAddressBinding,
+		ifaceIndex:        defaultIfaceIndex,
+		dialLocal:         defaultDialLocal,
 
 		logf:  log.Printf,
 		sleep: sleepOrStop,

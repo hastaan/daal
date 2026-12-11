@@ -123,6 +123,24 @@ type relayIdentity struct {
 	// Missing means the relay does not renew it: an old relay, or one
 	// whose renewal cannot work, so the app shows the end date.
 	RenewsCert bool `json:"renews_cert,omitempty"`
+
+	// The members below came with relay-v1.7.1 (F18,
+	// specs/relay-v1.7.1.md). Additive like the four above: the shape
+	// version stays 1, and a relay that states none of them runs
+	// relay-v1.7.0 or older ("not stated", never "none bound"). None of
+	// them is part of what a publisher signs.
+
+	// BoundAddresses is the relay's own statement about each address it
+	// bound (address_keep.go): on the interface, accepting locally, how
+	// often the keep loop found it gone and put it back, and the networkd
+	// keep rule. Left out when nothing is bound. Here and never on
+	// /health: /health has no signature, and this list can name a sealed
+	// standby.
+	BoundAddresses []identityBoundAddress `json:"bound_addresses,omitempty"`
+	// NetworkdStartedUnix is when systemd-networkd last started, stated
+	// only with BoundAddresses, so a loss can be matched to a networkd
+	// restart without SSH. Left out when unknown.
+	NetworkdStartedUnix int64 `json:"networkd_started_unix,omitempty"`
 }
 
 // identityInbounds maps each family to the inbound that serves it and
@@ -173,6 +191,12 @@ func (s *server) buildIdentity() (relayIdentity, error) {
 	}
 	if na := s.certNotAfter(); !na.IsZero() {
 		id.TLSCertNotAfterUnix = na.Unix()
+	}
+	if bound := s.boundAddressStatement(); len(bound) > 0 {
+		id.BoundAddresses = bound
+		if s.networkdStarted != nil {
+			id.NetworkdStartedUnix = s.networkdStarted()
+		}
 	}
 	doc, err := loadSingboxDoc(s.singboxConfig)
 	if err != nil {
