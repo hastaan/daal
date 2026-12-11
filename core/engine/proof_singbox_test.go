@@ -225,6 +225,11 @@ const muxedVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid"
 	`"multiplex":{"enabled":true,"protocol":"h2mux","max_streams":64,"padding":true},` +
 	`"tls":{"enabled":true,"server_name":"cover.example","insecure":true}}`
 
+// plainVless is muxedVless without the multiplex: its dial is a new
+// TCP connection and TLS handshake, with no sing-mux session.
+const plainVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811",` +
+	`"tls":{"enabled":true,"server_name":"cover.example","insecure":true}}`
+
 // CEN-2, the row the string table cannot get right: a ClientHello that
 // is swallowed. The address answers its SYN, so this is
 // tls_handshake_failed and must not be filed as a dead address.

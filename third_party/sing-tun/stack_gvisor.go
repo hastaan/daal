@@ -39,6 +39,10 @@ type GVisor struct {
 	logger               logger.Logger
 	stack                *stack.Stack
 	endpoint             stack.LinkEndpoint
+	// stopFDsClosed: DAAL PATCH (../DAAL-PATCH.md, change 2). The stop
+	// eventfds are closed once: a second Close must not close numbers
+	// the process has handed out again.
+	stopFDsClosed bool
 }
 
 type GVisorTun interface {
@@ -110,6 +114,12 @@ func (t *GVisor) Close() error {
 	t.stack.Close()
 	for _, endpoint := range t.stack.CleanupEndpoints() {
 		endpoint.Abort()
+	}
+	// DAAL PATCH (see ../DAAL-PATCH.md, change 2): the fd endpoint's
+	// stop eventfds, which nothing else closes.
+	if !t.stopFDsClosed {
+		t.stopFDsClosed = true
+		closeStopFDs(t.endpoint)
 	}
 	return nil
 }

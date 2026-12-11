@@ -174,6 +174,10 @@ const muxedTrojan = `{"type":"trojan","server":"127.0.0.1","server_port":%d,"pas
 	`"multiplex":{"enabled":true,"protocol":"h2mux","max_streams":64},` +
 	`"tls":{"enabled":true,"server_name":"relay.test","insecure":true}}`
 
+// plainTrojan is muxedTrojan without the multiplex.
+const plainTrojan = `{"type":"trojan","server":"127.0.0.1","server_port":%d,"password":"pw",` +
+	`"tls":{"enabled":true,"server_name":"relay.test","insecure":true}}`
+
 // silentTarget accepts and never answers: the far side of a relay whose
 // way out is a black hole.
 func silentTarget(t *testing.T) string {
@@ -214,6 +218,7 @@ func silentTarget(t *testing.T) string {
 // connection the answer is the one a connect would get: the address
 // answers its SYN and the ClientHello is swallowed.
 func TestProveSubject_MidSessionBlockIsClassifiedLikeAFailedConnect(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer target.Close()
 	hop := startCensorHop(t, startRelayBox(t))
@@ -278,6 +283,7 @@ func outboundsOf(t *testing.T, sub proofSubject) int {
 // (backlog TW-14). Three far-side hosts stay silent through a relay that
 // has just completed a fresh handshake with this device.
 func TestProveSubject_RelayThatReachesNothingIsRelayNoEgress(t *testing.T) {
+	skipMuxUnderRace(t)
 	relay := startRelayBox(t)
 	sub, cancel := startTestSubject(t, fmt.Sprintf(muxedTrojan, relay))
 	defer closeInstance(sub.inst, cancel)
@@ -475,6 +481,7 @@ func startTallyHop(t *testing.T, relayPort int) *tallyHop {
 // each time is a scanner's pattern, to the relay, in front of the
 // censor.
 func TestProveSubject_CarryTimeoutMakesNoBareConnectToTheRelay(t *testing.T) {
+	skipMuxUnderRace(t)
 	live := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer live.Close()
 	hop := startTallyHop(t, startRelayBox(t))

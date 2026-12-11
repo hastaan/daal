@@ -1464,23 +1464,12 @@ func (c *Core) routeHostsLocked() map[string]string {
 // (sideProbesPerHour, shared with the race and the speed check) have room
 // for one more variant?
 func (c *Core) ladderBudgetLocked() bool {
-	net, now := activeNetworkID(), nowUTC()
-	n := 0
-	for _, t := range c.side.perNet[net] {
-		if now.Sub(t) < time.Hour {
-			n++
-		}
-	}
-	return n+1 <= sideProbesPerHour
+	return len(c.sideSpentLocked(activeNetworkID(), nowUTC()))+1 <= sideProbesPerHour
 }
 
 // ladderNoteLocked counts one variant against the hourly allowance.
 func (c *Core) ladderNoteLocked() {
-	if c.side.perNet == nil {
-		c.side.perNet, c.side.perRoute = map[string][]time.Time{}, map[string]time.Time{}
-	}
-	net := activeNetworkID()
-	c.side.perNet[net] = append(c.side.perNet[net], nowUTC())
+	c.sideCountNowLocked(1)
 }
 
 // candidateByID finds the pass candidate of a route among the ladder's

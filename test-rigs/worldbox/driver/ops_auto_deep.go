@@ -64,8 +64,9 @@ func init() {
 //	          a pair cancelled in flight by the person, leave what the
 //	          same number of connects by hand leave: no open file, no
 //	          goroutine, none of a sing-box instance's. (A connect by hand
-//	          itself leaves one open file behind — FINDINGS SW-3 — which
-//	          is asked separately and is not the side instance's.)
+//	          itself left one open file behind — FINDINGS SW-3, fixed
+//	          2026-12-11 — which is asked separately and is not the side
+//	          instance's.)
 func opAutoDeep(rc *RunCtx) {
 	const phase = "op:auto-deep"
 	a := &autoOp{rc: rc, phase: phase}
@@ -835,9 +836,10 @@ func (a *autoOp) leaks() {
 				return
 			}
 			// One more connect by hand and disconnect. It should leave
-			// nothing; what it does leave (FINDINGS SW-3: one eventfd per
-			// instance that had the TUN) is what ONE connect costs, and
-			// the press below is allowed exactly as many as it makes.
+			// nothing (FINDINGS SW-3, fixed: it left one eventfd per
+			// instance that had the TUN); whatever it does leave is what
+			// ONE connect costs, and the press below is allowed exactly
+			// as many as it makes.
 			if !p.byHand("cycle", rc.Fams[cands[1].Family], t0) {
 				return
 			}

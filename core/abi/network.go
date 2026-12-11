@@ -103,8 +103,8 @@ func seedNetmemForInit() {
 //
 // The function:
 //
-//  1. Captures the current network's per-route hourly budget
-//     usage and per-route health into a netmem.Snapshot, persisted
+//  1. Captures the current network's mode and per-route hourly
+//     budget usage into a netmem.Snapshot, persisted
 //     under the OUTGOING network ID. (No-op if outgoing == incoming.)
 //  2. Reads the snapshot for the INCOMING network ID, if present.
 //  3. Restores mode + per-route budget counters + posture state.
@@ -212,7 +212,6 @@ func (c *Core) switchNetwork(incoming string, adoptFrom []string) (fresh bool, r
 
 	// 3. Restore. Mode goes through SetMode so the posture axis
 	// follows. Budget counters seed via budget.Engine.RestoreNetwork.
-	// RouteHealth restore is intentionally additive (see note below).
 	if snap.Mode != "" {
 		// SetMode validates and rejects 2D's "lifeline-strict" at
 		// 2C — if a previously-saved snapshot carries the 2D mode
@@ -223,6 +222,13 @@ func (c *Core) switchNetwork(incoming string, adoptFrom []string) (fresh bool, r
 	}
 	if eng := budgetEngineIfPresent(); eng != nil {
 		restored = eng.RestoreNetwork(snap.BudgetUsage, snap.BudgetBucket)
+	}
+	// The side-probe allowance already spent here (MP-34): a restart
+	// must not hand the network a fresh one.
+	if hours := store.LookupSideProbes(incoming, now); len(hours) > 0 {
+		c.mu.Lock()
+		c.sideAdoptLocked(incoming, hours, now)
+		c.mu.Unlock()
 	}
 
 	// 4. Switch active-network labels on every 2C-aware subsystem.
@@ -252,6 +258,13 @@ func (c *Core) switchNetwork(incoming string, adoptFrom []string) (fresh bool, r
 // NetworkChanged before the swap; idempotent on failure (a write
 // error is swallowed — the user's correctness bar is "incoming
 // state takes effect", not "outgoing state perfectly preserved").
+//
+// Only a network change writes this (B2-d). What the automatic connect
+// needs from a network (RouteMemory, the cover-name count) is written
+// on each route outcome instead, so an app killed on the same network
+// loses only the mode and the hour's budget usage. The per-route FSM
+// health it used to carry (Snapshot.RouteHealth) was never read back
+// and is no longer written.
 func captureAndPersist(store *netmem.Store, outID string, c *Core, now time.Time) {
 	snap := netmem.Snapshot{
 		Mode: c.modeNow(),
@@ -260,22 +273,6 @@ func captureAndPersist(store *netmem.Store, outID string, c *Core, now time.Time
 		usage, bucket := eng.CaptureNetwork()
 		snap.BudgetUsage = usage
 		snap.BudgetBucket = bucket
-	}
-	// Carry the posture-axis route health forward so a return roam
-	// restores the same per-route picture the user saw last time.
-	if c.pm != nil {
-		rh := c.pm.RouteHealth()
-		if len(rh) > 0 {
-			snap.RouteHealth = make(map[string]netmem.RouteHealthSlim, len(rh))
-			for _, h := range rh {
-				snap.RouteHealth[h.RouteID] = netmem.RouteHealthSlim{
-					Posture:         string(c.pm.Posture()),
-					CooldownReason:  string(h.CooldownReason),
-					CooldownUntil:   h.CooldownUntil,
-					BudgetExhausted: h.BudgetExhausted,
-				}
-			}
-		}
 	}
 	// What the automatic connect remembers about the routes on this
 	// network is written when a route carries or fails, not here, and

@@ -157,6 +157,11 @@ func PushDeviceToken() PushDevice {
 // channelID MUST be in the v1 closed list; unknown values are
 // rejected with an error (defence-in-depth — the Selector also
 // returns only known channels).
+//
+// DEAD HOOK (B5): nothing calls this outside tests and no ABI export
+// reaches it; the rendezvous transports are off the production dial
+// path. The per-network hint it writes is therefore never set in the
+// field.
 func RecordRendezvousWinner(routeID, channelID, networkID string) error {
 	if loadedCore() == nil {
 		return errors.New("abi: not initialised")

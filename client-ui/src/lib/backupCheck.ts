@@ -22,6 +22,8 @@ export type DrillOutcome =
     | 'unreachable'
     | 'no_endpoints'
     | 'rejected'
+    /** A signed answer was refused only for the phone's date (CLOCK-REASON). */
+    | 'clock'
     | 'tunnel_required'
     | 'rate_limited'
     | 'in_progress'
@@ -50,6 +52,7 @@ const OUTCOMES: ReadonlySet<string> = new Set([
     'unreachable',
     'no_endpoints',
     'rejected',
+    'clock',
     'tunnel_required',
     'rate_limited',
     'in_progress',
@@ -165,6 +168,8 @@ export function drillMessage(a: DrillAnswer): { key: string; tone: 'good' | 'neu
             return { key: 'files.check.no_endpoints', tone: 'neutral' };
         case 'rejected':
             return { key: 'files.check.rejected', tone: 'bad' };
+        case 'clock':
+            return { key: 'files.check.clock', tone: 'bad' };
         case 'tunnel_required':
             return { key: 'files.check.connected', tone: 'neutral' };
         case 'rate_limited':
@@ -269,7 +274,7 @@ export function subscribeKeptCheck(f: () => void): () => void {
 
 /** Outcomes after which the engine has kept its stamp for certain: a
  *  check that asked something. */
-const ASKED: ReadonlySet<DrillOutcome> = new Set(['updated', 'unchanged', 'unreachable', 'rejected']);
+const ASKED: ReadonlySet<DrillOutcome> = new Set(['updated', 'unchanged', 'unreachable', 'rejected', 'clock']);
 
 /** The kept answer of the file `fileKey` that still has lines, younger
  *  than the engine's 10 minutes; null otherwise. `askedOnly`: only one

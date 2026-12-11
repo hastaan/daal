@@ -28,7 +28,7 @@ import "unsafe"
 // Blocking, bounded by the walk (≈ 55 s per pack at worst): call it off
 // the UI thread. Writes to `out`:
 //
-//	{"outcome":"updated|unchanged|unreachable|rejected|tunnel_required|
+//	{"outcome":"updated|unchanged|unreachable|rejected|clock|tunnel_required|
 //	            rate_limited|no_endpoints|unknown_pack|in_progress|cancelled",
 //	 "retry_after_s":0,"route_paused":false,"rechecking":false,
 //	 "packs":[{"relay_pack_id":"rp-…","outcome":"<core/refresh code>",

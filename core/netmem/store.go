@@ -92,8 +92,12 @@ func (s *Store) Get(networkID string) (Snapshot, error) {
 // sequence) — those are written when a route carries or fails, by
 // RecordRouteOutcome, and a rewrite of everything else must not undo
 // one that landed a moment ago. The connect ladder's name count
-// (CoverNamesShown) is kept the same way. The read and the write are
-// one step.
+// (CoverNamesShown) and the side-probe allowance spent here
+// (SideProbeHours) are kept the same way, and so are the two per-network
+// hints (LastWinningRendezvousChannel, LastUsedMasqueSubmode) when snap
+// does not carry its own: they are written by their own Record calls,
+// never by the roam capture, and a roam away must not wipe them. The
+// read and the write are one step.
 func (s *Store) PutKeepingRouteMemory(networkID string, snap Snapshot, now time.Time) error {
 	if networkID == "" {
 		return errors.New("netmem: empty networkID")
@@ -103,6 +107,15 @@ func (s *Store) PutKeepingRouteMemory(networkID string, snap Snapshot, now time.
 	if prev, err := s.Get(networkID); err == nil {
 		snap.RouteMemory, snap.RouteMemorySeq = prev.RouteMemory, prev.RouteMemorySeq
 		snap.CoverNamesShown = prev.CoverNamesShown
+		if snap.LastWinningRendezvousChannel == "" {
+			snap.LastWinningRendezvousChannel = prev.LastWinningRendezvousChannel
+		}
+		if snap.LastUsedMasqueSubmode == "" {
+			snap.LastUsedMasqueSubmode = prev.LastUsedMasqueSubmode
+		}
+		if snap.SideProbeHours == nil {
+			snap.SideProbeHours = prev.SideProbeHours
+		}
 	}
 	return s.Put(networkID, snap, now)
 }
@@ -148,7 +161,16 @@ func (s *Store) All() ([]string, error) {
 
 // RecordWinningRendezvousChannel updates the per-network
 // `LastWinningRendezvousChannel` hint without rewriting the
-// rest of the snapshot. Phase 3B; consumed by the rendezvous
+// rest of the snapshot.
+//
+// DEAD HINT (B5): no production code reaches this. The only caller,
+// abi.RecordRendezvousWinner, has no Go caller and no ABI export, and
+// the rendezvous selector it was meant to feed is off the dial path.
+// Kept, tested and carried across a roam so the field means the same
+// thing if the transports are ever wired; read nothing into its
+// absence.
+//
+// Phase 3B; meant to be consumed by the rendezvous
 // Selector via the engine layer's wired callback. If no
 // snapshot exists yet for networkID, a fresh one is created
 // carrying only this hint and the supplied LastSeen timestamp.
@@ -168,6 +190,7 @@ func (s *Store) RecordWinningRendezvousChannel(networkID, channelID string, now 
 
 // LookupWinningRendezvousChannel returns the per-network hint
 // for the supplied networkID, or "" if absent. Pure read.
+// DEAD HINT (B5): no production caller.
 func (s *Store) LookupWinningRendezvousChannel(networkID string) string {
 	if networkID == "" {
 		return ""
@@ -181,7 +204,13 @@ func (s *Store) LookupWinningRendezvousChannel(networkID string) string {
 
 // RecordLastUsedMasqueSubmode updates the per-network
 // `LastUsedMasqueSubmode` hint without rewriting the rest of
-// the snapshot. Phase 3C; consumed by the masque handler's
+// the snapshot.
+//
+// DEAD HINT (B5): no production code reaches this. The only caller,
+// abi.RecordChosenMasqueSubmode, has no Go caller and no ABI export,
+// and core/transports/masque is off the production dial path.
+//
+// Phase 3C; meant to be consumed by the masque handler's
 // chooseSubmode cascade via the engine layer's wired callback.
 // If no snapshot exists yet for networkID, a fresh one is
 // created carrying only this hint and the supplied LastSeen
@@ -207,6 +236,7 @@ func (s *Store) RecordLastUsedMasqueSubmode(networkID, submode string, now time.
 
 // LookupLastUsedMasqueSubmode returns the per-network MASQUE
 // sub-mode hint for networkID, or "" if absent. Pure read.
+// DEAD HINT (B5): no production caller.
 func (s *Store) LookupLastUsedMasqueSubmode(networkID string) string {
 	if networkID == "" {
 		return ""
@@ -368,4 +398,53 @@ func (s *Store) Sweep(now time.Time) ([]string, error) {
 		}
 	}
 	return deleted, nil
+}
+
+// SideProbeHours keeps two hour buckets: the current one and the one
+// before it, whose probes still count until an hour after they started.
+
+// RecordSideProbes replaces the side-probe allowance spent on networkID
+// (hour bucket → count) without rewriting the rest of the snapshot.
+// Buckets older than the previous hour are dropped; an empty map
+// clears the field. The read and the write are one step.
+func (s *Store) RecordSideProbes(networkID string, hours map[int64]int, now time.Time) error {
+	if networkID == "" {
+		return errors.New("netmem: empty networkID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, err := s.Get(networkID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	snap.SideProbeHours = keepSideProbeHours(hours, now)
+	return s.Put(networkID, snap, now)
+}
+
+// LookupSideProbes returns the side-probe allowance spent on networkID
+// in the current and the previous hour (hour bucket → count), or nil.
+func (s *Store) LookupSideProbes(networkID string, now time.Time) map[int64]int {
+	if networkID == "" {
+		return nil
+	}
+	snap, err := s.Get(networkID)
+	if err != nil {
+		return nil
+	}
+	return keepSideProbeHours(snap.SideProbeHours, now)
+}
+
+func keepSideProbeHours(hours map[int64]int, now time.Time) map[int64]int {
+	cutoff := now.UTC().Add(-time.Hour).Truncate(time.Hour).Unix()
+	var out map[int64]int
+	for h, n := range hours {
+		if h < cutoff || n <= 0 {
+			continue
+		}
+		if out == nil {
+			out = map[int64]int{}
+		}
+		out[h] = n
+	}
+	return out
 }

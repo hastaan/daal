@@ -172,7 +172,40 @@ func (p proofSubject) prove(ctx context.Context, cfg ProofConfig) ProofResult {
 	sign := slowSign(cfg)
 	var reach *reachCheck
 	attempt := func(actx context.Context, host string, port uint16) (diagnostics.Observation, error) {
+		// AUTO-2: on a connect-time proof that stops at an unreached relay
+		// (StopAtUnreachedRelay), an attempt still unanswered after a short
+		// lead has the reach check started beside it, with a full attempt
+		// budget of its own (earlyReachTiming), so the attempt's timeout is
+		// settled as it ends and a silent address costs about ONE attempt
+		// budget, not two (the check used to start only after the first
+		// attempt, beside the second, and the stop is looked at between
+		// attempts). The SYN window stays a whole attempt long, so a slow
+		// path is still told from a silent one (CEN-O5).
+		var early chan *reachCheck
+		var attemptDone chan struct{}
+		if reach == nil && cfg.StopAtUnreachedRelay && !kind.UDP {
+			if lead, budget := earlyReachTiming(cfg.AttemptTimeout); lead > 0 {
+				early, attemptDone = make(chan *reachCheck, 1), make(chan struct{})
+				go func() {
+					t := time.NewTimer(lead)
+					defer t.Stop()
+					select {
+					case <-t.C:
+						early <- startReachCheck(ctx, inst, kind, budget)
+					case <-attemptDone:
+						early <- nil
+					}
+				}()
+			}
+		}
 		obs, _, err := proveOnce(actx, ob, kind, host, port, sign)
+		if early != nil {
+			close(attemptDone)
+			if r := <-early; r != nil && err != nil && timeoutPhaseIsUnknown(obs, kind) {
+				reach = r
+				r.settle(ctx, &obs, kind, sign)
+			}
+		}
 		if err != nil && reach == nil && cfg.TimeHelloStop && !kind.UDP && kind.TLS && (obs.Reset || obs.Closed) &&
 			obs.Phase == diagnostics.PhaseHandshake && obs.DialMs > 0 {
 			// A TLS first flight reset or closed on an open connection,
@@ -412,7 +445,13 @@ func timeoutPhaseIsUnknown(o diagnostics.Observation, kind outboundKind) bool {
 // AFTER an attempt has failed, never on a healthy connect, and only for
 // a timeout whose phase is unknown (timeoutPhaseIsUnknown): unlike the
 // family's own first flight it sends nothing after the handshake, so it
-// is not something to repeat on every failed liveness check.
+// is not something to repeat on every failed liveness check. The one
+// exception is a connect-time proof that stops at an unreached relay
+// (StopAtUnreachedRelay, the automatic connect's): there it starts a
+// short lead into an attempt that has had no answer by then, with a
+// whole attempt's budget (earlyReachTiming), so the attempt's timeout is
+// settled as it ends (AUTO-2). An attempt that carries before then
+// starts nothing.
 type reachCheck struct {
 	done chan struct{}
 	err  error
@@ -424,6 +463,30 @@ type reachCheck struct {
 // helloTimingBudget bounds the bare connect that times a stopped hello
 // (ProofConfig.TimeHelloStop).
 const helloTimingBudget = 2 * time.Second
+
+// earlyReachTiming: when, into an attempt of budget attempt, the reach
+// check of a StopAtUnreachedRelay proof starts (lead), and how long it
+// may wait for the SYN to be answered (budget).
+//
+// The budget is the whole attempt's, as when the check ran beside the
+// second attempt: SLOW IS NOT SILENT (CEN-O5). On a path with seconds
+// of queue (bufferbloat on Iranian mobile), or one that lost the first
+// SYN or two, the answer may come three or more seconds after the SYN;
+// it must still be seen and settle the attempt as Handshake with
+// Progress, never as an unreached relay. A shorter window alone would
+// decide PhaseReach for such a path, and the stop would end the proof
+// after one attempt as tcp_connect_timeout. The lead is short (a
+// quarter of the attempt, at most a second) so an attempt that carries
+// at once starts nothing, and a silent address costs one attempt budget
+// plus the lead, not two budgets: the attempt waits that long, at most,
+// for the check to end. lead <= 0: no early check.
+func earlyReachTiming(attempt time.Duration) (lead, budget time.Duration) {
+	lead = min(time.Second, attempt/4)
+	if lead <= 0 {
+		return 0, 0
+	}
+	return lead, attempt
+}
 
 func startReachCheck(ctx context.Context, inst *box.Box, kind outboundKind, budget time.Duration) *reachCheck {
 	r := &reachCheck{done: make(chan struct{})}

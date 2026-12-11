@@ -338,8 +338,14 @@ func TestGoogleMirror_ContainerDocumentIsVerifiedLikeAnyOther(t *testing.T) {
 		if err == nil || res.Applied || res.StandbyKeyAccepted {
 			t.Errorf("%s: %+v %v", name, res, err)
 		}
-		if res.Outcome != OutcomeFreshnessRejected {
-			t.Errorf("%s: outcome %s", name, res.Outcome)
+		// REJECTED-SPLIT: rejected only for what the publisher did not
+		// sign; a genuine document refused for its content is unreachable.
+		want := OutcomeFreshnessUnreachable
+		if name == "another publisher" || name == "bad signature" {
+			want = OutcomeFreshnessRejected
+		}
+		if res.Outcome != want {
+			t.Errorf("%s: outcome %s, want %s", name, res.Outcome, want)
 		}
 		if len(sink.calls) != 0 {
 			t.Errorf("%s: a standby key from an unverified container was offered", name)

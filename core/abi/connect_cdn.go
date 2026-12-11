@@ -391,14 +391,7 @@ func (p *autoPass) cdnRepickLocked(cd autoCandidate) bool {
 // ladderBudgetN: n more side probes fit in this network's hourly
 // allowance (the ladder's count, which works without a side prober).
 func (c *Core) ladderBudgetN(n int) bool {
-	net, now := activeNetworkID(), nowUTC()
-	k := 0
-	for _, t := range c.side.perNet[net] {
-		if now.Sub(t) < time.Hour {
-			k++
-		}
-	}
-	return k+n <= sideProbesPerHour
+	return len(c.sideSpentLocked(activeNetworkID(), nowUTC()))+n <= sideProbesPerHour
 }
 
 // cdnPickSalt makes a route's candidate list this network's: a digest

@@ -240,6 +240,9 @@ func (s *Store) AdoptRouteMemory(from, to string, now time.Time) (bool, error) {
 	if dst.Mode == "" {
 		dst.Mode = old.Mode
 	}
+	if len(dst.SideProbeHours) == 0 {
+		dst.SideProbeHours = old.SideProbeHours
+	}
 	if err := s.Put(to, dst, now); err != nil {
 		return false, err
 	}

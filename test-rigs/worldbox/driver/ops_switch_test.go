@@ -101,6 +101,10 @@ func TestSwitchFindingsExcuseOnlyTheirOwnCells(t *testing.T) {
 		red("op:auto-deep", "", "networks.unvalidated.verdict", "relay_unreachable", "network_down"),
 		red("op:auto-deep", "", "networks.dead-relay.verdict", "relay_unreachable", "network_down"),
 		red("op:auto-deep", "", "networks.ids.the_clear_id_is_in_no_file", Pass, Fail),
+		// AUTO-2 and SW-3 are fixed (rig run 2026-12-11): red again is a
+		// regression, not a known finding.
+		red("op:auto", "naive", "race.connect.a_silent_address_costs_one_attempt", Pass, Fail),
+		red("op:auto-deep", "", "leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing", Pass, Fail),
 	} {
 		if id := knownFor(ks, c); id != "" {
 			t.Errorf("%s %s got=%s is excused by %s; it must be an unexpected red", c.Phase, c.Check, c.Got, id)
@@ -114,10 +118,6 @@ func TestSwitchFindingsExcuseOnlyTheirOwnCells(t *testing.T) {
 		// one relay): open. Only a host that says "no network at all" gets
 		// network_down; "not validated" is not taken for it.
 		"AUTO-1": chk("total-blackout", BoxTree, "op:auto", "", "scenario.connect.verdict", "network_down", "relay_unreachable"),
-		// AUTO-2: a silent address costs two attempt budgets, not one.
-		"AUTO-2": red("op:auto", "naive", "race.connect.a_silent_address_costs_one_attempt", Pass, Fail),
-		// SW-3: a connect and a disconnect leave one open file behind.
-		"SW-3": red("op:auto-deep", "", "leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing", Pass, Fail),
 	} {
 		if id := knownFor(ks, c); id != want {
 			t.Errorf("%s got=%s: excused by %q, want %s (fixed? then delete this case with the entry)", c.Check, c.Got, id, want)

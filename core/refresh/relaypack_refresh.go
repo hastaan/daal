@@ -121,13 +121,19 @@ const auditKindFreshness = "freshness"
 // "the publisher's document expired" is the difference between a
 // censorship event and a publisher who stopped publishing.
 const (
-	OutcomeFreshnessOK           = "ok"
-	OutcomeFreshnessUnchanged    = "ok_unchanged"
-	OutcomeFreshnessNoEndpoints  = "freshness_no_endpoints"
-	OutcomeFreshnessRateLimited  = "skipped_rate_limited"
-	OutcomeFreshnessTunnel       = "tunnel_required"
-	OutcomeFreshnessUnreachable  = "freshness_unreachable"
-	OutcomeFreshnessRejected     = "freshness_rejected"
+	OutcomeFreshnessOK          = "ok"
+	OutcomeFreshnessUnchanged   = "ok_unchanged"
+	OutcomeFreshnessNoEndpoints = "freshness_no_endpoints"
+	OutcomeFreshnessRateLimited = "skipped_rate_limited"
+	OutcomeFreshnessTunnel      = "tunnel_required"
+	OutcomeFreshnessUnreachable = "freshness_unreachable"
+	OutcomeFreshnessRejected    = "freshness_rejected"
+	// OutcomeFreshnessClock: a document the publisher signed was refused
+	// only for where the phone's clock stands (phoneClockSuspect: its
+	// sub-key certificate is outside its window here, or it is dated too
+	// far ahead). Nothing was applied; the person's remedy is the phone's
+	// date, not a new file (CLOCK-REASON).
+	OutcomeFreshnessClock        = "freshness_clock"
 	OutcomeFreshnessBundleFetch  = "bundle_unreachable"
 	OutcomeFreshnessBundleReject = "bundle_rejected"
 	OutcomeFreshnessRebind       = "route_publisher_rebind"
@@ -829,8 +835,8 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		res.ladderRan = lr.ran
 		if ladderOnly && kind != kindDrill && lr.walk.doc == nil {
 			// The only walk was the ladder: when it found nothing, a
-			// note that failed verification is the answer (rejected),
-			// as a mirror's document would be. The drill keeps its own
+			// note that failed verification is the answer (rejected, or
+			// the clock), as a mirror's document would be. The drill keeps its own
 			// per-class words (drill.go) and its answer of today.
 			if lr.rejected != nil {
 				err = lr.rejected
@@ -872,10 +878,21 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 		return noEndpoints()
 	}
 	if err != nil {
+		// The mirror walk and the ladder walk answer alike
+		// (REJECTED-SPLIT): rejected only for a document the file's
+		// publisher did not sign, the clock for one refused only for the
+		// phone's date; a genuine document that is stale, rolled back, for
+		// another pack or too long-lived is unreachable, whose sentence
+		// names the remedy (a new file).
 		outcome := OutcomeFreshnessUnreachable
-		if isVerificationError(err) {
+		switch {
+		case phoneClockSuspect(err):
+			outcome = OutcomeFreshnessClock
+		case notGenuine(err):
 			outcome = OutcomeFreshnessRejected
-		} else if kind.unscheduled() && errors.Is(ctx.Err(), context.Canceled) {
+		case isVerificationError(err):
+			// Genuine but not usable: unreachable, never "cancelled".
+		case kind.unscheduled() && errors.Is(ctx.Err(), context.Canceled):
 			outcome = OutcomeFreshnessCancelled
 		}
 		res.Outcome = outcome
@@ -1433,7 +1450,8 @@ func isVerificationError(err error) bool {
 		errors.Is(err, ErrFreshnessWrongPack) ||
 		errors.Is(err, ErrFreshnessPublisher) ||
 		errors.Is(err, ErrFreshnessLifeTooLong) ||
-		errors.Is(err, ErrFreshnessFromFuture)
+		errors.Is(err, ErrFreshnessFromFuture) ||
+		errors.Is(err, ErrFreshnessSubkeyWindow)
 }
 
 // newByteReaderAt adapts a byte slice to io.ReaderAt for ParseSBP

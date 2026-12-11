@@ -719,6 +719,9 @@ type autoCandidate struct {
 	// for it — the pick is made, with the lock released, just before
 	// the attempt (cdnRepickLocked), and the attempt is tried alone.
 	cdn, repick bool
+	// slowStart: a tor route, whose attempt takes far longer than any
+	// other (connect_slow.go): tried after every other route.
+	slowStart bool
 }
 
 // autoPassLocked is one pass over the candidates. Called with Core.mu
@@ -1171,6 +1174,7 @@ func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left
 		cd := autoCandidate{routeID: row.RouteID, family: row.TransportFamily, udp: engine.IsUDPFamily(row.TransportFamily)}
 		if profile, err := c.store.GetSecret("route:" + row.RouteID); err == nil {
 			cd.relayHost, cd.relayPort, cd.name = profileRelay(profile)
+			cd.slowStart = profileSlowStart(profile)
 			// A variant that carried here, recently enough to be
 			// trusted, is the route's first attempt on this network
 			// (connect_ladder.go).
@@ -1274,8 +1278,9 @@ func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left
 			cands = append(cands, p.cd)
 		}
 	}
-	// The way in through Cloudflare goes last (connect_cdn.go).
-	return cdnLast(cands), left, routes, nil
+	// The way in through Cloudflare goes last (connect_cdn.go), and a
+	// tor route after it (connect_slow.go, AC-39).
+	return slowLast(cdnLast(cands)), left, routes, nil
 }
 
 // autoRankView is the ranking's view for the automatic connect: the
