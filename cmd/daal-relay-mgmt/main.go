@@ -146,9 +146,12 @@ func main() {
 	// -reapply-addresses is the boot mode. daal-bound-addresses.service
 	// (written by address.go on the first successful bind) runs this
 	// binary with the flag after network-online.target, under a unit
-	// that carries CAP_NET_ADMIN ambiently — which is how the address
-	// comes back after a reboot even though the long-running service
-	// below is denied that capability.
+	// that carries CAP_NET_ADMIN ambiently, which is how the address
+	// comes back after a reboot. (The long-running service below holds
+	// CAP_NET_ADMIN too since Wave 3c's cloud-init, v2.yaml.tmpl; a relay
+	// built before that does not, and probeAddressBinding then refuses
+	// the verb. While the service runs, boundAddrKeepLoop puts a lost
+	// address back; the boot unit covers the reboot.)
 	//
 	// It is the SAME reconciliation code the live path uses, so a
 	// record that the API would reject cannot be applied by the reboot
@@ -805,9 +808,10 @@ func (s *server) verifyToken(token, expectedOp, method, path string, bodySum [sh
 	// ties the token to one request, so this no longer protects against
 	// a different body — it stops the SAME request being applied twice
 	// (a second rotation of the same recipient is a second outage for
-	// them). In memory only; see consumeAddressNonce for what that does
-	// and does not cover, and singleUseOp for the two verbs that stay
-	// replayable and why.
+	// them). Kept on disk since relay-v1.7.0 (nonces.go), so it holds
+	// across a restart; in memory only if that file cannot be written.
+	// See consumeAddressNonce for what that does and does not cover, and
+	// singleUseOp for the two verbs that stay replayable and why.
 	if singleUseOp(op) {
 		if !s.consumeAddressNonce(nonce, ts) {
 			return errors.New("token already used (mutating verbs are single-use; mint a fresh one)")

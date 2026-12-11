@@ -563,8 +563,9 @@ func removeBoundRecord(dir string, ip net.IP) (removed bool, err error) {
 //
 // AmbientCapabilities=CAP_NET_ADMIN is the point of the unit beyond
 // persistence: PID 1 grants it, so the boot-time apply holds the
-// capability the long-running mgmt service is denied. See
-// probeAddressBinding.
+// capability whatever the long-running mgmt service was launched with
+// (a relay built before Wave 3c's cloud-init runs that service without
+// it). See probeAddressBinding.
 func bootUnitBody(exePath string) string {
 	return "[Unit]\n" +
 		"Description=Daal: re-apply operator-bound addresses (floating IPs) to the primary interface\n" +
