@@ -3,12 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
+	"daal/publisher/deploy/health"
+	"daal/publisher/deploy/mgmt"
 	"daal/publisher/deploy/provider"
 )
 
@@ -115,5 +119,46 @@ func TestBuildProvider_StarkIsRefused(t *testing.T) {
 		if _, err := buildProvider("stark", "", dry); err == nil || !strings.Contains(err.Error(), "not available") {
 			t.Fatalf("dry=%v: err=%v", dry, err)
 		}
+	}
+}
+
+// F19: relay-health carries the per-address list, where the relay
+// answered and caller_suspect; --probe-standby reaches the management
+// leg; the way probes still target rec.PublicIP.
+func TestRelayHealth_Addresses(t *testing.T) {
+	box := &cliBox{users: map[string]bool{}, identity: true}
+	common, fixRec := boxFixture(t, box.handler())
+	withFakeProvider(t, &windowProvider{state: provider.ServerRunning})
+	var sawStandby []bool
+	prevM, prevW := relayHealthMgmt, healthProbeWays
+	relayHealthMgmt = func(_ context.Context, _ provider.Provider, _ *provider.OperatorRecord, _ ed25519.PrivateKey, _ string, _ time.Duration, probeStandby bool) *mgmt.MgmtHealth {
+		sawStandby = append(sawStandby, probeStandby)
+		return &mgmt.MgmtHealth{State: mgmt.MgmtAnswers, AnsweredOn: "203.0.113.3", Addresses: []mgmt.AddressState{
+			{IP: "203.0.113.1", Role: mgmt.RoleInUse, Mgmt: mgmt.AddrNoAnswer, Data: mgmt.AddrNoAnswer},
+			{IP: "203.0.113.3", Role: mgmt.RoleServer, Mgmt: mgmt.AddrAnswers, Data: mgmt.AddrAnswers},
+		}}
+	}
+	var wayIP net.IP
+	healthProbeWays = func(_ context.Context, ip net.IP, _ []health.Way, _ health.WayProbeOpts) []health.WayResult {
+		wayIP = ip
+		return []health.WayResult{}
+	}
+	t.Cleanup(func() { relayHealthMgmt, healthProbeWays = prevM, prevW })
+
+	out := runHealth(t, append([]string{"relay-health"}, common...))
+	m, _ := out["management"].(map[string]any)
+	if m == nil || m["answered_on"] != "203.0.113.3" || m["caller_suspect"] != false {
+		t.Fatalf("management = %v", out["management"])
+	}
+	addrs, _ := m["addresses"].([]any)
+	if len(addrs) != 2 {
+		t.Fatalf("addresses = %v", m["addresses"])
+	}
+	if !wayIP.Equal(fixRec.PublicIP) {
+		t.Errorf("ways probed %v, want the record's address %v", wayIP, fixRec.PublicIP)
+	}
+	runHealth(t, append([]string{"relay-health", "--probe-standby"}, common...))
+	if len(sawStandby) != 2 || sawStandby[0] || !sawStandby[1] {
+		t.Fatalf("probe-standby passed as %v", sawStandby)
 	}
 }

@@ -29,6 +29,15 @@ type MgmtHealth struct {
 	Error    string         `json:"error"`
 	Identity *RelayIdentity `json:"identity"`
 	Users    []string       `json:"users"`
+
+	// F19/F18: which address the relay answered on, whether the
+	// failure fits a firewall that does not know this caller's address
+	// (something answers on 443, nothing on the management port), and
+	// one state per address. CallerSuspect is always present so the
+	// app can tell "false" from an older helper that never said.
+	AnsweredOn    string         `json:"answered_on,omitempty"`
+	CallerSuspect bool           `json:"caller_suspect"`
+	Addresses     []AddressState `json:"addresses,omitempty"`
 }
 
 // HealthWithFW asks the relay two signed questions inside ONE firewall
@@ -41,11 +50,30 @@ type MgmtHealth struct {
 // identity. A certificate that is not the pinned one, or a token the box
 // refuses, is "refused" — the address answers, but not as this relay.
 func HealthWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, privKey ed25519.PrivateKey, callerIP string, timeout time.Duration) *MgmtHealth {
+	return HealthWithFWOpts(ctx, prov, rec, privKey, callerIP, timeout, false)
+}
+
+// HealthWithFWOpts is HealthWithFW that also checks the standby when
+// probeStandby is set ("Check now"; decisions.md: an automatic check
+// leaves a sealed standby alone). Every other known address is probed
+// on the management port and the data port, and the result is one
+// state per address (Addresses).
+func HealthWithFWOpts(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, privKey ed25519.PrivateKey, callerIP string, timeout time.Duration, probeStandby bool) *MgmtHealth {
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
 	out := &MgmtHealth{}
-	_, werr := withFirewallWindow(ctx, prov, rec, callerIP, func(cli *Client) (struct{}, error) {
+	var lerr error
+	located := false
+	o := reachOpts{full: true, skipStandby: !probeStandby, onLocate: func(c *Client, err error) {
+		located = true
+		lerr = err
+		out.Addresses = c.AddressStates()
+		if r := c.Route(); len(r) > 0 {
+			out.AnsweredOn = r.String()
+		}
+	}}
+	_, werr := withFirewallWindowOpts(ctx, prov, rec, callerIP, o, func(cli *Client) (struct{}, error) {
 		cli.httpClient.Timeout = timeout
 		id, idErr := cli.Identity(ctx, rec, privKey)
 		users, uErr := cli.ListUsers(ctx, rec, privKey)
@@ -61,10 +89,22 @@ func HealthWithFW(ctx context.Context, prov provider.Provider, rec *provider.Ope
 		out.State, out.Error = classifyMgmt(idErr, uErr)
 		return struct{}{}, nil
 	})
-	if werr != nil {
+	switch {
+	case located && errors.Is(lerr, ErrFingerprintMismatch):
+		out.State, out.Error = MgmtRefused, lerr.Error()
+	case located && lerr != nil:
+		// No address answered on the management port (F19). Whether
+		// something answers people decides between a dead relay and a
+		// firewall that does not know this caller.
+		out.State, out.Error = MgmtNoAnswer, lerr.Error()
+		out.CallerSuspect = errors.Is(lerr, ErrCallerNotAllowed)
+	case werr != nil:
 		// The window could not be opened (or the record cannot be
 		// talked to at all): nothing was asked.
 		out.State, out.Error = MgmtError, werr.Error()
+	}
+	if out.Identity != nil {
+		out.Addresses = JoinBoundAddresses(out.Addresses, out.Identity)
 	}
 	return out
 }

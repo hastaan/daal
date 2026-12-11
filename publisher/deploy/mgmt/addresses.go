@@ -42,6 +42,8 @@ const (
 	RoleStandby  = "standby"
 	RoleServer   = "server"
 	RoleAttached = "attached"
+	// RoleBound: named only by the relay's own bound_addresses.
+	RoleBound = "bound"
 )
 
 // Per-address states for the management port and the data port.
@@ -140,6 +142,8 @@ type reachOpts struct {
 	// skipStandby: do not contact the standby (automatic health
 	// checks; a sealed standby stays unlinked for an operator inside).
 	skipStandby bool
+	// onLocate sees the client after locate, whatever it found.
+	onLocate func(c *Client, err error)
 }
 
 type candidate struct {
@@ -332,11 +336,38 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 		}
 	}
 	c.states = states
+	if o.full {
+		probeDataAll(ctx, cands, states)
+	}
 	if best >= 0 {
 		c.route = cands[best].ip
 		return nil
 	}
+	// Something answered with another certificate and nothing proved
+	// the pin: that is a refusal, as before, not "unreachable".
+	for _, st := range states {
+		if st.Mgmt == AddrWrongServer {
+			return fmt.Errorf("%w (at %s)", ErrFingerprintMismatch, st.IP)
+		}
+	}
 	return c.classifyUnreached(ctx, cands, states, nil)
+}
+
+// probeDataAll fills Data for every address at once.
+func probeDataAll(ctx context.Context, cands []candidate, states []AddressState) {
+	var wg sync.WaitGroup
+	for i := range cands {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if probeData(ctx, cands[i].ip) == nil {
+				states[i].Data = AddrAnswers
+			} else {
+				states[i].Data = AddrNoAnswer
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 // classifyUnreached probes the data port of every address that did not
@@ -346,28 +377,25 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 // error a call failed with, when there was one.
 func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, states []AddressState, cause error) error {
 	var wg sync.WaitGroup
-	data := make([]error, len(cands))
 	for i := range cands {
-		if states[i].Mgmt == AddrWrongServer {
+		if states[i].Mgmt == AddrWrongServer || states[i].Data != "" {
 			continue
 		}
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			data[i] = probeData(ctx, cands[i].ip)
+			if probeData(ctx, cands[i].ip) == nil {
+				states[i].Data = AddrAnswers
+			} else {
+				states[i].Data = AddrNoAnswer
+			}
 		}(i)
 	}
 	wg.Wait()
 	alive := false
 	for i := range cands {
-		if states[i].Mgmt == AddrWrongServer {
-			continue
-		}
-		if data[i] == nil {
-			states[i].Data = AddrAnswers
+		if states[i].Mgmt != AddrWrongServer && states[i].Data == AddrAnswers {
 			alive = true
-		} else {
-			states[i].Data = AddrNoAnswer
 		}
 	}
 	if alive {
@@ -429,6 +457,40 @@ func isTransportFailure(err error) bool {
 	}
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// JoinBoundAddresses adds the relay's own statement about the addresses
+// it bound (F18, /identity bound_addresses) to the outside picture, so
+// there is ONE per-address list. An address the relay names that this
+// run did not probe is added with the role "bound".
+func JoinBoundAddresses(states []AddressState, id *RelayIdentity) []AddressState {
+	if id == nil {
+		return states
+	}
+	for _, b := range id.BoundAddresses {
+		ip := net.ParseIP(b.IP)
+		if ip == nil {
+			continue
+		}
+		i := -1
+		for k := range states {
+			if net.ParseIP(states[k].IP).Equal(ip) {
+				i = k
+				break
+			}
+		}
+		if i == -1 {
+			states = append(states, AddressState{IP: ip.String(), Role: RoleBound, Mgmt: AddrNotChecked})
+			i = len(states) - 1
+		}
+		on, acc := b.OnInterface, b.AcceptsLocally
+		states[i].Bound = true
+		states[i].OnInterface = &on
+		states[i].AcceptsLocally = &acc
+		states[i].LostCount = b.LostCount
+		states[i].RestoredCount = b.RestoredCount
+	}
+	return states
 }
 
 // Route is the address this client reaches the relay on, when locate

@@ -138,3 +138,61 @@ func TestFloatingIPAddress_ReleaseChecksIPOfID(t *testing.T) {
 		t.Fatalf("a missing id: found=%v err=%v", found, err)
 	}
 }
+
+// F19: the record keeps the server's own IPv4 across a standby switch
+// and an address change.
+func TestPromoteStandby_PromoteSetsServerIPv4(t *testing.T) {
+	f := newFake()
+	seedStandby(f, "fip-s", "203.0.113.93", "1")
+	rec := fipRecord()
+	rec.PublicIP = net.ParseIP("203.0.113.50")
+	rec.Standby = &provider.StandbyAddress{FloatingIPID: "fip-s", IP: net.ParseIP("203.0.113.93"), Mode: "sealed", Salt: "AAECAwQFBgcICQoL"}
+	if _, _, err := New(f).PromoteStandby(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.ServerIPv4.Equal(net.ParseIP("203.0.113.50")) || !rec.PublicIP.Equal(net.ParseIP("203.0.113.93")) {
+		t.Fatalf("server_ipv4=%v public_ip=%v", rec.ServerIPv4, rec.PublicIP)
+	}
+}
+
+func TestAssignFloatingIP_KeepsServerIPv4(t *testing.T) {
+	f := newFake()
+	f.seedFloatingIP("fip-n", "203.0.113.60", "fsn1", true)
+	rec := fipRecord()
+	rec.PublicIP = net.ParseIP("203.0.113.50")
+	p := New(f)
+	if err := p.AssignFloatingIP(context.Background(), rec, "fip-n"); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.ServerIPv4.Equal(net.ParseIP("203.0.113.50")) {
+		t.Fatalf("server_ipv4=%v", rec.ServerIPv4)
+	}
+	// A second move keeps the first server address, not the floating IP.
+	f.seedFloatingIP("fip-m", "203.0.113.61", "fsn1", true)
+	if err := p.AssignFloatingIP(context.Background(), rec, "fip-m"); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.ServerIPv4.Equal(net.ParseIP("203.0.113.50")) {
+		t.Fatalf("after a second move server_ipv4=%v", rec.ServerIPv4)
+	}
+}
+
+func TestRelayAddresses_ServerPlusAttachedOnly(t *testing.T) {
+	f := newFake()
+	f.seedServer("1", "x", "fsn1", nil)
+	f.servers["1"].PublicIP = net.ParseIP("203.0.113.50")
+	f.seedFIP("a", "203.0.113.70", "fsn1", "1", nil)
+	f.seedFIP("b", "203.0.113.71", "fsn1", "2", nil)
+	f.seedFIP("c", "203.0.113.72", "fsn1", "", nil)
+	got, err := New(f).RelayAddresses(context.Background(), recordFor(pubKeyA, "fsn1", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s []string
+	for _, ip := range got {
+		s = append(s, ip.String())
+	}
+	if strings.Join(s, ",") != "203.0.113.50,203.0.113.70" {
+		t.Fatalf("addresses = %v", s)
+	}
+}

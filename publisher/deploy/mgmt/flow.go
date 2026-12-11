@@ -106,8 +106,12 @@ func withFirewallWindowOpts[T any](
 	if err != nil {
 		return zero, err
 	}
-	if err := cli.locate(ctx, prov, rec, o); err != nil {
-		return zero, err
+	lerr := cli.locate(ctx, prov, rec, o)
+	if o.onLocate != nil {
+		o.onLocate(cli, lerr)
+	}
+	if lerr != nil {
+		return zero, lerr
 	}
 	out, err := fn(cli)
 	if err != nil {
