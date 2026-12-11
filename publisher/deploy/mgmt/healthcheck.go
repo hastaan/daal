@@ -70,7 +70,9 @@ func HealthWithFWOpts(ctx context.Context, prov provider.Provider, rec *provider
 	out := &MgmtHealth{}
 	var lerr error
 	located := false
-	o := reachOpts{full: true, skipStandby: !probeStandby, onLocate: func(c *Client, err error) {
+	// window: an address gets the per-probe timeout before it is called
+	// dead, so a firewall rule that applies late is not "no answer".
+	o := reachOpts{full: true, skipStandby: !probeStandby, window: timeout, onLocate: func(c *Client, err error) {
 		located = true
 		lerr = err
 		out.Addresses = c.AddressStates()

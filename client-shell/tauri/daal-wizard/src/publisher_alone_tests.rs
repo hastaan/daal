@@ -1070,15 +1070,24 @@ fn assess_per_address_and_caller_suspect() {
     assert_eq!(old.address_problem, "");
 }
 
-/// F19: "Check now" also checks the standby; an automatic check does not.
+/// F19: "Check now" also checks the standby; an automatic check does
+/// not, and neither does a forced re-check that no one pressed (after a
+/// re-detected address, a key replace, a revoke, a rebuild).
 #[test]
 fn relay_health_probes_the_standby_only_on_check_now() {
     let f = fx();
     let p = people(&f);
-    crate::relay_health::relay_health(&f.ctx, p.op, true).unwrap();
+    crate::relay_health::relay_health_with(&f.ctx, p.op, true, true).unwrap();
     f.clock.fetch_add(601, Ordering::SeqCst);
     crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
-    assert_eq!(*f.mock.relay_health_standby_calls.lock().unwrap(), vec![true, false]);
+    crate::relay_health::relay_health(&f.ctx, p.op, true).unwrap();
+    crate::relay_health::relay_health_with(&f.ctx, p.op, true, false).unwrap();
+    // A press is always fresh, even when the caller did not say force.
+    crate::relay_health::relay_health_with(&f.ctx, p.op, false, true).unwrap();
+    assert_eq!(
+        *f.mock.relay_health_standby_calls.lock().unwrap(),
+        vec![true, false, false, false, true]
+    );
 }
 
 /// CERT-90D and M-NO-UPGRADE: the certificate's end and the relay's

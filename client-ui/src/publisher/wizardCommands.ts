@@ -2115,9 +2115,11 @@ export const Wizard = {
     setHelloName: (operator_id: number, on: boolean) =>
         invoke<HelloNameSet>('wizard_set_hello_name', { operatorId: operator_id, on }),
     /** D3. Rust returns a cached result younger than 10 minutes unless
-     *  `force` is true. Read-only. */
-    relayHealth: (operator_id: number, force: boolean) =>
-        invoke<RelayHealth>('wizard_relay_health', { operatorId: operator_id, force }),
+     *  `force` is true. Read-only. `probeStandby` is for the "Check now"
+     *  press ONLY (F19: a sealed standby is never contacted by an
+     *  automatic or forced re-check). */
+    relayHealth: (operator_id: number, force: boolean, probeStandby = false) =>
+        invoke<RelayHealth>('wizard_relay_health', { operatorId: operator_id, force, probeStandby }),
     /** PA-1. Give back ONE address left reserved on a live relay. Never
      *  touches the server: an address that is in use, attached, or not
      *  Daal's is kept and said so. */

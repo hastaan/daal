@@ -77,6 +77,40 @@ describe('F19: one address dead, the relay answers on another', () => {
     });
 });
 
+describe('F19: only the "Check now" press may contact the standby', () => {
+    it('an automatic check, and its forced re-run after a re-detected address, never ask for the standby', async () => {
+        const stale = healthFixture({ management: 'no_answer', management_reason: 'address_may_have_changed' });
+        const calls: unknown[][] = [];
+        const deps = {
+            relayHealth: async (...a: [number, boolean, boolean?]) => {
+                calls.push(a);
+                return stale;
+            },
+            storedHelperIp: async () => '203.0.113.50',
+            reAllowlist: async () => '198.51.100.1',
+            withHelperIp: <T,>(_op: number, fn: () => Promise<T>) => fn(),
+        };
+        await checkHealth(7, false, deps);
+        expect(calls).toEqual([
+            [7, false, false],
+            [7, true, false],
+        ]);
+        calls.length = 0;
+        await checkHealth(7, true, deps, true);
+        expect(calls).toEqual([
+            [7, true, true],
+            [7, true, true],
+        ]);
+    });
+
+    it('the page sets it from the panel button alone, never from force', () => {
+        expect(pageSource).toContain('onCheck={() => void runHealth(true, true)}');
+        expect(pageSource).toContain('checkHealth(operatorId, force, undefined, checkNow)');
+        // The re-checks after a revoke, a rename or a rebuild stay plain.
+        expect(pageSource.match(/runHealth\(true, true\)/g)).toHaveLength(1);
+    });
+});
+
 describe('F1: no raw limit tokens in Details', () => {
     it('a pre-wave-7 shell\'s "limit:" lines are not drawn', () => {
         expect(healthPanelSource).toContain("!d.startsWith('limit: ')");

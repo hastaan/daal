@@ -283,7 +283,7 @@ export function healthFailure(t: (k: string) => string, e: unknown): Failure {
 }
 
 export interface HealthDeps {
-    relayHealth: (op: number, force: boolean) => Promise<RelayHealth>;
+    relayHealth: (op: number, force: boolean, probeStandby?: boolean) => Promise<RelayHealth>;
     /** This phone's address as stored for the relay, null if none. */
     storedHelperIp: (op: number) => Promise<string | null>;
     /** Re-detect this phone's address and store it; null if it could
@@ -293,7 +293,7 @@ export interface HealthDeps {
 }
 
 const DEFAULT_DEPS: HealthDeps = {
-    relayHealth: (op, force) => Wizard.relayHealth(op, force),
+    relayHealth: (op, force, probeStandby) => Wizard.relayHealth(op, force, probeStandby ?? false),
     storedHelperIp: (op) => Wizard.getHelperIp(op).catch(() => null),
     reAllowlist,
     withHelperIp,
@@ -334,12 +334,15 @@ export async function checkHealth(
     op: number,
     force: boolean,
     deps: HealthDeps = DEFAULT_DEPS,
+    /** The "Check now" press, and nothing else (F19). The forced re-run
+     *  below carries the press it belongs to, never `force`. */
+    checkNow = false,
 ): Promise<RelayHealth> {
     const done = (r: RelayHealth): RelayHealth => {
         rememberHealth(r);
         return r;
     };
-    const h = await deps.withHelperIp(op, () => deps.relayHealth(op, force));
+    const h = await deps.withHelperIp(op, () => deps.relayHealth(op, force || checkNow, checkNow));
     if (h.management_reason !== 'address_may_have_changed' || h.from_cache) return done(h);
     const before = await deps.storedHelperIp(op);
     const fresh = await deps.reAllowlist(op);
@@ -347,7 +350,7 @@ export async function checkHealth(
     const ruledOut = (r: RelayHealth): RelayHealth =>
         r.management_reason === 'address_may_have_changed' ? { ...r, management_reason: 'timeout' } : r;
     if (fresh === before) return done(ruledOut(h));
-    return done(ruledOut(await deps.relayHealth(op, true)));
+    return done(ruledOut(await deps.relayHealth(op, true, checkNow)));
 }
 
 /** One relay after another, never in parallel: each opens a temporary

@@ -62,7 +62,7 @@ func withFirewallWindow[T any](
 	callerIP string,
 	fn func(cli *Client) (T, error),
 ) (T, error) {
-	return withFirewallWindowOpts(ctx, prov, rec, callerIP, reachOpts{}, fn)
+	return withFirewallWindowOpts(ctx, prov, rec, callerIP, defaultReach, fn)
 }
 
 // withFirewallWindowOpts is withFirewallWindow with a choice of which
@@ -307,6 +307,16 @@ func ListUsersWithFW(ctx context.Context, prov provider.Provider, rec *provider.
 // is not an option here — see capability.go.
 func CapabilitiesWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, callerIP string) (*BoxCapabilities, error) {
 	return withFirewallWindow(ctx, prov, rec, callerIP, func(cli *Client) (*BoxCapabilities, error) {
+		return cli.Capabilities(ctx, rec)
+	})
+}
+
+// CapabilitiesForAddressFlowWithFW is CapabilitiesWithFW for the
+// address flows (assign-fip, the standby add): those may reach the
+// relay over its standby when the in-use address does not answer.
+// Every other call leaves the standby alone (decisions.md, F19).
+func CapabilitiesForAddressFlowWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, callerIP string) (*BoxCapabilities, error) {
+	return withFirewallWindowOpts(ctx, prov, rec, callerIP, reachOpts{}, func(cli *Client) (*BoxCapabilities, error) {
 		return cli.Capabilities(ctx, rec)
 	})
 }

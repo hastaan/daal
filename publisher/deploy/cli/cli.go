@@ -1215,7 +1215,8 @@ var l3AddressServes = health.AddressServes
 // dials a TLS-pinned box, so a test that did not stub them would either
 // hit the network or panic on a fake provider.
 var (
-	l3BoxCapabilities = mgmt.CapabilitiesWithFW
+	// An address flow: may reach the relay over its standby (F19).
+	l3BoxCapabilities = mgmt.CapabilitiesForAddressFlowWithFW
 	l3BindAddress     = mgmt.BindAddressWithFW
 	l3UnbindAddress   = mgmt.UnbindAddressWithFW
 )

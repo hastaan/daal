@@ -1790,16 +1790,20 @@ async fn wizard_set_hello_name(
 }
 
 /// D3: is the relay working? Cached for ten minutes unless `force`.
+/// `probe_standby` comes only from the "Check now" press (F19); an older
+/// screen that does not send it never contacts the standby.
 #[tauri::command]
 async fn wizard_relay_health(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     force: bool,
+    probe_standby: Option<bool>,
 ) -> Result<daal_wizard::relay_health::RelayHealth, String> {
+    let probe_standby = probe_standby.unwrap_or(false);
     cmdlog::result(
         "wizard_relay_health",
         on_blocking_pool(wstate.inner(), move |ctx| {
-            daal_wizard::relay_health::relay_health(ctx, operator_id, force)
+            daal_wizard::relay_health::relay_health_with(ctx, operator_id, force, probe_standby)
                 .map_err(|e| e.to_string())
         })
         .await,

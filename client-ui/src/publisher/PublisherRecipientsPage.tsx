@@ -549,12 +549,15 @@ export default function PublisherRecipientsPage({
 
     // ---- D3: health ----------------------------------------------------
 
+    // `checkNow` only from the panel's "Check now" button: that press
+    // alone may contact a sealed standby (F19). Every other forced
+    // re-check (after a revoke, a rename, a rebuild) leaves it alone.
     const runHealth = useCallback(
-        async (force: boolean) => {
+        async (force: boolean, checkNow = false) => {
             setHealthBusy(true);
             setHealthFailed(null);
             try {
-                setHealth(await checkHealth(operatorId, force));
+                setHealth(await checkHealth(operatorId, force, undefined, checkNow));
             } catch (e) {
                 setHealthFailed(healthFailure(t, e));
             } finally {
@@ -1663,7 +1666,7 @@ export default function PublisherRecipientsPage({
                     busy={healthBusy}
                     failed={healthFailed}
                     now={nowUnix()}
-                    onCheck={() => void runHealth(true)}
+                    onCheck={() => void runHealth(true, true)}
                     onRenew={notice === 'renew' ? undefined : () => setRenewOpen(true)}
                     bannerKey={notice === 'renew' ? renewBannerText(operator, healthShown, justRebuilt).key : undefined}
                     onCertFix={dangerBusy || rotateTlsBusy ? undefined : openRotateTls}

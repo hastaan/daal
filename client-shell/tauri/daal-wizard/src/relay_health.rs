@@ -341,8 +341,25 @@ pub(crate) fn assess(
     }
 }
 
-/// `wizard_relay_health`.
+/// `wizard_relay_health` without "Check now": never contacts the
+/// standby (decisions.md, F19).
 pub fn relay_health(ctx: &WizardCtx, operator_id: i64, force: bool) -> Result<RelayHealth> {
+    relay_health_with(ctx, operator_id, force, false)
+}
+
+/// `wizard_relay_health`. `probe_standby` is set ONLY by the "Check now"
+/// button (decisions.md, F19: a sealed standby is contacted only on that
+/// press and in the address flows, in case an operator is inside Iran).
+/// It is never derived from `force`: re-checks after a re-detected
+/// address, a key replace, a revoke or a rebuild are forced but are not
+/// a press of "Check now". A press is always fresh.
+pub fn relay_health_with(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    force: bool,
+    probe_standby: bool,
+) -> Result<RelayHealth> {
+    let force = force || probe_standby;
     let row = ctx.db.get(operator_id)?;
     if row.status != "provisioned" {
         return Err(WizardError::Validation(
@@ -381,7 +398,7 @@ pub fn relay_health(ctx: &WizardCtx, operator_id: i64, force: bool) -> Result<Re
             helper_ip: &helper_ip,
             token: token.as_ref().map(|t| t.as_str()),
             timeout_secs: 8,
-            probe_standby: force,
+            probe_standby,
         },
         priv_buf.as_slice(),
     );
