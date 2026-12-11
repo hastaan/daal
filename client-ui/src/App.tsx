@@ -119,6 +119,24 @@ export default function App() {
         };
     }, [engineLive]);
 
+    // NOTE-3, LAD-5: the update notes' pass for the whole app, from the
+    // start and every 10 minutes while it is open, not only when the
+    // Relays page opens. It does nothing on a phone with no relay.
+    useEffect(() => {
+        if (!engineLive) return;
+        let stop: (() => void) | null = null;
+        let cancelled = false;
+        import('./publisher/addons/wizardAddons')
+            .then((m) => {
+                if (!cancelled) stop = m.startNotesPass();
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            if (stop) stop();
+        };
+    }, [engineLive]);
+
     // Network change emitter — basic browser online/offline as a
     // best-effort signal, with no kind and no identity. On Android the
     // VPN service reports the real fact while it runs, and the backend

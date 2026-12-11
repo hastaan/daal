@@ -211,8 +211,9 @@ export async function applyAddonChoices(
 }
 
 /** The update notes' app-open pass (addon_notes.rs `tick`), in the
- *  background. It runs when the publisher page opens, when the app comes
- *  back to the front on that page, and again on a later call once
+ *  background. It runs when the app starts (`startNotesPass`, App.tsx),
+ *  when the publisher page opens, when the app comes back to the front,
+ *  and again on a later call once
  *  10 minutes have passed: the wizard's own retry floor
  *  (RETRY_AFTER_SECONDS), so "Daal will try again" means minutes, not a
  *  day or an app restart (review S-13). `tick` itself writes only the
@@ -238,5 +239,37 @@ export function notesTickOnce(now: number = Date.now()): void {
         .then((r) => {
             if (r && Number(r.written) > 0) for (const cb of Array.from(writtenListeners)) cb();
         })
-        .catch(() => {});
+        .catch((e) => {
+            // The key store was locked (it locks when the app is hidden):
+            // the pass ran nothing, so the next look runs it again rather
+            // than waiting out the floor.
+            if (String(e).includes('E_CUSTODY_LOCKED') && notesTickedAt === now) notesTickedAt = null;
+        });
+}
+
+/** How often the app-level pass looks whether its floor has passed. The
+ *  floor itself (NOTES_TICK_EVERY_MS) decides when a pass runs. */
+export const NOTES_PASS_LOOK_MS = 60 * 1000;
+
+/** NOTE-3, LAD-5: the notes pass for the whole app, not only the Relays
+ *  page. It runs at once, then whenever its 10-minute floor has passed
+ *  while the app is in front, and when the app comes back to the front.
+ *  The wizard writes only what is due (a note from an earlier week, a
+ *  failure a while ago, a document a day old), and does nothing on a
+ *  phone with no relay. Returns the stop. */
+export function startNotesPass(clock: () => number = Date.now): () => void {
+    const inFront = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const run = () => {
+        if (inFront()) notesTickOnce(clock());
+    };
+    run();
+    const id = setInterval(run, NOTES_PASS_LOOK_MS);
+    const onVisible = () => {
+        if (inFront()) run();
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+    return () => {
+        clearInterval(id);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+    };
 }

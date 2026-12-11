@@ -2405,3 +2405,24 @@ fn connecting_an_account_makes_the_last_backup_out_of_date() {
     crate::hosting_account::disconnect(&a.ctx, "hetzner").unwrap();
     assert!(backup_status(&a.ctx).unwrap().stale, "forgotten since");
 }
+
+/// PB-5: the dry run of the commit refuses before anything is written. A
+/// constraint the backup's own rows break is a damaged backup; a busy
+/// database is this phone failing, and says so. Neither changes a thing.
+#[test]
+fn a_dry_run_refusal_is_damaged_only_when_the_rows_do_not_fit() {
+    for (busy, want) in [(false, E_BACKUP_DAMAGED), (true, E_RESTORE_FAILED)] {
+        let (_a, b, path, words) = restore_rig();
+        let mut before = fingerprint(&b, &path);
+        set_fault(Some(RestoreFault::DryRunError { busy }));
+        let e = backup_restore(&b.ctx, &path, &words, None).unwrap_err();
+        set_fault(None);
+        assert_eq!(code(e), want, "busy={busy}");
+        assert_eq!(pending_blobs(&b), 0, "busy={busy}");
+        assert!(list_operators(&b.ctx).unwrap().is_empty(), "busy={busy}");
+        let mut after = fingerprint(&b, &path);
+        after.retain(|k, _| !k.contains("daal_custody_probe"));
+        before.retain(|k, _| !k.contains("daal_custody_probe"));
+        assert_eq!(before, after, "busy={busy}: nothing changed");
+    }
+}

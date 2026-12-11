@@ -17,6 +17,7 @@ import type {
 } from './wizardCommands';
 import { classifyPublisherError } from './wizardCommands';
 import { formatDate } from '../lib/format';
+import { toFaDigits } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
 import { failureKey, rawErrorText } from './failureText';
 
@@ -63,9 +64,20 @@ function liveRelays(c: BackupContents): RelayLine[] {
     return c.relays.filter((r) => r.status !== 'decommissioned');
 }
 
-export function fill(s: string, vars: Record<string, string | number>): string {
-    return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+/** Fill `{name}` slots. A number goes in with the sentence's own digits
+ *  (FA-DIGITS): Persian digits in a Persian sentence, never a Latin '3'
+ *  inside Persian words. The sentence's script decides when no locale is
+ *  given, so every caller is right without passing one. */
+export function fill(s: string, vars: Record<string, string | number>, locale?: Locale): string {
+    const fa = locale ? locale === 'fa' : PERSIAN_SCRIPT.test(s);
+    return s.replace(/\{(\w+)\}/g, (m, k: string) => {
+        if (!(k in vars)) return m;
+        const v = vars[k];
+        return typeof v === 'number' && fa ? toFaDigits(String(v)) : String(v);
+    });
 }
+
+const PERSIAN_SCRIPT = /[\u0600-\u06FF]/;
 
 /** `key.one` for exactly one when the catalogue has it, else `key`
  *  ("1 relay", never "1 relays"). Farsi does not need the split and

@@ -3976,13 +3976,27 @@ known limits are in `core/trust/owner_repair.go`.
   inside_country_unknown` and `udp_not_tested`.
 - F2. The new relay size defaults to CPX12 although CPX02 has the "Best
   value" badge.
+  **Done 2026-12-11 (wave 7 L4)**: after the list loads, its cheapest
+  (the one with the badge) is chosen unless the person picked a size or a
+  resumed setup restored one that is still listed (`serverTypeChosen`;
+  `wizardResume.test.tsx`).
 - F3. The way list re-orders while it is open, so a tap lands on the wrong
   row.
 - F4. Way rows don't name their relay; two relays' ways look the same.
 - F5. "Keep files working" shows the whole Google Apps Script URL, keys
   included.
+  **Done 2026-12-11 (wave 7 L4)**: the endpoint row shows the host only for
+  an Apps Script or key-carrying address, outside developer mode, and the
+  last-publish detail lines are scrubbed the same way (`shownAddress`,
+  `scrubAddresses`; `FreshnessPanel.test.tsx`).
 - F6. It says "Google is the only update address." while GitHub and DNS
   are on.
+  **Done 2026-12-11 (wave 7 L4)**: `FreshnessStatus.notes_ready` says a
+  GitHub note carries the update; the line shows only when none does.
+  `google_only` keeps its meaning for the recipients page and the floor.
+  Review repair: only a GitHub note whose last write carried a document
+  for the current pack counts (`addon_notes::note_carries_update`); a DNS
+  note carries no document and a filler note none either.
 - F7. A picked way applies only from the next connection.
 - F8. After the switch, the standby toggle shows off while the row says
   "In use".

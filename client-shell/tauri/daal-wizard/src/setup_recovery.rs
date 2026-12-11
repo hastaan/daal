@@ -74,6 +74,14 @@ pub struct SetupRecovery {
     pub started_at_unix: i64,
     /// Raw text, for a Details disclosure only.
     pub details: Vec<String>,
+    /// PA-2: the person's own server, when the journal holds it beside
+    /// the rented server this card is about (an earlier own-server run
+    /// that failed, then a rented one). Never offered for deletion; the
+    /// card only names it. '' when there is none.
+    #[serde(default)]
+    pub also_own_server_id: String,
+    #[serde(default)]
+    pub also_own_public_ip: String,
 }
 
 fn base(state: &str, provider: &str) -> SetupRecovery {
@@ -171,11 +179,27 @@ impl Drop for StagedRecords {
 /// did not finish, and what the person can do about it.
 pub fn setup_recovery(ctx: &WizardCtx, operator_id: i64) -> Result<SetupRecovery> {
     let mut out = setup_recovery_inner(ctx, operator_id)?;
+    let journal = provision_journal::read(&ctx.journal_dir, operator_id);
     if out.state == "unknown" {
-        let journal = provision_journal::read(&ctx.journal_dir, operator_id);
         fill_from_journal(&mut out, journal.as_ref());
     }
+    note_own_server(&mut out, journal.as_ref());
     Ok(out)
+}
+
+/// PA-2: a card about a rented server names the person's own server too
+/// when the journal holds both live. The own server is never deleted by
+/// the card; without this line it would go unnamed while it bills.
+pub(crate) fn note_own_server(out: &mut SetupRecovery, journal: Option<&JournalSummary>) {
+    if out.state == "none" || out.server_origin == "yours" {
+        return;
+    }
+    let Some(own) = journal.and_then(|j| j.own_server()) else { return };
+    if own.id.is_empty() || own.id == out.server_id {
+        return;
+    }
+    out.also_own_server_id = own.id.clone();
+    out.also_own_public_ip = own.public_ip.clone();
 }
 
 /// When the account could not be asked, what this phone's own journal
@@ -833,4 +857,50 @@ pub fn account_cleanup(
         })
         .collect();
     Ok(AccountCleanupReport { outcomes, details })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PA-2: an own-server run that failed, then a rented server that is
+    /// live. The card is about the rented one and names the own one too;
+    /// the own one is never among what would be deleted.
+    #[test]
+    fn a_journal_with_an_own_and_a_rented_server_names_both() {
+        let text = r#"{"v":1,"ev":"begin","mode":"rebuild_yours","existing_server_id":"77"}
+{"v":1,"ev":"intent","kind":"rebuild","id":"77","name":"mine"}
+{"v":1,"ev":"created","kind":"rebuild","id":"77","name":"mine","public_ip":"192.0.2.77"}
+{"v":1,"ev":"failed","code":"health_timeout","rolled_back":false}
+{"v":1,"ev":"begin","mode":"create","existing_server_id":""}
+{"v":1,"ev":"intent","kind":"server","name":"daal-fsn1-00"}
+{"v":1,"ev":"created","kind":"server","id":"456","name":"daal-fsn1-00","public_ip":"203.0.113.9"}
+"#;
+        let j = provision_journal::summarize(text);
+        let mut out = base("unknown", "hetzner");
+        fill_from_journal(&mut out, Some(&j));
+        note_own_server(&mut out, Some(&j));
+        assert_eq!((out.server_id.as_str(), out.server_origin.as_str()), ("456", "created"));
+        assert_eq!((out.also_own_server_id.as_str(), out.also_own_public_ip.as_str()), ("77", "192.0.2.77"));
+        assert!(out.leftovers.iter().all(|l| l.id != "77"), "{:?}", out.leftovers);
+
+        // A card about the own server itself names it once.
+        let mut own = base("server_running", "hetzner");
+        own.server_origin = "yours".into();
+        own.server_id = "77".into();
+        note_own_server(&mut own, Some(&j));
+        assert!(own.also_own_server_id.is_empty());
+
+        // No own server in the journal: nothing more.
+        let rented = provision_journal::summarize(
+            r#"{"v":1,"ev":"begin","mode":"create","existing_server_id":""}
+{"v":1,"ev":"created","kind":"server","id":"456","name":"daal-fsn1-00","public_ip":"203.0.113.9"}
+"#,
+        );
+        let mut out = base("server_running", "hetzner");
+        out.server_origin = "created".into();
+        out.server_id = "456".into();
+        note_own_server(&mut out, Some(&rented));
+        assert!(out.also_own_server_id.is_empty() && out.also_own_public_ip.is_empty());
+    }
 }

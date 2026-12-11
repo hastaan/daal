@@ -686,3 +686,22 @@ describe('forgetting an unfinished relay', () => {
         }
     });
 });
+
+describe('FA-DIGITS: counts in the sentence\'s own digits', () => {
+    it('a number in a Persian sentence is drawn in Persian digits, in English in Latin ones', async () => {
+        const { fill, relaysCount, peopleCount } = await import('./backup');
+        const FA = fa as Record<string, string>;
+        const EN = en as Record<string, string>;
+        const tf = (k: string) => FA[k] ?? k;
+        const te = (k: string) => EN[k] ?? k;
+        expect(relaysCount(tf, 3)).toContain('۳');
+        expect(relaysCount(tf, 3)).not.toMatch(/[0-9]/);
+        expect(peopleCount(tf, 12)).toContain('۱۲');
+        expect(relaysCount(te, 3)).toContain('3');
+        expect(fill('{n} رله', { n: 3 })).toBe('۳ رله');
+        expect(fill('{n} relays', { n: 3 })).toBe('3 relays');
+        expect(fill('{n} relays', { n: 3 }, 'fa')).toBe('۳ relays');
+        // A string value is left as it is: a name keeps its own digits.
+        expect(fill('{name} رله', { name: 'Relay 2' })).toBe('Relay 2 رله');
+    });
+});

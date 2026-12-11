@@ -206,6 +206,23 @@ export function serverWhere(rec: SetupRecovery): string {
     return rec.public_ip || rec.server_id || '';
 }
 
+/** PA-2: what the shell adds when the journal holds the person's own
+ *  server beside the rented one the card is about (setup_recovery.rs
+ *  `note_own_server`). Kept here, not in wizardCommands.ts. */
+export type SetupRecoveryOwn = SetupRecovery & {
+    also_own_server_id?: string;
+    also_own_public_ip?: string;
+};
+
+/** The person's own server named beside a rented one, or '' when there
+ *  is none (or the card is about the own server itself). Never something
+ *  the card offers to delete. */
+export function alsoOwnWhere(rec: SetupRecovery | null): string {
+    if (!rec || rec.server_origin === 'yours' || rec.state === 'none') return '';
+    const r = rec as SetupRecoveryOwn;
+    return r.also_own_public_ip || r.also_own_server_id || '';
+}
+
 /** The confirm sentence for a destructive button, or null for none.
  *  The one that rents again always says that it costs money. For the
  *  others the list on the sheet names every item that goes; only when

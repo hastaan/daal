@@ -1442,4 +1442,41 @@ mod tests {
         assert!(refuse_everyone_with_open_standby(&rec("sealed")).is_ok());
         assert!(refuse_everyone_with_open_standby(r#"{"region":"fsn1"}"#).is_ok());
     }
+
+    /// STAGED-GUARD-DROP-UNTESTED (REV6-2): the staged record goes with
+    /// the guard alone. The callers also remove it by hand on the normal
+    /// path, so this is the test that fails when Drop is emptied: a plain
+    /// drop, an early `?` return between staging and the helper, and a
+    /// panic under it.
+    #[test]
+    fn a_staged_record_is_removed_when_its_guard_goes() {
+        let (ctx, _mock, op) = mk_ctx();
+        let staged = write_record_staging(&ctx, op, "{\"x\":1}").unwrap();
+        let path = staged.to_path_buf();
+        assert!(path.exists());
+        drop(staged);
+        assert!(!path.exists(), "a plain drop");
+
+        fn early(ctx: &WizardCtx, op: i64, seen: &mut PathBuf) -> Result<(), WizardError> {
+            let staged = write_record_staging(ctx, op, "{}")?;
+            *seen = staged.to_path_buf();
+            let refused: Result<(), WizardError> = Err(WizardError::Validation("stop".into()));
+            refused?;
+            drop(staged);
+            Ok(())
+        }
+        let mut seen = PathBuf::new();
+        assert!(early(&ctx, op, &mut seen).is_err());
+        assert!(!seen.as_os_str().is_empty());
+        assert!(!seen.exists(), "an early return");
+
+        let c = ctx.clone();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let staged = write_record_staging(&c, op, "{}").unwrap();
+            std::panic::panic_any(staged.to_path_buf());
+        }))
+        .unwrap_err();
+        let p = unwound.downcast_ref::<PathBuf>().expect("the staged path");
+        assert!(!p.exists(), "a panic");
+    }
 }
