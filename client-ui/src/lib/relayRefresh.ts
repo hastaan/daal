@@ -10,6 +10,8 @@ export type RefreshOutcome =
     | 'unchanged'
     | 'unreachable'
     | 'rejected'
+    /** A signed answer was refused only for the phone's date (CLOCK-REASON). */
+    | 'clock'
     | 'tunnel_required'
     | 'rate_limited'
     | 'no_endpoints'
@@ -28,6 +30,7 @@ const KNOWN: ReadonlySet<string> = new Set([
     'unchanged',
     'unreachable',
     'rejected',
+    'clock',
     'tunnel_required',
     'rate_limited',
     'no_endpoints',
@@ -85,6 +88,8 @@ export function refreshMessage(a: RefreshAnswer): { key: string; tone: 'good' | 
             return { key: 'files.check.cancelled', tone: 'neutral' };
         case 'rejected':
             return { key: 'files.refresh.rejected', tone: 'bad' };
+        case 'clock':
+            return { key: 'files.refresh.clock', tone: 'bad' };
         case 'unreachable':
             return { key: 'files.refresh.unreachable', tone: 'bad' };
         default:

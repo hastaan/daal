@@ -300,8 +300,8 @@ func TestNotesOnly_GoogleContainer(t *testing.T) {
 }
 
 // A mirror serving a document that lives longer than 96 hours is refused
-// for its life (a verification error, so "rejected"); the same document in
-// a full note is accepted.
+// for its life (a genuine document, so "unreachable", as on the ladder:
+// REJECTED-SPLIT); the same document in a full note is accepted.
 func TestNotesOnly_LifeIsCheckedBySourceOnTheWalk(t *testing.T) {
 	eps := []string{"https://a.example.com/f.json", "https://b.example.com/f.json"}
 	r, _, sf, pub, priv := newRelayFixture(t, eps)
@@ -312,7 +312,7 @@ func TestNotesOnly_LifeIsCheckedBySourceOnTheWalk(t *testing.T) {
 		sf.bodies[e] = doc
 	}
 	res, err := r.Refresh(context.Background(), "rp-1")
-	if !errors.Is(err, ErrFreshnessLifeTooLong) || res.Outcome != OutcomeFreshnessRejected {
+	if !errors.Is(err, ErrFreshnessLifeTooLong) || res.Outcome != OutcomeFreshnessUnreachable {
 		t.Fatalf("mirror: %+v %v", res, err)
 	}
 
@@ -459,7 +459,7 @@ func TestHighWaterPack_BothDirections(t *testing.T) {
 		set.github.set(nil, nil)
 		*now = now.Add(time.Hour)
 		res, _ := r.RefreshUser(context.Background(), "rp-1")
-		if res.Outcome != OutcomeFreshnessRejected || downloads != 2 {
+		if res.Outcome != OutcomeFreshnessUnreachable || downloads != 2 {
 			t.Fatalf("installed %q: another pack at the mark: %+v downloads=%d", rec.CurrentBundleSHA256, res, downloads)
 		}
 	}

@@ -29,3 +29,5 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - pub.setup.recover.also_yours: draft, needs Fable review (PA-2)
 - pub.rotate.next.e_custody_locked: draft, needs Fable review (LOCKED-ONE-FORM: now the same sentence as pub.fail.locked)
 - pub.setup.recover.why.custody_locked: draft, needs Fable review (LOCKED-ONE-FORM)
+- files.refresh.clock: draft, needs Fable review (CLOCK-REASON: a signed answer refused only for the phone's date)
+- files.check.clock: draft, needs Fable review (CLOCK-REASON, the backup-routes check)

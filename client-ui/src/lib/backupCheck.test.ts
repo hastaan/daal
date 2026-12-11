@@ -153,7 +153,7 @@ describe('one line per route family', () => {
     });
 
     it('every outcome has its own sentence, in both languages, with no jargon', () => {
-        const outcomes = ['updated', 'unchanged', 'unreachable', 'no_endpoints', 'rejected', 'tunnel_required', 'rate_limited',
+        const outcomes = ['updated', 'unchanged', 'unreachable', 'no_endpoints', 'rejected', 'clock', 'tunnel_required', 'rate_limited',
             'in_progress', 'not_available', 'unknown_pack', 'cancelled', 'unavailable'] as const;
         const keys = new Set<string>();
         for (const o of outcomes) keys.add(drillMessage({ outcome: o, retryAfterS: o === 'rate_limited' ? 60 : 0 }).key);

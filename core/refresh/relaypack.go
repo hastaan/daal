@@ -145,6 +145,15 @@ var ErrFreshnessExpired = errors.New("freshness document expired")
 // embedded sub-key cert is invalid).
 var ErrFreshnessSignature = errors.New("freshness signature invalid")
 
+// ErrFreshnessSubkeyWindow is returned when the document is signed by
+// a sub-key whose certificate, and the document itself, both verify,
+// but the phone's clock lies outside the certificate's
+// valid_from..valid_until window. The document is refused exactly as
+// before; the error only says why. Kept apart from ErrFreshnessSignature
+// because the bytes are genuine: the likely cause is the phone's date
+// (CLOCK-REASON, SUBKEY-WINDOW-REJECTED), not a forgery.
+var ErrFreshnessSubkeyWindow = errors.New("freshness sub-key certificate is outside its window on this phone's clock")
+
 // ErrFreshnessVersion is returned for unsupported document
 // version/kind tuples.
 var ErrFreshnessVersion = errors.New("unsupported freshness document")
@@ -422,9 +431,15 @@ func VerifyFreshnessDocument(raw []byte, opts FreshnessVerifyOpts) (*FreshnessDo
 		return nil, ErrFreshnessPublisher
 	}
 	signingPub := ed25519.PublicKey(opts.PublisherRootPub)
+	var windowErr error
 	if len(doc.SubkeyCert) > 0 {
 		sub, err := walkFreshnessSubkeyCert(doc.SubkeyCert, opts.PublisherRootPub, now)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrFreshnessSubkeyWindow):
+			// Genuine certificate, wrong time: refused below, once the
+			// document's own signature has been checked too.
+			windowErr = err
+		case err != nil:
 			return nil, fmt.Errorf("%w: %v", ErrFreshnessSignature, err)
 		}
 		signingPub = sub
@@ -439,6 +454,9 @@ func VerifyFreshnessDocument(raw []byte, opts FreshnessVerifyOpts) (*FreshnessDo
 	}
 	if !ed25519.Verify(signingPub, body, sig) {
 		return nil, ErrFreshnessSignature
+	}
+	if windowErr != nil {
+		return nil, windowErr
 	}
 
 	// ---- post-signature policy ---------------------------------
@@ -607,9 +625,13 @@ func VerifyMirrorDocument(raw []byte, publisherRootPub ed25519.PublicKey,
 		return nil, fmt.Errorf("freshness: malformed mirror not_after: %w", err)
 	}
 	signingPub := ed25519.PublicKey(publisherRootPub)
+	var windowErr error
 	if len(doc.SubkeyCert) > 0 {
 		sub, err := walkFreshnessSubkeyCert(doc.SubkeyCert, publisherRootPub, now)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrFreshnessSubkeyWindow):
+			windowErr = err
+		case err != nil:
 			return nil, fmt.Errorf("%w: %v", ErrFreshnessSignature, err)
 		}
 		signingPub = sub
@@ -624,6 +646,9 @@ func VerifyMirrorDocument(raw []byte, publisherRootPub ed25519.PublicKey,
 	}
 	if !ed25519.Verify(signingPub, body, sig) {
 		return nil, ErrFreshnessSignature
+	}
+	if windowErr != nil {
+		return nil, windowErr
 	}
 	// Expiry AFTER the signature, same rule as the freshness
 	// document: nothing steered by unauthenticated bytes runs first.
@@ -807,9 +832,6 @@ func walkFreshnessSubkeyCert(certJSON []byte, rootPub ed25519.PublicKey, now tim
 	if err1 != nil || err2 != nil {
 		return nil, errors.New("malformed: validity window")
 	}
-	if now.Before(from) || !now.Before(until) {
-		return nil, errors.New("out of window")
-	}
 	body, err := canonicalCertBytesExcludingSignature(cert)
 	if err != nil {
 		return nil, err
@@ -820,6 +842,14 @@ func walkFreshnessSubkeyCert(certJSON []byte, rootPub ed25519.PublicKey, now tim
 	}
 	if !ed25519.Verify(rootPub, body, sig) {
 		return nil, errors.New("signature invalid")
+	}
+	// The window is checked after the root's signature, so a certificate
+	// outside it is a genuine one: the caller still refuses the document,
+	// and may name the phone's clock as the reason (ErrFreshnessSubkeyWindow).
+	// The sub-key is returned with the error so the caller can check the
+	// document's own signature first; it must never be used to accept.
+	if now.Before(from) || !now.Before(until) {
+		return ed25519.PublicKey(subPub), ErrFreshnessSubkeyWindow
 	}
 	return ed25519.PublicKey(subPub), nil
 }
