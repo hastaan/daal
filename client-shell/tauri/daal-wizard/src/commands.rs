@@ -631,6 +631,11 @@ pub struct OperatorSummary {
     /// and letting the swap refuse a re-attach of that same address —
     /// a no-op that would otherwise report a successful rotation.
     pub floating_ip_id: String,
+    /// F20: the server's own IPv4 (`server_ipv4` in the record), kept
+    /// after a standby switch or an address move made `public_ip` a
+    /// reserved address. "" when the record predates it.
+    #[serde(default)]
+    pub server_ipv4: String,
     /// Whether this relay's provider adapter can reserve an address by
     /// itself. True on Hetzner; false on adapters that can only attach
     /// one the operator already owns, where L3 needs an id typed in.
@@ -1935,6 +1940,10 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
             live_recipient_count: ctx.db.count_live_recipients(row.id)?,
             total_recipient_count: ctx.db.count_total_recipients(row.id)?,
             floating_ip_id: rec.floating_ip_id,
+            server_ipv4: serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
+                .ok()
+                .and_then(|v| v.get("server_ipv4").and_then(|x| x.as_str()).map(str::to_string))
+                .unwrap_or_default(),
             can_reserve_address,
             toolbox_profile: rec.toolbox_profile,
             served_families,
@@ -9086,6 +9095,29 @@ mod tests {
             "a provisioned relay's family set comes from candidates, de-duplicated —              the same rule rotation_families applies when it feeds an L4/L6 rebuild"
         );
         assert_eq!(post.toolbox_profile, "iran-tcp443");
+    }
+
+    /// F20: after a standby switch `public_ip` is a reserved address;
+    /// the summary carries the server's own one from `server_ipv4`.
+    #[test]
+    fn list_operators_carries_the_servers_own_ipv4() {
+        let (ctx, _dir) = ctx(1_700_000_000);
+        let id = store_cloud_token(&ctx, "hetzner", "tok", None).unwrap();
+        assert_eq!(list_operators(&ctx).unwrap().pop().unwrap().server_ipv4, "");
+        ctx.db
+            .update_record_json(
+                id,
+                r#"{"provider":"hetzner","server_id":"s-1","region":"fsn1",
+                    "server_type":"cx22","public_ip":"203.0.113.50",
+                    "floating_ip_id":"77","server_ipv4":"203.0.113.10",
+                    "toolbox_profile":"iran-tcp443",
+                    "publisher_pub_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                    "candidates":[{"family":"vless-reality"}],
+                    "provisioned_at":"2026-05-03T00:00:00Z"}"#,
+            )
+            .unwrap();
+        let op = list_operators(&ctx).unwrap().pop().unwrap();
+        assert_eq!((op.public_ip.as_str(), op.server_ipv4.as_str()), ("203.0.113.50", "203.0.113.10"));
     }
 
     // ---- FRP-4b commands -------------------------------------------

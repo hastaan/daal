@@ -417,6 +417,9 @@ export interface OperatorSummary {
      *  this to show which address the relay is on and to refuse a
      *  re-attach of the same one. */
     floating_ip_id: string;
+    /** F20: the server's own IPv4 after a switch or move made
+     *  `public_ip` a reserved address. Absent or "" from older records. */
+    server_ipv4?: string;
     /** Whether this relay's provider adapter can reserve an address by
      *  itself (Hetzner can; adapters that only attach an operator-owned
      *  one cannot). This is what decides whether "leave it empty" is an
@@ -1029,6 +1032,8 @@ export interface AddressOutcome {
     ip: string;
     released: boolean;
     code: 'released' | 'not_daal' | 'still_attached' | 'release_failed' | 'in_use';
+    /** Raw provider text (F20: shown under Details only). */
+    error?: string;
 }
 
 /** PA-1: giving back one address left reserved on a live relay.
@@ -1377,6 +1382,14 @@ export interface RelayHealth {
     /** M-NO-UPGRADE. The relay runs older relay software than a new
      *  relay would get. Null when not known. */
     relay_older?: boolean | null;
+    /** F19. One address dead while the relay answers on another:
+     *  `in_use_dead` (the address people dial) or `standby_dead`. Absent
+     *  or '' from an older shell. */
+    address_problem?: '' | 'in_use_dead' | 'standby_dead';
+    /** The address `in_use_dead` names. Never the standby's. */
+    dead_address?: string | null;
+    /** F19/F18. One state per address, for Details. */
+    addresses?: { ip: string; role: string; mgmt: string; data: string }[];
 }
 
 // ---- After a restore (PB-1 / PB-2) ----

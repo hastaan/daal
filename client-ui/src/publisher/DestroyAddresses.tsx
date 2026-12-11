@@ -8,7 +8,7 @@
 // money and — when a release failed — offers the same delete again.
 // Never a command line: provider text stays under Details.
 
-import { Button } from '../design/primitives';
+import { Button, Disclosure } from '../design/primitives';
 import { isolate } from '../lib/format';
 import type { AddressOutcome, KeptAddressSummary } from './wizardCommands';
 import { useConfirm } from './ui';
@@ -45,11 +45,14 @@ export function AddressLines({
     addresses,
     onRetry,
     retryBusy,
+    errorsInDetails = true,
 }: {
     t: (k: string) => string;
     addresses: AddressOutcome[];
     onRetry?: () => void;
     retryBusy?: boolean;
+    /** Draw the provider text in a Details fold of its own (F20). */
+    errorsInDetails?: boolean;
 }) {
     if (addresses.length === 0) return null;
     const failed = addresses.some((a) => a.code === 'release_failed');
@@ -76,9 +79,44 @@ export function AddressLines({
                     </Button>
                 </div>
             )}
+            {/* F20: what the hosting company said about each address that
+                was not given back. A screen with its own Details passes
+                `errorsInDetails={false}` and puts AddressErrors there. */}
+            {errorsInDetails && addresses.some(hasError) && (
+                <Disclosure summary={t('ui.details')} dataButton="destroy-address-details">
+                    <AddressErrors addresses={addresses} />
+                </Disclosure>
+            )}
         </div>
     );
 }
+
+function hasError(a: AddressOutcome): boolean {
+    return a.code !== 'released' && !!a.error;
+}
+
+/** F20: the provider's own text for each address not given back,
+ *  verbatim (mono, LTR): data for whoever helps. Nothing when none. */
+export function AddressErrors({ addresses }: { addresses: AddressOutcome[] }) {
+    const errors = addresses.filter(hasError);
+    if (errors.length === 0) return null;
+    return (
+        <div style={{ display: 'grid', gap: 4 }} data-testid="destroy-address-errors">
+            {errors.map((a) => (
+                <div key={a.id || a.ip} dir="ltr" style={MONO}>
+                    {(a.ip || a.id) + ': ' + a.error}
+                </div>
+            ))}
+        </div>
+    );
+}
+
+const MONO: React.CSSProperties = {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 11,
+    color: 'var(--muted)',
+    wordBreak: 'break-word',
+};
 
 /** A relay card whose delete left addresses reserved: name them. */
 export function UnreleasedAddresses({

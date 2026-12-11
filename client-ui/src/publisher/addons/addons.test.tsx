@@ -472,6 +472,37 @@ describe('«More protection» is a closed drawer only while it holds nothing but
         expect(tid(m.container, 'addons-details')).toBeNull();
     });
 
+    it('F8: on the standby address the switch stays on and cannot be turned off', async () => {
+        ledger = [row('standby', 'promoted')];
+        const m = await mountSection(NONE, en, false);
+        const toggle = btn(tid(m.container, 'addon-standby')!, 'addon-standby-toggle')!;
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+        expect(toggle.getAttribute('disabled')).not.toBeNull();
+        await rig.click(toggle);
+        expect(cmds().filter((c) => c.startsWith('wizard_addon_standby'))).toEqual([]);
+    });
+
+    it('F12: after the switch the page is told the relay changed', async () => {
+        ledger = [row('standby', 'ready')];
+        handlers.wizard_addon_standby_promote = () => ({
+            addon: row('standby', 'promoted'),
+            key: '000G40 R40M3 0E209 185WP 03H2G',
+            refresh_note_published: true,
+            warnings: [],
+        });
+        let changed = 0;
+        const m = await rig.mount(
+            <AddonsSection t={en} operatorId={1} accounts={NONE} onRelayChanged={() => (changed += 1)} />,
+        );
+        const d = btn(m.container, 'addons-drawer');
+        if (d && d.getAttribute('aria-expanded') !== 'true') await rig.click(d);
+        await rig.click(btn(m.container, 'standby-switch'));
+        expect(changed).toBe(0);
+        ledger = [row('standby', 'promoted')];
+        await rig.click(btn(m.container, 'confirm-yes'));
+        expect(changed).toBe(1);
+    });
+
     it('the first switch on keeps the rows under the same card (review CR-7)', async () => {
         handlers.wizard_addon_google_on = () => new Promise(() => {});
         const m = await mountSection(ALL);

@@ -81,7 +81,7 @@ import { AddressSwap } from './AddressSwap';
 import { RelayRebuild } from './RelayRebuild';
 import { RelayGonePanel } from './RelayGonePanel';
 import { RotationAdvice } from './RotationAdvice';
-import { RelayDestroySheet, relayTitle } from './RelayListPage';
+import { RelayDestroySheet, destroyAddressesOf, relayTitle } from './RelayListPage';
 // Wave 4 Step 11. The one share affordance that needs no network at
 // all: the pack leaves this device as light, off the screen.
 import { QrSendSheet } from './QrSendSheet';
@@ -1172,11 +1172,8 @@ export default function PublisherRecipientsPage({
         () => ({
             operatorId,
             name: title,
-            where:
-                operator?.public_ip ||
-                operator?.public_ipv6 ||
-                operator?.server_id ||
-                '',
+            // F20: a reserved address is never printed as the server.
+            ...(operator ? destroyAddressesOf(operator) : { where: '', reserved: [] }),
         }),
         [operator, operatorId, title],
     );
@@ -1761,6 +1758,7 @@ export default function PublisherRecipientsPage({
                     }
                     everyoneFile={sharedArtifact?.exists === true}
                     people={liveRecipientCount}
+                    onRelayChanged={() => void Promise.all([reloadOperator(), reloadArtifacts()])}
                 />
             )}
 
