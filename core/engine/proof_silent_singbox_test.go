@@ -60,6 +60,7 @@ const plainVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid"
 // ends, and the stop sees a relay that was never reached. Without
 // StopAtUnreachedRelay the proof keeps every attempt, as before.
 func TestProveInstance_SilentAddressCostsOneAttempt(t *testing.T) {
+	skipMuxUnderRace(t)
 	for _, profile := range []string{plainVless, muxedVless} {
 		port := silentAddress(t)
 		inst, kind, cancel := startTestBox(t, fmt.Sprintf(profile, port))
@@ -95,6 +96,7 @@ func TestProveInstance_SilentAddressCostsOneAttempt(t *testing.T) {
 // a swallowed ClientHello is tls_handshake_failed and every attempt is
 // made.
 func TestProveInstance_StopAtUnreachedRelayKeepsAnAnsweringAddress(t *testing.T) {
+	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, kind, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	defer closeInstance(inst, cancel)

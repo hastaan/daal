@@ -214,6 +214,7 @@ func silentTarget(t *testing.T) string {
 // connection the answer is the one a connect would get: the address
 // answers its SYN and the ClientHello is swallowed.
 func TestProveSubject_MidSessionBlockIsClassifiedLikeAFailedConnect(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer target.Close()
 	hop := startCensorHop(t, startRelayBox(t))
@@ -278,6 +279,7 @@ func outboundsOf(t *testing.T, sub proofSubject) int {
 // (backlog TW-14). Three far-side hosts stay silent through a relay that
 // has just completed a fresh handshake with this device.
 func TestProveSubject_RelayThatReachesNothingIsRelayNoEgress(t *testing.T) {
+	skipMuxUnderRace(t)
 	relay := startRelayBox(t)
 	sub, cancel := startTestSubject(t, fmt.Sprintf(muxedTrojan, relay))
 	defer closeInstance(sub.inst, cancel)
@@ -358,6 +360,7 @@ func slowHop(t *testing.T, relayPort int, first, each time.Duration) int {
 // and says "slow". Before: `unknown` or tls_handshake_failed, "could not
 // connect", and 5–30 minutes of cooldown.
 func TestProveSubject_SlowPathConnectsSlowInsteadOfFailing(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer target.Close()
 	// No multiplexing: every attempt opens its own connection and pays
@@ -380,6 +383,7 @@ func TestProveSubject_SlowPathConnectsSlowInsteadOfFailing(t *testing.T) {
 // a failure in attempts × attempt_timeout. Nothing was seen moving, so
 // there is no long attempt to wait through.
 func TestProveSubject_SwallowedHelloGetsNoLongAttempt(t *testing.T) {
+	skipMuxUnderRace(t)
 	sub, cancel := startTestSubject(t, fmt.Sprintf(muxedTrojan, silentRelay(t)))
 	defer closeInstance(sub.inst, cancel)
 	cfg := ProofConfig{Targets: []string{"192.0.2.1:443", "192.0.2.2:443"},
@@ -475,6 +479,7 @@ func startTallyHop(t *testing.T, relayPort int) *tallyHop {
 // each time is a scanner's pattern, to the relay, in front of the
 // censor.
 func TestProveSubject_CarryTimeoutMakesNoBareConnectToTheRelay(t *testing.T) {
+	skipMuxUnderRace(t)
 	live := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer live.Close()
 	hop := startTallyHop(t, startRelayBox(t))

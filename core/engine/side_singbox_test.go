@@ -180,6 +180,7 @@ func TestSideProbe_LeavesTheRunningRouteCarrying(t *testing.T) {
 // stopped. Afterwards nothing is left: no instance in flight, no file
 // descriptor, no goroutine. And a third at the same time is refused.
 func TestSideProbe_TwoRunConcurrentlyAndTheLoserLeavesNothing(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	proxyA, _ := connectProxy(t)
 	proxyB, _ := connectProxy(t)
@@ -276,6 +277,7 @@ func TestSideProbe_TwoRunConcurrentlyAndTheLoserLeavesNothing(t *testing.T) {
 // never answer, are back within a second, and say nothing about their
 // routes.
 func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	proxyA, _ := connectProxy(t)
 	s := runningDriver(t, httpRoute(proxyA.Port))
@@ -328,6 +330,7 @@ func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
 // Engine shutdown: StopSideProbes returns only when the instances are
 // closed.
 func TestSideProbe_StopSideProbesWaitsForTeardown(t *testing.T) {
+	skipMuxUnderRace(t)
 	target := tlsTarget(t)
 	s := newSingBox()
 	cfg := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, silentRelay(t)))

@@ -212,8 +212,9 @@ jobs:
 
   # The engine runs routes, switches, probes and refreshes at once; a data
   # race there is found by the race detector or by a family at random.
-  # Default tags only: under -tags singbox a race inside the upstream
-  # sing-mux library fires (backlog MP-41). See `./daal race`.
+  # Default tags, then core/engine with -tags singbox; the engine tests
+  # that dial a multiplexed outbound skip themselves there (an upstream
+  # sing-mux race, backlog MP-41). See `./daal race`.
   race:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

@@ -168,6 +168,7 @@ func TestProveInstance_DeadRelayFailsAndIsClassified(t *testing.T) {
 // nothing comes back through it. Not a connect timeout, not a handshake
 // failure — and above all not a success.
 func TestProveInstance_RelayThatCarriesNothingFails(t *testing.T) {
+	skipMuxUnderRace(t)
 	proxy, _ := connectProxy(t)
 	// The target accepts and never answers the ClientHello.
 	silent, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -236,6 +237,7 @@ const muxedVless = `{"type":"vless","server":"127.0.0.1","server_port":%d,"uuid"
 // (timeoutPhaseIsUnknown). Without the reach check this test gets
 // tcp_connect_timeout.
 func TestProveInstance_SwallowedHelloIsNotADeadAddress(t *testing.T) {
+	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, kind, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	defer closeInstance(inst, cancel)
@@ -261,6 +263,7 @@ func TestProveInstance_SwallowedHelloIsNotADeadAddress(t *testing.T) {
 // instance's context first ends the dial at once; closeInstance does
 // that. Remove the cancel and this takes seconds.
 func TestCloseInstance_DoesNotWaitForADialToADeadRelay(t *testing.T) {
+	skipMuxUnderRace(t)
 	port := silentRelay(t)
 	inst, _, cancel := startTestBox(t, fmt.Sprintf(muxedVless, port))
 	in := pendingRefreshInletForTest()
