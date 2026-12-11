@@ -383,12 +383,50 @@ pub(crate) fn looks_like_stale_allowlist(stderr: &str) -> bool {
     TRANSPORT_MARKERS.iter().any(|m| s.contains(m))
 }
 
-/// Map a `daal-deploy` subprocess failure onto the error contract,
-/// promoting transport-shaped failures to `E_HELPER_IP_STALE` so the
-/// UI can re-detect the publisher's IP and retry once instead of
-/// showing a dead end.
+/// The relay-reach code the Go helper put in its stderr (F19), if any.
+///
+/// `daal-deploy` decides between the two after trying every address
+/// the relay has: `E_HELPER_IP_STALE:` when something answers people on
+/// 443 but nothing answers on the management port (a firewall rule for
+/// an address that is no longer this phone's), `E_RELAY_UNREACHABLE:`
+/// when nothing answers at all. The code may follow a verb prefix on
+/// the line, so it is looked for anywhere; the first one wins.
+pub(crate) fn relay_reach_code(stderr: &str) -> Option<&'static str> {
+    let u = stderr.find("E_RELAY_UNREACHABLE:");
+    let s = stderr.find("E_HELPER_IP_STALE:");
+    match (u, s) {
+        (Some(a), Some(b)) => Some(if a < b { E_RELAY_UNREACHABLE } else { E_HELPER_IP_STALE }),
+        (Some(_), None) => Some(E_RELAY_UNREACHABLE),
+        (None, Some(_)) => Some(E_HELPER_IP_STALE),
+        (None, None) => None,
+    }
+}
+
+/// A timeout and nothing else to go on. Since F19 a timeout alone is
+/// never read as the operator's network address: a dead relay address
+/// times out exactly the same way.
+pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    ["i/o timeout", "deadline exceeded", "timeout awaiting"]
+        .iter()
+        .any(|m| s.contains(m))
+}
+
+/// Map a `daal-deploy` subprocess failure onto the error contract.
+///
+/// Code first (F19): the helper's own `E_RELAY_UNREACHABLE` /
+/// `E_HELPER_IP_STALE` decides. Without a code, a bare timeout is
+/// `E_RELAY_UNREACHABLE`; the other transport-shaped failures still
+/// become `E_HELPER_IP_STALE`, so the UI can re-detect the publisher's
+/// IP and retry once instead of showing a dead end.
 pub(crate) fn map_deploy_err(e: crate::cli_bridge::BridgeError) -> WizardError {
     let text = e.to_string();
+    if let Some(code) = relay_reach_code(&text) {
+        return coded(code, text);
+    }
+    if looks_like_bare_timeout(&text) {
+        return coded(E_RELAY_UNREACHABLE, text);
+    }
     if looks_like_stale_allowlist(&text) {
         return coded(E_HELPER_IP_STALE, text);
     }
@@ -3140,7 +3178,7 @@ pub fn relay_destroy_with(
     // the Cloudflare side goes before the server). An add-on that could
     // not be taken down keeps the relay row below, with the credentials
     // that remove it; the server still goes.
-    let addons = crate::addons::before_relay_destroy(ctx, operator_id)?;
+    let mut addons = crate::addons::before_relay_destroy(ctx, operator_id)?;
     let addons_kept = addons.iter().any(|a| a.keeps_relay);
 
     // Cloud first. A failure here propagates and the local state — row,
@@ -3153,6 +3191,10 @@ pub fn relay_destroy_with(
         rep.addons = addons;
         return Ok(rep);
     }
+
+    // F20: the standby's line follows its own address outcome, never
+    // the provisional "removed with the relay".
+    crate::addons::settle_after_cloud(ctx, operator_id, &mut addons, &cloud);
 
     // The server is gone but an address Daal reserved is still reserved
     // and billing. Forgetting the relay now would forget the only
@@ -8904,6 +8946,29 @@ mod tests {
         assert!(!looks_like_stale_allowlist("invalid recipient address"));
     }
 
+    /// F19: the helper's own code decides; a bare timeout is not the
+    /// operator's address.
+    #[test]
+    fn map_deploy_err_honours_the_helpers_code_first() {
+        let fail = |s: &str| crate::cli_bridge::BridgeError::SubprocessFailed { rc: 1, stderr: s.into() };
+        let code = |e: WizardError| format!("{e:?}");
+        let e = code(map_deploy_err(fail(
+            "assign-fip: E_RELAY_UNREACHABLE: no address of the relay answered: dial tcp 203.0.113.7:17847: i/o timeout",
+        )));
+        assert!(e.contains(E_RELAY_UNREACHABLE) && !e.contains(E_HELPER_IP_STALE), "{e}");
+        let e = code(map_deploy_err(fail(
+            "E_HELPER_IP_STALE: the relay answers people but not on its management port",
+        )));
+        assert!(e.contains(E_HELPER_IP_STALE), "{e}");
+        // No code, a bare timeout: the relay did not answer.
+        let e = code(map_deploy_err(fail("dial tcp 203.0.113.7:17847: i/o timeout")));
+        assert!(e.contains(E_RELAY_UNREACHABLE) && !e.contains(E_HELPER_IP_STALE), "{e}");
+        // No code, a refusal-shaped failure: unchanged.
+        let e = code(map_deploy_err(fail("mgmt returned status 403")));
+        assert!(e.contains(E_HELPER_IP_STALE), "{e}");
+        assert_eq!(relay_reach_code("nothing here"), None);
+    }
+
     #[test]
     fn list_artifacts_orders_shared_then_raw_then_recipients() {
         let (ctx, _dir) = ctx(1_700_000_000);
@@ -13681,15 +13746,26 @@ mod tests {
         rec["reality_public_key"] = "rk".into();
         rec["tls_cert_sha256"] = "tp".into();
         let (ctx, _dir, mock, id) = relay_with_record(&rec.to_string());
-        *mock.relay_identity_error.lock().unwrap() =
-            Some("relay-identity: mgmt: identity: dial tcp 203.0.113.10:42424: i/o timeout".into());
+        *mock.relay_identity_error.lock().unwrap() = Some(
+            "relay-identity: E_HELPER_IP_STALE: the relay answers people but not on its management port: \
+             dial tcp 203.0.113.10:42424: i/o timeout"
+                .into(),
+        );
 
         let err = sign(&ctx, id).unwrap_err();
-        // The code the UI answers by re-detecting the publisher's
-        // address and retrying — the usual cause.
+        // The helper says the relay answers people: the code the UI
+        // answers by re-detecting the publisher's address and retrying.
         assert!(format!("{err:?}").contains(E_HELPER_IP_STALE), "{err:?}");
         assert!(mock.bind_calls.lock().unwrap().is_empty(), "it signed anyway");
         assert!(ctx.db.get(id).unwrap().signed_sbp_sha256.is_none());
+
+        // A bare timeout (F19) is the relay not answering, not a stale
+        // network address; still no signing.
+        *mock.relay_identity_error.lock().unwrap() =
+            Some("relay-identity: mgmt: identity: dial tcp 203.0.113.10:42424: i/o timeout".into());
+        let err = sign(&ctx, id).unwrap_err();
+        assert!(format!("{err:?}").contains(E_RELAY_UNREACHABLE), "{err:?}");
+        assert!(mock.bind_calls.lock().unwrap().is_empty(), "it signed anyway");
     }
 
     /// The address swap moves the address, not the relay's keys, and

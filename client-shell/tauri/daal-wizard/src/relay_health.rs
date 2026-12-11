@@ -92,6 +92,34 @@ pub struct RelayHealth {
     /// builds new relays with. `None` when not known.
     #[serde(default)]
     pub relay_older: Option<bool>,
+    /// F19: `""` | `in_use_dead` (the address people dial does not
+    /// answer while the relay answers on another) | `standby_dead`.
+    #[serde(default)]
+    pub address_problem: String,
+    /// The address named by `in_use_dead`. Never set for the standby:
+    /// a sealed standby stays off the card.
+    #[serde(default)]
+    pub dead_address: Option<String>,
+    /// F19/F18: one state per address (for Details).
+    #[serde(default)]
+    pub addresses: Vec<HealthAddress>,
+}
+
+/// One address of the relay (F19/F18), as the screen keeps it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct HealthAddress {
+    pub ip: String,
+    /// `in_use` | `standby` | `server` | `attached` | `bound`.
+    pub role: String,
+    /// `answers` | `no_answer` | `wrong_server` | `not_checked`.
+    pub mgmt: String,
+    /// `answers` | `no_answer` | `""`.
+    pub data: String,
+}
+
+/// Does nothing answer on this address (management nor people)?
+fn address_dead(a: &crate::cli_bridge::HealthAddressLeg) -> bool {
+    a.mgmt == "no_answer" && a.data != "answers"
 }
 
 fn one_of(v: &str, allowed: &[&str], fallback: &str) -> String {
@@ -128,9 +156,14 @@ pub(crate) fn assess(
         &["answers", "no_answer", "refused", "too_old", "not_checked", "error"],
         "error",
     );
-    let management_reason = if matches!(management.as_str(), "no_answer" | "error")
-        && looks_like_stale_allowlist(&report.management.error)
-    {
+    // F19: the helper says whether the failure fits a stale firewall
+    // entry (something answers people, nothing the management port).
+    // Only an older helper that does not say falls back to the text.
+    let stale = match report.management.caller_suspect {
+        Some(s) => s,
+        None => looks_like_stale_allowlist(&report.management.error),
+    };
+    let management_reason = if matches!(management.as_str(), "no_answer" | "error") && stale {
         "address_may_have_changed"
     } else if management == "no_answer" {
         "timeout"
@@ -186,6 +219,22 @@ pub(crate) fn assess(
         .collect();
     let testable: Vec<&HealthWay> = ways.iter().filter(|w| w.state != "not_testable_here").collect();
 
+    // F19: one address dead while the relay answers on another.
+    let addrs = &report.management.addresses;
+    let answered_elsewhere = management == "answers"
+        || addrs.iter().any(|a| a.mgmt == "answers" || a.data == "answers");
+    let in_use_dead = addrs
+        .iter()
+        .find(|a| a.role == "in_use" && address_dead(a) && answered_elsewhere);
+    let standby_dead = addrs
+        .iter()
+        .any(|a| a.role == "standby" && address_dead(a) && answered_elsewhere);
+    let (address_problem, dead_address) = match (in_use_dead, standby_dead) {
+        (Some(a), _) => ("in_use_dead".to_string(), Some(a.ip.clone())),
+        (None, true) => ("standby_dead".to_string(), None),
+        _ => (String::new(), None),
+    };
+
     let server_checked = !matches!(server.as_str(), "not_checked" | "error");
     let mgmt_checked = !matches!(management.as_str(), "not_checked" | "error");
     let overall = if !server_checked && !mgmt_checked && testable.is_empty() {
@@ -211,6 +260,14 @@ pub(crate) fn assess(
         "partly"
     }
     .to_string();
+    // decisions.md (F19 badge): the address people dial is dead → not
+    // working (people on files made after the switch are cut off); only
+    // the standby dead → at best partly.
+    let overall = match address_problem.as_str() {
+        "in_use_dead" if overall != "unknown" => "not_working".to_string(),
+        "standby_dead" if overall == "working" => "partly".to_string(),
+        _ => overall,
+    };
 
     let mut details = Vec::new();
     for (leg, e) in [("server", &report.server.error), ("management", &report.management.error)] {
@@ -223,7 +280,21 @@ pub(crate) fn assess(
             details.push(format!("{} ({}): {}", w.family, w.port, w.error));
         }
     }
-    details.extend(report.limits.iter().map(|l| format!("limit: {l}")));
+    // F1: the limits are not raw details: the screen already says them
+    // in words (pub.health.limits). Each address goes in as one raw line.
+    for a in addrs {
+        let mut line = format!("address {} ({}): management {}", a.ip, a.role, a.mgmt);
+        if !a.data.is_empty() {
+            line.push_str(&format!(", people {}", a.data));
+        }
+        if let Some(on) = a.on_interface {
+            line.push_str(if on { ", on the relay" } else { ", not on the relay" });
+        }
+        if a.lost_count > 0 {
+            line.push_str(&format!(", lost {} restored {}", a.lost_count, a.restored_count));
+        }
+        details.push(line);
+    }
 
     // A date of 0 or before 2001 is not a date a certificate ends on.
     let cert = report
@@ -251,6 +322,17 @@ pub(crate) fn assess(
         cert_not_after_unix: cert.map(|c| c.not_after_unix),
         cert_renews: cert.map(|c| c.renews),
         relay_older,
+        address_problem,
+        dead_address,
+        addresses: addrs
+            .iter()
+            .map(|a| HealthAddress {
+                ip: a.ip.clone(),
+                role: a.role.clone(),
+                mgmt: a.mgmt.clone(),
+                data: a.data.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -294,6 +376,7 @@ pub fn relay_health(ctx: &WizardCtx, operator_id: i64, force: bool) -> Result<Re
             helper_ip: &helper_ip,
             token: token.as_ref().map(|t| t.as_str()),
             timeout_secs: 8,
+            probe_standby: force,
         },
         priv_buf.as_slice(),
     );

@@ -189,8 +189,18 @@ fn map_relay_err(e: BridgeError, what: &str) -> WizardError {
         );
     }
     let text = e.to_string();
-    if crate::commands::looks_like_stale_allowlist(&text) {
-        return coded(E_HELPER_IP_STALE, text);
+    // Code first (F19), then the old markers minus a bare timeout,
+    // which is the relay not answering.
+    match crate::commands::relay_reach_code(&text) {
+        Some(c) if c == E_HELPER_IP_STALE => return coded(E_HELPER_IP_STALE, text),
+        Some(_) => {}
+        None => {
+            if !crate::commands::looks_like_bare_timeout(&text)
+                && crate::commands::looks_like_stale_allowlist(&text)
+            {
+                return coded(E_HELPER_IP_STALE, text);
+            }
+        }
     }
     coded(
         E_RELAY_UNREACHABLE,
