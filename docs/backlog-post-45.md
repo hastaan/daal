@@ -3926,9 +3926,11 @@ known limits are in `core/trust/owner_repair.go`.
   relay has no SSH, and a Hetzner firewall is per server (inbound rules
   match the source only), so it would block the standby too. This needs a
   block on the home router, or the phone on another network.
-- Change the address on the same server and see the phones follow. This
-  rents a new address, so it needs the owner's OK.
-- Give the old address back once the card says it is safe.
+- Change the address on the same server and see the phones follow. Tried
+  on 2026-12-11 with the owner's OK; it could not start (F18, F19) and
+  nothing was rented. It needs relay-v1.7.1 and a fresh relay.
+- Give the old address back once the card says it is safe (after the
+  step above).
 - A cold R26 (the code typed on a phone that does not hold the standby
   key). It can't be done on this relay: every file made now carries the
   standby, so it needs a file made before the standby is turned on.
@@ -4013,6 +4015,49 @@ known limits are in `core/trust/owner_repair.go`.
   - Nothing app-side survives a real force-stop (`am force-stop`,
     Settings > Force stop). To test B, reinstall the WebView APK
     (`pm install -r`), not `am force-stop`.
+
+- F18 (resilience; relay, so relay-v1.7.1). A standby address stops
+  answering on the box while Hetzner still has it attached. Seen
+  2026-12-11 on both relays: RT-1.7.0 (made 2026-12-10; its standby
+  91.98.99.138 worked that night for R24 to R26) and New Test (made
+  2026-11-22; standby 49.12.115.59). On the standby, 443, 8444, 8445 and
+  the management port all time out; on the main address all of them
+  answer. Hetzner lists no server action since creation. Likely cause (not
+  proven; the relay has no SSH): `daal-relay-mgmt` adds the standby with
+  `ip addr add`, and systemd-networkd drops such "foreign" addresses
+  whenever it restarts or reconfigures eth0, for example when an Ubuntu
+  update restarts it. `cmd/daal-relay-mgmt/address.go` names this limit
+  and says nothing on the box does that today; two boxes say otherwise.
+  Nothing puts the address back before the next reboot, and nothing
+  reports it. So a family whose main address is blocked fails over to a
+  dead standby.
+
+  Fix ideas: let networkd own the address with a drop-in that adds to
+  netplan's generated unit (`/etc/systemd/network/10-netplan-eth0.network.d/`
+  with an `[Address]` section). A `.network.d` drop-in extends the unit,
+  unlike the `.network` file the code rejected because it would shadow it.
+  Add a timer that re-applies the bound set and checks the address
+  answers. To confirm first, on a fresh relay: which event drops it, and
+  that the drop-in survives netplan regenerating its files.
+- F19 (UI honesty). The publisher reaches a relay only at the record's
+  current address (`rec.PublicIP`, `boxURL` in
+  `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
+  standby. With the standby dead (F18):
+  - Relay health says "Not working", "Daal could not reach the relay"
+    and "3 ways do not answer", although the relay serves on its main
+    address.
+  - A "Check your network address 92.34.5.244" card blames the owner's
+    own address. That address is right: the firewall window was opened
+    for it (`daal-eph-179979849-92.34.5.244-53287-…`, seen in Hetzner).
+  - "Change the address" stops with E_HELPER_IP_STALE (the wrong code; its
+    retry finds the same address) and "Daal could not reach the relay".
+    Its safety check dials the dead standby, so it cannot start. Nothing
+    was rented.
+
+  Fix: try every address the record knows (main and standby) for
+  management and health. Name the standby when it is the only one that is
+  dead. Read a timeout as "can't reach", not E_HELPER_IP_STALE. Change the
+  address through whichever address answers.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
