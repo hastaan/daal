@@ -54,6 +54,15 @@ describe('F19: one address dead, the relay answers on another', () => {
         expect(healthLines(t, inUseDead).filter((l) => l.key === 'pub.health.way.no_answer')).toHaveLength(2);
     });
 
+    it('another server on the address people dial: named first, serious, never hidden in Details', () => {
+        const h = healthFixture({ overall: 'not_working', address_problem: 'in_use_wrong_server', dead_address: '203.0.113.50' });
+        const card = failingLines(healthLines(t, h));
+        expect(card[0].key).toBe('pub.health.addr.in_use_wrong_server');
+        expect(card[0].serious).toBe(true);
+        expect(renderLine(t, card[0])).toContain('⁦203.0.113.50⁩');
+        expect(FA['pub.health.addr.in_use_wrong_server']).toContain('{ip}');
+    });
+
     it('a dead standby: one line, never its address', () => {
         const h = healthFixture({ overall: 'partly', address_problem: 'standby_dead', dead_address: null });
         const lines = failingLines(healthLines(t, h));

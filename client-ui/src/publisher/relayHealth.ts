@@ -109,6 +109,9 @@ export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLin
     const addrDead = h.address_problem === 'in_use_dead' && !!h.dead_address;
     if (addrDead) {
         out.push({ key: 'pub.health.addr.in_use_dead', ip: h.dead_address ?? '', tone: 'bad' });
+    } else if (h.address_problem === 'in_use_wrong_server' && !!h.dead_address) {
+        // Someone else holds the address people dial: serious.
+        out.push({ key: 'pub.health.addr.in_use_wrong_server', ip: h.dead_address, tone: 'bad', serious: true });
     } else if (h.address_problem === 'standby_dead') {
         out.push({ key: 'pub.health.addr.standby_dead', tone: 'bad' });
     }

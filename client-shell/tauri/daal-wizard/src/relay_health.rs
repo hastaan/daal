@@ -93,10 +93,13 @@ pub struct RelayHealth {
     #[serde(default)]
     pub relay_older: Option<bool>,
     /// F19: `""` | `in_use_dead` (the address people dial does not
-    /// answer while the relay answers on another) | `standby_dead`.
+    /// answer while the relay answers on another) |
+    /// `in_use_wrong_server` (another server answers on it: a reassigned
+    /// or intercepted address) | `standby_dead`.
     #[serde(default)]
     pub address_problem: String,
-    /// The address named by `in_use_dead`. Never set for the standby:
+    /// The address named by `in_use_dead` / `in_use_wrong_server`. Never
+    /// set for the standby:
     /// a sealed standby stays off the card.
     #[serde(default)]
     pub dead_address: Option<String>,
@@ -230,12 +233,19 @@ pub(crate) fn assess(
     let in_use_dead = addrs
         .iter()
         .find(|a| a.role == "in_use" && address_dead(a) && answered_elsewhere);
+    // The relay proved itself elsewhere, but the address people dial is
+    // answered with another certificate: someone else holds it. Never
+    // hidden as a raw Details line.
+    let in_use_wrong = addrs
+        .iter()
+        .find(|a| a.role == "in_use" && a.mgmt == "wrong_server" && answered_elsewhere);
     let standby_dead = addrs
         .iter()
         .any(|a| a.role == "standby" && address_dead(a) && answered_elsewhere);
-    let (address_problem, dead_address) = match (in_use_dead, standby_dead) {
-        (Some(a), _) => ("in_use_dead".to_string(), Some(a.ip.clone())),
-        (None, true) => ("standby_dead".to_string(), None),
+    let (address_problem, dead_address) = match (in_use_wrong, in_use_dead, standby_dead) {
+        (Some(a), _, _) => ("in_use_wrong_server".to_string(), Some(a.ip.clone())),
+        (None, Some(a), _) => ("in_use_dead".to_string(), Some(a.ip.clone())),
+        (None, None, true) => ("standby_dead".to_string(), None),
         _ => (String::new(), None),
     };
 
@@ -268,7 +278,7 @@ pub(crate) fn assess(
     // working (people on files made after the switch are cut off); only
     // the standby dead → at best partly.
     let overall = match address_problem.as_str() {
-        "in_use_dead" if overall != "unknown" => "not_working".to_string(),
+        "in_use_dead" | "in_use_wrong_server" if overall != "unknown" => "not_working".to_string(),
         "standby_dead" if overall == "working" => "partly".to_string(),
         _ => overall,
     };

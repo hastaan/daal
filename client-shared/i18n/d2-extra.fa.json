@@ -1118,6 +1118,7 @@
   "pub.health.mgmt.address_changed": "دال به رله وصل نشد. شاید آدرس شبکه‌تان عوض شده باشد.",
   "pub.health.addr.standby_dead": "آدرس یدکی جواب نمی‌دهد.",
   "pub.health.addr.in_use_dead": "آدرس {ip} جواب نمی‌دهد.",
+  "pub.health.addr.in_use_wrong_server": "روی آدرس {ip} سرور دیگری جواب می‌دهد.",
   "pub.health.mgmt.refused": "چیزی جواب داد، ولی نتوانست ثابت کند رلهٔ شماست.",
   "pub.health.mgmt.too_old": "رله برای این بررسی خیلی قدیمی است.",
   "pub.health.mgmt.error": "دال نتوانست از رله بپرسد.",

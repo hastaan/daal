@@ -1383,10 +1383,12 @@ export interface RelayHealth {
      *  relay would get. Null when not known. */
     relay_older?: boolean | null;
     /** F19. One address dead while the relay answers on another:
-     *  `in_use_dead` (the address people dial) or `standby_dead`. Absent
+     *  `in_use_dead` (the address people dial), `in_use_wrong_server`
+     *  (another server answers on it) or `standby_dead`. Absent
      *  or '' from an older shell. */
-    address_problem?: '' | 'in_use_dead' | 'standby_dead';
-    /** The address `in_use_dead` names. Never the standby's. */
+    address_problem?: '' | 'in_use_dead' | 'in_use_wrong_server' | 'standby_dead';
+    /** The address `in_use_dead` / `in_use_wrong_server` names. Never
+     *  the standby's. */
     dead_address?: string | null;
     /** F19/F18. One state per address, for Details. */
     addresses?: { ip: string; role: string; mgmt: string; data: string }[];

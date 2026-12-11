@@ -1038,6 +1038,23 @@ fn assess_per_address_and_caller_suspect() {
     assert!(in_use.details.iter().all(|d| !d.starts_with("limit:")), "{:?}", in_use.details);
     assert!(in_use.details.iter().any(|d| d.starts_with("address 203.0.113.1 (in_use)")), "{:?}", in_use.details);
 
+    // Another certificate on the address people dial, the relay proved
+    // on its own address: named on the card, not working.
+    let wrong = assess(
+        1,
+        0,
+        &report(
+            "answers",
+            Some(false),
+            vec![addr("203.0.113.1", "in_use", "wrong_server", "answers"), addr("203.0.113.3", "server", "answers", "answers")],
+            "answers",
+        ),
+        &exp,
+    );
+    assert_eq!(wrong.overall, "not_working");
+    assert_eq!(wrong.address_problem, "in_use_wrong_server");
+    assert_eq!(wrong.dead_address.as_deref(), Some("203.0.113.1"));
+
     let standby = assess(
         1,
         0,

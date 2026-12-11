@@ -1118,6 +1118,7 @@
   "pub.health.mgmt.address_changed": "Daal could not reach the relay. Your network address may have changed.",
   "pub.health.addr.standby_dead": "The standby address does not answer.",
   "pub.health.addr.in_use_dead": "Address {ip} does not answer.",
+  "pub.health.addr.in_use_wrong_server": "Another server answers on address {ip}.",
   "pub.health.mgmt.refused": "Something answered but could not prove it is your relay.",
   "pub.health.mgmt.too_old": "The relay is too old to answer this check.",
   "pub.health.mgmt.error": "Daal could not ask the relay.",
