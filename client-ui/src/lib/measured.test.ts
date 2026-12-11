@@ -29,7 +29,7 @@ import {
 } from './autoConnect';
 import { mainScreenView, type MainScreenInput } from './mainScreen';
 import { connectionsModeLine, modeLineTexts, pendingFailureKey, pendingOutcomeNow, rowMetaText, rowStateLabelKey } from './networkRows';
-import { parseSwitchBack, type ConnectionSummaryPlus } from './activeRoute';
+import { parseSwitchBack } from './activeRoute';
 import { gradesAreForThisNetwork, parseHostNetwork, webviewMayReportNetwork } from './networkFacts';
 import { buildPublisherTree } from '../contract/derive_tree';
 import networkPageSource from '../d2pages/NetworkPage.tsx?raw';
@@ -71,7 +71,7 @@ const auto = (over: Partial<AutoStatus>): AutoStatus => ({
     routeId: '',
     ...over,
 });
-const conn = (over: Partial<ConnectionSummaryPlus>): ConnectionSummary =>
+const conn = (over: Partial<ConnectionSummary>): ConnectionSummary =>
     ({ state: 'disconnected', mode: 'normal', ...over }) as ConnectionSummary;
 
 /** Words that must never reach a sentence on the main path. */

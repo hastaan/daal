@@ -1,7 +1,9 @@
 package routestore
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -271,6 +273,21 @@ const recoveredMarker = "daal.db.recovered"
 func (s *Store) RecoveryPending() bool {
 	_, err := os.Lstat(filepath.Join(filepath.Dir(s.dbPath), recoveredMarker))
 	return err == nil
+}
+
+// RecoveryID names the reset the marker stands for: a short hash of the
+// marker's write time, "" when there is no marker. A later reset
+// rewrites the marker and so gets a new id; the same reset keeps its id
+// across launches. The app remembers which reset it has told the
+// person about by this (PH-24a). A hash, not the time itself: the
+// diagnostics carry no exact times (DIAG-1-TIMES).
+func (s *Store) RecoveryID() string {
+	fi, err := os.Lstat(filepath.Join(filepath.Dir(s.dbPath), recoveredMarker))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("daal.db.recovered/%d", fi.ModTime().UnixNano())))
+	return hex.EncodeToString(sum[:6])
 }
 
 // ClearRecoveryPending removes the marker. The set-aside files stay.

@@ -311,7 +311,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
             setFailure((f) => (f && f.routeId === up ? null : f));
         }
         setNoDataPlane(s.dataPlane === 'none');
-        setStoreReset(storeResetNoticeDue(summaryExtras(s).storeRecovered));
+        setStoreReset(storeResetNoticeDue(summaryExtras(s).storeRecovered, s.storeRecoveredId));
         const fc = fileConnectRef.current;
         if (fc) {
             const end = resolveFileConnect(fc, s, Date.now());
@@ -740,7 +740,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                 <StoreResetNotice
                     t={t}
                     onDismiss={() => {
-                        markStoreResetNoticeSeen();
+                        markStoreResetNoticeSeen(summaryNow?.storeRecoveredId);
                         setStoreReset(false);
                     }}
                 />

@@ -4,7 +4,7 @@
 // a red banner reading "unknown", and "Loading…" for ever.
 import { describe, expect, it } from 'vitest';
 import type { ConnectionSummary } from '../contract/D2Contract';
-import { idOnlyRoute, type ConnectionSummaryPlus } from './activeRoute';
+import { idOnlyRoute } from './activeRoute';
 import {
     PENDING_GRACE_MS,
     PENDING_IDLE_MS,
@@ -28,7 +28,7 @@ import fa from '../i18n/fa.json';
 import enD2 from '../i18n/d2/d2-extra.en.json';
 import faD2 from '../i18n/d2/d2-extra.fa.json';
 
-const sum = (over: Partial<ConnectionSummaryPlus>): ConnectionSummary => ({
+const sum = (over: Partial<ConnectionSummary>): ConnectionSummary => ({
     state: 'disconnected',
     mode: 'normal',
     ...over,
@@ -217,14 +217,14 @@ describe('a switch the service undid: r1 connected, tap r2, r2 carries nothing, 
         });
         expect(resolvePending(p, verifyingR1, T0 + 2000)).toBe('failed');
         // Poll 2: r1 is connected again.
-        const backOnR1 = sum({ ...connectedOnR1, lastSwitch: note } as Partial<ConnectionSummaryPlus>);
+        const backOnR1 = sum({ ...connectedOnR1, lastSwitch: note });
         expect(resolvePending(p, backOnR1, T0 + 4000)).toBe('failed');
         expect(pendingOutcomeNow('r2', backOnR1)).toBe('failed');
         // Without the note this is the 90 s of "Checking the connection…".
         expect(resolvePending(p, connectedOnR1, T0 + 4000)).toBe('waiting');
     });
     it('says the old route is still connected, in both languages', () => {
-        const backOnR1 = sum({ ...connectedOnR1, lastSwitch: note } as Partial<ConnectionSummaryPlus>);
+        const backOnR1 = sum({ ...connectedOnR1, lastSwitch: note });
         expect(pendingFailureKey('r2', 'failed', backOnR1)).toBe('network.switch_failed_kept');
         const nothingLeft = sum({ state: 'disconnected', routeRunning: false, lastSwitch: { ...note, keptRouteId: undefined } });
         expect(pendingFailureKey('r2', 'failed', nothingLeft)).toBe('network.switch_failed_none');
@@ -243,11 +243,11 @@ describe('a switch the service undid: r1 connected, tap r2, r2 carries nothing, 
     });
     it('a note about some other route is not this tap\'s answer', () => {
         const p = acceptPending(startPending('r3', T0, connectedOnR1), T0);
-        const s = sum({ ...connectedOnR1, lastSwitch: note } as Partial<ConnectionSummaryPlus>);
+        const s = sum({ ...connectedOnR1, lastSwitch: note });
         expect(resolvePending(p, s, T0 + 5000)).toBe('waiting');
     });
     it('a note left by an EARLIER attempt on the same route is old news during the grace period', () => {
-        const withNote = sum({ ...connectedOnR1, lastSwitch: note } as Partial<ConnectionSummaryPlus>);
+        const withNote = sum({ ...connectedOnR1, lastSwitch: note });
         const p = acceptPending(startPending('r2', T0, withNote), T0);
         expect(p.baseline).toBe('failed');
         expect(resolvePending(p, withNote, T0 + 1000)).toBe('waiting');
@@ -256,7 +256,7 @@ describe('a switch the service undid: r1 connected, tap r2, r2 carries nothing, 
         const s = sum({
             ...connectedOnR1,
             lastSwitch: { routeId: 'r2', keptRouteId: 'r1', outcome: 'refused', reason: 'cooldown' },
-        } as Partial<ConnectionSummaryPlus>);
+        });
         expect(pendingOutcomeNow('r2', s)).toBe('refused');
     });
 });

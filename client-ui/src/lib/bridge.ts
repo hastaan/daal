@@ -256,6 +256,7 @@ export interface DiagnosticsBlob {
     // set it aside (the saved connections are gone until the file is
     // added again). Absent or false otherwise.
     store_recovered?: boolean;
+    store_recovered_id?: string;
     // What automatic connect is doing, from engine memory:
     // {state, mode, trying, index, total, tried[], verdict, route_id}.
     // Left untyped on purpose — lib/autoConnect.ts parseAuto is the one

@@ -17,7 +17,6 @@ import {
     parseLastSwitch,
     parseSwitchBack,
     pickActiveRouteId,
-    type ConnectionSummaryPlus,
 } from '../lib/activeRoute';
 import { errorText } from '../lib/errorText';
 import { parseAuto, parseAutoNote, parseAutoResult, parseHolding, stateWithAuto } from '../lib/autoConnect';
@@ -35,6 +34,7 @@ import type {
     BootstrapStatus,
     BurnpressureVerdict,
     ConnMode,
+    ConnectionSummary,
     ConnState,
     BackupRoute,
     D2Contract,
@@ -425,7 +425,7 @@ export class TauriContract implements D2Contract {
         }
     }
 
-    async connectionSummary(): Promise<ConnectionSummaryPlus> {
+    async connectionSummary(): Promise<ConnectionSummary> {
         const d = await bridgeDiagnostics();
         // Android only (null elsewhere). Never throws.
         const vpnStatus = await bridgeVpnServiceStatus();
@@ -517,6 +517,9 @@ export class TauriContract implements D2Contract {
                     ? d.connect_refused_route
                     : undefined,
             storeRecovered: d.store_recovered === true,
+            ...(typeof d.store_recovered_id === 'string' && d.store_recovered_id
+                ? { storeRecoveredId: d.store_recovered_id }
+                : {}),
             auto,
             network: parseHostNetwork(d.network),
             routeCountHint: typeof d.route_count === 'number' ? d.route_count : undefined,

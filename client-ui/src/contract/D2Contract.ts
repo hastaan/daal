@@ -152,6 +152,22 @@ export interface RouteDisplayRow {
   sourceName?: string;
 }
 
+/** The last route switch that did not take, as the Android VPN service
+ *  reports it (`vpn_status.last_switch`). When the route asked for
+ *  starts and carries nothing, the service reconnects the route that
+ *  was working — and that reconnect erases the engine's own verdict
+ *  about the route that failed. This note is the only copy left. */
+export interface LastSwitch {
+    /** The route that was asked for and did not come up. */
+    routeId: string;
+    /** The route still connected afterwards; `undefined` if none is. */
+    keptRouteId?: string;
+    outcome: 'refused' | 'failed';
+    /** A closed engine code (refusal code or failure category), used
+     *  only to choose between our own sentences. May be ''. */
+    reason: string;
+}
+
 export interface ConnectionSummary {
   state: ConnState;
   mode: ConnMode;
@@ -204,6 +220,20 @@ export interface ConnectionSummary {
    *  the reason reaches the page: the connect call resolves as soon as
    *  the VPN service is started. */
   connectRefused?: 'needs_new_file' | 'cooldown' | 'revoked' | 'expired' | 'other';
+  /** The route the standing `connectRefused` is about
+   *  (`connect_refused_route`). `undefined` = the engine did not say. */
+  connectRefusedRoute?: string;
+  /** The engine found its saved connections damaged at start and set
+   *  them aside (`store_recovered`); stays true until a file is
+   *  imported again. */
+  storeRecovered?: boolean;
+  /** Which reset that is (`store_recovered_id`, a short hash; the same
+   *  across launches, new for a new reset). `undefined` = the engine did
+   *  not name it. Read by lib/storeNotice.ts (PH-24a). */
+  storeRecoveredId?: string;
+  /** The last switch that did not take (Android's `vpn_status.last_switch`
+   *  note, or the engine's own `switch_back`). */
+  lastSwitch?: LastSwitch;
   /** What "Automatic" is doing (the `auto` block of the diagnostics
    *  blob, parsed by lib/autoConnect.ts). `undefined` = the engine sent
    *  no such block (an engine that predates automatic connect) — the

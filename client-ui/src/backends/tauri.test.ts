@@ -99,16 +99,18 @@ describe('connectionSummary: the active route', () => {
     it('carries which route a refusal was about, and store_recovered', async () => {
         handlers.set(
             'export_diagnostics',
-            diag({ active_route: 'r1', connect_refused: 'cooldown', connect_refused_route: 'r2', store_recovered: true }),
+            diag({ active_route: 'r1', connect_refused: 'cooldown', connect_refused_route: 'r2', store_recovered: true, store_recovered_id: 'a1b2c3' }),
         );
         const s = await new TauriContract().connectionSummary();
         expect(s.connectRefused).toBe('cooldown');
         expect(s.connectRefusedRoute).toBe('r2');
         expect(s.storeRecovered).toBe(true);
+        expect(s.storeRecoveredId).toBe('a1b2c3');
         handlers.set('export_diagnostics', diag({}));
         const plain = await new TauriContract().connectionSummary();
         expect(plain.connectRefusedRoute).toBeUndefined();
         expect(plain.storeRecovered).toBe(false);
+        expect(plain.storeRecoveredId).toBeUndefined();
     });
 });
 

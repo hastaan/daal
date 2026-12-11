@@ -198,7 +198,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 ]);
                 if (cancelled) return;
                 applyConn(c);
-                setStoreReset(storeResetNoticeDue(summaryExtras(c).storeRecovered));
+                setStoreReset(storeResetNoticeDue(summaryExtras(c).storeRecovered, c.storeRecoveredId));
                 setWhy(w);
                 setPointer(p);
                 setHealth(h);
@@ -592,7 +592,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         <StoreResetNotice
             t={t}
             onDismiss={() => {
-                markStoreResetNoticeSeen();
+                markStoreResetNoticeSeen(conn?.storeRecoveredId);
                 setStoreReset(false);
             }}
         />
