@@ -374,8 +374,15 @@ pub struct FreshnessStatus {
     /// before <date> will not repair itself".
     pub pack_signed_at_unix: i64,
     /// The only provider is the Google update channel (D-3): accepted
-    /// alone, and the card says a Google suspension then stops updates.
+    /// alone. The floor and the download-address step read it; the card
+    /// says a Google suspension then stops updates only when no note
+    /// carries the update too (`notes_ready`).
     pub google_only: bool,
+    /// A GitHub or DNS note switch of this relay is on (`ready`), so
+    /// updates do not hang on the mirrors alone (F6). Not counted in
+    /// `distinct_providers`: that number is the floor of the mirror set
+    /// a document names, which the notes are not part of.
+    pub notes_ready: bool,
 }
 
 /// Custody alias for one endpoint's credential blob.
@@ -656,6 +663,12 @@ pub fn status(ctx: &WizardCtx, operator_id: i64) -> Result<FreshnessStatus> {
     let rows = ctx.db.list_freshness_endpoints(operator_id)?;
     let kinds = distinct_kinds(&rows);
     let google_only = kinds == [KIND_APPSSCRIPT];
+    let notes_ready = crate::addons::list(ctx, operator_id).is_ok_and(|rows| {
+        rows.iter().any(|r| {
+            matches!(r.kind, crate::addons::AddonKind::Gittag | crate::addons::AddonKind::Dnsnote)
+                && r.state == crate::addons::AddonState::Ready
+        })
+    });
     let endpoints = rows
         .iter()
         .map(|r| FreshnessEndpointSummary {
@@ -685,6 +698,7 @@ pub fn status(ctx: &WizardCtx, operator_id: i64) -> Result<FreshnessStatus> {
         distinct_providers: kinds.len() as i64,
         min_mirrors: if google_only { 1 } else { MIN_MIRRORS as i64 },
         google_only,
+        notes_ready,
         pack_url: row.freshness_pack_url.clone(),
         mirrors_in_pack: parse_mirrors(&row.freshness_mirrors_in_pack),
         pack_signed_at_unix: row.signed_sbp_at_unix.unwrap_or(0),
@@ -924,6 +938,12 @@ pub struct PublishReport {
     /// (`helper_too_old`, `helper`).
     #[serde(default)]
     pub pack_seen: String,
+    /// The helper answered a higher sequence than the one recorded before
+    /// the call, and raising the counter to it failed (R-ROT-7D). The
+    /// next event may then sign a number at or below the one this
+    /// document carries, and phones that took this one refuse it.
+    #[serde(default)]
+    pub sequence_not_kept: bool,
 }
 
 /// Where the note document of relay `op` is kept (§6.1 B3). Apart from
@@ -1885,10 +1905,16 @@ fn fold_upload(
     // The event's sequence was recorded before the call. A helper that
     // answered a higher one (an older helper deriving its own) moves
     // the counter up with it; the store keeps the larger value.
-    if res.sequence > 0 {
-        ctx.db
+    if res.sequence > 0
+        && ctx
+            .db
             .record_freshness_sequence(operator_id, res.sequence.min(i64::MAX as u64) as i64)
-            .ok();
+            .is_err()
+    {
+        // Said on the report, never dropped (R-ROT-7D). No name or
+        // address in the line.
+        report.sequence_not_kept = true;
+        eprintln!("[freshness] op={operator_id} sequence_not_kept");
     }
 
     on_progress(ProgressEvent {

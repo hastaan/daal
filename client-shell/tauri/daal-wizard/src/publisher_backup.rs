@@ -1623,6 +1623,9 @@ fn parse_payload(ctx: &WizardCtx, pt: &[u8]) -> Result<Parsed> {
     let staging = ctx.staging_dir.clone();
     ctx.db
         .with_conn(|c| -> rusqlite::Result<()> {
+            if let Some(code) = dry_run_fault() {
+                return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None));
+            }
             let tx = c.transaction()?;
             replace_tables(&tx, &snap, &staging)?;
             tx.rollback()
@@ -2498,6 +2501,10 @@ pub(crate) enum RestoreFault {
     AfterNPuts(usize),
     /// The commit transaction fails as a full disk would.
     CommitError,
+    /// The dry run of the commit fails (PB-5): as a constraint the
+    /// backup's own rows break would, or (`busy`) as a database another
+    /// writer holds would.
+    DryRunError { busy: bool },
 }
 
 #[cfg(test)]
@@ -2520,6 +2527,7 @@ fn fault(at: &str, puts: usize) -> bool {
             Some(RestoreFault::AfterCommit) => at == "after_commit",
             Some(RestoreFault::AfterNPuts(k)) => at == "put" && puts == k,
             Some(RestoreFault::CommitError) => at == "commit_error",
+            Some(RestoreFault::DryRunError { .. }) => false,
             None => false,
         });
         if hit {
@@ -2530,6 +2538,27 @@ fn fault(at: &str, puts: usize) -> bool {
     #[cfg(not(test))]
     {
         false
+    }
+}
+
+/// The database's answer a test makes the dry run give (PB-5). Consumed
+/// when it fires. Always None outside tests.
+fn dry_run_fault() -> Option<std::os::raw::c_int> {
+    #[cfg(test)]
+    {
+        if let Some(RestoreFault::DryRunError { busy }) = FAULT.with(|c| c.get()) {
+            FAULT.with(|c| c.set(None));
+            return Some(if busy {
+                rusqlite::ffi::SQLITE_BUSY
+            } else {
+                rusqlite::ffi::SQLITE_CONSTRAINT
+            });
+        }
+        None
+    }
+    #[cfg(not(test))]
+    {
+        None
     }
 }
 

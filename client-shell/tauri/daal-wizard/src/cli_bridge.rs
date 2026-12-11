@@ -1020,6 +1020,14 @@ pub trait CliRunner: Send + Sync {
             ),
         })
     }
+
+    /// What tells this helper binary from another: it changes when the
+    /// app is updated (PUB-5). The note pass keeps it beside a
+    /// `helper_too_old` signing and tries again only once it differs.
+    /// '' when not known.
+    fn helper_identity(&self) -> String {
+        String::new()
+    }
 }
 
 /// The exit code of an add-on verb that refused or whose check failed,
@@ -2401,6 +2409,20 @@ pub fn run_pack_look(cli: &dyn CliRunner, url: &str) -> PackLook {
 }
 
 impl CliRunner for SubprocessRunner {
+    /// The binary's size and modification time: an app update replaces
+    /// the file. '' when it cannot be read (a bare name found on PATH).
+    fn helper_identity(&self) -> String {
+        let Ok(m) = std::fs::metadata(&self.binary) else {
+            return String::new();
+        };
+        let at = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        format!("{}:{at}", m.len())
+    }
+
     fn run_addon(
         &self,
         req: AddonCliRequest<'_>,
@@ -4552,6 +4574,9 @@ pub struct MockRunner {
     /// Run once as `run_bind_and_sign` starts, before the mock reads the
     /// staged record.
     pub bind_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What `helper_identity` answers (PUB-5): a test sets another value
+    /// to stand for an app update.
+    pub helper_identity: Mutex<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4770,6 +4795,7 @@ impl MockRunner {
             addon_reply: Mutex::new(None),
             relay_health_hook: Mutex::new(None),
             bind_hook: Mutex::new(None),
+            helper_identity: Mutex::new("mock-helper-1".into()),
         }
     }
 
@@ -4973,6 +4999,10 @@ impl MockRunner {
 }
 
 impl CliRunner for MockRunner {
+    fn helper_identity(&self) -> String {
+        self.helper_identity.lock().unwrap().clone()
+    }
+
     fn run_addon(
         &self,
         req: AddonCliRequest<'_>,

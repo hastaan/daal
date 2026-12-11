@@ -1137,3 +1137,179 @@ fn the_app_open_pass_skips_a_relay_a_move_is_changing() {
     assert_eq!((rec.signs().len(), rec.writes().len()), (s0 + 1, w0 + 1));
     assert_eq!(flag(rec.signs().last().unwrap(), "--current-bundle-sha256"), Some(new_sha.as_str()));
 }
+
+// ------------------------------------------------------------ wave 7 (L4)
+
+/// A note document for `sha` signed at `at`, as the helper writes one.
+fn write_fresh_doc(f: &Fx, op: i64, sha: &str, at: i64) {
+    let doc = json!({"current_bundle_sha256": sha, "current_signed_url": "",
+                     "last_modified": rfc(at), "not_after": rfc(at + 360 * 3600), "sequence": at});
+    std::fs::write(crate::freshness::note_document_path(&f.ctx, op), doc.to_string()).unwrap();
+}
+
+/// LAD-5 (§6.3): the app-open pass signs the note document again once it
+/// is a day old, not only once it expired, and only once.
+#[test]
+fn a_note_document_older_than_a_day_is_signed_again() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    let n = rec.signs().len();
+    f.now.fetch_add(23 * 3600, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n, "not a day old yet");
+    f.now.fetch_add(2 * 3600, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1, "a day old: signed again");
+    let a = rec.signs().last().unwrap().clone();
+    assert_eq!(flag(&a, "--now-unix"), Some((NOW + 25 * 3600).to_string().as_str()));
+    assert!(gittag(&f, op).carried_document);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1, "once");
+}
+
+/// PUB-5: a helper without `sign-freshness` is not asked again every 10
+/// minutes. The pass tries again once the helper changed (the app was
+/// updated).
+#[test]
+fn a_helper_too_old_is_tried_again_only_after_the_helper_changed() {
+    let f = fx();
+    let rec = recording(&f);
+    rec.set(Sign::TooOld);
+    let (op, _) = relay_on(&f);
+    let d = gittag(&f, op);
+    assert_eq!((d.sign_code.as_str(), d.sign_failed_with.as_str()), ("helper_too_old", "mock-helper-1"));
+    let n = rec.signs().len();
+    for _ in 0..3 {
+        f.now.fetch_add(RETRY_AFTER_SECONDS * 2, Ordering::SeqCst);
+        tick(&f.ctx).unwrap();
+    }
+    assert_eq!(rec.signs().len(), n, "the same helper cannot answer otherwise");
+
+    *f.mock.helper_identity.lock().unwrap() = "mock-helper-2".into();
+    rec.set(Sign::Ok);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1, "another helper: tried again");
+    let d = gittag(&f, op);
+    assert_eq!((d.sign_code.as_str(), d.sign_failed_with.as_str()), ("", ""));
+    assert!(d.carried_document);
+}
+
+/// PUB-5: `pack_mismatch` waits for another signed pack.
+#[test]
+fn a_pack_mismatch_is_tried_again_only_for_another_pack() {
+    let f = fx();
+    let rec = recording(&f);
+    rec.set(Sign::Fail(4, "pack_mismatch"));
+    let (op, sha) = relay_on(&f);
+    let d = gittag(&f, op);
+    assert_eq!(d.sign_code, "pack_mismatch");
+    assert_eq!(d.sign_failed_with, sha);
+    let n = rec.signs().len();
+    for _ in 0..3 {
+        f.now.fetch_add(RETRY_AFTER_SECONDS * 2, Ordering::SeqCst);
+        tick(&f.ctx).unwrap();
+    }
+    assert_eq!(rec.signs().len(), n);
+
+    rec.set(Sign::Ok);
+    let new_sha = stage_pack(&f, op, &pack_bytes(LIVE, 4100));
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1);
+    assert_eq!(flag(rec.signs().last().unwrap(), "--current-bundle-sha256"), Some(new_sha.as_str()));
+}
+
+/// KEPT-NOTE-OTHER-PACK-WAIT: a GitHub row whose last good write carried
+/// a document for another pack is written at the next pass, not in the
+/// next week, when a usable document for the current pack is there.
+#[test]
+fn a_note_written_for_another_pack_is_written_again_at_once() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, old_sha) = relay_on(&f);
+    assert!(gittag(&f, op).carried_pack_sha.eq_ignore_ascii_case(&old_sha));
+    let new_sha = stage_pack(&f, op, &pack_bytes(LIVE, 4100));
+    write_fresh_doc(&f, op, &new_sha, NOW);
+    let (s0, w0) = (rec.signs().len(), rec.writes().len());
+    assert_eq!(tick(&f.ctx).unwrap().written, 1);
+    assert_eq!((rec.signs().len(), rec.writes().len()), (s0, w0 + 1), "written, nothing signed");
+    assert!(gittag(&f, op).carried_pack_sha.eq_ignore_ascii_case(&new_sha));
+    assert_eq!(tick(&f.ctx).unwrap().written, 0, "once");
+}
+
+/// PACK-Q4-RESEND: while an old address is kept, the pass sends the
+/// update again once the last good send is 60 hours old, before its
+/// document runs out at 72. Not with nothing kept, not twice, and not
+/// past 72 hours.
+#[test]
+fn the_pass_sends_again_before_the_mirror_document_runs_out() {
+    let f = fx();
+    let _rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    two_mirrors(&f, op);
+    crate::freshness::publish(&f.ctx, op, &mut |_| {}).unwrap();
+    let uploads = || f.mock.publish_freshness_calls.lock().unwrap().len();
+    let n = uploads();
+    f.now.fetch_add(61 * 3600, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n, "nothing kept: nothing sent by itself");
+
+    keep_an_old_address(&f, op);
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1, "61 hours after the last send");
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1, "the send just made starts the clock again");
+    f.now.fetch_add(59 * 3600, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1);
+    f.now.fetch_add(14 * 3600, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1, "past 72 hours the card asks for a send");
+}
+
+/// R-ROT-7D: a raise of the sequence counter to the helper's answer that
+/// fails is said on the report, never dropped.
+#[test]
+fn a_sequence_raise_that_fails_is_on_the_report() {
+    let f = fx();
+    let _rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    two_mirrors(&f, op);
+    let r = crate::freshness::publish(&f.ctx, op, &mut |_| {}).unwrap();
+    assert!(!r.sequence_not_kept);
+    // The raise after the call writes the value the record before it
+    // wrote: refuse exactly that one.
+    f.ctx.db.with_conn(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER seq_stuck BEFORE UPDATE OF freshness_last_sequence ON operators \
+             WHEN new.freshness_last_sequence = old.freshness_last_sequence BEGIN SELECT RAISE(ABORT, 'no'); END;",
+        )
+        .unwrap()
+    });
+    f.now.fetch_add(60, Ordering::SeqCst);
+    let r = crate::freshness::publish(&f.ctx, op, &mut |_| {}).unwrap();
+    assert!(r.sequence_not_kept);
+    assert_eq!(r.succeeded, 2, "the upload itself went through");
+}
+
+/// F6: «Google is the only update address.» is not said while a GitHub
+/// or DNS note carries the update too. The floor still reads the mirrors
+/// alone.
+#[test]
+fn a_ready_note_switch_is_reported_beside_the_google_channel() {
+    let f = fx();
+    let _rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    google_only(&f, op);
+    let st = crate::freshness::status(&f.ctx, op).unwrap();
+    assert!(st.google_only && !st.notes_ready);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    let st = crate::freshness::status(&f.ctx, op).unwrap();
+    assert!(st.notes_ready);
+    assert!(st.google_only);
+    assert_eq!((st.distinct_providers, st.min_mirrors), (1, 1));
+}
