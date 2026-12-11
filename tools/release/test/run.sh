@@ -433,6 +433,10 @@ history_kept=1
 if grep -q "the pin bump to $OLD_TAG" "$TREE/publisher/deploy/cloudinit/template_test.go"; then
   grep -q "the pin bump to $OLD_TAG" "$P/publisher/deploy/cloudinit/template_test.go" || history_kept=0
 fi
+# PIN-KEEP-HISTORY: the rig driver's spec reference keeps its file name.
+if grep -qF "(specs/$OLD_TAG.md 3.1)" "$TREE/test-rigs/worldbox/driver/run.go"; then
+  grep -qF "(specs/$OLD_TAG.md 3.1)" "$P/test-rigs/worldbox/driver/run.go" || history_kept=0
+fi
 if [[ "$left" -eq 0 && "$history_kept" -eq 1 ]]; then ok "pin-bump --tag renames the tag in every TAGGED file and keeps the history line"; else bad "pin-bump renames TAGGED files"; fi
 if ! "${PB[@]}" --tag "$NEW_TAG" --staged "$PS" > "$WORK/l" 2>&1; then ok "pin-bump refuses the tag already pinned"; else bad "pin-bump refuses the tag already pinned" "$WORK/l"; fi
 

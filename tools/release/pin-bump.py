@@ -74,6 +74,12 @@ TAGGED = [
 # the pinned tag: kept exactly as they are. Only the entries that hold
 # the tag being replaced are looked for, and each must be there once.
 KEEP = {
+    # A spec file name: section 3.1 is in the relay-v1.7.0 spec whatever
+    # the pin (PIN-KEEP-HISTORY). The rig README says "the first wave 3
+    # release" for its history lines, so it needs no entry here.
+    "test-rigs/worldbox/driver/run.go": [
+        "site name for every build (specs/relay-v1.7.0.md 3.1)",
+    ],
     "publisher/deploy/cloudinit/template_test.go": [
         "2026-11-19: the pin bump to relay-v1.5.1",
         "2026-11-21: the pin bump to relay-v1.6.0",

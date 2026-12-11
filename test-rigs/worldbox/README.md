@@ -1174,7 +1174,8 @@ as `--box-release` (`driver/box_release.go`): `tree`, `staged:<tag>`,
 `pinned:<tag>` (the `PinnedRelayRelease` of `artifacts.go`) or
 `previous:<tag>`. That, never the relay's own `/identity`, decides
 whether the wave 3 relay checks are judged: always on a tree or staged
-box, and on a pinned or previous box from relay-v1.7.0 on. A daemon that
+box, and on a pinned or previous box from the first wave 3 release on
+(`firstWave3Release`, `driver/box_release.go`). A daemon that
 stops stating its release turns `release` red instead of turning the
 checks into "recorded".
 
@@ -1193,7 +1194,7 @@ The one exception is a box set up on purpose with the old template
   handshake to 443/udp: silent when hysteria2 is not served), and on a
   relay with a site name `site_name.cover_only_on_443`,
   `site_name.no_ip_san`, `site_name.data_plane_names_site` and `ws_alpn`
-  (judged on a relay-v1.7.0 or tree box). tuic's port gets the same QUIC
+  (judged on a tree box or one from the first wave 3 release on). tuic's port gets the same QUIC
   handshake when the relay serves tuic. On a port that chose h2 (naive)
   the stranger speaks HTTP/2: GET / and a CONNECT with no credentials (a
   2xx is an open proxy: red). On other TLS ports it also sends HEAD /,
@@ -1207,8 +1208,8 @@ The one exception is a box set up on purpose with the old template
   certificates, renewed with 90 s left) through `BoxExec` and restarts the
   daemon; asserts two renewals, the same key and site name, the served
   certificate, and r1's file on every family; removes the seam after.
-  Recorded, not judged, on a box built from a release older than
-  relay-v1.7.0.
+  Recorded, not judged, on a box built from a release older than the
+  first wave 3 release.
 * `reboot`: rents a standby (sealed), then `systemctl restart
   daal-relay-mgmt` in the box, then the fake cloud's
   `POST /v1/servers/{id}/actions/reboot`: the box's processes and the
@@ -1219,7 +1220,8 @@ The one exception is a box set up on purpose with the old template
   a rule put into the kernel alone before the reboot must be gone
   (`reboot.firewall_from_ufw_files`). Asserts the standby is back and
   answers 443, the certificate is the same, and a used address token is
-  refused after each restart (judged on a relay-v1.7.0 or tree box).
+  refused after each restart (judged on a tree box or one from the first
+  wave 3 release on).
   The systemctl shim keeps the `WantedBy=` links on `enable`/`disable`.
 * `l3-fail`: drops the helper's probe of every pool address at the
   relay; `assign-fip` must fail, leave the record, unbind and give back.
@@ -1227,7 +1229,7 @@ The one exception is a box set up on purpose with the old template
   destinations, reads sing-box's log level and journald's drop-in.
 * `release`: `/identity`'s `relay_release` against what the box runs:
   `tree`, the staged tag (`WB_EXPECT_RELEASE`, set by `--mgmt=staged`),
-  a pinned or previous tag from relay-v1.7.0 on, or nothing for an older
+  a pinned or previous tag from the first wave 3 release on, or nothing for an older
   release.
 * `--mgmt=previous:<dir>` (tag from `WB_PREVIOUS_TAG` or the folder
   name): a release older than the pin, signed with the real release
