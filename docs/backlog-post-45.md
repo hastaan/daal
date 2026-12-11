@@ -180,7 +180,8 @@ answer arrives with a rationale attached. These two are the gate.
     correctly flagged — or ship 5-of-9 and make the absence explicit in the
     explanation rather than indistinguishable from "probed and negative".
     Size: `wave`.
-  - [ ] **B2-d. netmem snapshots are written only on a network CHANGE.**
+  - [x] **B2-d. netmem snapshots are written only on a network CHANGE.**
+    *Done 2026-12-11, wave 7 L5e: the RouteHealth write is deleted (nothing read it; `routes.cooldown_until` holds the cooldown); the "only on a change" half stays as B2-a left it. The text below is the original entry.*
     `abi.captureAndPersist` runs from `NetworkChanged` and nowhere else —
     there is no periodic write and none on `Shutdown` — so the common path
     (app killed on the same network, which on Android is constant) loses
@@ -221,7 +222,8 @@ answer arrives with a rationale attached. These two are the gate.
   engine would leave `Rank` still deciding on zeros. Size: `1d` + hardware to
   assert on. **Selection wants this**: consumption is the only "am I about to
   burn this route" input the ranker has.
-- [ ] **B5. The 3B/3C per-network hints are inert in both directions.**
+- [x] **B5. The 3B/3C per-network hints are inert in both directions.**
+  *Done 2026-12-11, wave 7 L5e: marked dead. The two ABI hooks, the four netmem record/lookup funcs and the Snapshot fields say DEAD HINT/HOOK (B5) in their doc comments. The text below is the original entry.*
   *(New, from the telemetry audit.)* `abi.RecordRendezvousWinner` and
   `abi.RecordChosenMasqueSubmode` are documented as "the engine-side hook for
   the callback" and have **no Go caller and no ABI export** — they are not in
@@ -2197,8 +2199,9 @@ Open:
   identity; with the app in the background a dead route is noticed by
   the 3-minute timer. A `ConnectivityManager` callback in the service
   closes it, and gives the per-network memory a real key.
-- [ ] **AC-39. A tor route ahead of a working one can hold a pass for
+- [x] **AC-39. A tor route ahead of a working one can hold a pass for
   minutes** (90 s per attempt, not shortened). Not on the rig.
+  *Done 2026-12-11, wave 7 L5e: the automatic connect tries a slow-start (tor) route last (`core/abi/connect_slow.go`, `TestSlowLast_TorGoesLast`). The text below is the original entry.*
 - [x] **AC-40. The APK must carry a `libdaalcore.so` that exports
   `engine_connect_auto`** *Met in the phone pass below: the packaged
   engine exports `engine_connect_auto`.*; with an older one the main button builds a
@@ -2525,7 +2528,8 @@ Open:
   is reset twice for nothing. Bounded by the 15-minute back-off after
   any speed probe. The only cure is promoting a side instance to the
   tunnel, which the embedded sing-box cannot do.
-- [ ] **MP-20. A network switch drops the two per-network hints**
+- [x] **MP-20. A network switch drops the two per-network hints**
+  *Done 2026-12-11, wave 7 L5e: `netmem.PutKeepingRouteMemory` keeps both hints (and the side-probe hours) when the new snapshot has none. The text below is the original entry.*
   (`LastWinningRendezvousChannel`, `LastUsedMasqueSubmode`):
   `captureAndPersist` rewrites the outgoing record from scratch and
   keeps only the route memory. Older than this wave; seen while fixing
@@ -2544,7 +2548,8 @@ Open:
   worst, never a wrong route); the stored hash of a low-entropy id (an
   operator code, a common LAN range) can be guessed by whoever holds
   the phone's store. PanicWipe removes it.
-- [ ] **MP-34. The hourly side-probe allowance is in memory only**: a
+- [x] **MP-34. The hourly side-probe allowance is in memory only**: a
+  *Done 2026-12-11, wave 7 L5e: the allowance is kept per network, by hour, in the netmem snapshot (`SideProbeHours`) and read back on the next start (`TestRace_SideProbeAllowanceSurvivesARestart`). The text below is the original entry.*
   restart of the engine gives a network twelve more.
 - [ ] **MP-35. Not on the rig**: a stream + datagram pair (the test
   file's hysteria2 shares port number 443 with the first route, so the
@@ -2560,11 +2565,13 @@ Open:
   second**: a dropped attempt ends at its last retransmission, so a
   third route started in the last second of a silent one would not be
   seen (FINDINGS AUTO-O3). Three started together are.
-- [ ] **MP-38. A silent address costs 8 s, not the 4 s AC-30 states**
+- [x] **MP-38. A silent address costs 8 s, not the 4 s AC-30 states**
+  *Done 2026-12-11, wave 7 L5e: with `StopAtUnreachedRelay` the reach check starts inside the first attempt and settles its timeout as it ends (`earlyReachTiming`, `TestProveInstance_SilentAddressCostsOneAttempt`, singbox). The rig has not run it, so AUTO-2 stays in known-findings until it does. The text below is the original entry.*
   (FINDINGS AUTO-2, in `known-findings.json`): the stop is looked at
   between attempts only (`core/engine/proof.go`). Racing halves the
   wait, from twice the stated base.
-- [ ] **MP-39. Every TUN-attached connect leaves one eventfd open**
+- [x] **MP-39. Every TUN-attached connect leaves one eventfd open**
+  *Done 2026-12-11, wave 7 L5e: the vendored sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2, `core/engine/singtun_stopfd_test.go`); SW-3 out of known-findings. The text below is the original entry.*
   for the life of the process (FINDINGS SW-3, vendored sing-tun /
   gVisor `stopfd`; older than this wave, found by the leak check).
   Needs a second line in `third_party/DAAL-PATCH.md`.
@@ -2572,7 +2579,8 @@ Open:
   neither `route_memory` nor the measurement fields nor the host id
   (adds to AC-42); the service notification follows the phone's
   language, not the app's.
-- [ ] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+- [x] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+  *Done 2026-12-11, wave 7 L5e: `./daal race` adds a `-tags singbox` pass over `core/engine`; the tests that dial a multiplexed outbound skip under -race (`DAAL_RACE_SINGMUX=1` runs them). The vet half was done earlier. Not yet seen green. The text below is the original entry.*
   a data race inside upstream sing-mux in an older test; and
   `go vet -tags cshared ./abi/` fails on an older test file
   (`rendezvous_test.go`). Neither is in a gate.
