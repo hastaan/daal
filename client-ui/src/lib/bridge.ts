@@ -221,6 +221,8 @@ export interface DiagnosticsBlob {
     storage_profile?: 'vault' | 'keystore' | string;
     lifeline_strict_active_since?: string;
     session_allows_bulk_capable?: boolean;
+    // Phase 3A: the experimental-families gate automatic connect reads.
+    experimental_families_enabled?: boolean;
     // Which data plane the loaded engine binary links: "singbox" (real —
     // can carry traffic) or "none" (the deterministic Stub, which
     // reports "Connected" without opening a socket; engine_set_route

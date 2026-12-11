@@ -810,6 +810,8 @@ export class TauriContract implements D2Contract {
             secretsUnlocked: d.secrets_unlocked,
             storageProfile: d.storage_profile,
             sessionAllowsBulkCapable: d.session_allows_bulk_capable,
+            experimentalFamiliesEnabled:
+                typeof d.experimental_families_enabled === 'boolean' ? d.experimental_families_enabled : undefined,
         };
     }
 
@@ -976,6 +978,9 @@ export class TauriContract implements D2Contract {
 
     async setAutoPromotion(enabled: boolean): Promise<void> {
         await invoke<void>('set_auto_promotion', { enabled });
+    }
+    async setExperimentalFamiliesEnabled(enabled: boolean): Promise<void> {
+        await invoke<void>('set_experimental_families_enabled', { enabled });
     }
 
     async loadedWasmModules(): Promise<string[]> {

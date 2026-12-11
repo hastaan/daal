@@ -82,6 +82,8 @@ function engine(over: Record<string, (...a: unknown[]) => Promise<unknown>> = {}
         wasmKillSwitchPubkey: async () => 'abcd',
         setAllowBulkCapable: async () => undefined,
         setAutoPromotion: async () => undefined,
+        setExperimentalFamiliesEnabled: async () => undefined,
+        diagnostics: async () => ({ version: 'x', mode: 'normal', posture: 'idle', routeCount: 0, bucket: '' }),
         subscriptionList: async () => [],
         subscriptionRefresh: async () => undefined,
         subscriptionRemove: async () => undefined,
@@ -219,11 +221,11 @@ describe('Settings → Advanced (C5.2)', () => {
         engine({ setAutoPromotion: async () => Promise.reject('no such setting') });
         const m = await rig.mount(<SettingsPage {...settingsProps} subPage="advanced" onSubPageChange={() => {}} />);
         const s = text(m.container);
-        for (const k of ['settings.network.bulk', 'settings.advanced.autopromote', 'settings.engine_version', 'settings.about.wasm', 'settings.about.killswitch']) {
+        for (const k of ['settings.network.bulk', 'settings.advanced.autopromote', 'settings.advanced.experimental', 'settings.engine_version', 'settings.about.wasm', 'settings.about.killswitch']) {
             expect(s, k).toContain(t(k));
         }
         // SETTINGS-dead, CM-6: switches that did nothing are gone.
-        for (const id of ['dev-push', 'dev-experimental', 'dev-masque', 'dev-notif']) expect(btn(m.container, id), id).toBeNull();
+        for (const id of ['dev-push', 'dev-masque', 'dev-notif']) expect(btn(m.container, id), id).toBeNull();
         expect(s).not.toContain('MASQUE');
         const ap = btn(m.container, 'dev-autopromote')!;
         expect(ap.getAttribute('aria-checked')).toBe('true');
@@ -233,6 +235,26 @@ describe('Settings → Advanced (C5.2)', () => {
         await rig.click(btn(m.container, 'dev-off'));
         expect(isDeveloperMode()).toBe(false);
         expect(text(m.container)).not.toContain('MASQUE');
+    });
+
+    it('the experimental gate is kept (automatic connect reads it), starts from the engine and is written back', async () => {
+        setDeveloperMode(true);
+        const writes: boolean[] = [];
+        engine({
+            diagnostics: async () => ({ version: 'x', mode: 'normal', posture: 'idle', routeCount: 0, bucket: '', experimentalFamiliesEnabled: true }),
+            setExperimentalFamiliesEnabled: async (v) => {
+                writes.push(Boolean(v));
+            },
+        });
+        const m = await rig.mount(<SettingsPage {...settingsProps} subPage="advanced" onSubPageChange={() => {}} />);
+        const sw = btn(m.container, 'dev-experimental')!;
+        expect(sw).toBeTruthy();
+        expect(sw.getAttribute('aria-checked')).toBe('true');
+        expect(text(m.container)).toContain(t('settings.advanced.experimental.help'));
+        await rig.click(sw);
+        expect(writes).toEqual([false]);
+        expect(btn(m.container, 'dev-experimental')!.getAttribute('aria-checked')).toBe('false');
+        setDeveloperMode(false);
     });
 
     it('Automatic updates is not drawn at all with no update addresses', async () => {

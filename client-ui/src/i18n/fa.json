@@ -72,6 +72,8 @@
     "settings.mode.bulk": "پرحجم",
     "settings.advanced.autopromote": "ارتقای خودکار راه‌ها",
     "settings.advanced.autopromote.help": "راه‌های نامزدی را که سالم‌اند، خودکار وارد چرخهٔ استفاده می‌کند.",
+    "settings.advanced.experimental": "خانواده‌های آزمایشی",
+    "settings.advanced.experimental.help": "خاموش: دال خودش راه‌های آزمایشی را انتخاب نمی‌کند.",
     "status.tile.overall": "وضعیت کلی",
     "status.tile.avg_health": "میانگین سلامت",
     "status.tile.throughput": "سرعت",

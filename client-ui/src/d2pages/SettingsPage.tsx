@@ -574,7 +574,7 @@ function DetailFold({ t, detail }: { t: (k: string) => string; detail: string })
 
 // ---- [dev] developer tools ------------------------------------------
 
-type DevKey = 'bulk' | 'autopromote';
+type DevKey = 'bulk' | 'autopromote' | 'experimental';
 
 function DevTools({
     t,
@@ -590,8 +590,26 @@ function DevTools({
     // defaults this page always assumed and show a line when refused.
     const [allowBulk, setAllowBulk] = useState(false);
     const [autoPromote, setAutoPromote] = useState(true);
+    // The experimental gate has a reader: the engine's diagnostics say
+    // `experimental_families_enabled`, so the switch starts from the
+    // engine's real value (a device where it was turned on once keeps it
+    // on until it is turned off here). Until that answer it shows off.
+    const [expFamilies, setExpFamilies] = useState(false);
     const [failed, setFailed] = useState<Partial<Record<DevKey, string>>>({});
     const [wasm, setWasm] = useState<{ modules: string[]; killPub: string } | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        contract
+            .diagnostics()
+            .then((d) => {
+                if (!cancelled && typeof d.experimentalFamiliesEnabled === 'boolean') setExpFamilies(d.experimentalFamiliesEnabled);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [contract]);
 
     useEffect(() => {
         let cancelled = false;
@@ -653,11 +671,16 @@ function DevTools({
                 {toggleRow('autopromote', t('settings.advanced.autopromote'), t('settings.advanced.autopromote.help'), autoPromote, (v) =>
                     void apply('autopromote', v, autoPromote, setAutoPromote, (x) => contract.setAutoPromotion(x)),
                 )}
+                {/* Automatic connect leaves experimental-family ways out
+                    while this is off (core/abi/connect_auto.go,
+                    'experimental_off'); the engine keeps the value. */}
+                {toggleRow('experimental', t('settings.advanced.experimental'), t('settings.advanced.experimental.help'), expFamilies, (v) =>
+                    void apply('experimental', v, expFamilies, setExpFamilies, (x) => contract.setExperimentalFamiliesEnabled(x)),
+                )}
                 {/* SETTINGS-dead: push rendezvous (nothing on this app
-                    delivers a push), the experimental gate (stored, read by
-                    nothing), the MASQUE sub-mode (stored, never read: CM-6)
-                    and "detailed notifications" (page state only) were
-                    switches that did nothing; they are gone. */}
+                    delivers a push), the MASQUE sub-mode (stored, never
+                    read: CM-6) and "detailed notifications" (page state
+                    only) were switches that did nothing; they are gone. */}
                 <ListRow title={t('settings.engine_version')} subtitle={<span style={mono}>{version?.engineVersion || '—'}</span>} />
                 <ListRow
                     title={t('settings.about.wasm')}

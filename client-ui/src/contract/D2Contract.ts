@@ -591,6 +591,10 @@ export interface DiagnosticsBlob {
   secretsUnlocked?: boolean;
   storageProfile?: string;
   sessionAllowsBulkCapable?: boolean;
+  /** The experimental-families gate as the engine holds it
+   *  (`experimental_families_enabled`). Absent on an engine that does
+   *  not say. */
+  experimentalFamiliesEnabled?: boolean;
 }
 
 /** Engine + GUI version pair. Used by the boot probe. */
@@ -727,9 +731,14 @@ export interface D2Contract {
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles
-  // (rendezvous order, push opt-in, MASQUE sub-mode and the experimental
-  // gate are engine/soak-rig verbs with no screen: CM-3, CM-6.)
+  // (rendezvous order, push opt-in and the MASQUE sub-mode are
+  // engine/soak-rig verbs with no screen: CM-3, CM-6.)
   setAutoPromotion(enabled: boolean): Promise<void>;
+  /** The experimental-families gate: automatic connect leaves
+   *  experimental-family routes out while it is off (core/abi
+   *  connect_auto.go, refusal 'experimental_off'). Persisted by the
+   *  engine; read back through diagnostics().experimentalFamiliesEnabled. */
+  setExperimentalFamiliesEnabled(enabled: boolean): Promise<void>;
 
   // ---- wasm intro
   loadedWasmModules(): Promise<string[]>;

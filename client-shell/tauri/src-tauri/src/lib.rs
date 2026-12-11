@@ -1167,6 +1167,16 @@ fn set_auto_promotion(state: State<'_, AppState>, enabled: bool) {
     cmd::set_auto_promotion(&state, enabled)
 }
 
+#[tauri::command]
+fn set_experimental_families_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    cmdlog::logged("set_experimental_families_enabled", || {
+    cmd::set_experimental_families_enabled(&state, enabled).map_err(|e| e.to_string())
+    })
+}
+
 // The bootstrap pointer layer is retired (LAD-3B, wave 1): no screen may
 // ask its placeholder host, so only the read-only status stays here.
 #[tauri::command]
@@ -4647,6 +4657,7 @@ pub fn run() {
             stats_redacted,
             set_route_budget,
             set_auto_promotion,
+            set_experimental_families_enabled,
             bootstrap_status,
             uri_detect,
             uri_import,

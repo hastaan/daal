@@ -442,6 +442,7 @@ export class HarnessContract implements D2Contract {
             secretsUnlocked: true,
             storageProfile: 'vault',
             sessionAllowsBulkCapable: false,
+            experimentalFamiliesEnabled: this.experimentalOn,
         };
     }
 
@@ -558,6 +559,9 @@ export class HarnessContract implements D2Contract {
     }
 
     async setAutoPromotion(_v: boolean): Promise<void> { /* no-op */ }
+    // Held like the engine holds it, so the developer switch reads back.
+    private experimentalOn = false;
+    async setExperimentalFamiliesEnabled(v: boolean): Promise<void> { this.experimentalOn = v; }
 
     async loadedWasmModules(): Promise<string[]> {
         return this.s.wasmModules ?? ['hello-https'];

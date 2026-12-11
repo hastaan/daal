@@ -332,6 +332,7 @@ export interface D2Contract {
 
   // ---- advanced toggles
   setAutoPromotion(enabled: boolean): Promise<void>;
+  setExperimentalFamiliesEnabled(enabled: boolean): Promise<void>;
 
   // ---- wasm intro
   loadedWasmModules(): Promise<string[]>;

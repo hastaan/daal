@@ -346,7 +346,7 @@ the family APK.
 | TW-16f | No test renders the Connection page; the rig lost its DNS-hijack check | 6B | partly done 2026-12-11 (wave 7 L5r): the Connection page is mounted; the rig DNS-hijack check is not restored (rig files are another lane's) |
 | AC-26 | Mount the remaining pages in tests (the connection page), and decide if the small fake DOM is enough | 6B | done 2026-12-11 (wave 7 L5r): `connectionPage.page.test.tsx` |
 | CM-6 | The MASQUE mode setting is stored and never read | 6B | done 2026-12-11 (wave 7 L5r): the MASQUE control, contract method and Tauri command are gone; the Go export stays (release surface, soak rig) |
-| SETTINGS-dead | Developer tools in Settings show switches that do nothing | 6B | done 2026-12-11 (wave 7 L5r): push rendezvous, experimental families, MASQUE and detailed notifications removed; bulk and auto-promote stay |
+| SETTINGS-dead | Developer tools in Settings show switches that do nothing | 6B | done 2026-12-11 (wave 7 L5r): push rendezvous, MASQUE and detailed notifications removed; bulk, auto-promote and experimental families stay (automatic connect reads the experimental gate, connect_auto.go; the switch now starts from diagnostics `experimental_families_enabled`) |
 | OP-6 | The oldest web view the app must work on: ask which phones the family has, and lower the build target only if one needs it (decision 23) | 6B | open |
 | AC-42 | Papers: the network-memory spec and the notification language (also MP-40) | 6C | partly done |
 | PA-26 | Find out whether a normal path creates the activity twice in one process | 6C (only if queue step 7 reproduced it) | unclear |

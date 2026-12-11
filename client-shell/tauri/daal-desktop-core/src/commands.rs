@@ -582,6 +582,12 @@ pub fn set_route_budget(state: &AppState, route_id: &str, budget_tag: &str) -> R
 pub fn set_auto_promotion(state: &AppState, enabled: bool) {
     state.engine.set_auto_promotion(enabled);
 }
+// The experimental-families gate is read by automatic connect
+// (core/abi/connect_auto.go: RankWithExperimentalGate), so the
+// developer switch stays (SETTINGS-dead review).
+pub fn set_experimental_families_enabled(state: &AppState, enabled: bool) -> Result<()> {
+    state.engine.set_experimental_families_enabled(enabled)
+}
 
 // The pointer layer is retired (LAD-3B, wave 1): no shell road leads to
 // install_seeds or refresh any more. engine.rs still names both exports,

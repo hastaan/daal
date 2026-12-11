@@ -72,6 +72,8 @@
     "settings.mode.bulk": "Bulk",
     "settings.advanced.autopromote": "Auto-promote routes",
     "settings.advanced.autopromote.help": "Move healthy candidate routes into rotation automatically.",
+    "settings.advanced.experimental": "Experimental families",
+    "settings.advanced.experimental.help": "Off: Daal does not choose experimental ways by itself.",
     "status.tile.overall": "Overall",
     "status.tile.avg_health": "Average health",
     "status.tile.throughput": "Throughput",
