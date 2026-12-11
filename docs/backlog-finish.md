@@ -312,7 +312,7 @@ filed again with what was learned.
 | AC-39 | A tor route ahead of a working one can hold a pass for minutes | 5C | open |
 | MP-36 | Decide whether a press by the person is exempt from the 3-minute per-route gap | 5C | open |
 | AC-20 | A captive portal that answers and breaks TLS rests every route for up to 30 minutes | 5C (if time) | open |
-| KILL-RETRY | A test that kills a setup in the fake hosting company, retries, and counts servers | 5D first; fix in 5A if red | test written 2026-12-11 (wave 7 L3): `kill_retry_a_plain_retry_after_a_killed_setup_never_rents_a_second_server` in `publisher_alone_e2e.rs`; not run here (cargo). Green or red is the Heavy step's |
+| KILL-RETRY | A test that kills a setup in the fake hosting company, retries, and counts servers | 5D first; fix in 5A if red | test written 2026-12-11 (wave 7 L3): `kill_retry_a_plain_retry_after_a_killed_setup_never_rents_a_second_server` in `publisher_alone_e2e.rs`; **green** in the wave 7 L3 Heavy step (2026-12-11), with d1_/d4_ and the whole daal-wizard lib (720 passed) |
 | PA-20 | Account check end to end for the other finding groups | 5D | open |
 | W3-12 | Ephemeral-key sweep proves liveness by server name | 5D | done 2026-12-11 (wave 7 L3): the sweep proves liveness by the record's server id first (`sweepEphemeralKeysFor`), and the audit counts a renamed live relay alive by id |
 | RIG-TWO-RELAYS | Rig: a second relay in one world | 5E | open |
