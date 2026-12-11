@@ -503,6 +503,10 @@ func TestStandbyRemove_SkipUnbind(t *testing.T) {
 	if strings.Join(box.calls, "|") != "release fip-sb" {
 		t.Errorf("calls = %v", box.calls)
 	}
+	// relay-v1.7.1's keep loop re-claims a recorded address (F18 review).
+	if !strings.Contains(stdout.String(), "within 30 s") {
+		t.Errorf("the keep loop's re-claim is not stated: %q", stdout.String())
+	}
 }
 
 func TestStandbyPrice(t *testing.T) {

@@ -127,6 +127,13 @@ or anything that leaves the device.
 - Until networkd next starts or reloads, the rule is not in force; a bare
   `networkctl reconfigure` still drops the address and the loop restores
   it within 30 s.
-- The loop re-claims a recorded address every 30 s, not only at boot. A
-  record whose address the provider took back without an unbind (no
-  current flow does that) is claimed sooner than before.
+- The loop re-claims a recorded address every 30 s, not only at boot.
+  `floating-ip release --skip-unbind` and `standby remove --skip-unbind`
+  give an address back to the provider without telling the box. On a
+  box that is in fact alive (after a promotion the publisher reaches
+  management only at the floating address, so a live relay can look gone)
+  the address stays on the interface, and if anything removes it the loop
+  puts it back within 30 s, where relay-v1.7.0 waited for the next boot. Accepted: the escape hatch is for a destroyed server. Both
+  `--skip-unbind` help texts and warnings say a live relay-v1.7.1 box
+  takes the address back within 30 s and to destroy that server; the app
+  never passes `--skip-unbind`.

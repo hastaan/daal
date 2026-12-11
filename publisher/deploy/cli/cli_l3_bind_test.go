@@ -383,6 +383,11 @@ func TestReleaseFIP_SkipUnbindNeedsNoKeyAndWarns(t *testing.T) {
 	if !strings.Contains(stderr.String(), "--skip-unbind") {
 		t.Errorf("the trade is not stated: %q", stderr.String())
 	}
+	// relay-v1.7.1's keep loop re-claims a recorded address: an operator
+	// who takes an unreachable box for gone must hear it (F18 review).
+	if !strings.Contains(stderr.String(), "within 30 s") {
+		t.Errorf("the keep loop's re-claim is not stated: %q", stderr.String())
+	}
 }
 
 // `unassign` leaves the address reserved to this operator, so nobody
