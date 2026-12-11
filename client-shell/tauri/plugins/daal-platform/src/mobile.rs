@@ -15,7 +15,7 @@ use tauri::{
 use crate::error::{Error, Result};
 use crate::models::{
     ClipboardReadResponse, ClipboardWriteRequest, ClipboardWriteResponse, FieldProbeHost,
-    FieldProbeWatchRequest, SecureScreenRequest, SecureScreenResponse, VpnStartResponse,
+    FieldProbeWatchRequest, ForgetResponse, OpenedResponse, SecureScreenRequest, SecureScreenResponse, VpnStartResponse,
     VpnStatusResponse, VpnStopResponse,
 };
 
@@ -103,6 +103,21 @@ impl<R: Runtime> Platform<R> {
     }
     pub fn vpn_status(&self) -> Result<VpnStatusResponse> {
         Ok(self.0.run_mobile_plugin::<VpnStatusResponse>("vpnStatus", ())?)
+    }
+    /// F17-D: the system's VPN settings, where Daal can be made the
+    /// Always-on VPN.
+    pub fn open_vpn_settings(&self) -> Result<OpenedResponse> {
+        Ok(self.0.run_mobile_plugin::<OpenedResponse>("openVpnSettings", ())?)
+    }
+    /// F17-D (owner, 2026-12-11): ask to leave Daal out of battery
+    /// optimisation, so the watchdog may restart the tunnel.
+    pub fn open_battery_settings(&self) -> Result<OpenedResponse> {
+        Ok(self.0.run_mobile_plugin::<OpenedResponse>("openBatterySettings", ())?)
+    }
+    /// Panic wipe (F17): forget the wish to stay connected, the
+    /// watchdog job and the "off" notification.
+    pub fn stay_on_forget(&self) -> Result<ForgetResponse> {
+        Ok(self.0.run_mobile_plugin::<ForgetResponse>("stayOnForget", ())?)
     }
     pub fn field_probe_watch(&self, on: bool) -> Result<FieldProbeHost> {
         Ok(self

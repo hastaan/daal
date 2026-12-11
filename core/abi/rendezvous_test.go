@@ -9,7 +9,6 @@
 package abi
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -136,25 +135,6 @@ func TestPushOptIn_DefaultsOff(t *testing.T) {
 	}
 }
 
-func TestPushOptIn_RejectedByVaultProfile(t *testing.T) {
-	dir := t.TempDir()
-	// Mark the state-dir as a vault profile BEFORE Init.
-	if err := os.WriteFile(dir+"/.use_vault", []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Init(dir, "warn"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { Shutdown() })
-
-	if rc := SetPushRendezvousEnabled(true); rc != -2 {
-		t.Errorf("vault rejection: expected rc=-2, got %d", rc)
-	}
-	if PushRendezvousEnabled() {
-		t.Error("vault profile must remain push-OFF even after a setter call")
-	}
-}
-
 func TestPushOptIn_AcceptedByKeystoreProfile(t *testing.T) {
 	dir := t.TempDir()
 	if err := Init(dir, "warn"); err != nil {
@@ -171,25 +151,6 @@ func TestPushOptIn_AcceptedByKeystoreProfile(t *testing.T) {
 	body, _ := ExportDiagnostics()
 	if !strings.Contains(body, `"push_rendezvous_enabled": true`) {
 		t.Errorf("diagnostics did not reflect opt-in:\n%s", body)
-	}
-}
-
-func TestPushDeviceToken_RejectedByVaultProfile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(dir+"/.use_vault", []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Init(dir, "warn"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { Shutdown() })
-
-	if rc := SetPushDeviceToken("fcm", "tok-abc"); rc != -2 {
-		t.Errorf("vault rejection of token: expected rc=-2, got %d", rc)
-	}
-	pd := PushDeviceToken()
-	if pd.Platform != "" || pd.Token != "" {
-		t.Errorf("vault profile must hold empty token; got (%q,%q)", pd.Platform, pd.Token)
 	}
 }
 
@@ -293,20 +254,5 @@ func TestEngineDeliverPushPayload_RejectsMalformed(t *testing.T) {
 	}
 	if rc := EngineDeliverPushPayload([]byte("garbage")); rc != -6 {
 		t.Errorf("malformed must return -6, got %d", rc)
-	}
-}
-
-func TestEngineDeliverPushPayload_VaultRejected(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(dir+"/.use_vault", []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Init(dir, "warn"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { Shutdown() })
-
-	if rc := EngineDeliverPushPayload([]byte(`{"hint_version":1}`)); rc != -2 {
-		t.Errorf("vault must return -2, got %d", rc)
 	}
 }

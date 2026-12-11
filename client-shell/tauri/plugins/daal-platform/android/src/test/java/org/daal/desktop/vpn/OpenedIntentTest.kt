@@ -12,48 +12,41 @@ class OpenedIntentTest {
 
   @Test
   fun aFileOpenedFromAMessengerIsTaken() {
-    val o = decideOpened(IntentFacts(INTENT_ACTION_VIEW, telegram, null, null), pkg)
+    val o = decideOpened(IntentFacts(INTENT_ACTION_VIEW, telegram, null), pkg)
     assertEquals(Opened.File(telegram), o)
   }
 
   @Test
   fun aFileSharedToDaalIsTakenAndItsCaptionIgnored() {
     val wa = "content://com.whatsapp.provider.media/item/12345"
-    val o = decideOpened(IntentFacts(INTENT_ACTION_SEND, null, wa, "here is your file"), pkg)
+    val o = decideOpened(IntentFacts(INTENT_ACTION_SEND, null, wa), pkg)
     assertEquals(Opened.File(wa), o)
   }
 
   @Test
-  fun sharedTextIsTaken() {
-    val text = "salam, ino bezan: RFNCUAABxxxx"
-    assertEquals(Opened.Text(text), decideOpened(IntentFacts(INTENT_ACTION_SEND, null, null, text), pkg))
-  }
-
-  @Test
-  fun blankOrHugeTextIsNotTaken() {
-    assertNull(decideOpened(IntentFacts(INTENT_ACTION_SEND, null, null, "  \n "), pkg))
-    assertNull(decideOpened(IntentFacts(INTENT_ACTION_SEND, null, null, null), pkg))
-    val huge = "A".repeat(MAX_OPENED_BYTES + 1)
-    assertNull(decideOpened(IntentFacts(INTENT_ACTION_SEND, null, null, huge), pkg))
+  fun aSendWithNoFileIsNotTaken() {
+    // KOTLIN-EXTRA-TEXT: shared text is no longer read at all.
+    assertNull(decideOpened(IntentFacts(INTENT_ACTION_SEND, null, null), pkg))
+    assertNull(decideOpened(IntentFacts(INTENT_ACTION_SEND, null, "  "), pkg))
   }
 
   @Test
   fun otherActionsAreNotTaken() {
-    assertNull(decideOpened(IntentFacts("android.intent.action.MAIN", null, null, null), pkg))
-    assertNull(decideOpened(IntentFacts("android.intent.action.SEND_MULTIPLE", null, telegram, null), pkg))
-    assertNull(decideOpened(IntentFacts(null, telegram, null, null), pkg))
-    assertNull(decideOpened(IntentFacts(INTENT_ACTION_VIEW, null, null, null), pkg))
+    assertNull(decideOpened(IntentFacts("android.intent.action.MAIN", null, null), pkg))
+    assertNull(decideOpened(IntentFacts("android.intent.action.SEND_MULTIPLE", null, telegram), pkg))
+    assertNull(decideOpened(IntentFacts(null, telegram, null), pkg))
+    assertNull(decideOpened(IntentFacts(INTENT_ACTION_VIEW, null, null), pkg))
   }
 
   @Test
   fun reopeningFromRecentAppsDoesNotOfferTheFileAgain() {
-    val f = IntentFacts(INTENT_ACTION_VIEW, telegram, null, null, flags = FLAG_LAUNCHED_FROM_HISTORY or 0x10000000)
+    val f = IntentFacts(INTENT_ACTION_VIEW, telegram, null, flags = FLAG_LAUNCHED_FROM_HISTORY or 0x10000000)
     assertNull(decideOpened(f, pkg))
   }
 
   @Test
-  fun aSharedStreamThatIsRefusedDoesNotFallBackToTheText() {
-    val f = IntentFacts(INTENT_ACTION_SEND, null, "file:///sdcard/x.sbpx", "RFNCUAAB")
+  fun aSharedStreamThatIsRefusedIsNotTaken() {
+    val f = IntentFacts(INTENT_ACTION_SEND, null, "file:///sdcard/x.sbpx")
     assertNull(decideOpened(f, pkg))
   }
 
@@ -86,7 +79,6 @@ class OpenedIntentTest {
     assertEquals("opened-ab12.sbp", stagedOpenedName(f, "relaypack.sbp", "ab12"))
     assertEquals("opened-ab12.bin", stagedOpenedName(f, "12345", "ab12"))
     assertEquals("opened-ab12.bin", stagedOpenedName(f, null, "ab12"))
-    assertEquals("opened-ab12.txt", stagedOpenedName(Opened.Text("x"), "x.sbpx", "ab12"))
     // The sender's name never becomes a path, and a bad tag is replaced.
     assertEquals("opened-0.bin", stagedOpenedName(f, "../../files/x", "../x"))
     assertEquals("opened-0.sbp", stagedOpenedName(f, "../x.sbp", ""))

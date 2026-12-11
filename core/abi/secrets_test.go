@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"daal/core/keyvault"
 )
 
 // TestUnlockSecretsRejectedForKeystoreProfile — keystore profile
@@ -31,78 +29,47 @@ func TestUnlockSecretsRejectedForKeystoreProfile(t *testing.T) {
 	}
 }
 
-// TestUnlockSecretsRoundTripVault — seal a blob via keyvault.Seal,
-// enable the vault profile, init, and unlock with the right PIN.
-func TestUnlockSecretsRoundTripVault(t *testing.T) {
+// TestNoVaultMarkerIsRead — a marker file that once switched on the
+// PIN vault changes nothing now: the engine stays unlocked, so a start
+// with no app on screen never waits for a PIN (F17, VAULT-shell-rest).
+func TestNoVaultMarkerIsRead(t *testing.T) {
 	dir := t.TempDir()
-	pt := []byte("AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ")
-	blob, err := keyvault.Seal(pt, "correct")
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".use_"+"vault"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, vaultBlobName), blob, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Enable the vault storage profile.
-	if err := os.WriteFile(filepath.Join(dir, ".use_vault"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	if err := Init(dir, "warn"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { Shutdown() })
-
-	if got := StorageProfile(); got != "vault" {
-		t.Fatalf("storage_profile = %q, want vault", got)
-	}
-	if SecretsUnlocked() {
-		t.Error("vault profile must NOT be unlocked at Init")
-	}
-	if err := UnlockSecrets(""); err != keyvault.ErrEmptyPIN {
-		t.Errorf("UnlockSecrets(\"\") = %v, want ErrEmptyPIN", err)
-	}
-	if err := UnlockSecrets("wrong"); err != keyvault.ErrWrongPIN {
-		t.Errorf("UnlockSecrets(wrong) = %v, want ErrWrongPIN", err)
-	}
-	if SecretsUnlocked() {
-		t.Error("wrong PIN must not flip the unlocked flag")
-	}
-	if err := UnlockSecrets("correct"); err != nil {
-		t.Fatalf("UnlockSecrets(correct) = %v", err)
+	if got := StorageProfile(); got != "keystore" {
+		t.Fatalf("storage_profile = %q, want keystore", got)
 	}
 	if !SecretsUnlocked() {
-		t.Error("right PIN should flip the unlocked flag")
+		t.Error("the engine must be unlocked at Init")
+	}
+	if rc := SetPushRendezvousEnabled(true); rc != 0 {
+		t.Errorf("push opt-in rc=%d, want 0", rc)
 	}
 }
 
-// TestPINDoesNotLeakIntoDiagnostics — the 2D canonical V0.1 + CC.6
-// privacy regression. Drives UnlockSecrets with a distinctive PIN,
-// then exports diagnostics, and asserts the PIN string never
-// appears anywhere in the output. Mirrors 2C's
-// TestSSIDDoesNotLeakIntoDiagnostics.
-func TestPINDoesNotLeakIntoDiagnostics(t *testing.T) {
+// TestUnlockSecretsNeverEchoesItsArgument — whatever is handed to the
+// leftover ABI call must not reach diagnostics.
+func TestUnlockSecretsNeverEchoesItsArgument(t *testing.T) {
 	dir := t.TempDir()
-	pt := []byte("AGE-SECRET-KEY-1XXX")
-	pin := "DISTINCTIVE-PIN-SHOULD-NEVER-APPEAR-IN-DIAG-7E2A"
-	blob, _ := keyvault.Seal(pt, pin)
-	_ = os.WriteFile(filepath.Join(dir, vaultBlobName), blob, 0o600)
-	_ = os.WriteFile(filepath.Join(dir, ".use_vault"), nil, 0o600)
-
 	if err := Init(dir, "warn"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { Shutdown() })
-
-	if err := UnlockSecrets(pin); err != nil {
-		t.Fatalf("unlock: %v", err)
+	pin := "DISTINCTIVE-PIN-SHOULD-NEVER-APPEAR-IN-DIAG-7E2A"
+	if err := UnlockSecrets(pin); !errors.Is(err, ErrVaultProfileNotEnabled) {
+		t.Fatalf("UnlockSecrets = %v", err)
 	}
 	body, err := ExportDiagnostics()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(body, pin) {
-		t.Fatalf("raw PIN leaked into diagnostics:\n%s", body)
+		t.Fatalf("argument leaked into diagnostics:\n%s", body)
 	}
 }
 

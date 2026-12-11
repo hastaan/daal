@@ -84,8 +84,6 @@ type Core struct {
 	stateDir            string
 	subs                chan engine.Event
 	lifelineStrictSince time.Time // 2D: hour-bucket of last entry into lifeline-strict
-	secretsUnlocked     bool      // 2D: PIN-vault unlock state
-	storageProfile      string    // 2D: "vault" | "keystore" — behavioural, not group-based
 	// 2G auto-promotion state. autoPromotionEnabled defaults to true
 	// at Init; it is a user preference and survives session epochs.
 	// autoPromotionLastFiredHour debounces the detector to one fire
@@ -137,12 +135,7 @@ type Core struct {
 	// be a fingerprint surface). Persisted in secrets KV.
 	//
 	// pushRendezvousEnabled is the user opt-in for the `push`
-	// channel. Default-OFF. The flag is rejected by Init when
-	// the storage profile is "vault" (PIN-vault build) — the
-	// vault profile must never call FCM/APNS at all because
-	// the device tokens would tie the user to platform back-
-	// ends that are not part of the threat model. The setter
-	// returns -2 in the vault profile.
+	// channel. Default-OFF.
 	//
 	// pushDeviceToken / pushDeviceTokenPlatform are the
 	// platform-supplied push tokens (FCM for Android,
@@ -390,24 +383,11 @@ func Init(stateDir, logLevel string) error {
 	// app-writable and sandboxed, which is exactly what stateDir is.
 	engine.SetTorStateDir(stateDir)
 
-	// Phase 2D: detect the storage profile from the state-dir flag
-	// file. The default is "keystore" (platform-keystore-backed,
-	// transparent unlock). The "vault" profile is opted into during
-	// onboarding by writing `state/.use_vault` (an empty marker).
-	// Both labels are behavioural — they describe the storage path,
-	// not the user — to keep the engine compliant with the V0.1 +
-	// CC.6 no-group-based-labels invariant.
-	if _, err := os.Stat(stateDir + "/.use_vault"); err == nil {
-		core.storageProfile = "vault"
-	} else {
-		core.storageProfile = "keystore"
-		// Keystore profile: secrets are unlocked transparently via
-		// the platform keystore at process-start time. The
-		// desktop's keystore-bound key derivation is wired
-		// separately; the engine treats this as "unlocked" so the
-		// routestore can be read/written without a PIN gate.
-		core.secretsUnlocked = true
-	}
+	// There is one storage profile: the route store's key is the plain
+	// file <state>/secrets.key (core/routestore), with no PIN. The
+	// Phase 2D PIN-vault profile (a marker file in the state dir) was never
+	// written by any build and is gone (VAULT-shell-rest, F17): an
+	// engine started with no app on screen must never wait for a PIN.
 
 	// Atomic publish. Every other engine function reads loadedCore();
 	// before this point they observe nil (clean Java Exception via
@@ -1236,14 +1216,11 @@ func ExportDiagnostics() (string, error) {
 		// (TestSSIDDoesNotLeakIntoDiagnostics) is the canonical
 		// guard.
 		"current_network_id": activeNetworkID(),
-		// Phase 2D widens additively. None of these fields carry
-		// PIN-derived material. `storage_profile` is "vault" (PIN-
-		// encrypted on-disk identity) or "keystore" (platform-
-		// keystore-backed); the labels are behavioural, never
-		// group-based. The PIN no-leak regression is
-		// TestPINDoesNotLeakIntoDiagnostics.
-		"secrets_unlocked":            c.secretsUnlocked,
-		"storage_profile":             c.storageProfile,
+		// Phase 2D widens additively. Kept for readers of the
+		// field: there is one storage profile now (no PIN vault),
+		// so these two never change.
+		"secrets_unlocked":            true,
+		"storage_profile":             "keystore",
 		"session_allows_bulk_capable": false, // overwritten below if budget engine is up
 		// Phase 2G: auto-promotion preference and last-fire timestamp.
 		// `auto_promotion_enabled` is always present; the

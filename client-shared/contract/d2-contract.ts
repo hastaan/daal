@@ -288,8 +288,6 @@ export interface WasmModule {
   loadedAt: string;
 }
 
-export type UnlockResult = 'unlocked' | 'not_required' | 'wrong_pin';
-
 /** Adapter interface — every platform implements this. */
 export interface D2Contract {
   // ---- read-only summaries
@@ -326,8 +324,7 @@ export interface D2Contract {
   probeTcp443(timeoutMs: number): Promise<ProbeResult>;
   networkChanged(kind: string, carrier: string, ssid: string): Promise<string>;
 
-  // ---- secrets / posture
-  unlockSecrets(pin: string): Promise<UnlockResult>;
+  // ---- posture (there is no PIN vault: VAULT-shell-rest)
   setAllowBulkCapable(allow: boolean): Promise<void>;
 
   // ---- bootstrap (read only)

@@ -12,6 +12,8 @@
 //     (recipient/wizard commands count when invoke() is in client-ui)
 //   - a `pub fn` in daal-desktop-core/src/commands.rs not reached by any
 //     #[tauri::command] in src-tauri/src/lib.rs
+//   - a `run_mobile_plugin("x")` in the daal-platform plugin's mobile.rs
+//     with no Kotlin `@Command fun x` to answer it
 //
 // That last rule exists because rules 1-3 have a gap between them that
 // hid a whole capability. Rule 1 is satisfied the moment a symbol is
@@ -173,6 +175,12 @@ const UNINVOKED_ALLOWLIST = new Map([
         'appear — a scheduler driven from the UI would stop the moment the ' +
         'window closed, which is the bug, not the fix.',
     ],
+    ...['platform_open_vpn_settings', 'platform_open_battery_settings'].map((c) => [
+        c,
+        'F17-D, wave 7: the native half landed in lane L1; the Home nudge ' +
+        'that calls it (bridge openVpnSettings / openBatterySettings) is lane ' +
+        'L5. Delete this entry when that lane merges.',
+    ]),
 ]);
 
 // ---- 5. desktop-core wrappers reached by a Tauri command ----
@@ -239,6 +247,38 @@ const coreWrapperAllowlistStale = [...CORE_WRAPPER_ALLOWLIST.keys()]
     .filter((f) => coreWrappersUsed.has(f) || !coreWrappers.includes(f))
     .sort();
 
+// ---- 6. plugin calls the Kotlin side answers ----
+
+// Every `run_mobile_plugin("x", ..)` in the daal-platform plugin's
+// mobile.rs must name a Kotlin `@Command fun x(invoke: Invoke)` in a
+// class under the plugin's android/ tree. A name that does not match
+// fails only on a phone, at the moment the call is made (the panic
+// wipe's stayOnForget, F17, is reached from nowhere else).
+const PLUGIN_MOBILE_RS = join(ROOT, 'client-shell/tauri/plugins/daal-platform/src/mobile.rs');
+const PLUGIN_KOTLIN_DIR = join(ROOT, 'client-shell/tauri/plugins/daal-platform/android/src/main/java');
+
+function kotlinFiles(dir) {
+    const out = [];
+    for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) out.push(...kotlinFiles(p));
+        else if (name.endsWith('.kt')) out.push(p);
+    }
+    return out;
+}
+
+const mobilePluginCalls = [
+    ...readFileSync(PLUGIN_MOBILE_RS, 'utf8').matchAll(/run_mobile_plugin(?:::<[^>]*>)?\(\s*"(\w+)"/g),
+].map((m) => m[1]);
+const kotlinCommands = new Set();
+for (const f of kotlinFiles(PLUGIN_KOTLIN_DIR)) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/@Command\s+(?:(?:override|open|internal|public)\s+)*fun\s+(\w+)\s*\(/g)) {
+        kotlinCommands.add(m[1]);
+    }
+}
+const pluginCallsWithoutKotlin = [...new Set(mobilePluginCalls)].filter((c) => !kotlinCommands.has(c)).sort();
+
 const registeredNotInvoked = [...registered]
     .filter((r) => !invoked.has(r) && !UNINVOKED_ALLOWLIST.has(r))
     .sort();
@@ -259,6 +299,8 @@ const report = {
     coreWrappersUnreached,
     coreWrapperAllowlistStale,
     coreWrappersAllowlisted: [...CORE_WRAPPER_ALLOWLIST.keys()].sort(),
+    pluginMobileCalls: mobilePluginCalls.length,
+    pluginCallsWithoutKotlin,
 };
 
 if (wantJson) {
@@ -287,6 +329,10 @@ if (wantJson) {
         console.log('commands.rs wrappers NOT reached by any #[tauri::command]:');
         for (const f of coreWrappersUnreached) console.log(`  - ${f}`);
     }
+    if (pluginCallsWithoutKotlin.length) {
+        console.log('Plugin calls (mobile.rs) with no Kotlin @Command of that name:');
+        for (const c of pluginCallsWithoutKotlin) console.log(`  - ${c}`);
+    }
     if (coreWrapperAllowlistStale.length) {
         console.log('STALE wrapper-allowlist entries (reason is no longer true):');
         for (const f of coreWrapperAllowlistStale) console.log(`  - ${f}`);
@@ -311,5 +357,6 @@ const fail =
     declaredNotRegistered.length +
     registeredNotInvoked.length +
     coreWrappersUnreached.length +
-    coreWrapperAllowlistStale.length;
+    coreWrapperAllowlistStale.length +
+    pluginCallsWithoutKotlin.length;
 process.exit(fail > 0 ? 1 : 0);

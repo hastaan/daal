@@ -442,7 +442,7 @@ export class HarnessContract implements D2Contract {
             bucket: new Date().toISOString().slice(0, 13),
             currentNetworkId: 'harness-network',
             secretsUnlocked: true,
-            storageProfile: 'vault',
+            storageProfile: 'keystore',
             sessionAllowsBulkCapable: false,
         };
     }

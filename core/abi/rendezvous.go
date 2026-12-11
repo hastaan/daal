@@ -17,9 +17,6 @@ import (
 // Locked invariants:
 //   - Rendezvous priority override is per-engine, NOT per-
 //     network (cross-product would be a fingerprint).
-//   - Push opt-in is rejected by SetPushRendezvousEnabled when
-//     storage profile is "vault" (return -2). The vault profile
-//     must never call FCM/APNS at all.
 //   - Unknown channel IDs in the override are silently dropped
 //     by the Selector at race time (defence-in-depth); the
 //     setter validates and rejects (return -3) so the user
@@ -83,17 +80,12 @@ func RendezvousPriority() []string {
 //
 //	 0 success
 //	-1 engine not initialised
-//	-2 storage profile is "vault" — push is forbidden
 func SetPushRendezvousEnabled(enabled bool) int {
 	if loadedCore() == nil {
 		return -1
 	}
 	c := loadedCore()
 	c.mu.Lock()
-	if c.storageProfile == "vault" {
-		c.mu.Unlock()
-		return -2
-	}
 	c.pushRendezvousEnabled = enabled
 	c.mu.Unlock()
 	if c.store != nil {
@@ -120,18 +112,13 @@ func PushRendezvousEnabled() bool {
 // SetPushDeviceToken stores the platform-supplied push token.
 // gomobile-only. The release-cshared build deliberately does
 // NOT export this function — desktop platforms do not have
-// FCM/APNS tokens. Returns -1 if the engine is not initialised
-// or -2 if the storage profile is "vault".
+// FCM/APNS tokens. Returns -1 if the engine is not initialised.
 func SetPushDeviceToken(platform, token string) int {
 	if loadedCore() == nil {
 		return -1
 	}
 	c := loadedCore()
 	c.mu.Lock()
-	if c.storageProfile == "vault" {
-		c.mu.Unlock()
-		return -2
-	}
 	c.pushDeviceToken = token
 	c.pushDeviceTokenPlatform = platform
 	c.mu.Unlock()
@@ -247,28 +234,20 @@ func loadRendezvousState(c *Core) {
 		}
 	}
 	if body, err := c.store.GetSecret(pushRendezvousKey); err == nil && len(body) > 0 {
-		// Only honour the persisted value if the storage
-		// profile permits it. The vault profile must never
-		// have push enabled; if a corrupted state attempts
-		// it, force false in-memory.
 		c.mu.Lock()
-		if c.storageProfile != "vault" && body[0] == '1' {
+		if body[0] == '1' {
 			c.pushRendezvousEnabled = true
 		}
 		c.mu.Unlock()
 	}
 	if body, err := c.store.GetSecret(pushDeviceTokenKey); err == nil {
 		c.mu.Lock()
-		if c.storageProfile != "vault" {
-			c.pushDeviceToken = string(body)
-		}
+		c.pushDeviceToken = string(body)
 		c.mu.Unlock()
 	}
 	if body, err := c.store.GetSecret(pushDevicePlatformKey); err == nil {
 		c.mu.Lock()
-		if c.storageProfile != "vault" {
-			c.pushDeviceTokenPlatform = string(body)
-		}
+		c.pushDeviceTokenPlatform = string(body)
 		c.mu.Unlock()
 	}
 }

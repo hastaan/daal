@@ -1818,7 +1818,20 @@ first.)
   `ConnectionSummaryPlus` instead of the contract type; the wave's
   ten recipient strings are in the legacy `i18n/{en,fa}.json`, not
   `d2-extra`; retired `pub.*` keys are still in the catalogs; a TUN
-  the system killed without telling the service would be reused;
+  the system killed without telling the service would be reused
+  *(PH-24d, PARTLY done 2026-12-11, wave 7 L1: the service stamps
+  the TUN descriptor with fstat when it builds it and compares before
+  reuse; a stale one is released and a fresh one built — `TunCheck`,
+  JVM tests. This catches only a descriptor closed inside Daal's own
+  process (an engine shutdown or panic wipe) whose number is then
+  unused or names another kind of file. It does NOT catch the case
+  this item names: every TUN descriptor is an open of /dev/tun, so
+  the stamp is the same for all of them, and an interface the system
+  tears down leaves Daal's descriptor open with the same stamp. Still
+  open (PH-24d-sys): check the interface itself before reuse — its
+  name via ioctl TUNGETIFF on the engine side, compared against the
+  phone's VPN network — and confirm on a phone how a system kill
+  looks)*;
   `src-tauri/src/lib.rs` command bodies are wrapped but not
   re-indented; `go build -tags gomobile ./abi` was already broken
   (`share_gomobile.go`) and still is.
@@ -2954,7 +2967,12 @@ Open:
   one back stack over the webview history; rendered test "the
   per-person QR sheet: Back closes it and the page behind stays
   (PA-25)". Back while connected is still to check on the phone.
-- [ ] **PA-26. A second activity in the same process aborts at start.**
+- [~] **PA-26. A second activity in the same process aborts at start.**
+  *(2026-12-11, wave 7 L1: what Daal itself did twice is now once per
+  process — engine load and start (`BootCell`, `abi.InitOnce`), the
+  protect callback without `ndk_context`. The assertion in tao's
+  `WryActivity.create` is upstream; a phone must show whether it still
+  fires.)*
   Seen once, right after `adb install -r` followed at once by
   `am start`: Android had already restarted the activity, the second
   create hit `ndk-context` (`assertion failed: previous.is_none()`) in
@@ -3511,9 +3529,10 @@ Nothing in this section has been run on a phone.
 - [ ] **RG-12. The desktop shell is still not built here** (PB-23): the
   desktop no-op of `platform_secure_screen` and the plugin's model test
   have not been compiled. The Android target checks clean.
-- [ ] **RG-13. `tools/patch-android-mainactivity.sh` still writes
+- [x] **RG-13. `tools/patch-android-mainactivity.sh` still writes
   `saveToDownloads`.** Only the fallback uses it; drop it once no older
-  build is installed.
+  build is installed. *(2026-12-11, wave 7 L1: dropped from the patch,
+  its keep rule and the Rust fallback.)*
 - [ ] **RG-14. Right after a restore the relay address is empty**, so
   the first check fails with "address missing" until the address step
   is done. The card says the relay could not be checked; whether it
@@ -4024,6 +4043,34 @@ known limits are in `core/trust/owner_repair.go`.
   - Nothing app-side survives a real force-stop (`am force-stop`,
     Settings > Force stop). To test B, reinstall the WebView APK
     (`pm install -r`), not `am force-stop`.
+
+  *Done in code 2026-12-11 (wave 7 lane L1), not seen on a phone:*
+  - A: `BootCell` in `daal-desktop-core/src/engine_boot.rs` loads and
+    starts the engine once per process; `run()` and the new JNI
+    `DaalCoreBridge.ensureEngine` share it, and every service start asks
+    it first. Go `abi.InitOnce` keeps the running Core on a second
+    `engine_init`. The JavaVM is cached for `protect_trampoline`. The
+    vault profile is gone (owner), so there is no `.use_vault` case.
+    `Engine::panic_wipe` marks the engine not ready, so a wiped engine
+    is started again by the next `ensureEngine`.
+  - B: `StayOn` (pure, JVM tables) decides; `StayOnStore` keeps the
+    flag; `StayOnReceiver` (boot, update) and `StayOnJob` (15 min,
+    persisted) restart via `ACTION_RESTORE` or post one "Off. Tap to
+    connect." notification. An unattended first start keeps holding
+    while searching can help and gives up on a give-up verdict; a
+    reconnect during a session holds whatever the verdict, and a busy
+    store (`store_unreadable`) is not a give-up verdict. When a tap
+    could not connect (no VPN permission, or after a give-up) the
+    notification says only "Off." and its tap opens Daal. A panic wipe
+    forgets the flag, the job and the notification natively
+    (`StayOnStore.forget`, plugin `stayOnForget`, called by the shell's
+    `panic_wipe`; check-plumbing rule 6 checks plugin call names). The
+    release script's `stay-on` manifest check covers the parts.
+  - D, native half: `vpnStatus.always_on`, `openVpnSettings`,
+    `openBatterySettings` (battery exemption, owner 2026-12-11). The
+    screen half is lane L5's.
+  - Left: compile on the Android target, and a phone (WebView
+    reinstall on the Sony, Always-on, the battery dialog).
 
 - F18 (resilience; relay, so relay-v1.7.1). A standby address stops
   answering on the box while Hetzner still has it attached. Seen

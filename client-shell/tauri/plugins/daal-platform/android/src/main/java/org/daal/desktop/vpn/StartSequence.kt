@@ -53,8 +53,38 @@ class StartSequence(private val host: Host) {
     HOLDING,
   }
 
+  /** Who asked for a start (F17). */
+  enum class Origin {
+    /** The person: Connect, or a tap on the "off" notification. */
+    PERSON,
+
+    /** Android: Always-on VPN, a start at boot that comes with it, or a sticky restart. */
+    SYSTEM,
+
+    /** Daal itself after a kill: the boot / app-update receiver or the watchdog job. */
+    RESTORE,
+  }
+
+  /**
+   * The engine's verdict when the last [runAuto] ended with nothing
+   * connected; null when it ended otherwise or the engine could not be
+   * asked. The service reads it to decide whether the wish to be
+   * connected still stands (StayOn.afterDown).
+   */
+  var downVerdict: String? = null
+    private set
+
   /** Everything the sequence needs from the service and the engine. */
   interface Host {
+    /**
+     * Load and start the engine if this process has not
+     * (DaalCoreBridge.ensureEngine): 0 = ready, 1 = loaded but not
+     * started, -1 = cannot be loaded. A start by the system or a restore
+     * may come before any activity ever ran. The default is for fakes
+     * that model an engine that is already up.
+     */
+    fun ensureEngine(): Int = 0
+
     /** A stop or a newer start has been requested since this one. */
     fun superseded(): Boolean
 
@@ -125,7 +155,13 @@ class StartSequence(private val host: Host) {
   }
 
   fun run(routeId: String): Outcome {
-    host.log("begin route=$routeId tun_held=${host.tunHeld()} last_good=${host.lastGood() ?: "-"}")
+    // Before anything asks the engine: in a process the activity never
+    // ran in, it is not loaded yet. A no-op when it is up. What it
+    // answers is not acted on here: a route picked by hand is a
+    // person's, and the steps below fail on their own, with the reason
+    // the page shows.
+    val boot = host.ensureEngine()
+    host.log("begin route=$routeId boot=$boot tun_held=${host.tunHeld()} last_good=${host.lastGood() ?: "-"}")
     if (host.superseded()) {
       host.log("superseded before it began")
       return Outcome.SUPERSEDED
@@ -210,10 +246,23 @@ class StartSequence(private val host: Host) {
    * @param reconnect the service is asking again by itself, after the
    *   engine ran out of routes while the person was connected. False
    *   when a person (or the system, for always-on VPN) asked.
+   * @param origin who asked (F17). A start by the system or a restore
+   *   that finds no route keeps the TUN closed and is retried, like a
+   *   [reconnect]: nobody is watching, and letting go would put the
+   *   phone's traffic on the open network without a word. On such a
+   *   first start, a verdict after which searching cannot help
+   *   (StayOn.givesUp) lets go; a [reconnect] holds whatever the
+   *   verdict.
    */
-  fun runAuto(reconnect: Boolean = false): Outcome {
+  fun runAuto(reconnect: Boolean = false, origin: Origin = Origin.PERSON): Outcome {
+    downVerdict = null
+    // First: in a process started by Android (Always-on VPN, boot, the
+    // watchdog, a restart after a kill) no activity has loaded the
+    // engine. A no-op when it is up.
+    val boot = host.ensureEngine()
     host.log(
-      "begin auto reconnect=$reconnect tun_held=${host.tunHeld()} last_good=${host.lastGood() ?: "-"}",
+      "begin auto reconnect=$reconnect origin=$origin boot=$boot tun_held=${host.tunHeld()} " +
+        "last_good=${host.lastGood() ?: "-"}",
     )
     if (host.superseded()) {
       host.log("auto superseded before it began")
@@ -224,6 +273,15 @@ class StartSequence(private val host: Host) {
     // reason the person is not connected, and stays until a route is up
     // or this attempt writes its own.
     if (!reconnect) host.note(null)
+
+    // An engine that could not be loaded or started cannot choose a
+    // route, and no TUN is built for it: a TUN nobody reads from would
+    // only cut the phone off.
+    if (boot != 0 && !host.tunHeld()) {
+      host.log("auto: the engine is not ready (boot=$boot); nothing was built")
+      host.teardown("auto: the engine is not ready; nothing was built")
+      return Outcome.DOWN
+    }
 
     val protectRc = host.registerProtect()
 
@@ -308,11 +366,18 @@ class StartSequence(private val host: Host) {
     }
     // Nothing is connected. The verdict is what the person is told.
     host.note(SwitchPolicy.describeAutoFailure(null, verdict))
-    if (reconnect && res != null) {
+    // A reconnect holds whatever the verdict, as it always did: the
+    // person was connected and nobody is watching. A first start by the
+    // system or a restore holds too, unless the verdict says searching
+    // again cannot help (StayOn.givesUp): then it lets go, the wish
+    // ends and the person is told once (owner decision, 2026-12-11).
+    val holds = res != null && (reconnect || (origin != Origin.PERSON && !StayOn.givesUp(verdict)))
+    if (holds) {
       host.hold(verdict)
       host.log("auto: still no route; keeping the TUN closed and trying again later")
       return Outcome.HOLDING
     }
+    if (res != null) downVerdict = verdict
     host.teardown("auto found no route that carries (verdict=$verdict)")
     return Outcome.DOWN
   }

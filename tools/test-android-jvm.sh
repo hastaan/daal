@@ -10,7 +10,8 @@
 # vpn/ResolverGateTest.kt covers), plus the back answer, the screen-capture flag
 # (vpn/SecureScreen.kt, PB-20), the saved-file name (vpn/SavedName.kt,
 # PB-3) and which shared or opened files Daal takes (vpn/OpenedIntent.kt,
-# "Open with Daal" / "Share to Daal").
+# "Open with Daal" / "Share to Daal"), and keeping the tunnel on after a
+# kill (vpn/StayOn.kt: the wanted flag, the watchdog, TunCheck; F17).
 # Until this script existed nothing ran those tests: the Gradle task
 # (`:tauri-plugin-daal-platform:testDebugUnitTest`) needs the generated
 # Android project, the Android SDK and a junit download, none of which
@@ -31,8 +32,12 @@
 #
 # Exit codes:
 #   0   every test passed
-#   1   a test failed, or the sources did not compile
-#   77  SKIPPED — a tool is missing. NOT a pass: nothing was tested.
+#   1   a test failed, or the sources did not compile; also a missing
+#       tool in a gate run (CI, or the pre-push hook's DAAL_GATE=1):
+#       there a skip would leave the gate green with nothing tested
+#       (GATE-JVM-77)
+#   77  SKIPPED — a tool is missing, outside a gate run. NOT a pass:
+#       nothing was tested.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,7 +46,7 @@ MAIN="$SRC/main/java/org/daal/desktop/vpn"
 TEST="$SRC/test/java/org/daal/desktop/vpn"
 
 # Pure sources only. A file that imports android.* does not belong here.
-SOURCES=("$MAIN/SwitchPolicy.kt" "$MAIN/StartSequence.kt" "$MAIN/NetworkWatch.kt" "$MAIN/BackAnswer.kt" "$MAIN/SecureScreen.kt" "$MAIN/SavedName.kt" "$MAIN/OpenedIntent.kt")
+SOURCES=("$MAIN/SwitchPolicy.kt" "$MAIN/StartSequence.kt" "$MAIN/StayOn.kt" "$MAIN/NetworkWatch.kt" "$MAIN/BackAnswer.kt" "$MAIN/SecureScreen.kt" "$MAIN/SavedName.kt" "$MAIN/OpenedIntent.kt")
 TESTS=()
 CLASSES=()
 for f in "$TEST"/*Test.kt; do
@@ -60,9 +65,16 @@ for f in "${SOURCES[@]}"; do
   fi
 done
 
+# A gate run, as ./daal's is_gate_run says: CI, or the pre-push hook.
+is_gate_run() { [[ -n "${CI:-}" || "${DAAL_GATE:-0}" == "1" ]]; }
+
 skip() {
   echo "test-android-jvm: SKIPPED — $1" >&2
   echo "test-android-jvm: the Android service's switch/cancel tests did NOT run. This is not a pass." >&2
+  if is_gate_run; then
+    echo "test-android-jvm: a gate run needs these tests; failing (GATE-JVM-77)" >&2
+    exit 1
+  fi
   exit 77
 }
 

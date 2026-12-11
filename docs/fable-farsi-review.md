@@ -29,3 +29,8 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - pub.setup.recover.also_yours: draft, needs Fable review (PA-2)
 - pub.rotate.next.e_custody_locked: draft, needs Fable review (LOCKED-ONE-FORM: now the same sentence as pub.fail.locked)
 - pub.setup.recover.why.custody_locked: draft, needs Fable review (LOCKED-ONE-FORM)
+
+## Wave 7, lane L1 (Android strings, not the catalogs)
+
+- daal_vpn_note_off (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Android stopped Daal and it could not start again; English "Off. Tap to connect.", written without an imperative)
+- daal_vpn_note_off_open (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Daal is off and a tap opens the app instead of connecting: no VPN permission, or nothing to connect with; English "Off.")

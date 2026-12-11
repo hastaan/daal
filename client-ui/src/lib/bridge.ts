@@ -213,12 +213,11 @@ export interface DiagnosticsBlob {
     skipped_families?: SkippedFamilyRow[];
     // Phase 2C: hashed network ID. Never the raw SSID/carrier.
     current_network_id?: string;
-    // Phase 2D: PIN-vault state and lifeline-strict markers. The
-    // `storage_profile` label is behavioural ("vault" =
-    // PIN-encrypted on-disk identity, "keystore" = platform
-    // keystore); it is intentionally NOT a user-class label.
+    // Phase 2D markers. There is no PIN vault any more
+    // (VAULT-shell-rest): the engine always reports unlocked and
+    // the one profile, "keystore".
     secrets_unlocked?: boolean;
-    storage_profile?: 'vault' | 'keystore' | string;
+    storage_profile?: 'keystore' | string;
     lifeline_strict_active_since?: string;
     session_allows_bulk_capable?: boolean;
     // Which data plane the loaded engine binary links: "singbox" (real —

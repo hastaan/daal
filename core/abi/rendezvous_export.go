@@ -47,7 +47,6 @@ func engine_set_rendezvous_priority(priorityJSON *C.char) C.int {
 //
 //	 0 success
 //	-1 engine not initialised
-//	-2 storage profile is "vault" — push is rejected
 //
 // See specs/push-rendezvous-v1.md.
 

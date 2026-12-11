@@ -1259,6 +1259,15 @@ impl Engine {
     pub fn panic_wipe(&self) -> Result<()> {
         self.ensure_ready()?;
         let rc = (self.panic_wipe)();
+        // The wipe shuts the Core down before it deletes the state, so
+        // there is no Core afterwards whatever rc says. Not ready from
+        // here on: before this the shell still believed the engine
+        // ready, so the next call (or the next ensure_engine, which then
+        // skipped init) reached `abi.mustCore` with no Core and aborted
+        // the process. Set before `failed`, which would otherwise ask
+        // the gone Core for its diagnostics.
+        self.ready.store(false, Ordering::SeqCst);
+        *self.start_error.lock().unwrap_or_else(|p| p.into_inner()) = Some("the engine was wiped".to_string());
         if rc != 0 {
             return Err(self.failed("engine_panic_wipe", rc as i32));
         }

@@ -1,7 +1,6 @@
 package abi
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -114,24 +113,6 @@ func TestMasqueOverrideSurvivesSessionEpoch(t *testing.T) {
 
 	if got := MasqueSubmodeOverride(); got != "masque_h2_connect" {
 		t.Errorf("override after re-init: got %q want masque_h2_connect", got)
-	}
-}
-
-// TestMasqueOverride_AcceptedInVaultProfile — unlike 3B's push
-// opt-in, the MASQUE override has no FCM/APNS surface and so
-// is accepted in BOTH the keystore and vault storage profiles.
-func TestMasqueOverride_AcceptedInVaultProfile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(dir+"/.use_vault", []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Init(dir, "warn"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { Shutdown() })
-
-	if rc := SetMasqueSubmodeOverride("masque_lifeline"); rc != 0 {
-		t.Errorf("vault profile must accept masque override; got %d", rc)
 	}
 }
 
