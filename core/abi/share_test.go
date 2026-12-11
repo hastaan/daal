@@ -3,11 +3,13 @@ package abi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestShareEndToEnd_LANRoundTrip(t *testing.T) {
@@ -242,19 +244,35 @@ func TestURIImport_TwoLinksInOneSecondAreTwoRoutes(t *testing.T) {
 		}
 		return out
 	}
-	before := len(pasted())
-	for _, l := range []string{
-		"vless://uuid-b@example.com:443?security=reality&pbk=" + pbk + "&sid=01#b",
-		"vless://uuid-c@example.com:443?security=reality&pbk=" + pbk + "&sid=01#c",
-		"vless://uuid-c@example.com:443?security=reality&pbk=" + pbk + "&sid=01#c",
-	} {
-		if _, err := URIImport(l); err != nil {
-			t.Fatal(err)
+	// The id carries the paste's second, so the three pastes must land
+	// in one second. Start each try just after a second turns, and try
+	// again with fresh links if a slow run (-race) still crossed one.
+	for try := 0; try < 3; try++ {
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second + 20*time.Millisecond)))
+		before := pasted()
+		b := fmt.Sprintf("vless://uuid-b%d@example.com:443?security=reality&pbk=%s&sid=01#b", try, pbk)
+		c := fmt.Sprintf("vless://uuid-c%d@example.com:443?security=reality&pbk=%s&sid=01#c", try, pbk)
+		for _, l := range []string{b, c, c} {
+			if _, err := URIImport(l); err != nil {
+				t.Fatal(err)
+			}
 		}
+		after := pasted()
+		seconds := map[string]bool{}
+		for id := range after {
+			if !before[id] {
+				seconds[strings.Split(id, "-")[1]] = true
+			}
+		}
+		if len(seconds) > 1 {
+			continue // the pastes crossed a second: the repeat is a new id by design
+		}
+		if len(after) != len(before)+2 {
+			t.Fatalf("pasted routes = %d, want %d (two new, the repeat deduped): %v", len(after), len(before)+2, after)
+		}
+		return
 	}
-	if got := len(pasted()); got != before+2 {
-		t.Fatalf("pasted routes = %d, want %d (two new, the repeat deduped): %v", got, before+2, pasted())
-	}
+	t.Fatal("three tries each crossed a second boundary")
 }
 
 // A capitalised scheme (a phone keyboard, a messenger) is the same link.
