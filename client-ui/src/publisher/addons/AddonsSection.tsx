@@ -70,6 +70,10 @@ export interface AddonsSectionProps {
      *  count line takes its number from the same helper as the address
      *  sheet (noteCover `notePeopleCount`). 0 when not known. */
     people?: number;
+    /** F12: the relay itself changed (the standby switch moved it to a
+     *  new address, and the files were signed again): the page reads the
+     *  relay and its files again. */
+    onRelayChanged?: () => void;
 }
 
 /** What a row is doing now, beyond what the ledger says. */
@@ -158,6 +162,7 @@ export function AddonsSection({
     onNewFiles,
     everyoneFile = false,
     people = 0,
+    onRelayChanged,
 }: AddonsSectionProps) {
     const [rows, setRows] = useState<AddonRow[]>([]);
     const [generation, setGeneration] = useState(0);
@@ -316,6 +321,8 @@ export function AddonsSection({
         // the answer (S3): no read before the switch.
         const r = await code.run(async () => Addons.standbyPromote({ operator_id: operatorId }));
         reload();
+        // F12: the Server fold and the file time come from the page.
+        if (r) onRelayChanged?.();
         // What the switch could not tell apps is said on the code sheet,
         // not thrown away (S-17).
         if (r)
@@ -591,7 +598,9 @@ function ProtectRow({
 }) {
     const titleId = `addon-${copy.kind}-title`;
     const busy = phase.k === 'running' || phase.k === 'stopping';
-    const checked = phase.k === 'running' || (phase.k !== 'stopping' && row != null);
+    // F8: the relay runs on the promoted standby's address: the switch
+    // stays on, and cannot be turned off from here.
+    const checked = phase.k === 'running' || (phase.k !== 'stopping' && (row != null || inUse));
     // The same words on or off: the cost never loses its "+ VAT".
     const cost = t(copy.costKey);
     // Rows that cost money keep their cost on the «On» line too; a free
@@ -651,7 +660,7 @@ function ProtectRow({
                 <Toggle
                     checked={checked}
                     onChange={onToggle}
-                    disabled={disabled || busy}
+                    disabled={disabled || busy || (inUse && row == null)}
                     ariaLabel={t(copy.titleKey)}
                     dataButton={`addon-${copy.kind}-toggle`}
                 />

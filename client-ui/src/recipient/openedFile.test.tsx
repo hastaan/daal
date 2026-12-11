@@ -144,6 +144,29 @@ describe('files handed to Daal', () => {
         expect(opened).toEqual(['/staging/first.sbp', '/staging/second.sbp', '/staging/third.sbp']);
     });
 
+    it('files still waiting when the page goes away are released (RELEASE-UNMOUNT-TEST)', async () => {
+        _resetOpenedFile();
+        released.length = 0;
+        const { useOpenedFileSheet } = await import('./openedFile');
+        let api: ReturnType<typeof useOpenedFileSheet> | null = null;
+        const shown: string[] = [];
+        function Page() {
+            api = useOpenedFileSheet(true, (p) => shown.push(p));
+            return <div />;
+        }
+        const m = await rig.mount(<Page />);
+        await React.act(async () => _deliverOpenedFile('/staging/opened/shown.sbp'));
+        api!.setInProgress(true);
+        await React.act(async () => _deliverOpenedFile('/staging/opened/wait-1.sbp'));
+        await React.act(async () => _deliverOpenedFile('/staging/opened/wait-2.sbpx'));
+        expect(shown).toEqual(['/staging/opened/shown.sbp']);
+        expect(released).toEqual([]);
+        await m.unmount();
+        await rig.settle();
+        // The two nobody will show; the one on screen is its page's to release.
+        expect(released).toEqual(['/staging/opened/wait-1.sbp', '/staging/opened/wait-2.sbpx']);
+    });
+
     it('an older shell without the command or the event: nothing arrives, nothing throws', async () => {
         vi.resetModules();
         commandExists = false;

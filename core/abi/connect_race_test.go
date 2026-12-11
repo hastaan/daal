@@ -1126,3 +1126,90 @@ func TestDeriveAuto_SideOnlyCarriedAndRacePartners(t *testing.T) {
 		}
 	}
 }
+
+// MP-34: the hourly side-probe allowance a network has spent is kept in
+// its record, so an engine restart does not hand it a fresh one. Each
+// probe counts until an hour after the latest moment it can have
+// started (the end of its hour bucket, or the restart).
+func TestRace_SideProbeAllowanceSurvivesARestart(t *testing.T) {
+	at := time.Date(2026, 12, 11, 10, 20, 0, 0, time.UTC)
+	setClock(t, at)
+	dir := t.TempDir()
+	start := func() *Core {
+		t.Helper()
+		if err := Init(dir, "warn"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NetworkChanged("wifi", "", "home"); err != nil {
+			t.Fatal(err)
+		}
+		return mustCore()
+	}
+	spent := func(c *Core) int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.sideSpentLocked(activeNetworkID(), nowUTC()))
+	}
+
+	c := start()
+	c.mu.Lock()
+	c.sideNoteLocked("a", "b", "c", "d", "e", "f", "g", "h")
+	c.ladderNoteLocked()
+	c.mu.Unlock()
+	home := activeNetworkID()
+	_ = Shutdown()
+
+	// Ten minutes later the engine starts again on the same network.
+	clockOverride.Store(at.Add(10 * time.Minute).Unix())
+	c = start()
+	t.Cleanup(func() { _ = Shutdown() })
+	if got := spent(c); got != 9 {
+		t.Fatalf("after a restart the network has spent %d side probes, want 9", got)
+	}
+	c.mu.Lock()
+	ok3, ok4 := c.sideCountOKLocked(sideProbesPerHour-9), c.sideCountOKLocked(sideProbesPerHour-8)
+	c.mu.Unlock()
+	if !ok3 || ok4 {
+		t.Fatalf("allowance after a restart: %d more fit=%t, %d more fit=%t", sideProbesPerHour-9, ok3, sideProbesPerHour-8, ok4)
+	}
+
+	// Another network has its own allowance, and coming back keeps this one.
+	if _, err := NetworkChanged("wifi", "", "cafe"); err != nil {
+		t.Fatal(err)
+	}
+	if got := spent(c); got != 0 {
+		t.Fatalf("another network starts with %d spent", got)
+	}
+	if _, err := NetworkChanged("wifi", "", "home"); err != nil {
+		t.Fatal(err)
+	}
+	if activeNetworkID() != home || spent(c) != 9 {
+		t.Fatalf("back home: %d spent", spent(c))
+	}
+
+	// The probes were placed at the restart (10:30), the latest they can
+	// have started: still counted at 11:25, gone at 11:31.
+	clockOverride.Store(at.Add(65 * time.Minute).Unix())
+	if got := spent(c); got != 9 {
+		t.Fatalf("at 11:25 %d spent, want 9", got)
+	}
+	clockOverride.Store(at.Add(71 * time.Minute).Unix())
+	if got := spent(c); got != 0 {
+		t.Fatalf("at 11:31 %d spent, want 0", got)
+	}
+
+	// A restart now cannot tell when in the 10:00 hour they started, so
+	// they count until 11:59:59 (Shutdown clears the test clock).
+	restartAt := func(d time.Duration) int {
+		t.Helper()
+		_ = Shutdown()
+		clockOverride.Store(at.Add(d).Unix())
+		return spent(start())
+	}
+	if got := restartAt(71 * time.Minute); got != 9 {
+		t.Fatalf("a restart at 11:31 found %d spent, want 9 (the end of their hour)", got)
+	}
+	if got := restartAt(100 * time.Minute); got != 0 {
+		t.Fatalf("a restart at 12:00 brought back %d", got)
+	}
+}

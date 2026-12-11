@@ -417,6 +417,9 @@ export interface OperatorSummary {
      *  this to show which address the relay is on and to refuse a
      *  re-attach of the same one. */
     floating_ip_id: string;
+    /** F20: the server's own IPv4 after a switch or move made
+     *  `public_ip` a reserved address. Absent or "" from older records. */
+    server_ipv4?: string;
     /** Whether this relay's provider adapter can reserve an address by
      *  itself (Hetzner can; adapters that only attach an operator-owned
      *  one cannot). This is what decides whether "leave it empty" is an
@@ -496,6 +499,9 @@ export interface KeptAddressSummary {
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */
     failed?: boolean;
+    /** KEPT-ID-CHECK: the hosting company names another address for
+     *  this id. No give-back is offered. */
+    mismatch?: boolean;
 }
 
 /**
@@ -1029,6 +1035,8 @@ export interface AddressOutcome {
     ip: string;
     released: boolean;
     code: 'released' | 'not_daal' | 'still_attached' | 'release_failed' | 'in_use';
+    /** Raw provider text (F20: shown under Details only). */
+    error?: string;
 }
 
 /** PA-1: giving back one address left reserved on a live relay.
@@ -1037,7 +1045,7 @@ export interface ReleaseAddressResult {
     address: string;
     /** `detached_only`: a kept address the person reserved themselves;
      *  the relay dropped it and it stays in their account. */
-    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed' | 'detached_only';
+    code: 'released' | 'in_use' | 'not_daal' | 'still_attached' | 'release_failed' | 'detached_only' | 'address_mismatch';
     /** The hosting company's own words on a failure. Details only. */
     error?: string;
     /** What the relay row still lists as costing money afterwards. */
@@ -1377,6 +1385,19 @@ export interface RelayHealth {
     /** M-NO-UPGRADE. The relay runs older relay software than a new
      *  relay would get. Null when not known. */
     relay_older?: boolean | null;
+    /** F19. One address dead while the relay answers on another:
+     *  `in_use_dead` (the address people dial), `in_use_wrong_server`
+     *  (another server answers on it) or `standby_dead`. Absent
+     *  or '' from an older shell. */
+    address_problem?: '' | 'in_use_dead' | 'in_use_wrong_server' | 'standby_dead';
+    /** The address `in_use_dead` / `in_use_wrong_server` names. Never
+     *  the standby's. */
+    dead_address?: string | null;
+    /** F19/F18. One state per address, for Details. */
+    addresses?: { ip: string; role: string; mgmt: string; data: string }[];
+    /** W3-11. The relay can bind an address (an address change needs
+     *  it). Null or absent: not known. */
+    can_bind_address?: boolean | null;
 }
 
 // ---- After a restore (PB-1 / PB-2) ----
@@ -2099,9 +2120,11 @@ export const Wizard = {
     setHelloName: (operator_id: number, on: boolean) =>
         invoke<HelloNameSet>('wizard_set_hello_name', { operatorId: operator_id, on }),
     /** D3. Rust returns a cached result younger than 10 minutes unless
-     *  `force` is true. Read-only. */
-    relayHealth: (operator_id: number, force: boolean) =>
-        invoke<RelayHealth>('wizard_relay_health', { operatorId: operator_id, force }),
+     *  `force` is true. Read-only. `probeStandby` is for the "Check now"
+     *  press ONLY (F19: a sealed standby is never contacted by an
+     *  automatic or forced re-check). */
+    relayHealth: (operator_id: number, force: boolean, probeStandby = false) =>
+        invoke<RelayHealth>('wizard_relay_health', { operatorId: operator_id, force, probeStandby }),
     /** PA-1. Give back ONE address left reserved on a live relay. Never
      *  touches the server: an address that is in use, attached, or not
      *  Daal's is kept and said so. */

@@ -10,6 +10,8 @@ export type RefreshOutcome =
     | 'unchanged'
     | 'unreachable'
     | 'rejected'
+    /** A signed answer was refused only for the phone's date (CLOCK-REASON). */
+    | 'clock'
     | 'tunnel_required'
     | 'rate_limited'
     | 'no_endpoints'
@@ -28,6 +30,7 @@ const KNOWN: ReadonlySet<string> = new Set([
     'unchanged',
     'unreachable',
     'rejected',
+    'clock',
     'tunnel_required',
     'rate_limited',
     'no_endpoints',
@@ -66,13 +69,19 @@ export async function checkForNewAddress(relayPackId = ''): Promise<RefreshAnswe
     }
 }
 
-/** The i18n key and toast tone for an answer. */
+/** How long the answer stays (F14): the default 3.5 s toast was gone
+ *  before a person looking away during a ~12 s walk looked back. */
+export const ANSWER_TOAST_MS = 8000;
+
+/** The i18n key and toast tone for an answer. "No new address" carries
+ *  the time it was said ({time}), so a line seen late is not mistaken
+ *  for a new answer. */
 export function refreshMessage(a: RefreshAnswer): { key: string; tone: 'good' | 'neutral' | 'bad' } {
     switch (a.outcome) {
         case 'updated':
             return { key: 'files.refresh.updated', tone: 'good' };
         case 'unchanged':
-            return { key: 'files.refresh.unchanged', tone: 'neutral' };
+            return { key: 'files.refresh.unchanged_at', tone: 'neutral' };
         case 'tunnel_required':
             return { key: 'files.refresh.while_connected', tone: 'neutral' };
         case 'rate_limited':
@@ -85,6 +94,8 @@ export function refreshMessage(a: RefreshAnswer): { key: string; tone: 'good' | 
             return { key: 'files.check.cancelled', tone: 'neutral' };
         case 'rejected':
             return { key: 'files.refresh.rejected', tone: 'bad' };
+        case 'clock':
+            return { key: 'files.refresh.clock', tone: 'bad' };
         case 'unreachable':
             return { key: 'files.refresh.unreachable', tone: 'bad' };
         default:

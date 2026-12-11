@@ -837,7 +837,7 @@ func monthlyToHourly(monthly float64) float64 {
 const auditPointer = "To see exactly what is left on your cloud account " +
 	"— and what can safely be removed — run `daal-deploy account-audit --provider vultr --token-file <token>`; " +
 	"it needs no record and never deletes anything. In the app this is the " +
-	"\"See what is left on my account\" button on the relay's danger zone."
+	"\"Check my account\" button on the relay's danger zone."
 
 // removeCommand renders the exact call that removes one leftover
 // resource. It is printed verbatim into warnings and errors, because

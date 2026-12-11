@@ -1,0 +1,40 @@
+{
+  "identity_version": 1,
+  "reality_public_key": "Ck9nvVEcYnAlUUlBl9dqfKvyEpqTFDTjHmwPmLnKvVM",
+  "tls_cert_sha256": "q83vEjRWeJq83vEjRWeJq83vEjRWeJq83vEjRWeJq80=",
+  "cover_sni": "www.example.com",
+  "ss_method": "2022-blake3-aes-128-gcm",
+  "ss_server_key_sha256": "ef90209ad8164d3e2e62db376706e9e44c792dd77ea483374f00ce9b3a8e1525",
+  "families": [
+    {
+      "family": "naive",
+      "port": 8444,
+      "listening": true
+    },
+    {
+      "family": "vless-reality",
+      "port": 443,
+      "listening": true
+    }
+  ],
+  "pending_families": [],
+  "generated_at_unix": 1765432200,
+  "relay_release": "relay-v1.7.1",
+  "site_name": "quietmaple.net",
+  "tls_cert_not_after_unix": 1772000000,
+  "renews_cert": true,
+  "bound_addresses": [
+    {
+      "ip": "5.161.0.1",
+      "on_interface": true,
+      "accepts_locally": true,
+      "lost_count": 2,
+      "restored_count": 1,
+      "last_lost_unix": 1765430000,
+      "last_restored_unix": 1765420000,
+      "last_error": "fixture: add refused",
+      "networkd_keep": "loaded"
+    }
+  ],
+  "networkd_started_unix": 1765429990
+}

@@ -1,8 +1,11 @@
 # Key Vault V1 — Argon2id PIN-derived AES-GCM seal
 
-**Status:** Locked at Phase 2D.
+**Status:** Retired 2026-12-11 (VAULT-shell-rest, F17). No build ever
+switched the vault profile on; the engine now has one storage profile and
+`engine_unlock_secrets` always returns -2. `core/keyvault/` was deleted.
+Kept as history.
 
-**Implementation:** `core/keyvault/`.
+**Implementation (removed):** `core/keyvault/`.
 
 **Related:** `routestore-v1.md`, `engine-abi-v1.md`,
 `network-memory-v1.md`, `lifeline-mode-v1.md`.

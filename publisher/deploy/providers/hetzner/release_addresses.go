@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 
 	"daal/publisher/deploy/provider"
+
+	"github.com/hetznercloud/hcloud-go/v2/hcloud"
 )
 
 var _ provider.AddressReleaser = (*Provider)(nil)
@@ -39,7 +42,7 @@ func (p *Provider) ReleaseRelayAddresses(ctx context.Context, rec *provider.Oper
 			o.Error = "attached to server " + f.ServerID
 		default:
 			if err := p.c.FloatingIPDelete(ctx, f.ID); err != nil {
-				o.Code, o.Error = provider.AddrReleaseFailed, err.Error()
+				o.Code, o.Error = provider.AddrReleaseFailed, plainReleaseError(err)
 			} else {
 				o.Code, o.Released = provider.AddrReleased, true
 			}
@@ -76,6 +79,48 @@ func (p *Provider) ReleaseRelayAddresses(ctx context.Context, rec *provider.Oper
 		release(f)
 	}
 	return out
+}
+
+// plainReleaseError puts a plain reason in front of the provider's text
+// for a delete that was refused because the address was still busy
+// (F20), keeping the raw error after it for Details.
+func plainReleaseError(err error) string {
+	if hcloud.IsError(err, hcloud.ErrorCodeLocked) || hcloud.IsError(err, hcloud.ErrorCodeConflict) ||
+		strings.Contains(err.Error(), "(locked)") {
+		if strings.HasPrefix(err.Error(), "the hosting company was still busy") {
+			return err.Error() + "; try again in a minute"
+		}
+		return "the hosting company was still busy with this address (locked); try again in a minute: " + err.Error()
+	}
+	return err.Error()
+}
+
+var _ provider.AddressLister = (*Provider)(nil)
+
+// RelayAddresses lists the addresses Hetzner routes to rec's server
+// (F19): its own IPv4 and every floating IP attached to it. Read-only.
+func (p *Provider) RelayAddresses(ctx context.Context, rec *provider.OperatorRecord) ([]net.IP, error) {
+	if rec == nil || rec.ServerID == "" {
+		return nil, errors.New("hetzner: record names no server")
+	}
+	srv, err := p.c.ServerByID(ctx, rec.ServerID)
+	if err != nil {
+		return nil, fmt.Errorf("hetzner: read server: %w", err)
+	}
+	var out []net.IP
+	if len(srv.PublicIP) > 0 {
+		out = append(out, srv.PublicIP)
+	}
+	fips, err := p.c.FloatingIPList(ctx)
+	if err != nil {
+		return out, fmt.Errorf("hetzner: list floating ips: %w", err)
+	}
+	for _, f := range fips {
+		if f != nil && f.ServerID == rec.ServerID && len(f.IP) > 0 {
+			out = append(out, f.IP)
+		}
+	}
+	return out, nil
 }
 
 var _ provider.ServerStater = (*Provider)(nil)
@@ -168,7 +213,7 @@ func (p *Provider) ReleaseOneAddress(ctx context.Context, rec *provider.Operator
 		o.Error = "attached to server " + f.ServerID
 	default:
 		if err := p.c.FloatingIPDelete(ctx, f.ID); err != nil {
-			o.Code, o.Error = provider.AddrReleaseFailed, err.Error()
+			o.Code, o.Error = provider.AddrReleaseFailed, plainReleaseError(err)
 		} else {
 			o.Code, o.Released = provider.AddrReleased, true
 		}

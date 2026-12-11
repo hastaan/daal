@@ -31,22 +31,24 @@ plugins/daal-platform/
 │   └── models.rs             # request/response shapes
 ├── permissions/
 │   └── default.toml          # default capability set
-├── android/
-│   ├── build.gradle.kts      # Android lib module
-│   ├── proguard-rules.pro    # internal R8 rules
-│   ├── consumer-rules.pro    # forwarded to host app's R8
-│   ├── settings.gradle       # pulls :tauri-android via .tauri/
-│   └── src/main/
-│       ├── AndroidManifest.xml          # merges VPN <service> + perms into host
-│       └── java/org/daal/desktop/
-│           ├── platform/
-│           │   ├── DaalPlatformPlugin.kt   # @TauriPlugin entry point
-│           │   └── DaalCoreBridge.kt       # JNI surface → libdaalcore.so
-│           └── vpn/
-│               └── DaalVpnService.kt       # VpnService lifecycle
-└── ios/
-    └── PacketTunnelProvider.swift          # preserved from client-ios; not yet wired
+└── android/
+    ├── build.gradle.kts      # Android lib module
+    ├── proguard-rules.pro    # internal R8 rules
+    ├── consumer-rules.pro    # forwarded to host app's R8
+    ├── settings.gradle       # pulls :tauri-android via .tauri/
+    └── src/main/
+        ├── AndroidManifest.xml          # merges VPN <service> + perms into host
+        └── java/org/daal/desktop/
+            ├── platform/
+            │   ├── DaalPlatformPlugin.kt   # @TauriPlugin entry point
+            │   └── DaalCoreBridge.kt       # JNI surface → libdaalcore.so
+            └── vpn/
+                └── DaalVpnService.kt       # VpnService lifecycle
 ```
+
+There is no iOS half. The orphaned `ios/PacketTunnelProvider.swift`
+(preserved from a client-ios project that is not in this repository, and
+never wired to any target) was deleted in wave 7; git history keeps it.
 
 ## How the lifecycle flows
 

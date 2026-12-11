@@ -180,7 +180,8 @@ answer arrives with a rationale attached. These two are the gate.
     correctly flagged — or ship 5-of-9 and make the absence explicit in the
     explanation rather than indistinguishable from "probed and negative".
     Size: `wave`.
-  - [ ] **B2-d. netmem snapshots are written only on a network CHANGE.**
+  - [x] **B2-d. netmem snapshots are written only on a network CHANGE.**
+    *Done 2026-12-11, wave 7 L5e: the RouteHealth write is deleted (nothing read it; `routes.cooldown_until` holds the cooldown); the "only on a change" half stays as B2-a left it. The text below is the original entry.*
     `abi.captureAndPersist` runs from `NetworkChanged` and nowhere else —
     there is no periodic write and none on `Shutdown` — so the common path
     (app killed on the same network, which on Android is constant) loses
@@ -221,7 +222,8 @@ answer arrives with a rationale attached. These two are the gate.
   engine would leave `Rank` still deciding on zeros. Size: `1d` + hardware to
   assert on. **Selection wants this**: consumption is the only "am I about to
   burn this route" input the ranker has.
-- [ ] **B5. The 3B/3C per-network hints are inert in both directions.**
+- [x] **B5. The 3B/3C per-network hints are inert in both directions.**
+  *Done 2026-12-11, wave 7 L5e: marked dead. The two ABI hooks, the four netmem record/lookup funcs and the Snapshot fields say DEAD HINT/HOOK (B5) in their doc comments. The text below is the original entry.*
   *(New, from the telemetry audit.)* `abi.RecordRendezvousWinner` and
   `abi.RecordChosenMasqueSubmode` are documented as "the engine-side hook for
   the callback" and have **no Go caller and no ABI export** — they are not in
@@ -248,7 +250,8 @@ answer arrives with a rationale attached. These two are the gate.
 
 ## 2. Things the app currently tells the user that are not true
 
-- [ ] **H1. The trust word-grid falls back to placeholder words.**
+- [x] **H1. The trust word-grid falls back to placeholder words.**
+  *Done (checked 2026-12-11, wave 7 L0): no engine words gives one red line and only "No" (backlog-finish row H1, 2026-12-05), and `preview_bundle` no longer has placeholder words to fall back to (RS1). The text below is the original entry.*
   `client-ui/src/lib/importVerdict.ts` `trustFromVerdict` fills
   `fingerprintEN/FA` from the engine verdict's `HexEN`/`HexFA`, and falls
   back to `base?.fingerprintEN` when the verdict carries none. `base` comes
@@ -263,15 +266,17 @@ answer arrives with a rationale attached. These two are the gate.
   The right behaviour is to **fail closed** — refuse to render a grid
   without engine words — which needs a refusal state and copy in en+fa.
   Size: `½d`. **Related root cause:** RS1 below.
-- [ ] **RS1. `preview_bundle`'s recovery-phrase preview uses placeholder
+- [x] **RS1. `preview_bundle`'s recovery-phrase preview uses placeholder
   wordlists.** `daal-desktop-core/src/commands.rs:59-60`. The
+  *Done (checked 2026-12-11, wave 7 L0): `preview_bundle` renders with the real 2048-word lists embedded in bundle-rs (`render_fingerprint_with_check_words`, `daal-desktop-core/src/commands.rs:71`), held to the Go lists by `bundle-rs/tests/check_words.rs` (shared vectors and pinned SHA-256). Since wave 7 `render_fingerprint` also refuses lists of any other length (FP-RENDER-ANYLEN). The text below is the original entry.*
   authoritative lists are `publisher.DefaultWordlists()` on the Go side and
   Rust has no binding to them. This is the source of H1, and it is why the
   preview panel could not show words at all (see §7). Fixing it properly
   means either an ABI export for the wordlists or embedding them in
   bundle-rs with a gate proving the two copies are byte-identical (the same
   discipline the i18n copies already get). Size: `1d`.
-- [ ] **W3-11. The L3 button is enabled on relays that cannot do L3.**
+- [x] **W3-11. The L3 button is enabled on relays that cannot do L3.**
+  Done 2026-12-11 (wave 7 L3): the health check reads `bind-address` from the relay and the button is off with "too old" when it is missing.
   `AddressSwap.tsx:141` — `const available = canReserve || currentFloatingIpId !== '';`
   — consults the provider's reservation capability and whether a floating IP
   is already attached, and **never** whether the relay's mgmt binary can bind
@@ -283,7 +288,7 @@ answer arrives with a rationale attached. These two are the gate.
   first and the sheet renders `pub.rotate.too_old` — but a rung that can only
   fail should be disabled with the reason showing. Size: `½d` (needs
   `rotateRecommend` reachable first, which is W3-5's smallest slice).
-- [ ] **T1. `cellLabelGet`/`cellLabelSet` are in-memory stubs AND unreachable.**
+- [x] **T1. `cellLabelGet`/`cellLabelSet` are in-memory stubs AND unreachable.**
   `contract/D2Contract.ts:459-460`; implementations in
   `backends/tauri.ts:817,824` are a `Map` that dies with the process. The
   engine side exists (`core/trust/labels.go:33 LabelStore`,
@@ -324,8 +329,9 @@ answer arrives with a rationale attached. These two are the gate.
 
 These are what a censored device falls back to. All five re-verified true.
 
-- [ ] **W3-1. The bootstrap pointer hosts are placeholders, so the layer
+- [x] **W3-1. The bootstrap pointer hosts are placeholders, so the layer
   beneath freshness is inert in production.**
+  *Done (checked 2026-12-11, wave 7 L0): the pointer layer is retired (wave 1: `core/bootstrap/bootstrap.go` `ErrPointerLayerRetired`; Refresh dials and looks up nothing). The text below is the original entry.*
   `core/abi/refresh_freshness.go`'s `recoverViaBootstrapPointers` is what
   runs when every freshness mirror in a pack is blocked. It walks the
   embedded pointer list, and that list ships pointing at
@@ -451,8 +457,9 @@ These are what a censored device falls back to. All five re-verified true.
   and *are* wired.) Each missing rung needs its own confirm sheet,
   consequence copy in en+fa, and inputs for region / provider / profile.
   Size: `wave` — this is a design job, not plumbing.
-- [ ] **W3-12. A reused server keeps a name that no longer identifies it,
-  and a guard silently stopped guarding.** Observed on live hardware.
+- [x] **W3-12. A reused server keeps a name that no longer identifies it,
+  and a guard silently stopped guarding.** Done 2026-12-11 (wave 7 L3):
+  liveness by the record's server id first. Observed on live hardware.
   Hetzner server names are derived from (publisher pubkey, region)
   (`derivedServerName`, `providers/hetzner/provider.go:799`), and the
   wizard's "choose an existing server" path rebuilds in place, keeping the
@@ -477,7 +484,7 @@ These are what a censored device falls back to. All five re-verified true.
   proved) is **wrong**: a preserved ephemeral key blocks the next provision,
   which is a failure mode this project already has.
 
-- [~] **CM-3. Six recipient-side contract methods have no screen.**
+- [x] **CM-3. Six recipient-side contract methods have no screen.**
   *Part done (checked 2026-12-04): `routeDelete` now has a caller
   (`client-ui/src/components/PasteList.tsx:305`). The other five
   (`revocationRefreshAll`, `setRendezvousPriority`, `redistributeRoute`,
@@ -529,7 +536,7 @@ These are what a censored device falls back to. All five re-verified true.
   before — the labels should describe what the selector did with each
   signal, not just that it existed.
 
-- [~] **CM-6. The MASQUE sub-mode override is stored and never read.**
+- [x] **CM-6. The MASQUE sub-mode override is stored and never read.**
   *Honest now (checked 2026-12-04): the control's help text says nothing
   reads it ("Daal cannot dial MASQUE at all", `settings.advanced.masque.help`
   in `client-ui/src/i18n/en.json:83`). The control itself is still there;
@@ -555,7 +562,8 @@ These are what a censored device falls back to. All five re-verified true.
   is left: the toggle's help text still says "Route selection does not
   consult it yet" (`settings.advanced.experimental.help`,
   `client-ui/src/i18n/en.json:81`). That sentence is now wrong and belongs
-  to the strings owner of the next wave that touches Settings.*
+  to the strings owner of the next wave that touches Settings. Fixed by 2026-12-05 (checked 2026-12-11): the help text now reads
+  "Off: Daal does not choose experimental ways by itself."*
   `pathmanager.RankWithExperimentalGate` (`family_filter.go:80`) has no
   production caller — only tests. The tree already *knew*: both
   `core/abi/abi.go:96` and `core/routestore/family.go:117` say so in code
@@ -728,7 +736,8 @@ These are what a censored device falls back to. All five re-verified true.
   - `build-deploy-android.sh` is **not** wired into anything (that is C3).
   Size: `1d` — an AppVeyor job that runs the six gates, plus installing the
   pre-push hook. The Android *build* job is separate and larger.
-- [ ] **C3. `libdaal_deploy.so` is not built by any build script.**
+- [x] **C3. `libdaal_deploy.so` is not built by any build script.**
+  *Done (checked 2026-12-11, wave 7 L0): `tools/release/build-apk.sh` builds `libdaal_deploy.so` and runs `tools/check-deploy-so-manifest.sh` on every build (backlog-finish row C3; first real Gradle build 2026-12-09). The text below is the original entry.*
   `tools/build-deploy-android.sh` builds it for arm64-v8a, armeabi-v7a and
   x86_64 (`:60-62`) and nothing invokes it — not `android:patch`, not
   `android:build`, not AppVeyor. It has been produced ad-hoc on-device.
@@ -736,7 +745,8 @@ These are what a censored device falls back to. All five re-verified true.
   Tier-2 code reaches the phone only through this `.so`.
   Size: `1h` to add it to `android:patch`; the value is that W3-6 stops
   being blocked on somebody remembering.
-- [ ] **C1. APK size, and a fourth ABI that cannot work.**
+- [x] **C1. APK size, and a fourth ABI that cannot work.**
+  *Done (checked 2026-12-11, wave 7 L0): one APK per processor, no x86, and the script refuses an APK holding another ABI's libraries (backlog-finish row C1). The text below is the original entry.*
   Installed universal APK is ~92 MB (4 ABIs × libdaalcore 39 MB +
   libcronet 24 MB + libdaal_deploy 13 MB + tauri 12 MB). Two concrete
   findings from the staged tree today (`gen/` is gitignored build state,
@@ -838,7 +848,8 @@ These are what a censored device falls back to. All five re-verified true.
 
 Evidence in `docs/platform-reality.md` §2.
 
-- [ ] **I1. `client-ios/` does not exist in this repository.** `ls
+- [x] **I1. `client-ios/` does not exist in this repository.** `ls
+  *Done (checked 2026-12-11, wave 7 L0): the specs no longer credit an iOS project (backlog-finish row I1, papers 2026-12-05); the orphan Swift file is deleted (I3). The text below is the original entry.*
   client-ios` fails. `specs/ios-build-v1.md:5` ("**Implementation:**
   `client-ios/`"), `specs/wireguard-subengine-v1.md:5,80`,
   `development-phases/18-phase-2e-ios.md` and
@@ -864,7 +875,8 @@ Evidence in `docs/platform-reality.md` §2.
   `packet-tunnel-provider` entitlement is not granted to free personal
   teams. Size: `wave`, with a procurement dependency.
 
-- [ ] **I3. One orphaned Swift file.**
+- [x] **I3. One orphaned Swift file.**
+  *Done 2026-12-11 (wave 7 L0, I1-SWIFT): the file is deleted, and the plugin README says there is no iOS half; git history keeps it. The text below is the original entry.*
   `client-shell/tauri/plugins/daal-platform/ios/PacketTunnelProvider.swift`
   — the plugin README labels it "preserved from client-ios; not yet
   wired", and no Xcode target references it. Wire it or delete it.
@@ -1051,7 +1063,8 @@ promises it is):
     `up_bps: number` over a value Go now sends as `null`, and its doc still
     described counters that had been deleted. Both corrected. (That wrapper
     has no caller — `backends/tauri.ts` invokes the command directly — which
-    is now stated in place; it is one of the CM-4 rows.)
+    is now stated in place; it is one of the CM-4 rows.) *2026-12-11
+    (wave 7 L5r): the dead wrapper is deleted (BRIDGE-TP).*
 
 ---
 
@@ -1455,7 +1468,10 @@ Gate at close, the tree as it stood BEFORE the pin moved:
   name or "One way to connect" — `not_offered` is decided by an unsigned
   marker in the profile, so the file may pick the code and never the
   text. **Not verified:** on a phone (TW-4 e); nothing renders the page
-  in a test, the component is rendered to markup.
+  in a test, the component is rendered to markup. *2026-12-11 (wave 7 L5r):
+  `components/ImportResult.test.tsx` mounts the live result with mixed
+  left-out ways, person vs developer view; the dead
+  `UnavailableRoutes.tsx` is gone (TW-6-TEST).*
 - [x] **TW-7. A tap stops whatever is running** (CEN-5 remainder). On the
   Connection page and the Network page a route that is still being
   checked, or lost and being retried, now offers Cancel / Disconnect
@@ -1810,10 +1826,26 @@ first.)
   `ConnectionSummaryPlus` instead of the contract type; the wave's
   ten recipient strings are in the legacy `i18n/{en,fa}.json`, not
   `d2-extra`; retired `pub.*` keys are still in the catalogs; a TUN
-  the system killed without telling the service would be reused;
+  the system killed without telling the service would be reused
+  *(PH-24d, PARTLY done 2026-12-11, wave 7 L1: the service stamps
+  the TUN descriptor with fstat when it builds it and compares before
+  reuse; a stale one is released and a fresh one built — `TunCheck`,
+  JVM tests. This catches only a descriptor closed inside Daal's own
+  process (an engine shutdown or panic wipe) whose number is then
+  unused or names another kind of file. It does NOT catch the case
+  this item names: every TUN descriptor is an open of /dev/tun, so
+  the stamp is the same for all of them, and an interface the system
+  tears down leaves Daal's descriptor open with the same stamp. Still
+  open (PH-24d-sys): check the interface itself before reuse — its
+  name via ioctl TUNGETIFF on the engine side, compared against the
+  phone's VPN network — and confirm on a phone how a system kill
+  looks)*;
   `src-tauri/src/lib.rs` command bodies are wrapped but not
   re-indented; `go build -tags gomobile ./abi` was already broken
-  (`share_gomobile.go`) and still is.
+  (`share_gomobile.go`) and still is. *2026-12-11 (wave 7 L5r): the notice is
+  said once per reset across launches (`store_recovered_id`, a hash of
+  random bytes kept in the marker, never its time; PH-24a), and the extra summary fields live on
+  `ConnectionSummary` (PH-24b).*
 - [x] Routes still read "not measured yet" — telemetry, a later stage.
   *(Section 16: routes are measured per network and graded, MP-23 /
   MP-28; shown only while the service runs, MP-16.)*
@@ -2159,7 +2191,10 @@ Open:
 - [ ] **AC-25. A phone holding only experimental-family routes is told
   to choose by hand.** Whether automatic connect should use them when
   there is nothing else is a product decision.
-- [~] **AC-26. No page is rendered in a test** *Part done (checked
+- [x] **AC-26. No page is rendered in a test** *Done 2026-12-11 (wave 7 L5r):
+  `d2pages/connectionPage.page.test.tsx` mounts the Connection page with
+  the harness backend (tap, Cancel, Try again, the store-reset notice, the
+  Always-on nudge).* *Part done (checked
   2026-12-04): a small test DOM now exists (`client-ui/src/test/rig`,
   `test/miniDom`) and the Network page, the file sheet, the wizard and
   the publisher page are mounted and driven in tests
@@ -2189,8 +2224,9 @@ Open:
   identity; with the app in the background a dead route is noticed by
   the 3-minute timer. A `ConnectivityManager` callback in the service
   closes it, and gives the per-network memory a real key.
-- [ ] **AC-39. A tor route ahead of a working one can hold a pass for
+- [x] **AC-39. A tor route ahead of a working one can hold a pass for
   minutes** (90 s per attempt, not shortened). Not on the rig.
+  *Done 2026-12-11, wave 7 L5e: the automatic connect tries a slow-start (tor) route last (`core/abi/connect_slow.go`, `TestSlowLast_TorGoesLast`). The text below is the original entry.*
 - [x] **AC-40. The APK must carry a `libdaalcore.so` that exports
   `engine_connect_auto`** *Met in the phone pass below: the packaged
   engine exports `engine_connect_auto`.*; with an older one the main button builds a
@@ -2248,8 +2284,12 @@ To check on the phone (build with the new `.so`, same signing key):
   back to automatic, cancel while trying. The home network blocks
   nothing; these need a network that does, or the checks in "To check
   on the phone" done by hand.
-- [ ] `route_summary` for a missing route was still asked once at launch
-  (one log line, not a loop).
+- [x] `route_summary` for a missing route was still asked once at launch
+  (one log line, not a loop). *2026-12-11 (wave 7 L5r): the Tauri backend reads
+  the route list before the first summary (AC-37-launch). Repair: the list leaves
+  revoked routes out, so absence is not proof; a route it leaves out is still asked
+  once (the one log line stays for a gone route), and the launch list then spares
+  the second list read.*
 
 ## 16. Selection stage, second slice: measured routes and a race of two (2026-11-19)
 
@@ -2517,14 +2557,17 @@ Open:
   is reset twice for nothing. Bounded by the 15-minute back-off after
   any speed probe. The only cure is promoting a side instance to the
   tunnel, which the embedded sing-box cannot do.
-- [ ] **MP-20. A network switch drops the two per-network hints**
+- [x] **MP-20. A network switch drops the two per-network hints**
+  *Done 2026-12-11, wave 7 L5e: `netmem.PutKeepingRouteMemory` keeps both hints (and the side-probe hours) when the new snapshot has none. The text below is the original entry.*
   (`LastWinningRendezvousChannel`, `LastUsedMasqueSubmode`):
   `captureAndPersist` rewrites the outgoing record from scratch and
   keeps only the route memory. Older than this wave; seen while fixing
   MP-7 and left as it was.
-- [ ] **MP-21. The grade of a way graded "slow" from old samples has no
+- [x] **MP-21. The grade of a way graded "slow" from old samples has no
   expiry in the sentence**: "Slow here." is said while the check of
   this moment is fine (MP-11 took the promise out, not the phrase).
+  *Done 2026-12-11 (wave 7 L5r): `lib/measured.ts` says it only when no check
+  of this moment says the way is fine.*
 - [ ] **MP-22. Farsi of `measure.*` and `auto.note.moved_faster`,
   `measure.connected.slow` needs a native reader** (as AC-41).
 - [ ] **MP-32. The first report on a new network may be late.** The
@@ -2536,7 +2579,8 @@ Open:
   worst, never a wrong route); the stored hash of a low-entropy id (an
   operator code, a common LAN range) can be guessed by whoever holds
   the phone's store. PanicWipe removes it.
-- [ ] **MP-34. The hourly side-probe allowance is in memory only**: a
+- [x] **MP-34. The hourly side-probe allowance is in memory only**: a
+  *Done 2026-12-11, wave 7 L5e: the allowance is kept per network, by hour, in the netmem snapshot (`SideProbeHours`) and read back on the next start (`TestRace_SideProbeAllowanceSurvivesARestart`). The text below is the original entry.*
   restart of the engine gives a network twelve more.
 - [ ] **MP-35. Not on the rig**: a stream + datagram pair (the test
   file's hysteria2 shares port number 443 with the first route, so the
@@ -2552,11 +2596,13 @@ Open:
   second**: a dropped attempt ends at its last retransmission, so a
   third route started in the last second of a silent one would not be
   seen (FINDINGS AUTO-O3). Three started together are.
-- [ ] **MP-38. A silent address costs 8 s, not the 4 s AC-30 states**
+- [x] **MP-38. A silent address costs 8 s, not the 4 s AC-30 states**
+  *Done 2026-12-11, wave 7 L5e: with `StopAtUnreachedRelay` the reach check starts a short lead (at most 1 s) into the first attempt, with a whole attempt's SYN window, and settles its timeout as it ends (`earlyReachTiming`, `TestProveInstance_SilentAddressCostsOneAttempt`, `TestProveInstance_StopAtUnreachedRelayKeepsALateSYN`, singbox): a silent address costs one attempt and the lead, and a SYN answered late is still a slow path (CEN-O5). Rig confirmed 2026-12-11 (Heavy): the race check green, AUTO-2 reported stale and removed from known-findings. The text below is the original entry.*
   (FINDINGS AUTO-2, in `known-findings.json`): the stop is looked at
   between attempts only (`core/engine/proof.go`). Racing halves the
   wait, from twice the stated base.
-- [ ] **MP-39. Every TUN-attached connect leaves one eventfd open**
+- [x] **MP-39. Every TUN-attached connect leaves one eventfd open**
+  *Done 2026-12-11, wave 7 L5e: the vendored sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2, `core/engine/singtun_stopfd_test.go`). Rig confirmed 2026-12-11 (Heavy): `./e2e.sh full --only auto-deep` green, SW-3 reported stale and removed from known-findings. The text below is the original entry.*
   for the life of the process (FINDINGS SW-3, vendored sing-tun /
   gVisor `stopfd`; older than this wave, found by the leak check).
   Needs a second line in `third_party/DAAL-PATCH.md`.
@@ -2564,7 +2610,8 @@ Open:
   neither `route_memory` nor the measurement fields nor the host id
   (adds to AC-42); the service notification follows the phone's
   language, not the app's.
-- [ ] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+- [x] **MP-41. `go test -race -tags singbox ./engine/` is not clean**:
+  *Done 2026-12-11, wave 7 L5e Heavy: the race is upstream, sing-mux v0.3.4 `h2mux_conn.go` (`httpConn.Read` reads `c.reader` unlocked while the stream's RoundTrip goroutine writes it in `setup`); it needs a relay that answers, and fires in three tests (`TestProveSubject_MidSessionBlockIsClassifiedLikeAFailedConnect`, `_RelayThatReachesNothingIsRelayNoEgress`, `_CarryTimeoutMakesNoBareConnectToTheRelay`), about one run in two. Only those three skip under -race now; the other five multiplexed tests run. `./daal race` green, both passes. An upstream report is still to file. Earlier: `./daal race` adds a `-tags singbox` pass over `core/engine`; the eight tests whose point is the multiplexed path skip under -race (`DAAL_RACE_SINGMUX=1` runs them), and the side-probe concurrency tests dial a plain outbound under -race so they still run. The vet half was done earlier. Open until Heavy runs `DAAL_RACE_SINGMUX=1 go test -race -tags singbox ./engine/`, names the test that fires, and the skip is narrowed to it; not yet seen green. The text below is the original entry.*
   a data race inside upstream sing-mux in an older test; and
   `go vet -tags cshared ./abi/` fails on an older test file
   (`rendezvous_test.go`). Neither is in a gate.
@@ -2849,7 +2896,7 @@ Open:
   `pa1_an_address_left_by_an_earlier_try_is_given_back_and_the_relay_keeps_running`;
   UI "PA-1 rendered: … calls wizard_release_address for each listed
   address and never a delete". Needs the rebuilt helper (PA-6).
-- [ ] **PA-2. The person's own server and a rented one both live.** If
+- [x] **PA-2. The person's own server and a rented one both live.** If
   a setup on "a server I already own" failed and a later rented setup
   was killed after asking for its server, the recovery card follows the
   rented server (account check) and does not name the person's own
@@ -2882,7 +2929,7 @@ Open:
   **Done in the tree (section 18):** `QrErrorBlock` shows the title and
   the plain sentence; the raw text is only inside Details. UI "PA-4
   rendered: a failing per-person QR".
-- [ ] **PA-5. Wizard wiring tests.** The recovery, cancel and retry
+- [x] **PA-5. Wizard wiring tests.** The recovery, cancel and retry
   decisions are now pure functions with tests (`performRecovery`,
   `afterRecovery`, `cancelDelete`, `existingAfterFailure`,
   `retryRelease`); the wizard's own state handling around them is still
@@ -2932,7 +2979,8 @@ Open:
   (`cargo check --target aarch64-linux-android --lib`), never linked or
   run. Publisher screens other than the wizard have no dev-harness
   mocks.
-- [ ] **PA-24. A defence-in-depth guard no test can see.** In
+- [x] **PA-24. A defence-in-depth guard no test can see.** In
+  *Done 2026-12-11 (wave 7 L0): a comment at the guard in `publisher/deploy/providers/hetzner/reclaim_server.go` says it is unreachable behind the audit verdict, why it stays, and not to read the missing test as coverage. The text below is the original entry.*
   `hetzner/reclaim_server.go`, "a record claims this server id" is
   already refused by the audit verdict, so removing the guard fails no
   test. Kept; noted so nobody reads its absence of a test as coverage.
@@ -2945,7 +2993,12 @@ Open:
   one back stack over the webview history; rendered test "the
   per-person QR sheet: Back closes it and the page behind stays
   (PA-25)". Back while connected is still to check on the phone.
-- [ ] **PA-26. A second activity in the same process aborts at start.**
+- [~] **PA-26. A second activity in the same process aborts at start.**
+  *(2026-12-11, wave 7 L1: what Daal itself did twice is now once per
+  process — engine load and start (`BootCell`, `abi.InitOnce`), the
+  protect callback without `ndk_context`. The assertion in tao's
+  `WryActivity.create` is upstream; a phone must show whether it still
+  fires.)*
   Seen once, right after `adb install -r` followed at once by
   `am start`: Android had already restarted the activity, the second
   create hit `ndk-context` (`assertion failed: previous.is_none()`) in
@@ -3171,7 +3224,7 @@ the list), PA-25 (PB-18).
   - Fix: return the final display name from `MainActivity.saveToDownloads` and report that name. This needs the native patch.
 - [ ] **PB-4 (low). On desktop, "Send to another app" only opens the folder.**
   - It opens `staging/backup-out/`, and that file is swept after a day. The backup is no longer counted until the person says it arrived, but the screen does not say where the file is on desktop.
-- [ ] **PB-5 (low). A dry-run refusal and a real failure are not both tested.**
+- [x] **PB-5 (low). A dry-run refusal and a real failure are not both tested.**
   - The dry run in `parse_payload` maps constraint and type errors to DAMAGED and every other database error to `E_RESTORE_FAILED`, like the commit. Only the commit path has a test, through `RestoreFault::CommitError`.
 - [ ] **PB-19. Signing-key rotation does not exist.** It is the only way
   to stop an old phone (or anyone with the file and the words) making
@@ -3502,9 +3555,10 @@ Nothing in this section has been run on a phone.
 - [ ] **RG-12. The desktop shell is still not built here** (PB-23): the
   desktop no-op of `platform_secure_screen` and the plugin's model test
   have not been compiled. The Android target checks clean.
-- [ ] **RG-13. `tools/patch-android-mainactivity.sh` still writes
+- [x] **RG-13. `tools/patch-android-mainactivity.sh` still writes
   `saveToDownloads`.** Only the fallback uses it; drop it once no older
-  build is installed.
+  build is installed. *(2026-12-11, wave 7 L1: dropped from the patch,
+  its keep rule and the Rust fallback.)*
 - [ ] **RG-14. Right after a restore the relay address is empty**, so
   the first check fails with "address missing" until the address step
   is done. The card says the relay could not be checked; whether it
@@ -3917,7 +3971,8 @@ known limits are in `core/trust/owner_repair.go`.
   the Sony. The answer is "Your file is up to date.", with GitHub, Google
   and Other at "Works". "Works" means a note was opened and verified
   (`core/refresh/drill.go`). DNS says "Not tested here", and the screen
-  does not say why.
+  does not say why. **Done 2026-12-11 (wave 7 L5r)** (WALK-DNS-why): the reason
+  sits behind Details on the check's answer.
 - Check the Sony picked up the site-name change: superseded. The Sony's
   RT file was made again (R30) after the site-name step.
 
@@ -3938,34 +3993,59 @@ known limits are in `core/trust/owner_repair.go`.
 **Findings (UI honesty and wording; none of them block)**
 - F1. Relay health Details shows raw lines such as `limit:
   inside_country_unknown` and `udp_not_tested`.
+  Done (wave 7 L3): no `limit:` lines; one raw line per address instead.
 - F2. The new relay size defaults to CPX12 although CPX02 has the "Best
   value" badge.
+  **Done 2026-12-11 (wave 7 L4)**: after the list loads, its cheapest
+  (the one with the badge) is chosen unless the person picked a size or a
+  resumed setup restored one that is still listed (`serverTypeChosen`;
+  `wizardResume.test.tsx`).
 - F3. The way list re-orders while it is open, so a tap lands on the wrong
-  row.
+  row. **Done 2026-12-11 (wave 7 L5r)**: the list keeps the order it opened with
+  (`keepOrder` in `WayChooser.tsx`); new ways go at the end.
 - F4. Way rows don't name their relay; two relays' ways look the same.
+  **Done 2026-12-11 (wave 7 L5r)**: rows carry `relay_pack_id`; ways are grouped by pack and
+  named by the relay's own name, "· 2" when two relays share one.
 - F5. "Keep files working" shows the whole Google Apps Script URL, keys
   included.
+  **Done 2026-12-11 (wave 7 L4)**: the endpoint row shows the host only for
+  an Apps Script or key-carrying address, outside developer mode, and the
+  last-publish detail lines are scrubbed the same way (`shownAddress`,
+  `scrubAddresses`; `FreshnessPanel.test.tsx`).
 - F6. It says "Google is the only update address." while GitHub and DNS
   are on.
+  **Done 2026-12-11 (wave 7 L4)**: `FreshnessStatus.notes_ready` says a
+  GitHub note carries the update; the line shows only when none does.
+  `google_only` keeps its meaning for the recipients page and the floor.
+  Review repair: only a GitHub note whose last write carried a document
+  for the current pack counts (`addon_notes::note_carries_update`); a DNS
+  note carries no document and a filler note none either.
 - F7. A picked way applies only from the next connection.
 - F8. After the switch, the standby toggle shows off while the row says
   "In use".
+  Done (wave 7 L3): the switch shows on and cannot be turned off while in use.
 - F9. The failed manual-way screen offers only "Automatic choice", with no
-  retry of the chosen way.
+  retry of the chosen way. **Done 2026-12-11 (wave 7 L5r)**: the recovery sheet offers
+  "Try this way again" when a way was picked.
 - F10. The Publisher list says "Not checked" while each relay page says
   "Working".
+  Done (wave 7 L3): the list shows the last result any screen had until its own check lands.
 - F11. "Connect with this file" ignores a way pinned with "Use only this
   way". Check this again on the PR #28 build: the pin handling changed
   there.
 - F12. The Server fold and the relay file time are not updated after the
   standby switch.
+  Done (wave 7 L3): the page reads the relay and its files again after the switch.
 - F13. "Hide behind Cloudflare" starts "Setting up…" at the first tap.
   There is no confirm step, although the row names a cost and the switch
   changes a real Cloudflare zone.
 - F14. "Check for a new address" shows "Looking for a new address…" for
   about 12 s, then "No new address" for only 3.5 s (the toast default).
   That is easy to miss, and the walk writes nothing to the log. (First
-  written as "says nothing"; that was wrong.)
+  written as "says nothing"; that was wrong.) **Done 2026-12-11 (wave 7
+  L5r)**: "No new address at {time}" stays 8 s, and each check writes
+  one line, `relay address check: <outcome>` (`cmdlog::refresh_line`; not
+  yet compiled, the Heavy step runs the desktop-core tests).
 - F15. After the Cloudflare door goes "On", every person's row still says
   "Ready". Nothing tells the owner that files made before it lack the new
   way and that "Give a new file" is the only way to add it.
@@ -4016,6 +4096,34 @@ known limits are in `core/trust/owner_repair.go`.
     Settings > Force stop). To test B, reinstall the WebView APK
     (`pm install -r`), not `am force-stop`.
 
+  *Done in code 2026-12-11 (wave 7 lane L1), not seen on a phone:*
+  - A: `BootCell` in `daal-desktop-core/src/engine_boot.rs` loads and
+    starts the engine once per process; `run()` and the new JNI
+    `DaalCoreBridge.ensureEngine` share it, and every service start asks
+    it first. Go `abi.InitOnce` keeps the running Core on a second
+    `engine_init`. The JavaVM is cached for `protect_trampoline`. The
+    vault profile is gone (owner), so there is no `.use_vault` case.
+    `Engine::panic_wipe` marks the engine not ready, so a wiped engine
+    is started again by the next `ensureEngine`.
+  - B: `StayOn` (pure, JVM tables) decides; `StayOnStore` keeps the
+    flag; `StayOnReceiver` (boot, update) and `StayOnJob` (15 min,
+    persisted) restart via `ACTION_RESTORE` or post one "Off. Tap to
+    connect." notification. An unattended first start keeps holding
+    while searching can help and gives up on a give-up verdict; a
+    reconnect during a session holds whatever the verdict, and a busy
+    store (`store_unreadable`) is not a give-up verdict. When a tap
+    could not connect (no VPN permission, or after a give-up) the
+    notification says only "Off." and its tap opens Daal. A panic wipe
+    forgets the flag, the job and the notification natively
+    (`StayOnStore.forget`, plugin `stayOnForget`, called by the shell's
+    `panic_wipe`; check-plumbing rule 6 checks plugin call names). The
+    release script's `stay-on` manifest check covers the parts.
+  - D, native half: `vpnStatus.always_on`, `openVpnSettings`,
+    `openBatterySettings` (battery exemption, owner 2026-12-11). The
+    screen half is lane L5's.
+  - Left: compile on the Android target, and a phone (WebView
+    reinstall on the Sony, Always-on, the battery dialog).
+
 - F18 (resilience; relay, so relay-v1.7.1). A standby address stops
   answering on the box while Hetzner still has it attached. Seen
   2026-12-11 on both relays: RT-1.7.0 (made 2026-12-10; its standby
@@ -4039,6 +4147,18 @@ known limits are in `core/trust/owner_repair.go`.
   Add a timer that re-applies the bound set and checks the address
   answers. To confirm first, on a fresh relay: which event drops it, and
   that the drop-in survives netplan regenerating its files.
+
+  **Code done 2026-12-11 (wave 7 L2), for relay-v1.7.1**: a constant
+  networkd drop-in `KeepConfiguration=static` (no `[Address]`: nothing to
+  take out at unbind, no caller bytes in /etc), a 30 s keep loop in the
+  service under addrMu (only adds records; not a timer, which could race
+  unbind), and `bound_addresses` / `networkd_started_unix` on the signed
+  `/identity` (never `/health`), mirrored in `mgmt.RelayIdentity`
+  (`specs/relay-v1.7.1.md`). Severity is higher than written: after a
+  standby promotion or an L3 move the dropped address is the one every
+  phone dials. Left: the VM gate `test-rigs/networkd-keep-vm`, the
+  release (tag, pin bump, APK), the publisher's health line (lane L3,
+  with F19), and one throwaway Hetzner relay deleted straight after.
 - F19 (UI honesty). The publisher reaches a relay only at the record's
   current address (`rec.PublicIP`, `boxURL` in
   `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
@@ -4058,6 +4178,42 @@ known limits are in `core/trust/owner_repair.go`.
   management and health. Name the standby when it is the only one that is
   dead. Read a timeout as "can't reach", not E_HELPER_IP_STALE. Change the
   address through whichever address answers.
+  Done 2026-12-11 (wave 7 L3), not yet seen on a phone: the helper tries
+  the in-use address, then the others (standby, the server's own
+  `server_ipv4`, the account's list) by a pinned handshake; a wrong
+  certificate is refused, never given a token. Nothing answering is
+  E_RELAY_UNREACHABLE, or E_HELPER_IP_STALE only when the data port answers
+  and the management port does not. Health has one list per address and
+  the card says "Address … does not answer." or "The standby address does
+  not answer."; the standby is probed only on "Check now". Bind and unbind
+  go through whichever address answers.
+  Review repair (same day): "Check now" sends its own `probe_standby`
+  flag (never derived from `force`, so the re-checks after a re-detected
+  address, a key replace, a revoke or a rebuild leave the standby alone);
+  the provider's address list is filtered against the standby; people
+  calls (add, revoke, sign, renew) skip the standby by default and only
+  bind, unbind, assign-fip, release and the standby flows may use it. A
+  handshake that times out is tried again until the caller's own timeout
+  (a firewall rule that applies late), and a live in-use address is never
+  passed over for another one. A one-address record from before wave 7
+  (a reserved address, no `server_ipv4`) asks the provider before the
+  request. Another certificate on the address people dial is named on the
+  card ("Another server answers on address …", not working).
+- F20 (money). "Delete the server too" left the promoted standby address
+  reserved and billing; the sheet said "Standby address: removed with the
+  relay", called that address "Server", and showed the old keep sentence
+  instead of the provider's error. Cause: the server delete did not wait
+  for Hetzner's action, so the address delete ran once while still locked.
+  Done 2026-12-11 (wave 7 L3), not yet seen on a phone: the delete waits
+  (120 s), the address delete retries while locked (60 s) and gone counts
+  as given back; the report carries the provider text; the standby line
+  follows its own address (none for a promoted one); the sheet names the
+  server by its own address and lists reserved addresses apart, with each
+  provider error under Details. Device check left: delete a relay that
+  switched to its standby and see nothing billing at Hetzner.
+  Review repair (same day): when another Daal server carries the relay's
+  name (PA-3, nothing deleted) the standby's provisional "removed with the
+  relay" line is dropped.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,

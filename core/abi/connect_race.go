@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"sort"
 	"time"
 
 	"daal/core/diagnostics"
@@ -77,7 +78,9 @@ const (
 	// speed check together — and the variants the connect ladder adds
 	// to a pass (connect_ladder.go), each of which counts as one. A
 	// route's remembered first variant is the route's own attempt and is
-	// not counted. In memory; a restart forgets the count. The survey
+	// not counted. Kept in the network's record too (netmem
+	// SideProbeHours, hour buckets), so a restart does not hand the
+	// network a fresh allowance (MP-34). The survey
 	// the PERSON starts (engine_survey_routes) counts against it but is
 	// not bound by it: its own ceiling is surveyUserMax per press
 	// (survey.go, THE ALLOWANCE AND THE CEILING).
@@ -125,7 +128,12 @@ func (c *Core) sideCountOKLocked(n int) bool {
 	if c.sideProber() == nil || c.shuttingDown {
 		return false
 	}
-	net, now := activeNetworkID(), nowUTC()
+	return len(c.sideSpentLocked(activeNetworkID(), nowUTC()))+n <= sideProbesPerHour
+}
+
+// sideSpentLocked returns the side probes started on net in the last
+// hour, dropping older ones from memory.
+func (c *Core) sideSpentLocked(net string, now time.Time) []time.Time {
 	kept := c.side.perNet[net][:0]
 	for _, t := range c.side.perNet[net] {
 		if now.Sub(t) < time.Hour {
@@ -135,7 +143,70 @@ func (c *Core) sideCountOKLocked(n int) bool {
 	if c.side.perNet != nil {
 		c.side.perNet[net] = kept
 	}
-	return len(kept)+n <= sideProbesPerHour
+	return kept
+}
+
+// sideCountNowLocked counts n side probes on the active network now and
+// writes this network's hour counts to its record (MP-34). Not for one
+// route's probe: sideNoteLocked also marks the routes.
+func (c *Core) sideCountNowLocked(n int) {
+	if c.side.perNet == nil {
+		c.side.perNet, c.side.perRoute = map[string][]time.Time{}, map[string]time.Time{}
+	}
+	net, now := activeNetworkID(), nowUTC()
+	for i := 0; i < n; i++ {
+		c.side.perNet[net] = append(c.side.perNet[net], now)
+	}
+	c.sidePersistLocked(net, now)
+}
+
+// sidePersistLocked writes the side probes spent on net in the last hour
+// to the network's record as hour bucket → count. Best effort: a failed
+// write leaves the in-memory count, which is what this session obeys.
+// Not for the sentinel network the engine starts on before the host
+// names one.
+func (c *Core) sidePersistLocked(net string, now time.Time) {
+	if net == "" || net == netmem.SentinelUnset {
+		return
+	}
+	store := netmemStore()
+	if store == nil {
+		return
+	}
+	hours := map[int64]int{}
+	for _, t := range c.sideSpentLocked(net, now) {
+		hours[t.UTC().Truncate(time.Hour).Unix()]++
+	}
+	_ = store.RecordSideProbes(net, hours, now)
+}
+
+// sideAdoptLocked takes the side-probe allowance spent on net, as its
+// record keeps it (hour bucket → count), when the engine moves to net and
+// holds nothing in memory for it yet. Each probe is placed at the latest
+// moment it can have started — the end of its hour, or now if that is
+// sooner — so a restart never shortens how long a probe counts.
+func (c *Core) sideAdoptLocked(net string, hours map[int64]int, now time.Time) {
+	if net == "" || len(hours) == 0 {
+		return
+	}
+	if _, have := c.side.perNet[net]; have {
+		return
+	}
+	if c.side.perNet == nil {
+		c.side.perNet, c.side.perRoute = map[string][]time.Time{}, map[string]time.Time{}
+	}
+	var seeded []time.Time
+	for h, n := range hours {
+		at := time.Unix(h, 0).UTC().Add(time.Hour - time.Nanosecond)
+		if at.After(now) {
+			at = now
+		}
+		for i := 0; i < n && now.Sub(at) < time.Hour; i++ {
+			seeded = append(seeded, at)
+		}
+	}
+	sort.Slice(seeded, func(i, j int) bool { return seeded[i].Before(seeded[j]) })
+	c.side.perNet[net] = seeded
 }
 
 // sideRecentLocked: was this route side-probed within sideProbeRouteGap?
@@ -154,6 +225,7 @@ func (c *Core) sideNoteLocked(routeIDs ...string) {
 		c.side.perNet[net] = append(c.side.perNet[net], now)
 		c.side.perRoute[id] = now
 	}
+	c.sidePersistLocked(net, now)
 }
 
 // raceHandle is the race in flight; Core.race points at it so whoever

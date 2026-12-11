@@ -83,8 +83,6 @@ iPhones. The engine targets this envelope by:
 group.org.daal-project.shared/
   state/
     daal.db                 # routestore SQLite
-    .age_identity.vault      # sealed identity (vault profile)
-    .use_vault               # empty marker; presence selects vault
     secrets_kv               # 2D secrets KV
     network_memory.db        # 2C per-network memory
   logs/                      # off by default; user opt-in

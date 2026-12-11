@@ -186,7 +186,7 @@ func TestSideProbe_TwoRunConcurrentlyAndTheLoserLeavesNothing(t *testing.T) {
 	dead := swallowingRelay(t)
 	s := runningDriver(t, httpRoute(proxyA.Port))
 	cfgB := sideCfgFor(t, "other", httpRoute(proxyB.Port))
-	cfgDead := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, dead))
+	cfgDead := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), dead))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1, SlowAfter: time.Second}
 
 	// Warm everything that allocates once per process (the registries,
@@ -281,8 +281,8 @@ func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
 	s := runningDriver(t, httpRoute(proxyA.Port))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1, SlowAfter: time.Second}
 	cfgs := [][]byte{
-		sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, silentRelay(t))),
-		sideCfgFor(t, "other", fmt.Sprintf(muxedTrojan, silentRelay(t))),
+		sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), silentRelay(t))),
+		sideCfgFor(t, "other", fmt.Sprintf(muxUnlessRace(muxedTrojan, plainTrojan), silentRelay(t))),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	results := make([]ProofResult, 2)
@@ -330,7 +330,7 @@ func TestSideProbe_CancelStopsBothPromptly(t *testing.T) {
 func TestSideProbe_StopSideProbesWaitsForTeardown(t *testing.T) {
 	target := tlsTarget(t)
 	s := newSingBox()
-	cfg := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxedVless, silentRelay(t)))
+	cfg := sideCfgFor(t, "vless-reality", fmt.Sprintf(muxUnlessRace(muxedVless, plainVless), silentRelay(t)))
 	slow := ProofConfig{Targets: []string{target}, AttemptTimeout: 20 * time.Second, Attempts: 1}
 	got := make(chan ProofResult, 1)
 	go func() {

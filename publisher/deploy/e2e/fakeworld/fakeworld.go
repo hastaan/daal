@@ -933,21 +933,7 @@ func (b *box) mgmtHandler() http.Handler {
 		writeJSON(rw, 200, map[string]string{"ip": host})
 	}))
 	m.HandleFunc("GET /identity", auth(func(rw http.ResponseWriter, r *http.Request, _ []byte) {
-		fams := []mgmt.RelayIdentityFamily{}
-		for _, f := range b.families {
-			fams = append(fams, mgmt.RelayIdentityFamily{Family: f, Port: relayports.For(f).Port, Listening: true})
-		}
-		id := mgmt.RelayIdentity{IdentityVersion: mgmt.IdentityVersion, TLSCertSHA256: b.dataPin,
-			SSMethod: ssMethod, SSServerKeySHA256: bundle.SSServerKeyDigest(b.ssKey),
-			Families: fams, PendingFamilies: []string{}, GeneratedAtUnix: time.Now().Unix()}
-		if b.release != "" {
-			// A relay-v1.7.0 (or tree) management program also states
-			// these (specs/relay-v1.7.0.md section 4); an older one
-			// sends none of them.
-			id.RelayRelease, id.SiteName = b.release, b.siteName
-			id.TLSCertNotAfterUnix, id.RenewsCert = b.dataNotAfter.Unix(), true
-		}
-		writeJSON(rw, 200, id)
+		writeJSON(rw, 200, b.identity())
 	}))
 	m.HandleFunc("GET /users/list", auth(func(rw http.ResponseWriter, r *http.Request, _ []byte) {
 		out := []mgmt.UserMeta{}
@@ -1109,6 +1095,32 @@ func (w *World) State() State {
 // HoldHealth keeps every box short of healthy (cloud-init "still
 // running"), as a slow boot does.
 func (w *World) HoldHealth(on bool) { w.mu.Lock(); w.holdHealth = on; w.mu.Unlock() }
+
+// identity is what the box's management program answers on GET
+// /identity. Caller holds b.mu.
+func (b *box) identity() mgmt.RelayIdentity {
+	fams := []mgmt.RelayIdentityFamily{}
+	for _, f := range b.families {
+		fams = append(fams, mgmt.RelayIdentityFamily{Family: f, Port: relayports.For(f).Port, Listening: true})
+	}
+	id := mgmt.RelayIdentity{IdentityVersion: mgmt.IdentityVersion, TLSCertSHA256: b.dataPin,
+		SSMethod: ssMethod, SSServerKeySHA256: bundle.SSServerKeyDigest(b.ssKey),
+		Families: fams, PendingFamilies: []string{}, GeneratedAtUnix: time.Now().Unix()}
+	if b.release != "" {
+		// A relay-v1.7.0 (or tree) management program also states these
+		// (specs/relay-v1.7.0.md section 4); an older one sends none of
+		// them.
+		id.RelayRelease, id.SiteName = b.release, b.siteName
+		id.TLSCertNotAfterUnix = b.dataNotAfter.Unix()
+		// renews_cert only with a site name (FAKEWORLD-RENEWS): a real
+		// relay states it only when a renewal can be told apart from the
+		// certificate phones hold, which needs a host name in it, and
+		// its first-boot certificate names one only when it has a site
+		// name. Without one it leaves the member out.
+		id.RenewsCert = b.siteName != ""
+	}
+	return id
+}
 
 // SetRelayRelease sets the relay release the management program of
 // every box built from now on states in /identity: "" (the default) is

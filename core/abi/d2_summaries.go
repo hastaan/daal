@@ -7,7 +7,7 @@ package abi
 // they emit small JSON envelopes designed for direct render.
 //
 // New surface (all return JSON):
-//   RouteSummary(routeId)        -> {route_id, publisher_name, route_nickname, trust_class, family, family_maturity, in_cooldown, cooldown_until_unix_ms, budget_exhausted, health_pct, proven, ..., manual_only, pasted_by_you, name_from_link}
+//   RouteSummary(routeId)        -> {route_id, relay_pack_id, publisher_name, route_nickname, trust_class, family, family_maturity, in_cooldown, cooldown_until_unix_ms, budget_exhausted, health_pct, proven, ..., manual_only, pasted_by_you, name_from_link}
 //   AvailableRoutes()            -> {routes: [...routesummary...]}
 //   ThroughputSnapshot()         -> {up_bps, down_bps, window_ms}  (rates are null when unmeasured)
 //
@@ -68,8 +68,16 @@ import (
 // not be distinguishable to the client, and `omitempty` on a *bool
 // would hide a legitimate `false`.
 type RouteSummaryDisplay struct {
-	RouteID       string `json:"route_id"`
-	PublisherID   string `json:"publisher_id"`
+	RouteID     string `json:"route_id"`
+	PublisherID string `json:"publisher_id"`
+	// RelayPackID: the relay pack (one relay's file) the route came in
+	// (routestore RouteRow.RelayPackID). One owner's two relays share a
+	// publisher key but never a pack, so the app groups and names ways
+	// by this, not by publisher_id (F4). Absent for a route that came
+	// in no relay pack (a pasted link, an older import).
+	RelayPackID string `json:"relay_pack_id,omitempty"`
+	// PublisherName is the file's name: for a relay pack, the relay's own
+	// name (the wizard signs each pack with it).
 	PublisherName string `json:"publisher_name"`
 	RouteNickname string `json:"route_nickname"`
 	TrustClass    string `json:"trust_class"`
@@ -290,6 +298,7 @@ func rowToDisplay(r routestore.RouteRow, obs routeObservations) RouteSummaryDisp
 		FamilyMaturity:      displayMaturity(r.TransportFamily),
 		RouteID:             r.RouteID,
 		PublisherID:         r.PublisherID,
+		RelayPackID:         r.RelayPackID,
 		PublisherName:       publisherName,
 		RouteNickname:       nickname,
 		TrustClass:          trustClass,
@@ -425,7 +434,7 @@ func RouteSummary(routeID string) (string, error) {
 	disp := rowToDisplay(row, observeRoute(row, liveRouteHealth(c)))
 	disp.Measured = routeMeasured(c.routeMemory(), row.RouteID)
 	disp.CheckedWhenUsed = c.checkedWhenUsed(row.RouteID)
-	disp.BackupRoutes = c.backupRoutes(row, nil)
+	disp.BackupRoutes = c.backupRoutesKept(row)
 	c.pastedDisplay(&disp, row, ownShareFingerprint(c))
 	quarantinedDisplay(&disp)
 	body, _ := json.Marshal(disp)
@@ -447,6 +456,46 @@ func (c *Core) backupRoutes(r routestore.RouteRow, cache map[string][]string) []
 		cache[r.RelayPackID] = got
 	}
 	return got
+}
+
+// summaryBackup keeps backupRoutes' answers between single summaries
+// (PR23-B). RouteSummary is asked for the route in use on every poll of
+// every page, and each answer used to list the whole store and decrypt
+// the file's secrets. The answers are kept per pack for as long as the
+// store's change stamp (routestore ChangeStamp) stays the same, so a
+// write of any kind (an import, a refresh, a standby key) drops them.
+// One Core per process (InitOnce); a new Core starts empty.
+var summaryBackup struct {
+	mu    sync.Mutex
+	core  *Core
+	stamp string
+	packs map[string][]string
+	// asks counts the real computations, for tests.
+	asks int
+}
+
+// backupRoutesKept is backupRoutes with summaryBackup in front. When the
+// stamp cannot be read nothing is kept: the answer is computed, as
+// before.
+func (c *Core) backupRoutesKept(r routestore.RouteRow) []string {
+	if r.RelayPackID == "" || c.store == nil {
+		return nil
+	}
+	stamp, err := c.store.ChangeStamp()
+	if err != nil {
+		return c.backupRoutes(r, nil)
+	}
+	summaryBackup.mu.Lock()
+	defer summaryBackup.mu.Unlock()
+	if summaryBackup.core != c || summaryBackup.stamp != stamp || summaryBackup.packs == nil {
+		summaryBackup.core, summaryBackup.stamp = c, stamp
+		summaryBackup.packs = map[string][]string{}
+	}
+	if got, ok := summaryBackup.packs[r.RelayPackID]; ok {
+		return got
+	}
+	summaryBackup.asks++
+	return c.backupRoutes(r, summaryBackup.packs)
 }
 
 // liveRouteHealth indexes the pathmanager's per-route health by

@@ -26,6 +26,15 @@
   "false", so the merge has nothing to resolve. tools:replace makes
   this value win over any library that says otherwise.
   tools/release/build-apk.sh checks the result in the finished APK.
+
+  Staying on after a kill (F17): a WebView update force-stops Daal and
+  its tunnel. StayOnReceiver (boot, app update) and StayOnJob (every 15
+  minutes, persisted, hence RECEIVE_BOOT_COMPLETED) start the VPN
+  service again when the person wanted to be connected. Neither is
+  exported: their senders are the system. REQUEST_IGNORE_BATTERY_
+  OPTIMIZATIONS lets the app ask, with the system's own dialog, to be
+  left out of battery optimisation, without which Android 12 and later
+  may refuse the job's restart (F17-D, owner 2026-12-11).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
@@ -43,6 +52,8 @@
       told. No location permission is asked for: no SSID is read.
     -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:extractNativeLibs="true"
@@ -60,5 +71,17 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <service
+            android:name="org.daal.desktop.vpn.StayOnJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <receiver
+            android:name="org.daal.desktop.vpn.StayOnReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

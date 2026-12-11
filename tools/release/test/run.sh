@@ -433,6 +433,10 @@ history_kept=1
 if grep -q "the pin bump to $OLD_TAG" "$TREE/publisher/deploy/cloudinit/template_test.go"; then
   grep -q "the pin bump to $OLD_TAG" "$P/publisher/deploy/cloudinit/template_test.go" || history_kept=0
 fi
+# PIN-KEEP-HISTORY: the rig driver's spec reference keeps its file name.
+if grep -qF "(specs/$OLD_TAG.md 3.1)" "$TREE/test-rigs/worldbox/driver/run.go"; then
+  grep -qF "(specs/$OLD_TAG.md 3.1)" "$P/test-rigs/worldbox/driver/run.go" || history_kept=0
+fi
 if [[ "$left" -eq 0 && "$history_kept" -eq 1 ]]; then ok "pin-bump --tag renames the tag in every TAGGED file and keeps the history line"; else bad "pin-bump renames TAGGED files"; fi
 if ! "${PB[@]}" --tag "$NEW_TAG" --staged "$PS" > "$WORK/l" 2>&1; then ok "pin-bump refuses the tag already pinned"; else bad "pin-bump refuses the tag already pinned" "$WORK/l"; fi
 
@@ -469,6 +473,16 @@ echo relay-v10.0.1 > "$WORK/pin-staged-last/TAG"
 if ! "${PB[@]}" --tag relay-v10.0.1 --staged "$WORK/pin-staged-last" > "$WORK/l" 2>&1 && grep -q 'previous release is not named exactly once' "$WORK/l" &&
    cmp -s "$A" "$WORK/artifacts.next"; then ok "pin-bump refuses a tree whose previous-release line was reworded, writes nothing"
 else bad "pin-bump refuses a reworded previous-release line" "$WORK/l"; fi
+
+# build-apk.sh's own refusal tests: fixtures in a scratch folder, throwaway
+# key stores, never a Gradle build (it sets DAAL_APK_STOP_BEFORE_BUILD).
+# Nothing else ran them: the env names it clears, the word-list copies
+# compared in both branches, the no-flock line and the F17 stay-on parts
+# of the merged manifest are proven here.
+if bash "$TREE/tools/release/build-apk.sh" --self-test > "$WORK/apk-self" 2>&1 &&
+   grep -q '^self-test: [0-9]* ok, 0 wrong$' "$WORK/apk-self"; then
+  ok "build-apk.sh --self-test: $(tail -1 "$WORK/apk-self")"
+else bad "build-apk.sh --self-test" "$WORK/apk-self"; fi
 
 echo
 echo "$PASS passed, $FAIL failed"

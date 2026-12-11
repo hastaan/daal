@@ -477,11 +477,12 @@ func TestRelayPackRefresh_ReplayAtOneMirrorFallsToTheNext(t *testing.T) {
 	}
 }
 
-// Every mirror serving a rollback is reported as REJECTED, not as
-// unreachable. The two demand different responses and rendering both
-// as "refresh failed" is how a device stops being able to tell an
-// attack from an outage.
-func TestRelayPackRefresh_AllMirrorsReplayedIsReportedAsRejection(t *testing.T) {
+// Every mirror serving a rollback: the document is refused, and the
+// outcome is unreachable, as the ladder walk says for a genuine note
+// (REJECTED-SPLIT). "Rejected" is kept for what the publisher did not
+// sign (TestRelayPackRefresh_ForeignPublisherDocumentRejected); a replay
+// of a genuine old document is still refused, never applied.
+func TestRelayPackRefresh_AllMirrorsReplayedIsUnreachableAndRefused(t *testing.T) {
 	eps := []string{"https://a.example.com/f.json", "https://b.example.com/f.json"}
 	r, _, sf, pub, priv := newRelayFixture(t, eps)
 	for _, e := range eps {
@@ -492,8 +493,11 @@ func TestRelayPackRefresh_AllMirrorsReplayedIsReportedAsRejection(t *testing.T) 
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if res.Outcome != OutcomeFreshnessRejected {
-		t.Fatalf("outcome %q, want %q", res.Outcome, OutcomeFreshnessRejected)
+	if !errors.Is(err, ErrFreshnessRollback) || res.Applied {
+		t.Fatalf("a replay was not refused: %+v %v", res, err)
+	}
+	if res.Outcome != OutcomeFreshnessUnreachable {
+		t.Fatalf("outcome %q, want %q", res.Outcome, OutcomeFreshnessUnreachable)
 	}
 }
 

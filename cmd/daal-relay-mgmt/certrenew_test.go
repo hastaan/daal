@@ -1001,3 +1001,73 @@ func TestRenewsCert_OnlyWhenARenewalCanWork(t *testing.T) {
 		}
 	})
 }
+
+// CERT-ROOT-FALLBACK (review R3A-3). Once a relay has renewed, the served
+// certificate is a renewal, and a phone that took it as its root could not
+// chain the next renewal to it. So a kept root that is empty, not a
+// certificate, or on another key must never be replaced by the served
+// certificate in what /users/provision hands out: the answer is "", and
+// renews_cert goes away too. A root that is simply absent still means
+// "not renewed yet", and the served certificate is the root then.
+func TestReadTLSCertPEM_BrokenRootIsRefusedNotReplaced(t *testing.T) {
+	srv, now := renewServer(t)
+	withSiteName(t, "quietmaple.net")
+	first, _ := writeSiteNameCert(t, srv, "quietmaple.net", now.Add(10*24*time.Hour))
+	srv.singboxControl = func(string) error { return nil }
+	firstPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: first.Raw}))
+
+	// Not renewed yet: no root file, the served certificate is the root.
+	if got := srv.readTLSCertPEM(); got != firstPEM {
+		t.Fatal("before any renewal the served certificate must be handed out")
+	}
+	if renewed, err := srv.renewDataPlaneCert(*now); err != nil || !renewed {
+		t.Fatalf("renewal: %v %v", renewed, err)
+	}
+	if got := srv.readTLSCertPEM(); got != firstPEM {
+		t.Fatal("after a renewal the kept root must be handed out")
+	}
+	servedPEM, _ := os.ReadFile(srv.tlsCertPath)
+
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTmpl := &x509.Certificate{SerialNumber: big.NewInt(5), Subject: pkix.Name{CommonName: "quietmaple.net"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), DNSNames: []string{"quietmaple.net"}}
+	otherDER, err := x509.CreateCertificate(rand.Reader, otherTmpl, otherTmpl, &otherKey.PublicKey, otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{
+		"empty":        {},
+		"garbage":      []byte("not a certificate\n"),
+		"bad DER":      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x01}}),
+		"another key":  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: otherDER}),
+		"a key, not a": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1, 2, 3}}),
+	} {
+		if err := os.WriteFile(srv.tlsRootPath, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := srv.readTLSCertPEM()
+		if got == string(servedPEM) {
+			t.Errorf("%s root: the renewed certificate was handed out as the root", name)
+		}
+		if got != "" {
+			t.Errorf("%s root: handed out %d bytes, want nothing", name, len(got))
+		}
+		if srv.renewsCert() {
+			t.Errorf("%s root: renews_cert still stated", name)
+		}
+	}
+
+	// Unreadable is the same as broken (a folder in its place reads as an error).
+	if err := os.Remove(srv.tlsRootPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(srv.tlsRootPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.readTLSCertPEM(); got != "" {
+		t.Errorf("unreadable root: handed out %d bytes, want nothing", len(got))
+	}
+}

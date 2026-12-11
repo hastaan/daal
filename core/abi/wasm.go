@@ -2,7 +2,7 @@ package abi
 
 // Phase 3E. WASM transport-slot ABI surface. Two new
 // release-surface getters (release symbols 46 + 47) are wired
-// in `wasm_export.go` (cshared) and `wasm_gomobile.go`. This
+// in `wasm_export.go` (cshared). This
 // file owns the engine-side state and the JSON serializers
 // the export-shims call.
 //

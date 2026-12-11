@@ -170,9 +170,10 @@ The labels are behavioural, never group-based — any string like
 "high-risk" / "ordinary" is forbidden by
 `core/opsec_test.go::TestNoGroupBasedLabels`.
 
-At 2D, both paths are live. The `vault` profile is selected by
-the empty marker file `state/.use_vault`; otherwise the engine
-runs under `keystore`. Switching profile is a one-way decision
+At 2D, both paths were live: the `vault` profile was selected by
+an empty marker file in `state/`; otherwise the engine ran under
+`keystore`. Since 2026-12-11 (VAULT-shell-rest) only `keystore`
+exists and the marker is not read. Switching profile is a one-way decision
 made at onboarding; mid-run profile changes are out of scope at
 v1.
 

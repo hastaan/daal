@@ -105,12 +105,15 @@ const recoverShutdownWait = 3 * time.Second
 
 // relay_recovery.state / RelayPackRefreshResult.outcome — closed codes.
 const (
-	RecoverIdle           = "idle"
-	RecoverLooking        = "looking"
-	RecoverUpdated        = "updated"
-	RecoverUnchanged      = "unchanged"
-	RecoverUnreachable    = "unreachable"
-	RecoverRejected       = "rejected"
+	RecoverIdle        = "idle"
+	RecoverLooking     = "looking"
+	RecoverUpdated     = "updated"
+	RecoverUnchanged   = "unchanged"
+	RecoverUnreachable = "unreachable"
+	RecoverRejected    = "rejected"
+	// RecoverClock: a document the publisher signed was refused only for
+	// the phone's date (refresh.OutcomeFreshnessClock, CLOCK-REASON).
+	RecoverClock          = "clock"
 	RecoverTunnelRequired = "tunnel_required"
 	RecoverRateLimited    = "rate_limited"
 	RecoverNoEndpoints    = "no_endpoints"
@@ -475,6 +478,13 @@ func recoverSummary(results []refresh.RelayPackResult) (state, outcome string, r
 	for _, r := range results {
 		if r.Outcome == refresh.OutcomeFreshnessUnchanged {
 			return pick(RecoverUnchanged, r)
+		}
+	}
+	// The phone's date explains every other refusal it causes, and its
+	// remedy is the person's own: said before "rejected".
+	for _, r := range results {
+		if r.Outcome == refresh.OutcomeFreshnessClock {
+			return pick(RecoverClock, r)
 		}
 	}
 	for _, r := range results {

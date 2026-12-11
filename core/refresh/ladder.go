@@ -400,8 +400,10 @@ type ladderResult struct {
 	ran bool
 	// rejected: the first note whose slot was ours and whose container
 	// parsed, but whose document failed a check that says it was not
-	// signed by this file's publisher (notGenuine). A ladder-only
-	// walk that found nothing else answers freshness_rejected with it.
+	// signed by this file's publisher (notGenuine), or was refused for
+	// the phone's clock (phoneClockSuspect). A ladder-only walk that
+	// found nothing else answers freshness_rejected or freshness_clock
+	// with it.
 	rejected error
 	// classes: class → LadderReached / LadderNothingNew / LadderFailed.
 	classes map[string]string
@@ -853,8 +855,9 @@ func (r *RelayPackRefresher) acceptMicro(n Note, env *CarrierEnv, held *ladderHe
 // a reader epoch, the container parses naming it, and its document
 // verifies exactly as a mirror's. isNew: a higher sequence, another
 // bundle, or a standby key the routes do not keep yet. rejected: the
-// document failed a notGenuine check (nil otherwise; a note that is only
-// stale or unusable is no rejection).
+// document failed a notGenuine check, or was refused for the phone's
+// clock (phoneClockSuspect); nil otherwise (a note that is only stale or
+// unusable is no rejection).
 func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *CarrierEnv, held *ladderHeld,
 	t RelayPackTarget, rec freshnessRecord, now time.Time) (w *walkResult, isNew bool, rejected error) {
 
@@ -879,7 +882,7 @@ func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *Carri
 	// (§6.3), where a mirror's may live 96.
 	doc, err := r.verifyWalkDocument(c.freshness, t, rec, now, NoteDocumentMaxLife)
 	if err != nil {
-		if notGenuine(err) {
+		if notGenuine(err) || phoneClockSuspect(err) {
 			return nil, false, err
 		}
 		return nil, false, nil
@@ -902,20 +905,35 @@ func (r *RelayPackRefresher) verifyFullNote(n Note, info CarrierInfo, env *Carri
 
 // notGenuine: a verification error that says the document was not
 // signed by this file's publisher (a bad signature, another key). The
-// screen's sentence for freshness_rejected says the address was not
-// signed by the sender, so only those two count. It leaves out what a
+// screen's sentence for freshness_rejected says a new address arrived
+// but failed its checks, so only those two count, on the ladder walk and
+// on the mirror walk alike (REJECTED-SPLIT). It leaves out what a
 // genuine note can give: another pack and a life too long are checked
 // after the signature, so the publisher did sign them (a relay that
 // moved and whose new document does not list this phone's pack in
-// supersedes gives another pack); rollback and expired (stale), dated
-// ahead (a wrong phone clock), an unknown version (a newer publisher
-// build). Those fall to freshness_unreachable, whose sentence names the
-// remedy (a new file from the sender). A sub-key certificate outside its
-// window is still wrapped as a bad signature; a phone with a wrong clock
-// can see it for a genuine note (backlog, with the wave 4 clock work).
+// supersedes gives another pack); rollback and expired (stale), an
+// unknown version (a newer publisher build). Those fall to
+// freshness_unreachable, whose sentence names the remedy (a new file
+// from the sender). What a wrong phone clock gives is phoneClockSuspect.
 func notGenuine(err error) bool {
 	return errors.Is(err, ErrFreshnessSignature) ||
 		errors.Is(err, ErrFreshnessPublisher)
+}
+
+// phoneClockSuspect: a document the publisher did sign, refused only
+// because of where the phone's clock stands: its sub-key certificate is
+// not yet valid here (ErrFreshnessSubkeyNotYetValid, returned only once
+// every other check has passed), or it is dated further ahead of the
+// phone than any genuine note can be (ErrFreshnessFromFuture). Both
+// walks answer freshness_clock for it, whose sentence asks the person to
+// check the phone's date (CLOCK-REASON). Never notGenuine. An expired
+// document is not here, nor a sub-key past its valid_until
+// (ErrFreshnessSubkeyExpired): a stale note or a rotated-out sub-key and
+// a phone clock that runs ahead look the same, and the first is the
+// common one.
+func phoneClockSuspect(err error) bool {
+	return errors.Is(err, ErrFreshnessSubkeyNotYetValid) ||
+		errors.Is(err, ErrFreshnessFromFuture)
 }
 
 // recordLadder writes one audit row per class the ladder reached.

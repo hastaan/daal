@@ -447,3 +447,136 @@ printf '{{"verb":"%s","token":"%s","stdin":"%s"}}' "$verb" "$(cat "$tok")" "$inp
         other => panic!("{other}"),
     }
 }
+
+// ------------------------------------------------------------- F20
+
+fn standby_row(id: i64, state: AddonState, fip: &str) -> AddonRow {
+    AddonRow {
+        id,
+        operator_id: 1,
+        kind: AddonKind::Standby,
+        state,
+        provider_ids: BTreeMap::from([("floating_ip_id".to_string(), fip.to_string())]),
+        monthly_cost_cents: 300,
+        cost_currency: "EUR".into(),
+        has_secret: false,
+        secret_alias: String::new(),
+        detail: serde_json::Value::Null,
+        created_at_unix: 0,
+        updated_at_unix: 0,
+    }
+}
+
+fn with_relay(id: i64) -> AddonOutcome {
+    AddonOutcome {
+        addon_id: id,
+        kind: AddonKind::Standby,
+        removed: false,
+        keeps_relay: false,
+        code: "with_relay".into(),
+        error: String::new(),
+    }
+}
+
+fn addr(id: &str, code: &str, error: &str) -> crate::cli_bridge::AddressOutcome {
+    crate::cli_bridge::AddressOutcome {
+        id: id.into(),
+        ip: "203.0.113.9".into(),
+        released: code == "released",
+        code: code.into(),
+        error: error.into(),
+    }
+}
+
+#[test]
+fn settle_after_cloud_marks_standby_removed_when_its_address_was_released() {
+    let rows = vec![standby_row(5, AddonState::Ready, "777")];
+    let mut out = vec![with_relay(5)];
+    let cloud = crate::cli_bridge::DecommissionResult {
+        server_deleted: true,
+        addresses: vec![addr("777", "released", "")],
+        ..Default::default()
+    };
+    settle_after_cloud_with(&rows, &mut out, &cloud);
+    assert_eq!((out[0].code.as_str(), out[0].keeps_relay), ("removed", false));
+}
+
+#[test]
+fn settle_after_cloud_failed_and_keeps_relay_when_release_failed() {
+    let rows = vec![standby_row(5, AddonState::Ready, "777")];
+    let mut out = vec![with_relay(5)];
+    let cloud = crate::cli_bridge::DecommissionResult {
+        server_deleted: true,
+        retry_needed: true,
+        addresses: vec![addr("777", "release_failed", "the hosting company was still busy with this address (locked)")],
+        ..Default::default()
+    };
+    settle_after_cloud_with(&rows, &mut out, &cloud);
+    assert_eq!((out[0].code.as_str(), out[0].keeps_relay), ("failed", true));
+    assert!(out[0].error.contains("locked"));
+    // Not listed while a retry is needed: never "removed with the relay".
+    let mut out = vec![with_relay(5)];
+    let cloud = crate::cli_bridge::DecommissionResult { server_deleted: true, retry_needed: true, ..Default::default() };
+    settle_after_cloud_with(&rows, &mut out, &cloud);
+    assert_eq!(out[0].code, "failed");
+}
+
+#[test]
+fn settle_after_cloud_promoted_row_has_no_separate_line() {
+    let rows = vec![standby_row(5, AddonState::Promoted, "777")];
+    let mut out = vec![with_relay(5)];
+    let cloud = crate::cli_bridge::DecommissionResult {
+        server_deleted: true,
+        addresses: vec![addr("777", "released", "")],
+        ..Default::default()
+    };
+    settle_after_cloud_with(&rows, &mut out, &cloud);
+    assert!(out.is_empty(), "{out:?}");
+}
+
+/// Through the real delete: the standby's address could not be given
+/// back, so the sheet never says "removed with the relay", the relay
+/// stays, and the retry is offered.
+#[test]
+fn relay_destroy_with_failed_standby_release_reports_no_with_relay_line() {
+    let f = fx();
+    let op = provisioned(&f);
+    let id = insert(&f.ctx, &standby(op)).unwrap();
+    *f.mock.decommission_result.lock().unwrap() = Some(crate::cli_bridge::DecommissionResult {
+        server_deleted: true,
+        ssh_key_deleted: true,
+        firewall_deleted: true,
+        retry_needed: true,
+        addresses: vec![addr("777", "release_failed", "locked")],
+        ..Default::default()
+    });
+    let rep = relay_destroy(&f.ctx, op, true).unwrap();
+    assert!(!rep.local_removed && rep.retry_needed);
+    assert!(rep.addons.iter().all(|o| o.code != "with_relay"), "{:?}", rep.addons);
+    let o = rep.addons.iter().find(|o| o.addon_id == id).unwrap();
+    assert_eq!((o.code.as_str(), o.keeps_relay), ("failed", true));
+}
+
+/// PA-3 with a standby: another Daal server carries the relay's name,
+/// so nothing was deleted. The sheet never says the standby was removed
+/// with the relay, and its row stays.
+#[test]
+fn settle_after_cloud_named_server_drops_the_provisional_standby_line() {
+    let f = fx();
+    let op = provisioned(&f);
+    let id = insert(&f.ctx, &standby(op)).unwrap();
+    *f.mock.decommission_result.lock().unwrap() = Some(crate::cli_bridge::DecommissionResult {
+        named_server: Some(crate::cli_bridge::NamedServer { id: "999".into(), name: "daal-fsn1-0011223344556677".into() }),
+        ..Default::default()
+    });
+    let rep = relay_destroy(&f.ctx, op, true).unwrap();
+    assert_eq!(rep.other_server_id, "999");
+    assert!(!rep.local_removed);
+    assert!(rep.addons.iter().all(|o| o.addon_id != id), "{:?}", rep.addons);
+    assert!(rows_for(&f.ctx, op).unwrap().iter().any(|r| r.id == id), "the standby row is kept");
+
+    // Pure: only the standby's provisional line goes.
+    let mut out = vec![with_relay(5), AddonOutcome { addon_id: 6, kind: AddonKind::Cdn, removed: true, keeps_relay: false, code: "removed".into(), error: String::new() }];
+    settle_nothing_deleted(&mut out);
+    assert_eq!(out.iter().map(|o| o.addon_id).collect::<Vec<_>>(), vec![6]);
+}

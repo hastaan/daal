@@ -1,7 +1,10 @@
 package routestore
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -244,9 +247,30 @@ func OpenOrRecover(dir string, now time.Time) (s *Store, setAside []string, err 
 		return nil, setAside, err
 	}
 	// Remembered on disk, so the person is still told on a later launch
-	// if this one ended before they saw it. Best effort.
-	_ = writeRecoveredMarker(filepath.Join(dir, recoveredMarker), nil, 0o600)
+	// if this one ended before they saw it. Best effort. The marker holds
+	// random bytes of its own, which name this reset (RecoveryID).
+	_ = writeRecoveredMarker(filepath.Join(dir, recoveredMarker), newRecoveryToken(), 0o600)
 	return s, setAside, nil
+}
+
+// newRecoveryToken is 16 random bytes, hex: what a recovery marker holds.
+// nil when the system has no randomness to give (the marker is then
+// written empty and the reset stays unnamed).
+func newRecoveryToken() []byte {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return nil
+	}
+	return []byte(hex.EncodeToString(b))
+}
+
+// validRecoveryToken: 32 hex characters, as newRecoveryToken writes.
+func validRecoveryToken(tok string) bool {
+	if len(tok) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(tok)
+	return err == nil
 }
 
 // writeRecoveredMarker is os.WriteFile; a variable so a test can make
@@ -271,6 +295,48 @@ const recoveredMarker = "daal.db.recovered"
 func (s *Store) RecoveryPending() bool {
 	_, err := os.Lstat(filepath.Join(filepath.Dir(s.dbPath), recoveredMarker))
 	return err == nil
+}
+
+// RecoveryID names the reset the marker stands for: a short hash of the
+// random bytes written into the marker when the reset happened, "" when
+// there is no marker. A later reset rewrites the marker and so gets a
+// new id; the same reset keeps its id across launches. The app
+// remembers which reset it has told the person about by this (PH-24a).
+//
+// Never derived from the time: the id goes into the shared diagnostics,
+// and a hash of the marker's mtime could be brute-forced back to the
+// exact reset time by anyone who knows roughly when it was (an hour is
+// about 3.6e12 nanosecond candidates), defeating DIAG-1-TIMES.
+//
+// A marker written empty by an older build is given its random bytes on
+// the first read (the existing file only, never a new one, so a marker
+// cleared meanwhile is not brought back); "" when that cannot be done,
+// and the app then treats the reset as unnamed.
+func (s *Store) RecoveryID() string {
+	path := filepath.Join(filepath.Dir(s.dbPath), recoveredMarker)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	tok := strings.TrimSpace(string(body))
+	if !validRecoveryToken(tok) {
+		fresh := newRecoveryToken()
+		if fresh == nil {
+			return ""
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			return ""
+		}
+		_, werr := f.Write(fresh)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			return ""
+		}
+		tok = string(fresh)
+	}
+	sum := sha256.Sum256([]byte("daal.db.recovered/" + tok))
+	return hex.EncodeToString(sum[:6])
 }
 
 // ClearRecoveryPending removes the marker. The set-aside files stay.
@@ -1113,4 +1179,23 @@ func zero(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+}
+
+// ChangeStamp says whether anything in the store may have changed since
+// an earlier stamp: two equal stamps mean no row was written in between.
+// It is SQLite's own count of rows this process's one connection has
+// inserted, updated or deleted (total_changes; see openDB: one
+// connection), plus the file's data_version, which moves when ANOTHER
+// connection (a CLI on the same directory) commits. A cache keyed on it
+// is never stale, only sometimes thrown away for nothing (a write that
+// did not touch what it holds). Cheap: two small queries, no table read.
+func (s *Store) ChangeStamp() (string, error) {
+	var changes, version int64
+	if err := s.db.QueryRow(`SELECT total_changes()`).Scan(&changes); err != nil {
+		return "", fmt.Errorf("routestore: change stamp: %w", err)
+	}
+	if err := s.db.QueryRow(`PRAGMA data_version`).Scan(&version); err != nil {
+		return "", fmt.Errorf("routestore: change stamp: %w", err)
+	}
+	return fmt.Sprintf("%d/%d", changes, version), nil
 }

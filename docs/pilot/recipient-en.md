@@ -147,10 +147,14 @@ The address is not a password. Nobody can connect in your place with it.
 ## The battery setting (important)
 
 Some phones close apps that work in the background, and Daal's connection
-then drops without a word. Daal does not change this setting by itself.
-Do it once:
+then drops without a word. Daal asks once, on its first screen: "Let Daal
+run in the background". Tap "Allow", then allow it in the box Android
+shows. Then, once:
 
 - **Samsung:** phone Settings → Apps → Daal → Battery → "Unrestricted".
+  Then phone Settings → Battery → Background usage limits → "Never
+  sleeping apps" → add Daal. If Daal is under "Sleeping apps" or "Deep
+  sleeping apps", take it out.
 - **Xiaomi, Redmi, POCO:** phone Settings → Apps → Manage apps → Daal →
   "Battery saver" → "No restrictions". On the same page turn "Autostart"
   on.
@@ -222,7 +226,7 @@ from this phone".)
 | The file opens only on that phone | `specs/sbpx-envelope-v1.md`; `network.badge.sealed` |
 | "Add my file", "Choose a file", "Paste text", "I was sent a code" | `auto.add_file`, `add.choose.file`, `add.choose.paste`, `add.choose.code` |
 | "Is this file from {name}?", "Yes, I know them", "No" | `trust.title`, `trust.trust`, `trust.cancel` |
-| Daal does not change the battery setting or ask for it | no match for "battery" in the app's Kotlin, Rust or screens |
+| Daal asks once to run in the background, and cannot change "Never sleeping apps" itself | `home.always_on.battery`, `home.battery.allow`; `client-ui/src/lib/alwaysOnNudge.ts` (asked once, not again after an answer) |
 | Daal tries several ways and then says what to do | `auto.verdict.*` strings |
 | "Check for a new address" is in the ⋯ of the "Files" page | `files.refresh.action`; `client-ui/src/d2pages/NetworkPage.tsx`, `moreItems`; `docs/phone-checklist.md` step 7 |
 | The code is 26 letters and numbers | `add.code.malformed`; `specs/optional-addons-v1.md` §3 |

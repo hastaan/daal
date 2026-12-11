@@ -48,18 +48,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.x"
           cache-dependency-path: "**/go.sum"
       # The Rust version is pinned, so a nightly run cannot go red because
       # a new stable came out. The laptop builds with 1.89.0 too.
-      - uses: dtolnay/rust-toolchain@1.89.0
-      - uses: Swatinem/rust-cache@v2
+      # Pinned by commit, the action no longer reads the version from its
+      # branch name, so it is named here as well.
+      - uses: dtolnay/rust-toolchain@e7034d06f556bc56f6786eea364de027532b4da5 # 1.89.0
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: client-shell/tauri
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -69,19 +73,53 @@ jobs:
       # cannot run. They need a Java the Kotlin compiler runs on (11–22),
       # `kotlinc` (on the runner image) and junit-4 + hamcrest, which the
       # image's Gradle no longer ships: fetched here, pinned by hash.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
+      # Maven Central answers runners with HTTP 429 often enough to turn
+      # the gate red on its own (runs 48611334039, 48838805087). So the two
+      # jars live in the Actions cache under a key made of their hashes,
+      # and a miss is fetched with retries, from Maven Central and then
+      # Google's mirror of it. Wherever they come from, the hashes below
+      # are checked before anything runs them; a restored cache with
+      # other bytes fails the step.
+      # Saved right after a fetch (not at the end of the job), so a red
+      # gate later on still leaves the jars for the next run.
+      - name: JUnit 4 jars from the cache
+        id: junit-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/junit
+          key: junit-4.13.2-8e495b63-hamcrest-core-1.3-66fdef91
       - name: JUnit 4 for the Android service tests (pinned)
+        env:
+          CACHE_HIT: ${{ steps.junit-cache.outputs.cache-hit }}
         run: |
           d="$RUNNER_TEMP/junit"; mkdir -p "$d"
-          curl -fsSL -o "$d/junit-4.13.2.jar" https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
-          curl -fsSL -o "$d/hamcrest-core-1.3.jar" https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+          fetch() { # fetch <file> <path under maven2/>
+            [[ -s "$d/$1" ]] && return 0
+            for base in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              if curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$d/$1.part" "$base/$2"; then
+                mv "$d/$1.part" "$d/$1"; return 0
+              fi
+            done
+            echo "::error::could not download $1"; return 1
+          }
+          if [[ "$CACHE_HIT" != "true" ]]; then
+            fetch junit-4.13.2.jar junit/junit/4.13.2/junit-4.13.2.jar
+            fetch hamcrest-core-1.3.jar org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+          fi
           printf '%s  %s\n' \
             8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3 "$d/junit-4.13.2.jar" \
             66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9 "$d/hamcrest-core-1.3.jar" | sha256sum -c -
           echo "JUNIT_CP=$d/junit-4.13.2.jar:$d/hamcrest-core-1.3.jar" >> "$GITHUB_ENV"
+      - name: Keep the JUnit 4 jars in the cache
+        if: steps.junit-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/junit
+          key: ${{ steps.junit-cache.outputs.cache-primary-key }}
       - name: Tools the gates shell out to
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep nftables iproute2 util-linux openssl
       # The end-to-end rig (test-rigs/worldbox) builds its world inside an
@@ -112,13 +150,8 @@ jobs:
       - name: UI dependencies
         run: npm ci
         working-directory: client-ui
-      # The release script never replaces a published file (REL-CLOBBER)
-      # and the landing page offers only files that work (PUB-DL). Both run
-      # against fakes: a fake gh first on PATH, no network.
-      - name: Release tools and landing checks
-        run: |
-          bash tools/release/test/run.sh
-          node --test landing/check-downloads.test.mjs
+      # The release tools (REL-CLOBBER) and the landing page's download
+      # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate
         run: bash tools/hooks/pre-push
 
@@ -132,8 +165,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.x"
           cache-dependency-path: "**/go.sum"
@@ -170,7 +203,7 @@ jobs:
         run: ./daal e2e full
       - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-full-report
           path: test-rigs/worldbox/out/e2e/*/report.txt
@@ -179,15 +212,16 @@ jobs:
 
   # The engine runs routes, switches, probes and refreshes at once; a data
   # race there is found by the race detector or by a family at random.
-  # Default tags only: under -tags singbox a race inside the upstream
-  # sing-mux library fires (backlog MP-41). See `./daal race`.
+  # Default tags, then core/engine with -tags singbox; the engine tests
+  # that dial a multiplexed outbound skip themselves there (an upstream
+  # sing-mux race, backlog MP-41). See `./daal race`.
   race:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.x"
           cache-dependency-path: "**/go.sum"

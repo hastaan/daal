@@ -2,6 +2,9 @@ package mgmt
 
 import (
 	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +62,53 @@ func TestParseRelayIdentity_DropsAnUnsignableSiteName(t *testing.T) {
 		if id.SiteName != "" || id.TLSCertNotAfterUnix != 0 {
 			t.Errorf("%q: kept %+v", bad, id)
 		}
+	}
+}
+
+// F18 (relay-v1.7.1): the box's reply with every member stated, as
+// cmd/daal-relay-mgmt encodes it (TestIdentityBoundAddressesAgreeWithPublisher
+// keeps the file equal to the box's struct). Reading it and printing it
+// back must lose no member: encoding/json drops unknown keys silently.
+func TestRelayIdentity_KeepsEveryRelayV171Member(t *testing.T) {
+	raw, err := os.ReadFile("testdata/identity_relay_v1_7_1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := ParseRelayIdentity(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(id.BoundAddresses) != 1 || id.BoundAddresses[0].IP != "5.161.0.1" ||
+		id.BoundAddresses[0].NetworkdKeep != "loaded" || id.NetworkdStartedUnix == 0 {
+		t.Fatalf("lost in transit: %+v", id)
+	}
+	out, err := json.Marshal(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got map[string]any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, got) {
+		t.Fatalf("a member the relay states was dropped or changed:\nbox:       %s\npublisher: %s", raw, out)
+	}
+}
+
+// A relay-v1.7.0 reply states no bound addresses: read as "not stated".
+func TestRelayIdentity_OldReplyStatesNoBoundAddresses(t *testing.T) {
+	id, err := ParseRelayIdentity([]byte(`{"identity_version":1,"families":[],"pending_families":[],"relay_release":"relay-v1.7.0"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.BoundAddresses != nil || id.NetworkdStartedUnix != 0 {
+		t.Fatalf("%+v", id)
+	}
+	out, _ := json.Marshal(id)
+	if strings.Contains(string(out), "bound_addresses") || strings.Contains(string(out), "networkd_started_unix") {
+		t.Fatalf("printed members the relay did not state: %s", out)
 	}
 }

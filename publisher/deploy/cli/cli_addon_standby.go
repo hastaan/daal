@@ -499,6 +499,9 @@ func runStandbyAdd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	env.step("standby_checking", "checking the relay answers on the standby", nil)
 	ctrl := *rec
 	ctrl.PublicIP = append(net.IP(nil), sbIP...)
+	// Only the standby: no fallback to another address (F19), or a
+	// standby that does not answer would pass this check.
+	ctrl.Standby, ctrl.ServerIPv4 = nil, nil
 	if _, err := l3BoxCapabilities(ctx, env.p, &ctrl, env.helperIP); err != nil {
 		return fail(1, "standby add: the relay's management key could not be checked over %s: %v", sbIP, err)
 	}
@@ -592,7 +595,8 @@ func runStandbyRemove(ctx context.Context, args []string, stdin io.Reader, stdou
 	var keep stringList
 	env, rc := readStandbyEnv("standby remove", args, stdin, stderr, !*skipPre, func(fs *flag.FlagSet) {
 		skipUnbind = fs.Bool("skip-unbind", false,
-			"release without telling the relay to drop the address; only for a relay that is gone or permanently unreachable")
+			"release without telling the relay to drop the address; only for a relay that is already destroyed. "+
+				"A live relay-v1.7.1 box that merely looks unreachable puts the address back on its interface within 30 s")
 		keepFlag(fs, &keep)
 	})
 	if env == nil {
@@ -615,7 +619,8 @@ func runStandbyRemove(ctx context.Context, args []string, stdin io.Reader, stdou
 	}
 	targets = append(targets, strays...)
 	if *skipUnbind && len(targets) > 0 {
-		out.Warnings = append(out.Warnings, "--skip-unbind: the relay was not told to drop the standby; if it is still alive it keeps answering on an address Hetzner may give to someone else")
+		out.Warnings = append(out.Warnings, "--skip-unbind: the relay was not told to drop the standby; if it is still alive it keeps answering on an address Hetzner may give to someone else "+
+			"(relay-v1.7.1 and later put it back within 30 s even if it was removed, older relays at their next boot). Destroy that server")
 	}
 	for _, t := range targets {
 		env.releaseStandby(ctx, out, t, true, *skipUnbind)

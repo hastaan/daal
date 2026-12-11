@@ -78,6 +78,13 @@ before installing, so the channel itself is the check.
 10. Write the check words of the relay in the same chat, or read them in a
     voice call inside the messenger. The person compares them when the
     app asks "Is this file from {name}?".
+11. Ask them to keep Daal awake. The family's phones are older Samsung
+    A-series, and One UI puts unused apps to sleep, which stops Daal
+    without a word. On Home, Daal asks once: "Let Daal run in the
+    background", then "Allow" (Android's own dialog). On a Samsung, also:
+    Settings → Battery → Background usage limits → "Never sleeping apps"
+    → add Daal. If Daal is in "Sleeping apps" or "Deep sleeping apps",
+    take it out. The recipient page has the same step.
 
 ## A second, corrected build
 
@@ -124,4 +131,6 @@ person installs another.
 | Android 7.0 or newer | `client-shell/tauri/src-tauri/tauri.conf.json` |
 | The app shows its version in Settings | `client-ui/src/d2pages/SettingsPage.tsx` (`settings.version`) |
 | Android refuses an update signed with another key | Android's own rule; item KEY-1 |
-| Nothing in the app warns about Play Protect or battery settings | searched the strings and the Kotlin for "battery", "Play Protect", "unknown app": no match |
+| Nothing in the app warns about Play Protect | searched the strings and the Kotlin for "Play Protect", "unknown app": no match |
+| Home asks once to leave Daal out of battery optimisation | `home.always_on.battery`, `home.battery.allow`; `client-ui/src/lib/alwaysOnNudge.ts`; `openBatterySettings` in the platform plugin (F17-D, owner 2026-12-11) |
+| "Never sleeping apps" is a Samsung setting the app cannot change | One UI's own setting; names not yet checked on a family phone (`docs/phone-checklist.md`, "The battery setting") |

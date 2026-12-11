@@ -23,7 +23,8 @@ import java.security.SecureRandom
  *
  * The intent filters (tools/patch-android-manifest.sh) send Daal a file
  * opened from a messenger or file manager (VIEW), a file shared to it
- * (SEND with EXTRA_STREAM) or a text shared to it (SEND text/plain).
+ * (SEND with EXTRA_STREAM). Shared text is not taken (decision 3:
+ * there is no text/plain filter).
  * DaalPlatformPlugin hands each intent here: the launch intent from
  * `load`, a later one from `onNewIntent` (the activity is singleTask,
  * so a second file while Daal runs arrives there).
@@ -87,16 +88,10 @@ object OpenedFiles {
     } catch (_: Throwable) {
       null
     }
-    val text = try {
-      intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-    } catch (_: Throwable) {
-      null
-    }
     return IntentFacts(
       action = intent.action,
       data = intent.dataString,
       stream = stream?.toString(),
-      text = text,
       flags = intent.flags and FLAG_LAUNCHED_FROM_HISTORY,
     )
   }
@@ -113,13 +108,13 @@ object OpenedFiles {
   /** Implemented in src-tauri/src/opened.rs. */
   external fun nativeArrived()
 
-  /** True when a file or text is waiting for the page. */
+  /** True when a file is waiting for the page. */
   @Keep
   @JvmStatic
   fun hasPending(): Boolean = synchronized(lock) { pending != null }
 
   /**
-   * Copy the held file (or write the held text) into [destDir] and
+   * Copy the held file into [destDir] and
    * return its path; null when nothing is held or it could not be read.
    * Called from Rust via JNI, signature (String)String, off the main
    * thread (it reads another app's provider). Returns each one once.
@@ -133,12 +128,6 @@ object OpenedFiles {
       val dir = File(destDir)
       if (!dir.isDirectory && !dir.mkdirs()) return null
       when (opened) {
-        is Opened.Text -> {
-          val dest = File(dir, stagedOpenedName(opened, null, randomTag()))
-          if (!dest.createNewFile()) return null
-          dest.writeText(opened.text, Charsets.UTF_8)
-          dest.absolutePath
-        }
         is Opened.File -> {
           val uri = Uri.parse(opened.uri)
           val name = displayName(ctx, uri) ?: lastSegment(opened.uri)

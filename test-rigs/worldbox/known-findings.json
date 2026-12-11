@@ -41,31 +41,5 @@
         "got": "relay_unreachable"
       }
     ]
-  },
-  {
-    "id": "AUTO-2",
-    "severity": "low",
-    "title": "a route whose address answers nothing costs a pass two attempt budgets (8 s), not the one (4 s) the automatic connect is meant to stop at: a timed-out connect does not say which phase it died in, the check that settles it runs beside the second attempt, and the stop is looked at between attempts only. Checked two at a time, two silent routes are done in 8.3 s where the stated budget gives 4.5 s",
-    "match": [
-      {
-        "scenario": "clean",
-        "phase": "op:auto",
-        "check": "race.connect.a_silent_address_costs_one_attempt",
-        "got": "fail"
-      }
-    ]
-  },
-  {
-    "id": "SW-3",
-    "severity": "low",
-    "title": "every connect that had the TUN leaves one open file behind for the life of the process: the stop eventfd of gVisor's fd endpoint, which nothing closes when the instance is closed",
-    "match": [
-      {
-        "scenario": "clean",
-        "phase": "op:auto-deep",
-        "check": "leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing",
-        "got": "fail"
-      }
-    ]
   }
 ]

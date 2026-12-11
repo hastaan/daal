@@ -59,6 +59,7 @@ import type { Locale } from '../lib/i18n';
 import { ActionButton } from './useAction';
 import type { Action } from './useAction';
 import { failureKey, packSeenKey, rawErrorText } from './failureText';
+import { useDeveloperMode } from '../lib/devMode';
 
 /** A failure as the page draws it: one plain line, the raw text for the
  *  page's one fold. */
@@ -112,8 +113,40 @@ export function providerKey(kind: string): string {
     return 'pub.fresh.provider.ghpages';
 }
 
+/** F5: an update address as the page may draw it. The Google channel's
+ *  address carries its deployment id and key (`/macros/s/<id>/exec?k=…`),
+ *  and some other hosts put a token in the address: those show only the
+ *  host, and the whole address only in developer mode. */
+export function shownAddress(kind: string, url: string, dev: boolean): string {
+    if (dev || !url) return url;
+    let u: URL;
+    try {
+        u = new URL(url);
+    } catch {
+        return kind === 'appsscript' ? '' : url;
+    }
+    const secretish =
+        kind === 'appsscript' ||
+        /\/macros\/s\//.test(u.pathname) ||
+        [...u.searchParams.keys()].some((k) => /^(k|key|token|secret|sig|signature|auth|access_token)$/i.test(k));
+    return secretish ? u.host : url;
+}
+
+/** A provider's own words with any secret-holding address in them cut to
+ *  its host (F5): a refusal can repeat the address it was sent to. */
+export function scrubAddresses(text: string, eps: { kind: string; public_url: string }[], dev: boolean): string {
+    if (dev) return text;
+    let out = text;
+    for (const ep of eps) {
+        const shown = shownAddress(ep.kind, ep.public_url, false);
+        if (ep.public_url && shown !== ep.public_url) out = out.split(ep.public_url).join(shown);
+    }
+    return out;
+}
+
 export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     const locale = useLocale();
+    const dev = useDeveloperMode();
     const [status, setStatus] = useState<FreshnessStatus | null>(null);
     const [err, setErr] = useState<PageFailure | null>(null);
     const [report, setReport] = useState<PublishReport | null>(null);
@@ -209,7 +242,12 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
     // L8: the Publish row is also the way to send the GitHub note now on
     // a relay with no refresh address.
     const noteSwitchOn = noteRow?.state === 'ready';
+    // The only update address is the Google channel: no download address
+    // step, whatever else carries the update.
     const googleOnly = status?.google_only === true;
+    // F6: «Google is the only update address.» is said only when no
+    // GitHub or DNS note carries the update too.
+    const notesReady = (status as (FreshnessStatus & { notes_ready?: boolean }) | null)?.notes_ready === true || noteSwitchOn;
     // The «Send the update» row (the only Send button).
     const sendRow = !!status && (enough || (noAddress && noteSwitchOn));
     // Under it, before a send and after one alike, the one step only the
@@ -313,8 +351,12 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                             title={t(providerKey(ep.kind))}
                             subtitle={
                                 <span style={{ display: 'grid', gap: 3 }}>
-                                    <span style={MONO}>{ep.public_url}</span>
-                                    <span style={MONO}>{ep.target}</span>
+                                    {shownAddress(ep.kind, ep.public_url, dev) && (
+                                        <span style={MONO} dir="ltr" data-testid="keep-endpoint-address">
+                                            {shownAddress(ep.kind, ep.public_url, dev)}
+                                        </span>
+                                    )}
+                                    {ep.kind !== 'appsscript' && <span style={MONO}>{ep.target}</span>}
                                     {!ep.has_credential && (
                                         <span style={{ ...MONO, color: 'var(--amber)' }}>
                                             {t('pub.fresh.no_credential')}
@@ -366,7 +408,7 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                     }
                     last={!enough}
                 />
-                {status.google_only && (
+                {status.google_only && !notesReady && (
                     // D-3: one Google channel is accepted alone, and said.
                     <p data-testid="fresh-google-only" style={{ fontSize: 13, color: 'var(--amber)', lineHeight: 1.55, margin: '6px 0' }}>
                         {t('pub.addons.google.only')}
@@ -439,11 +481,11 @@ export function FreshnessPanel({ t, operatorId, reloadToken, action }: Props) {
                             <div key={`ep-${ep.id}`} data-testid="keep-refused-detail" style={{ display: 'grid', gap: 2 }}>
                                 <span style={{ fontWeight: 600 }}>{t(providerKey(ep.kind))}</span>
                                 <span style={MONO} dir="ltr">
-                                    {ep.last_publish_detail}
+                                    {scrubAddresses(ep.last_publish_detail, status.endpoints, dev)}
                                 </span>
                             </div>
                         ))}
-                    {report && <ReportDetails t={t} report={report} />}
+                    {report && <ReportDetails t={t} report={report} scrub={(x) => scrubAddresses(x, status?.endpoints ?? [], dev)} />}
                     {err?.raw && (
                         <div style={MONO} dir="ltr">
                             {err.raw}
@@ -672,6 +714,7 @@ export function PublishReportRows({
      *  null when it could not be read. */
     noteWritten?: boolean | null;
 }) {
+    const locale = useLocale();
     // The next step for a note that could not be signed, when there is
     // one the app can name: an update, or the missing file (S-11).
     const noteNext =
@@ -726,13 +769,15 @@ export function PublishReportRows({
         return withSeen(lines(t('pub.fresh.result.note_only'), step ? t(step) : undefined));
     }
     const ok = report.succeeded >= report.min_mirrors;
+    // FA-DIGITS: the count in the sentence's digits.
+    const count = `${num(locale, report.succeeded)}/${num(locale, report.results.length)}`;
     return (
         <span style={{ display: 'grid', gap: 4 }}>
             {lines(
                 ok ? t('pub.fresh.result.ok') : t('pub.fresh.result.degraded'),
                 undefined,
                 ok ? 'good' : 'bad',
-                <StatusPill tone={ok ? 'good' : 'bad'}>{`${report.succeeded}/${report.results.length}`}</StatusPill>,
+                <StatusPill tone={ok ? 'good' : 'bad'}>{count}</StatusPill>,
             )}
             {report.note_sign_code ? lines(t('pub.fresh.result.note_failed'), noteNext) : null}
             {seen}
@@ -762,7 +807,15 @@ const ADDRESS_STEPS = new Set(['pub.fresh.blocked.no_pack_url', 'pub.fresh.block
 
 /** The data of a send for the page's Details: the reason word of a send
  *  that did not run, and each refusing company with its own words. */
-function ReportDetails({ t, report }: { t: (k: string) => string; report: PublishReport }) {
+function ReportDetails({
+    t,
+    report,
+    scrub = (x) => x,
+}: {
+    t: (k: string) => string;
+    report: PublishReport;
+    scrub?: (text: string) => string;
+}) {
     const refused = report.results.filter((r) => !r.ok && r.detail);
     const word = report.blocked_reason || report.mirrors_skipped || '';
     if (!word && refused.length === 0) return null;
@@ -778,7 +831,7 @@ function ReportDetails({ t, report }: { t: (k: string) => string; report: Publis
                 <div key={r.endpoint_id} style={{ display: 'grid', gap: 2 }}>
                     <span style={{ fontWeight: 600 }}>{t(providerKey(r.kind))}</span>
                     <span style={MONO} dir="ltr">
-                        {r.detail}
+                        {scrub(r.detail)}
                     </span>
                 </div>
             ))}

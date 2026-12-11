@@ -93,7 +93,9 @@ func TestStoredRoute_MirrorSetDatesInTheRealPast(t *testing.T) {
 	// profile and endpoint guard, never the mirror set or a date. Its
 	// answer for real routes with their end date in the real past is
 	// TestStoredRouteConnectsAfterItsDates; this seeded route has no
-	// profile to dial, so the precheck is not asked here.
+	// profile to dial, so the precheck is not asked here; it is asked on
+	// the real fixture with its set expired in
+	// TestStoredRoute_PrecheckWithAnExpiredMirrorSetOnTheRealFixture.
 	for _, row := range mustRoutes(t, c) {
 		if row.TrustState != "trusted" {
 			t.Fatalf("route %s moved to trust state %q", row.RouteID, row.TrustState)

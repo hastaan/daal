@@ -32,6 +32,8 @@ package org.daal.desktop.platform
  *                                         (six fields of it)
  *   engine_field_probe_cancel(reason)  ← DaalCoreBridge.fieldProbeCancel
  *   engine_set_link_resolvers(json)    ← DaalCoreBridge.setLinkResolvers
+ *   Engine::load + engine_init, once   ← DaalCoreBridge.ensureEngine
+ *     per process (F17)
  *
  * The Phase 45 spec requires these JNI methods to be wired before the
  * first upstream dial; the VpnService respects that ordering.
@@ -47,6 +49,25 @@ object DaalCoreBridge {
   init {
     System.loadLibrary("daal_desktop_tauri_lib")
   }
+
+  /**
+   * Load the engine library and start the engine, unless this process
+   * already has (F17): the activity's start and this call share one
+   * engine, and a second start keeps the running one. Needed whenever
+   * the VPN service runs in a process no activity has run in: Always-on
+   * VPN, boot, the watchdog job, a restart after a kill.
+   *
+   * [filesDir] and [cacheDir] are the app context's getFilesDir and
+   * getCacheDir (absolute paths): such a process has no activity
+   * context for the native side to ask.
+   *
+   * Returns 0 = ready, 1 = loaded but not started (the next call tries
+   * again), -1 = the library cannot be loaded. BLOCKS while it opens the
+   * route store: call it on the service's control thread, never the main
+   * thread. An app library older than this class throws
+   * UnsatisfiedLinkError: callers catch Throwable.
+   */
+  external fun ensureEngine(filesDir: String, cacheDir: String): Int
 
   external fun setTunFd(fd: Int): Int
   external fun clearTunFd(): Int

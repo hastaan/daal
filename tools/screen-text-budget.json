@@ -3,6 +3,7 @@
   "visible_max": 14,
   "fold_max": 30,
   "fold": [
+    "home.always_on.more",
     "pub.backup.has",
     "pub.backup.warning.why",
     "pub.danger.address.done.body_held_more",

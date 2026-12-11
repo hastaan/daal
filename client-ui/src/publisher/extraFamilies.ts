@@ -74,8 +74,9 @@ const FORCES_NEW_FILE_FORMAT = new Set(['anytls']);
 
 /** Stable i18n key stem per family: `wiz.more.<stem>.title` / `.body`. */
 const KEY_STEM: Record<string, string> = {
-    // Off by default since relay-v1.7.0 (DEC-HY2). A relay built before
-    // keeps serving it.
+    // Off by default since relay-v1.7.0 (DEC-HY2): the default lives in
+    // the helper's iran-default profile, not in the relay. A relay built
+    // before keeps serving it.
     hysteria2: 'hy2',
     shadowsocks: 'ss',
     anytls: 'anytls',

@@ -65,7 +65,29 @@ export function importOutcome(t: T, v: ImportVerdict | null, base: PreviewedBund
         const reason = v.Reason || '';
         return { kind: 'refused', text: friendlyReason(t, reason), changed: CHANGED_REASONS.has(reason) };
     }
+    if (nothingUsable(v)) {
+        // UX-28-REST: the engine refuses a file that leaves no usable way
+        // (pack_has_no_credentials); an answer that still says "added"
+        // with nothing stored is said as what it is: not added. The one
+        // thing to do, when the left-out ways name it (update Daal),
+        // else "Ask for a new file."
+        const rows = v!.Unavailable!;
+        const newer = rows.findIndex((r) => r?.Reason === 'needs_newer_app');
+        const text =
+            newer >= 0
+                ? unavailableLines(t, { ...v!, Unavailable: [rows[newer]] }, (f) => familyName(t, f))[0]
+                : friendlyReason(t, 'pack_has_no_credentials');
+        return { kind: 'refused', text, changed: false };
+    }
     return { kind: 'done', verdict: v };
+}
+
+/** An "imported" answer that stored no route and updated none, while it
+ *  lists ways it left out: nothing on this phone can connect with it. */
+function nothingUsable(v: ImportVerdict | null): boolean {
+    if (!v || v.Kind !== 0) return false;
+    if (v.RouteCount !== 0 || (v.Merged ?? 0) > 0) return false;
+    return Array.isArray(v.Unavailable) && v.Unavailable.length > 0;
 }
 
 /** What the answer to the trust question means. `null` = the person

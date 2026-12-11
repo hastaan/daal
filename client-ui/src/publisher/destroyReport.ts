@@ -82,6 +82,9 @@ export function releaseResultKey(code: ReleaseAddressResult['code']): string {
         // A kept address the person reserved: off the relay, still billed.
         case 'detached_only':
             return 'pub.relays.kept.result.detached_only';
+        // KEPT-ID-CHECK: the stored pair is wrong; nothing was changed.
+        case 'address_mismatch':
+            return 'pub.relays.kept.result.address_mismatch';
         default:
             return 'pub.relays.release.release_failed';
     }

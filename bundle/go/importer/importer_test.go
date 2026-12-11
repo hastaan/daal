@@ -19,6 +19,7 @@ import (
 	"daal/bundle-go/bundle"
 	"daal/bundle-go/importer"
 	"daal/bundle-go/phase"
+	"daal/bundle-go/publisher"
 	relaypack "daal/bundle-go/relaypackvalidate"
 )
 
@@ -74,12 +75,9 @@ func (f *fakeState) MarkRouteRevoked(publisherFP, routeID string) error {
 // ----------------------------------------------------------------
 
 func wordlists() bundle.Wordlists {
-	// Minimal in-test wordlists; the importer renders fingerprints
-	// for UI surfaces but tests don't depend on the rendered words.
-	return bundle.Wordlists{
-		English: []string{"a", "b", "c", "d", "e", "f", "g", "h"},
-		Persian: []string{"الف", "ب", "پ", "ت", "ث", "ج", "چ", "ح"},
-	}
+	// The real pinned lists: RenderFingerprint refuses any other length
+	// (FP-RENDER-ANYLEN).
+	return publisher.DefaultWordlists()
 }
 
 // makeBundle builds a signed bundle whose manifest the caller

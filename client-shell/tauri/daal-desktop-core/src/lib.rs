@@ -10,6 +10,8 @@
 //! * `commands` — the typed Tauri command surface (each command has a
 //!   plain-Rust function plus an optional `#[tauri::command]` shim
 //!   gated by the `tauri` feature flag in the GUI shell crate).
+//! * `engine_boot` — the engine loaded and started once per process
+//!   (`BootCell`), shared by the app's start and Android's VPN service.
 //! * `cmdlog` — the one log line every failing command writes.
 //! * `state` — `AppState` with a mutex-protected handle to the engine.
 //!
@@ -21,6 +23,7 @@
 pub mod cmdlog;
 pub mod commands;
 pub mod engine;
+pub mod engine_boot;
 pub mod errors;
 pub mod singbox;
 pub mod state;

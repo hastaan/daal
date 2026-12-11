@@ -36,7 +36,6 @@ func EngineSetRendezvousPriority(priorityJSON string) int {
 //
 //	 0 success
 //	-1 engine not initialised
-//	-2 storage profile is "vault" — push is rejected
 func EngineSetPushRendezvousEnabled(enabled int) int {
 	if loadedCore() == nil {
 		return -1
@@ -55,7 +54,6 @@ func EngineSetPushRendezvousEnabled(enabled int) int {
 //
 //	 0 success
 //	-1 engine not initialised
-//	-2 storage profile is "vault"
 func EngineSetPushDeviceToken(platform, token string) int {
 	return SetPushDeviceToken(platform, token)
 }
@@ -76,7 +74,7 @@ func EngineSetPushDeviceToken(platform, token string) int {
 //
 //	 0 success (payload accepted; rendezvous Hint queued)
 //	-1 engine not initialised
-//	-2 storage profile is "vault" (push opted out)
+//	-2 push is not opted in
 //	-5 signature verification failed
 //	-6 payload malformed or stale (timestamp drift > 5 min)
 func EngineDeliverPushPayload(payload []byte) int {
@@ -85,10 +83,6 @@ func EngineDeliverPushPayload(payload []byte) int {
 	}
 	c := loadedCore()
 	c.mu.Lock()
-	if c.storageProfile == "vault" {
-		c.mu.Unlock()
-		return -2
-	}
 	if !c.pushRendezvousEnabled {
 		c.mu.Unlock()
 		return -2

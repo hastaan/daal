@@ -16,6 +16,9 @@ out/
 target/
 bin/
 obj/
+# Python byte code (a word-list tool run without -B, WORDS-CHECK-SKIP)
+__pycache__/
+*.pyc
 # Local-only release staging — binaries are attached to GitHub Releases,
 # not committed.
 dist-release/

@@ -18,17 +18,29 @@ const APP_VERSION = readFileSync(
 // The build's short commit id for the Settings version line (decision
 // 24): "0.3.0 (676b630)". tools/release/build-apk.sh exports
 // DAAL_BUILD_COMMIT (with "-dirty" when the tree had changes); a dev or
-// desktop build asks git; with neither the line shows the version alone.
+// desktop build asks git, and adds "-dirty" the same way when
+// `git status --porcelain` prints anything (VITE-DIRTY); with neither
+// the line shows the version alone.
 function shortCommit(): string {
     if (process.env.DAAL_BUILD_COMMIT) return process.env.DAAL_BUILD_COMMIT;
-    try {
-        return execSync('git rev-parse --short=7 HEAD', {
+    const git = (args: string) =>
+        execSync(`git ${args}`, {
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
+        });
+    let id: string;
+    try {
+        id = git('rev-parse --short=7 HEAD').trim();
     } catch {
         return '';
     }
+    if (!id) return '';
+    try {
+        if (git('status --porcelain').trim() !== '') id += '-dirty';
+    } catch {
+        // A commit id with an unknown state is still better than none.
+    }
+    return id;
 }
 
 export default defineConfig({

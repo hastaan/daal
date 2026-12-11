@@ -276,19 +276,11 @@ export interface UriImportResult {
   raw: string;
 }
 
-export interface RedistributeResult {
-  envelope?: string;
-  error?: string;
-  raw: string;
-}
-
 export interface WasmModule {
   slug: string;
   sha256Prefix: string;
   loadedAt: string;
 }
-
-export type UnlockResult = 'unlocked' | 'not_required' | 'wrong_pin';
 
 /** Adapter interface — every platform implements this. */
 export interface D2Contract {
@@ -317,7 +309,6 @@ export interface D2Contract {
   panicWipe(): Promise<void>;
   exportDiagnostics(): Promise<string>;
   applyCooldown(routeId: string, durationMs: number, reason: string): Promise<void>;
-  redistributeRoute(routeId: string, recipientFp?: string): Promise<RedistributeResult>;
   setRouteBudget(routeId: string, budgetTag: string): Promise<string>;
 
   // ---- network probes
@@ -326,8 +317,7 @@ export interface D2Contract {
   probeTcp443(timeoutMs: number): Promise<ProbeResult>;
   networkChanged(kind: string, carrier: string, ssid: string): Promise<string>;
 
-  // ---- secrets / posture
-  unlockSecrets(pin: string): Promise<UnlockResult>;
+  // ---- posture (there is no PIN vault: VAULT-shell-rest)
   setAllowBulkCapable(allow: boolean): Promise<void>;
 
   // ---- bootstrap (read only)
@@ -338,10 +328,7 @@ export interface D2Contract {
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles
-  setRendezvousPriority(order: string[]): Promise<void>;
-  setPushRendezvousEnabled(enabled: boolean): Promise<void>;
   setAutoPromotion(enabled: boolean): Promise<void>;
-  setMasqueSubmodeOverride(submode: string): Promise<void>;
   setExperimentalFamiliesEnabled(enabled: boolean): Promise<void>;
 
   // ---- wasm intro
@@ -353,7 +340,6 @@ export interface D2Contract {
   subscriptionAdd(req: AddSubscriptionRequest): Promise<string>;
   subscriptionRemove(subscriptionId: string): Promise<void>;
   subscriptionRefresh(subscriptionId: string, timeoutMs: number): Promise<string>;
-  revocationRefreshAll(timeoutMs: number): Promise<string>;
 
   // ---- bundle / publisher trust flow
   previewBundle(path: string): Promise<PreviewedBundle>;

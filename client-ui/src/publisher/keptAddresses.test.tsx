@@ -79,6 +79,22 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(EN['pub.relays.kept.wait.pack'].split(/\s+/).length).toBeLessThanOrEqual(12);
     });
 
+    it('KEPT-STATE-LINE: a safe first address does not hide the wait line of a later one', async () => {
+        const { all } = await import('../test/miniDom');
+        await mountCard(
+            [
+                entry({ ip: '198.51.100.41', fip_id: 'a', safe_to_release: true, wait_on: 'none' }),
+                entry({ ip: '198.51.100.42', fip_id: 'b', wait_on: 'github' }),
+                entry({ ip: '198.51.100.43', fip_id: 'c', wait_on: 'github' }),
+                entry({ ip: '198.51.100.44', fip_id: 'd', wait_on: 'refresh' }),
+            ],
+            [],
+        );
+        const lines = all(body(), (n) => n.getAttribute?.('data-testid') === 'kept-state').map((n) => n.textContent);
+        // Once per run of the same wait, under the first unsafe one.
+        expect(lines).toEqual([en('pub.relays.kept.wait.github'), en('pub.relays.kept.wait.refresh')]);
+    });
+
     it('safe: no state line (the button says it), and the plain button gives it back at once', async () => {
         const calls: [string, boolean][] = [];
         await mountCard([entry({ safe_to_release: true, wait_on: 'none' })], calls);
@@ -126,6 +142,16 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(en('pub.relays.kept.anyway.body')).toMatch(/cut off/);
     });
 
+    it('KEPT-ID-CHECK: a pair the hosting company does not match has its own line and no button, so no endless retry', async () => {
+        await mountCard([entry({ mismatch: true, wait_on: 'none' })], []);
+        expect(body().textContent).toContain(en('pub.relays.kept.mismatch_line').replace('{ip}', '⁨198.51.100.40⁩'));
+        expect(btn('kept-give-back-anyway')).toBeNull();
+        expect(btn('kept-give-back')).toBeNull();
+        expect(tid('kept-state')).toBeNull();
+        expect(releaseResultKey('address_mismatch')).toBe('pub.relays.kept.result.address_mismatch');
+        expect(keptLineKey('not_told', true, true)).toBe('pub.relays.kept.mismatch_line');
+    });
+
     it('no buttons on a relay that is not working; the lines stay', async () => {
         await mountCard([entry()], [], false);
         expect(btn('kept-give-back-anyway')).toBeNull();
@@ -155,6 +181,8 @@ describe('the relay card lists kept addresses (S1)', () => {
             'pub.relays.kept.wait.refresh',
             'pub.relays.kept.wait.none',
             'pub.relays.kept.result.detached_only',
+            'pub.relays.kept.mismatch_line',
+            'pub.relays.kept.result.address_mismatch',
             'pub.relays.kept.still_needed',
             'pub.rotate.addresses_full',
             'pub.rotate.undone.leaked',

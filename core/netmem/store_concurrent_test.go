@@ -159,3 +159,42 @@ func TestStore_PutIfAbsent(t *testing.T) {
 		t.Fatal("no stub for a network with no record")
 	}
 }
+
+// MP-20: the roam capture (PutKeepingRouteMemory with a fresh snapshot)
+// keeps the two per-network hints, which only their own Record calls
+// write. Record both on A, roam A→B→A (each roam rewrites the record of
+// the network left), and both are still there.
+func TestStore_PutKeepingRouteMemoryKeepsTheHints(t *testing.T) {
+	st := New(&slowKV{m: map[string][]byte{}})
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	if err := st.RecordWinningRendezvousChannel("A", "push", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordLastUsedMasqueSubmode("A", "masque_h2_connect", now); err != nil {
+		t.Fatal(err)
+	}
+	// Roam A → B: the capture rewrites A with what the engine holds now.
+	if err := st.PutKeepingRouteMemory("A", Snapshot{Mode: "normal"}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// Roam B → A: B is captured the same way.
+	if err := st.PutKeepingRouteMemory("B", Snapshot{Mode: "normal"}, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.LookupWinningRendezvousChannel("A"); got != "push" {
+		t.Fatalf("rendezvous hint after a roam = %q, want push", got)
+	}
+	if got := st.LookupLastUsedMasqueSubmode("A"); got != "masque_h2_connect" {
+		t.Fatalf("masque hint after a roam = %q, want masque_h2_connect", got)
+	}
+	if got := st.LookupWinningRendezvousChannel("B"); got != "" {
+		t.Fatalf("B picked up A's hint: %q", got)
+	}
+	// A snapshot that carries its own value wins over the kept one.
+	if err := st.PutKeepingRouteMemory("A", Snapshot{Mode: "normal", LastUsedMasqueSubmode: "masque_lifeline"}, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.LookupLastUsedMasqueSubmode("A"); got != "masque_lifeline" {
+		t.Fatalf("an explicit hint was overwritten by the kept one: %q", got)
+	}
+}

@@ -731,6 +731,97 @@ fn people_before_drops_as_each_gets_a_new_file() {
     let _ = b;
 }
 
+/// S-12-LEGACY (KEPT-PEOPLE-OLD-ROW). A row turned on before
+/// `before_fps` holds `people_before` as a bare count. A new file for
+/// each person now lowers it too: the row gets its list (the people on
+/// the relay when the switch went on) at the first file.
+#[test]
+fn a_row_from_before_the_list_drops_people_before_as_each_gets_a_new_file() {
+    let f = fx();
+    let _seen = happy(&f);
+    let op = relay(&f);
+    let (_, a) = person(&f, op, 1);
+    let (_, b) = person(&f, op, 2);
+    f.now.fetch_add(100, Ordering::SeqCst);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    // As a build before the list left it: a count, no list.
+    let row = row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap();
+    let mut v = row.detail.clone();
+    v.as_object_mut().unwrap().remove("before_fps");
+    v["people_before"] = json!(2);
+    addons::set_detail(&f.ctx, row.id, &v).unwrap();
+    let detail = || detail_of(&row_for(&f.ctx, op, AddonKind::Gittag).unwrap().unwrap());
+    assert_eq!((detail().people_before, detail().before_fps), (2, None));
+
+    let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, &a).unwrap().unwrap();
+    crate::addon_standby::record_holder(&f.ctx, op, &a, g.gen).unwrap();
+    assert_eq!(detail().people_before, 1, "a's new file counts, as on a newer row");
+    assert_eq!(detail().before_fps, Some(vec![b.clone()]));
+    let g = crate::addon_standby::people_secret_for_file(&f.ctx, op, &b).unwrap().unwrap();
+    crate::addon_standby::record_holder(&f.ctx, op, &b, g.gen).unwrap();
+    assert_eq!(detail().people_before, 0);
+
+    // A count of 0 needs no list, and a person added after the switch
+    // went on was never among them.
+    let (_, c) = person(&f, op, 3);
+    let _ = c;
+    refresh_people_behind(&f.ctx, op);
+    assert_eq!(detail().people_before, 0);
+}
+
+/// RUI2-2-RACE-TEST. A file given while a note is being written (during
+/// the helper's network call) is not undone by the save after it: the
+/// row keeps the counts from after the call, for the GitHub and the DNS
+/// switch alike.
+#[test]
+fn a_file_given_during_the_write_is_counted_after_it() {
+    for kind in [AddonKind::Gittag, AddonKind::Dnsnote] {
+        let f = fx();
+        let give: Arc<Mutex<Option<(i64, String)>>> = Arc::new(Mutex::new(None));
+        let g2 = give.clone();
+        let ctx2 = f.ctx.clone();
+        let _seen = helper(&f, move |verb, sub, creds| {
+            if sub == "publish" {
+                // The person's new file is made while the helper runs.
+                if let Some((op, fp)) = g2.lock().unwrap().take() {
+                    let g = crate::addon_standby::people_secret_for_file(&ctx2, op, &fp).unwrap().unwrap();
+                    crate::addon_standby::record_holder(&ctx2, op, &fp, g.gen).unwrap();
+                }
+            }
+            match (verb, sub) {
+                ("note-gittag", "check") => Ok(check_ok()),
+                ("note-gittag", "publish") => Ok(publish_ok(creds["seq"].as_u64().unwrap_or(1))),
+                ("note-dns", _) => Ok(json!({"ok":true,"verb":sub,"epoch":2976,"mode":"filler"})),
+                _ => Err((2, json!({}))),
+            }
+        });
+        let op = relay(&f);
+        let (_, _a) = person(&f, op, 1);
+        let (_, b) = person(&f, op, 2);
+        if kind == AddonKind::Gittag {
+            connect_github(&f);
+            gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+        } else {
+            connect_cloudflare(&f);
+            dnsnote_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+        }
+        let detail = || detail_of(&row_for(&f.ctx, op, kind).unwrap().unwrap());
+        let d0 = detail();
+        assert_eq!(d0.people_before, 2, "{kind:?}: both had a file before the switch");
+        assert!(d0.people_behind >= 1, "{kind:?}: {d0:?}");
+
+        *give.lock().unwrap() = Some((op, b.clone()));
+        f.now.fetch_add(60, Ordering::SeqCst);
+        assert_eq!(write_relay(&f.ctx, op), (1, 0), "{kind:?}");
+        assert!(give.lock().unwrap().is_none(), "{kind:?}: the file was given during the write");
+        let d = detail();
+        assert_eq!(d.people_behind, d0.people_behind - 1, "{kind:?}: counted after the call");
+        assert_eq!(d.people_before, 1, "{kind:?}: b is not brought back");
+        assert!(!d.before_fps.unwrap_or_default().contains(&b), "{kind:?}");
+    }
+}
+
 #[test]
 fn relay_delete_takes_the_dns_records_down_and_keeps_nothing() {
     let f = fx();

@@ -18,8 +18,9 @@
 #   package        — copy final artifacts into build/release/ + write
 #                    build/release/manifest.json.
 #   race           — the engine's Go tests under the race detector (core,
-#                    default tags). Heavy: about 10 minutes alone; the
-#                    nightly CI job runs it.
+#                    default tags; then core/engine with -tags singbox).
+#                    Heavy: well over 10 minutes alone; the nightly CI
+#                    job runs it.
 #   release-check  — verify ABI=72 (EXPECTED_ABI), engine version unchanged, spec_version=4,
 #                    no forbidden imports, working tree clean. A wrong
 #                    engine symbol count is a failure.
@@ -308,12 +309,14 @@ cmd_test() {
         fail=1
       fi
       # The packet stack (gVisor) is only linked under `with_gvisor`,
-      # which every shipped engine has and neither run above does. One
-      # test lives there: a closed sing-box instance must stop reading
-      # its TUN, which holds only while this module builds against
+      # which every shipped engine has and neither run above does. Two
+      # tests live there (TestSingTunDetach*): a closed sing-box instance
+      # must stop reading its TUN and must not leave its stop eventfd
+      # open, which holds only while this module builds against
       # third_party/sing-tun (third_party/DAAL-PATCH.md). Without that
       # `replace`, a route switch on Android loses about half of all
-      # packets while the engine says Connected.
+      # packets while the engine says Connected, and every
+      # connect/disconnect leaks a descriptor.
       log "go test -tags singbox,with_gvisor ./engine -run TestSingTunDetach ($m)"
       if go_test_named "$REPO_ROOT/$m" -tags singbox,with_gvisor ./engine -run TestSingTunDetach -count=1; then
         ok "$m (sing-tun detach)"
@@ -520,18 +523,31 @@ cmd_e2e() {
 # large); on the laptop run it alone, through tools/heavy.sh. The nightly
 # CI job runs it.
 #
-# Default tags only. Under `-tags singbox` a race inside the upstream
-# sing-mux library fires in an older engine test (backlog MP-41); that is
-# not ours to fix, so that run is not part of this verb.
+# Two runs: core with default tags, then the engine with sing-box linked
+# (`-tags singbox`), which is where routes are proved, switched and
+# probed for real. A race in the upstream sing-mux library (v0.3.4,
+# h2mux_conn.go: httpConn.Read against setup) fires under -race in three
+# tests whose relay answers a multiplexed outbound (backlog MP-41); those
+# three skip themselves under -race (core/engine/singmux_race_test.go;
+# DAAL_RACE_SINGMUX=1 runs them anyway); the side-probe concurrency tests
+# dial a plain outbound under -race instead, so they still run.
 cmd_race() {
-  log "Daal race (go test -race ./... in core)"
+  log "Daal race (go test -race ./... in core, then -tags singbox ./engine)"
   hr
+  local fail=0
   if ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" test -race -count=1 ./... ); then
-    ok "race: core is clean under the race detector"
-    return 0
+    ok "race: core (default tags) is clean under the race detector"
+  else
+    err "race: the race detector or a test failed in core, default tags (see above)"
+    fail=1
   fi
-  err "race: the race detector or a test failed in core (see above)"
-  return 1
+  if ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" test -race -tags singbox -count=1 ./engine/ ); then
+    ok "race: the engine with sing-box linked is clean under the race detector"
+  else
+    err "race: the race detector or a test failed in core/engine under -tags singbox (see above)"
+    fail=1
+  fi
+  return "$fail"
 }
 
 # --- Subcommand: build.

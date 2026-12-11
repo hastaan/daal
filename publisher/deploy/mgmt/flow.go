@@ -62,6 +62,22 @@ func withFirewallWindow[T any](
 	callerIP string,
 	fn func(cli *Client) (T, error),
 ) (T, error) {
+	return withFirewallWindowOpts(ctx, prov, rec, callerIP, defaultReach, fn)
+}
+
+// withFirewallWindowOpts is withFirewallWindow with a choice of which
+// addresses may carry the call (F19). After the window opens, locate
+// finds an address that proves the pin (one window covers every
+// address of the server); a transport failure of fn is turned into
+// ErrRelayUnreachable or ErrCallerNotAllowed.
+func withFirewallWindowOpts[T any](
+	ctx context.Context,
+	prov provider.Provider,
+	rec *provider.OperatorRecord,
+	callerIP string,
+	o reachOpts,
+	fn func(cli *Client) (T, error),
+) (T, error) {
 	var zero T
 	if rec == nil {
 		return zero, errors.New("mgmt: nil OperatorRecord")
@@ -90,7 +106,18 @@ func withFirewallWindow[T any](
 	if err != nil {
 		return zero, err
 	}
-	return fn(cli)
+	lerr := cli.locate(ctx, prov, rec, o)
+	if o.onLocate != nil {
+		o.onLocate(cli, lerr)
+	}
+	if lerr != nil {
+		return zero, lerr
+	}
+	out, err := fn(cli)
+	if err != nil {
+		err = cli.reachFailure(ctx, rec, o, err)
+	}
+	return out, err
 }
 
 // RotateCredentialsWithFW orchestrates the L1 fast path — a TARGETED
@@ -280,6 +307,16 @@ func ListUsersWithFW(ctx context.Context, prov provider.Provider, rec *provider.
 // is not an option here — see capability.go.
 func CapabilitiesWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, callerIP string) (*BoxCapabilities, error) {
 	return withFirewallWindow(ctx, prov, rec, callerIP, func(cli *Client) (*BoxCapabilities, error) {
+		return cli.Capabilities(ctx, rec)
+	})
+}
+
+// CapabilitiesForAddressFlowWithFW is CapabilitiesWithFW for the
+// address flows (assign-fip, the standby add): those may reach the
+// relay over its standby when the in-use address does not answer.
+// Every other call leaves the standby alone (decisions.md, F19).
+func CapabilitiesForAddressFlowWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, callerIP string) (*BoxCapabilities, error) {
+	return withFirewallWindowOpts(ctx, prov, rec, callerIP, reachOpts{}, func(cli *Client) (*BoxCapabilities, error) {
 		return cli.Capabilities(ctx, rec)
 	})
 }

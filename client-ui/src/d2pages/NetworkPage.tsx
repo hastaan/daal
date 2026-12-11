@@ -16,7 +16,7 @@
 // core/routestore stores it); the connect rules per route are
 // lib/networkRows.ts.
 
-import { LOOKING_TOAST_MS, checkForNewAddress, refreshMessage } from '../lib/relayRefresh';
+import { ANSWER_TOAST_MS, LOOKING_TOAST_MS, checkForNewAddress, refreshMessage } from '../lib/relayRefresh';
 import {
     backupRoutesOf,
     canOfferCheck,
@@ -311,7 +311,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
             setFailure((f) => (f && f.routeId === up ? null : f));
         }
         setNoDataPlane(s.dataPlane === 'none');
-        setStoreReset(storeResetNoticeDue(summaryExtras(s).storeRecovered));
+        setStoreReset(storeResetNoticeDue(summaryExtras(s).storeRecovered, s.storeRecoveredId));
         const fc = fileConnectRef.current;
         if (fc) {
             const end = resolveFileConnect(fc, s, Date.now());
@@ -694,7 +694,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         const a = await checkForNewAddress();
         setChecking(false);
         const m = refreshMessage(a);
-        toast.show(m.tone, t(m.key));
+        toast.show(m.tone, t(m.key).replace('{time}', formatTime(effectiveLocale(), new Date())), ANSWER_TOAST_MS);
         if (a.outcome === 'updated') await load().catch(() => {});
     };
 
@@ -740,7 +740,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                 <StoreResetNotice
                     t={t}
                     onDismiss={() => {
-                        markStoreResetNoticeSeen();
+                        markStoreResetNoticeSeen(summaryNow?.storeRecoveredId);
                         setStoreReset(false);
                     }}
                 />

@@ -82,7 +82,7 @@ beforeEach(() => {
     };
 });
 
-async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyoneFile?: boolean; googleOnly?: boolean; onDone?: () => void; fa?: boolean; canReserve?: boolean; live?: number } = {}) {
+async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyoneFile?: boolean; googleOnly?: boolean; onDone?: () => void; fa?: boolean; canReserve?: boolean; live?: number; canBind?: boolean | null; opts?: unknown[] } = {}) {
     return rig.mount(
         <AddressSwap
             t={props.fa ? (k: string) => translate('fa', k) : en}
@@ -91,12 +91,14 @@ async function mountSwap(props: { mirrorsInPack?: number; fip?: string; everyone
             relayLabel="Family relay"
             currentFloatingIpId={props.fip ?? 'fip-1'}
             canReserve={props.canReserve ?? true}
+            canBindAddress={props.canBind}
             mirrorsInPack={props.mirrorsInPack ?? 0}
             liveRecipients={props.live ?? 3}
             everyoneFile={props.everyoneFile}
             googleOnly={props.googleOnly}
             now={() => NOW}
-            runMgmt={async (fn) => {
+            runMgmt={async (fn, _setErr, _onRaw, opts) => {
+                props.opts?.push(opts);
                 await fn();
                 return true;
             }}
@@ -116,6 +118,27 @@ async function openDetails(id = 'address-details') {
     await rig.settle();
 }
 const n = (k: string, v: number) => en(k).replace('{n}', String(v));
+
+describe('W3-11: a relay that cannot bind an address', () => {
+    it('the button is off and the line says why; unknown leaves it on', async () => {
+        await mountSwap({ canBind: false });
+        expect(btn('address-change')?.getAttribute('disabled')).not.toBeNull();
+        expect(body().textContent).toContain(en('pub.danger.address.unavailable.too_old'));
+        await rig.unmountAll();
+        await mountSwap({ canBind: null });
+        expect(btn('address-change')?.getAttribute('disabled')).toBeNull();
+        expect(body().textContent).not.toContain(en('pub.danger.address.unavailable.too_old'));
+    });
+
+    it('REBUILD-AUTO-RETRY: an address move is never run twice by itself', async () => {
+        const opts: unknown[] = [];
+        await mountSwap({ opts });
+        await openSheet();
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(opts).toEqual([{ autoRetry: false }]);
+    });
+});
 
 describe('the confirm sheet: three cases (L6)', () => {
     it('refresh addresses in the pack: the self-heal sentence', async () => {
@@ -609,7 +632,9 @@ describe('a failed move says what stands (M1, M2)', () => {
         expect(body().textContent).not.toContain(en('pub.danger.address.confirm.title').replace('{relay}', 'Family relay'));
         // The raw words are under Details, with the confirm's own lines.
         expect(body().textContent).not.toContain('unlock first');
-        expect(body().textContent).not.toContain(en('pub.fail.locked'));
+        // The generic locked line is not drawn beside the step (the two
+        // read the same today, so: the sentence once).
+        expect((body().textContent ?? '').split(en('pub.fail.locked')).length - 1).toBe(1);
         // After a failed press the cost line is not drawn again (L11).
         expect(tid('address-cost')).toBeNull();
         // A second press cannot fix a lock: no button that rents again,

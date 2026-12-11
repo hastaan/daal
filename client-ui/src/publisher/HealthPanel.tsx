@@ -48,7 +48,7 @@ export function bannerSays(bannerKey: string | undefined, key: string): boolean 
  *  without what the banner says, and two or more ways that do not answer
  *  as one line with their count (Details still names each). */
 export function failingLines(lines: HealthLine[], bannerKey?: string): HealthLine[] {
-    const bad = lines.filter((l) => l.tone === 'bad' && !bannerSays(bannerKey, l.key));
+    const bad = lines.filter((l) => l.tone === 'bad' && !l.detailsOnly && !bannerSays(bannerKey, l.key));
     const silent = bad.filter((l) => l.key === 'pub.health.way.no_answer').length;
     const out: HealthLine[] = [];
     for (const l of bad) {
@@ -270,7 +270,9 @@ export function HealthPanel({
                                 {failed.detail}
                             </div>
                         )}
-                        {(health?.details ?? []).map((d, i) => (
+                        {/* F1: a shell before wave 7 put the raw limit
+                            tokens here; pub.health.limits says them. */}
+                        {(health?.details ?? []).filter((d) => !d.startsWith('limit: ')).map((d, i) => (
                             <div
                                 key={i}
                                 dir="ltr"

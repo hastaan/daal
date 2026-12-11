@@ -88,9 +88,13 @@ export function wayStateKey(state: RelayHealth['ways'][number]['state']): string
 
 export interface HealthLine {
     key: string;
-    /** Substituted for {name} / {n}. */
+    /** Substituted for {name} / {n} / {ip}. */
     name?: string;
     n?: number;
+    ip?: string;
+    /** F19: shown under Details only, never on the card (a way that does
+     *  not answer because the address it was probed on is dead). */
+    detailsOnly?: boolean;
     tone: 'good' | 'bad' | 'neutral';
     /** keys_match === false: serious, reads like E_RELAY_KEYS_CHANGED. */
     serious?: boolean;
@@ -99,6 +103,18 @@ export interface HealthLine {
 /** Every plain line the panel shows, in order. */
 export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLine[] {
     const out: HealthLine[] = [];
+    // F19: one address dead while the relay answers on another. First,
+    // because it is the reason for the lines under it. The standby is
+    // never named (a sealed standby stays private).
+    const addrDead = h.address_problem === 'in_use_dead' && !!h.dead_address;
+    if (addrDead) {
+        out.push({ key: 'pub.health.addr.in_use_dead', ip: h.dead_address ?? '', tone: 'bad' });
+    } else if (h.address_problem === 'in_use_wrong_server' && !!h.dead_address) {
+        // Someone else holds the address people dial: serious.
+        out.push({ key: 'pub.health.addr.in_use_wrong_server', ip: h.dead_address, tone: 'bad', serious: true });
+    } else if (h.address_problem === 'standby_dead') {
+        out.push({ key: 'pub.health.addr.standby_dead', tone: 'bad' });
+    }
     const sk = serverLineKey(h.server);
     if (sk) {
         out.push({
@@ -118,6 +134,9 @@ export function healthLines(t: (k: string) => string, h: RelayHealth): HealthLin
             key: wayStateKey(w.state),
             name: t(familyNameKey(w.family)),
             tone: w.state === 'answers' ? 'good' : w.state === 'not_testable_here' ? 'neutral' : 'bad',
+            // The ways are probed on the dead address: the address line
+            // says it once; each way stays under Details.
+            ...(addrDead && w.state === 'no_answer' ? { detailsOnly: true } : {}),
         });
     }
     // The banner's own sentences (X-12): the card leaves one out only
@@ -253,7 +272,9 @@ export function certHeals(
 export function renderLine(t: (k: string) => string, l: HealthLine, fmt: (n: number) => string = String): string {
     return t(l.key)
         .replace('{name}', l.name ?? '')
-        .replace('{n}', fmt(l.n ?? 0));
+        .replace('{n}', fmt(l.n ?? 0))
+        // An address reads left to right inside a right-to-left line.
+        .replace('{ip}', l.ip ? `\u2066${l.ip}\u2069` : '');
 }
 
 /** Why the check itself could not run, in plain words: "Update the app"
@@ -265,7 +286,7 @@ export function healthFailure(t: (k: string) => string, e: unknown): Failure {
 }
 
 export interface HealthDeps {
-    relayHealth: (op: number, force: boolean) => Promise<RelayHealth>;
+    relayHealth: (op: number, force: boolean, probeStandby?: boolean) => Promise<RelayHealth>;
     /** This phone's address as stored for the relay, null if none. */
     storedHelperIp: (op: number) => Promise<string | null>;
     /** Re-detect this phone's address and store it; null if it could
@@ -275,11 +296,32 @@ export interface HealthDeps {
 }
 
 const DEFAULT_DEPS: HealthDeps = {
-    relayHealth: (op, force) => Wizard.relayHealth(op, force),
+    relayHealth: (op, force, probeStandby) => Wizard.relayHealth(op, force, probeStandby ?? false),
     storedHelperIp: (op) => Wizard.getHelperIp(op).catch(() => null),
     reAllowlist,
     withHelperIp,
 };
+
+// ---- F10: the last result per relay, shared between screens
+
+/** The last health result per relay in this session. The relay page
+ *  writes it; the relay list reads it on return, so the list never says
+ *  "Not checked" for a relay the person just saw checked. */
+const lastHealth = new Map<number, RelayHealth>();
+
+export function rememberHealth(h: RelayHealth): void {
+    const prev = lastHealth.get(h.operator_id);
+    if (!prev || (h.checked_at_unix ?? 0) >= (prev.checked_at_unix ?? 0)) lastHealth.set(h.operator_id, h);
+}
+
+export function rememberedHealth(op: number): RelayHealth | null {
+    return lastHealth.get(op) ?? null;
+}
+
+/** Tests only. */
+export function forgetRememberedHealth(): void {
+    lastHealth.clear();
+}
 
 /** Run the check once. When the management did not answer because this
  *  phone's address may have changed, detect it again with the existing
@@ -295,16 +337,23 @@ export async function checkHealth(
     op: number,
     force: boolean,
     deps: HealthDeps = DEFAULT_DEPS,
+    /** The "Check now" press, and nothing else (F19). The forced re-run
+     *  below carries the press it belongs to, never `force`. */
+    checkNow = false,
 ): Promise<RelayHealth> {
-    const h = await deps.withHelperIp(op, () => deps.relayHealth(op, force));
-    if (h.management_reason !== 'address_may_have_changed' || h.from_cache) return h;
+    const done = (r: RelayHealth): RelayHealth => {
+        rememberHealth(r);
+        return r;
+    };
+    const h = await deps.withHelperIp(op, () => deps.relayHealth(op, force || checkNow, checkNow));
+    if (h.management_reason !== 'address_may_have_changed' || h.from_cache) return done(h);
     const before = await deps.storedHelperIp(op);
     const fresh = await deps.reAllowlist(op);
-    if (!fresh) return h;
+    if (!fresh) return done(h);
     const ruledOut = (r: RelayHealth): RelayHealth =>
         r.management_reason === 'address_may_have_changed' ? { ...r, management_reason: 'timeout' } : r;
-    if (fresh === before) return ruledOut(h);
-    return ruledOut(await deps.relayHealth(op, true));
+    if (fresh === before) return done(ruledOut(h));
+    return done(ruledOut(await deps.relayHealth(op, true, checkNow)));
 }
 
 /** One relay after another, never in parallel: each opens a temporary

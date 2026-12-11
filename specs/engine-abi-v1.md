@@ -300,9 +300,9 @@ Phase 2D additions:
 
 - `engine_set_mode` widens its accepted mode set to include
   `lifeline-strict` (signature unchanged).
-- `engine_unlock_secrets(const char* pin) -> int` — Argon2id PIN-vault
-  unlock. Returns 0 on success, -1 on wrong/empty PIN, -2 if the
-  engine is running under the keystore storage profile.
+- `engine_unlock_secrets(const char* pin) -> int` — was the Argon2id
+  PIN-vault unlock. Since 2026-12-11 (VAULT-shell-rest) there is no
+  vault: the symbol stays (append-only ABI) and always returns -2.
 - `engine_set_allow_bulk_capable(int allow) -> int` — flips the
   per-session bulk-capable opt-in flag honoured by the
   lifeline-strict ranker. Always returns 0; cleared by NewSession.
@@ -320,8 +320,9 @@ The 2D PIN never crosses any other ABI surface, never appears in
 diagnostics, and is wiped from the derived-key buffer immediately
 after Argon2id returns. Canonical regressions:
 
-- `core/abi/secrets_test.go::TestPINDoesNotLeakIntoDiagnostics`
-- `core/keyvault/vault_test.go::TestPINNotEmbeddedInBlob`
+- `core/abi/secrets_test.go::TestUnlockSecretsNeverEchoesItsArgument`
+  (the vault itself and `core/keyvault` were removed 2026-12-11,
+  VAULT-shell-rest; `engine_unlock_secrets` always returns -2)
 - `test-rigs/.../invariants.go::ruleNoPINLeakInDiagnostics`
 
 ## Surface (Phase 1B — 14 functions)
@@ -869,7 +870,7 @@ A route is connected only once it has carried one real round trip
       stamps nothing.
     - `engine_export_diagnostics` member `relay_recovery` (always
       present, from memory): `{"state":"idle|looking|updated|unchanged|
-      unreachable|rejected|tunnel_required|rate_limited|cancelled",
+      unreachable|rejected|clock|tunnel_required|rate_limited|cancelled",
       "trigger":"failure|user|","packs":N,"outcome":"<core/refresh
       outcome code>","bucket":"YYYY-MM-DDTHH:00:00Z|"}`. The refresh
       outcome `cancelled` is new with this kind (an unscheduled walk cut
@@ -969,7 +970,7 @@ A route is connected only once it has carried one real round trip
   budget), up to 120 s for the update ladder and up to 25 s for the
   pack download (2026-12-05; it
   said ≈ 55 s before the ladder): call it off the UI thread.
-  Writes `{"outcome":"updated|unchanged|unreachable|rejected|
+  Writes `{"outcome":"updated|unchanged|unreachable|rejected|clock|
   tunnel_required|rate_limited|no_endpoints|unknown_pack|in_progress|cancelled",
   "retry_after_s":N,"route_paused":bool,"rechecking":bool,
   "packs":[{"relay_pack_id":"…","outcome":"…","kind":"on_demand",
@@ -989,7 +990,14 @@ A route is connected only once it has carried one real round trip
   was not signed by the file's publisher (bad signature, another
   publisher; a document the publisher did sign is no rejection, even
   when it names another pack, lives longer than a note may, is stale
-  or is dated ahead: those answer `unreachable`), or `cancelled`. Never
+  or is rolled back: those answer `unreachable`), `clock` (refresh
+  outcome `freshness_clock`) when a document the publisher signed was
+  refused only for the phone's date (its sub-key certificate is outside
+  its window on the phone's clock, or it is dated more than 30 days
+  ahead of it), or `cancelled`. The mirror walk answers by the same
+  rule (2026-12-11, REJECTED-SPLIT and CLOCK-REASON): before, it said
+  `rejected` for every verification error. `clock` is said before
+  `rejected` when several files answer. Never
   `unchanged`: only a verified document says that. With a route up,
   the button answers `tunnel_required` for such a pack, and for a pack
   whose only mirror is the Google one: those walks never ride a
@@ -1587,11 +1595,16 @@ source: a library built before `engine_network_facts` exports 61.)
 
 ### Caveat on `./daal release-check`
 
-`daal:425-427` counts symbols from `$BUILD_DIR/libdaalcore.so`, i.e.
-`build/`, **not** from the copy tracked under
-`client-shell/tauri/src-tauri/resources/`. On a fresh clone `build/` does
-not exist, so the ABI check reports 0 or is skipped. `release-check`'s
-ABI number is only meaningful after `./daal build` in the same tree.
+`release-check` counts symbols in the engines under `build/`, **not**
+in the copy tracked under `client-shell/tauri/src-tauri/resources/`.
+In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only
+`build/test/libdaalcore.so`, the engine `./daal test` just built, and
+fails when that engine is missing. Run by hand, it counts every engine
+present (`build/libdaalcore.so` and `build/test/libdaalcore.so`); with
+none it warns, which is not a pass, and `DAAL_RELEASE_STRICT=1` makes
+that a failure. A missing `nm` with an engine present always fails.
+`docs/build-and-release.md` ("What `release-check` enforces") says the
+same.
 
 ### Symbols previously absent from every spec
 

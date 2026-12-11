@@ -22,6 +22,8 @@ export type DrillOutcome =
     | 'unreachable'
     | 'no_endpoints'
     | 'rejected'
+    /** A signed answer was refused only for the phone's date (CLOCK-REASON). */
+    | 'clock'
     | 'tunnel_required'
     | 'rate_limited'
     | 'in_progress'
@@ -50,6 +52,7 @@ const OUTCOMES: ReadonlySet<string> = new Set([
     'unreachable',
     'no_endpoints',
     'rejected',
+    'clock',
     'tunnel_required',
     'rate_limited',
     'in_progress',
@@ -125,13 +128,26 @@ function wordOf(r: DrillResult): DrillWord {
     }
 }
 
+/** Why a family was not asked here, for the sheet's Details
+ *  (WALK-DNS-why): no resolver on this network, its turn went to the
+ *  other mirror (budget), the phone holds nothing to ask it with, or a
+ *  route was up. */
+export type DrillWhy = 'no_resolver' | 'budget' | 'not_held' | 'route_up';
+
+export interface DrillLine {
+    family: DrillFamily;
+    word: DrillWord;
+    /** Only on a `not_here` line whose reason the engine said. */
+    why?: DrillWhy;
+}
+
 /** One line per route family the file holds, in a fixed order. A family
  *  whose classes are all missing, `skipped`/`not_in_file` (not in the
  *  file) or `skipped`/`route_up` (not asked: a route was up) has no
  *  line. */
-export function drillLines(a: DrillAnswer): { family: DrillFamily; word: DrillWord }[] {
+export function drillLines(a: DrillAnswer): DrillLine[] {
     if (!a.classes) return [];
-    const out: { family: DrillFamily; word: DrillWord }[] = [];
+    const out: DrillLine[] = [];
     for (const f of FAMILIES) {
         const got = f.classes
             .map((c) => a.classes![c])
@@ -142,7 +158,9 @@ export function drillLines(a: DrillAnswer): { family: DrillFamily; word: DrillWo
         const said = got.filter((x) => !(x.result === 'skipped' && (x.reason === 'not_in_file' || x.reason === 'route_up')));
         if (said.length === 0) continue;
         const best = said.reduce((b, x) => (RANK[x.result] < RANK[b.result] ? x : b));
-        out.push({ family: f.family, word: wordOf(best.result) });
+        const word = wordOf(best.result);
+        const why = word === 'not_here' && best.reason !== '' && best.reason !== 'not_in_file' ? best.reason : undefined;
+        out.push(why ? { family: f.family, word, why } : { family: f.family, word });
     }
     return out;
 }
@@ -165,6 +183,8 @@ export function drillMessage(a: DrillAnswer): { key: string; tone: 'good' | 'neu
             return { key: 'files.check.no_endpoints', tone: 'neutral' };
         case 'rejected':
             return { key: 'files.check.rejected', tone: 'bad' };
+        case 'clock':
+            return { key: 'files.check.clock', tone: 'bad' };
         case 'tunnel_required':
             return { key: 'files.check.connected', tone: 'neutral' };
         case 'rate_limited':
@@ -203,8 +223,8 @@ export function backupNames(t: (k: string) => string, list: readonly BackupRoute
  *  publisher row) can hold the routes of more than one relay; the row
  *  model carries no relay id, so such a file has its first relay with
  *  backup routes checked, while the muted line (backupRoutesOf) speaks
- *  for all of them. Telling relays apart needs the engine to name a
- *  route's relay pack in the summary, which it does not yet. */
+ *  for all of them. The summary now names each route's relay pack
+ *  (`relayPackId`, F4); checking each relay is not built yet. */
 export function drillRouteOf(p: PublisherTreeRow): string | undefined {
     for (const c of p.cells) for (const r of c.routes) if ((r.backupRoutes ?? []).length > 0) return r.routeId;
     return undefined;
@@ -269,7 +289,7 @@ export function subscribeKeptCheck(f: () => void): () => void {
 
 /** Outcomes after which the engine has kept its stamp for certain: a
  *  check that asked something. */
-const ASKED: ReadonlySet<DrillOutcome> = new Set(['updated', 'unchanged', 'unreachable', 'rejected']);
+const ASKED: ReadonlySet<DrillOutcome> = new Set(['updated', 'unchanged', 'unreachable', 'rejected', 'clock']);
 
 /** The kept answer of the file `fileKey` that still has lines, younger
  *  than the engine's 10 minutes; null otherwise. `askedOnly`: only one

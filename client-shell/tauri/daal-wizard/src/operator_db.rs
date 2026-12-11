@@ -198,6 +198,13 @@ pub struct KeptAddress {
     /// give-back once failed (review G-10).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// KEPT-ID-CHECK: the hosting company names another address for
+    /// `fip_id` than `ip` (E_ADDRESS_MISMATCH). The stored pair is wrong;
+    /// a retry would fail the same way, and repairing it from the
+    /// provider's side could give back an address people are on. It
+    /// stays listed (it may cost money) with no give-back button.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mismatch: bool,
     /// The refresh addresses (public URLs) the files people held named
     /// when the address was kept. Only these can confirm the update is
     /// out: a refresh address added later is in nobody's file (review

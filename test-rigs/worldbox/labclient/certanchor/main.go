@@ -24,9 +24,11 @@
 // inbound (the relay's), the client is cronet-go's NaiveClient with the
 // options sing-box's naive outbound passes (the phone's). Certificates
 // are made the way the relay makes them: the first one by the openssl
-// line of v2.yaml.tmpl, renewals by the rule of
-// cmd/daal-relay-mgmt/certrenew.go (renewedCertTemplate), copied here
-// because that package is a program.
+// line of v2.yaml.tmpl, renewals by the relay's own rule
+// (cmd/daal-relay-mgmt/certrenew.go: renewedCertTemplate and signLikeBase,
+// so the root's extension order, a 20-byte serial and the extra name
+// extraRenewalName picks) through ../certrule, a copy whose test fails
+// when it drifts from the relay (CERTANCHOR-PROBE-RULE).
 //
 // The keys are throwaway, made in a scratch folder per run.
 //
@@ -64,6 +66,8 @@ import (
 	boxoption "github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
+
+	"daal/test-rigs/worldbox/labclient/certrule"
 )
 
 const site = "quietharbor.net"
@@ -191,15 +195,21 @@ func makeCerts(dir string) error {
 		}
 		return os.WriteFile(p(name), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
 	}
-	// renewed: certrenew.go renewedCertTemplate with root as both base
-	// and root: the same names plus "www.<first>", new dates and serial.
-	ren := renewedTemplate(root, now, 90*24*time.Hour, true)
-	if err := sign(ren, ren, key, key.Public(), "renewed.pem"); err != nil {
+	// renewed: what a relay writes when it renews root (certrule.Renewal:
+	// the relay's renewDataPlaneCert without the files).
+	writeDER := func(der []byte, err error, name string) error {
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return os.WriteFile(p(name), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	}
+	ren, err := certrule.Renewal(root, key, now, 90*24*time.Hour)
+	if err := writeDER(ren, err, "renewed.pem"); err != nil {
 		return err
 	}
-	// redate: the same, without the extra name.
-	rd := renewedTemplate(root, now, 90*24*time.Hour, false)
-	if err := sign(rd, rd, key, key.Public(), "redate.pem"); err != nil {
+	// redate: the same rule with nothing to differ from, so no extra name.
+	rd, err := certrule.Redate(root, key, now, 90*24*time.Hour)
+	if err := writeDER(rd, err, "redate.pem"); err != nil {
 		return err
 	}
 	// root-expired: the first-boot certificate as it is once its 90 days
@@ -256,29 +266,6 @@ func makeCerts(dir string) error {
 	un.SubjectKeyId, un.AuthorityKeyId = nil, nil
 	un.NotBefore, un.NotAfter = now.Add(-200*24*time.Hour), now.Add(-110*24*time.Hour)
 	return sign(un, un, ukey, ukey.Public(), "unrelated-expired.pem")
-}
-
-// renewedTemplate follows cmd/daal-relay-mgmt/certrenew.go
-// renewedCertTemplate (base = root = the held certificate).
-func renewedTemplate(root *x509.Certificate, now time.Time, validity time.Duration, extraName bool) *x509.Certificate {
-	t := &x509.Certificate{
-		SerialNumber:          serial(),
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(validity),
-		DNSNames:              append([]string(nil), root.DNSNames...),
-		IPAddresses:           append([]net.IP(nil), root.IPAddresses...),
-		BasicConstraintsValid: root.BasicConstraintsValid,
-		IsCA:                  root.IsCA,
-		KeyUsage:              root.KeyUsage,
-		ExtKeyUsage:           append([]x509.ExtKeyUsage(nil), root.ExtKeyUsage...),
-		SubjectKeyId:          root.SubjectKeyId,
-		AuthorityKeyId:        root.SubjectKeyId,
-		RawSubject:            root.RawSubject,
-	}
-	if extraName {
-		t.DNSNames = append(t.DNSNames, "www."+root.DNSNames[0])
-	}
-	return t
 }
 
 func cloneTemplate(c *x509.Certificate) *x509.Certificate {

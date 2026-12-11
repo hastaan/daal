@@ -37,13 +37,19 @@ const (
 // V1.6 (FRP-8) adds cdn_fronted candidates; the schema does not
 // change here.
 type OperatorRecord struct {
-	Provider            string          `json:"provider"`
-	ServerID            string          `json:"server_id"`
-	ServerType          string          `json:"server_type"`
-	Region              string          `json:"region"`
-	PublicIP            net.IP          `json:"public_ip"`
-	PublicIPv6          net.IP          `json:"public_ipv6,omitempty"`
-	FloatingIPID        string          `json:"floating_ip_id,omitempty"`
+	Provider     string `json:"provider"`
+	ServerID     string `json:"server_id"`
+	ServerType   string `json:"server_type"`
+	Region       string `json:"region"`
+	PublicIP     net.IP `json:"public_ip"`
+	PublicIPv6   net.IP `json:"public_ipv6,omitempty"`
+	FloatingIPID string `json:"floating_ip_id,omitempty"`
+	// ServerIPv4 is the server's own IPv4 (F19), kept after a standby
+	// switch or an address change moved PublicIP onto a floating IP.
+	// The management client tries it when PublicIP does not answer,
+	// and the delete sheet names the server by it (F20). Never put into
+	// a pack.
+	ServerIPv4          net.IP          `json:"server_ipv4,omitempty"`
 	ToolboxProfile      string          `json:"toolbox_profile"`
 	PublisherPubKey     []byte          `json:"publisher_pub_key"`
 	Candidates          []CandidateMeta `json:"candidates"`

@@ -35,6 +35,10 @@ into partial behavior with `DAAL_ALLOW_BUNDLE_RS_WARN=1` or
 
 There is no Android target in `cmd_build`. The Android app is built by
 `tools/release/build-apk.sh` (see `docs/release-runbook.md`, Part 3).
+`npm run android:dev` and a hand `tauri android build` run none of the
+library checks and no path rewriting; only `tools/release/build-apk.sh`,
+its `--dry-run` and the pre-push hook do. Never hand out a file built
+those other ways (ANDROID-DEV-NO-CHECKS).
 
 The script sets one writable default for Go build state:
 

@@ -107,9 +107,9 @@ how the standby code travels). These are for the Persian only:
 
 ## تنظیم باتری (مهم است)
 
-بعضی گوشی‌ها برنامه‌هایی را که در پس‌زمینه کار می‌کنند می‌بندند و اتصال دال بی‌خبر قطع می‌شود. دال خودش این تنظیم را عوض نمی‌کند. یک بار خودتان این کار را بکنید:
+بعضی گوشی‌ها برنامه‌هایی را که در پس‌زمینه کار می‌کنند می‌بندند و اتصال دال بی‌خبر قطع می‌شود. دال یک بار در صفحهٔ اول می‌پرسد: «اجازهٔ کار در پس‌زمینه». «اجازه دادن» را بزنید و در پنجره‌ای که اندروید نشان می‌دهد هم اجازه بدهید. بعد یک بار خودتان این کار را بکنید:
 
-- **سامسونگ:** تنظیمات گوشی ← برنامه‌ها ← Daal ← باتری ← «نامحدود» (Unrestricted).
+- **سامسونگ:** تنظیمات گوشی ← برنامه‌ها ← Daal ← باتری ← «نامحدود» (Unrestricted). بعد تنظیمات گوشی ← باتری ← محدودیت‌های استفاده در پس‌زمینه (Background usage limits) ← برنامه‌هایی که هیچ‌وقت به خواب نمی‌روند (Never sleeping apps) ← Daal را اضافه کنید. اگر Daal در فهرست برنامه‌های خواب (Sleeping apps) یا خواب عمیق (Deep sleeping apps) است، آن را بیرون بیاورید.
 
 - **شیائومی، Redmi و POCO:** تنظیمات گوشی ← برنامه‌ها ← مدیریت برنامه‌ها ← Daal ← «صرفه‌جویی در باتری» ← «بدون محدودیت» (No restrictions). در همان صفحه «شروع خودکار» (Autostart) را هم روشن کنید.
 
@@ -180,7 +180,9 @@ the page must change with it.
 
 Not from the app (Android's or the phone maker's own words, not checked
 on a phone): «جزئیات بیشتر», «در هر صورت نصب شود», «نامحدود», «صرفه‌جویی
-در باتری», «بدون محدودیت», «شروع خودکار», «دانلودها».
+در باتری», «بدون محدودیت», «شروع خودکار», «دانلودها», and the Samsung
+names for Background usage limits, Never sleeping apps, Sleeping apps and
+Deep sleeping apps (drafts, see `docs/fable-farsi-review.md`).
 
 The claims on this page were checked against the code in the table at
 the end of `recipient-en.md`.

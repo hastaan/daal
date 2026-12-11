@@ -125,29 +125,6 @@ func TestMissingProfileRejected(t *testing.T) {
 	}
 }
 
-func TestFingerprintRenderingDeterministic(t *testing.T) {
-	pub := bytes.Repeat([]byte{7}, ed25519.PublicKeySize)
-	fp := PublisherFingerprint(pub)
-	words := Wordlists{
-		English: []string{"alpha", "bravo", "charlie", "delta"},
-		Persian: []string{"یک", "دو", "سه", "چهار"},
-	}
-	a, err := RenderFingerprint(fp, words)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := RenderFingerprint(fp, words)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a != b {
-		t.Fatal("fingerprint rendering is not deterministic")
-	}
-	if a.EN == "" || a.FA == "" || a.Visual == "" || a.Hex == "" {
-		t.Fatalf("missing rendered fields: %+v", a)
-	}
-}
-
 func mustSignedBundle(t *testing.T, manifest Manifest, profiles map[string][]byte) []byte {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

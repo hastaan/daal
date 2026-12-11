@@ -8,7 +8,7 @@
 // money and — when a release failed — offers the same delete again.
 // Never a command line: provider text stays under Details.
 
-import { Button } from '../design/primitives';
+import { Button, Disclosure } from '../design/primitives';
 import { isolate } from '../lib/format';
 import type { AddressOutcome, KeptAddressSummary } from './wizardCommands';
 import { useConfirm } from './ui';
@@ -45,11 +45,14 @@ export function AddressLines({
     addresses,
     onRetry,
     retryBusy,
+    errorsInDetails = true,
 }: {
     t: (k: string) => string;
     addresses: AddressOutcome[];
     onRetry?: () => void;
     retryBusy?: boolean;
+    /** Draw the provider text in a Details fold of its own (F20). */
+    errorsInDetails?: boolean;
 }) {
     if (addresses.length === 0) return null;
     const failed = addresses.some((a) => a.code === 'release_failed');
@@ -76,9 +79,44 @@ export function AddressLines({
                     </Button>
                 </div>
             )}
+            {/* F20: what the hosting company said about each address that
+                was not given back. A screen with its own Details passes
+                `errorsInDetails={false}` and puts AddressErrors there. */}
+            {errorsInDetails && addresses.some(hasError) && (
+                <Disclosure summary={t('ui.details')} dataButton="destroy-address-details">
+                    <AddressErrors addresses={addresses} />
+                </Disclosure>
+            )}
         </div>
     );
 }
+
+function hasError(a: AddressOutcome): boolean {
+    return a.code !== 'released' && !!a.error;
+}
+
+/** F20: the provider's own text for each address not given back,
+ *  verbatim (mono, LTR): data for whoever helps. Nothing when none. */
+export function AddressErrors({ addresses }: { addresses: AddressOutcome[] }) {
+    const errors = addresses.filter(hasError);
+    if (errors.length === 0) return null;
+    return (
+        <div style={{ display: 'grid', gap: 4 }} data-testid="destroy-address-errors">
+            {errors.map((a) => (
+                <div key={a.id || a.ip} dir="ltr" style={MONO}>
+                    {(a.ip || a.id) + ': ' + a.error}
+                </div>
+            ))}
+        </div>
+    );
+}
+
+const MONO: React.CSSProperties = {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 11,
+    color: 'var(--muted)',
+    wordBreak: 'break-word',
+};
 
 /** A relay card whose delete left addresses reserved: name them. */
 export function UnreleasedAddresses({
@@ -127,7 +165,8 @@ export function UnreleasedAddresses({
 
 /** The line of one kept old address (design-2G S1). `failed`: a
  *  give-back was tried and failed; the entry keeps its reason (G-10). */
-export function keptLineKey(kept: string, failed = false): string {
+export function keptLineKey(kept: string, failed = false, mismatch = false): string {
+    if (mismatch) return 'pub.relays.kept.mismatch_line';
     if (failed) return 'pub.relays.kept.failed_line';
     switch (kept) {
         case 'leaked_new':
@@ -179,14 +218,18 @@ export function KeptAddresses({
 }) {
     const confirm = useConfirm();
     if (kept.length === 0) return null;
-    // One state line for the block: the first old address's. A spare
-    // address has no update to wait for.
-    const first = kept.find(isOldAddress);
-    // A safe address has no state line: its button says "Give it back".
-    // Every wait line stays beside "Give it back anyway": it is the only
-    // thing that says why the address is not safe (lead ruling C, OE2-07
-    // reversed).
-    const state = first && !first.safe_to_release ? keptWaitKey(first.wait_on) : '';
+    // KEPT-STATE-LINE (RR-9): a wait line under each old address that is
+    // not safe to give back, so a second one's "Give it back anyway" is
+    // never without its reason. A safe address has no state line: its
+    // button says "Give it back". A spare address has no update to wait
+    // for. The same line twice in a row is said once, under the first.
+    const stateOf = (k: KeptAddressSummary): string =>
+        isOldAddress(k) && !k.safe_to_release && !k.mismatch ? keptWaitKey(k.wait_on) : '';
+    const lineUnder = (i: number): string => {
+        const s = stateOf(kept[i]);
+        if (s === '') return '';
+        return i > 0 && stateOf(kept[i - 1]) === s ? '' : s;
+    };
     const ask = async (ip: string) => {
         const yes = await confirm.ask({
             title: t('pub.relays.kept.anyway.title'),
@@ -199,17 +242,22 @@ export function KeptAddresses({
     };
     return (
         <div style={{ display: 'grid', gap: 6 }} data-testid="kept-addresses">
-            {kept.map((k) => (
+            {kept.map((k, i) => (
                 <div key={k.fip_id || k.ip} style={{ display: 'grid', gap: 6 }} data-kept={k.kept}>
-                    <div style={{ ...LINE, color: k.kept === 'release_failed' || k.failed ? 'var(--red)' : 'var(--fg)' }}>
-                        {t(keptLineKey(k.kept, k.failed)).replace('{ip}', isolate(k.ip))}
+                    <div
+                        style={{ ...LINE, color: k.kept === 'release_failed' || k.failed || k.mismatch ? 'var(--red)' : 'var(--fg)' }}
+                        data-mismatch={k.mismatch ? 'true' : undefined}
+                    >
+                        {t(keptLineKey(k.kept, k.failed, k.mismatch)).replace('{ip}', isolate(k.ip))}
                     </div>
-                    {k === first && state !== '' && (
+                    {lineUnder(i) !== '' && (
                         <div style={{ ...LINE, color: 'var(--gold)' }} data-testid="kept-state">
-                            {t(state)}
+                            {t(lineUnder(i))}
                         </div>
                     )}
-                    {canAct && (
+                    {/* A wrong (id, address) pair: a give-back can only fail
+                        again (KEPT-ID-CHECK); the line says where to look. */}
+                    {canAct && !k.mismatch && (
                         <div>
                             {k.safe_to_release ? (
                                 <Button

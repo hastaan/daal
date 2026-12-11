@@ -352,6 +352,43 @@ fn d1_a_killed_setup_is_deleted_with_everything_it_made() {
     assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
 }
 
+/// KILL-RETRY (docs/backlog-finish.md): the app is killed mid-setup and
+/// the person simply presses the same "Set up" again, without the
+/// recovery card. The retry must never rent a second server: it either
+/// refuses and names the one already there, or finishes on it.
+#[test]
+fn kill_retry_a_plain_retry_after_a_killed_setup_never_rents_a_second_server() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let id = ready_to_build(&ctx);
+    let server_id = killed_setup(&w, &ctx, id);
+
+    // The same button again: no server id handed in.
+    let res = provision_run(&ctx, id, "", &mut |_| {});
+    let st = w.state();
+    assert_eq!(st["servers_created"], 1, "a retry after a kill rented a second server: {st:#}");
+    assert_eq!(len(&st, "servers"), 1, "{st:#}");
+    assert_eq!(st["servers"][0]["id"].as_i64().unwrap().to_string(), server_id);
+    match res {
+        Ok(()) => assert_eq!(ctx.db.get(id).unwrap().status, "provisioned"),
+        Err(e) => {
+            let s = e.to_string();
+            assert!(s.starts_with("E_SERVER_EXISTS"), "a refused retry names the server there: {s}");
+            assert!(s.contains(&server_id), "{s}");
+            // And the recovery card can still finish or delete it.
+            let r = setup_recovery(&ctx, id).unwrap();
+            assert_eq!(r.server_id, server_id, "{r:?}");
+            assert_eq!(r.billing, "yes", "{r:?}");
+        }
+    }
+    // A second plain retry changes nothing either.
+    let _ = provision_run(&ctx, id, "", &mut |_| {});
+    let st = w.state();
+    assert_eq!(st["servers_created"], 1, "{st:#}");
+    assert_eq!(len(&st, "servers"), 1, "{st:#}");
+    assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
+}
+
 // ------------------------------------------------------------------ D2
 
 /// A person's phone: a recipient identity of its own.
@@ -1035,6 +1072,14 @@ impl World {
             let _ = std::fs::remove_file(&self.old_helper);
         }
     }
+
+    /// An app update: the helper knows `sign-freshness` again and is
+    /// another file (its size changes, so `helper_identity` does).
+    fn update_helper(&self) {
+        self.old_helper(false);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&self.wrapper).unwrap();
+        std::io::Write::write_all(&mut f, b"# updated\n").unwrap();
+    }
 }
 
 /// What a person's file made now carries for reading notes: the update
@@ -1188,11 +1233,12 @@ fn notes_a_switch_that_was_on_before_gets_a_real_note_at_the_next_pass() {
 }
 
 /// Rule B4, the retry: a signing that failed this build's way (the
-/// helper had no verb) keeps its code on the row. The pass right after
-/// leaves it, and the pass once RETRY_AFTER_SECONDS have gone signs and
-/// writes a real note.
+/// helper had no verb) keeps its code on the row. The same helper is
+/// not asked again, not even once RETRY_AFTER_SECONDS have gone
+/// (PUB-5: `helper_too_old` waits for another helper). The pass after
+/// an app update brings a new helper signs and writes a real note.
 #[test]
-fn notes_a_failed_signing_is_tried_again_after_the_wait_and_then_real() {
+fn notes_a_failed_signing_waits_for_a_new_helper_and_then_real() {
     let Some(w) = World::start() else { return };
     let ctx = w.phone("publisher");
     let op = relay_with_no_mirror(&w, &ctx);
@@ -1200,13 +1246,17 @@ fn notes_a_failed_signing_is_tried_again_after_the_wait_and_then_real() {
     let row = gittag_on(&ctx, NotesOnInput { operator_id: op }, &mut |_| {}).expect("the switch turns on anyway");
     let d = detail(&row);
     assert_eq!(d.sign_code, "helper_too_old", "{d:?}");
-    w.old_helper(false);
 
     let rep = notes_tick(&ctx).unwrap();
     assert_eq!((rep.written, rep.failed), (0, 0), "too soon: {rep:?}");
     assert_eq!(w.notes(&d).len(), 1);
 
     w.clock_offset.store(daal_wizard::addon_notes::RETRY_AFTER_SECONDS + 60, Ordering::SeqCst);
+    let rep = notes_tick(&ctx).unwrap();
+    assert_eq!((rep.written, rep.failed), (0, 0), "the same helper: {rep:?}");
+    assert_eq!(w.notes(&d).len(), 1);
+
+    w.update_helper();
     let rep = notes_tick(&ctx).unwrap();
     assert_eq!((rep.written, rep.failed), (1, 0), "{rep:?}");
     let d = detail(&gittag_row(&ctx, op));

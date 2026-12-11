@@ -92,6 +92,11 @@ export interface RouteDisplayRow {
   routeId: string;
   /** Engine publisher_id (fingerprint hex) — the id delete/forget use. */
   publisherId: string;
+  /** The relay pack (one relay's file) the route came in
+   *  (`relay_pack_id`). One owner's two relays share publisherId but
+   *  never a pack: the way list groups and names by this (F4). Absent
+   *  for a route from no relay pack (a pasted link) or an older engine. */
+  relayPackId?: string;
   /** Localizable: "Pars Relays". */
   publisherName: string;
   /** Localizable: "Rescue 03". */
@@ -147,6 +152,22 @@ export interface RouteDisplayRow {
   sourceName?: string;
 }
 
+/** The last route switch that did not take, as the Android VPN service
+ *  reports it (`vpn_status.last_switch`). When the route asked for
+ *  starts and carries nothing, the service reconnects the route that
+ *  was working — and that reconnect erases the engine's own verdict
+ *  about the route that failed. This note is the only copy left. */
+export interface LastSwitch {
+    /** The route that was asked for and did not come up. */
+    routeId: string;
+    /** The route still connected afterwards; `undefined` if none is. */
+    keptRouteId?: string;
+    outcome: 'refused' | 'failed';
+    /** A closed engine code (refusal code or failure category), used
+     *  only to choose between our own sentences. May be ''. */
+    reason: string;
+}
+
 export interface ConnectionSummary {
   state: ConnState;
   mode: ConnMode;
@@ -199,6 +220,20 @@ export interface ConnectionSummary {
    *  the reason reaches the page: the connect call resolves as soon as
    *  the VPN service is started. */
   connectRefused?: 'needs_new_file' | 'cooldown' | 'revoked' | 'expired' | 'other';
+  /** The route the standing `connectRefused` is about
+   *  (`connect_refused_route`). `undefined` = the engine did not say. */
+  connectRefusedRoute?: string;
+  /** The engine found its saved connections damaged at start and set
+   *  them aside (`store_recovered`); stays true until a file is
+   *  imported again. */
+  storeRecovered?: boolean;
+  /** Which reset that is (`store_recovered_id`, a short hash; the same
+   *  across launches, new for a new reset). `undefined` = the engine did
+   *  not name it. Read by lib/storeNotice.ts (PH-24a). */
+  storeRecoveredId?: string;
+  /** The last switch that did not take (Android's `vpn_status.last_switch`
+   *  note, or the engine's own `switch_back`). */
+  lastSwitch?: LastSwitch;
   /** What "Automatic" is doing (the `auto` block of the diagnostics
    *  blob, parsed by lib/autoConnect.ts). `undefined` = the engine sent
    *  no such block (an engine that predates automatic connect) — the
@@ -216,6 +251,15 @@ export interface ConnectionSummary {
    *  service retries on a timer). Every other app is cut off meanwhile.
    *  Read through lib/autoConnect.ts isHolding. */
   holding?: boolean;
+  /** Android 10 and later, while the VPN service runs: whether Daal is
+   *  the phone's Always-on VPN (`vpn_status.always_on`). `undefined` =
+   *  not told (desktop, older Android, the service down). Read by
+   *  lib/alwaysOnNudge.ts (F17-D). */
+  alwaysOn?: boolean;
+  /** Android, while the VPN service runs: whether Daal is already left
+   *  out of battery optimisation (`vpn_status.battery_exempt`).
+   *  `undefined` = not told. Read by lib/alwaysOnNudge.ts. */
+  batteryExempt?: boolean;
   /** `route_count` from the diagnostics blob: a HINT only (the engine
    *  reads it with the store error dropped, so 0 can mean "could not
    *  read"). Pages use a change in it as the cue to re-read the real
@@ -551,6 +595,10 @@ export interface DiagnosticsBlob {
   secretsUnlocked?: boolean;
   storageProfile?: string;
   sessionAllowsBulkCapable?: boolean;
+  /** The experimental-families gate as the engine holds it
+   *  (`experimental_families_enabled`). Absent on an engine that does
+   *  not say. */
+  experimentalFamiliesEnabled?: boolean;
 }
 
 /** Engine + GUI version pair. Used by the boot probe. */
@@ -616,12 +664,6 @@ export interface UriImportResult {
   raw: string;
 }
 
-export interface RedistributeResult {
-  envelope?: string;
-  error?: string;
-  raw: string;
-}
-
 export interface WasmModule {
   slug: string;
   sha256Prefix: string;
@@ -674,7 +716,6 @@ export interface D2Contract {
   panicWipe(): Promise<void>;
   exportDiagnostics(): Promise<string>;
   applyCooldown(routeId: string, durationMs: number, reason: string): Promise<void>;
-  redistributeRoute(routeId: string, recipientFp?: string): Promise<RedistributeResult>;
   setRouteBudget(routeId: string, budgetTag: string): Promise<string>;
 
   // ---- network probes
@@ -694,10 +735,13 @@ export interface D2Contract {
   bootstrapStatus(): Promise<BootstrapStatus>;
 
   // ---- advanced toggles
-  setRendezvousPriority(order: string[]): Promise<void>;
-  setPushRendezvousEnabled(enabled: boolean): Promise<void>;
+  // (rendezvous order, push opt-in and the MASQUE sub-mode are
+  // engine/soak-rig verbs with no screen: CM-3, CM-6.)
   setAutoPromotion(enabled: boolean): Promise<void>;
-  setMasqueSubmodeOverride(submode: string): Promise<void>;
+  /** The experimental-families gate: automatic connect leaves
+   *  experimental-family routes out while it is off (core/abi
+   *  connect_auto.go, refusal 'experimental_off'). Persisted by the
+   *  engine; read back through diagnostics().experimentalFamiliesEnabled. */
   setExperimentalFamiliesEnabled(enabled: boolean): Promise<void>;
 
   // ---- wasm intro
@@ -713,7 +757,6 @@ export interface D2Contract {
   /** Hard-delete a publisher and all its routes; resolves to the count removed. */
   publisherDelete(publisherId: string): Promise<number>;
   subscriptionRefresh(subscriptionId: string, timeoutMs: number): Promise<string>;
-  revocationRefreshAll(timeoutMs: number): Promise<string>;
 
   // ---- Connections page tree (D-2 redesign, FRP-14 follow-up)
   /** Publisher-rooted tree the new Network page renders. M1 implementations
@@ -726,10 +769,6 @@ export interface D2Contract {
   /** Auto-promotion verdict from burnpressure. M1 returns a deterministic
    *  no-promote stub when the engine ABI isn't wired yet. */
   burnpressureVerdict(): Promise<BurnpressureVerdict>;
-  /** Read a FRP-11 cell trust label. Returns empty string when unset.
-   *  M1 stubs this in memory; M5 plumbs it to the engine LabelStore. */
-  cellLabelGet(cellIdFpHex: string): Promise<string>;
-  cellLabelSet(cellIdFpHex: string, label: string): Promise<void>;
 
   // ---- bundle / publisher trust flow
   previewBundle(path: string): Promise<PreviewedBundle>;

@@ -374,8 +374,18 @@ pub struct FreshnessStatus {
     /// before <date> will not repair itself".
     pub pack_signed_at_unix: i64,
     /// The only provider is the Google update channel (D-3): accepted
-    /// alone, and the card says a Google suspension then stops updates.
+    /// alone. The floor and the download-address step read it; the card
+    /// says a Google suspension then stops updates only when no note
+    /// carries the update too (`notes_ready`).
     pub google_only: bool,
+    /// The relay's GitHub note carries the update too, so updates do not
+    /// hang on the mirrors alone (F6): its switch is on and its last
+    /// write went through with a document for the current pack. A DNS
+    /// note carries no document, and a note sent as filler none either,
+    /// so neither counts. Not counted in `distinct_providers`: that
+    /// number is the floor of the mirror set a document names, which the
+    /// notes are not part of.
+    pub notes_ready: bool,
 }
 
 /// Custody alias for one endpoint's credential blob.
@@ -656,6 +666,7 @@ pub fn status(ctx: &WizardCtx, operator_id: i64) -> Result<FreshnessStatus> {
     let rows = ctx.db.list_freshness_endpoints(operator_id)?;
     let kinds = distinct_kinds(&rows);
     let google_only = kinds == [KIND_APPSSCRIPT];
+    let notes_ready = crate::addon_notes::note_carries_update(ctx, operator_id);
     let endpoints = rows
         .iter()
         .map(|r| FreshnessEndpointSummary {
@@ -685,6 +696,7 @@ pub fn status(ctx: &WizardCtx, operator_id: i64) -> Result<FreshnessStatus> {
         distinct_providers: kinds.len() as i64,
         min_mirrors: if google_only { 1 } else { MIN_MIRRORS as i64 },
         google_only,
+        notes_ready,
         pack_url: row.freshness_pack_url.clone(),
         mirrors_in_pack: parse_mirrors(&row.freshness_mirrors_in_pack),
         pack_signed_at_unix: row.signed_sbp_at_unix.unwrap_or(0),
@@ -924,6 +936,12 @@ pub struct PublishReport {
     /// (`helper_too_old`, `helper`).
     #[serde(default)]
     pub pack_seen: String,
+    /// The helper answered a higher sequence than the one recorded before
+    /// the call, and raising the counter to it failed (R-ROT-7D). The
+    /// next event may then sign a number at or below the one this
+    /// document carries, and phones that took this one refuse it.
+    #[serde(default)]
+    pub sequence_not_kept: bool,
 }
 
 /// Where the note document of relay `op` is kept (§6.1 B3). Apart from
@@ -1071,6 +1089,70 @@ pub(crate) fn run_event(
     ctx: &WizardCtx,
     operator_id: i64,
     on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<EventOutcome> {
+    run_event_as(ctx, operator_id, on_progress, false)
+}
+
+/// [`run_event`] started by the app-open pass, with no one pressing
+/// anything (PACK-Q4-RESEND, LAD-5). A failed upload to a mirror whose
+/// last good upload is for the current pack and still lives leaves that
+/// row as it is ([`keeps_good_upload`]): the mirror still serves a true
+/// update, and an offline laptop must not mark it failed and turn the
+/// kept-address card unsafe hours early.
+pub(crate) fn run_event_auto(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<EventOutcome> {
+    run_event_as(ctx, operator_id, on_progress, true)
+}
+
+/// Whether a failed upload to `ep` in an automatic event leaves the row
+/// as it is: `keep_since` is the current pack's signing time (None for
+/// an event someone started), and the row's last good upload is at or
+/// after it and inside [`MIRROR_DOCUMENT_TTL_SECS`]. That upload runs out
+/// at its own time; the card then asks for a send by hand, which
+/// records what it meets.
+fn keeps_good_upload(ep: &FreshnessEndpointRow, keep_since: Option<i64>, now: i64) -> bool {
+    let Some(signed_at) = keep_since else { return false };
+    ep.last_publish_ok
+        && ep.last_publish_at_unix >= signed_at
+        && (0..MIRROR_DOCUMENT_TTL_SECS).contains(&now.saturating_sub(ep.last_publish_at_unix))
+}
+
+/// The write [`fail_upload`] and [`fold_upload`] make for one mirror, or
+/// none when [`keeps_good_upload`] says the row stays (a kept row is
+/// still checked for a removal during the upload, R2R-2). True when the
+/// row now carries `now`.
+#[allow(clippy::too_many_arguments)]
+fn record_upload(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    ep: &FreshnessEndpointRow,
+    now: i64,
+    ok: bool,
+    detail: &str,
+    url: &str,
+    keep_since: Option<i64>,
+) -> bool {
+    if !ok && keeps_good_upload(ep, keep_since, now) {
+        let there = ctx
+            .db
+            .list_freshness_endpoints(operator_id)
+            .map(|v| usize::from(v.iter().any(|e| e.id == ep.id)));
+        removed_during_upload(ctx, operator_id, ep, now, there);
+        return false;
+    }
+    let wrote = ctx.db.record_freshness_publish(ep.id, now, ok, 0, detail, url);
+    removed_during_upload(ctx, operator_id, ep, now, wrote);
+    true
+}
+
+fn run_event_as(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+    auto: bool,
 ) -> Result<EventOutcome> {
     // The document's sequence and pack come from the row read here. Two
     // events side by side could land the older one last, and R2 has no
@@ -1343,6 +1425,9 @@ pub(crate) fn run_event(
     // L1 (D-P3): this event uploads to an address that only names the
     // download address. Its documents name `pack_url` as it is now (F5).
     let looks = upload && !pack_url.is_empty() && endpoints.iter().any(|e| is_pointer_kind(&e.kind));
+    // An automatic event keeps a good upload that still lives over its
+    // own failure (PACK-Q4-RESEND review).
+    let keep_since = auto.then(|| row.signed_sbp_at_unix.unwrap_or(i64::MAX));
     if let Some(Err(e)) = staged {
         drop(scratch);
         // A coded error keeps its code alone (E_SECRET_MISSING,
@@ -1355,9 +1440,10 @@ pub(crate) fn run_event(
             WizardError::Coded(c) => c.split(':').next().unwrap_or("error").trim().to_string(),
             other => redact_detail(&other.to_string()),
         };
-        fail_upload(ctx, operator_id, &endpoints, now, detail, &mut report, on_progress);
-        // L1 (a), here too: the rows now carry `now`.
-        if looks {
+        let carried = fail_upload(ctx, operator_id, &endpoints, now, detail, keep_since, &mut report, on_progress);
+        // L1 (a), here too: the rows now carry `now`. Not when every row
+        // kept its older good upload: then none does.
+        if looks && carried {
             record_pack_event(ctx, operator_id, &pack_url, &bundle_sha, now);
         }
     } else if let Some(Ok(upload_args)) = staged {
@@ -1383,11 +1469,11 @@ pub(crate) fn run_event(
         // able to skip this.
         drop(scratch);
         let handed = if pack_here { bundle_sha.as_str() } else { "" };
-        fold_upload(ctx, operator_id, &endpoints, now, handed, res, &mut report, on_progress);
+        let carried = fold_upload(ctx, operator_id, &endpoints, now, handed, res, keep_since, &mut report, on_progress);
         // L1 (a): RECORD right after the upload, before the slow note
         // write. An app killed during the notes leaves a correct element,
         // and the app-open pass finishes the look (S-5).
-        if looks {
+        if looks && carried {
             record_pack_event(ctx, operator_id, &pack_url, &bundle_sha, now);
         }
     } else {
@@ -1697,20 +1783,22 @@ fn stage_upload(
 /// code word), so the panel does
 /// not keep showing an old green tick. The row writes are best effort:
 /// the event must reach step 6 (the note never waits on the upload).
+/// In an automatic event a row whose good upload still lives stays as it
+/// is ([`keeps_good_upload`]). True when some row now carries `now`.
+#[allow(clippy::too_many_arguments)]
 fn fail_upload(
     ctx: &WizardCtx,
     operator_id: i64,
     endpoints: &[FreshnessEndpointRow],
     now: i64,
     detail: String,
+    keep_since: Option<i64>,
     report: &mut PublishReport,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) {
+) -> bool {
+    let mut carried = false;
     for ep in endpoints {
-        let wrote = ctx
-            .db
-            .record_freshness_publish(ep.id, now, false, 0, &detail, "");
-        removed_during_upload(ctx, operator_id, ep, now, wrote);
+        carried |= record_upload(ctx, operator_id, ep, now, false, &detail, "", keep_since);
         report.results.push(PublishOutcome {
             endpoint_id: ep.id,
             kind: ep.kind.clone(),
@@ -1727,6 +1815,7 @@ fn fail_upload(
         ts: String::new(),
         extra: Default::default(),
     });
+    carried
 }
 
 /// R2R-2: an endpoint row whose upload result could not be written, or
@@ -1785,7 +1874,9 @@ pub(crate) fn go_helper_crashed(stderr: &str) -> bool {
 
 /// Fold `publish-freshness`'s answer into the ledger and the report.
 /// The ledger writes are best effort, as in [`fail_upload`]; the report
-/// carries the true per-mirror result either way.
+/// carries the true per-mirror result either way. True when some row
+/// now carries `now` (an automatic event keeps a good upload that still
+/// lives over a failure, as [`fail_upload`] does).
 #[allow(clippy::too_many_arguments)]
 fn fold_upload(
     ctx: &WizardCtx,
@@ -1794,9 +1885,10 @@ fn fold_upload(
     now: i64,
     handed_sha: &str,
     res: std::result::Result<crate::cli_bridge::PublishFreshnessResult, crate::cli_bridge::BridgeError>,
+    keep_since: Option<i64>,
     report: &mut PublishReport,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) {
+) -> bool {
     // A short upload (fewer mirrors than the floor took it) arrives as
     // Ok with its per-mirror rows: the bridge keeps the helper's stdout
     // result on that exit. An Err is a failure with no result, surfaced
@@ -1813,16 +1905,17 @@ fn fold_upload(
             if text.contains("pack_too_big") {
                 report.blocked_reason = "pack_too_big".into();
             }
-            fail_upload(ctx, operator_id, endpoints, now, redact_detail(&text), report, on_progress);
+            let carried = fail_upload(ctx, operator_id, endpoints, now, redact_detail(&text), keep_since, report, on_progress);
             if lost {
                 for r in report.results.iter_mut() {
                     r.may_hold = true;
                 }
                 report.mirrors_may_hold = !endpoints.is_empty();
             }
-            return;
+            return carried;
         }
     };
+    let mut carried = false;
 
     // Fold the CLI's per-provider results into the ledger. Matching is
     // by provider label, which is exactly the label the pack's mirror
@@ -1851,10 +1944,7 @@ fn fold_upload(
         if may_hold {
             report.mirrors_may_hold = true;
         }
-        let wrote = ctx
-            .db
-            .record_freshness_publish(ep.id, now, ok, 0, &detail, &url);
-        removed_during_upload(ctx, operator_id, ep, now, wrote);
+        carried |= record_upload(ctx, operator_id, ep, now, ok, &detail, &url, keep_since);
         if ok && ep.kind == KIND_APPSSCRIPT {
             // KEPT-GOOGLE-POINTER and KEPT-GOOGLE-FIT: what this upload
             // handed the channel, said by the helper at upload time. The
@@ -1885,10 +1975,16 @@ fn fold_upload(
     // The event's sequence was recorded before the call. A helper that
     // answered a higher one (an older helper deriving its own) moves
     // the counter up with it; the store keeps the larger value.
-    if res.sequence > 0 {
-        ctx.db
+    if res.sequence > 0
+        && ctx
+            .db
             .record_freshness_sequence(operator_id, res.sequence.min(i64::MAX as u64) as i64)
-            .ok();
+            .is_err()
+    {
+        // Said on the report, never dropped (R-ROT-7D). No name or
+        // address in the line.
+        report.sequence_not_kept = true;
+        eprintln!("[freshness] op={operator_id} sequence_not_kept");
     }
 
     on_progress(ProgressEvent {
@@ -1897,6 +1993,7 @@ fn fold_upload(
         ts: String::new(),
         extra: Default::default(),
     });
+    carried
 }
 
 fn read_credential(ctx: &WizardCtx, alias: &str) -> Result<StoredCredential> {

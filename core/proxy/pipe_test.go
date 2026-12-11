@@ -113,12 +113,17 @@ func TestPipeContextCancelStops(t *testing.T) {
 	go func() {
 		done <- Pipe(ctx, io.Discard, r, "r1", c, PipeOptions{})
 	}()
-	// Write a chunk then cancel.
+	// Write a chunk, cancel, then write once more. An io.Pipe write
+	// returns only once Pipe has read it, so the second read happens
+	// after the cancel and the loop must stop on the context. (Closing
+	// the writer here instead raced: an EOF read before the context
+	// check returned nil, red under -race in the nightly run.)
 	go func() {
 		_, _ = w.Write([]byte("chunk"))
 		cancel()
-		_ = w.Close()
+		_, _ = w.Write([]byte("more"))
 	}()
+	defer w.Close()
 	err := <-done
 	if err == nil {
 		t.Fatalf("expected non-nil error after cancel")

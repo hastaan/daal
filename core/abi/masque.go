@@ -93,6 +93,10 @@ func LastChosenMasqueSubmode() string {
 // `submode` MUST be in the v1 closed list; unknown values are
 // rejected with an error (defence-in-depth — chooseSubmode
 // also returns only known sub-modes).
+//
+// DEAD HOOK (B5): nothing calls this outside tests and no ABI export
+// reaches it; core/transports/masque is off the production dial path.
+// The per-network hint it writes is therefore never set in the field.
 func RecordChosenMasqueSubmode(routeID, submode, networkID string) error {
 	if loadedCore() == nil {
 		return errors.New("abi: not initialised")
