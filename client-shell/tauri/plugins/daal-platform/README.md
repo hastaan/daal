@@ -31,19 +31,19 @@ plugins/daal-platform/
 │   └── models.rs             # request/response shapes
 ├── permissions/
 │   └── default.toml          # default capability set
-├── android/
-│   ├── build.gradle.kts      # Android lib module
-│   ├── proguard-rules.pro    # internal R8 rules
-│   ├── consumer-rules.pro    # forwarded to host app's R8
-│   ├── settings.gradle       # pulls :tauri-android via .tauri/
-│   └── src/main/
-│       ├── AndroidManifest.xml          # merges VPN <service> + perms into host
-│       └── java/org/daal/desktop/
-│           ├── platform/
-│           │   ├── DaalPlatformPlugin.kt   # @TauriPlugin entry point
-│           │   └── DaalCoreBridge.kt       # JNI surface → libdaalcore.so
-│           └── vpn/
-│               └── DaalVpnService.kt       # VpnService lifecycle
+└── android/
+    ├── build.gradle.kts      # Android lib module
+    ├── proguard-rules.pro    # internal R8 rules
+    ├── consumer-rules.pro    # forwarded to host app's R8
+    ├── settings.gradle       # pulls :tauri-android via .tauri/
+    └── src/main/
+        ├── AndroidManifest.xml          # merges VPN <service> + perms into host
+        └── java/org/daal/desktop/
+            ├── platform/
+            │   ├── DaalPlatformPlugin.kt   # @TauriPlugin entry point
+            │   └── DaalCoreBridge.kt       # JNI surface → libdaalcore.so
+            └── vpn/
+                └── DaalVpnService.kt       # VpnService lifecycle
 ```
 
 There is no iOS half. The orphaned `ios/PacketTunnelProvider.swift`
