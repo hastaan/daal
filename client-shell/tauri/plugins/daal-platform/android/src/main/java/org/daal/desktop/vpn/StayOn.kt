@@ -161,6 +161,13 @@ object StayOn {
  * descriptor that has since been closed, or whose number now names
  * another file, must not count as held: the start would hand the engine
  * a route with nothing behind it.
+ *
+ * What it can see is limited: every TUN descriptor is an open of
+ * /dev/tun, so all of them have the same stamp, and an interface the
+ * system tears down leaves Daal's descriptor open with that same stamp.
+ * It catches a descriptor Daal's own process closed (an engine shutdown,
+ * a panic wipe) whose number is now free or names another kind of file;
+ * not a TUN the system killed (PH-24d-sys, still open).
  */
 object TunCheck {
 

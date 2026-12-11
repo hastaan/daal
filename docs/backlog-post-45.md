@@ -1819,10 +1819,19 @@ first.)
   ten recipient strings are in the legacy `i18n/{en,fa}.json`, not
   `d2-extra`; retired `pub.*` keys are still in the catalogs; a TUN
   the system killed without telling the service would be reused
-  *(PH-24d, done 2026-12-11, wave 7 L1: the service stamps the TUN
-  descriptor with fstat when it builds it and compares before reuse;
-  a stale one is released and a fresh one built — `TunCheck`, JVM
-  tests)*;
+  *(PH-24d, PARTLY done 2026-12-11, wave 7 L1: the service stamps
+  the TUN descriptor with fstat when it builds it and compares before
+  reuse; a stale one is released and a fresh one built — `TunCheck`,
+  JVM tests. This catches only a descriptor closed inside Daal's own
+  process (an engine shutdown or panic wipe) whose number is then
+  unused or names another kind of file. It does NOT catch the case
+  this item names: every TUN descriptor is an open of /dev/tun, so
+  the stamp is the same for all of them, and an interface the system
+  tears down leaves Daal's descriptor open with the same stamp. Still
+  open (PH-24d-sys): check the interface itself before reuse — its
+  name via ioctl TUNGETIFF on the engine side, compared against the
+  phone's VPN network — and confirm on a phone how a system kill
+  looks)*;
   `src-tauri/src/lib.rs` command bodies are wrapped but not
   re-indented; `go build -tags gomobile ./abi` was already broken
   (`share_gomobile.go`) and still is.
