@@ -54,5 +54,18 @@
         "got": "fail"
       }
     ]
+  },
+  {
+    "id": "SW-3",
+    "severity": "low",
+    "title": "every connect that had the TUN leaves one open file behind for the life of the process: the stop eventfd of gVisor's fd endpoint, which nothing closes when the instance is closed",
+    "match": [
+      {
+        "scenario": "clean",
+        "phase": "op:auto-deep",
+        "check": "leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing",
+        "got": "fail"
+      }
+    ]
   }
 ]
