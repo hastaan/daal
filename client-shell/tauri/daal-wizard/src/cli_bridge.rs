@@ -568,6 +568,9 @@ pub struct RelayHealthArgs<'a> {
     /// come back `not_checked`.
     pub token: Option<&'a str>,
     pub timeout_secs: u32,
+    /// F19: also check the standby address. Only on "Check now"
+    /// (decisions.md): an automatic check leaves a sealed standby alone.
+    pub probe_standby: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -589,6 +592,51 @@ pub struct HealthManagementLeg {
     pub identity: Option<serde_json::Value>,
     #[serde(default)]
     pub users: Option<Vec<String>>,
+    /// F19: the address the relay answered on (empty: rec.PublicIP or
+    /// not answered).
+    #[serde(default)]
+    pub answered_on: String,
+    /// F19: something answers people but not the management port, so
+    /// the firewall may not know this phone's address. `None` from a
+    /// helper older than F19: the old text markers decide then.
+    #[serde(default)]
+    pub caller_suspect: Option<bool>,
+    /// F19/F18: one state per address of the relay.
+    #[serde(default, deserialize_with = "null_default")]
+    pub addresses: Vec<HealthAddressLeg>,
+    /// W3-11: the relay advertises `bind-address` (an address change
+    /// needs it). `None`: not read, or a helper older than wave 7.
+    #[serde(default)]
+    pub can_bind_address: Option<bool>,
+}
+
+/// One address of the relay in a `relay-health` report (F19/F18): the
+/// outside probes joined with the relay's own `bound_addresses`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct HealthAddressLeg {
+    #[serde(default)]
+    pub ip: String,
+    /// `in_use` | `standby` | `server` | `attached` | `bound`.
+    #[serde(default)]
+    pub role: String,
+    /// `answers` | `no_answer` | `wrong_server` | `not_checked`.
+    #[serde(default)]
+    pub mgmt: String,
+    /// `answers` | `no_answer` | `""` (not tried).
+    #[serde(default)]
+    pub data: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub bound: bool,
+    #[serde(default)]
+    pub on_interface: Option<bool>,
+    #[serde(default)]
+    pub accepts_locally: Option<bool>,
+    #[serde(default)]
+    pub lost_count: i64,
+    #[serde(default)]
+    pub restored_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -2773,6 +2821,9 @@ impl CliRunner for SubprocessRunner {
         if let Some(t) = tmp.as_ref() {
             cmd.arg("--token-file").arg(t.path());
         }
+        if args.probe_standby {
+            cmd.arg("--probe-standby");
+        }
         let out = run_with_piped_priv_key(cmd, priv_key);
         drop(tmp);
         let out = out?;
@@ -4554,6 +4605,8 @@ pub struct MockRunner {
     pub renew_fail_names: Mutex<std::collections::HashMap<String, String>>,
     /// `relay-health`: calls, canned answer, injected failure.
     pub relay_health_calls: Mutex<Vec<bool>>,
+    /// `probe_standby` of every `run_relay_health` call, in order (F19).
+    pub relay_health_standby_calls: Mutex<Vec<bool>>,
     pub relay_health_result: Mutex<Option<RelayHealthReport>>,
     /// What `run_list_servers` answers: `None` = an empty account,
     /// `Some(Err(text))` = the provider refused (a bad key).
@@ -4787,6 +4840,7 @@ impl MockRunner {
             users_renew_error: Mutex::new(None),
             renew_fail_names: Mutex::new(Default::default()),
             relay_health_calls: Mutex::new(Vec::new()),
+            relay_health_standby_calls: Mutex::new(Vec::new()),
             relay_health_result: Mutex::new(None),
             list_servers_result: Mutex::new(None),
             list_servers_calls: Mutex::new(0),
@@ -5248,6 +5302,10 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(args.token.is_some());
+        self.relay_health_standby_calls
+            .lock()
+            .unwrap()
+            .push(args.probe_standby);
         if let Some((rc, stderr)) = self.relay_health_error.lock().unwrap().clone() {
             return Err(BridgeError::SubprocessFailed { rc, stderr });
         }
@@ -5269,6 +5327,7 @@ impl CliRunner for MockRunner {
                 error: String::new(),
                 identity: Some(identity),
                 users: Some(users),
+                ..Default::default()
             },
             ways: vec![HealthWayLeg {
                 family: "vless-reality".into(),

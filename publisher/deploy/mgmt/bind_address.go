@@ -601,7 +601,9 @@ func BindAddressWithFW(ctx context.Context, prov provider.Provider, rec *provide
 	if err != nil {
 		return nil, err
 	}
-	return withFirewallWindow(ctx, prov, ctrl, callerIP, func(cli *Client) (*BindAddressResp, error) {
+	// The target is never used to reach the relay (F19): it does not
+	// answer there yet. Any other address it has may carry the call.
+	return withFirewallWindowOpts(ctx, prov, ctrl, callerIP, reachOpts{exclude: addr}, func(cli *Client) (*BindAddressResp, error) {
 		if err := requireCapability(ctx, cli, ctrl, CapBindAddress); err != nil {
 			return nil, err
 		}
@@ -630,7 +632,8 @@ func UnbindAddressWithFW(ctx context.Context, prov provider.Provider, rec *provi
 		return nil, fmt.Errorf("mgmt: unbind-address: refusing to reach the relay on %s in order to remove %s — "+
 			"detach the address at the provider first so the record falls back to an address that survives the unbind", controlIP, addr)
 	}
-	return withFirewallWindow(ctx, prov, ctrl, callerIP, func(cli *Client) (*UnbindAddressResp, error) {
+	// Never reach the relay over the address being removed (F19).
+	return withFirewallWindowOpts(ctx, prov, ctrl, callerIP, reachOpts{exclude: addr}, func(cli *Client) (*UnbindAddressResp, error) {
 		if err := requireCapability(ctx, cli, ctrl, CapBindAddress); err != nil {
 			return nil, err
 		}

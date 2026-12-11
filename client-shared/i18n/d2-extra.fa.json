@@ -1118,6 +1118,7 @@
   "pub.health.mgmt.address_changed": "دال به رله وصل نشد. شاید آدرس شبکه‌تان عوض شده باشد.",
   "pub.health.addr.standby_dead": "آدرس یدکی جواب نمی‌دهد.",
   "pub.health.addr.in_use_dead": "آدرس {ip} جواب نمی‌دهد.",
+  "pub.health.addr.in_use_wrong_server": "روی آدرس {ip} سرور دیگری جواب می‌دهد.",
   "pub.health.mgmt.refused": "چیزی جواب داد، ولی نتوانست ثابت کند رلهٔ شماست.",
   "pub.health.mgmt.too_old": "رله برای این بررسی خیلی قدیمی است.",
   "pub.health.mgmt.error": "دال نتوانست از رله بپرسد.",
@@ -2115,6 +2116,8 @@
   "pub.relays.kept.anyway.title": "آدرس قدیمی همین حالا آزاد شود؟",
   "pub.relays.kept.anyway.body": "هر کس هنوز رویش است قطع می‌شود.\nاین کار برگشت ندارد.",
   "pub.relays.kept.result.detached_only": "از رله جدا شد. هنوز هزینه دارد.",
+  "pub.relays.kept.mismatch_line": "آدرس {ip} نزد شرکت میزبانی فرق دارد. ممکن است هنوز هزینه داشته باشد.",
+  "pub.relays.kept.result.address_mismatch": "پس داده نشد: اطلاعات شرکت میزبانی فرق دارد. چیزی تغییر نکرد.",
   "pub.relays.kept.still_needed": "برنامهٔ افراد شاید هنوز آدرس جدید را نداشته باشد.",
   "pub.relays.destroy.report.not_deleted": "سرور حذف نشد",
   "pub.relays.kept.wait.pack": "فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید."

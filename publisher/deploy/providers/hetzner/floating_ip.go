@@ -162,6 +162,19 @@ func (p *Provider) ReleaseFloatingIP(ctx context.Context, rec *provider.Operator
 	return true, nil
 }
 
+// FloatingIPAddress reads the address Hetzner gives for fipID
+// (KEPT-ID-CHECK). found=false when the id does not exist. Read-only.
+func (p *Provider) FloatingIPAddress(ctx context.Context, fipID string) (net.IP, bool, error) {
+	fip, err := p.c.FloatingIPByID(ctx, fipID)
+	switch {
+	case errors.Is(err, errFloatingIPNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("hetzner: read floating ip %s: %w", fipID, err)
+	}
+	return fip.IP, true, nil
+}
+
 // ownsFloatingIP reports whether daal-deploy created this address FOR
 // THIS RELAY. Label match only — never a name prefix, for the same
 // reason ownsEphemeralKey refuses one.
@@ -252,9 +265,22 @@ func (p *Provider) AssignFloatingIP(ctx context.Context, rec *provider.OperatorR
 		fip = after
 	}
 
+	keepServerIPv4(rec)
 	rec.FloatingIPID = fipID
 	adoptPublicIP(rec, fip.IP)
 	return nil
+}
+
+// keepServerIPv4 remembers the server's own address before the record
+// moves onto a floating IP (F19): when the record is still on it
+// (FloatingIPID empty), PublicIP IS the server's own IPv4.
+func keepServerIPv4(rec *provider.OperatorRecord) {
+	if rec == nil || len(rec.ServerIPv4) > 0 || rec.FloatingIPID != "" || len(rec.PublicIP) == 0 {
+		return
+	}
+	if v4 := rec.PublicIP.To4(); v4 != nil {
+		rec.ServerIPv4 = append(net.IP(nil), v4...)
+	}
 }
 
 // UnassignFloatingIP detaches the recorded floating IP and puts the
@@ -294,6 +320,9 @@ func (p *Provider) UnassignFloatingIP(ctx context.Context, rec *provider.Operato
 	}
 	rec.FloatingIPID = ""
 	adoptPublicIP(rec, srv.PublicIP)
+	if v4 := srv.PublicIP.To4(); v4 != nil {
+		rec.ServerIPv4 = append(net.IP(nil), v4...)
+	}
 	return nil
 }
 

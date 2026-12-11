@@ -1447,6 +1447,10 @@ pub fn remove(
 /// relay row, and when an address cannot be released the relay row
 /// stays (marked decommissioned, naming what still bills) and this row
 /// with it — the same call is the retry.
+///
+/// The `with_relay` code is provisional (F20): the relay delete settles
+/// it from the cloud result (`addons::settle_after_cloud`) before the
+/// sheet sees it.
 pub fn on_relay_delete(_ctx: &WizardCtx, row: &AddonRow) -> AddonOutcome {
     AddonOutcome {
         addon_id: row.id,

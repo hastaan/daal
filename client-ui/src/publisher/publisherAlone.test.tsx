@@ -787,9 +787,10 @@ describe('D3 health check', () => {
             storedHelperIp: async () => '203.0.113.50',
             withHelperIp: (_op, fn) => fn(),
         });
+        // The forced re-run is not a "Check now" press: no standby (F19).
         expect(relayHealth.mock.calls).toEqual([
-            [3, false],
-            [3, true],
+            [3, false, false],
+            [3, true, false],
         ]);
         expect(reAllowlist).toHaveBeenCalledTimes(1);
         // The new address did not help either: no longer blamed on it.
@@ -803,11 +804,11 @@ describe('D3 health check', () => {
         const reAllowlist = vi.fn(async (_op: number) => '198.51.100.1');
         const deps = { relayHealth, reAllowlist, storedHelperIp: async () => '198.51.100.1', withHelperIp: <T,>(_op: number, fn: () => Promise<T>) => fn() };
         await checkHealth(3, false, deps);
-        expect(relayHealth.mock.calls).toEqual([[3, false]]);
+        expect(relayHealth.mock.calls).toEqual([[3, false, false]]);
         expect(reAllowlist).not.toHaveBeenCalled();
         relayHealth.mockImplementation(async () => stale);
         const same = await checkHealth(3, false, deps);
-        expect(relayHealth.mock.calls).toEqual([[3, false], [3, false]]);
+        expect(relayHealth.mock.calls).toEqual([[3, false, false], [3, false, false]]);
         expect(same.management_reason).toBe('timeout');
     });
 
@@ -839,7 +840,7 @@ describe('D3 health check', () => {
     it('the list and the relay page run it on open; Check now forces it', () => {
         expect(listSource).toContain('checkHealth(id, false)');
         expect(pageSource).toContain('void runHealth(false)');
-        expect(pageSource).toContain('onCheck={() => void runHealth(true)}');
+        expect(pageSource).toContain('onCheck={() => void runHealth(true, true)}');
     });
 });
 

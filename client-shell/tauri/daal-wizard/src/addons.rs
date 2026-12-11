@@ -493,6 +493,92 @@ pub fn before_relay_destroy(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<Add
     Ok(out)
 }
 
+/// F20: settle the standby add-on's line from the cloud result.
+///
+/// `addon_standby::on_relay_delete` answers before the cloud is asked,
+/// so its `with_relay` is provisional. After `decommission
+/// --release-addresses` the standby's own address outcome decides:
+/// released → `removed`; `release_failed` (or not listed while the
+/// delete needs a retry) → `failed`, with the provider text, keeping the
+/// relay. A promoted standby IS the relay's address now: its line is
+/// dropped, the address row speaks for it (decisions.md). Pure, so it
+/// can be tested without a database.
+pub fn settle_after_cloud_with(
+    rows: &[AddonRow],
+    outcomes: &mut Vec<AddonOutcome>,
+    cloud: &crate::cli_bridge::DecommissionResult,
+) {
+    outcomes.retain_mut(|o| {
+        if o.kind != AddonKind::Standby || o.code != "with_relay" {
+            return true;
+        }
+        let Some(row) = rows.iter().find(|r| r.id == o.addon_id) else {
+            return true;
+        };
+        if row.state == AddonState::Promoted {
+            return false;
+        }
+        let fip = row.provider_ids.get("floating_ip_id").cloned().unwrap_or_default();
+        let found = cloud.addresses.iter().find(|a| !fip.is_empty() && a.id == fip);
+        match found {
+            Some(a) if a.released || a.code == "released" => {
+                o.code = "removed".into();
+                o.keeps_relay = false;
+            }
+            Some(a) if a.code == "release_failed" => {
+                o.code = "failed".into();
+                o.keeps_relay = true;
+                o.error = a.error.clone();
+            }
+            Some(a) => {
+                // not_daal / still_attached: not given back, still billing.
+                o.code = "failed".into();
+                o.keeps_relay = true;
+                o.error = if a.error.is_empty() { a.code.clone() } else { a.error.clone() };
+            }
+            None if cloud.retry_needed => {
+                o.code = "failed".into();
+                o.keeps_relay = true;
+                o.error = "the address could not be checked; it may still cost money".into();
+            }
+            None if cloud.server_deleted && !cloud.addresses.is_empty() => {
+                // Every address of this relay was listed and this one was
+                // not among them: it is no longer on the account.
+                o.code = "removed".into();
+            }
+            None => {}
+        }
+        true
+    });
+}
+
+/// F20 / PA-3: the cloud deleted nothing (another Daal server carries
+/// this relay's name). The standby's provisional `with_relay` would say
+/// "removed with the relay" while it and the relay are both still there
+/// and billing: the line is dropped. Nothing happened to it, and the
+/// report already says nothing was deleted; the add-on row stays.
+pub fn settle_nothing_deleted(outcomes: &mut Vec<AddonOutcome>) {
+    outcomes.retain(|o| !(o.kind == AddonKind::Standby && o.code == "with_relay"));
+}
+
+/// [`settle_after_cloud_with`] against the database. A standby whose
+/// address was given back is forgotten now, so a relay kept for another
+/// address does not list it as still there.
+pub fn settle_after_cloud(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    outcomes: &mut Vec<AddonOutcome>,
+    cloud: &crate::cli_bridge::DecommissionResult,
+) {
+    let rows = rows_for(ctx, operator_id).unwrap_or_default();
+    settle_after_cloud_with(&rows, outcomes, cloud);
+    for o in outcomes.iter_mut() {
+        if o.kind == AddonKind::Standby && o.code == "removed" && !o.removed && forget(ctx, o.addon_id).is_ok() {
+            o.removed = true;
+        }
+    }
+}
+
 /// Relay delete, local-only path ("forget it here, leave the server"):
 /// nothing is asked of any provider, so every add-on is `left` running.
 /// The caller forgets the rows with the relay.

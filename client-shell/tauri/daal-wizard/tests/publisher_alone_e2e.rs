@@ -352,6 +352,43 @@ fn d1_a_killed_setup_is_deleted_with_everything_it_made() {
     assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
 }
 
+/// KILL-RETRY (docs/backlog-finish.md): the app is killed mid-setup and
+/// the person simply presses the same "Set up" again, without the
+/// recovery card. The retry must never rent a second server: it either
+/// refuses and names the one already there, or finishes on it.
+#[test]
+fn kill_retry_a_plain_retry_after_a_killed_setup_never_rents_a_second_server() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let id = ready_to_build(&ctx);
+    let server_id = killed_setup(&w, &ctx, id);
+
+    // The same button again: no server id handed in.
+    let res = provision_run(&ctx, id, "", &mut |_| {});
+    let st = w.state();
+    assert_eq!(st["servers_created"], 1, "a retry after a kill rented a second server: {st:#}");
+    assert_eq!(len(&st, "servers"), 1, "{st:#}");
+    assert_eq!(st["servers"][0]["id"].as_i64().unwrap().to_string(), server_id);
+    match res {
+        Ok(()) => assert_eq!(ctx.db.get(id).unwrap().status, "provisioned"),
+        Err(e) => {
+            let s = e.to_string();
+            assert!(s.starts_with("E_SERVER_EXISTS"), "a refused retry names the server there: {s}");
+            assert!(s.contains(&server_id), "{s}");
+            // And the recovery card can still finish or delete it.
+            let r = setup_recovery(&ctx, id).unwrap();
+            assert_eq!(r.server_id, server_id, "{r:?}");
+            assert_eq!(r.billing, "yes", "{r:?}");
+        }
+    }
+    // A second plain retry changes nothing either.
+    let _ = provision_run(&ctx, id, "", &mut |_| {});
+    let st = w.state();
+    assert_eq!(st["servers_created"], 1, "{st:#}");
+    assert_eq!(len(&st, "servers"), 1, "{st:#}");
+    assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
+}
+
 // ------------------------------------------------------------------ D2
 
 /// A person's phone: a recipient identity of its own.

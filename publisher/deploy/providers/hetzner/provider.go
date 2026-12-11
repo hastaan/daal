@@ -922,7 +922,7 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 	}
 
 	// 3. The one-shot SSH key(s).
-	p.sweepEphemeralKeys(ctx, rec, rep)
+	p.sweepEphemeralKeysFor(ctx, rec, serverID, rep)
 
 	// 4. The floating IP, if any.
 	//
@@ -961,6 +961,15 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 			rep.Warnf("floating IP %s stays reserved on your account and keeps billing — daal-deploy did not create it, so it is yours to release", rec.FloatingIPID)
 		}
 		rep.Preserve("floating-ip:" + rec.FloatingIPID)
+	}
+	// The standby address (add-on 1) is a second floating IP. The app
+	// always passes --release-addresses, which gives it back; a bare
+	// decommission keeps it like the address above, and says so.
+	if sb := rec.Standby; sb != nil && sb.FloatingIPID != "" && sb.FloatingIPID != rec.FloatingIPID {
+		rep.Warnf("standby floating IP %s stays reserved on your account and keeps billing — run "+
+			"`daal-deploy floating-ip release --fip-id %s --skip-unbind` to stop paying for it",
+			sb.FloatingIPID, sb.FloatingIPID)
+		rep.Preserve("floating-ip:" + sb.FloatingIPID)
 	}
 	return rep, nil
 }
@@ -1065,6 +1074,30 @@ func (p *Provider) resolveServerID(ctx context.Context, rec *provider.OperatorRe
 // belonging to rec's relay, recording the outcome on rep. Separated
 // out because it is the leg with the ownership + liveness proofs.
 func (p *Provider) sweepEphemeralKeys(ctx context.Context, rec *provider.OperatorRecord, rep *provider.DecommissionReport) {
+	p.sweepEphemeralKeysFor(ctx, rec, rec.ServerID, rep)
+}
+
+// sweepEphemeralKeysFor is sweepEphemeralKeys with the server id the
+// caller resolved. Liveness is proved by that id first (W3-12): a
+// server reused through "choose an existing server" keeps its old name
+// while the record gets a fresh publisher key, so the derived-name
+// lookup alone says "gone" for a relay that is running.
+func (p *Provider) sweepEphemeralKeysFor(ctx context.Context, rec *provider.OperatorRecord, serverID string, rep *provider.DecommissionReport) {
+	if serverID != "" {
+		if srv, err := p.c.ServerByID(ctx, serverID); err == nil && srv != nil {
+			rep.Warnf("server %s is still running, so its one-shot SSH key was left in place", srv.ID)
+			if len(rec.PublisherPubKey) > 0 && rec.Region != "" {
+				rep.Preserve("ssh-key:" + derivedServerName(rec.PublisherPubKey, rec.Region) + "-ephemeral*")
+			}
+			return
+		} else if err != nil && !errors.Is(err, errServerNotFound) {
+			rep.Warnf("could not confirm server %s is gone (%v), so its one-shot SSH key was left in place", serverID, err)
+			if len(rec.PublisherPubKey) > 0 && rec.Region != "" {
+				rep.Preserve("ssh-key:" + derivedServerName(rec.PublisherPubKey, rec.Region) + "-ephemeral*")
+			}
+			return
+		}
+	}
 	if len(rec.PublisherPubKey) == 0 || rec.Region == "" {
 		rep.Warnf("record carries no region/publisher_pub_key, so the one-shot SSH key cannot be identified — look for a key named \"daal-<region>-<id>-ephemeral*\" in your provider console")
 		return
@@ -1343,6 +1376,7 @@ func (p *Provider) recordFromServer(s *ServerInfo, opts provider.ProvisionOpts) 
 		Region:          region,
 		PublicIP:        s.PublicIP,
 		PublicIPv6:      s.PublicIPv6,
+		ServerIPv4:      s.PublicIP.To4(),
 		ToolboxProfile:  opts.ToolboxProfile,
 		PublisherPubKey: opts.PublisherPubKey,
 		Candidates:      cands,

@@ -205,6 +205,24 @@ export function setHelperIpManually(
 }
 
 /**
+ * The helper-address code of a failure, or null: the outer code, or
+ * (HELPER-IP-IN-UNDONE) the inner one an `E_ADDRESS_MOVE_UNDONE` carries
+ * as its cause word (`E_ADDRESS_MOVE_UNDONE: E_HELPER_IP_STALE - -: ...`)
+ * or in its detail. Only these two codes: the repair card is for them.
+ */
+export function helperIpCode(e: unknown): 'E_HELPER_IP_MISSING' | 'E_HELPER_IP_STALE' | null {
+    const code = classifyPublisherError(e);
+    if (code === 'E_HELPER_IP_MISSING' || code === 'E_HELPER_IP_STALE') return code;
+    if (code !== 'E_ADDRESS_MOVE_UNDONE') return null;
+    const raw = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e ?? '');
+    const m = /^E_ADDRESS_MOVE_UNDONE: ([^\s:]+)/.exec(raw);
+    const cause = (m?.[1] ?? '').toUpperCase();
+    if (cause === 'E_HELPER_IP_MISSING' || cause === 'E_HELPER_IP_STALE') return cause;
+    const inner = /\b(E_HELPER_IP_MISSING|E_HELPER_IP_STALE)\b/.exec(raw);
+    return inner ? (inner[1] as 'E_HELPER_IP_MISSING' | 'E_HELPER_IP_STALE') : null;
+}
+
+/**
  * Wrap a mgmt-plane action so the helper IP repairs itself instead of
  * disabling a button.
  *
@@ -217,6 +235,7 @@ export function setHelperIpManually(
 export async function withHelperIp<T>(
     operatorId: number,
     fn: () => Promise<T>,
+    opts: { autoRetry?: boolean } = {},
 ): Promise<T> {
     await ensureHelperIp(operatorId); // no-op when already stored
     try {
@@ -225,7 +244,12 @@ export async function withHelperIp<T>(
         const code = classifyPublisherError(e);
         if (code === 'E_HELPER_IP_MISSING' || code === 'E_HELPER_IP_STALE') {
             const fresh = await reAllowlist(operatorId);
-            if (fresh) return await fn(); // exactly one retry
+            // REBUILD-AUTO-RETRY: a rebuild, a disguise change or an
+            // address move can raise these codes after the old server
+            // went or a new address was rented. Those are never run a
+            // second time by themselves: the address is stored for the
+            // person's own "Try again".
+            if (fresh && opts.autoRetry !== false) return await fn(); // exactly one retry
         }
         throw e;
     }

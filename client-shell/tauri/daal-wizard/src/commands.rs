@@ -383,12 +383,50 @@ pub(crate) fn looks_like_stale_allowlist(stderr: &str) -> bool {
     TRANSPORT_MARKERS.iter().any(|m| s.contains(m))
 }
 
-/// Map a `daal-deploy` subprocess failure onto the error contract,
-/// promoting transport-shaped failures to `E_HELPER_IP_STALE` so the
-/// UI can re-detect the publisher's IP and retry once instead of
-/// showing a dead end.
+/// The relay-reach code the Go helper put in its stderr (F19), if any.
+///
+/// `daal-deploy` decides between the two after trying every address
+/// the relay has: `E_HELPER_IP_STALE:` when something answers people on
+/// 443 but nothing answers on the management port (a firewall rule for
+/// an address that is no longer this phone's), `E_RELAY_UNREACHABLE:`
+/// when nothing answers at all. The code may follow a verb prefix on
+/// the line, so it is looked for anywhere; the first one wins.
+pub(crate) fn relay_reach_code(stderr: &str) -> Option<&'static str> {
+    let u = stderr.find("E_RELAY_UNREACHABLE:");
+    let s = stderr.find("E_HELPER_IP_STALE:");
+    match (u, s) {
+        (Some(a), Some(b)) => Some(if a < b { E_RELAY_UNREACHABLE } else { E_HELPER_IP_STALE }),
+        (Some(_), None) => Some(E_RELAY_UNREACHABLE),
+        (None, Some(_)) => Some(E_HELPER_IP_STALE),
+        (None, None) => None,
+    }
+}
+
+/// A timeout and nothing else to go on. Since F19 a timeout alone is
+/// never read as the operator's network address: a dead relay address
+/// times out exactly the same way.
+pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    ["i/o timeout", "deadline exceeded", "timeout awaiting"]
+        .iter()
+        .any(|m| s.contains(m))
+}
+
+/// Map a `daal-deploy` subprocess failure onto the error contract.
+///
+/// Code first (F19): the helper's own `E_RELAY_UNREACHABLE` /
+/// `E_HELPER_IP_STALE` decides. Without a code, a bare timeout is
+/// `E_RELAY_UNREACHABLE`; the other transport-shaped failures still
+/// become `E_HELPER_IP_STALE`, so the UI can re-detect the publisher's
+/// IP and retry once instead of showing a dead end.
 pub(crate) fn map_deploy_err(e: crate::cli_bridge::BridgeError) -> WizardError {
     let text = e.to_string();
+    if let Some(code) = relay_reach_code(&text) {
+        return coded(code, text);
+    }
+    if looks_like_bare_timeout(&text) {
+        return coded(E_RELAY_UNREACHABLE, text);
+    }
     if looks_like_stale_allowlist(&text) {
         return coded(E_HELPER_IP_STALE, text);
     }
@@ -593,6 +631,11 @@ pub struct OperatorSummary {
     /// and letting the swap refuse a re-attach of that same address —
     /// a no-op that would otherwise report a successful rotation.
     pub floating_ip_id: String,
+    /// F20: the server's own IPv4 (`server_ipv4` in the record), kept
+    /// after a standby switch or an address move made `public_ip` a
+    /// reserved address. "" when the record predates it.
+    #[serde(default)]
+    pub server_ipv4: String,
     /// Whether this relay's provider adapter can reserve an address by
     /// itself. True on Hetzner; false on adapters that can only attach
     /// one the operator already owns, where L3 needs an id typed in.
@@ -683,6 +726,10 @@ pub struct KeptAddressSummary {
     /// its reason). The card shows the failed line for it.
     #[serde(default)]
     pub failed: bool,
+    /// KEPT-ID-CHECK: the hosting company names another address for this
+    /// id. No give-back is offered; the card says so.
+    #[serde(default)]
+    pub mismatch: bool,
 }
 
 /// `OperatorState` is the full resumable state returned by
@@ -1897,6 +1944,10 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
             live_recipient_count: ctx.db.count_live_recipients(row.id)?,
             total_recipient_count: ctx.db.count_total_recipients(row.id)?,
             floating_ip_id: rec.floating_ip_id,
+            server_ipv4: serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
+                .ok()
+                .and_then(|v| v.get("server_ipv4").and_then(|x| x.as_str()).map(str::to_string))
+                .unwrap_or_default(),
             can_reserve_address,
             toolbox_profile: rec.toolbox_profile,
             served_families,
@@ -2744,6 +2795,7 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
                 kept: k.kept,
                 at_unix: k.at,
                 failed: k.failed,
+                mismatch: k.mismatch,
             }
         })
         .collect())
@@ -2917,6 +2969,16 @@ pub fn release_kept_address(
         ctx.db.set_kept_addresses(operator_id, &rest)?;
         Ok(())
     };
+    // KEPT-ID-CHECK: the provider already said this pair is wrong. The
+    // same call would fail the same way: say it again, change nothing.
+    if entry.mismatch {
+        return Ok(ReleaseAddressResult {
+            address: entry.ip.clone(),
+            code: "address_mismatch".into(),
+            error: String::new(),
+            still_billing: still_billing(ctx),
+        });
+    }
     let row = ctx.db.get(operator_id)?;
     // The relay uses this address now (a later move landed on it, or it
     // became the standby): the entry is wrong, and the give-back would
@@ -3027,6 +3089,24 @@ pub fn release_kept_address(
         {
             drop_entry(ctx)?;
             ("in_use".to_string(), String::new())
+        }
+        // KEPT-ID-CHECK: the hosting company has another address under
+        // this id. Nothing was changed. The entry stays listed (the
+        // address may still cost money) but is marked, so the card stops
+        // offering a give-back that can only fail again. It is not
+        // repaired from the provider's address: which of the two is the
+        // old address people may be on is not known.
+        Err(crate::cli_bridge::BridgeError::SubprocessFailed { rc: 2, stderr })
+            if stderr.contains("E_ADDRESS_MISMATCH") =>
+        {
+            let mut entry = entry.clone();
+            entry.mismatch = true;
+            entry.failed = false;
+            let _ = ctx.db.add_kept_address(operator_id, entry);
+            (
+                "address_mismatch".to_string(),
+                crate::freshness::redact_detail(stderr.trim()),
+            )
         }
         Err(e @ crate::cli_bridge::BridgeError::SubprocessFailed { rc: 3, .. }) => {
             return Err(map_rotation_err(e));
@@ -3144,7 +3224,7 @@ pub fn relay_destroy_with(
     // the Cloudflare side goes before the server). An add-on that could
     // not be taken down keeps the relay row below, with the credentials
     // that remove it; the server still goes.
-    let addons = crate::addons::before_relay_destroy(ctx, operator_id)?;
+    let mut addons = crate::addons::before_relay_destroy(ctx, operator_id)?;
     let addons_kept = addons.iter().any(|a| a.keeps_relay);
 
     // Cloud first. A failure here propagates and the local state — row,
@@ -3154,9 +3234,15 @@ pub fn relay_destroy_with(
     // PA-3: another Daal server with this relay's name is still there.
     // Nothing was deleted; keep the row and its token.
     if let Some(mut rep) = named_server_report(cloud.clone()) {
+        // The standby was not touched: no "removed with the relay".
+        crate::addons::settle_nothing_deleted(&mut addons);
         rep.addons = addons;
         return Ok(rep);
     }
+
+    // F20: the standby's line follows its own address outcome, never
+    // the provisional "removed with the relay".
+    crate::addons::settle_after_cloud(ctx, operator_id, &mut addons, &cloud);
 
     // The server is gone but an address Daal reserved is still reserved
     // and billing. Forgetting the relay now would forget the only
@@ -8908,6 +8994,29 @@ mod tests {
         assert!(!looks_like_stale_allowlist("invalid recipient address"));
     }
 
+    /// F19: the helper's own code decides; a bare timeout is not the
+    /// operator's address.
+    #[test]
+    fn map_deploy_err_honours_the_helpers_code_first() {
+        let fail = |s: &str| crate::cli_bridge::BridgeError::SubprocessFailed { rc: 1, stderr: s.into() };
+        let code = |e: WizardError| format!("{e:?}");
+        let e = code(map_deploy_err(fail(
+            "assign-fip: E_RELAY_UNREACHABLE: no address of the relay answered: dial tcp 203.0.113.7:17847: i/o timeout",
+        )));
+        assert!(e.contains(E_RELAY_UNREACHABLE) && !e.contains(E_HELPER_IP_STALE), "{e}");
+        let e = code(map_deploy_err(fail(
+            "E_HELPER_IP_STALE: the relay answers people but not on its management port",
+        )));
+        assert!(e.contains(E_HELPER_IP_STALE), "{e}");
+        // No code, a bare timeout: the relay did not answer.
+        let e = code(map_deploy_err(fail("dial tcp 203.0.113.7:17847: i/o timeout")));
+        assert!(e.contains(E_RELAY_UNREACHABLE) && !e.contains(E_HELPER_IP_STALE), "{e}");
+        // No code, a refusal-shaped failure: unchanged.
+        let e = code(map_deploy_err(fail("mgmt returned status 403")));
+        assert!(e.contains(E_HELPER_IP_STALE), "{e}");
+        assert_eq!(relay_reach_code("nothing here"), None);
+    }
+
     #[test]
     fn list_artifacts_orders_shared_then_raw_then_recipients() {
         let (ctx, _dir) = ctx(1_700_000_000);
@@ -9025,6 +9134,29 @@ mod tests {
             "a provisioned relay's family set comes from candidates, de-duplicated —              the same rule rotation_families applies when it feeds an L4/L6 rebuild"
         );
         assert_eq!(post.toolbox_profile, "iran-tcp443");
+    }
+
+    /// F20: after a standby switch `public_ip` is a reserved address;
+    /// the summary carries the server's own one from `server_ipv4`.
+    #[test]
+    fn list_operators_carries_the_servers_own_ipv4() {
+        let (ctx, _dir) = ctx(1_700_000_000);
+        let id = store_cloud_token(&ctx, "hetzner", "tok", None).unwrap();
+        assert_eq!(list_operators(&ctx).unwrap().pop().unwrap().server_ipv4, "");
+        ctx.db
+            .update_record_json(
+                id,
+                r#"{"provider":"hetzner","server_id":"s-1","region":"fsn1",
+                    "server_type":"cx22","public_ip":"203.0.113.50",
+                    "floating_ip_id":"77","server_ipv4":"203.0.113.10",
+                    "toolbox_profile":"iran-tcp443",
+                    "publisher_pub_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                    "candidates":[{"family":"vless-reality"}],
+                    "provisioned_at":"2026-05-03T00:00:00Z"}"#,
+            )
+            .unwrap();
+        let op = list_operators(&ctx).unwrap().pop().unwrap();
+        assert_eq!((op.public_ip.as_str(), op.server_ipv4.as_str()), ("203.0.113.50", "203.0.113.10"));
     }
 
     // ---- FRP-4b commands -------------------------------------------
@@ -13685,15 +13817,26 @@ mod tests {
         rec["reality_public_key"] = "rk".into();
         rec["tls_cert_sha256"] = "tp".into();
         let (ctx, _dir, mock, id) = relay_with_record(&rec.to_string());
-        *mock.relay_identity_error.lock().unwrap() =
-            Some("relay-identity: mgmt: identity: dial tcp 203.0.113.10:42424: i/o timeout".into());
+        *mock.relay_identity_error.lock().unwrap() = Some(
+            "relay-identity: E_HELPER_IP_STALE: the relay answers people but not on its management port: \
+             dial tcp 203.0.113.10:42424: i/o timeout"
+                .into(),
+        );
 
         let err = sign(&ctx, id).unwrap_err();
-        // The code the UI answers by re-detecting the publisher's
-        // address and retrying — the usual cause.
+        // The helper says the relay answers people: the code the UI
+        // answers by re-detecting the publisher's address and retrying.
         assert!(format!("{err:?}").contains(E_HELPER_IP_STALE), "{err:?}");
         assert!(mock.bind_calls.lock().unwrap().is_empty(), "it signed anyway");
         assert!(ctx.db.get(id).unwrap().signed_sbp_sha256.is_none());
+
+        // A bare timeout (F19) is the relay not answering, not a stale
+        // network address; still no signing.
+        *mock.relay_identity_error.lock().unwrap() =
+            Some("relay-identity: mgmt: identity: dial tcp 203.0.113.10:42424: i/o timeout".into());
+        let err = sign(&ctx, id).unwrap_err();
+        assert!(format!("{err:?}").contains(E_RELAY_UNREACHABLE), "{err:?}");
+        assert!(mock.bind_calls.lock().unwrap().is_empty(), "it signed anyway");
     }
 
     /// The address swap moves the address, not the relay's keys, and
@@ -14298,6 +14441,35 @@ mod tests {
             )
             .unwrap();
         id
+    }
+
+    /// KEPT-ID-CHECK: the hosting company names another address for the
+    /// stored id (E_ADDRESS_MISMATCH). Nothing changed; the entry stays
+    /// listed (it may cost money), marked, and a second press does not
+    /// call the helper again to fail the same way.
+    #[test]
+    fn release_kept_address_mismatch_stops_the_endless_retry() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = relay_with_kept(&ctx, "leaked_new");
+        *mock.release_fip_fail.lock().unwrap() = Some((
+            2,
+            "E_ADDRESS_MISMATCH: floating IP fip-old has a different address at the provider than the one given; nothing was changed\n".into(),
+        ));
+        let r = release_kept_address(&ctx, id, "203.0.113.5", false).unwrap();
+        assert_eq!(r.code, "address_mismatch");
+        assert!(r.error.contains("E_ADDRESS_MISMATCH"), "{}", r.error);
+        assert_eq!(r.still_billing, vec!["203.0.113.5".to_string()]);
+        let stored = ctx.db.kept_addresses(id).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert!(stored[0].mismatch && !stored[0].failed, "{stored:?}");
+        assert_eq!((stored[0].fip_id.as_str(), stored[0].ip.as_str()), ("fip-old", "203.0.113.5"));
+        assert!(kept_address_summaries(&ctx, id).unwrap()[0].mismatch);
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+        // Again: the same answer, no second helper call.
+        *mock.release_fip_fail.lock().unwrap() = None;
+        let r = release_kept_address(&ctx, id, "203.0.113.5", true).unwrap();
+        assert_eq!(r.code, "address_mismatch");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
     }
 
     /// CUT (test 13). The give-back from the card.

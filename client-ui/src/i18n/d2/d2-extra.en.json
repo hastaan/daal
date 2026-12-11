@@ -1118,6 +1118,7 @@
   "pub.health.mgmt.address_changed": "Daal could not reach the relay. Your network address may have changed.",
   "pub.health.addr.standby_dead": "The standby address does not answer.",
   "pub.health.addr.in_use_dead": "Address {ip} does not answer.",
+  "pub.health.addr.in_use_wrong_server": "Another server answers on address {ip}.",
   "pub.health.mgmt.refused": "Something answered but could not prove it is your relay.",
   "pub.health.mgmt.too_old": "The relay is too old to answer this check.",
   "pub.health.mgmt.error": "Daal could not ask the relay.",
@@ -2115,6 +2116,8 @@
   "pub.relays.kept.anyway.title": "Give the old address back now?",
   "pub.relays.kept.anyway.body": "Anyone still on it is cut off.\nThis cannot be undone.",
   "pub.relays.kept.result.detached_only": "Taken off the relay. It still costs money.",
+  "pub.relays.kept.mismatch_line": "Address {ip} differs at the hosting company. It may still cost money.",
+  "pub.relays.kept.result.address_mismatch": "Not given back: the hosting company's records differ. Nothing was changed.",
   "pub.relays.kept.still_needed": "People's apps may not have the new address yet.",
   "pub.relays.destroy.report.not_deleted": "Server not deleted",
   "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update."

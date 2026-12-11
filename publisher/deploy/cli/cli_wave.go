@@ -241,6 +241,9 @@ const (
 // healthProbeWays is a test seam.
 var healthProbeWays = health.ProbeWays
 
+// relayHealthMgmt is the management leg; a test seam.
+var relayHealthMgmt = mgmt.HealthWithFWOpts
+
 // runRelayHealth: daal-deploy relay-health --record-file F --priv-key - \
 //
 //	--helper-ip IP [--token-file T] [--timeout 8s]
@@ -255,6 +258,9 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 	helperIP := fs.String("helper-ip", "", "Helper's outbound public IP (firewall allowlist)")
 	tokenFile := fs.String("token-file", "", "cloud-provider API token file (without it the server and management legs are not checked)")
 	timeout := fs.Duration("timeout", 8*time.Second, "per-probe timeout")
+	// F19: the standby is probed only when asked ("Check now"): an
+	// automatic check leaves a sealed standby alone.
+	probeStandby := fs.Bool("probe-standby", false, "also check the standby address (management and data port)")
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
 	}
@@ -309,7 +315,7 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 				rep.Management = &mgmt.MgmtHealth{State: mgmt.MgmtNotChecked, Error: "the server is " + rep.Server.State}
 			default:
 				mctx, cancel := context.WithTimeout(ctx, 6**timeout)
-				rep.Management = mgmt.HealthWithFW(mctx, prov, rec, priv, *helperIP, *timeout)
+				rep.Management = relayHealthMgmt(mctx, prov, rec, priv, *helperIP, *timeout, *probeStandby)
 				cancel()
 			}
 		}

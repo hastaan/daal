@@ -69,6 +69,7 @@ import type { MenuItem } from '../design/primitives';
 import { formatDate } from '../lib/format';
 import {
     detectPublicIp,
+    helperIpCode,
     setHelperIpManually,
     withHelperIp,
 } from './helperIp';
@@ -81,7 +82,7 @@ import { AddressSwap } from './AddressSwap';
 import { RelayRebuild } from './RelayRebuild';
 import { RelayGonePanel } from './RelayGonePanel';
 import { RotationAdvice } from './RotationAdvice';
-import { RelayDestroySheet, relayTitle } from './RelayListPage';
+import { RelayDestroySheet, destroyAddressesOf, relayTitle } from './RelayListPage';
 // Wave 4 Step 11. The one share affordance that needs no network at
 // all: the pack leaves this device as light, off the screen.
 import { QrSendSheet } from './QrSendSheet';
@@ -213,6 +214,10 @@ type MgmtRunner = (
     setErr: (s: string | null) => void,
     /** Gets the untouched error, for callers that explain it themselves. */
     onRaw?: (e: unknown) => void,
+    /** REBUILD-AUTO-RETRY: `autoRetry: false` for an action that must
+     *  never run twice by itself (rebuild, disguise change, address
+     *  move); the repair card's button is then the only retry. */
+    opts?: { autoRetry?: boolean },
 ) => Promise<boolean>;
 
 /** A failure held in one string: the plain explanation, a blank line,
@@ -544,12 +549,15 @@ export default function PublisherRecipientsPage({
 
     // ---- D3: health ----------------------------------------------------
 
+    // `checkNow` only from the panel's "Check now" button: that press
+    // alone may contact a sealed standby (F19). Every other forced
+    // re-check (after a revoke, a rename, a rebuild) leaves it alone.
     const runHealth = useCallback(
-        async (force: boolean) => {
+        async (force: boolean, checkNow = false) => {
             setHealthBusy(true);
             setHealthFailed(null);
             try {
-                setHealth(await checkHealth(operatorId, force));
+                setHealth(await checkHealth(operatorId, force, undefined, checkNow));
             } catch (e) {
                 setHealthFailed(healthFailure(t, e));
             } finally {
@@ -613,22 +621,20 @@ export default function PublisherRecipientsPage({
     // behaviour, which was an inertly disabled button and a hint saying
     // "need helper IP".
     const runMgmt: MgmtRunner = useCallback(
-        async (fn, setErr, onRaw) => {
+        async (fn, setErr, onRaw, opts) => {
             setErr(null);
             try {
-                await withHelperIp(operatorId, fn);
+                await withHelperIp(operatorId, fn, opts);
                 setIpRepair(null);
                 return true;
             } catch (e) {
                 onRaw?.(e);
-                const code = classifyPublisherError(e);
-                if (
-                    code === 'E_HELPER_IP_MISSING' ||
-                    code === 'E_HELPER_IP_STALE'
-                ) {
+                // HELPER-IP-IN-UNDONE: the inner code of an undone
+                // address move opens the same repair card.
+                if (helperIpCode(e) !== null) {
                     const detected = await detectPublicIp();
                     setIpDraft(detected?.ip ?? '');
-                    setIpRepair({ retry: () => runMgmt(fn, setErr, onRaw) });
+                    setIpRepair({ retry: () => runMgmt(fn, setErr, onRaw, opts) });
                 }
                 // Plain words first, then the relay's own words under
                 // them. The raw tail is not noise: for a relay too old
@@ -1096,6 +1102,7 @@ export default function PublisherRecipientsPage({
             },
             setRotateTlsError,
             (e) => setRotateTlsErrCode(classifyPublisherError(e)),
+            { autoRetry: false },
         );
         setRotateTlsBusy(false);
         if (ok && out.v) {
@@ -1172,11 +1179,8 @@ export default function PublisherRecipientsPage({
         () => ({
             operatorId,
             name: title,
-            where:
-                operator?.public_ip ||
-                operator?.public_ipv6 ||
-                operator?.server_id ||
-                '',
+            // F20: a reserved address is never printed as the server.
+            ...(operator ? destroyAddressesOf(operator) : { where: '', reserved: [] }),
         }),
         [operator, operatorId, title],
     );
@@ -1662,7 +1666,7 @@ export default function PublisherRecipientsPage({
                     busy={healthBusy}
                     failed={healthFailed}
                     now={nowUnix()}
-                    onCheck={() => void runHealth(true)}
+                    onCheck={() => void runHealth(true, true)}
                     onRenew={notice === 'renew' ? undefined : () => setRenewOpen(true)}
                     bannerKey={notice === 'renew' ? renewBannerText(operator, healthShown, justRebuilt).key : undefined}
                     onCertFix={dangerBusy || rotateTlsBusy ? undefined : openRotateTls}
@@ -1761,6 +1765,7 @@ export default function PublisherRecipientsPage({
                     }
                     everyoneFile={sharedArtifact?.exists === true}
                     people={liveRecipientCount}
+                    onRelayChanged={() => void Promise.all([reloadOperator(), reloadArtifacts()])}
                 />
             )}
 
@@ -1930,6 +1935,7 @@ export default function PublisherRecipientsPage({
                         relayLabel={title}
                         currentFloatingIpId={operator?.floating_ip_id ?? ''}
                         canReserve={operator?.can_reserve_address ?? false}
+                        canBindAddress={health?.can_bind_address ?? null}
                         mirrorsInPack={mirrorsInPack}
                         liveRecipients={operator?.live_recipient_count ?? 0}
                         everyoneFile={sharedArtifact?.exists === true}

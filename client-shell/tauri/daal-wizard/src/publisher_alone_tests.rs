@@ -936,6 +936,7 @@ fn health_verdicts() {
             error: if mgmt == "no_answer" { "dial tcp 1.2.3.4:42424: i/o timeout".into() } else { String::new() },
             identity: Some(serde_json::json!({"reality_public_key":"rk","tls_cert_sha256":tls,"cover_sni":"www.example.org"})),
             users: users.map(|u| u.into_iter().map(String::from).collect()),
+            ..Default::default()
         },
         ways: ways
             .iter()
@@ -982,6 +983,128 @@ fn health_verdicts() {
 
     let nothing = assess(1, 0, &report("not_checked", "not_checked", "tls-a", None, &[]), &exp);
     assert_eq!(nothing.overall, "unknown");
+}
+
+/// F19: per-address health. The in-use address dead while the server
+/// address answers: not working (decisions.md), the dead address named,
+/// no "your network address changed". The standby dead alone: partly.
+/// caller_suspect decides the stale-address reason; an older helper
+/// without it keeps the old text rule. F1: no "limit:" lines.
+#[test]
+fn assess_per_address_and_caller_suspect() {
+    use crate::cli_bridge::{HealthAddressLeg, HealthManagementLeg, HealthServerLeg, HealthWayLeg, RelayHealthReport};
+    use crate::relay_health::{assess, Expectations};
+    let addr = |ip: &str, role: &str, mgmt: &str, data: &str| HealthAddressLeg {
+        ip: ip.into(),
+        role: role.into(),
+        mgmt: mgmt.into(),
+        data: data.into(),
+        ..Default::default()
+    };
+    let report = |mgmt: &str, suspect: Option<bool>, addrs: Vec<HealthAddressLeg>, way: &str| RelayHealthReport {
+        v: 1,
+        server: HealthServerLeg { state: "running".into(), error: String::new() },
+        management: HealthManagementLeg {
+            state: mgmt.into(),
+            error: if mgmt == "no_answer" { "dial tcp 203.0.113.1:42424: i/o timeout".into() } else { String::new() },
+            users: Some(vec!["r1".into()]),
+            caller_suspect: suspect,
+            addresses: addrs,
+            ..Default::default()
+        },
+        ways: vec![HealthWayLeg { family: "vless-reality".into(), port: 443, udp: false, state: way.into(), error: String::new() }],
+        limits: vec!["inside_country_unknown".into(), "udp_not_tested".into()],
+        ..Default::default()
+    };
+    let live = vec!["r1".to_string()];
+    let fams = vec!["vless-reality".to_string()];
+    let exp = Expectations { live_names: &live, everyone_file_exists: false, committed: None, record_families: &fams };
+
+    let in_use = assess(
+        1,
+        0,
+        &report(
+            "answers",
+            Some(false),
+            vec![addr("203.0.113.1", "in_use", "no_answer", "no_answer"), addr("203.0.113.3", "server", "answers", "answers")],
+            "no_answer",
+        ),
+        &exp,
+    );
+    assert_eq!(in_use.overall, "not_working");
+    assert_eq!(in_use.address_problem, "in_use_dead");
+    assert_eq!(in_use.dead_address.as_deref(), Some("203.0.113.1"));
+    assert_eq!(in_use.management_reason, "");
+    assert!(in_use.details.iter().all(|d| !d.starts_with("limit:")), "{:?}", in_use.details);
+    assert!(in_use.details.iter().any(|d| d.starts_with("address 203.0.113.1 (in_use)")), "{:?}", in_use.details);
+
+    // Another certificate on the address people dial, the relay proved
+    // on its own address: named on the card, not working.
+    let wrong = assess(
+        1,
+        0,
+        &report(
+            "answers",
+            Some(false),
+            vec![addr("203.0.113.1", "in_use", "wrong_server", "answers"), addr("203.0.113.3", "server", "answers", "answers")],
+            "answers",
+        ),
+        &exp,
+    );
+    assert_eq!(wrong.overall, "not_working");
+    assert_eq!(wrong.address_problem, "in_use_wrong_server");
+    assert_eq!(wrong.dead_address.as_deref(), Some("203.0.113.1"));
+
+    let standby = assess(
+        1,
+        0,
+        &report(
+            "answers",
+            Some(false),
+            vec![addr("203.0.113.1", "in_use", "answers", "answers"), addr("203.0.113.2", "standby", "no_answer", "no_answer")],
+            "answers",
+        ),
+        &exp,
+    );
+    assert_eq!(standby.overall, "partly");
+    assert_eq!(standby.address_problem, "standby_dead");
+    assert_eq!(standby.dead_address, None, "the standby is never named on the card");
+    // W3-11: an older helper never says; the check carries it through.
+    assert_eq!(standby.can_bind_address, None);
+    let mut r = report("answers", Some(false), vec![], "answers");
+    r.management.can_bind_address = Some(false);
+    assert_eq!(assess(1, 0, &r, &exp).can_bind_address, Some(false));
+
+    // Nothing on management, and the helper says nothing answers people
+    // either: a timeout is not the operator's address.
+    let dead = assess(1, 0, &report("no_answer", Some(false), vec![], "no_answer"), &exp);
+    assert_eq!(dead.management_reason, "timeout");
+    let suspect = assess(1, 0, &report("no_answer", Some(true), vec![], "answers"), &exp);
+    assert_eq!(suspect.management_reason, "address_may_have_changed");
+    // An older helper (no caller_suspect): the old text rule.
+    let old = assess(1, 0, &report("no_answer", None, vec![], "no_answer"), &exp);
+    assert_eq!(old.management_reason, "address_may_have_changed");
+    assert_eq!(old.address_problem, "");
+}
+
+/// F19: "Check now" also checks the standby; an automatic check does
+/// not, and neither does a forced re-check that no one pressed (after a
+/// re-detected address, a key replace, a revoke, a rebuild).
+#[test]
+fn relay_health_probes_the_standby_only_on_check_now() {
+    let f = fx();
+    let p = people(&f);
+    crate::relay_health::relay_health_with(&f.ctx, p.op, true, true).unwrap();
+    f.clock.fetch_add(601, Ordering::SeqCst);
+    crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    crate::relay_health::relay_health(&f.ctx, p.op, true).unwrap();
+    crate::relay_health::relay_health_with(&f.ctx, p.op, true, false).unwrap();
+    // A press is always fresh, even when the caller did not say force.
+    crate::relay_health::relay_health_with(&f.ctx, p.op, false, true).unwrap();
+    assert_eq!(
+        *f.mock.relay_health_standby_calls.lock().unwrap(),
+        vec![true, false, false, false, true]
+    );
 }
 
 /// CERT-90D and M-NO-UPGRADE: the certificate's end and the relay's

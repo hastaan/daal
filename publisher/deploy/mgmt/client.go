@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,15 @@ import (
 type Client struct {
 	httpClient *http.Client
 	now        func() time.Time
+
+	// tlsConfig is the pinned config, kept for locate's handshakes.
+	tlsConfig *tls.Config
+	// handshake replaces the pinned handshake in tests.
+	handshake func(ctx context.Context, ip net.IP, port int) error
+	// route is the address locate found answering (F19); nil means
+	// rec.PublicIP. states is the per-address picture it left.
+	route  net.IP
+	states []AddressState
 }
 
 // NewClient returns a Client bound to the supplied OperatorRecord.
@@ -66,6 +77,7 @@ func NewClient(rec *provider.OperatorRecord) (*Client, error) {
 	return &Client{
 		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		now:        time.Now,
+		tlsConfig:  tlsConfig,
 	}, nil
 }
 
@@ -83,14 +95,18 @@ func (c *Client) SetTransport(t http.RoundTripper) {
 	c.httpClient.Transport = t
 }
 
-// boxURL builds https://<host>:<port><path> from rec.PublicIP +
-// rec.MgmtPort.
+// boxURL builds https://<host>:<port><path> from the address locate
+// chose (F19), else rec.PublicIP, + rec.MgmtPort.
 func (c *Client) boxURL(rec *provider.OperatorRecord, path string) string {
-	host := rec.PublicIP.String()
-	if rec.PublicIP == nil {
+	ip := rec.PublicIP
+	if len(c.route) > 0 {
+		ip = c.route
+	}
+	host := ip.String()
+	if ip == nil {
 		host = "127.0.0.1"
 	}
-	return fmt.Sprintf("https://%s:%d%s", host, rec.MgmtPort, path)
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(rec.MgmtPort)) + path
 }
 
 // signedRequest builds the one request a token may authorise: the

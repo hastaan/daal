@@ -127,6 +127,11 @@ interface Props {
    *  and the rung is available on a relay that has never had an
    *  address — which is every relay provisioned before this wave. */
   canReserve: boolean;
+  /** W3-11: the last health check read whether the relay can bind an
+   *  address. `false`: it cannot (too old), the button is off with the
+   *  reason. `null`/absent: not known, the button stays on (the press
+   *  is safe: the helper probes the relay first). */
+  canBindAddress?: boolean | null;
   /** How many refresh addresses are inside the pack recipients hold.
    *  Zero means this swap ends in hand-delivery. */
   mirrorsInPack: number;
@@ -166,6 +171,8 @@ interface Props {
     /** Gets the untouched error: a rotation that stands although it
      *  failed (E_ROTATION_NOT_RECORDED) still changed the relay. */
     onRaw?: (e: unknown) => void,
+    /** `autoRetry: false`: never run again by itself (REBUILD-AUTO-RETRY). */
+    opts?: { autoRetry?: boolean },
   ) => Promise<boolean>;
   /** Called after a successful swap so the parent can re-read the
    *  relay (the address it displays has just changed). */
@@ -185,6 +192,7 @@ export function AddressSwap({
   relayLabel,
   currentFloatingIpId,
   canReserve,
+  canBindAddress = null,
   mirrorsInPack,
   liveRecipients,
   everyoneFile = false,
@@ -230,7 +238,8 @@ export function AddressSwap({
   // Available when the adapter can mint an address, or when one is
   // already attached and can be swapped for another. Gating on the
   // attached id alone disabled the rung on every relay in the field.
-  const available = canReserve || currentFloatingIpId !== "";
+  const tooOld = canBindAddress === false;
+  const available = (canReserve || currentFloatingIpId !== "") && !tooOld;
   // Re-attaching the same address changes nothing a censor can see.
   // The wizard refuses it and the CLI's post-condition would catch it
   // anyway; saying so before the press is cheaper than either.
@@ -300,6 +309,8 @@ export function AddressSwap({
           onDone();
         }
       },
+      // An address move rents an address: never run twice by itself.
+      { autoRetry: false },
     );
     setBusy(false);
     if (ok && out.v) {
@@ -399,7 +410,9 @@ export function AddressSwap({
         subtitle={
           available
             ? t("pub.danger.address.body")
-            : t("pub.danger.address.unavailable")
+            : tooOld
+              ? t("pub.danger.address.unavailable.too_old")
+              : t("pub.danger.address.unavailable")
         }
         // One layout for the drawer's rows (CALM-TEXT OE-03 f): the
         // one-word button at the end of the title's line.

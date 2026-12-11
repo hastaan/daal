@@ -66,7 +66,6 @@ import (
 	"daal/publisher/deploy/mgmt"
 	"daal/publisher/deploy/provider"
 	"daal/publisher/deploy/providers/hetzner"
-	"daal/publisher/deploy/providers/stark"
 	"daal/publisher/deploy/providers/vultr"
 	"daal/publisher/deploy/provjournal"
 	"daal/publisher/deploy/relaypack"
@@ -428,7 +427,7 @@ func runProvision(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs.SetOutput(stderr)
 	pubkeyFile := fs.String("pubkey-file", "", "path to publisher Ed25519 public key (32 raw bytes)")
 	pubkeyAlias := fs.String("pubkey", "", "alias for --pubkey-file")
-	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr | stark)")
+	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr)")
 	region := fs.String("region", "", "cloud region (e.g. fsn1)")
 	serverType := fs.String("server-type", "cx22", "server type (e.g. cx22)")
 	toolboxProfile := fs.String("toolbox-profile", "iran-default", "toolbox profile (V1.5: iran-default)")
@@ -1056,32 +1055,60 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 		if a.Code == provider.AddrReleaseFailed {
 			failed = true
 		}
-		if a.ID != "" && a.Code != provider.AddrReleaseFailed {
+		// Any outcome for an id, release_failed included, speaks for
+		// that address (F20): the decommission's "stays reserved"
+		// sentence must not sit next to it, and the row carries the
+		// provider's own text instead.
+		if a.ID != "" {
 			handled[a.ID] = true
+		}
+	}
+	for _, a := range addrs {
+		if a.Code != provider.AddrReleaseFailed || a.Error == "" {
+			continue
+		}
+		who := a.IP
+		if who == "" {
+			who = a.ID
+		}
+		if who == "" {
+			rep.Warnf("an address could not be given back: %s", a.Error)
+		} else {
+			rep.Warnf("address %s could not be given back: %s", who, a.Error)
 		}
 	}
 	// The decommission's own words about rec.FloatingIPID ("stays
 	// reserved and keeps billing ... run ...") are superseded by the
 	// outcome above whenever that address was handled.
-	if rec.FloatingIPID != "" && handled[rec.FloatingIPID] {
-		kept := rep.Warnings[:0]
-		for _, w := range rep.Warnings {
-			if strings.Contains(w, rec.FloatingIPID) && (strings.Contains(w, "floating IP") || strings.Contains(w, "reserved IP")) {
-				continue
-			}
-			kept = append(kept, w)
-		}
-		rep.Warnings = kept
+	recIDs := []string{rec.FloatingIPID}
+	if rec.Standby != nil {
+		recIDs = append(recIDs, rec.Standby.FloatingIPID)
 	}
-	if rec.FloatingIPID != "" && released[rec.FloatingIPID] {
-		pres := rep.Preserved[:0]
-		for _, r := range rep.Preserved {
-			if r == "floating-ip:"+rec.FloatingIPID || r == "reserved-ip:"+rec.FloatingIPID {
-				continue
-			}
-			pres = append(pres, r)
+	for _, id := range recIDs {
+		if id == "" {
+			continue
 		}
-		rep.Preserved = pres
+		if handled[id] {
+			kept := rep.Warnings[:0]
+			for _, w := range rep.Warnings {
+				if strings.Contains(w, id) && (strings.Contains(w, "floating IP") || strings.Contains(w, "reserved IP")) &&
+					!strings.Contains(w, "could not be given back") {
+					continue
+				}
+				kept = append(kept, w)
+			}
+			rep.Warnings = kept
+		}
+		if released[id] {
+			pres := rep.Preserved[:0]
+			for _, r := range rep.Preserved {
+				if r == "floating-ip:"+id || r == "reserved-ip:"+id {
+					continue
+				}
+				pres = append(pres, r)
+			}
+			rep.Preserved = pres
+		}
 	}
 	return failed
 }
@@ -1089,7 +1116,7 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 func runPricing(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pricing", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr | stark)")
+	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner | vultr)")
 	region := fs.String("region", "", "cloud region (e.g. fsn1)")
 	serverType := fs.String("server-type", "", "server type (e.g. cx22)")
 	recordFile := fs.String("record-file", "", "optional OperatorRecord JSON path")
@@ -1142,6 +1169,14 @@ type floatingIPReserver interface {
 	ReleaseFloatingIP(ctx context.Context, rec *provider.OperatorRecord, fipID string) (bool, error)
 }
 
+// floatingIPAddressReader reads the address the provider gives for a
+// floating-IP id (KEPT-ID-CHECK). found=false means the id does not
+// exist on the account. Optional: an adapter without it keeps the old
+// trust in the stored pair.
+type floatingIPAddressReader interface {
+	FloatingIPAddress(ctx context.Context, fipID string) (ip net.IP, found bool, err error)
+}
+
 // l3ProbePort/l3ProbeTimeout bound the post-swap reachability probe. 443 is
 // the port every profile serves vless-reality on (relayports.For), and the
 // timeout is short because a working address answers immediately — a slow
@@ -1180,7 +1215,8 @@ var l3AddressServes = health.AddressServes
 // dials a TLS-pinned box, so a test that did not stub them would either
 // hit the network or panic on a fake provider.
 var (
-	l3BoxCapabilities = mgmt.CapabilitiesWithFW
+	// An address flow: may reach the relay over its standby (F19).
+	l3BoxCapabilities = mgmt.CapabilitiesForAddressFlowWithFW
 	l3BindAddress     = mgmt.BindAddressWithFW
 	l3UnbindAddress   = mgmt.UnbindAddressWithFW
 )
@@ -1642,6 +1678,34 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: %s; nothing was changed\n", msg)
 		return 2
 	}
+	// KEPT-ID-CHECK. The pair (id, address) comes from the caller or the
+	// record; the app stores it when it keeps an old address after a
+	// move. Read the address the hosting company gives for that id
+	// before anything is changed: a wrong pair would make the relay drop
+	// one address while another one is given back.
+	if rd, ok := p.(floatingIPAddressReader); ok {
+		got, found, rerr := rd.FloatingIPAddress(ctx, id)
+		switch {
+		case rerr != nil:
+			fmt.Fprintf(stderr, "floating-ip release: could not read floating IP %s from the provider: %v; nothing was changed\n", id, rerr)
+			return 1
+		case !found:
+			// Already gone from the account. The release below is then
+			// a no-op on the provider side, as before.
+		default:
+			if len(releasedAddr) > 0 && !got.Equal(releasedAddr) {
+				fmt.Fprintf(stderr, "E_ADDRESS_MISMATCH: floating IP %s has a different address at the provider than the one given; nothing was changed\n", id)
+				return 2
+			}
+			if msg := releaseInUse(rec, id, got); msg != "" {
+				fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: %s; nothing was changed\n", msg)
+				return 2
+			}
+			if len(releasedAddr) == 0 {
+				releasedAddr = got
+			}
+		}
+	}
 	if len(releasedAddr) == 0 && !*skipUnbind {
 		fmt.Fprintf(stderr, "floating-ip release: floating IP %s is not the address this record names, so its address is not "+
 			"known here and the relay cannot be told to drop it. Pass --fip-address <addr> (a rotation releasing the PRIOR "+
@@ -2005,6 +2069,13 @@ var buildProviderFn = buildProvider
 // with a client/token path that Provision's DryRun branch never
 // reaches.
 func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, error) {
+	// STARK-and-soon. The stark adapter speaks an API that was written
+	// from guesses, not from a real hosting company's documentation, and
+	// its relays carry a placeholder config. It is not selectable until
+	// it is built against a real API; the package stays for its tests.
+	if providerName == "stark" {
+		return nil, errors.New("--provider stark is not available: its API is not a real hosting company's yet (use hetzner or vultr)")
+	}
 	if dryRun && tokenFile == "" {
 		switch providerName {
 		case "hetzner":
@@ -2013,8 +2084,6 @@ func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, e
 			// DryRun returns before the client is touched, so an
 			// empty token never reaches the wire.
 			return vultr.New(vultr.NewLiveClient("")), nil
-		case "stark":
-			return stark.New(stark.NewClient(), func() string { return "" }), nil
 		default:
 			return nil, fmt.Errorf("unsupported --provider %q", providerName)
 		}
@@ -2035,8 +2104,6 @@ func buildProvider(providerName, tokenFile string, dryRun bool) (providerFace, e
 		return hetzner.New(hetzner.NewLiveClient(token)), nil
 	case "vultr":
 		return vultr.New(vultr.NewLiveClient(token)), nil
-	case "stark":
-		return stark.New(stark.NewClient(), func() string { return token }), nil
 	default:
 		return nil, fmt.Errorf("unsupported --provider %q", providerName)
 	}

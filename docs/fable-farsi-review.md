@@ -32,6 +32,9 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - wiz.build.fail.keys_changed: draft, needs Fable review (TW-15d review: the setup failure screen, which has only Try again)
 - files.refresh.clock: draft, needs Fable review (CLOCK-REASON: a signed answer refused only for the phone's date)
 - files.check.clock: draft, needs Fable review (CLOCK-REASON, the backup-routes check)
+- pub.health.addr.in_use_wrong_server: draft, needs Fable review (F19: another server answers on the address people dial)
+- pub.relays.kept.mismatch_line: draft, needs Fable review (KEPT-ID-CHECK: stored address pair does not match the provider)
+- pub.relays.kept.result.address_mismatch: draft, needs Fable review (KEPT-ID-CHECK)
 
 ## Wave 7, lane L1 (Android strings, not the catalogs)
 

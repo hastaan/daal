@@ -34,7 +34,7 @@ import type {
 } from './wizardCommands';
 import { AccountCheckSheet } from './AccountCheckSheet';
 import { ReportViewer } from './ReportViewer';
-import { checkHealth, checkSequentially, nowUnix } from './relayHealth';
+import { checkHealth, checkSequentially, nowUnix, rememberedHealth } from './relayHealth';
 import {
     Card,
     Button,
@@ -54,7 +54,7 @@ import { explainFailure, failureBlock } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { FailureSplit } from './FailureSplit';
 import { useAccounts } from './addons/accounts';
-import { AddressLines, KeptAddresses, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
+import { AddressErrors, AddressLines, KeptAddresses, UnreleasedAddresses, retryNeeded, stillBills } from './DestroyAddresses';
 import {
     releaseLiveAddresses,
     releaseResultKey,
@@ -117,7 +117,9 @@ export function ReleaseResults({
                         fontSize: 12,
                         lineHeight: 1.55,
                         color:
-                            r.code === 'release_failed' || r.code === 'still_attached' ? 'var(--red)' : 'var(--fg)',
+                            r.code === 'release_failed' || r.code === 'still_attached' || r.code === 'address_mismatch'
+                                ? 'var(--red)'
+                                : 'var(--fg)',
                     }}
                 >
                     <span dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>
@@ -234,14 +236,53 @@ export interface DestroyTarget {
     /** The best handle we have on the box itself — IPv4, else IPv6, else
      *  the provider's server id. Empty when it never provisioned. */
     where: string;
+    /** F20: reserved addresses the delete gives back with the server
+     *  (the one the relay runs on after a switch, kept old ones). Never
+     *  printed as "Server". Absent: none known. */
+    reserved?: string[];
+}
+
+/** F20: the server and the reserved addresses of a relay, apart. With a
+ *  floating IP, `public_ip` is that reserved address, not the server:
+ *  the server is then named by `server_ipv4` (absent from records made
+ *  before wave 7), else its IPv6, else its id. */
+export function destroyAddressesOf(
+    op: Pick<OperatorSummary, 'public_ip' | 'public_ipv6' | 'server_id' | 'floating_ip_id'> &
+        Partial<Pick<OperatorSummary, 'server_ipv4' | 'kept_addresses'>>,
+): { where: string; reserved: string[] } {
+    const onReserved = !!op.floating_ip_id && !!op.public_ip;
+    const where = onReserved
+        ? op.server_ipv4 || op.public_ipv6 || op.server_id || ''
+        : op.public_ip || op.public_ipv6 || op.server_id || '';
+    const reserved: string[] = [];
+    if (onReserved) reserved.push(op.public_ip);
+    for (const k of Array.isArray(op.kept_addresses) ? op.kept_addresses : []) {
+        if (k.ip && k.ip !== where && !reserved.includes(k.ip)) reserved.push(k.ip);
+    }
+    return { where, reserved };
 }
 
 export function destroyTarget(op: OperatorSummary): DestroyTarget {
     return {
         operatorId: op.id,
         name: relayTitle(op),
-        where: op.public_ip || op.public_ipv6 || op.server_id || '',
+        ...destroyAddressesOf(op),
     };
+}
+
+/** F20: the reserved addresses, one short line, LTR. */
+function ReservedLine({ t, ips, keyName }: { t: (k: string) => string; ips: string[]; keyName: string }) {
+    if (ips.length === 0) return null;
+    const [before, after] = t(keyName).split(keyName.endsWith('gives_back') ? '{ips}' : '{ip}');
+    return (
+        <span data-testid="destroy-reserved" style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.5 }}>
+            {before}
+            <bdi dir="ltr" style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+                {ips.join(', ')}
+            </bdi>
+            {after ?? ''}
+        </span>
+    );
 }
 
 type DestroyChoice = 'local' | 'server';
@@ -413,6 +454,7 @@ export function RelayDestroySheet({
     const [failure, setFailure] = useState<string | null>(null);
 
     const addr = target.where;
+    const reserved = target.reserved ?? [];
 
     const run = useCallback(async () => {
         if (!choice) return;
@@ -453,8 +495,9 @@ export function RelayDestroySheet({
      *  a sentence — half-built relays have no address, and "the server
      *  at (none) is still billing" is worse than saying nothing. */
     const addressLine = (
-        <div>
+        <div style={{ display: 'grid', gap: 2 }}>
             <ServerAddress t={t} addr={addr} />
+            <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
         </div>
     );
 
@@ -589,6 +632,7 @@ export function RelayDestroySheet({
                         addresses={report.addresses ?? []}
                         retryBusy={busy}
                         onRetry={() => void run()}
+                        errorsInDetails={false}
                     />
                     {/* V019: each add-on: removed, gone with the relay,
                         kept for a retry, or left running. */}
@@ -634,6 +678,7 @@ export function RelayDestroySheet({
                                     {t('pub.relays.destroy.report.leftovers')}
                                 </div>
                             )}
+                        <AddressErrors addresses={report.addresses ?? []} />
                         {(report.warnings ?? []).length > 0 && (
                             <>
                                 <div style={LINE}>{t('pub.relays.destroy.report.warnings')}</div>
@@ -674,6 +719,7 @@ export function RelayDestroySheet({
                             failure && askedForServer ? undefined : (
                                 <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
                                     <ServerAddress t={t} addr={addr} />
+                                    <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
                                     {addr && (
                                         <span style={{ fontSize: 13, color: 'var(--amber)' }}>
                                             {t('pub.relays.destroy.write_down')}
@@ -692,6 +738,13 @@ export function RelayDestroySheet({
                         onSelect={() => setChoice('server')}
                         title={t('pub.relays.destroy.server.title')}
                         line={t('pub.relays.destroy.server.line')}
+                        extra={
+                            reserved.length > 0 ? (
+                                <span style={{ display: 'grid', marginTop: 8 }}>
+                                    <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.gives_back" />
+                                </span>
+                            ) : undefined
+                        }
                     />
 
                     {/* A cloud failure may leave the server billing: say
@@ -1037,7 +1090,9 @@ export default function RelayListPage({
 
     const row = (op: OperatorSummary, last: boolean) => {
         const dead = op.status === 'decommissioned';
-        const h = health[op.id] ?? null;
+        // F10: until this list's own check reaches the relay, the last
+        // result any screen had (its page's), never "Not checked".
+        const h = health[op.id] ?? rememberedHealth(op.id);
         const look = relayLook(op, h);
         const unreleased = op.unreleased_addresses ?? [];
         const kept = Array.isArray(op.kept_addresses) ? op.kept_addresses : [];
