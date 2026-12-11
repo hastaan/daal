@@ -3972,17 +3972,47 @@ known limits are in `core/trust/owner_repair.go`.
   old file.
 - F17 (resilience, the most important finding of the walk). When the Play
   Store updates Android System WebView, Android force-stops every app that
-  uses it, Daal included (exit-info on the Sony, 2026-12-11 01:02: "stop
-  org.daal.desktop due to installPackageLI" of `com.google.android.webview`).
-  The tunnel goes down with the process, and nothing brings it back until
-  the person opens the app. Reproduced: connected, `am force-stop`, then at
-  +5, +30 and +90 s no process and no VPN; the phone's traffic left from
-  the home address. The VPN service runs in the app's main process, which
+  uses it, Daal included. Exit-info on the Sony (Android 12, API 31),
+  2026-12-11 01:02:28: reason=10, "stop com.google.android.webview due to
+  installPackageLI". (The entry "stop org.daal.desktop due to
+  installPackageLI" is from 2026-12-10 23:58, when the APK was installed,
+  and is not this.) The tunnel goes down with the process, and nothing
+  brings it back until the person opens the app: about six hours here. A
+  harsher repro: connected, `am force-stop`, then at +5, +30 and +90 s no
+  process and no VPN; the phone's traffic left from the home address. The VPN service runs in the app's main process, which
   also loads WebView (the plugin's `AndroidManifest.xml`). The service's
   system-start path (`DaalVpnService.onStartCommand`, the `else` branch)
   stops when the engine is not loaded, and the engine is loaded only by
   the activity. So even Android's "Always-on VPN" could not reconnect
   without the app's screen.
+
+  Fix plan (read-only investigation, 2026-12-11; AOSP and repo evidence,
+  not yet tried on a phone):
+  - A (M), first. The service starts the engine itself through one
+    once-per-process `ensureEngine` that `run()` (`src-tauri/src/lib.rs`)
+    also uses. Without it, Always-on, a sticky restart and any receiver
+    all end in "the engine cannot be asked". The same change closes two
+    crash risks: a second Go `abi.Init` when the activity is recreated
+    (it replaces the live Core under the tunnel), and `protect_trampoline`
+    panicking via `ndk_context` after the activity's `onDestroy` (cache
+    the JavaVM in `registerProtectCallback`). A system start skips the
+    connect when `.use_vault` exists.
+  - B (M). A saved "wanted connected" flag, cleared only by Stop,
+    `onRevoke` and the person's Disconnect (not by `onDestroy`). A
+    BOOT_COMPLETED / MY_PACKAGE_REPLACED receiver. A 15-minute watchdog
+    job that restarts the tunnel or posts one "Daal is off" notification.
+    This is the only app-side change that reaches the field case: on
+    Android 12.0 the WebView kill is a dependent kill with no restart, but
+    it leaves Daal's jobs in place.
+  - D (S). Ask each family phone to turn on Always-on VPN. Offer "Block
+    connections without VPN" as their own choice: it stops the leak during
+    any gap, but cuts off domestic services while Daal is down.
+  - C (L), deferred. Running the service in its own process avoids the
+    WebView kill entirely, but moves the engine behind IPC, against the
+    route store's single-process rule.
+  - Nothing app-side survives a real force-stop (`am force-stop`,
+    Settings > Force stop). To test B, reinstall the WebView APK
+    (`pm install -r`), not `am force-stop`.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
