@@ -27,7 +27,7 @@ mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
 
-#[cfg(any(desktop, test))]
+#[cfg(desktop)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -156,7 +156,7 @@ fn locate_engine_lib_in(exe_dir: &Path, _state_dir: &PathBuf, lib: &str) -> Opti
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, desktop))]
 mod locate_tests {
     use super::*;
     use std::fs;
