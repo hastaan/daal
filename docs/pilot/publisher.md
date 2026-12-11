@@ -125,8 +125,16 @@ address of the server in your file."
    costs money". Leave it until the button under it reads "Give it back"
    (there is then no line under the address), then press it. While the
    button reads "Give it back anyway", the line under the address says
-   why it is not safe yet. Do not press it: "Anyone still on
-   it is cut off."
+   what to do first. Do that, and the button turns into "Give it back":
+   - "Send the update under “Keep files working” first.": send it.
+   - "Put the relay's file at your download address, then send the
+     update.": put the file there, then send the update.
+   - "Give each person a new file first.": give everyone their new
+     file. The button does not change by itself after that.
+   Press "Give it back anyway" only when no step is left to do (each
+   person has a new file, or the download address cannot be used):
+   first check that each person connects, then press it. It says
+   "Anyone still on it is cut off."
 
 What the standby does not help against: a block of the whole hosting
 company, a block of the cover name, or a cut of the international

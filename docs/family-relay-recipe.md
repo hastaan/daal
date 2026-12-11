@@ -153,11 +153,18 @@ Removing a person does the same to everyone else. After "Remove access"
 for anyone, the relay moves to a new set of people, and the note rows
 under "More protection" say "N people need a new file." (for one
 person: "1 person needs a new file."). Give each person who is left a
-new file: "Give a new file" in that person's ⋯. Until they have it,
-their old file still connects but no longer reads the notes, so it does
-not learn a new address by itself (checked in the code 2026-12-08:
+new file: "New files for everyone" on that row makes them all at once,
+or "Give a new file" in one person's ⋯. Until they have it, their old
+file still connects but no longer reads the notes, so it does not learn
+a new address by itself (checked in the code 2026-12-08:
 `refresh_people_behind` in
 `client-shell/tauri/daal-wizard/src/addon_notes.rs`).
+
+A person's old file stops working the moment their new one is made: the
+relay changes that person's keys (`client-shell/tauri/daal-wizard/src/refile.rs`).
+So make the new files on the same day you can hand them over, and hand
+each one over at once. A person whose old file stopped and who has no
+new one is cut off.
 
 From finish plan wave 5 on, the app also warns when a file is made while
 a note switch is on but has not written yet (RECIPE-WARN). Until then
