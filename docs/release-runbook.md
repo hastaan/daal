@@ -320,9 +320,8 @@ sequence and stops at the first thing that is wrong:
   and `MY_PACKAGE_REPLACED`, and the `StayOnJob` guarded by
   `BIND_JOB_SERVICE`.
 
-The first run after 2026-12-09 rebuilds the Android Rust once (about
-the time of a clean build), because the libraries moved to a new target
-folder; later runs reuse it.
+The first run after 2026-12-09 rebuilds the Android Rust once; it takes
+longer than later runs.
 
 Pass: two files in `dist-release/apk/<version>-<commit>/`,
 `daal-<version>-<commit>-arm64.apk` and `daal-<version>-<commit>-arm32.apk`,
