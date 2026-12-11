@@ -457,10 +457,9 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 // first, no request written) instead of dialling the one address
 // blind.
 func needsLookup(prov provider.Provider, rec *provider.OperatorRecord, o reachOpts) bool {
-	if o.only || len(rec.ServerIPv4) > 0 || prov == nil {
-		return false
-	}
-	if rec.FloatingIPID == "" && rec.Standby == nil {
+	// A record on the server's own address (no FloatingIPID) has
+	// nothing the provider could add but the standby.
+	if o.only || len(rec.ServerIPv4) > 0 || prov == nil || rec.FloatingIPID == "" {
 		return false
 	}
 	_, ok := prov.(provider.AddressLister)

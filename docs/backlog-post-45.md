@@ -4094,6 +4094,18 @@ known limits are in `core/trust/owner_repair.go`.
   the card says "Address … does not answer." or "The standby address does
   not answer."; the standby is probed only on "Check now". Bind and unbind
   go through whichever address answers.
+  Review repair (same day): "Check now" sends its own `probe_standby`
+  flag (never derived from `force`, so the re-checks after a re-detected
+  address, a key replace, a revoke or a rebuild leave the standby alone);
+  the provider's address list is filtered against the standby; people
+  calls (add, revoke, sign, renew) skip the standby by default and only
+  bind, unbind, assign-fip, release and the standby flows may use it. A
+  handshake that times out is tried again until the caller's own timeout
+  (a firewall rule that applies late), and a live in-use address is never
+  passed over for another one. A one-address record from before wave 7
+  (a reserved address, no `server_ipv4`) asks the provider before the
+  request. Another certificate on the address people dial is named on the
+  card ("Another server answers on address …", not working).
 - F20 (money). "Delete the server too" left the promoted standby address
   reserved and billing; the sheet said "Standby address: removed with the
   relay", called that address "Server", and showed the old keep sentence
@@ -4106,6 +4118,9 @@ known limits are in `core/trust/owner_repair.go`.
   server by its own address and lists reserved addresses apart, with each
   provider error under Details. Device check left: delete a relay that
   switched to its standby and see nothing billing at Hetzner.
+  Review repair (same day): when another Daal server carries the relay's
+  name (PA-3, nothing deleted) the standby's provisional "removed with the
+  relay" line is dropped.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
