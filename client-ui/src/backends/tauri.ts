@@ -385,8 +385,35 @@ export class TauriContract implements D2Contract {
     // route that was never coming back.
     private missing = new MissingRoutes();
 
+    // AC-37-launch: the route list, read once before the first summary
+    // of this run. The engine names its active route from memory, and
+    // after a store reset or a removed file that route is gone: without
+    // this the first poll still asked the store for it (one logged
+    // `sql: no rows` per launch) before the list could say it was gone.
+    private launchList: Promise<string[] | undefined> | null = null;
+    private launchChecked = false;
+
+    /** True when the launch list answered without `routeId`: it is gone,
+     *  and no summary is asked for it. Only for calls of the first poll;
+     *  after that, imports clear `missing` and later lists say `listed`. */
+    private async goneAtLaunch(routeId: string): Promise<boolean> {
+        if (this.launchChecked) return false;
+        this.launchList ??= rawAvailableRoutesStrict().then(
+            (rows) => rows.map((x) => x.route_id),
+            () => undefined,
+        );
+        const ids = await this.launchList;
+        this.launchChecked = true;
+        if (ids === undefined) return false;
+        this.missing.listed(ids);
+        if (ids.includes(routeId)) return false;
+        this.missing.failed(routeId, Date.now(), ids);
+        return true;
+    }
+
     private async rawRouteSummary(routeId: string): Promise<RawRouteSummary | null> {
         if (!this.missing.shouldAsk(routeId, Date.now())) return null;
+        if (await this.goneAtLaunch(routeId)) return null;
         const r = await invokeRouteSummary(routeId);
         if (r && r.route_id) {
             this.missing.found(routeId);

@@ -332,7 +332,7 @@ describe('routesStrict', () => {
 describe('a route that no longer exists is not asked for on every poll', () => {
     const count = (cmd: string) => calls.filter((c) => c === cmd).length;
 
-    it('asks once, confirms with the list, then stops', async () => {
+    it('at launch the list is read first: zero summary calls for a route that is gone (AC-37-launch)', async () => {
         // After the store reset: the engine still names r9 from memory,
         // the store has no such row, and the list answers without it.
         handlers.set('export_diagnostics', diag({ active_route: 'r9', active_route_family: 'naive', route_check: 'ok', route_running: true }));
@@ -344,8 +344,25 @@ describe('a route that no longer exists is not asked for on every poll', () => {
             expect(s.activeRoute?.routeId).toBe('r9');
             expect(isIdOnlyRoute(s.activeRoute!)).toBe(true);
         }
-        expect(count('route_summary')).toBe(1);
+        expect(count('route_summary')).toBe(0);
         expect(count('available_routes')).toBe(1);
+    });
+
+    it('after launch, a route that goes is asked once, confirmed with the list, then not again', async () => {
+        handlers.set('export_diagnostics', diag({ active_route: 'r1' }));
+        handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', (a) => JSON.stringify(ROUTE(String(a?.routeId))));
+        const c = new TauriContract();
+        await c.connectionSummary();
+        expect(count('route_summary')).toBe(1);
+        // The engine now names r9, which the store does not hold.
+        handlers.set('export_diagnostics', diag({ active_route: 'r9' }));
+        handlers.set('route_summary', () => {
+            throw new Error('sql: no rows in result set');
+        });
+        for (let i = 0; i < 4; i++) await c.connectionSummary();
+        expect(count('route_summary')).toBe(2);
+        expect(count('available_routes')).toBe(2);
     });
 
     it('asks again once the route set may have changed, and finds it', async () => {
@@ -354,13 +371,13 @@ describe('a route that no longer exists is not asked for on every poll', () => {
         const c = new TauriContract();
         await c.connectionSummary();
         await c.connectionSummary();
-        expect(count('route_summary')).toBe(1);
+        expect(count('route_summary')).toBe(0);
         // The person adds their file again.
         handlers.set('import_sbp', () => '{"Kind":0}');
         handlers.set('route_summary', (a) => JSON.stringify(ROUTE(String(a?.routeId))));
         await c.importSbp('/tmp/x.sbp');
         const s = await c.connectionSummary();
-        expect(count('route_summary')).toBe(2);
+        expect(count('route_summary')).toBe(1);
         expect(s.activeRoute?.routeNickname).toBe('nick-r9');
     });
 
@@ -402,7 +419,8 @@ describe('a route that no longer exists is not asked for on every poll', () => {
         await c.connectionSummary();
         await c.connectionSummary();
         expect(count('route_summary')).toBe(2);
-        expect(calls).not.toContain('available_routes');
+        // The one list read at launch (AC-37-launch), never per poll.
+        expect(count('available_routes')).toBeLessThanOrEqual(1);
     });
 });
 
