@@ -315,3 +315,77 @@ func TestPanicWipeRemovesSetAsideDatabases(t *testing.T) {
 		t.Errorf("left behind after a panic wipe: %s", e.Name())
 	}
 }
+
+// The reset's id comes from random bytes in the marker, never from its
+// mtime: the id goes into the shared diagnostics, and a hash of the
+// time could be brute-forced back to the exact reset time (DIAG-1-TIMES).
+func TestRecoveryID_RandomNotTimeAndStable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "daal.db"), bytes.Repeat([]byte("damaged "), 2000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := OpenOrRecover(dir, recoverNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	marker := filepath.Join(dir, recoveredMarker)
+	body, err := os.ReadFile(marker)
+	if err != nil || !validRecoveryToken(string(body)) {
+		t.Fatalf("marker holds %q (%v), want 32 random hex characters", body, err)
+	}
+	id := s.RecoveryID()
+	if len(id) != 12 {
+		t.Fatalf("RecoveryID = %q, want 12 hex characters", id)
+	}
+	// The same reset keeps its id, whatever happens to the file's time.
+	if err := os.Chtimes(marker, recoverNow, recoverNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if again := s.RecoveryID(); again != id {
+		t.Fatalf("id changed with the marker's mtime: %q then %q", id, again)
+	}
+	// Two resets with the very same mtime still get different ids.
+	fi, _ := os.Stat(marker)
+	if err := os.WriteFile(marker, newRecoveryToken(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if other := s.RecoveryID(); other == id || other == "" {
+		t.Fatalf("a new reset at the same mtime: %q (first %q)", other, id)
+	}
+}
+
+// A marker an older build wrote empty is named once and keeps that name;
+// a cleared marker is not brought back by asking for the id.
+func TestRecoveryID_EmptyMarkerFromAnOlderBuild(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.RecoveryID(); got != "" {
+		t.Fatalf("no marker: RecoveryID = %q, want empty", got)
+	}
+	marker := filepath.Join(dir, recoveredMarker)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := s.RecoveryID()
+	if id == "" {
+		t.Fatal("an empty marker got no id")
+	}
+	if again := s.RecoveryID(); again != id {
+		t.Fatalf("an upgraded marker's id moved: %q then %q", id, again)
+	}
+	s.ClearRecoveryPending()
+	if got := s.RecoveryID(); got != "" {
+		t.Fatalf("after the clear: %q", got)
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("asking for the id brought the marker back: %v", err)
+	}
+}

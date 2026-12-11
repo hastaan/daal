@@ -1827,7 +1827,7 @@ first.)
   re-indented; `go build -tags gomobile ./abi` was already broken
   (`share_gomobile.go`) and still is. *2026-12-11 (wave 7 L5r): the notice is
   said once per reset across launches (`store_recovered_id`, a hash of
-  the marker's time; PH-24a), and the extra summary fields live on
+  random bytes kept in the marker, never its time; PH-24a), and the extra summary fields live on
   `ConnectionSummary` (PH-24b).*
 - [x] Routes still read "not measured yet" — telemetry, a later stage.
   *(Section 16: routes are measured per network and graded, MP-23 /
