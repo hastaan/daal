@@ -144,10 +144,10 @@ SCAN_PATHS=(
     "client-shell/tauri/daal-wizard/tests"
     "client-shell/tauri/src-tauri/src"
     # The --include list below advertises .kt/.java/.swift coverage; it
-    # bought nothing until these two were scanned. Source dirs only —
+    # bought nothing until the plugin's source was scanned (the iOS
+    # folder went with I1-SWIFT, wave 7). Source dirs only —
     # the Gradle `build/` trees under plugins/ are generated.
     "client-shell/tauri/plugins/daal-platform/android/src"
-    "client-shell/tauri/plugins/daal-platform/ios"
     "tools"
 )
 
