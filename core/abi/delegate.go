@@ -2,7 +2,7 @@ package abi
 
 // Phase 3F. Delegate-share ABI surface. One new release symbol
 // (release surface 47 → 48) wired in `delegate_export.go`
-// (cshared) and `delegate_gomobile.go`. This file owns the
+// (cshared). This file owns the
 // engine-side state, the policy/cap/chain orchestration, and
 // the JSON serializers the export shims call.
 //

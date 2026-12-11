@@ -5,7 +5,7 @@ package rendezvous
 // Push is the only rendezvous channel that is not initiated by
 // the client. The flow is:
 //
-//   1. Engine boot: gomobile bridge calls
+//   1. Engine boot: the platform host calls
 //      EngineSetPushDeviceToken(platform, token).
 //   2. Engine registers the token with the partner-operated
 //      registry (NEVER project-operated; see
@@ -32,11 +32,10 @@ package rendezvous
 //      consumed by the next push-channel Solicit call.
 //
 // The package implements steps 4 + 5 (the protocol surface);
-// steps 1–3 are platform-side and are wired through
-// `core/abi/push_token_gomobile.go`. All upstream FCM/APNS code
+// steps 1–3 are platform-side. All upstream FCM/APNS code
 // (firebase.google.com/go/v4/messaging,
-// github.com/sideshow/apns2) lives at the gomobile boundary and
-// is NEVER imported by this package.
+// github.com/sideshow/apns2) lives on the platform side of the
+// ABI and is NEVER imported by this package.
 
 import (
 	"context"
