@@ -3197,6 +3197,8 @@ pub fn relay_destroy_with(
     // PA-3: another Daal server with this relay's name is still there.
     // Nothing was deleted; keep the row and its token.
     if let Some(mut rep) = named_server_report(cloud.clone()) {
+        // The standby was not touched: no "removed with the relay".
+        crate::addons::settle_nothing_deleted(&mut addons);
         rep.addons = addons;
         return Ok(rep);
     }

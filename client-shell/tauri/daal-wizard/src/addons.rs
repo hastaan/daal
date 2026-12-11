@@ -552,6 +552,15 @@ pub fn settle_after_cloud_with(
     });
 }
 
+/// F20 / PA-3: the cloud deleted nothing (another Daal server carries
+/// this relay's name). The standby's provisional `with_relay` would say
+/// "removed with the relay" while it and the relay are both still there
+/// and billing: the line is dropped. Nothing happened to it, and the
+/// report already says nothing was deleted; the add-on row stays.
+pub fn settle_nothing_deleted(outcomes: &mut Vec<AddonOutcome>) {
+    outcomes.retain(|o| !(o.kind == AddonKind::Standby && o.code == "with_relay"));
+}
+
 /// [`settle_after_cloud_with`] against the database. A standby whose
 /// address was given back is forgotten now, so a relay kept for another
 /// address does not list it as still there.

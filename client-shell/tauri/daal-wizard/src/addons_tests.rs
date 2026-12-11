@@ -556,3 +556,27 @@ fn relay_destroy_with_failed_standby_release_reports_no_with_relay_line() {
     let o = rep.addons.iter().find(|o| o.addon_id == id).unwrap();
     assert_eq!((o.code.as_str(), o.keeps_relay), ("failed", true));
 }
+
+/// PA-3 with a standby: another Daal server carries the relay's name,
+/// so nothing was deleted. The sheet never says the standby was removed
+/// with the relay, and its row stays.
+#[test]
+fn settle_after_cloud_named_server_drops_the_provisional_standby_line() {
+    let f = fx();
+    let op = provisioned(&f);
+    let id = insert(&f.ctx, &standby(op)).unwrap();
+    *f.mock.decommission_result.lock().unwrap() = Some(crate::cli_bridge::DecommissionResult {
+        named_server: Some(crate::cli_bridge::NamedServer { id: "999".into(), name: "daal-fsn1-0011223344556677".into() }),
+        ..Default::default()
+    });
+    let rep = relay_destroy(&f.ctx, op, true).unwrap();
+    assert_eq!(rep.other_server_id, "999");
+    assert!(!rep.local_removed);
+    assert!(rep.addons.iter().all(|o| o.addon_id != id), "{:?}", rep.addons);
+    assert!(rows_for(&f.ctx, op).unwrap().iter().any(|r| r.id == id), "the standby row is kept");
+
+    // Pure: only the standby's provisional line goes.
+    let mut out = vec![with_relay(5), AddonOutcome { addon_id: 6, kind: AddonKind::Cdn, removed: true, keeps_relay: false, code: "removed".into(), error: String::new() }];
+    settle_nothing_deleted(&mut out);
+    assert_eq!(out.iter().map(|o| o.addon_id).collect::<Vec<_>>(), vec![6]);
+}
