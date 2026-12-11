@@ -69,11 +69,13 @@ distributes platform-specific copies into:
   bundler at `tauri build` time.
 - `client-ui/public/` — served at site root for web favicons.
 
-AppVeyor (`appveyor.yml:263`, `:347`, `:411`) runs `tools/gen-assets.sh`
-on each of the three packaging images before `tauri build`, so the
-scaffolded placeholder icons Tauri ships are overwritten with the real
-Daal art. There is no `.github/workflows/release.yml` — GitHub Actions is
-not used by this project.
+Nothing runs `tools/gen-assets.sh` by itself; run it by hand after the
+art changes and commit what it writes. (AppVeyor used to run it on its
+packaging images; that configuration is gone.) The Android APK gets its
+launcher icons from `tools/patch-android-icons.sh`, which
+`tools/release/build-apk.sh` runs (see the header of that script for the
+desktop icons it also rewrites). GitHub Actions runs only the gate
+(`.github/workflows/gate.yml`); there is no release workflow.
 
 Copying the mobile launcher trees into the Tauri-scaffolded
 `gen/android/.../res/` and `gen/apple/.../AppIcon.appiconset/` paths after
