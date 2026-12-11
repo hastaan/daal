@@ -486,10 +486,14 @@ fn field_probe_missing(call: &str) -> DesktopError {
 /// Look for a newer signed relay file now (the "check for a new
 /// address" action). `relay_pack_id` "" means every held file.
 pub fn relaypack_refresh(state: &AppState, relay_pack_id: &str) -> Result<String> {
-    state
+    let body = state
         .engine
         .relaypack_refresh(relay_pack_id)?
-        .ok_or_else(|| field_probe_missing("engine_relaypack_refresh"))
+        .ok_or_else(|| field_probe_missing("engine_relaypack_refresh"))?;
+    // F14: the outcome of each check is one log line (a failure is
+    // logged by cmdlog::result as for every command).
+    log::info!("{}", crate::cmdlog::refresh_line(&body));
+    Ok(body)
 }
 
 /// "Connect with this file": arm the next automatic connect to choose

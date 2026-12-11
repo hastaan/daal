@@ -303,9 +303,52 @@ pub fn logged<T, E: Display>(
     result(command, body())
 }
 
+/// The outcomes "Check for a new address" can answer
+/// (`core/abi/relaypack_recover.go`). Only these words reach the log:
+/// the engine's body is never echoed, so no address can.
+const REFRESH_OUTCOMES: &[&str] = &[
+    "updated",
+    "unchanged",
+    "unreachable",
+    "rejected",
+    "tunnel_required",
+    "rate_limited",
+    "no_endpoints",
+    "unknown_pack",
+    "in_progress",
+    "cancelled",
+];
+
+/// The log line for one address check (walk finding F14: the walk wrote
+/// nothing). One closed word for the outcome; anything else is
+/// `unreadable`.
+pub fn refresh_line(body: &str) -> String {
+    let outcome = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("outcome").and_then(|o| o.as_str()).map(str::to_owned))
+        .and_then(|o| REFRESH_OUTCOMES.iter().find(|k| **k == o).copied())
+        .unwrap_or("unreadable");
+    format!("relay address check: {outcome}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_line_says_one_closed_word() {
+        assert_eq!(refresh_line(r#"{"outcome":"unchanged"}"#), "relay address check: unchanged");
+        assert_eq!(
+            refresh_line(r#"{"outcome":"updated","retry_after_s":0}"#),
+            "relay address check: updated"
+        );
+        // An unknown outcome, or one carrying an address, is never echoed.
+        assert_eq!(
+            refresh_line(r#"{"outcome":"203.0.113.5:443"}"#),
+            "relay address check: unreadable"
+        );
+        assert_eq!(refresh_line("not json"), "relay address check: unreadable");
+    }
 
     #[test]
     fn ordinary_error_text_is_kept() {

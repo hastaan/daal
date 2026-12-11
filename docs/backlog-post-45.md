@@ -3992,9 +3992,10 @@ known limits are in `core/trust/owner_repair.go`.
 - F14. "Check for a new address" shows "Looking for a new address…" for
   about 12 s, then "No new address" for only 3.5 s (the toast default).
   That is easy to miss, and the walk writes nothing to the log. (First
-  written as "says nothing"; that was wrong.) **UI part done 2026-12-11
-  (wave 7 L5r)**: "No new address at {time}" stays 8 s. Left: the shell
-  log line (lib.rs, with PH-24e).
+  written as "says nothing"; that was wrong.) **Done 2026-12-11 (wave 7
+  L5r)**: "No new address at {time}" stays 8 s, and each check writes
+  one line, `relay address check: <outcome>` (`cmdlog::refresh_line`; not
+  yet compiled, the Heavy step runs the desktop-core tests).
 - F15. After the Cloudflare door goes "On", every person's row still says
   "Ready". Nothing tells the owner that files made before it lack the new
   way and that "Give a new file" is the only way to add it.
