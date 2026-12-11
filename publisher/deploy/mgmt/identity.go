@@ -86,6 +86,41 @@ type RelayIdentity struct {
 	// RenewsCert is true when the relay renews that certificate itself.
 	// false (absent) means it never does.
 	RenewsCert bool `json:"renews_cert,omitempty"`
+
+	// relay-v1.7.1 members (F18, specs/relay-v1.7.1.md). Optional like the
+	// wave 3 ones, and not part of what is signed. Absent means a
+	// relay-v1.7.0 or older relay that does not state them ("not
+	// stated"), or a relay with no bound address.
+
+	// BoundAddresses is the relay's own statement about each address it
+	// bound (a standby, or the address an L3 move put on it). It can name
+	// a sealed standby: never copy it into a pack, a log, or anything that
+	// leaves the device.
+	BoundAddresses []RelayIdentityBoundAddress `json:"bound_addresses,omitempty"`
+	// NetworkdStartedUnix is when systemd-networkd last started on the
+	// relay; 0 when not stated.
+	NetworkdStartedUnix int64 `json:"networkd_started_unix,omitempty"`
+}
+
+// RelayIdentityBoundAddress mirrors identityBoundAddress in
+// cmd/daal-relay-mgmt (address_keep.go). Every member is declared: a
+// member this struct lacks is dropped on the way in without an error.
+type RelayIdentityBoundAddress struct {
+	IP string `json:"ip"`
+	// OnInterface: the address is on the relay's interface right now.
+	OnInterface bool `json:"on_interface"`
+	// AcceptsLocally: the relay can connect to itself on the address.
+	// Not reachability from outside; that is the publisher's own probe.
+	AcceptsLocally bool `json:"accepts_locally"`
+	// LostCount / RestoredCount: how often the relay found the address
+	// gone, and put it back, since its management program started.
+	LostCount        int    `json:"lost_count"`
+	RestoredCount    int    `json:"restored_count"`
+	LastLostUnix     int64  `json:"last_lost_unix,omitempty"`
+	LastRestoredUnix int64  `json:"last_restored_unix,omitempty"`
+	LastError        string `json:"last_error,omitempty"`
+	// NetworkdKeep: "loaded", "written", or "absent: <why>".
+	NetworkdKeep string `json:"networkd_keep"`
 }
 
 // Identity calls GET /identity.

@@ -146,9 +146,12 @@ func main() {
 	// -reapply-addresses is the boot mode. daal-bound-addresses.service
 	// (written by address.go on the first successful bind) runs this
 	// binary with the flag after network-online.target, under a unit
-	// that carries CAP_NET_ADMIN ambiently — which is how the address
-	// comes back after a reboot even though the long-running service
-	// below is denied that capability.
+	// that carries CAP_NET_ADMIN ambiently, which is how the address
+	// comes back after a reboot. (The long-running service below holds
+	// CAP_NET_ADMIN too since Wave 3c's cloud-init, v2.yaml.tmpl; a relay
+	// built before that does not, and probeAddressBinding then refuses
+	// the verb. While the service runs, boundAddrKeepLoop puts a lost
+	// address back; the boot unit covers the reboot.)
 	//
 	// It is the SAME reconciliation code the live path uses, so a
 	// record that the API would reject cannot be applied by the reboot
@@ -201,9 +204,20 @@ func run(paths configPaths) error {
 	srv.tlsRootPath = defaultTLSRootPath
 	srv.certRenewSeamPath = defaultCertRenewSeamPath
 	srv.loadNonceState()
+	// The keep rule and the keep loop (address_keep.go, F18), and what
+	// /identity says about them. Set here, not in newServer, for the same
+	// reason as the paths above.
+	srv.networkdLinkStateDir = defaultNetworkdLinkStateDir
+	srv.networkdRunDir = defaultNetworkdRunDir
+	srv.networkdEtcDir = defaultNetworkdEtcDir
+	srv.mgmtPort = port
+	srv.networkdStarted = defaultNetworkdStarted
 	// The certificate renews itself (certrenew.go). Serve mode only: the
 	// -reapply-addresses boot run exits before this.
 	go srv.certRenewLoop(nil)
+	// A bound address that networkd (or anything else) took off the
+	// interface is put back within 30 s. Serve mode only, like the above.
+	go srv.boundAddrKeepLoop(nil)
 	// State the address-binding verdict once, at startup, into the
 	// journal. /health carries it too, but the journal is the only
 	// record that survives a box the publisher cannot reach, and "this
@@ -306,6 +320,32 @@ type server struct {
 	// See probeAddressBinding for why it is a runtime probe and not a
 	// build-time constant.
 	addrCapability func() (bool, string)
+
+	// --- keeping a bound address on the interface (address_keep.go, F18) ---
+
+	// networkdLinkStateDir / networkdRunDir / networkdEtcDir are networkd's
+	// link state, its runtime units (netplan's output) and the folder the
+	// keep drop-in goes in. Empty in newServer and set in run() and the
+	// boot path, so a unit test never touches the host's networkd files;
+	// empty means "do not write a keep rule".
+	networkdLinkStateDir string
+	networkdRunDir       string
+	networkdEtcDir       string
+	ifaceIndex           func(name string) (int, error)
+	// keepEvery is the keep loop's period (defaultKeepEvery when zero).
+	keepEvery time.Duration
+	// addrStateMu guards addrState and keepState, which the keep loop
+	// writes under addrMu and /identity reads without it.
+	addrStateMu sync.Mutex
+	addrState   map[string]*boundAddrState
+	keepState   string
+	// dialLocal and mgmtPort: /identity's accepts_locally check. No check
+	// when mgmtPort is 0 (every test server).
+	dialLocal func(ip net.IP, port int) error
+	mgmtPort  int
+	// networkdStarted: when systemd-networkd last started (unix
+	// seconds, 0 unknown). Nil in tests.
+	networkdStarted func() int64
 
 	// seenAddrNonces makes an address-verb token SINGLE USE. See
 	// consumeAddressNonce.
@@ -438,6 +478,8 @@ func newServer(pubkey ed25519.PublicKey, singboxConfig string) *server {
 		systemdStart:      defaultSystemdStart,
 		systemdReload:     defaultSystemdReload,
 		addrCapability:    probeAddressBinding,
+		ifaceIndex:        defaultIfaceIndex,
+		dialLocal:         defaultDialLocal,
 
 		logf:  log.Printf,
 		sleep: sleepOrStop,
@@ -805,9 +847,10 @@ func (s *server) verifyToken(token, expectedOp, method, path string, bodySum [sh
 	// ties the token to one request, so this no longer protects against
 	// a different body — it stops the SAME request being applied twice
 	// (a second rotation of the same recipient is a second outage for
-	// them). In memory only; see consumeAddressNonce for what that does
-	// and does not cover, and singleUseOp for the two verbs that stay
-	// replayable and why.
+	// them). Kept on disk since relay-v1.7.0 (nonces.go), so it holds
+	// across a restart; in memory only if that file cannot be written.
+	// See consumeAddressNonce for what that does and does not cover, and
+	// singleUseOp for the two verbs that stay replayable and why.
 	if singleUseOp(op) {
 		if !s.consumeAddressNonce(nonce, ts) {
 			return errors.New("token already used (mutating verbs are single-use; mint a fresh one)")

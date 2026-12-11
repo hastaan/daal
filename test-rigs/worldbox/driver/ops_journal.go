@@ -40,7 +40,9 @@ func init() { Ops["journal"] = opJournal }
 //	journal.journald_volatile     the first-boot file kept the journal in
 //	                              memory, small and short-lived
 //	                              (Storage=volatile, a size and age cap,
-//	                              no forwarding to syslog)
+//	                              no forwarding to syslog; on a new box
+//	                              also MaxFileSec=1day, without which the
+//	                              age cap does not bite)
 //
 // How it fails: a relay whose sing-box logs at info writes, for every
 // connection, the phone's address ("inbound connection from
@@ -123,18 +125,46 @@ func opJournal(rc *RunCtx) {
 	// The journal settings the first-boot file wrote (the rig runs no
 	// journald, so the file is what can be checked).
 	conf, err := rc.BoxFile("systemd/journald.conf.d/50-daal.conf")
-	var missing []string
-	for _, l := range []string{"Storage=volatile", "RuntimeMaxUse=", "MaxRetentionSec=", "ForwardToSyslog=no"} {
+	ok, why, evJ := journaldConfVerdict(conf, err, rc.box.New())
+	rc.R.Add("", phase, "journal.journald_volatile", Pass, got(ok, Pass, Fail), why, evJ, t0)
+}
+
+// journaldMustHave are the lines every first-boot journald drop-in has
+// carried since the journal was kept in memory.
+var journaldMustHave = []string{"Storage=volatile", "RuntimeMaxUse=", "MaxRetentionSec=", "ForwardToSyslog=no"}
+
+// journaldNewMustHave is judged on a new box only (RIG-JOURNAL-MAXFILESEC,
+// reviews RR-2, RR-RIG4): journald deletes whole files, so without
+// MaxFileSec=1day a quiet relay keeps one file, and everything in it,
+// past MaxRetentionSec. The template writes it; a template that loses it
+// must turn this red.
+var journaldNewMustHave = []string{"MaxFileSec=1day"}
+
+// journaldConfVerdict judges the drop-in's text. newBox: the box was
+// built from this tree or a staged release (BoxRelease.New); on an older
+// box a missing new line is recorded in the evidence, not judged.
+func journaldConfVerdict(conf string, readErr error, newBox bool) (ok bool, why string, ev map[string]any) {
+	if readErr != nil {
+		return false, "the box has no /etc/systemd/journald.conf.d/50-daal.conf", nil
+	}
+	var missing, missingNew []string
+	for _, l := range journaldMustHave {
 		if !strings.Contains(conf, l) {
 			missing = append(missing, l)
 		}
 	}
-	ok := err == nil && len(missing) == 0
-	why := ""
-	if err != nil {
-		why = "the box has no /etc/systemd/journald.conf.d/50-daal.conf"
-	} else if len(missing) > 0 {
-		why = "journald.conf.d/50-daal.conf lacks " + strings.Join(missing, ", ")
+	for _, l := range journaldNewMustHave {
+		if !strings.Contains(conf, l) {
+			missingNew = append(missingNew, l)
+		}
 	}
-	rc.R.Add("", phase, "journal.journald_volatile", Pass, got(ok, Pass, Fail), why, nil, t0)
+	if newBox {
+		missing = append(missing, missingNew...)
+	} else if len(missingNew) > 0 {
+		ev = map[string]any{"not_judged_missing": missingNew}
+	}
+	if len(missing) > 0 {
+		return false, "journald.conf.d/50-daal.conf lacks " + strings.Join(missing, ", "), ev
+	}
+	return true, "", ev
 }

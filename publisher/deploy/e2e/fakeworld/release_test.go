@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,13 +92,67 @@ func TestIdentityAndHealthFollowTheBoxRelease(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &h); err != nil || h.Relay == nil {
 				t.Fatalf("relay-health rc %d: no relay block (%v): %s / %s", rc, err, out.String(), tail(errb.String()))
 			}
-			// relay-v1.6.0 against the pin: older only once the pin has
-			// moved past it. relay-v1.7.0 is never older than the pin
-			// (relay-v1.6.0 today, relay-v1.7.0 after the bump).
-			wantOlder := c.release == "" && cloudinit.PinnedRelayRelease != "relay-v1.6.0"
+			// The stated release (none: relay-v1.6.0) against the pin, by
+			// number, so the next pin bump (relay-v1.7.1) does not need
+			// this test rewritten: a relay-v1.7.0 box is older then.
+			wantOlder := tagBefore(c.release, cloudinit.PinnedRelayRelease)
 			if h.Relay.Release != c.release || h.Relay.Pinned != cloudinit.PinnedRelayRelease || h.Relay.Older != wantOlder {
 				t.Errorf("relay-health relay block %+v; want release %q, pinned %q, older %v", *h.Relay, c.release, cloudinit.PinnedRelayRelease, wantOlder)
 			}
 		})
 	}
+}
+
+// FAKEWORLD-RENEWS (reviews RR-6, RR-RIG5): a relay-v1.7.0 box states
+// renews_cert only when it has a site name, as a real one does; without
+// one the member is left out, while the other wave 3 members stay.
+func TestBoxIdentity_RenewsCertOnlyWithASiteName(t *testing.T) {
+	for _, c := range []struct {
+		release, site string
+		renews        bool
+	}{
+		{"relay-v1.7.0", "quietmaple.net", true},
+		{"relay-v1.7.0", "", false},
+		{"tree", "", false},
+		{"", "quietmaple.net", false}, // relay-v1.6.0 states none of them
+	} {
+		t.Run(c.release+"/"+c.site, func(t *testing.T) {
+			b := &box{release: c.release, siteName: c.site, families: []string{"anytls"}, ssKey: "k"}
+			id := b.identity()
+			if id.RenewsCert != c.renews {
+				t.Errorf("renews_cert = %v, want %v", id.RenewsCert, c.renews)
+			}
+			raw, _ := json.Marshal(id)
+			var m map[string]any
+			_ = json.Unmarshal(raw, &m)
+			if _, has := m["renews_cert"]; has != c.renews {
+				t.Errorf("renews_cert on the wire: %v, want %v (%s)", has, c.renews, raw)
+			}
+			if _, has := m["relay_release"]; has != (c.release != "") {
+				t.Errorf("relay_release on the wire: %v (%s)", has, raw)
+			}
+		})
+	}
+}
+
+// tagBefore reports whether relay tag a (empty: relay-v1.6.0) is older
+// than b, numerically. Written here rather than borrowed, so the test
+// does not share the code it checks (cli's relayReleaseOlder).
+func tagBefore(a, b string) bool {
+	if a == "" {
+		a = "relay-v1.6.0"
+	}
+	var x, y [3]int
+	if n, _ := fmt.Sscanf(a, "relay-v%d.%d.%d", &x[0], &x[1], &x[2]); n != 3 {
+		return false
+	}
+	if n, _ := fmt.Sscanf(b, "relay-v%d.%d.%d", &y[0], &y[1], &y[2]); n != 3 {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return false
 }

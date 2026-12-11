@@ -1541,7 +1541,8 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	// case and only that case: on a LIVE box it hands an address back to
 	// the provider pool while the box still claims it locally.
 	skipUnbind := fs.Bool("skip-unbind", false,
-		"release without telling the relay to drop the address; only for a relay that is already destroyed or permanently unreachable")
+		"release without telling the relay to drop the address; only for a relay that is already destroyed. "+
+			"A live relay-v1.7.1 box that merely looks unreachable puts the address back on its interface within 30 s")
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
 	}
@@ -1666,7 +1667,8 @@ func runReleaseFIP(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	switch {
 	case *skipUnbind:
 		fmt.Fprintf(stderr, "warning: --skip-unbind: the relay was not told to drop %s. "+
-			"If that box is still alive it will keep the address configured on its interface after the provider re-issues it to somebody else\n", id)
+			"If that box is still alive it will keep the address configured on its interface after the provider re-issues it to somebody else; "+
+			"relay-v1.7.1 and later put it back within 30 s even if it was removed, older relays at their next boot. Destroy that server\n", id)
 	default:
 		// releasedAddr is non-empty here: the resolution above refuses
 		// the run outright when the address is unknown and --skip-unbind
