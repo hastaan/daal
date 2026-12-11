@@ -66,13 +66,19 @@ export async function checkForNewAddress(relayPackId = ''): Promise<RefreshAnswe
     }
 }
 
-/** The i18n key and toast tone for an answer. */
+/** How long the answer stays (F14): the default 3.5 s toast was gone
+ *  before a person looking away during a ~12 s walk looked back. */
+export const ANSWER_TOAST_MS = 8000;
+
+/** The i18n key and toast tone for an answer. "No new address" carries
+ *  the time it was said ({time}), so a line seen late is not mistaken
+ *  for a new answer. */
 export function refreshMessage(a: RefreshAnswer): { key: string; tone: 'good' | 'neutral' | 'bad' } {
     switch (a.outcome) {
         case 'updated':
             return { key: 'files.refresh.updated', tone: 'good' };
         case 'unchanged':
-            return { key: 'files.refresh.unchanged', tone: 'neutral' };
+            return { key: 'files.refresh.unchanged_at', tone: 'neutral' };
         case 'tunnel_required':
             return { key: 'files.refresh.while_connected', tone: 'neutral' };
         case 'rate_limited':

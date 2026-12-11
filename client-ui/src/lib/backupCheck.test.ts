@@ -98,7 +98,7 @@ describe('one line per route family', () => {
             { family: 'github', word: 'works' },
             { family: 'google', word: 'nothing_new' },
             { family: 'mirrors', word: 'no_answer' },
-            { family: 'dns', word: 'not_here' },
+            { family: 'dns', word: 'not_here', why: 'no_resolver' },
         ]);
     });
 
@@ -114,8 +114,28 @@ describe('one line per route family', () => {
             { family: 'github', word: 'no_answer' },
             { family: 'google', word: 'works' },
             { family: 'mirrors', word: 'works' },
-            { family: 'dns', word: 'not_here' },
+            { family: 'dns', word: 'not_here', why: 'no_resolver' },
         ]);
+    });
+
+    it('a family not asked here says why, for Details (WALK-DNS-why); a reason it never sent is not made up', () => {
+        const a = parseDrill(JSON.stringify({ outcome: 'unreachable', drill: {
+            github: { result: 'failed' },
+            goproxy: { result: 'skipped', reason: 'budget' },
+            jsdelivr: { result: 'skipped', reason: 'budget' },
+            dns: { result: 'skipped', reason: 'not_held' },
+            google: { result: 'skipped' },
+        } }));
+        expect(drillLines(a)).toEqual([
+            { family: 'github', word: 'no_answer' },
+            { family: 'google', word: 'not_here' },
+            { family: 'mirrors', word: 'not_here', why: 'budget' },
+            { family: 'dns', word: 'not_here', why: 'not_held' },
+        ]);
+        for (const w of ['no_resolver', 'budget', 'not_held', 'route_up']) {
+            expect(EN[`files.check.why.${w}`], w).toBeTruthy();
+            expect(FA[`files.check.why.${w}`], w).toBeTruthy();
+        }
     });
 
     it('a family the file does not hold has no line', () => {
