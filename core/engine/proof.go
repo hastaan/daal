@@ -97,6 +97,9 @@ type ProofConfig struct {
 	// one route the person picked keeps every attempt); the automatic
 	// connect sets it, because it has other routes to get to
 	// (core/abi/connect_auto.go). Not part of the configuration file.
+	// The sing-box driver settles a timed-out first attempt's phase
+	// as the attempt ends (proof_singbox.go earlyReachTiming), so a
+	// silent address costs one AttemptTimeout, not two (AUTO-2).
 	StopAtUnreachedRelay bool
 	// TimeHelloStop: when a TLS first flight is reset or closed, time
 	// one bare connect to the same address and port (at most
