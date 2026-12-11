@@ -2,10 +2,10 @@ package fakeworld
 
 import (
 	"bytes"
-	"fmt"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
