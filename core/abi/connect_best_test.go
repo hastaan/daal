@@ -181,6 +181,12 @@ func TestBest_AFailedHandOverPutsTheRouteBack(t *testing.T) {
 	rig.fail("r4", deadSYN())
 	connectOnR1(t, rig)
 	waitFor(t, "the move to have been tried and undone", func() bool { return lc.has("auto best back route=r1") })
+	// The resume line is written after the "back" line, by the same
+	// hand-over, so wait for it rather than read the log at once
+	// (FLAKY-HANDOVER-TEST: read too early it was not there yet).
+	waitFor(t, "r1 to be resumed as it was", func() bool {
+		return lc.has("auto resume route=r1 family=vless-reality result=running state=ok")
+	})
 	waitActive(t, rig, "r1")
 	row, err := rig.c.store.GetRoute("r1")
 	if err != nil {
@@ -188,9 +194,6 @@ func TestBest_AFailedHandOverPutsTheRouteBack(t *testing.T) {
 	}
 	if row.ConsecutiveFailures != 0 || row.LastDegradedCategory != "" {
 		t.Fatalf("r1 was charged for the detour: %+v", row)
-	}
-	if !lc.has("auto resume route=r1 family=vless-reality result=running state=ok") {
-		t.Fatalf("log: %v", lc.all())
 	}
 }
 

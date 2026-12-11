@@ -38,6 +38,10 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - pub.relays.kept.mismatch_line: draft, needs Fable review (KEPT-ID-CHECK: stored address pair does not match the provider)
 - pub.relays.kept.result.address_mismatch: draft, needs Fable review (KEPT-ID-CHECK)
 
+## Wave 7, papers (not the catalogs)
+
+- docs/pilot/recipient-fa.md, "تنظیم باتری": the new lines on Home's battery question and Samsung's Never sleeping apps. The Samsung menu names are guesses until a Persian One UI phone is read (phone-checklist, "The battery setting", step 5).
+
 ## Wave 7, lane L1 (Android strings, not the catalogs)
 
 - daal_vpn_note_off (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Android stopped Daal and it could not start again; English "Off. Tap to connect.", written without an imperative)

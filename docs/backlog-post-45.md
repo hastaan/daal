@@ -288,7 +288,7 @@ answer arrives with a rationale attached. These two are the gate.
   first and the sheet renders `pub.rotate.too_old` — but a rung that can only
   fail should be disabled with the reason showing. Size: `½d` (needs
   `rotateRecommend` reachable first, which is W3-5's smallest slice).
-- [ ] **T1. `cellLabelGet`/`cellLabelSet` are in-memory stubs AND unreachable.**
+- [x] **T1. `cellLabelGet`/`cellLabelSet` are in-memory stubs AND unreachable.**
   `contract/D2Contract.ts:459-460`; implementations in
   `backends/tauri.ts:817,824` are a `Map` that dies with the process. The
   engine side exists (`core/trust/labels.go:33 LabelStore`,
@@ -484,7 +484,7 @@ These are what a censored device falls back to. All five re-verified true.
   proved) is **wrong**: a preserved ephemeral key blocks the next provision,
   which is a failure mode this project already has.
 
-- [~] **CM-3. Six recipient-side contract methods have no screen.**
+- [x] **CM-3. Six recipient-side contract methods have no screen.**
   *Part done (checked 2026-12-04): `routeDelete` now has a caller
   (`client-ui/src/components/PasteList.tsx:305`). The other five
   (`revocationRefreshAll`, `setRendezvousPriority`, `redistributeRoute`,
@@ -536,7 +536,7 @@ These are what a censored device falls back to. All five re-verified true.
   before — the labels should describe what the selector did with each
   signal, not just that it existed.
 
-- [~] **CM-6. The MASQUE sub-mode override is stored and never read.**
+- [x] **CM-6. The MASQUE sub-mode override is stored and never read.**
   *Honest now (checked 2026-12-04): the control's help text says nothing
   reads it ("Daal cannot dial MASQUE at all", `settings.advanced.masque.help`
   in `client-ui/src/i18n/en.json:83`). The control itself is still there;
@@ -2896,7 +2896,7 @@ Open:
   `pa1_an_address_left_by_an_earlier_try_is_given_back_and_the_relay_keeps_running`;
   UI "PA-1 rendered: … calls wizard_release_address for each listed
   address and never a delete". Needs the rebuilt helper (PA-6).
-- [ ] **PA-2. The person's own server and a rented one both live.** If
+- [x] **PA-2. The person's own server and a rented one both live.** If
   a setup on "a server I already own" failed and a later rented setup
   was killed after asking for its server, the recovery card follows the
   rented server (account check) and does not name the person's own
@@ -2929,7 +2929,7 @@ Open:
   **Done in the tree (section 18):** `QrErrorBlock` shows the title and
   the plain sentence; the raw text is only inside Details. UI "PA-4
   rendered: a failing per-person QR".
-- [ ] **PA-5. Wizard wiring tests.** The recovery, cancel and retry
+- [x] **PA-5. Wizard wiring tests.** The recovery, cancel and retry
   decisions are now pure functions with tests (`performRecovery`,
   `afterRecovery`, `cancelDelete`, `existingAfterFailure`,
   `retryRelease`); the wizard's own state handling around them is still
@@ -3224,7 +3224,7 @@ the list), PA-25 (PB-18).
   - Fix: return the final display name from `MainActivity.saveToDownloads` and report that name. This needs the native patch.
 - [ ] **PB-4 (low). On desktop, "Send to another app" only opens the folder.**
   - It opens `staging/backup-out/`, and that file is swept after a day. The backup is no longer counted until the person says it arrived, but the screen does not say where the file is on desktop.
-- [ ] **PB-5 (low). A dry-run refusal and a real failure are not both tested.**
+- [x] **PB-5 (low). A dry-run refusal and a real failure are not both tested.**
   - The dry run in `parse_payload` maps constraint and type errors to DAMAGED and every other database error to `E_RESTORE_FAILED`, like the commit. Only the commit path has a test, through `RestoreFault::CommitError`.
 - [ ] **PB-19. Signing-key rotation does not exist.** It is the only way
   to stop an old phone (or anyone with the file and the words) making

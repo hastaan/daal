@@ -1158,6 +1158,13 @@ and write the exact words down. Words in quotes are the app's own.
    off for two hours: is it still connected? Then the same with
    "Unrestricted". This tells whether the step on the page is needed at
    all on that phone.
+5. Samsung (One UI), English then Persian: Settings, Battery, Background
+   usage limits. Write down the exact names of "Never sleeping apps",
+   "Sleeping apps" and "Deep sleeping apps", and check that Daal can be
+   added to the first. The recipient pages name them (owner, 2026-12-11:
+   the family's phones are older A-series).
+6. Home's one-time line "Let Daal run in the background" → "Allow": does
+   Android's dialog open, and is the line gone after either answer?
 
 ##### 6. A second build over the first
 
