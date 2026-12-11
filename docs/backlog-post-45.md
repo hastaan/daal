@@ -3913,17 +3913,27 @@ known limits are in `core/trust/owner_repair.go`.
   way, "WebSocket TLS · Cloudflare". "Connect only with this way" connects
   and exits at the relay's address. The phone's only HTTPS peer is a
   Cloudflare edge address (104.16.0.1), with no direct socket to the relay.
+- Read one full note (2026-12-11), through the RT card's "Update test" on
+  the Sony. The answer is "Your file is up to date.", with GitHub, Google
+  and Other at "Works". "Works" means a note was opened and verified
+  (`core/refresh/drill.go`). DNS says "Not tested here", and the screen
+  does not say why.
+- Check the Sony picked up the site-name change: superseded. The Sony's
+  RT file was made again (R30) after the site-name step.
 
 **Still open from 6.8**
 - Block the first address for one phone and see it recover by itself. The
   relay has no SSH, and a Hetzner firewall is per server (inbound rules
   match the source only), so it would block the standby too. This needs a
   block on the home router, or the phone on another network.
-- Read one full note.
-- Change the address on the same server and see the phones follow. This
-  rents a new address, so it needs the owner's OK.
-- Give the old address back once the card says it is safe.
-- Check the Sony picked up the site-name change.
+- Change the address on the same server and see the phones follow. Tried
+  on 2026-12-11 with the owner's OK; it could not start (F18, F19) and
+  nothing was rented. It needs relay-v1.7.1 and a fresh relay.
+- Give the old address back once the card says it is safe (after the
+  step above).
+- A cold R26 (the code typed on a phone that does not hold the standby
+  key). It can't be done on this relay: every file made now carries the
+  standby, so it needs a file made before the standby is turned on.
 
 **Findings (UI honesty and wording; none of them block)**
 - F1. Relay health Details shows raw lines such as `limit:
@@ -3952,14 +3962,102 @@ known limits are in `core/trust/owner_repair.go`.
 - F13. "Hide behind Cloudflare" starts "Setting up…" at the first tap.
   There is no confirm step, although the row names a cost and the switch
   changes a real Cloudflare zone.
-- F14. "Check for a new address" that finds nothing says nothing, and
-  logs nothing. The person can't tell that it ran.
+- F14. "Check for a new address" shows "Looking for a new address…" for
+  about 12 s, then "No new address" for only 3.5 s (the toast default).
+  That is easy to miss, and the walk writes nothing to the log. (First
+  written as "says nothing"; that was wrong.)
 - F15. After the Cloudflare door goes "On", every person's row still says
   "Ready". Nothing tells the owner that files made before it lack the new
   way and that "Give a new file" is the only way to add it.
 - F16. "Save to phone" gives back the stored file, byte for byte. Only
   "Give a new file" makes one with the new way, and that also stops the
   old file.
+- F17 (resilience, the most important finding of the walk). When the Play
+  Store updates Android System WebView, Android force-stops every app that
+  uses it, Daal included. Exit-info on the Sony (Android 12, API 31),
+  2026-12-11 01:02:28: reason=10, "stop com.google.android.webview due to
+  installPackageLI". (The entry "stop org.daal.desktop due to
+  installPackageLI" is from 2026-12-10 23:58, when the APK was installed,
+  and is not this.) The tunnel goes down with the process, and nothing
+  brings it back until the person opens the app: about six hours here. A
+  harsher repro: connected, `am force-stop`, then at +5, +30 and +90 s no
+  process and no VPN; the phone's traffic left from the home address. The VPN service runs in the app's main process, which
+  also loads WebView (the plugin's `AndroidManifest.xml`). The service's
+  system-start path (`DaalVpnService.onStartCommand`, the `else` branch)
+  stops when the engine is not loaded, and the engine is loaded only by
+  the activity. So even Android's "Always-on VPN" could not reconnect
+  without the app's screen.
+
+  Fix plan (read-only investigation, 2026-12-11; AOSP and repo evidence,
+  not yet tried on a phone):
+  - A (M), first. The service starts the engine itself through one
+    once-per-process `ensureEngine` that `run()` (`src-tauri/src/lib.rs`)
+    also uses. Without it, Always-on, a sticky restart and any receiver
+    all end in "the engine cannot be asked". The same change closes two
+    crash risks: a second Go `abi.Init` when the activity is recreated
+    (it replaces the live Core under the tunnel), and `protect_trampoline`
+    panicking via `ndk_context` after the activity's `onDestroy` (cache
+    the JavaVM in `registerProtectCallback`). A system start skips the
+    connect when `.use_vault` exists.
+  - B (M). A saved "wanted connected" flag, cleared only by Stop,
+    `onRevoke` and the person's Disconnect (not by `onDestroy`). A
+    BOOT_COMPLETED / MY_PACKAGE_REPLACED receiver. A 15-minute watchdog
+    job that restarts the tunnel or posts one "Daal is off" notification.
+    This is the only app-side change that reaches the field case: on
+    Android 12.0 the WebView kill is a dependent kill with no restart, but
+    it leaves Daal's jobs in place.
+  - D (S). Ask each family phone to turn on Always-on VPN. Offer "Block
+    connections without VPN" as their own choice: it stops the leak during
+    any gap, but cuts off domestic services while Daal is down.
+  - C (L), deferred. Running the service in its own process avoids the
+    WebView kill entirely, but moves the engine behind IPC, against the
+    route store's single-process rule.
+  - Nothing app-side survives a real force-stop (`am force-stop`,
+    Settings > Force stop). To test B, reinstall the WebView APK
+    (`pm install -r`), not `am force-stop`.
+
+- F18 (resilience; relay, so relay-v1.7.1). A standby address stops
+  answering on the box while Hetzner still has it attached. Seen
+  2026-12-11 on both relays: RT-1.7.0 (made 2026-12-10; its standby
+  91.98.99.138 worked that night for R24 to R26) and New Test (made
+  2026-11-22; standby 49.12.115.59). On the standby, 443, 8444, 8445 and
+  the management port all time out; on the main address all of them
+  answer. Hetzner lists no server action since creation. Likely cause (not
+  proven; the relay has no SSH): `daal-relay-mgmt` adds the standby with
+  `ip addr add`, and systemd-networkd drops such "foreign" addresses
+  whenever it restarts or reconfigures eth0, for example when an Ubuntu
+  update restarts it. `cmd/daal-relay-mgmt/address.go` names this limit
+  and says nothing on the box does that today; two boxes say otherwise.
+  Nothing puts the address back before the next reboot, and nothing
+  reports it. So a family whose main address is blocked fails over to a
+  dead standby.
+
+  Fix ideas: let networkd own the address with a drop-in that adds to
+  netplan's generated unit (`/etc/systemd/network/10-netplan-eth0.network.d/`
+  with an `[Address]` section). A `.network.d` drop-in extends the unit,
+  unlike the `.network` file the code rejected because it would shadow it.
+  Add a timer that re-applies the bound set and checks the address
+  answers. To confirm first, on a fresh relay: which event drops it, and
+  that the drop-in survives netplan regenerating its files.
+- F19 (UI honesty). The publisher reaches a relay only at the record's
+  current address (`rec.PublicIP`, `boxURL` in
+  `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
+  standby. With the standby dead (F18):
+  - Relay health says "Not working", "Daal could not reach the relay"
+    and "3 ways do not answer", although the relay serves on its main
+    address.
+  - A "Check your network address 92.34.5.244" card blames the owner's
+    own address. That address is right: the firewall window was opened
+    for it (`daal-eph-179979849-92.34.5.244-53287-…`, seen in Hetzner).
+  - "Change the address" stops with E_HELPER_IP_STALE (the wrong code; its
+    retry finds the same address) and "Daal could not reach the relay".
+    Its safety check dials the dead standby, so it cannot start. Nothing
+    was rented.
+
+  Fix: try every address the record knows (main and standby) for
+  management and health. Name the standby when it is the only one that is
+  dead. Read a timeout as "can't reach", not E_HELPER_IP_STALE. Change the
+  address through whichever address answers.
 
 **Also found**
 - AppVeyor fails on main as well as on PRs. It is not a required check,
