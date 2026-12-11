@@ -678,6 +678,36 @@ describe('the plumbing', () => {
     });
 
 
+    it('a pass refused while the key store is locked runs again at the next look, not after the floor', async () => {
+        let locked = true;
+        handlers.wizard_notes_tick = () => {
+            if (locked) throw "E_CUSTODY_LOCKED: unlock this device's key store to continue";
+            return { written: 0, failed: 0 };
+        };
+        const ticks = () => cmds().filter((c) => c === 'wizard_notes_tick').length;
+        const t0 = 20_000_000_000_000;
+        notesTickOnce(t0);
+        await rig.settle();
+        expect(ticks()).toBe(1);
+        locked = false;
+        notesTickOnce(t0 + 60_000);
+        await rig.settle();
+        expect(ticks()).toBe(2);
+        // A pass that ran keeps its floor.
+        notesTickOnce(t0 + 120_000);
+        await rig.settle();
+        expect(ticks()).toBe(2);
+        // Any other failure keeps the floor too.
+        handlers.wizard_notes_tick = () => {
+            throw 'E_DB: no';
+        };
+        notesTickOnce(t0 + NOTES_TICK_EVERY_MS + 60_000);
+        await rig.settle();
+        notesTickOnce(t0 + NOTES_TICK_EVERY_MS + 120_000);
+        await rig.settle();
+        expect(ticks()).toBe(3);
+    });
+
     it('a note switch that is on makes «New files for everyone» worth offering', () => {
         expect(hasStandby([row('gittag', 'ready')])).toBe(true);
         expect(hasStandby([row('dnsnote', 'building')])).toBe(false);

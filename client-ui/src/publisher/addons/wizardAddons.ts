@@ -239,7 +239,12 @@ export function notesTickOnce(now: number = Date.now()): void {
         .then((r) => {
             if (r && Number(r.written) > 0) for (const cb of Array.from(writtenListeners)) cb();
         })
-        .catch(() => {});
+        .catch((e) => {
+            // The key store was locked (it locks when the app is hidden):
+            // the pass ran nothing, so the next look runs it again rather
+            // than waiting out the floor.
+            if (String(e).includes('E_CUSTODY_LOCKED') && notesTickedAt === now) notesTickedAt = null;
+        });
 }
 
 /** How often the app-level pass looks whether its floor has passed. The

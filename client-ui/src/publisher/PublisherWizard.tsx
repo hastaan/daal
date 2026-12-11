@@ -2329,9 +2329,10 @@ export default function PublisherWizard({
                                         }}
                                     >
                                         {/* TW-15d: a relay whose key changed under the
-                                            Sign step is said in plain words. */}
+                                            Sign step is said in plain words, naming
+                                            no step this screen does not offer. */}
                                         {failedAt === 'sign' && !!error && classifyPublisherError(error) === 'E_RELAY_KEYS_CHANGED'
-                                            ? <span data-testid="wizard-keys-changed">{t('pub.relay_keys_changed')}</span>
+                                            ? <span data-testid="wizard-keys-changed">{t('wiz.build.fail.keys_changed')}</span>
                                             : t(
                                                   (failedAt && FAIL_KEY[failedAt]) ||
                                                       'wiz.build.fail.provision',

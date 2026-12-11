@@ -182,8 +182,12 @@ describe('TW-15d: a key that changed under the Sign step', () => {
         await rig.click(btn(m.container, 'wiz-next'));
         await planToBuild(m);
         await until(() => tid(m.container, 'wizard-keys-changed') != null, 'the plain line', 2000);
-        expect(tid(m.container, 'wizard-keys-changed')!.textContent).toBe(EN['pub.relay_keys_changed']);
-        expect(EN['pub.relay_keys_changed']).not.toMatch(/E_RELAY/);
+        expect(tid(m.container, 'wizard-keys-changed')!.textContent).toBe(EN['wiz.build.fail.keys_changed']);
+        expect(EN['wiz.build.fail.keys_changed']).not.toMatch(/E_RELAY/);
+        // A first setup has no Rebuild and no people yet: the line names
+        // neither, only what happened (the screen offers Try again).
+        expect(EN['wiz.build.fail.keys_changed']).not.toMatch(/rebuild|people/i);
+        expect(m.container.textContent).toContain(EN['wiz.build.retry']);
         // No second red box repeats it.
         expect(tid(m.container, 'wizard-error')).toBeNull();
     });

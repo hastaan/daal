@@ -133,8 +133,15 @@ pub const RESIGN_AFTER_SECONDS: i64 = 24 * 3600;
 const SIGN_CODES_THAT_WAIT: [&str; 2] = ["helper_too_old", "pack_mismatch"];
 
 /// When the helper's identity is not known, a waiting code is tried
-/// again this long after the last try.
+/// again this long after the last try. A `pack_mismatch` for the same
+/// pack is too (see [`due_for_document`]).
 const STUCK_RETRY_SECONDS: i64 = 24 * 3600;
+
+/// A re-sign of a document that is still usable, only due for its age
+/// (LAD-5), is tried again this long after a pass's last try, not every
+/// 10 minutes: each try spends a number and uploads to every mirror,
+/// and the document still lives for about two weeks.
+const AGED_RETRY_SECONDS: i64 = 6 * 3600;
 
 /// PACK-Q4-RESEND: while an old address is kept, the pass sends the
 /// update to the mirrors again once their last good upload is this old,
@@ -306,6 +313,12 @@ pub struct NotesDetail {
     /// People on the relay whose file is of an older people generation:
     /// they cannot open this note until they get a new file (§6.1 B7).
     pub people_behind: i64,
+    /// gittag: when the app-open pass last started an event to sign the
+    /// note document, set before the event runs; 0 again once a signing
+    /// goes through. An event that stops before signing (a key that
+    /// cannot be read, a list that cannot be read) then still counts as
+    /// a try ([`due_for_document`]).
+    pub doc_try_at_unix: i64,
 }
 
 // ---------------------------------------------------------------------
@@ -1483,6 +1496,19 @@ fn wrote_other_pack(ctx: &WizardCtx, op: i64, d: &NotesDetail) -> bool {
     !want.is_empty() && !d.carried_pack_sha.eq_ignore_ascii_case(&want) && has_usable_note_document(ctx, op)
 }
 
+/// F6: whether relay `op`'s GitHub note carries the update now: the
+/// switch is on, and its last write went through with a document for the
+/// current pack. A DNS note carries no document, and a note sent as
+/// filler (an old helper, a pack too big, an expired document) carries
+/// none either, so neither makes the Google channel less alone.
+pub(crate) fn note_carries_update(ctx: &WizardCtx, op: i64) -> bool {
+    let want = current_pack_sha(ctx, op);
+    !want.is_empty()
+        && ready_gittag_detail(ctx, op).is_some_and(|d| {
+            d.last_error.is_empty() && d.carried_document && d.carried_pack_sha.eq_ignore_ascii_case(&want)
+        })
+}
+
 fn current_pack_sha(ctx: &WizardCtx, op: i64) -> String {
     ctx.db
         .get(op)
@@ -1527,38 +1553,50 @@ fn sign_failed_with_now(ctx: &WizardCtx, op: i64, code: &str) -> String {
 /// Whether a `ready` GitHub switch is due an event because its relay has
 /// no usable note document (§6.1 B4), or one signed more than a day ago
 /// (LAD-5, §6.3). A pack that did not fit is not tried again: nothing
-/// changed since. A code that cannot change by itself waits for what it
-/// failed on to change (PUB-5). Any other failed signing is tried again a
-/// while after the last try.
+/// changed since. A document still usable, due only for its age, is
+/// tried again [`AGED_RETRY_SECONDS`] after the pass's last try. A code
+/// that cannot change by itself waits for what it failed on to change
+/// (PUB-5). Any other failed signing, or an event that stopped before
+/// signing, is tried again a while after the last try.
 fn due_for_document(ctx: &WizardCtx, op: i64, d: &NotesDetail, now: i64) -> bool {
     if d.sign_code == "pack_too_big" || note_document_fresh(ctx, op, now) {
         return false;
     }
+    // How long ago `t` was; a time ahead of the clock (the clock moved
+    // back) holds nothing up.
+    let since = |t: i64| if t > now { i64::MAX } else { now - t };
+    if has_usable_note_document(ctx, op) && since(d.doc_try_at_unix) < AGED_RETRY_SECONDS {
+        return false;
+    }
+    let tried = d.doc_try_at_unix.max(d.last_try_at_unix);
     if SIGN_CODES_THAT_WAIT.contains(&d.sign_code.as_str()) {
         let seen = sign_failed_with_now(ctx, op, &d.sign_code);
         if seen.is_empty() || d.sign_failed_with.is_empty() {
             // Not known: once a day, not every 10 minutes.
-            return now - d.last_try_at_unix >= STUCK_RETRY_SECONDS;
+            return since(tried) >= STUCK_RETRY_SECONDS;
         }
-        return seen != d.sign_failed_with;
+        // The event checks the file against the pack before the helper
+        // reads it, so a `pack_mismatch` for the same pack can only be a
+        // file that changed while the helper read it. That passes: once
+        // a day too, so the document is not left to expire.
+        return seen != d.sign_failed_with
+            || (d.sign_code == "pack_mismatch" && since(tried) >= STUCK_RETRY_SECONDS);
     }
     // `pack_missing` is the app's own code: the signed pack is not at
     // the app's path, so there is nothing to sign beside. Trying again
     // every while changes nothing until the file is back.
     if d.sign_code == "pack_missing" {
-        let want = ctx
-            .db
-            .get(op)
-            .ok()
-            .and_then(|r| r.signed_sbp_sha256)
-            .unwrap_or_default();
+        let want = current_pack_sha(ctx, op);
         return !want.is_empty()
             && matches!(
                 crate::freshness::check_signed_pack(&crate::freshness::default_signed_pack_path(ctx, op), &want),
                 crate::freshness::SignedPackCheck::Matches
             );
     }
-    d.sign_code.is_empty() || now - d.last_try_at_unix >= RETRY_AFTER_SECONDS
+    // The last signing went through: only the pass's own try holds the
+    // next one up (an event that stopped before signing).
+    let tried = if d.sign_code.is_empty() { d.doc_try_at_unix } else { tried };
+    since(tried) >= RETRY_AFTER_SECONDS
 }
 
 /// `wizard_notes_tick`: on app open, write every switch that is due. A
@@ -1566,6 +1604,15 @@ fn due_for_document(ctx: &WizardCtx, op: i64, d: &NotesDetail, now: i64) -> bool
 /// first (`freshness::run_event`), which signs one and writes the notes
 /// itself; that relay's rows are then not written a second time.
 pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
+    // A session-passphrase store locked (the app was hidden): every
+    // write and upload would fail on custody, and be kept as a failure.
+    // Nothing runs; the screen runs the pass again once unlocked.
+    if !ctx.custody.is_unlocked() {
+        return Err(crate::commands::coded(
+            crate::commands::E_CUSTODY_LOCKED,
+            "unlock this device's key store to continue",
+        ));
+    }
     let now = (ctx.clock)();
     let mut rep = NotesTickReport::default();
     for op in ctx.db.list()?.into_iter().filter(|o| o.status != "decommissioned") {
@@ -1582,10 +1629,17 @@ pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
         let mut evented = false;
         'notes: {
             if doc_due {
+                // The try is kept before the event, so one that stops
+                // before signing is not run again on every pass.
+                for r in rows.iter().filter(|r| r.kind == AddonKind::Gittag && r.state == AddonState::Ready) {
+                    let mut d = detail_of(r);
+                    d.doc_try_at_unix = now;
+                    let _ = save_detail(ctx, r.id, &d);
+                }
                 if let Ok(crate::freshness::EventOutcome {
                     notes_written: Some((w, f)),
                     ..
-                }) = crate::freshness::run_event(ctx, op.id, &mut |_| {})
+                }) = crate::freshness::run_event_auto(ctx, op.id, &mut |_| {})
                 {
                     rep.written += w;
                     rep.failed += f;
@@ -1612,7 +1666,7 @@ pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
         // It also writes the notes again; they were written just above,
         // so it counts nothing new.
         if !evented && resend_due(ctx, op.id, now) {
-            let _ = crate::freshness::run_event(ctx, op.id, &mut |_| {});
+            let _ = crate::freshness::run_event_auto(ctx, op.id, &mut |_| {});
         }
         // L2: after the notes, so a note this pass wrote is part of the
         // card the look is judged against. Errors are ignored.
@@ -1625,9 +1679,11 @@ pub fn tick(ctx: &WizardCtx) -> Result<NotesTickReport> {
 
 /// Whether the pass sends relay `op`'s update to its mirrors again
 /// (PACK-Q4-RESEND): an old address is kept, and the newest good upload
-/// is between [`RESEND_AFTER_SECONDS`] and 72 hours old. A failed resend
-/// leaves no good upload newer, and a later one starts the clock again,
-/// so it is not tried on every pass. Past 72 hours nothing is sent by
+/// is between [`RESEND_AFTER_SECONDS`] and 72 hours old. A resend that
+/// fails leaves the good upload as it was (`freshness::run_event_auto`),
+/// so the next pass tries again, but not before
+/// [`RETRY_AFTER_SECONDS`] after the last event: its sequence number is
+/// at least the clock it ran at. Past 72 hours nothing is sent by
 /// itself: the card already asks for a send.
 fn resend_due(ctx: &WizardCtx, op: i64, now: i64) -> bool {
     if !ctx.db.kept_addresses(op).is_ok_and(|k| !k.is_empty()) {
@@ -1642,7 +1698,9 @@ fn resend_due(ctx: &WizardCtx, op: i64, now: i64) -> bool {
     else {
         return false;
     };
+    let Ok(row) = ctx.db.get(op) else { return false };
     (RESEND_AFTER_SECONDS..crate::freshness::MIRROR_DOCUMENT_TTL_SECS).contains(&now.saturating_sub(last))
+        && now.saturating_sub(row.freshness_last_sequence) >= RETRY_AFTER_SECONDS
 }
 
 /// The relay's GitHub note switch, for the event (§6.1 B1): a gittag row
@@ -1669,15 +1727,21 @@ pub(crate) fn sign_code_of(row: &AddonRow) -> String {
 
 /// Keep the code of the last note-document signing on the switch's row
 /// ('' after one that signed), with what a code that cannot change by
-/// itself failed on (PUB-5). Best effort: a row that cannot be saved
-/// keeps its older code, and the next event writes it again.
+/// itself failed on (PUB-5). A signing that went through also clears the
+/// pass's try time: nothing holds the next one up. Best effort: a row
+/// that cannot be saved keeps its older code, and the next event writes
+/// it again.
 pub(crate) fn set_sign_code(ctx: &WizardCtx, addon_id: i64, code: &str) {
     let Ok(row) = addons::get(ctx, addon_id) else { return };
     let mut d = detail_of(&row);
     let with = sign_failed_with_now(ctx, row.operator_id, code);
-    if d.sign_code != code || d.sign_failed_with != with {
+    let clear_try = code.is_empty() && d.doc_try_at_unix != 0;
+    if d.sign_code != code || d.sign_failed_with != with || clear_try {
         d.sign_code = code.to_string();
         d.sign_failed_with = with;
+        if code.is_empty() {
+            d.doc_try_at_unix = 0;
+        }
         let _ = save_detail(ctx, addon_id, &d);
     }
 }

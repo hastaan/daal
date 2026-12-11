@@ -3965,9 +3965,11 @@ known limits are in `core/trust/owner_repair.go`.
 - F6. It says "Google is the only update address." while GitHub and DNS
   are on.
   **Done 2026-12-11 (wave 7 L4)**: `FreshnessStatus.notes_ready` says a
-  GitHub or DNS note is ready; the line shows only when none is (and no
-  note switch is on). `google_only` keeps its meaning for the recipients
-  page and the floor.
+  GitHub note carries the update; the line shows only when none does.
+  `google_only` keeps its meaning for the recipients page and the floor.
+  Review repair: only a GitHub note whose last write carried a document
+  for the current pack counts (`addon_notes::note_carries_update`); a DNS
+  note carries no document and a filler note none either.
 - F7. A picked way applies only from the next connection.
 - F8. After the switch, the standby toggle shows off while the row says
   "In use".

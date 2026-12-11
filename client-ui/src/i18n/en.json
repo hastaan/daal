@@ -202,6 +202,7 @@
     "wiz.build.fail.keys": "Daal could not make the relay's keys.",
     "wiz.build.fail.provision": "Setup did not finish. A server may still cost money.",
     "wiz.build.fail.sign": "The server is running. The relay's file was not made.",
+    "wiz.build.fail.keys_changed": "The server answered with a different key, so the relay's file was not made.",
     "wiz.build.fail.share": "Your relay is running. The file for everyone was not made.",
     "wiz.build.retry": "Try again",
     "wiz.build.back_to_plan": "Back to size",

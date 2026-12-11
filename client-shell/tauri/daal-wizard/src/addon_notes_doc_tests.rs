@@ -1313,3 +1313,232 @@ fn a_ready_note_switch_is_reported_beside_the_google_channel() {
     assert!(st.google_only);
     assert_eq!((st.distinct_providers, st.min_mirrors), (1, 1));
 }
+
+// ------------------------------------------------------------ wave 7 (L4) review
+
+/// Each mirror row's last upload: (went through, when).
+fn uploads_of(f: &Fx, op: i64) -> Vec<(bool, i64)> {
+    f.ctx
+        .db
+        .list_freshness_endpoints(op)
+        .unwrap()
+        .iter()
+        .map(|e| (e.last_publish_ok, e.last_publish_at_unix))
+        .collect()
+}
+
+/// PACK-Q4-RESEND review: a resend that fails (the laptop is offline at
+/// the 61-hour pass) leaves the good upload as it was, so the kept card
+/// reads the same until 72 hours. The next pass does not send again at
+/// once; one a while later does. A send someone presses still records
+/// what it meets.
+#[test]
+fn a_failed_resend_keeps_the_good_upload_and_is_tried_again_later() {
+    let f = fx();
+    let _rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    two_mirrors(&f, op);
+    crate::freshness::publish(&f.ctx, op, &mut |_| {}).unwrap();
+    keep_an_old_address(&f, op);
+    let good = uploads_of(&f, op);
+    assert_eq!(good, vec![(true, NOW), (true, NOW)]);
+    let card = |f: &Fx| {
+        crate::commands::kept_address_summaries(&f.ctx, op)
+            .unwrap()
+            .iter()
+            .map(|k| (k.safe_to_release, k.wait_on.clone()))
+            .collect::<Vec<_>>()
+    };
+    f.now.fetch_add(61 * 3600, Ordering::SeqCst);
+    let card_before = card(&f);
+    let uploads = || f.mock.publish_freshness_calls.lock().unwrap().len();
+    let n = uploads();
+
+    *f.mock.publish_freshness_error.lock().unwrap() = Some((1, "publish-freshness: offline".into()));
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1, "sent again at 61 hours");
+    assert_eq!(uploads_of(&f, op), good, "the failure does not replace the good upload");
+    assert_eq!(card(&f), card_before, "the card reads the same");
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 1, "not on every pass");
+
+    f.now.fetch_add(RETRY_AFTER_SECONDS, Ordering::SeqCst);
+    *f.mock.publish_freshness_error.lock().unwrap() = None;
+    tick(&f.ctx).unwrap();
+    assert_eq!(uploads(), n + 2, "tried again a while later");
+    let at = NOW + 61 * 3600 + RETRY_AFTER_SECONDS;
+    assert_eq!(uploads_of(&f, op), vec![(true, at), (true, at)]);
+
+    // Pressed by hand, a failure is recorded as it is.
+    f.now.fetch_add(60, Ordering::SeqCst);
+    *f.mock.publish_freshness_error.lock().unwrap() = Some((1, "publish-freshness: offline".into()));
+    let _ = crate::freshness::publish(&f.ctx, op, &mut |_| {});
+    assert!(uploads_of(&f, op).iter().all(|(ok, t)| !ok && *t == at + 60));
+}
+
+/// LAD-5 review: a re-sign of a document that still lives, which fails,
+/// is tried again hours later, not every 10 minutes (each try spends a
+/// number and uploads to every mirror).
+#[test]
+fn a_failed_resign_of_a_usable_document_waits_hours() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    let n = rec.signs().len();
+    f.now.fetch_add(25 * 3600, Ordering::SeqCst);
+    rec.set(Sign::Fail(1, "io"));
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1, "a day old: tried");
+    assert!(has_usable_note_document(&f.ctx, op));
+    assert_eq!(gittag(&f, op).doc_try_at_unix, NOW + 25 * 3600);
+    for _ in 0..3 {
+        f.now.fetch_add(RETRY_AFTER_SECONDS * 2, Ordering::SeqCst);
+        tick(&f.ctx).unwrap();
+    }
+    assert_eq!(rec.signs().len(), n + 1, "the document still lives: not every 10 minutes");
+    f.now.fetch_add(AGED_RETRY_SECONDS, Ordering::SeqCst);
+    rec.set(Sign::Ok);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 2);
+    assert_eq!(gittag(&f, op).sign_code, "");
+}
+
+/// LAD-5 review: an event that stops before signing (here the signing
+/// key cannot be read) still counts as a try, so it is not run again on
+/// every pass.
+#[test]
+fn an_event_that_stops_before_signing_is_not_run_on_every_pass() {
+    let f = fx();
+    let rec = recording(&f);
+    let (op, _) = relay_on(&f);
+    std::fs::remove_file(crate::freshness::note_document_path(&f.ctx, op)).unwrap();
+    let alias = f.ctx.db.get(op).unwrap().publisher_priv_keystore_alias;
+    f.ctx.custody.forget(&alias).unwrap();
+    let (n, seq) = (rec.signs().len(), last_sequence(&f, op));
+    f.now.fetch_add(60, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    let t1 = NOW + 60;
+    assert_eq!(gittag(&f, op).doc_try_at_unix, t1, "the try is kept");
+    assert_eq!((rec.signs().len(), last_sequence(&f, op)), (n, seq), "nothing signed");
+    f.now.fetch_add(60, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(gittag(&f, op).doc_try_at_unix, t1, "not run again a minute later");
+    f.now.fetch_add(RETRY_AFTER_SECONDS, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(gittag(&f, op).doc_try_at_unix, t1 + 60 + RETRY_AFTER_SECONDS, "a while later it is");
+}
+
+/// PUB-5 review: the app checks the file against the pack before the
+/// helper reads it, so a `pack_mismatch` for the same pack is a file
+/// that changed during the read. That passes: tried again once a day, so
+/// the document is not left to expire.
+#[test]
+fn a_pack_mismatch_for_the_same_pack_is_tried_again_once_a_day() {
+    let f = fx();
+    let rec = recording(&f);
+    rec.set(Sign::Fail(4, "pack_mismatch"));
+    let (op, _) = relay_on(&f);
+    let n = rec.signs().len();
+    f.now.fetch_add(RETRY_AFTER_SECONDS * 2, Ordering::SeqCst);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n, "not every 10 minutes");
+    f.now.fetch_add(STUCK_RETRY_SECONDS, Ordering::SeqCst);
+    rec.set(Sign::Ok);
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), n + 1, "once a day");
+    let d = gittag(&f, op);
+    assert_eq!((d.sign_code.as_str(), d.sign_failed_with.as_str()), ("", ""));
+}
+
+/// F6 review: only a GitHub note whose last write carried a document for
+/// the current pack makes the Google channel less alone. A DNS note
+/// carries no document, and a note sent as filler carries none either.
+#[test]
+fn a_note_that_carries_no_document_leaves_google_alone() {
+    let f = fx();
+    let rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    google_only(&f, op);
+    addons::insert(
+        &f.ctx,
+        &NewAddon {
+            operator_id: op,
+            kind: Some(AddonKind::Dnsnote),
+            state: Some(AddonState::Ready),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!crate::freshness::status(&f.ctx, op).unwrap().notes_ready, "a DNS note");
+
+    rec.set(Sign::TooOld);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    assert!(!gittag(&f, op).carried_document);
+    assert!(!crate::freshness::status(&f.ctx, op).unwrap().notes_ready, "a filler note");
+
+    // Another pack signed since the note carried one: not this update.
+    rec.set(Sign::Ok);
+    crate::freshness::publish(&f.ctx, op, &mut |_| {}).unwrap();
+    assert!(crate::freshness::status(&f.ctx, op).unwrap().notes_ready);
+    stage_pack(&f, op, &pack_bytes(LIVE, 4100));
+    assert!(!crate::freshness::status(&f.ctx, op).unwrap().notes_ready, "a note for another pack");
+}
+
+/// A key store that says it is locked, over a working one.
+struct LockedCustody(Arc<dyn crate::device_custody::DeviceCustody>);
+
+impl crate::device_custody::DeviceCustody for LockedCustody {
+    fn level(&self) -> crate::device_custody::CustodyLevel {
+        self.0.level()
+    }
+    fn is_unlocked(&self) -> bool {
+        false
+    }
+    fn unlock(&self, _p: Option<&str>) -> crate::device_custody::Result<()> {
+        Ok(())
+    }
+    fn lock(&self) {}
+    fn put(&self, alias: &str, secret: &[u8]) -> crate::device_custody::Result<()> {
+        self.0.put(alias, secret)
+    }
+    fn get(&self, alias: &str) -> crate::device_custody::Result<Vec<u8>> {
+        self.0.get(alias)
+    }
+    fn forget(&self, alias: &str) -> crate::device_custody::Result<()> {
+        self.0.forget(alias)
+    }
+    fn forget_prefix(&self, prefix: &str) -> crate::device_custody::Result<usize> {
+        self.0.forget_prefix(prefix)
+    }
+}
+
+/// NOTE-3 review: with the key store locked (a session passphrase, and
+/// the app came back to the front) the pass runs nothing: no event, no
+/// note write, no row marked failed. Once unlocked it runs.
+#[test]
+fn the_pass_runs_nothing_while_the_key_store_is_locked() {
+    let f = fx();
+    let rec = recording(&f);
+    let op = relay(&f);
+    stage_pack(&f, op, &pack_bytes(LIVE, 100));
+    two_mirrors(&f, op);
+    connect_github(&f);
+    gittag_on(&f.ctx, NotesOnInput { operator_id: op }, &mut noop()).unwrap();
+    // Everything due: a new epoch, a day-old document.
+    f.now.fetch_add(EPOCH_SECONDS + 25 * 3600, Ordering::SeqCst);
+    let (s0, w0, eps, d0) = (rec.signs().len(), rec.writes().len(), uploads_of(&f, op), gittag(&f, op));
+    let uploads = f.mock.publish_freshness_calls.lock().unwrap().len();
+    let mut locked = f.ctx.clone();
+    locked.custody = Arc::new(LockedCustody(f.ctx.custody.clone()));
+    let e = tick(&locked).unwrap_err();
+    assert!(e.to_string().starts_with(crate::commands::E_CUSTODY_LOCKED), "{e}");
+    assert_eq!((rec.signs().len(), rec.writes().len()), (s0, w0));
+    assert_eq!(f.mock.publish_freshness_calls.lock().unwrap().len(), uploads);
+    assert_eq!((uploads_of(&f, op), gittag(&f, op)), (eps, d0));
+
+    tick(&f.ctx).unwrap();
+    assert_eq!(rec.signs().len(), s0 + 1, "unlocked: the pass runs");
+}

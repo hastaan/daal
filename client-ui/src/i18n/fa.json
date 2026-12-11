@@ -202,6 +202,7 @@
     "wiz.build.fail.keys": "کلیدهای رله ساخته نشد.",
     "wiz.build.fail.provision": "راه‌اندازی کامل نشد. شاید سروری هنوز هزینه داشته باشد.",
     "wiz.build.fail.sign": "سرور روشن است. فایل رله ساخته نشد.",
+    "wiz.build.fail.keys_changed": "سرور با کلید دیگری جواب داد، برای همین فایل رله ساخته نشد.",
     "wiz.build.fail.share": "رله‌تان کار می‌کند. فایل همگانی ساخته نشد.",
     "wiz.build.retry": "تلاش دوباره",
     "wiz.build.back_to_plan": "برگشت به اندازه",

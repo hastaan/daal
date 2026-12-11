@@ -2669,7 +2669,11 @@ fn carriers_of(
     let now = (ctx.clock)();
     let refresh = refresh_carrier(&polled, &facts, publish_uploads(&eps, &row.freshness_pack_url), |u| {
         // The update is out at `u` only while the document of its last
-        // upload lives (S-1): nothing uploads again by itself.
+        // good upload lives (S-1). The app-open pass sends again before
+        // that while an address is kept (PACK-Q4-RESEND), and re-signs a
+        // day-old note (LAD-5); a failure of either leaves a good upload
+        // that still lives as it was (freshness::keeps_good_upload), so
+        // the row read here is the last good one until a send by hand.
         !sha.is_empty()
             && eps.iter().any(|e| {
                 e.public_base_url == u
