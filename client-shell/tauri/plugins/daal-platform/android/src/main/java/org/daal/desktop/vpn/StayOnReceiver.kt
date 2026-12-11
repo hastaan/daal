@@ -36,9 +36,9 @@ class StayOnReceiver : BroadcastReceiver() {
     when (act) {
       StayOn.Act.START -> if (!StayOnStore.startRestore(context)) {
         act = StayOn.afterStartRefused(noted)
-        if (act == StayOn.Act.NOTIFY) StayOnStore.notifyOff(context)
+        if (act == StayOn.Act.NOTIFY) StayOnStore.notifyOff(context, StayOn.offTap(consent, startRefused = true))
       }
-      StayOn.Act.NOTIFY -> StayOnStore.notifyOff(context)
+      StayOn.Act.NOTIFY -> StayOnStore.notifyOff(context, StayOn.offTap(consent, startRefused = false))
       else -> {}
     }
     Log.i(TAG, "$what: running=$running consent=$consent act=$act")

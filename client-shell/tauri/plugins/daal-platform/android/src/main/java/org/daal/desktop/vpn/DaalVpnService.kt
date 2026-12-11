@@ -392,7 +392,11 @@ class DaalVpnService : VpnService() {
         val after = StayOn.afterDown(origin, verdict, before)
         val noted = StayOnStore.noted(this)
         if (after != before) StayOnStore.setWanted(this, after)
-        if (StayOn.noteAfterDown(origin, before, after, noted)) StayOnStore.notifyOff(this)
+        // The wish ended on a verdict that cannot pass: a tap that
+        // connects would fail the same way, so it opens Daal.
+        if (StayOn.noteAfterDown(origin, before, after, noted)) {
+          StayOnStore.notifyOff(this, StayOn.offTap(consent = true, startRefused = false))
+        }
         Log.i(TAG, "stay on: origin=$origin verdict=${verdict ?: "-"} wanted=$before->$after")
       }
       else -> {}

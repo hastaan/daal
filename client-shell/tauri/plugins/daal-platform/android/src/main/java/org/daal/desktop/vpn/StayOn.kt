@@ -24,13 +24,16 @@ import org.daal.desktop.vpn.StartSequence.Origin
  *    kill this exists for.
  *  - A start that ends with nothing connected clears it when a person
  *    asked (they saw it fail, and nothing should take the phone over
- *    later without them) and when the engine's verdict says trying
- *    again cannot help. Any other start by the system or a restore
- *    keeps the phone closed and keeps trying, as an in-session
- *    reconnect does (owner decision, 2026-12-11).
+ *    later without them) and when a first start by the system or a
+ *    restore gets a verdict that says trying again cannot help. Any
+ *    other start by the system or a restore keeps the phone closed and
+ *    keeps trying, as an in-session reconnect does whatever the verdict
+ *    (owner decision, 2026-12-11).
  *  - When Android refuses to let the job start the service in the
  *    background (Android 12 and later), one quiet notification says
- *    Daal is off; its tap starts the service.
+ *    Daal is off; its tap starts the service. When a tap could not
+ *    connect (no VPN permission, or a verdict that cannot pass) the
+ *    notification only says Daal is off, and its tap opens Daal.
  */
 object StayOn {
 
@@ -59,9 +62,14 @@ object StayOn {
   /**
    * The automatic connect's verdicts (core/abi/connect_auto_verdict.go)
    * after which searching again cannot help: nothing is imported, every
-   * file needs replacing, the build cannot tunnel, the route list cannot
-   * be read. Anything else (a network that is down, a relay that does
-   * not answer, everything cooling down) can pass.
+   * file needs replacing, the build cannot tunnel. Anything else (a
+   * network that is down, a relay that does not answer, everything
+   * cooling down) can pass. "store_unreadable" is not here: a store that
+   * is locked or busy for a moment says nothing about what the person
+   * holds, so the start holds and tries again.
+   *
+   * Only a first start by the system or a restore acts on this list; a
+   * reconnect during a session holds whatever the verdict.
    */
   val GIVE_UP_VERDICTS: Set<String> = setOf(
     "no_routes",
@@ -69,7 +77,6 @@ object StayOn {
     "all_expired_or_revoked",
     "none_usable",
     "no_data_plane",
-    "store_unreadable",
   )
 
   fun givesUp(verdict: String): Boolean = verdict in GIVE_UP_VERDICTS
@@ -114,6 +121,25 @@ object StayOn {
 
   /** Android refused the start (background limits): tell once. */
   fun afterStartRefused(noted: Boolean): Act = if (noted) Act.NOTHING else Act.NOTIFY
+
+  /** What a tap on the "off" notification does. */
+  enum class Tap {
+    /** Start the service straight away ("Off. Tap to connect."). */
+    CONNECT,
+
+    /** Open Daal ("Off."): consent can be asked there, and the reason shows. */
+    OPEN_APP,
+  }
+
+  /**
+   * A tap may connect at once only when that can work: Android refused a
+   * background start while the VPN permission is still granted. With no
+   * consent the start would fail without asking for it, and after a
+   * verdict that cannot pass ([startRefused] false) it would fail the
+   * same way; both open Daal instead.
+   */
+  fun offTap(consent: Boolean, startRefused: Boolean): Tap =
+    if (consent && startRefused) Tap.CONNECT else Tap.OPEN_APP
 
   /** DaalCoreBridge.ensureEngine's answer. */
   enum class Boot { READY, NOT_STARTED, UNAVAILABLE }

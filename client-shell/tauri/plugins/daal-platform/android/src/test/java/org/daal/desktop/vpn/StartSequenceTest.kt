@@ -688,11 +688,31 @@ class StartSequenceTest {
   }
 
   @Test
-  fun aReconnectWithAVerdictThatCannotPassLetsGo() {
-    // Holding for ever on "every file needs replacing" helps nobody.
-    val f = holding(Fake(autoOrder = four, autoGivesUpAtOnce = true, autoVerdict = "all_need_new_file"))
-    assertEquals(Outcome.DOWN, StartSequence(f).runAuto(reconnect = true))
-    assertFalse(f.tun)
+  fun aReconnectHoldsWhateverTheVerdict() {
+    // During a session the person was connected and is not watching:
+    // letting go would put their traffic on the open network without a
+    // word, whatever the engine says. Only Disconnect ends it.
+    for (v in listOf("all_need_new_file", "no_routes", "store_unreadable")) {
+      for (origin in StartSequence.Origin.values()) {
+        val f = holding(Fake(autoOrder = four, autoGivesUpAtOnce = true, autoVerdict = v))
+        val seq = StartSequence(f)
+        assertEquals("$v $origin", Outcome.HOLDING, seq.runAuto(reconnect = true, origin = origin))
+        assertTrue("$v $origin", f.tun)
+        assertFalse("$v $origin", f.did("teardown"))
+        assertEquals("$v $origin", null, seq.downVerdict)
+      }
+    }
+  }
+
+  @Test
+  fun aRestoreWhoseStoreIsBusyHoldsAndTriesAgain() {
+    // A store that is locked or busy says nothing about what the person
+    // holds: it must not end the wish to be connected.
+    val f = Fake(autoOrder = four, autoGivesUpAtOnce = true, autoVerdict = "store_unreadable")
+    val seq = StartSequence(f)
+    assertEquals(Outcome.HOLDING, seq.runAuto(origin = StartSequence.Origin.RESTORE))
+    assertTrue(f.tun)
+    assertEquals(null, seq.downVerdict)
   }
 
   @Test

@@ -33,3 +33,4 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 ## Wave 7, lane L1 (Android strings, not the catalogs)
 
 - daal_vpn_note_off (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Android stopped Daal and it could not start again; English "Off. Tap to connect.", written without an imperative)
+- daal_vpn_note_off_open (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Daal is off and a tap opens the app instead of connecting: no VPN permission, or nothing to connect with; English "Off.")

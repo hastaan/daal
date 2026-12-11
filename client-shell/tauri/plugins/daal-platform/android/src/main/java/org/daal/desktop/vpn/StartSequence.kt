@@ -249,9 +249,10 @@ class StartSequence(private val host: Host) {
    * @param origin who asked (F17). A start by the system or a restore
    *   that finds no route keeps the TUN closed and is retried, like a
    *   [reconnect]: nobody is watching, and letting go would put the
-   *   phone's traffic on the open network without a word. A verdict
-   *   after which searching cannot help (StayOn.givesUp) lets go in
-   *   every case.
+   *   phone's traffic on the open network without a word. On such a
+   *   first start, a verdict after which searching cannot help
+   *   (StayOn.givesUp) lets go; a [reconnect] holds whatever the
+   *   verdict.
    */
   fun runAuto(reconnect: Boolean = false, origin: Origin = Origin.PERSON): Outcome {
     downVerdict = null
@@ -365,7 +366,13 @@ class StartSequence(private val host: Host) {
     }
     // Nothing is connected. The verdict is what the person is told.
     host.note(SwitchPolicy.describeAutoFailure(null, verdict))
-    if ((reconnect || origin != Origin.PERSON) && res != null && !StayOn.givesUp(verdict)) {
+    // A reconnect holds whatever the verdict, as it always did: the
+    // person was connected and nobody is watching. A first start by the
+    // system or a restore holds too, unless the verdict says searching
+    // again cannot help (StayOn.givesUp): then it lets go, the wish
+    // ends and the person is told once (owner decision, 2026-12-11).
+    val holds = res != null && (reconnect || (origin != Origin.PERSON && !StayOn.givesUp(verdict)))
+    if (holds) {
       host.hold(verdict)
       host.log("auto: still no route; keeping the TUN closed and trying again later")
       return Outcome.HOLDING

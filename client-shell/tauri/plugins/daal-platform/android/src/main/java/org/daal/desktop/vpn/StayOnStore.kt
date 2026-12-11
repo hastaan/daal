@@ -125,11 +125,13 @@ object StayOnStore {
 
   /**
    * One quiet notification, on the VPN notification's own low-importance
-   * channel and with its title: Daal is off, and a tap connects. A tap
-   * on a notification may start a foreground service, which the job
-   * may not.
+   * channel and with its title: Daal is off. [tap] says what a tap does
+   * (StayOn.offTap): start the service ("Off. Tap to connect."; a tap on
+   * a notification may start a foreground service, which the job may
+   * not), or open Daal ("Off."), where the VPN permission can be asked
+   * and the reason shows.
    */
-  fun notifyOff(ctx: Context) {
+  fun notifyOff(ctx: Context, tap: StayOn.Tap) {
     try {
       val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -143,24 +145,31 @@ object StayOnStore {
         ch.description = ctx.getString(R.string.daal_vpn_channel_description)
         nm.createNotificationChannel(ch)
       }
-      val start = Intent(ctx, DaalVpnService::class.java).setAction(DaalVpnService.ACTION_START)
       val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-      val tap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        PendingIntent.getForegroundService(ctx, 1, start, flags)
+      val connects = tap == StayOn.Tap.CONNECT
+      val pi = if (connects) {
+        val start = Intent(ctx, DaalVpnService::class.java).setAction(DaalVpnService.ACTION_START)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          PendingIntent.getForegroundService(ctx, 1, start, flags)
+        } else {
+          PendingIntent.getService(ctx, 1, start, flags)
+        }
       } else {
-        PendingIntent.getService(ctx, 1, start, flags)
+        ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+          ?.let { PendingIntent.getActivity(ctx, 2, it, flags) }
       }
+      val text = ctx.getString(if (connects) R.string.daal_vpn_note_off else R.string.daal_vpn_note_off_open)
       val n = NotificationCompat.Builder(ctx, DaalVpnService.CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_lock_lock)
         .setContentTitle(ctx.getString(R.string.daal_vpn_title))
-        .setContentText(ctx.getString(R.string.daal_vpn_note_off))
-        .setContentIntent(tap)
+        .setContentText(text)
+        .setContentIntent(pi)
         .setAutoCancel(true)
         .setOnlyAlertOnce(true)
         .build()
       nm.notify(OFF_NOTE_ID, n)
       setNoted(ctx, true)
-      Log.i(TAG, "off note shown")
+      Log.i(TAG, "off note shown tap=${if (connects) "connect" else "open"}")
     } catch (t: Throwable) {
       // POST_NOTIFICATIONS not granted (Android 13+), among others.
       Log.w(TAG, "off note not shown: ${t.javaClass.simpleName}")

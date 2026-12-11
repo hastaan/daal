@@ -31,11 +31,11 @@ class StayOnTest {
 
   @Test
   fun theVerdictsAfterWhichSearchingCannotHelp() {
-    for (v in listOf("no_routes", "all_need_new_file", "all_expired_or_revoked", "none_usable", "no_data_plane", "store_unreadable")) {
+    for (v in listOf("no_routes", "all_need_new_file", "all_expired_or_revoked", "none_usable", "no_data_plane")) {
       assertTrue(v, StayOn.givesUp(v))
     }
     for (v in listOf("network_down", "relay_unreachable", "all_failed", "all_cooling_down", "udp_blocked_here",
-      "name_blocked", "address_blocked", "cancelled", "looking_for_address", "auto_unavailable", "", "something_new")) {
+      "name_blocked", "address_blocked", "cancelled", "looking_for_address", "auto_unavailable", "store_unreadable", "", "something_new")) {
       assertFalse(v, StayOn.givesUp(v))
     }
   }
@@ -80,6 +80,17 @@ class StayOnTest {
   fun aRefusedStartIsToldOnce() {
     assertEquals(Act.NOTIFY, StayOn.afterStartRefused(noted = false))
     assertEquals(Act.NOTHING, StayOn.afterStartRefused(noted = true))
+  }
+
+  @Test
+  fun theOffNotesTapConnectsOnlyWhenThatCanWork() {
+    // Android refused a background start and the VPN permission holds.
+    assertEquals(StayOn.Tap.CONNECT, StayOn.offTap(consent = true, startRefused = true))
+    // No permission: a start would fail without asking for it.
+    assertEquals(StayOn.Tap.OPEN_APP, StayOn.offTap(consent = false, startRefused = false))
+    assertEquals(StayOn.Tap.OPEN_APP, StayOn.offTap(consent = false, startRefused = true))
+    // A verdict that cannot pass: a start would fail the same way.
+    assertEquals(StayOn.Tap.OPEN_APP, StayOn.offTap(consent = true, startRefused = false))
   }
 
   @Test

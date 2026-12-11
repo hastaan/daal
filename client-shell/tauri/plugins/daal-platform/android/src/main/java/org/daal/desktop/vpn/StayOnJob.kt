@@ -35,10 +35,11 @@ class StayOnJob : JobService() {
     var outcome = act
     when (act) {
       StayOn.Act.CANCEL -> StayOnStore.cancelWatchdog(this)
-      StayOn.Act.NOTIFY -> StayOnStore.notifyOff(this)
+      // No VPN permission: a tap must open Daal, where it can be asked.
+      StayOn.Act.NOTIFY -> StayOnStore.notifyOff(this, StayOn.offTap(consent, startRefused = false))
       StayOn.Act.START -> if (!StayOnStore.startRestore(this)) {
         outcome = StayOn.afterStartRefused(noted)
-        if (outcome == StayOn.Act.NOTIFY) StayOnStore.notifyOff(this)
+        if (outcome == StayOn.Act.NOTIFY) StayOnStore.notifyOff(this, StayOn.offTap(consent, startRefused = true))
       }
       StayOn.Act.NOTHING -> {}
     }
