@@ -275,10 +275,15 @@ func TestWordlistChecksAreKeptBesideTheLists(t *testing.T) {
 		}
 	}
 	// The kept lists pass their own checks. Skipped where there is no
-	// python3; --no-dict keeps the English check off the machine's own
-	// dictionary files, so the answer is the same everywhere.
+	// python3, except under CI, where a skip would hide that the sound
+	// checks never ran (WORDS-CHECK-SKIP); --no-dict keeps the English
+	// check off the machine's own dictionary files, so the answer is the
+	// same everywhere.
 	py, err := exec.LookPath("python3")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("python3 not found: the word-list checks cannot run, and CI must run them")
+		}
 		t.Skip("python3 not found")
 	}
 	for _, args := range [][]string{
