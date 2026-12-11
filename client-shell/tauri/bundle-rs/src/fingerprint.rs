@@ -54,21 +54,30 @@ pub struct RenderedFingerprint {
 /// Render a fingerprint into hex + EN words + FA words + a deterministic
 /// visual SVG, byte-identical to `bundle.RenderFingerprint`. Product code
 /// wants [`render_fingerprint_with_check_words`], which uses the real lists.
+///
+/// `None` unless both lists hold exactly 2048 words, as Go refuses them
+/// (FP-RENDER-ANYLEN): a list of another length gives words that carry
+/// fewer bits, and it is never wrapped round.
 pub fn render_fingerprint(
     fp: &Fingerprint,
     en_wordlist: &[&str],
     fa_wordlist: &[&str],
-) -> RenderedFingerprint {
+) -> Option<RenderedFingerprint> {
+    if en_wordlist.len() != crate::checkwords::LIST_SIZE
+        || fa_wordlist.len() != crate::checkwords::LIST_SIZE
+    {
+        return None;
+    }
     let bytes = fp.bytes();
     let en = render_words(bytes, en_wordlist);
     let fa = render_words(bytes, fa_wordlist);
     let visual = render_visual(bytes);
-    RenderedFingerprint {
+    Some(RenderedFingerprint {
         hex: fp.hex(),
         en,
         fa,
         visual_data_uri: visual,
-    }
+    })
 }
 
 /// Render with the real 2048-word lists of `crate::checkwords`. The words
@@ -86,14 +95,14 @@ pub fn render_fingerprint_with_check_words(fp: &Fingerprint) -> RenderedFingerpr
 }
 
 fn render_words(bytes: &[u8; 32], words: &[&str]) -> String {
-    if words.is_empty() {
+    // The rule of specs/fingerprint-rendering-v1.md, shared with Go. The
+    // caller has checked the list is 2048 long, so every 11-bit index
+    // names a word; anything else gives no words rather than wrapped ones.
+    if words.len() != crate::checkwords::LIST_SIZE {
         return String::new();
     }
-    // The rule of specs/fingerprint-rendering-v1.md, shared with Go. With
-    // a 2048-word list the modulo does nothing; it is kept for callers
-    // that pass short test lists.
     let indexes = crate::checkwords::indexes(bytes);
-    let parts: Vec<&str> = indexes.iter().map(|i| words[i % words.len()]).collect();
+    let parts: Vec<&str> = indexes.iter().map(|&i| words[i]).collect();
     parts.join("-")
 }
 
@@ -128,17 +137,48 @@ pub fn sha256_hex(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    fn real_lists() -> (&'static [&'static str], &'static [&'static str]) {
+        (
+            crate::checkwords::english().expect("embedded English list"),
+            crate::checkwords::persian().expect("embedded Persian list"),
+        )
+    }
+
+    // On the real lists (FP-RENDER-ANYLEN: this test used 4-word lists,
+    // which kept a modulo alive in the renderer).
     #[test]
     fn deterministic() {
         let fp = Fingerprint::from_bytes([7u8; 32]);
-        let en = ["alpha", "bravo", "charlie", "delta"];
-        let fa = ["یک", "دو", "سه", "چهار"];
-        let a = render_fingerprint(&fp, &en, &fa);
-        let b = render_fingerprint(&fp, &en, &fa);
+        let (en, fa) = real_lists();
+        let a = render_fingerprint(&fp, en, fa).expect("2048-word lists render");
+        let b = render_fingerprint(&fp, en, fa).expect("2048-word lists render");
         assert_eq!(a.hex, b.hex);
         assert_eq!(a.en, b.en);
         assert_eq!(a.fa, b.fa);
         assert_eq!(a.visual_data_uri, b.visual_data_uri);
-        assert!(!a.hex.is_empty() && !a.en.is_empty() && !a.fa.is_empty());
+        assert_eq!(a.en.split('-').count(), crate::checkwords::WORD_COUNT);
+        assert_eq!(a.fa.split('-').count(), crate::checkwords::WORD_COUNT);
+        // The same words as the product path.
+        let c = render_fingerprint_with_check_words(&fp);
+        assert_eq!((a.en, a.fa), (c.en, c.fa));
+    }
+
+    #[test]
+    fn fingerprint_refuses_a_list_that_is_not_2048_long() {
+        let fp = Fingerprint::from_bytes([7u8; 32]);
+        let (en, fa) = real_lists();
+        let short = ["alpha", "bravo", "charlie", "delta"];
+        let mut long: Vec<&str> = en.to_vec();
+        long.push("extra");
+        assert!(
+            render_fingerprint(&fp, &short, fa).is_none(),
+            "short English"
+        );
+        assert!(
+            render_fingerprint(&fp, en, &short).is_none(),
+            "short Persian"
+        );
+        assert!(render_fingerprint(&fp, &long, fa).is_none(), "long English");
+        assert!(render_fingerprint(&fp, &[], &[]).is_none(), "empty lists");
     }
 }
