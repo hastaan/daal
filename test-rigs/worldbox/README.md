@@ -1273,6 +1273,15 @@ The one exception is a box set up on purpose with the old template
 
 ## Known gaps (next)
 
+* **No systemd-networkd on the box** (F18): the systemctl shim runs no
+  networkd, so nothing here drops a bound address the way a networkd
+  restart does on a relay, and the keep rule (`60-daal-keep-bound.conf`)
+  is never read. The keep loop and `/identity`'s `bound_addresses` are
+  unit-tested in `cmd/daal-relay-mgmt`; the networkd half is proven by
+  `test-rigs/networkd-keep-vm` (a local KVM VM on the Ubuntu image),
+  which stands in for a world here. A `standby-dead` op (delete the
+  address in the box, expect it back within 40 s) is the next rig wave's.
+
 * **Censor fidelity**: the scenario library models techniques, not
   classifiers — see "Fidelity" under contract (b). Not built: residual
   3-tuple blocking after a trigger, on-path (racing) injection, QUIC
