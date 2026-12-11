@@ -80,16 +80,27 @@ fn staging_dir_of(app: &AppHandle) -> PathBuf {
 }
 
 /// Called once from the app's setup: remembers the app handle (for the
-/// event) and removes files staged by an earlier run. Anything in the
-/// directory at launch was handed to a page that is gone; this run has
-/// staged nothing yet, because nothing is staged before the page asks.
+/// event) and removes files staged by an earlier run, in every folder a
+/// page may release from (`opened/`, `sbpx/`, `picked/`): the last two
+/// hold a person's connection secrets too, one of them in plain, and a
+/// crash or a closed app left them behind (PICKED-LAUNCH-SWEEP).
+/// Anything there at launch was handed to a page that is gone; this run
+/// has staged nothing yet, because nothing is staged before the page
+/// asks.
 pub fn install(app: &AppHandle) {
     #[cfg(target_os = "android")]
     {
         let _ = APP.set(app.clone());
     }
-    let dir = opened_dir(&staging_dir_of(app));
-    clear_dir(&dir);
+    clear_staged(&staging_dir_of(app));
+}
+
+/// Empty every folder of [`releasable_dirs`]. Only files directly inside
+/// them; a link is removed as a link.
+fn clear_staged(staging_dir: &Path) {
+    for dir in releasable_dirs(staging_dir) {
+        clear_dir(&dir);
+    }
 }
 
 fn clear_dir(dir: &Path) {
@@ -580,6 +591,28 @@ mod tests {
         clear_dir(&dir);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         clear_dir(&d.path().join("missing"));
+    }
+
+    /// PICKED-LAUNCH-SWEEP: launch empties `sbpx/` and `picked/` as well
+    /// as `opened/`, and touches no other staging folder.
+    #[test]
+    fn launch_clears_the_unsealed_and_picked_copies_too() {
+        let d = tmp();
+        for sub in ["opened", "sbpx", "picked"] {
+            let dir = d.path().join(sub);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a1b2.sbp"), b"plain route secrets").unwrap();
+        }
+        let other = d.path().join("journal");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("1.json"), b"x").unwrap();
+        clear_staged(d.path());
+        for sub in ["opened", "sbpx", "picked"] {
+            assert_eq!(std::fs::read_dir(d.path().join(sub)).unwrap().count(), 0, "{sub}");
+        }
+        assert!(other.join("1.json").exists(), "another staging folder is left alone");
+        // Folders that were never made are not an error.
+        clear_staged(&d.path().join("missing"));
     }
 
     #[test]

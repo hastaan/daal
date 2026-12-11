@@ -86,6 +86,20 @@ pub struct VpnStatusResponse {
     /// older service.
     #[serde(default)]
     pub running: bool,
+    /// Android 10 and later, while the service is up: whether Daal is
+    /// the phone's Always-on VPN (`VpnService.isAlwaysOn`). Absent on
+    /// older Android, on desktop and when the service is not running.
+    /// Without this field serde would drop what Kotlin sends (F17-D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always_on: Option<bool>,
+}
+
+/// What the Kotlin `openVpnSettings` / `openBatterySettings` commands
+/// answer: whether a settings screen was opened.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenedResponse {
+    #[serde(default)]
+    pub opened: bool,
 }
 
 /// Arguments of the Kotlin `secureScreen` command (PB-20): `on` while a

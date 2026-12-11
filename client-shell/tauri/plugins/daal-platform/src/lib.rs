@@ -28,7 +28,9 @@
 //! test's start facts and its watch; `None` on desktop) and
 //! `PlatformHandle::clipboard_read()` / `clipboard_write(text)` (Paste
 //! and Copy, which the Android web view's own clipboard refuses; `None`
-//! / `false` on desktop, where the page's clipboard works).
+//! / `false` on desktop, where the page's clipboard works), and
+//! `open_vpn_settings()` / `open_battery_settings()` (F17-D: Always-on
+//! VPN and the battery exemption; `false` on desktop).
 
 use tauri::{
     plugin::{Builder, TauriPlugin},
@@ -93,6 +95,16 @@ impl<R: Runtime> PlatformHandle<R> {
     pub fn secure_screen(&self, on: bool) -> Result<()> {
         self.inner.secure_screen(on).map(|_| ())
     }
+    /// F17-D: open the system's VPN settings (Always-on VPN). True once
+    /// a settings screen was opened.
+    pub fn open_vpn_settings(&self) -> Result<bool> {
+        self.inner.open_vpn_settings().map(|r| r.opened)
+    }
+    /// F17-D: ask Android to leave Daal out of battery optimisation (or
+    /// open the battery settings). True once a screen was opened.
+    pub fn open_battery_settings(&self) -> Result<bool> {
+        self.inner.open_battery_settings().map(|r| r.opened)
+    }
     /// Paste: the clipboard's text, `Some("")` when there is none. The
     /// text may be a key: never logged.
     pub fn clipboard_read(&self) -> Result<Option<String>> {
@@ -147,11 +159,20 @@ impl<R: Runtime> PlatformHandle<R> {
             auto: false,
             holding: false,
             running: false,
+            always_on: None,
         })
     }
     /// PB-20: the desktop window has no capture flag; nothing to do.
     pub fn secure_screen(&self, _on: bool) -> Result<()> {
         Ok(())
+    }
+    /// F17-D: desktop has no Always-on VPN setting; nothing opened.
+    pub fn open_vpn_settings(&self) -> Result<bool> {
+        Ok(false)
+    }
+    /// F17-D: desktop has no battery optimisation; nothing opened.
+    pub fn open_battery_settings(&self) -> Result<bool> {
+        Ok(false)
     }
     /// Desktop: the page's own clipboard works; `None` says so and the
     /// page reads it itself.

@@ -378,14 +378,40 @@ fn default_state_dir() -> PathBuf {
     std::env::temp_dir().join("daal")
 }
 
-/// One of the app's own directories from Android (`getFilesDir`,
-/// `getCacheDir`), or None when the context or the call is unavailable.
+/// The app's files and cache directories as handed over by Kotlin
+/// (`DaalCoreBridge.ensureEngine`) or read from the activity's context
+/// in `run()`. Set once; the first value wins, so both paths agree.
 #[cfg(target_os = "android")]
-fn android_app_dir(method: &str) -> Option<PathBuf> {
-    let ctx = ndk_context::android_context();
+static APP_DIRS: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+
+/// The activity's Android context, or None when there is none: tao sets
+/// it in the activity's create and releases it in its destroy, and a
+/// process started by the VPN service (F17) never has one.
+/// `ndk_context::android_context()` panics then, so it is asked under
+/// `catch_unwind`.
+#[cfg(target_os = "android")]
+fn live_android_context() -> Option<ndk_context::AndroidContext> {
+    let ctx = std::panic::catch_unwind(ndk_context::android_context).ok()?;
     if ctx.vm().is_null() || ctx.context().is_null() {
         return None;
     }
+    Some(ctx)
+}
+
+/// One of the app's own directories from Android (`getFilesDir`,
+/// `getCacheDir`), or None when the context or the call is unavailable.
+/// The directories Kotlin handed over come first: a process started by
+/// the VPN service has no activity context to ask.
+#[cfg(target_os = "android")]
+fn android_app_dir(method: &str) -> Option<PathBuf> {
+    if let Some((files, cache)) = APP_DIRS.get() {
+        match method {
+            "getFilesDir" => return Some(files.clone()),
+            "getCacheDir" => return Some(cache.clone()),
+            _ => {}
+        }
+    }
+    let ctx = live_android_context()?;
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let context = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
@@ -1885,6 +1911,36 @@ async fn platform_secure_screen(app: tauri::AppHandle, on: bool) -> Result<(), S
         })
         .await
         .map_err(|e| format!("platform_secure_screen: {e}"))?
+    }.await)
+}
+
+/// F17-D: open the phone's VPN settings, where Daal can be made the
+/// Always-on VPN. True once a settings screen was opened; false on
+/// desktop.
+#[tauri::command]
+async fn platform_open_vpn_settings(app: tauri::AppHandle) -> Result<bool, String> {
+    cmdlog::result("platform_open_vpn_settings", async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            use tauri_plugin_daal_platform::PlatformExt;
+            app.platform().open_vpn_settings().map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("platform_open_vpn_settings: {e}"))?
+    }.await)
+}
+
+/// F17-D (owner, 2026-12-11): ask Android to leave Daal out of battery
+/// optimisation, so the watchdog job may restart the tunnel after a
+/// kill. True once a screen was opened; false on desktop.
+#[tauri::command]
+async fn platform_open_battery_settings(app: tauri::AppHandle) -> Result<bool, String> {
+    cmdlog::result("platform_open_battery_settings", async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            use tauri_plugin_daal_platform::PlatformExt;
+            app.platform().open_battery_settings().map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("platform_open_battery_settings: {e}"))?
     }.await)
 }
 
@@ -4125,9 +4181,8 @@ fn share_path(path: &str, mime: &str, chooser_title: &str) -> Result<String, Str
 /// de-duplicated name ("x (1).daalbackup") when the one asked for is
 /// taken, and the screen must name the file that is there. Android goes
 /// through the plugin's `DownloadsSaver.save` (which reads the stored
-/// name back), falling back to the older `MainActivity.saveToDownloads`
-/// (requested name only) if that class is missing. Desktop: copies into
-/// the home Downloads dir under the requested name.
+/// name back). Desktop: copies into the home Downloads dir under the
+/// requested name.
 fn save_path_to_downloads(src: &str, display_name: &str) -> Result<String, String> {
     if !std::path::Path::new(src).exists() {
         return Err(format!("file not found: {src}"));
@@ -4170,24 +4225,12 @@ fn save_path_to_downloads(src: &str, display_name: &str) -> Result<String, Strin
                         }
                     }
                 }
-                Err(_) => {
-                    // An app built before PB-3: the older entry point.
+                Err(e) => {
+                    // The plugin's DownloadsSaver ships in the same APK as
+                    // this code. The older MainActivity.saveToDownloads
+                    // fallback is gone (RG-13).
                     let _ = env.exception_clear();
-                    let class = crate::jni_class::app_class(&mut env, "org/daal/desktop/MainActivity")?;
-                    let ok: bool = env
-                        .call_static_method(
-                            &class,
-                            "saveToDownloads",
-                            "(Ljava/lang/String;Ljava/lang/String;)Z",
-                            &[JValue::Object(&j_src), JValue::Object(&j_name)],
-                        )
-                        .and_then(|v| v.z())
-                        .map_err(|e| format!("call saveToDownloads: {e}"))?;
-                    if ok {
-                        Ok(display_name.to_string())
-                    } else {
-                        Err("could not write to Downloads".into())
-                    }
+                    Err(e)
                 }
             };
         drop(env);
@@ -4413,13 +4456,20 @@ pub fn run() {
             android_logger::Config::default().with_max_level(log::LevelFilter::Info),
         );
     }
+    // The activity's directories, so a later ensureEngine from the VPN
+    // service (which passes its own) agrees with this start.
     #[cfg(target_os = "android")]
-    ensure_android_temp_dir();
-    let state_dir = default_state_dir();
-    std::fs::create_dir_all(&state_dir).ok();
-
-    let lib_path = locate_engine_lib(&state_dir)
-        .expect("could not find libdaalcore — set $DAAL_ENGINE_LIB or install the engine library");
+    if APP_DIRS.get().is_none() {
+        if let (Some(files), Some(cache)) = (android_app_dir("getFilesDir"), android_app_dir("getCacheDir")) {
+            let _ = APP_DIRS.set((files, cache));
+        }
+    }
+    // F17 / PA-26: the engine is loaded and started once per process.
+    // Tauri runs `run()` again every time the activity is created, and
+    // the VPN service may have started the engine already
+    // (DaalCoreBridge.ensureEngine); a second create reuses that engine
+    // and its Core, the one carrying the tunnel. See `ensure_engine`.
+    //
     // `Engine::load` resolves ~50 symbols up front, so the usual way it
     // fails is not "no library" but "library older than this shell" —
     // `libdaalcore` is a build artifact and the one under `resources/`
@@ -4428,12 +4478,11 @@ pub fn run() {
     // path and the missing symbol: the fix is always to rebuild the
     // engine (`go build -buildmode=c-shared -tags cshared
     // ./cmd/libdaalcore` from `core/`) into that directory.
-    let engine = Engine::load(&lib_path).unwrap_or_else(|e| {
+    let (engine, state_dir) = ensure_engine().unwrap_or_else(|e| {
         panic!(
-            "engine load failed for {}: {e}\n\
-             the engine library is out of date or corrupt — rebuild it into that path with:\n\
-             (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared -o <path> ./cmd/libdaalcore)",
-            lib_path.display()
+            "{e}\n\
+             the engine library is missing, out of date or corrupt — rebuild it into that path with:\n\
+             (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared -o <path> ./cmd/libdaalcore)"
         )
     });
     // The engine failing to start must not take the app with it. This
@@ -4447,21 +4496,10 @@ pub fn run() {
     // `engine_unavailable: …` (see `Engine::ensure_ready`: nothing
     // reaches the uninitialised library, which would abort the process)
     // and `engine_status` / `version_info` saying why. The publisher
-    // side does not need the engine and keeps working.
-    if let Err(e) = engine.init(&state_dir, "warn") {
-        log::error!(
-            "engine did not start ({e}); the app stays open without it: {}",
-            engine.unavailable_reason().unwrap_or_default()
-        );
-    }
-
-    // Phase 45 — publish a global Arc<Engine> so the Android JNI bridge
-    // (Java_org_daal_desktop_platform_DaalCoreBridge_*) can reach the
-    // engine symbols without piping through AppState (no AppHandle in a
-    // JNI extern "system" function).
-    #[cfg(target_os = "android")]
-    {
-        let _ = ENGINE_FOR_JNI.set(engine.clone());
+    // side does not need the engine and keeps working. The next
+    // ensure_engine (a Connect from the VPN service) tries init again.
+    if let Some(why) = engine.unavailable_reason() {
+        log::error!("engine did not start; the app stays open without it: {why}");
     }
 
     let app_state = AppState::new(engine, state_dir.clone());
@@ -4559,6 +4597,8 @@ pub fn run() {
             wizard_restore_answer,
             wizard_relay_only_revoke,
             platform_secure_screen,
+            platform_open_vpn_settings,
+            platform_open_battery_settings,
             platform_clipboard_read,
             platform_clipboard_write,
             wizard_provision_run,
@@ -4878,6 +4918,7 @@ pub fn run() {
 //   clearRoute(): Int
 //   setTunnelRefresh(enabled: Boolean): Int
 //   schedulerTick(): Int
+//   ensureEngine(filesDir: String, cacheDir: String): Int
 //   engineState(): String?
 //   routePrecheck(routeId: String): String?
 //   connectAuto(): String?
@@ -4886,18 +4927,44 @@ pub fn run() {
 //
 // We implement each as `Java_org_daal_desktop_platform_DaalCoreBridge_<name>`
 // (Kotlin's class-mangling rule for object companions), reach the
-// engine through ENGINE_FOR_JNI (a OnceLock populated during Tauri
-// app startup), and translate the result into a JNI-friendly jint.
+// engine through ENGINE (a BootCell filled by the activity's run() or by
+// ensureEngine from the VPN service), and translate the result into a
+// JNI-friendly jint.
 //
 // The protect callback installs a C trampoline that, when called by
-// the engine driver, takes the fd, locates the active JavaVM via
-// ndk_context, and calls `DaalCoreBridge.invokeProtect(fd: Int): Boolean`
+// the engine driver, takes the fd, uses the JavaVM cached when Java
+// called in (never ndk_context, which is gone once the activity is
+// destroyed), and calls `DaalCoreBridge.invokeProtect(fd: Int): Boolean`
 // — which routes to `VpnService.protect()` because DaalVpnService set
 // `DaalCoreBridge.protectImpl = { fd -> protect(fd) }` before any
 // upstream socket existed.
 
-#[cfg(target_os = "android")]
-static ENGINE_FOR_JNI: std::sync::OnceLock<Arc<Engine>> = std::sync::OnceLock::new();
+/// The one engine of this process (F17): loaded and started by
+/// whichever comes first, the activity's `run()` or the VPN service's
+/// `DaalCoreBridge.ensureEngine`, and read lock-free by every JNI call.
+static ENGINE: daal_desktop_core::engine_boot::BootCell<Engine> = daal_desktop_core::engine_boot::BootCell::new();
+
+/// Load the engine library and start the engine, unless this process
+/// has already (see `daal_desktop_core::engine_boot::BootCell`). The
+/// state directory is chosen once, on the first call. A load error is
+/// returned and tried again by the next caller; an init error is
+/// logged and leaves the engine loaded but not ready (its
+/// `unavailable_reason` says why).
+fn ensure_engine() -> Result<(Arc<Engine>, PathBuf), String> {
+    ENGINE.ensure(
+        || {
+            #[cfg(target_os = "android")]
+            ensure_android_temp_dir();
+            default_state_dir()
+        },
+        |dir: &std::path::Path| {
+            let lib_path = locate_engine_lib(&dir.to_path_buf()).ok_or_else(|| {
+                "could not find libdaalcore — set $DAAL_ENGINE_LIB or install the engine library".to_string()
+            })?;
+            Engine::load(&lib_path).map_err(|e| format!("engine load failed for {}: {e}", lib_path.display()))
+        },
+    )
+}
 
 #[cfg(target_os = "android")]
 mod jni_bridge {
@@ -4911,11 +4978,34 @@ mod jni_bridge {
     use daal_desktop_core::engine::Engine;
 
     fn engine() -> Option<Arc<Engine>> {
-        super::ENGINE_FOR_JNI.get().cloned()
+        super::ENGINE.get()
     }
 
     /// DaalCoreBridge, resolved on a Java thread (see protect_trampoline).
     static BRIDGE_CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
+
+    /// The JavaVM, cached the first time Java calls in
+    /// (registerProtectCallback, ensureEngine). protect_trampoline used
+    /// to read it from ndk_context, which tao releases when the activity
+    /// is destroyed: `android_context()` then panics, and a panic in an
+    /// `extern "C"` fn aborts the process with the tunnel up (F17; Back
+    /// on Android below 12 finishes the activity while the service
+    /// keeps the tunnel).
+    static JVM: std::sync::OnceLock<jni::JavaVM> = std::sync::OnceLock::new();
+
+    /// Keep the JavaVM and the DaalCoreBridge class from a Java thread.
+    fn remember_java(env: &JNIEnv, class: &JClass) {
+        if JVM.get().is_none() {
+            if let Ok(vm) = env.get_java_vm() {
+                let _ = JVM.set(vm);
+            }
+        }
+        if BRIDGE_CLASS.get().is_none() {
+            if let Ok(g) = env.new_global_ref(class) {
+                let _ = BRIDGE_CLASS.set(g);
+            }
+        }
+    }
 
     /// Engine driver's protect trampoline. The signature matches the
     /// `int (*)(int fd)` contract documented on
@@ -4923,14 +5013,7 @@ mod jni_bridge {
     /// zero on failure.
     extern "C" fn protect_trampoline(fd: c_int) -> c_int {
         use jni::objects::JValue;
-        let raw_vm = ndk_context::android_context().vm();
-        if raw_vm.is_null() {
-            return 0;
-        }
-        let vm = match unsafe { jni::JavaVM::from_raw(raw_vm.cast()) } {
-            Ok(v) => v,
-            Err(_) => return 0,
-        };
+        let Some(vm) = JVM.get() else { return 0 };
         let result = (|| -> Result<bool, jni::errors::Error> {
             let mut env = vm.attach_current_thread()?;
             // This runs on threads the Go engine made (sing-box dials, the
@@ -4938,30 +5021,56 @@ mod jni_bridge {
             // system class loader and misses app classes, and a pending
             // ClassNotFoundException at detach kills the app. So use the
             // class cached when Java registered the callback, and never
-            // leave an exception pending.
-            let r = match BRIDGE_CLASS.get() {
-                Some(g) => {
-                    let class = <&JClass>::from(g.as_obj());
-                    env.call_static_method(class, "invokeProtect", "(I)Z", &[JValue::Int(fd)])
-                }
-                None => match crate::jni_class::app_class(&mut env, "org/daal/desktop/platform/DaalCoreBridge") {
-                    Ok(class) => env.call_static_method(&class, "invokeProtect", "(I)Z", &[JValue::Int(fd)]),
-                    Err(_) => return Ok(false),
-                },
-            };
+            // leave an exception pending. Without it there is no protect.
+            let Some(g) = BRIDGE_CLASS.get() else { return Ok(false) };
+            let class = <&JClass>::from(g.as_obj());
+            let r = env.call_static_method(class, "invokeProtect", "(I)Z", &[JValue::Int(fd)]);
             if r.is_err() {
                 let _ = env.exception_clear();
             }
             r?.z()
         })();
-        // The JavaVM came from a raw pointer we do not own (ndk_context
-        // holds the lifetime); avoid running the destructor.
-        std::mem::forget(vm);
         if result.unwrap_or(false) {
             1
         } else {
             0
         }
+    }
+
+    /// F17: load and start the engine from Kotlin, with or without the
+    /// activity (the VPN service started by Android after a kill, at
+    /// boot, by Always-on VPN or by the watchdog job). `files_dir` and
+    /// `cache_dir` are the app context's getFilesDir / getCacheDir: a
+    /// process with no activity has no ndk_context to ask. Blocking (it
+    /// may open the route store); call it off the main thread.
+    ///
+    /// Returns 0 = ready, 1 = loaded but not started (init failed; the
+    /// next call tries again), -1 = the library cannot be loaded. The
+    /// log carries the code only, never a path.
+    #[no_mangle]
+    pub extern "system" fn Java_org_daal_desktop_platform_DaalCoreBridge_ensureEngine<'local>(
+        mut env: JNIEnv<'local>,
+        class: JClass<'local>,
+        files_dir: JString<'local>,
+        cache_dir: JString<'local>,
+    ) -> jint {
+        remember_java(&env, &class);
+        android_logger::init_once(
+            android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+        );
+        let files: Option<String> = env.get_string(&files_dir).ok().map(Into::into);
+        let cache: Option<String> = env.get_string(&cache_dir).ok().map(Into::into);
+        if let (Some(f), Some(c)) = (files, cache) {
+            if !f.is_empty() && !c.is_empty() {
+                // A later, different pair is ignored: the first wins.
+                let _ = super::APP_DIRS.set((std::path::PathBuf::from(f), std::path::PathBuf::from(c)));
+            }
+        }
+        let r = std::panic::catch_unwind(super::ensure_engine)
+            .unwrap_or_else(|_| Err("the engine start panicked".to_string()));
+        let code = daal_desktop_core::engine_boot::boot_code(&r);
+        log::info!("DaalCoreBridge.ensureEngine: rc={code}");
+        code
     }
 
     #[no_mangle]
@@ -5001,12 +5110,9 @@ mod jni_bridge {
         class: JClass<'local>,
     ) -> jint {
         // Called from a Java thread, where the class is resolvable: keep a
-        // global reference for protect_trampoline's engine-made threads.
-        if BRIDGE_CLASS.get().is_none() {
-            if let Ok(g) = env.new_global_ref(&class) {
-                let _ = BRIDGE_CLASS.set(g);
-            }
-        }
+        // global reference and the JavaVM for protect_trampoline's
+        // engine-made threads.
+        remember_java(&env, &class);
         let Some(eng) = engine() else { return -1 };
         let ptr = protect_trampoline as *const () as usize;
         match eng.register_protect_callback(ptr) {
