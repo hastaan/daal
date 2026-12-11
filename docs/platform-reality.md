@@ -196,9 +196,10 @@ Three specs and two phase docs are written as though it does:
 
 ### What does exist
 
-1. **One orphaned Swift file**: `client-shell/tauri/plugins/daal-platform/ios/PacketTunnelProvider.swift`,
-   which the plugin's own README labels "preserved from client-ios; not
-   yet wired". No Xcode target references it.
+1. **One orphaned Swift file** (deleted in wave 7, I1-SWIFT; git history
+   keeps it): `client-shell/tauri/plugins/daal-platform/ios/PacketTunnelProvider.swift`,
+   which the plugin's own README labelled "preserved from client-ios; not
+   yet wired". No Xcode target referenced it.
 2. **A Tauri iOS build in CI** (`appveyor.yml:400-470`): `npx tauri ios
    init` scaffolds into the gitignored `src-tauri/gen/apple`,
    `tools/build-engine-ios.sh` cross-compiles a **real** singbox-tagged

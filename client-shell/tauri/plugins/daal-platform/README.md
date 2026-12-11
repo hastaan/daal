@@ -44,9 +44,11 @@ plugins/daal-platform/
 │           │   └── DaalCoreBridge.kt       # JNI surface → libdaalcore.so
 │           └── vpn/
 │               └── DaalVpnService.kt       # VpnService lifecycle
-└── ios/
-    └── PacketTunnelProvider.swift          # preserved from client-ios; not yet wired
 ```
+
+There is no iOS half. The orphaned `ios/PacketTunnelProvider.swift`
+(preserved from a client-ios project that is not in this repository, and
+never wired to any target) was deleted in wave 7; git history keeps it.
 
 ## How the lifecycle flows
 
