@@ -51,6 +51,14 @@ class StartSequenceTest {
     val engineSwitchesBack: Boolean = false,
     /** …and that way back does not carry either (the old route cools down). */
     val wayBackFails: Boolean = false,
+    /**
+     * F17: what ensureEngine answers (0 ready, 1 not started, -1 cannot
+     * load). Null = the engine is up and the call is not recorded, so
+     * the call lists of the older tests stay as they were.
+     */
+    val boot: Int? = null,
+    /** PH-24d: the TUN's descriptor was closed behind the service's back. */
+    val tunGoneStale: Boolean = false,
   ) : StartSequence.Host {
     val calls = mutableListOf<String>()
     var note: SwitchPolicy.SwitchNote? = null
@@ -68,7 +76,25 @@ class StartSequenceTest {
     var interrupted = false
 
     override fun superseded() = isSuperseded
-    override fun tunHeld() = tun
+
+    override fun ensureEngine(): Int {
+      if (boot == null) return 0
+      calls += "ensureEngine"
+      return boot
+    }
+
+    override fun tunHeld(): Boolean {
+      // What DaalVpnService does: a held TUN whose descriptor no longer
+      // matches what was built is released (route, TUN; not protect)
+      // and does not count.
+      if (tun && !TunCheck.stillHeld(true, BUILT, if (tunGoneStale) null else BUILT)) {
+        calls += "releaseStaleTun"
+        if (carrying != null) interrupted = true
+        tun = false; carrying = null; good = null; published = null
+        return false
+      }
+      return tun
+    }
     override fun lastGood() = good
     override fun setLastGood(routeId: String) { good = routeId }
     override fun registerProtect(): Int { calls += "protect"; return 0 }
@@ -185,6 +211,10 @@ class StartSequenceTest {
     override fun log(message: String) {}
 
     fun did(prefix: String) = calls.any { it.startsWith(prefix) }
+  }
+
+  private companion object {
+    val BUILT = TunCheck.Stamp(dev = 5, ino = 42, rdev = 2760)
   }
 
   private fun connectedOn(route: String, f: Fake) = f.apply {
@@ -597,5 +627,107 @@ class StartSequenceTest {
     assertEquals(Outcome.DOWN, StartSequence(f).runAuto())
     assertFalse(f.tun)
     assertEquals("all_cooling_down", f.note?.reason)
+  }
+
+  // ---- F17: a start with no activity, by the system or a restore ----
+
+  @Test
+  fun aSystemStartWhoseEngineCannotLoadBuildsNothing() {
+    val f = Fake(boot = -1, autoOrder = four)
+    val seq = StartSequence(f)
+    assertEquals(Outcome.DOWN, seq.runAuto(origin = StartSequence.Origin.SYSTEM))
+    assertEquals(listOf("ensureEngine", "teardown"), f.calls)
+    assertFalse(f.tun)
+    assertEquals("no verdict: the engine was never asked", null, seq.downVerdict)
+  }
+
+  @Test
+  fun aRestoreWhoseEngineDidNotStartBuildsNothing() {
+    val f = Fake(boot = 1, autoOrder = four)
+    assertEquals(Outcome.DOWN, StartSequence(f).runAuto(origin = StartSequence.Origin.RESTORE))
+    assertFalse(f.did("protect"))
+    assertFalse(f.did("establishTun"))
+    assertFalse(f.did("connectAuto"))
+  }
+
+  @Test
+  fun aSystemStartWithTheEngineReadyConnects() {
+    val f = Fake(boot = 0, autoOrder = four)
+    assertEquals(Outcome.UP, StartSequence(f).runAuto(origin = StartSequence.Origin.SYSTEM))
+    assertEquals(listOf("ensureEngine", "protect", "establishTun", "connectAuto", "routeIsUp(r1)"), f.calls)
+  }
+
+  @Test
+  fun aRestoreThatFindsNoRouteKeepsThePhoneClosed() {
+    // Nobody is watching: letting go would put the traffic on the open
+    // network without a word (owner decision, 2026-12-11).
+    val f = Fake(boot = 0, autoOrder = four, dead = four.toSet(), autoVerdict = "all_failed")
+    val seq = StartSequence(f)
+    assertEquals(Outcome.HOLDING, seq.runAuto(origin = StartSequence.Origin.RESTORE))
+    assertTrue(f.tun)
+    assertTrue(f.did("hold"))
+    assertFalse(f.did("teardown"))
+    assertEquals(null, seq.downVerdict)
+  }
+
+  @Test
+  fun aSystemStartThatFindsNoRouteKeepsThePhoneClosedToo() {
+    val f = Fake(autoOrder = four, dead = four.toSet(), autoVerdict = "relay_unreachable")
+    assertEquals(Outcome.HOLDING, StartSequence(f).runAuto(origin = StartSequence.Origin.SYSTEM))
+    assertTrue(f.tun)
+  }
+
+  @Test
+  fun aRestoreWithAVerdictThatCannotPassLetsGo() {
+    val f = Fake(autoOrder = four, autoGivesUpAtOnce = true, autoVerdict = "no_routes")
+    val seq = StartSequence(f)
+    assertEquals(Outcome.DOWN, seq.runAuto(origin = StartSequence.Origin.RESTORE))
+    assertEquals("teardown", f.calls.last())
+    assertFalse(f.tun)
+    assertEquals("no_routes", seq.downVerdict)
+  }
+
+  @Test
+  fun aReconnectWithAVerdictThatCannotPassLetsGo() {
+    // Holding for ever on "every file needs replacing" helps nobody.
+    val f = holding(Fake(autoOrder = four, autoGivesUpAtOnce = true, autoVerdict = "all_need_new_file"))
+    assertEquals(Outcome.DOWN, StartSequence(f).runAuto(reconnect = true))
+    assertFalse(f.tun)
+  }
+
+  @Test
+  fun aPersonsFailedAutoStillLetsGoAndSaysWhy() {
+    val f = Fake(autoOrder = four, dead = four.toSet(), autoVerdict = "all_failed")
+    val seq = StartSequence(f)
+    assertEquals(Outcome.DOWN, seq.runAuto())
+    assertFalse(f.tun)
+    assertEquals("all_failed", seq.downVerdict)
+  }
+
+  @Test
+  fun aRouteByHandAsksForTheEngineFirst() {
+    val f = Fake(boot = 0)
+    assertEquals(Outcome.UP, StartSequence(f).run("r1"))
+    assertEquals(listOf("ensureEngine", "protect", "precheck(r1)", "establishTun", "setRoute(r1)", "routeIsUp(r1)"), f.calls)
+  }
+
+  // ---- PH-24d: a TUN that went stale ----
+
+  @Test
+  fun aTunWhoseDescriptorWentStaleIsNotReused() {
+    val f = connectedOn("r1", Fake(tunGoneStale = true))
+    assertEquals(Outcome.UP, StartSequence(f).run("r2"))
+    assertTrue("a new TUN is built", f.did("establishTun"))
+    assertFalse("nothing is retracted from a TUN that is gone", f.did("retractRefresh"))
+    assertEquals("releaseStaleTun", f.calls.first())
+    assertEquals("r2", f.published)
+  }
+
+  @Test
+  fun anAutoStartOnAStaleTunBuildsANewOne() {
+    val f = holding(Fake(autoOrder = four, tunGoneStale = true))
+    assertEquals(Outcome.UP, StartSequence(f).runAuto(reconnect = true))
+    assertTrue(f.did("establishTun"))
+    assertEquals("r1", f.published)
   }
 }
