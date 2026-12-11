@@ -1564,7 +1564,7 @@ export const SCENARIOS: Scenario[] = [
             title: 'Relay list · just restored from a backup',
         }, { params: { backup: 'notice' } }),
     // Design-2G S1: old addresses an address move kept, on the card.
-    // build/finish/wave-2/harness-how.md.
+    // docs/harness-scenarios.md.
     // CALM-TEXT: the restore notice with its "Details" open.
     ...pub(
         {
@@ -1739,7 +1739,7 @@ export const SCENARIOS: Scenario[] = [
     // Wave 1 closing round (L6 to L9): a relay with no refresh address
     // whose GitHub note is real, each filler reason, people behind, the
     // address change in its three cases and its results, and the publish
-    // that signs only the note. build/finish/wave-1b/harness-how.md.
+    // that signs only the note. docs/harness-scenarios.md.
     ...pub(
         {
             id: 'pub-relay-notes-real',
@@ -1839,7 +1839,7 @@ export const SCENARIOS: Scenario[] = [
         }, { params: { move: 'raw' }, steps: ADDRESS_DONE }),
     // Wave 1, second closing round (M1 to M3): a move that failed, and
     // the standby code sheet reading note_outcome.
-    // build/finish/wave-1b/harness-how.md.
+    // docs/harness-scenarios.md.
     ...pub(
         {
             id: 'pub-address-undone-mirrors',
@@ -2355,7 +2355,7 @@ export const SCENARIOS: Scenario[] = [
         }, {
         steps: [...OPEN_RELAY, { click: 'btn:person-send', nth: 0 }],
     }),
-    // Wave 2, lane 2C (build/finish/wave-2/harness-how.md).
+    // Wave 2, lane 2C (docs/harness-scenarios.md).
     ...pub(
         {
             // UX-28: the send sheet's check words, seven letters each in
