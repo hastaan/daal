@@ -150,13 +150,8 @@ jobs:
       - name: UI dependencies
         run: npm ci
         working-directory: client-ui
-      # The release script never replaces a published file (REL-CLOBBER)
-      # and the landing page offers only files that work (PUB-DL). Both run
-      # against fakes: a fake gh first on PATH, no network.
-      - name: Release tools and landing checks
-        run: |
-          bash tools/release/test/run.sh
-          node --test landing/check-downloads.test.mjs
+      # The release tools (REL-CLOBBER) and the landing page's download
+      # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate
         run: bash tools/hooks/pre-push
 

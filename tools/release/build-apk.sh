@@ -109,7 +109,8 @@
 #   (org.gradle.workers.max) get gentle defaults from tools/heavy.sh.
 #
 # The build exports DAAL_BUILD_COMMIT (short commit id, "-dirty" when the
-# tree has changes) for the Settings version line.
+# tree has changes, "-test" on a test build from candidate check-word
+# lists) for the Settings version line.
 #
 # Exit status: 0 good; 1 a check or step failed; 2 usage; 75 the heavy
 # lock stayed busy and nothing more ran.
@@ -120,8 +121,12 @@ export LC_ALL=C
 # read MANIFEST, APP_GRADLE and FILE_PATHS, from the environment. One of
 # them left set in the caller's shell would build or check files
 # somewhere else while the APK packages the old ones. This script sets
-# them per command where it needs them.
-unset OUT_DIR MANIFEST APP_GRADLE FILE_PATHS
+# them per command where it needs them. The scripts it runs also read
+# APP_DIR, MAIN_ACTIVITY, DAAL_KEYSTORE, PROGUARD_KEEP, DAAL_NAIVE,
+# CRONET_LIB_DIR, ANDROID_API_LEVEL and DAAL_ENGINE_RES_DIR: DAAL_NAIVE=0
+# left in a shell built an engine without the naive route and every
+# check passed (APK-ENV-LEAK). None of them is an option of this script.
+unset OUT_DIR MANIFEST APP_GRADLE FILE_PATHS APP_DIR MAIN_ACTIVITY DAAL_KEYSTORE PROGUARD_KEEP DAAL_NAIVE CRONET_LIB_DIR ANDROID_API_LEVEL DAAL_ENGINE_RES_DIR
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SELF="$ROOT/tools/release/build-apk.sh"
@@ -354,7 +359,9 @@ check_version_and_tree() {
       || die "VERSION is $APP_VERSION; a build that is handed over has a plain version like 0.3.0"
   fi
   BUILD_COMMIT="$(git -C "$ROOT" rev-parse --short=7 HEAD)"
-  dirty="$(git -C "$ROOT" status --porcelain 2>/dev/null | head -1)"
+  # Not `| head -1`: under pipefail a long listing makes git die of
+  # SIGPIPE and the script stop with no line (APK-SMALL).
+  dirty="$(git -C "$ROOT" status --porcelain 2>/dev/null)" || dirty=""
   if [ -n "$dirty" ]; then
     BUILD_COMMIT="$BUILD_COMMIT-dirty"
     if [ "$mode" = release ] && [ "${DAAL_APK_ALLOW_DIRTY:-0}" != 1 ]; then
@@ -387,6 +394,10 @@ check_wordlists() {
     || die "the two check-word STATUS files differ (bundle/go/publisher/wordlists and bundle-rs/wordlists); copy the Go one over the other"
   case "$go" in
     candidate)
+      # The copies must match whatever the STATUS line says: a test build
+      # from drifted copies shows the publisher other words than the
+      # family (APK-CANDIDATE-CMP).
+      check_list_copies "$(dirname "$WORDS_STATUS_GO")" "$(dirname "$WORDS_STATUS_RS")"
       if [ "$mode" = release ]; then
         [ "${DAAL_ALLOW_CANDIDATE_WORDS:-0}" = 1 ] \
           || die "the check-word lists are candidates, not approved by the owner (decision 5). No family build until line 1 of bundle/go/publisher/wordlists/STATUS says approved. For a test build only, set DAAL_ALLOW_CANDIDATE_WORDS=1."
@@ -413,13 +424,22 @@ check_approved_lists() {
   local line="$1" godir="$2" rsdir="$3" lang want got
   printf '%s' "$line" | grep -Eq '^approved [0-9]{4}-[0-9]{2}-[0-9]{2} en=[0-9a-f]{64} fa=[0-9a-f]{64}$' \
     || die "the approved line in the check-word STATUS file is not in the form 'approved YYYY-MM-DD en=<sha256> fa=<sha256>': $line"
+  check_list_copies "$godir" "$rsdir"
   for lang in en fa; do
-    [ -f "$godir/$lang-2048.txt" ] || die "no check-word list $lang-2048.txt beside the Go STATUS file"
-    [ -f "$rsdir/$lang-2048.txt" ] || die "no check-word list $lang-2048.txt beside the Rust STATUS file"
     want="$(printf '%s' "$line" | sed -n "s/.* $lang=\([0-9a-f]*\).*/\1/p")"
     got="$(sha256sum < "$godir/$lang-2048.txt" | awk '{print $1}')"
     [ "$want" = "$got" ] \
       || die "the check-word list $lang-2048.txt is not the one the owner approved (STATUS says $lang=$want, the file is $got). Nothing for a family until the owner approves the lists as they are."
+  done
+}
+
+# check_list_copies <Go list folder> <Rust list folder>: both lists are
+# there, and the Rust copies are the Go ones byte for byte.
+check_list_copies() {
+  local godir="$1" rsdir="$2" lang
+  for lang in en fa; do
+    [ -f "$godir/$lang-2048.txt" ] || die "no check-word list $lang-2048.txt beside the Go STATUS file"
+    [ -f "$rsdir/$lang-2048.txt" ] || die "no check-word list $lang-2048.txt beside the Rust STATUS file"
     cmp -s "$godir/$lang-2048.txt" "$rsdir/$lang-2048.txt" \
       || die "the Rust copy of $lang-2048.txt (bundle-rs/wordlists) differs from the Go one; the publisher's phone would show other check words than the family's. Copy the Go one over it."
   done
@@ -447,9 +467,14 @@ check_gen() {
 
 # ---- manifest checks -----------------------------------------------------
 
-# check_manifest <file> <kind: xml|aapt2> [<expected versionName>]
+# check_manifest <file> <kind: xml|aapt2> [<expected versionName>] [stay-on]
 # Android backup is off (allowBackup false, both rule files named), and no
-# intent filter puts Daal in the menu for sharing text. kind xml reads a
+# intent filter puts Daal in the menu for sharing text. With stay-on (the
+# merged manifest of a finished APK only: the parts come from the
+# plugin's manifest, F17 plan B), the tunnel can come back without the
+# app's screen: RECEIVE_BOOT_COMPLETED, a StayOnReceiver for
+# BOOT_COMPLETED and MY_PACKAGE_REPLACED, and the StayOnJob watchdog
+# guarded by BIND_JOB_SERVICE (any other app could start it otherwise). kind xml reads a
 # manifest file (the patched source, or Gradle's merged one); aapt2 reads
 # the output of `aapt2 dump xmltree --file AndroidManifest.xml <apk>`,
 # which is the merged manifest exactly as it ships.
@@ -458,6 +483,7 @@ check_manifest() {
 import re, sys
 path, kind = sys.argv[1], sys.argv[2]
 want_version = sys.argv[3] if len(sys.argv) > 3 else ''
+want_stay_on = len(sys.argv) > 4 and sys.argv[4] == 'stay-on'
 ANDROID = 'http://schemas.android.com/apk/res/android'
 
 class El:
@@ -533,6 +559,27 @@ for f in (e for e in walk(root) if e.name == 'intent-filter'):
         for m in mimes:
             if m.startswith('text/') or m == '*/*':
                 problems.append('a SEND filter for %s puts Daal in every share menu for text (UX-15)' % m)
+
+if want_stay_on:
+    BOOT = 'android.intent.action.BOOT_COMPLETED'
+    REPLACED = 'android.intent.action.MY_PACKAGE_REPLACED'
+    perms = {e.attrs.get('name', '') for e in walk(root) if e.name == 'uses-permission'}
+    if 'android.permission.RECEIVE_BOOT_COMPLETED' not in perms:
+        problems.append('no RECEIVE_BOOT_COMPLETED permission: the tunnel cannot come back after a restart (F17)')
+    recv = [e for e in walk(root) if e.name == 'receiver' and e.attrs.get('name', '').endswith('.StayOnReceiver')]
+    if not recv:
+        problems.append('no StayOnReceiver: nothing brings the tunnel back after a restart or an update (F17)')
+    else:
+        acts = {k.attrs.get('name', '') for r in recv for k in walk(r) if k.name == 'action'}
+        for a in (BOOT, REPLACED):
+            if a not in acts:
+                problems.append('StayOnReceiver does not listen for %s (F17)' % a)
+    jobs = [e for e in walk(root) if e.name == 'service' and e.attrs.get('name', '').endswith('.StayOnJob')]
+    if not jobs:
+        problems.append('no StayOnJob: no watchdog restarts the tunnel after a kill (F17)')
+    for j in jobs:
+        if j.attrs.get('permission') != 'android.permission.BIND_JOB_SERVICE':
+            problems.append('StayOnJob is not guarded by BIND_JOB_SERVICE: any app could start it')
 
 if want_version:
     mans = [e for e in walk(root) if e.name == 'manifest']
@@ -687,7 +734,7 @@ check_apk() {
   fi
   "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$apk" >"$tmp/manifest.txt" \
     || die "aapt2 cannot read the manifest of $apk"
-  if ! out="$(check_manifest "$tmp/manifest.txt" aapt2 "$APP_VERSION")"; then
+  if ! out="$(check_manifest "$tmp/manifest.txt" aapt2 "$APP_VERSION" stay-on)"; then
     printf '%s\n' "$out" | sed 's/^/    /' >&2
     die "the merged manifest in $(basename "$apk") is wrong (above)"
   fi
@@ -954,6 +1001,8 @@ take_build_lock() {
   local lock
   lock="$(cd "$ROOT" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   if [ -n "$lock" ] && [ -d "$lock" ]; then lock="$lock/daal-build-apk.lock"; else lock="$ROOT/.build-apk.lock"; fi
+  command -v flock >/dev/null 2>&1 \
+    || die "flock is not installed (util-linux), so this script cannot keep a second run out of gen/android. Install util-linux, then start again."
   exec 8>>"$lock"
   flock -n 8 || die "another run of tools/release/build-apk.sh is building now (lock $lock). Two runs share gen/android and would mix up each other's files. Wait for it to end, then start again."
 }
@@ -1165,6 +1214,43 @@ EOF
   expect fail "no backup rule files: refused"                       check_manifest "$tmp/norules.txt" aapt2
   expect fail "a SEND text/plain filter: refused"                   check_manifest "$tmp/text.txt" aapt2
   expect fail "versionName not the VERSION: refused"                check_manifest "$tmp/good.txt" aapt2 0.2.0
+  # F17 plan B: the merged manifest carries the stay-on parts.
+  local BOOTP="    E: uses-permission (line=20)
+      A: $A:name(0x01010003)=\"android.permission.RECEIVE_BOOT_COMPLETED\" (Raw: \"android.permission.RECEIVE_BOOT_COMPLETED\")"
+  stay_recv() { # <action names...>
+    printf '%s\n' "          E: receiver (line=90)" \
+      "            A: $A:name(0x01010003)=\"org.daal.desktop.vpn.StayOnReceiver\" (Raw: \"org.daal.desktop.vpn.StayOnReceiver\")" \
+      "            A: $A:exported(0x01010010)=true" \
+      "              E: intent-filter (line=93)"
+    local a
+    for a in "$@"; do
+      printf '%s\n' "                  E: action (line=94)" \
+        "                    A: $A:name(0x01010003)=\"$a\" (Raw: \"$a\")"
+    done
+  }
+  stay_job() { # [<permission>]
+    printf '%s\n' "          E: service (line=100)" \
+      "            A: $A:name(0x01010003)=\"org.daal.desktop.vpn.StayOnJob\" (Raw: \"org.daal.desktop.vpn.StayOnJob\")" \
+      "            A: $A:exported(0x01010010)=false"
+    if [ -n "${1:-}" ]; then
+      printf '%s\n' "            A: $A:permission(0x01010006)=\"$1\" (Raw: \"$1\")"
+    fi
+  }
+  local BOOTA=android.intent.action.BOOT_COMPLETED REPA=android.intent.action.MY_PACKAGE_REPLACED JOBP=android.permission.BIND_JOB_SERVICE
+  aapt_manifest "$OFF" "$(stay_recv "$BOOTA" "$REPA"; stay_job "$JOBP"; printf '%s\n' "$BOOTP")" > "$tmp/stay.txt"
+  aapt_manifest "$OFF" "$(stay_recv "$BOOTA" "$REPA"; stay_job "$JOBP")" > "$tmp/stay-noperm.txt"
+  aapt_manifest "$OFF" "$(stay_job "$JOBP"; printf '%s\n' "$BOOTP")" > "$tmp/stay-norecv.txt"
+  aapt_manifest "$OFF" "$(stay_recv "$BOOTA"; stay_job "$JOBP"; printf '%s\n' "$BOOTP")" > "$tmp/stay-noreplaced.txt"
+  aapt_manifest "$OFF" "$(stay_recv "$BOOTA" "$REPA"; printf '%s\n' "$BOOTP")" > "$tmp/stay-nojob.txt"
+  aapt_manifest "$OFF" "$(stay_recv "$BOOTA" "$REPA"; stay_job; printf '%s\n' "$BOOTP")" > "$tmp/stay-openjob.txt"
+  expect ok   "stay-on: receiver, both actions, guarded job, permission: passes" check_manifest "$tmp/stay.txt" aapt2 0.3.0 stay-on
+  expect fail "stay-on: no RECEIVE_BOOT_COMPLETED: refused"         check_manifest "$tmp/stay-noperm.txt" aapt2 0.3.0 stay-on
+  expect fail "stay-on: no StayOnReceiver: refused"                 check_manifest "$tmp/stay-norecv.txt" aapt2 0.3.0 stay-on
+  expect fail "stay-on: no MY_PACKAGE_REPLACED: refused"            check_manifest "$tmp/stay-noreplaced.txt" aapt2 0.3.0 stay-on
+  expect ok   "  ... and it says which" grep -q "MY_PACKAGE_REPLACED" "$tmp/out.txt"
+  expect fail "stay-on: no StayOnJob: refused"                      check_manifest "$tmp/stay-nojob.txt" aapt2 0.3.0 stay-on
+  expect fail "stay-on: StayOnJob without BIND_JOB_SERVICE: refused" check_manifest "$tmp/stay-openjob.txt" aapt2 0.3.0 stay-on
+  expect fail "stay-on: today's manifest without them: refused"     check_manifest "$tmp/good.txt" aapt2 0.3.0 stay-on
 
   echo "-- manifest check, xml form, and the manifest patch"
   mkdir -p "$tmp/m/res/xml"
@@ -1384,6 +1470,10 @@ EOF
   sed -i '2s/.*/notaword/' "$tmp/wl/rs/en-2048.txt"
   expect fail "approved, but the Rust copy differs from the Go one: refused" wl release "$APPROVED" "$APPROVED"
   expect ok   "  ... and it says why" grep -q "Rust copy of en-2048.txt" "$tmp/out.txt"
+  # APK-CANDIDATE-CMP: the copies are compared for candidate lists too.
+  expect fail "candidate, but the Rust copy differs from the Go one: refused" wl compile-only candidate candidate
+  expect ok   "  ... and it says why" grep -q "Rust copy of en-2048.txt" "$tmp/out.txt"
+  expect fail "candidate test build, the Rust copy differs: refused" wl_allow release candidate candidate
   cp "$wlsrc/en-2048.txt" "$tmp/wl/rs/en-2048.txt"
 
   echo "-- library checks"
@@ -1515,10 +1605,15 @@ site_name'
   expect fail "missing tools: refused" tools_missing
   expect ok   "  ... one line each, none run together" \
     bash -c "[ \$(grep -c '^\[build-apk\] missing: ' '$tmp/out.txt') -ge 4 ] && ! grep -q 'missing: .*missing:' '$tmp/out.txt'"
-  # A-07: the variables the library scripts and patches read are cleared.
-  expect ok   "OUT_DIR, MANIFEST, APP_GRADLE, FILE_PATHS from the caller are cleared" \
-    env OUT_DIR=/nowhere MANIFEST=/nowhere APP_GRADLE=/nowhere FILE_PATHS=/nowhere \
-    bash -c "grep -q '^unset OUT_DIR MANIFEST APP_GRADLE FILE_PATHS\$' '$SELF' && source <(sed -n '1,/^unset OUT_DIR/p' '$SELF') && [ -z \"\${OUT_DIR+x}\${MANIFEST+x}\${APP_GRADLE+x}\${FILE_PATHS+x}\" ]"
+  # A-07, APK-ENV-LEAK: the variables the library scripts and patches
+  # read are cleared, every one of them.
+  local leak="OUT_DIR MANIFEST APP_GRADLE FILE_PATHS APP_DIR MAIN_ACTIVITY DAAL_KEYSTORE PROGUARD_KEEP DAAL_NAIVE CRONET_LIB_DIR ANDROID_API_LEVEL DAAL_ENGINE_RES_DIR" v envset=() unsetset=""
+  for v in $leak; do envset+=("$v=/nowhere"); unsetset="$unsetset\${$v+x}"; done
+  expect ok   "the twelve build variables from the caller are cleared ($leak)" \
+    env "${envset[@]}" \
+    bash -c "source <(sed -n '1,/^unset OUT_DIR/p' '$SELF') && [ -z \"$unsetset\" ]"
+  expect ok   "  ... and a name missing from the unset line would be seen" \
+    env DAAL_NAIVE=0 bash -c "source <(sed -n '1,/^unset OUT_DIR/p' '$SELF' | sed 's/ DAAL_NAIVE//') && [ -n \"\${DAAL_NAIVE+x}\" ]"
   # A-05: a second run waits for no one: it stops with a clear line.
   mkdir -p "$tmp/lockroot"
   expect fail "a second build while one holds the build lock: refused" \
@@ -1526,6 +1621,12 @@ site_name'
   expect ok   "  ... and it says why" grep -q "another run of tools/release/build-apk.sh is building now" "$tmp/out.txt"
   expect ok   "with the lock free: taken" \
     bash -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
+  # APK-SMALL: with no flock on the machine it says that, not "another run".
+  mkdir -p "$tmp/noflock-bin"
+  expect fail "no flock installed: refused" \
+    env PATH="$tmp/noflock-bin" "$BASH" -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
+  expect ok   "  ... and it says flock is missing, not that another run is building" \
+    bash -c "grep -q 'flock is not installed' '$tmp/out.txt' && ! grep -q 'another run' '$tmp/out.txt'"
   # A-06: Gradle's APKs of this run are deleted, whatever happened.
   mkdir -p "$tmp/out-apk/arm64/release"
   touch "$tmp/out-apk/arm64/release/app-arm64-release.apk" "$tmp/out-apk/arm64/release/app-arm64-release-unsigned.apk"

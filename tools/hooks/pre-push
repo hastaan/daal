@@ -133,6 +133,13 @@ step "tsc + vite build"         bash -c 'cd client-ui && npm run build --silent'
 # human remembered to. A test nothing runs is a comment.
 step "vitest (client-ui)"       bash -c 'cd client-ui && npm test --silent'
 
+# The release tools (REL-CLOBBER, REL-NEXT, pin-bump, build-apk.sh's own
+# refusal tests) and the landing page's download list (PUB-DL), all
+# against fakes: a fake gh first on PATH, no network, no Gradle. They ran
+# only in CI before (RELEASE-TESTS-IN-HOOK).
+step "release tools (tools/release/test/run.sh)" bash tools/release/test/run.sh
+step "landing downloads (landing/check-downloads.test.mjs)" node --test landing/check-downloads.test.mjs
+
 # Static gates. Each exits non-zero on a real finding; check-hardcoded-strings
 # and check-diagnostics-redaction also exit non-zero when a tool they need is
 # missing, rather than printing OK and scanning nothing.
