@@ -326,7 +326,8 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
+		from := len(rig.sideProbed())
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig, from) })
 		before := len(rig.sideProbed())
 		if err := ClearRoute(); err != nil {
 			t.Fatal(err)
@@ -351,7 +352,8 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
+		from := len(rig.sideProbed())
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig, from) })
 		facts(t, NetKindWiFi, "home", 1, 0)
 		b := surveyOver(t)
 		if b["state"] != SurveyStopped || b["stop_reason"] != "network" {
@@ -366,7 +368,8 @@ func TestSurvey_StopsWithTheTunnelAndOnANetworkChange(t *testing.T) {
 		rig := surveyRig(t, 5*time.Millisecond)
 		rig.sideHang("r2")
 		connectOnR1(t, rig)
-		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig) })
+		from := len(rig.sideProbed())
+		waitFor(t, "the survey to be checking r2", func() bool { return surveyCheckingR2(rig, from) })
 		c := rig.c
 		if err := Shutdown(); err != nil {
 			t.Fatal(err)
@@ -604,11 +607,21 @@ func (e errFake) Error() string { return string(e) }
 // calls the test's hook, and the hook records the route only then. A
 // test that takes its "before" count on the stub's number alone can
 // miss r2's record and then see it land after the stop.
-func surveyCheckingR2(rig *raceRig) bool {
+//
+// Only records from `from` on count (taken after connectOnR1). Under
+// -race the connect can be slow enough to send r1's partner, r2, which
+// left an r2 record from the connect: the wait then passed while the
+// survey was still on another route, and the survey's own r2 probe
+// landed after "before" (nightly run 48611334039).
+func surveyCheckingR2(rig *raceRig, from int) bool {
 	if rig.stub.SideProbesInFlight() != 1 {
 		return false
 	}
-	for _, id := range rig.sideProbed() {
+	probed := rig.sideProbed()
+	if from > len(probed) {
+		return false
+	}
+	for _, id := range probed[from:] {
 		if id == "r2" {
 			return true
 		}
