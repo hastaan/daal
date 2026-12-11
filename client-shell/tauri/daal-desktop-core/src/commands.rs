@@ -336,9 +336,6 @@ pub fn subscription_list(state: &AppState) -> Result<String> {
     state.engine.subscription_list()
 }
 
-pub fn revocation_refresh_all(state: &AppState, timeout_ms: i32) -> Result<String> {
-    state.engine.revocation_refresh_all(timeout_ms)
-}
 
 /// Spawn the sing-box sidecar (if not yet running).
 ///
@@ -489,10 +486,14 @@ fn field_probe_missing(call: &str) -> DesktopError {
 /// Look for a newer signed relay file now (the "check for a new
 /// address" action). `relay_pack_id` "" means every held file.
 pub fn relaypack_refresh(state: &AppState, relay_pack_id: &str) -> Result<String> {
-    state
+    let body = state
         .engine
         .relaypack_refresh(relay_pack_id)?
-        .ok_or_else(|| field_probe_missing("engine_relaypack_refresh"))
+        .ok_or_else(|| field_probe_missing("engine_relaypack_refresh"))?;
+    // F14: the outcome of each check is one log line (a failure is
+    // logged by cmdlog::result as for every command).
+    log::info!("{}", crate::cmdlog::refresh_line(&body));
+    Ok(body)
 }
 
 /// "Connect with this file": arm the next automatic connect to choose
@@ -573,26 +574,17 @@ pub fn field_probe_discard(state: &AppState) -> Result<i32> {
         .ok_or_else(|| field_probe_missing("engine_field_probe_discard"))
 }
 
-pub fn redistribute_route(state: &AppState, route_id: &str, recipient_fp: &str) -> Result<String> {
-    state.engine.redistribute_route(route_id, recipient_fp)
-}
 
 pub fn set_route_budget(state: &AppState, route_id: &str, budget_tag: &str) -> Result<String> {
     state.engine.set_route_budget(route_id, budget_tag)
 }
 
-pub fn set_rendezvous_priority(state: &AppState, priority_json: &str) -> Result<()> {
-    state.engine.set_rendezvous_priority(priority_json)
-}
-pub fn set_push_rendezvous_enabled(state: &AppState, enabled: bool) -> Result<()> {
-    state.engine.set_push_rendezvous_enabled(enabled)
-}
 pub fn set_auto_promotion(state: &AppState, enabled: bool) {
     state.engine.set_auto_promotion(enabled);
 }
-pub fn set_masque_submode_override(state: &AppState, submode: &str) -> Result<()> {
-    state.engine.set_masque_submode_override(submode)
-}
+// The experimental-families gate is read by automatic connect
+// (core/abi/connect_auto.go: RankWithExperimentalGate), so the
+// developer switch stays (SETTINGS-dead review).
 pub fn set_experimental_families_enabled(state: &AppState, enabled: bool) -> Result<()> {
     state.engine.set_experimental_families_enabled(enabled)
 }

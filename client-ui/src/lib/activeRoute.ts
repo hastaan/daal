@@ -12,7 +12,7 @@
 // `active_route_family`) straight from engine memory. That is the first
 // answer; the explain payload's `active_route` and `pick.route_id` are
 // kept as fallbacks for an engine that predates the field.
-import type { ConnectionSummary, RouteDisplayRow } from '../contract/D2Contract';
+import type { ConnectionSummary, LastSwitch, RouteDisplayRow } from '../contract/D2Contract';
 
 function nonEmpty(v: unknown): string | undefined {
     return typeof v === 'string' && v !== '' ? v : undefined;
@@ -74,21 +74,7 @@ export function routeForDisplay(
     };
 }
 
-/** The last route switch that did not take, as the Android VPN service
- *  reports it (`vpn_status.last_switch`). When the route asked for
- *  starts and carries nothing, the service reconnects the route that
- *  was working — and that reconnect erases the engine's own verdict
- *  about the route that failed. This note is the only copy left. */
-export interface LastSwitch {
-    /** The route that was asked for and did not come up. */
-    routeId: string;
-    /** The route still connected afterwards; `undefined` if none is. */
-    keptRouteId?: string;
-    outcome: 'refused' | 'failed';
-    /** A closed engine code (refusal code or failure category), used
-     *  only to choose between our own sentences. May be ''. */
-    reason: string;
-}
+export type { LastSwitch } from '../contract/D2Contract';
 
 /** Reads `last_switch` out of a vpn_status answer. Anything that is not
  *  a well-formed note — an older service, the desktop shell, a failed
@@ -131,27 +117,16 @@ export function parseSwitchBack(switchBack: unknown): LastSwitch | undefined {
     };
 }
 
-/** ConnectionSummary plus what this wave added to the diagnostics blob.
- *  Kept beside the contract type rather than in it: the extra fields are
- *  optional, so a backend that does not send them (the browser harness)
- *  still satisfies the contract. */
-export interface ConnectionSummaryPlus extends ConnectionSummary {
-    /** The route the standing `connectRefused` is about
-     *  (`connect_refused_route`). `undefined` = the engine did not say. */
-    connectRefusedRoute?: string;
-    /** The engine found its saved connections damaged at start and set
-     *  them aside (`store_recovered`). */
-    storeRecovered?: boolean;
-    /** The last switch that did not take (Android only). */
-    lastSwitch?: LastSwitch;
-}
-
+/** The diagnostics' extra facts, read the same way everywhere (empty
+ *  strings and an absent note are "nothing to say"). They live on the
+ *  contract type (PH-24b); a backend that does not send them (the
+ *  browser harness) simply leaves them out. */
 export function summaryExtras(s: ConnectionSummary | null | undefined): {
     connectRefusedRoute?: string;
     storeRecovered: boolean;
     lastSwitch?: LastSwitch;
 } {
-    const p = (s ?? {}) as ConnectionSummaryPlus;
+    const p: Partial<ConnectionSummary> = s ?? {};
     return {
         connectRefusedRoute: nonEmpty(p.connectRefusedRoute),
         storeRecovered: p.storeRecovered === true,

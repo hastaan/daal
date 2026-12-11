@@ -220,6 +220,8 @@ export interface DiagnosticsBlob {
     storage_profile?: 'keystore' | string;
     lifeline_strict_active_since?: string;
     session_allows_bulk_capable?: boolean;
+    // Phase 3A: the experimental-families gate automatic connect reads.
+    experimental_families_enabled?: boolean;
     // Which data plane the loaded engine binary links: "singbox" (real —
     // can carry traffic) or "none" (the deterministic Stub, which
     // reports "Connected" without opening a socket; engine_set_route
@@ -255,6 +257,7 @@ export interface DiagnosticsBlob {
     // set it aside (the saved connections are gone until the file is
     // added again). Absent or false otherwise.
     store_recovered?: boolean;
+    store_recovered_id?: string;
     // What automatic connect is doing, from engine memory:
     // {state, mode, trying, index, total, tried[], verdict, route_id}.
     // Left untyped on purpose — lib/autoConnect.ts parseAuto is the one
@@ -477,37 +480,24 @@ export async function availableRoutes(): Promise<{ routes: RouteSummaryRow[] }> 
     return JSON.parse(json) as { routes: RouteSummaryRow[] };
 }
 
-/** Returns `{up_bps,down_bps,window_ms}`.
- *
- *  `up_bps`/`down_bps` are **null** when the build cannot count bytes
- *  (`engine.HasByteAccounting == false`, which is every build today) or
- *  when the sample has no predecessor to difference against. Null is
- *  "nobody is counting"; 0 would be "counted, nothing moved". Do not
- *  coalesce it to 0 — that is the exact lie this call was fixed for.
- *
- *  Reading does NOT reset any counter: `core/abi/d2_summaries.go` keeps
- *  only the previous cumulative reading from the driver and derives a
- *  rate from the delta. The counters this comment used to describe never
- *  existed on the write side and have been deleted.
- *
- *  NOTE: nothing calls this wrapper — `backends/tauri.ts` invokes
- *  `throughput_snapshot` directly (`rawThroughputSnapshot`). It is kept
- *  as typed contract surface; see docs/capability-matrix.md §1. */
-export async function throughputSnapshot(): Promise<{
-    up_bps: number | null;
-    down_bps: number | null;
-    window_ms: number;
-}> {
-    const json = await invoke<string>('throughput_snapshot');
-    return JSON.parse(json) as {
-        up_bps: number | null;
-        down_bps: number | null;
-        window_ms: number;
-    };
+/** F17-D: the phone's VPN settings, where Daal can be made the
+ *  Always-on VPN (the gear next to Daal). True once a settings screen
+ *  was opened; false on desktop or when the shell could not open one. */
+export async function openVpnSettings(): Promise<boolean> {
+    try {
+        return (await invoke<boolean>('platform_open_vpn_settings')) === true;
+    } catch (_) {
+        return false;
+    }
 }
 
-/** Shuts the engine down and removes the state directory.
- *  The GUI should reload to onboarding once this resolves. */
-export async function panicWipe(): Promise<void> {
-    return invoke<void>('panic_wipe');
+/** F17-D (owner, 2026-12-11): ask Android to leave Daal out of battery
+ *  optimisation, so its watchdog may restart the tunnel after a kill.
+ *  False when nothing was opened (desktop, or Daal is already left out). */
+export async function openBatterySettings(): Promise<boolean> {
+    try {
+        return (await invoke<boolean>('platform_open_battery_settings')) === true;
+    } catch (_) {
+        return false;
+    }
 }

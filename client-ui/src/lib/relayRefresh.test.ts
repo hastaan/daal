@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOOKING_TOAST_MS, parseRefresh, refreshMessage } from './relayRefresh';
+import { ANSWER_TOAST_MS, LOOKING_TOAST_MS, parseRefresh, refreshMessage } from './relayRefresh';
 
 describe('check for a new address', () => {
     it('reads the engine outcome and retry hint', () => {
@@ -28,5 +28,9 @@ describe('check for a new address', () => {
     it('the looking toast outlasts a ladder walk of three files (E5)', () => {
         // 0 means it stays until the answer replaces it.
         expect(LOOKING_TOAST_MS === 0 || LOOKING_TOAST_MS > 3 * 175 * 1000).toBe(true);
+    });
+    it('"No new address" says when, and stays long enough to be read (F14)', () => {
+        expect(refreshMessage({ outcome: 'unchanged', retryAfterS: 0 }).key).toBe('files.refresh.unchanged_at');
+        expect(ANSWER_TOAST_MS).toBeGreaterThanOrEqual(8000);
     });
 });

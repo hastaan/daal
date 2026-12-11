@@ -29,7 +29,7 @@ import {
 } from './autoConnect';
 import { mainScreenView, type MainScreenInput } from './mainScreen';
 import { connectionsModeLine, modeLineTexts, pendingFailureKey, pendingOutcomeNow, rowMetaText, rowStateLabelKey } from './networkRows';
-import { parseSwitchBack, type ConnectionSummaryPlus } from './activeRoute';
+import { parseSwitchBack } from './activeRoute';
 import { gradesAreForThisNetwork, parseHostNetwork, webviewMayReportNetwork } from './networkFacts';
 import { buildPublisherTree } from '../contract/derive_tree';
 import networkPageSource from '../d2pages/NetworkPage.tsx?raw';
@@ -71,7 +71,7 @@ const auto = (over: Partial<AutoStatus>): AutoStatus => ({
     routeId: '',
     ...over,
 });
-const conn = (over: Partial<ConnectionSummaryPlus>): ConnectionSummary =>
+const conn = (over: Partial<ConnectionSummary>): ConnectionSummary =>
     ({ state: 'disconnected', mode: 'normal', ...over }) as ConnectionSummary;
 
 /** Words that must never reach a sentence on the main path. */
@@ -152,7 +152,8 @@ describe('the one line about quality under "You\'re connected."', () => {
         const slow = way('r1', { measured: m('slow') });
         expect(connectedQualityKey(up({ routeCheck: 'degraded', activeRoute: slow, auto: inCharge }), true)).toBe('measure.connected.slow_auto');
         expect(connectedQualityKey(up({ routeCheck: 'degraded', activeRoute: slow, auto: auto({}) }), true)).toBe('measure.connected.slow_own');
-        expect(connectedQualityKey(up({ activeRoute: slow }), true)).toBe('measure.connected.slow_own');
+        // Graded slow with no check of this moment (routeCheck undefined).
+        expect(connectedQualityKey(up({ routeCheck: undefined, activeRoute: slow }), true)).toBe('measure.connected.slow_own');
         expect(t('measure.connected.slow_auto')).toContain('will switch');
         expect(t('measure.connected.slow_own')).not.toContain('switch');
         expect(t('measure.connected.slow')).toBe('Slow here.');
@@ -168,9 +169,14 @@ describe('the one line about quality under "You\'re connected."', () => {
         // One way in the file, or the list not known: nothing to move to.
         expect(connectedQualityKey(degraded(), false)).toBe('measure.connected.slow');
         expect(connectedQualityKey(degraded())).toBe('measure.connected.slow');
-        // Graded slow from old samples while the check says fine NOW: the
-        // engine starts nothing on a grade.
-        expect(connectedQualityKey(up({ routeCheck: 'ok', activeRoute: slow, auto: inCharge }), true)).toBe('measure.connected.slow');
+        // Graded slow from old samples with no check of this moment: the
+        // engine starts nothing on a grade, so no promise.
+        expect(connectedQualityKey(up({ routeCheck: undefined, activeRoute: slow, auto: inCharge }), true)).toBe('measure.connected.slow');
+    });
+    it('MP-21: a slow grade from old samples says nothing while the check of this moment is fine', () => {
+        const slow = way('r1', { measured: m('slow') });
+        expect(connectedQualityKey(up({ routeCheck: 'ok', activeRoute: slow, auto: inCharge }), true)).toBeUndefined();
+        expect(connectedQualityKey(up({ routeCheck: 'ok', activeRoute: slow }), true)).toBeUndefined();
     });
     it('the engine\'s own "slow" check counts even for a route graded good', () => {
         expect(

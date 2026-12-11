@@ -5,7 +5,7 @@
 // family in plain words and one sentence for how it went
 // (lib/backupCheck.ts reads the engine's words).
 import type { BackupRoute } from '../../contract/D2Contract';
-import { Button, Sheet } from '../../design/primitives';
+import { Button, Disclosure, Sheet } from '../../design/primitives';
 import { formatTime } from '../../lib/format';
 import type { Locale } from '../../lib/i18n';
 import { backupNames, drillLines, drillMessage, type DrillAnswer, type DrillWord } from '../../lib/backupCheck';
@@ -118,6 +118,21 @@ export function BackupCheckSheet({
                                 </li>
                             ))}
                         </ul>
+                    )}
+                    {/* Why a route was not asked here, behind Details only
+                        (WALK-DNS-why): one short line each. */}
+                    {lines.some((l) => l.why) && (
+                        <Disclosure summary={t('ui.details')} dataButton="backup-check-why">
+                            <div style={{ display: 'grid', gap: 4, fontSize: 13, color: 'var(--muted)' }}>
+                                {lines
+                                    .filter((l) => l.why)
+                                    .map((l) => (
+                                        <div key={l.family} data-check-why={l.why}>
+                                            {`${t(`files.check.family.${l.family}`)}: ${t(`files.check.why.${l.why}`)}`}
+                                        </div>
+                                    ))}
+                            </div>
+                        </Disclosure>
                     )}
                     {state.againAt !== undefined && (
                         <p data-check-again style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>

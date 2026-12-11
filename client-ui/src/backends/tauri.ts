@@ -17,10 +17,10 @@ import {
     parseLastSwitch,
     parseSwitchBack,
     pickActiveRouteId,
-    type ConnectionSummaryPlus,
 } from '../lib/activeRoute';
 import { errorText } from '../lib/errorText';
 import { parseAuto, parseAutoNote, parseAutoResult, parseHolding, stateWithAuto } from '../lib/autoConnect';
+import { parseAlwaysOn, parseBatteryExempt } from '../lib/alwaysOnNudge';
 import { clearLocalTraces, forgetPublisher, forgetRoute } from '../lib/localTraces';
 import { MissingRoutes } from '../lib/missingRoutes';
 import { parseMeasured, rowForThisNetwork } from '../lib/measured';
@@ -34,6 +34,7 @@ import type {
     BootstrapStatus,
     BurnpressureVerdict,
     ConnMode,
+    ConnectionSummary,
     ConnState,
     BackupRoute,
     D2Contract,
@@ -45,7 +46,6 @@ import type {
     PreviewedBundle,
     ProbeResult,
     PublisherTreeRow,
-    RedistributeResult,
     RouteDisplayRow,
     RouteHealthDisplayRow,
     SchedulerStatus,
@@ -103,6 +103,7 @@ import {
 interface RawRouteSummary {
     route_id: string;
     publisher_id: string;
+    relay_pack_id?: string;
     publisher_name: string;
     route_nickname: string;
     trust_class: string;
@@ -237,6 +238,7 @@ function rawToRowAll(r: RawRouteSummary): RouteDisplayRow {
     return {
         routeId: r.route_id,
         publisherId: r.publisher_id,
+        ...(typeof r.relay_pack_id === 'string' && r.relay_pack_id ? { relayPackId: r.relay_pack_id } : {}),
         publisherName: r.publisher_name,
         routeNickname: r.route_nickname,
         trustClass: deriveTrustClass(r.trust_class),
@@ -382,21 +384,50 @@ export class TauriContract implements D2Contract {
     // route that was never coming back.
     private missing = new MissingRoutes();
 
+    // AC-37-launch: the route list, read once before the first summary
+    // of this run; what it holds exists. It is NOT proof that a route it
+    // leaves out is gone: Go AvailableRoutes skips revoked routes
+    // (d2_summaries.go) while RouteSummary still returns them, so a
+    // revoked active route would read as gone for the whole run. A route
+    // the list leaves out is therefore asked once; only a summary with
+    // no row, beside this list, says it is gone (and spares the second
+    // list read that a failed summary otherwise costs).
+    private launchList: Promise<string[] | undefined> | null = null;
+    private launchChecked = false;
+
+    /** The launch list for calls of the first poll, `undefined` after
+     *  that or when it could not be read. */
+    private async launchIds(): Promise<string[] | undefined> {
+        if (this.launchChecked) return undefined;
+        this.launchList ??= rawAvailableRoutesStrict().then(
+            (rows) => rows.map((x) => x.route_id),
+            () => undefined,
+        );
+        const ids = await this.launchList;
+        this.launchChecked = true;
+        if (ids !== undefined) this.missing.listed(ids);
+        return ids;
+    }
+
     private async rawRouteSummary(routeId: string): Promise<RawRouteSummary | null> {
         if (!this.missing.shouldAsk(routeId, Date.now())) return null;
+        const atLaunch = await this.launchIds();
         const r = await invokeRouteSummary(routeId);
         if (r && r.route_id) {
             this.missing.found(routeId);
             return r;
         }
         // Could not be read. Is the route gone, or did the store not
-        // answer? The list says: read once, and if it answers without
-        // this route there is nothing left to ask for.
-        let listed: string[] | undefined;
-        try {
-            listed = (await rawAvailableRoutesStrict()).map((x) => x.route_id);
-        } catch {
-            listed = undefined;
+        // answer? The list says: read once (the launch list, when this
+        // is the first poll), and if it answers without this route there
+        // is nothing left to ask for.
+        let listed = atLaunch;
+        if (listed === undefined) {
+            try {
+                listed = (await rawAvailableRoutesStrict()).map((x) => x.route_id);
+            } catch {
+                listed = undefined;
+            }
         }
         this.missing.failed(routeId, Date.now(), listed);
         return r;
@@ -422,7 +453,7 @@ export class TauriContract implements D2Contract {
         }
     }
 
-    async connectionSummary(): Promise<ConnectionSummaryPlus> {
+    async connectionSummary(): Promise<ConnectionSummary> {
         const d = await bridgeDiagnostics();
         // Android only (null elsewhere). Never throws.
         const vpnStatus = await bridgeVpnServiceStatus();
@@ -514,6 +545,9 @@ export class TauriContract implements D2Contract {
                     ? d.connect_refused_route
                     : undefined,
             storeRecovered: d.store_recovered === true,
+            ...(typeof d.store_recovered_id === 'string' && d.store_recovered_id
+                ? { storeRecoveredId: d.store_recovered_id }
+                : {}),
             auto,
             network: parseHostNetwork(d.network),
             routeCountHint: typeof d.route_count === 'number' ? d.route_count : undefined,
@@ -525,6 +559,10 @@ export class TauriContract implements D2Contract {
             lastSwitch: parseLastSwitch(vpnStatus) ?? parseSwitchBack(d.switch_back),
             autoFailedNote: parseAutoNote(vpnStatus),
             holding: parseHolding(vpnStatus),
+            // F17-D: whether Daal is the phone's Always-on VPN (Android 10
+            // and later, while the service runs); undefined elsewhere.
+            alwaysOn: parseAlwaysOn(vpnStatus),
+            batteryExempt: parseBatteryExempt(vpnStatus),
             // Only 'none' and 'singbox' are meaningful. Anything else —
             // including the absent field an older engine emits — stays
             // undefined so the UI claims nothing rather than accusing a
@@ -745,6 +783,15 @@ export class TauriContract implements D2Contract {
         // wipe does not reach them, and they must be gone even if the
         // call below fails or the app is killed in the middle of it.
         clearLocalTraces();
+        // F17: stop the VPN first. On Android that is the person's own
+        // Disconnect, which clears the service's saved wish to stay on
+        // and cancels its watchdog job; without it the job could
+        // reconnect, or post its "Off" notification, after the wipe.
+        // Best effort: a stop that fails must not keep the wipe from
+        // running.
+        try {
+            await bridgeDisconnect();
+        } catch { /* nothing was running, or the engine is gone already */ }
         await invoke<void>('panic_wipe');
     }
 
@@ -766,6 +813,8 @@ export class TauriContract implements D2Contract {
             secretsUnlocked: d.secrets_unlocked,
             storageProfile: d.storage_profile,
             sessionAllowsBulkCapable: d.session_allows_bulk_capable,
+            experimentalFamiliesEnabled:
+                typeof d.experimental_families_enabled === 'boolean' ? d.experimental_families_enabled : undefined,
         };
     }
 
@@ -892,29 +941,6 @@ export class TauriContract implements D2Contract {
         });
     }
 
-    async redistributeRoute(
-        routeId: string,
-        recipientFp = '',
-    ): Promise<RedistributeResult> {
-        try {
-            const raw = await invoke<string>('redistribute_route', {
-                routeId,
-                recipientFp,
-            });
-            try {
-                const parsed = JSON.parse(raw) as {
-                    error?: string;
-                    envelope?: string;
-                };
-                return { ...parsed, raw };
-            } catch {
-                return { envelope: raw, raw };
-            }
-        } catch (e) {
-            return { error: String(e), raw: '' };
-        }
-    }
-
     async setRouteBudget(routeId: string, budgetTag: string): Promise<string> {
         return invoke<string>('set_route_budget', { routeId, budgetTag });
     }
@@ -953,19 +979,8 @@ export class TauriContract implements D2Contract {
         }
     }
 
-    async setRendezvousPriority(order: string[]): Promise<void> {
-        await invoke<void>('set_rendezvous_priority', {
-            priorityJson: JSON.stringify(order),
-        });
-    }
-    async setPushRendezvousEnabled(enabled: boolean): Promise<void> {
-        await invoke<void>('set_push_rendezvous_enabled', { enabled });
-    }
     async setAutoPromotion(enabled: boolean): Promise<void> {
         await invoke<void>('set_auto_promotion', { enabled });
-    }
-    async setMasqueSubmodeOverride(submode: string): Promise<void> {
-        await invoke<void>('set_masque_submode_override', { submode });
     }
     async setExperimentalFamiliesEnabled(enabled: boolean): Promise<void> {
         await invoke<void>('set_experimental_families_enabled', { enabled });
@@ -983,10 +998,6 @@ export class TauriContract implements D2Contract {
     async wasmKillSwitchPubkey(): Promise<string> {
         try { return await invoke<string>('wasm_kill_switch_pubkey'); }
         catch { return ''; }
-    }
-
-    async revocationRefreshAll(timeoutMs: number): Promise<string> {
-        return invoke<string>('revocation_refresh_all', { timeoutMs });
     }
 
     // engine_uri_detect returns `{"hits":[{Scheme,URI,Preview}]}` —
@@ -1040,8 +1051,6 @@ export class TauriContract implements D2Contract {
     // from the same data the old Routes + Sources pages already
     // consume. No new engine commands; ABI stays frozen.
 
-    private cellLabelCache = new Map<string, string>();
-
     async listPublishers(): Promise<PublisherTreeRow[]> {
         // The routes are the page: if they cannot be listed this
         // rejects, and the page says so. The subscription rows only
@@ -1064,9 +1073,9 @@ export class TauriContract implements D2Contract {
             }),
             this.skippedFamilies(),
         ]);
-        return buildPublisherTree(routes, subs, skipped, (k) =>
-            this.cellLabelCache.get(k) ?? '',
-        );
+        // Cells carry no label: the in-memory label stub had no screen
+        // and no engine store behind it (T1).
+        return buildPublisherTree(routes, subs, skipped, () => '');
     }
 
     // Real data, from the real producer.
@@ -1110,17 +1119,5 @@ export class TauriContract implements D2Contract {
     // "no burn pressure" derived from an empty list nobody produced.
     async burnpressureVerdict(): Promise<BurnpressureVerdict> {
         return deriveBurnpressureVerdict(await this.rawSkippedFamilies());
-    }
-
-    async cellLabelGet(cellIdFpHex: string): Promise<string> {
-        // M5 swaps this for the engine LabelStore call. In M1 we keep
-        // labels in memory so the UI plumbing is testable and the
-        // Connections page render stays deterministic.
-        return this.cellLabelCache.get(cellIdFpHex) ?? '';
-    }
-
-    async cellLabelSet(cellIdFpHex: string, label: string): Promise<void> {
-        if (label) this.cellLabelCache.set(cellIdFpHex, label);
-        else this.cellLabelCache.delete(cellIdFpHex);
     }
 }

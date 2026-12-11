@@ -18,6 +18,8 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - files.refresh.unchanged_at: draft, needs Fable review (F14)
 - files.check.why.no_resolver: draft, needs Fable review (WALK-DNS-why, Details)
 - files.check.why.budget: draft, needs Fable review (WALK-DNS-why, Details)
+- home.always_on.battery: draft, needs Fable review (F17-D, now the line of Home's own one-time battery row; added by L5r)
+- home.battery.allow: draft, needs Fable review (F17-D, the battery row's button; added by L5r repair)
 - files.check.why.not_held: draft, needs Fable review (WALK-DNS-why, Details)
 - files.check.why.route_up: draft, needs Fable review (WALK-DNS-why, Details; same words as files.check.connected)
 - pub.health.addr.standby_dead: draft, needs Fable review (F19)

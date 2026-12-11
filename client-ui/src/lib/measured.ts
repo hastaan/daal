@@ -89,7 +89,8 @@ export function gradeText(t: (k: string) => string, m: Measured | undefined): st
  *
  *  It is said only when it helps:
  *    - the connection is slow (the engine's own check says so, or the
- *      route is graded slow here): "Slow here."
+ *      route is graded slow here and no check of this moment says it
+ *      is fine, MP-21): "Slow here."
  *    - …with "Daal will switch if it finds a faster way" ONLY where the
  *      engine can: its check says slow NOW (a grade from old samples
  *      starts nothing), it is in charge (automatic), there is another
@@ -115,7 +116,11 @@ export function connectedQualityKey(
     if (!s || s.state !== 'connected') return undefined;
     const grade = s.activeRoute?.measured?.grade;
     const slowNow = s.routeCheck === 'degraded';
-    if (slowNow || grade === 'slow') {
+    // MP-21: a grade is made of older samples; the engine's check of
+    // this moment, when it has one, is the answer. A slow grade while
+    // that check is fine says nothing (as homeFacts qualityFact).
+    const fineNow = s.routeCheck === 'ok';
+    if (slowNow || (grade === 'slow' && !fineNow)) {
         if (s.auto?.mode !== true) return 'measure.connected.slow_own';
         const engineMayMove = slowNow && otherWays === true && s.network?.metered !== 1;
         return engineMayMove ? 'measure.connected.slow_auto' : 'measure.connected.slow';

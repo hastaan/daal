@@ -99,16 +99,18 @@ describe('connectionSummary: the active route', () => {
     it('carries which route a refusal was about, and store_recovered', async () => {
         handlers.set(
             'export_diagnostics',
-            diag({ active_route: 'r1', connect_refused: 'cooldown', connect_refused_route: 'r2', store_recovered: true }),
+            diag({ active_route: 'r1', connect_refused: 'cooldown', connect_refused_route: 'r2', store_recovered: true, store_recovered_id: 'a1b2c3' }),
         );
         const s = await new TauriContract().connectionSummary();
         expect(s.connectRefused).toBe('cooldown');
         expect(s.connectRefusedRoute).toBe('r2');
         expect(s.storeRecovered).toBe(true);
+        expect(s.storeRecoveredId).toBe('a1b2c3');
         handlers.set('export_diagnostics', diag({}));
         const plain = await new TauriContract().connectionSummary();
         expect(plain.connectRefusedRoute).toBeUndefined();
         expect(plain.storeRecovered).toBe(false);
+        expect(plain.storeRecoveredId).toBeUndefined();
     });
 });
 
@@ -330,11 +332,14 @@ describe('routesStrict', () => {
 describe('a route that no longer exists is not asked for on every poll', () => {
     const count = (cmd: string) => calls.filter((c) => c === cmd).length;
 
-    it('asks once, confirms with the list, then stops', async () => {
+    it('at launch the list is read first: a route that is gone costs one summary and one list read, then nothing (AC-37-launch)', async () => {
         // After the store reset: the engine still names r9 from memory,
         // the store has no such row, and the list answers without it.
         handlers.set('export_diagnostics', diag({ active_route: 'r9', active_route_family: 'naive', route_check: 'ok', route_running: true }));
         handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', () => {
+            throw new Error('sql: no rows in result set');
+        });
         const c = new TauriContract();
         for (let i = 0; i < 5; i++) {
             const s = await c.connectionSummary();
@@ -346,12 +351,46 @@ describe('a route that no longer exists is not asked for on every poll', () => {
         expect(count('available_routes')).toBe(1);
     });
 
+    it('a revoked active route, left out of the list but still in the store, is not taken for gone at launch', async () => {
+        // Go AvailableRoutes skips revoked routes; RouteSummary returns them.
+        handlers.set('export_diagnostics', diag({ active_route: 'r5', route_check: 'ok', route_running: true }));
+        handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', (a) => JSON.stringify({ ...ROUTE(String(a?.routeId)), trust_state: 'revoked' }));
+        const c = new TauriContract();
+        for (let i = 0; i < 3; i++) {
+            const s = await c.connectionSummary();
+            expect(s.activeRoute?.routeId).toBe('r5');
+            expect(isIdOnlyRoute(s.activeRoute!)).toBe(false);
+            expect(s.activeRoute?.routeNickname).toBe('nick-r5');
+        }
+        expect(count('route_summary')).toBe(3);
+        expect(count('available_routes')).toBe(1);
+    });
+
+    it('after launch, a route that goes is asked once, confirmed with the list, then not again', async () => {
+        handlers.set('export_diagnostics', diag({ active_route: 'r1' }));
+        handlers.set('available_routes', () => JSON.stringify({ routes: [ROUTE('r1')] }));
+        handlers.set('route_summary', (a) => JSON.stringify(ROUTE(String(a?.routeId))));
+        const c = new TauriContract();
+        await c.connectionSummary();
+        expect(count('route_summary')).toBe(1);
+        // The engine now names r9, which the store does not hold.
+        handlers.set('export_diagnostics', diag({ active_route: 'r9' }));
+        handlers.set('route_summary', () => {
+            throw new Error('sql: no rows in result set');
+        });
+        for (let i = 0; i < 4; i++) await c.connectionSummary();
+        expect(count('route_summary')).toBe(2);
+        expect(count('available_routes')).toBe(2);
+    });
+
     it('asks again once the route set may have changed, and finds it', async () => {
         handlers.set('export_diagnostics', diag({ active_route: 'r9' }));
         handlers.set('available_routes', () => JSON.stringify({ routes: [] }));
         const c = new TauriContract();
         await c.connectionSummary();
         await c.connectionSummary();
+        // Asked once (no row), then not again.
         expect(count('route_summary')).toBe(1);
         // The person adds their file again.
         handlers.set('import_sbp', () => '{"Kind":0}');
@@ -400,7 +439,8 @@ describe('a route that no longer exists is not asked for on every poll', () => {
         await c.connectionSummary();
         await c.connectionSummary();
         expect(count('route_summary')).toBe(2);
-        expect(calls).not.toContain('available_routes');
+        // The one list read at launch (AC-37-launch), never per poll.
+        expect(count('available_routes')).toBeLessThanOrEqual(1);
     });
 });
 
@@ -416,6 +456,11 @@ describe('wipe and delete forget what the webview wrote down', () => {
         });
         store.set('daal.d2.import_origin', JSON.stringify({ aabbcc: 'file', ddeeff: 'paste' }));
         store.set('daal.d2.connect.pinned_route', 'r3');
+        // Written only while connected on Android (F17-D), and by the
+        // store-reset notice (PH-24a): each says Daal was used here.
+        store.set('daal.d2.always_on_nudge.done', '1');
+        store.set('daal.d2.battery_nudge.done', '1');
+        store.set('daal.d2.store_reset_notice.seen_id', 'abc123');
     };
     it('panicWipe clears them BEFORE the engine is asked, so a failed or interrupted wipe still leaves none', async () => {
         withStorage();
@@ -427,6 +472,25 @@ describe('wipe and delete forget what the webview wrote down', () => {
         await expect(new TauriContract().panicWipe()).rejects.toBeTruthy();
         expect(seenAtCall).toBe(0);
         expect(store.size).toBe(0);
+        vi.unstubAllGlobals();
+    });
+    it('panicWipe stops the VPN before the wipe (F17), and a stop that fails does not keep the wipe from running', async () => {
+        withStorage();
+        vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 13)' });
+        handlers.set('plugin:daal-platform|vpn_stop', () => undefined);
+        handlers.set('disconnect', () => undefined);
+        handlers.set('panic_wipe', () => undefined);
+        await new TauriContract().panicWipe();
+        const at = (c: string) => calls.indexOf(c);
+        expect(at('plugin:daal-platform|vpn_stop')).toBeGreaterThanOrEqual(0);
+        expect(at('plugin:daal-platform|vpn_stop')).toBeLessThan(at('panic_wipe'));
+        expect(at('disconnect')).toBeLessThan(at('panic_wipe'));
+        // The engine refuses the stop (nothing running, or already gone).
+        calls.length = 0;
+        handlers.delete('disconnect');
+        handlers.delete('plugin:daal-platform|vpn_stop');
+        await new TauriContract().panicWipe();
+        expect(calls).toContain('panic_wipe');
         vi.unstubAllGlobals();
     });
     it('publisherDelete drops that fingerprint; routeDelete drops a pin on that route', async () => {

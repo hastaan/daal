@@ -16,6 +16,8 @@
   "home.always_on.turn_on": "Turn on",
   "home.always_on.dismiss": "Not now",
   "home.always_on.more": "Tap the gear next to Daal, then Always-on VPN. Blocking connections without VPN is your choice: nothing works while Daal is off.",
+  "home.always_on.battery": "Let Daal run in the background",
+  "home.battery.allow": "Allow",
   "conn.headline_disconnected": "Connect",
   "conn.headline_connecting": "Connecting…",
   "conn.headline_checking": "Checking the connection…",

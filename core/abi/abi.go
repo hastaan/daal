@@ -1189,6 +1189,10 @@ func ExportDiagnostics() (string, error) {
 		// again. Stays true across restarts until they have. Always
 		// present.
 		"store_recovered": c.storeRecovered.Load(),
+		// `store_recovered_id`: which reset that is (routestore
+		// RecoveryID, a short hash; "" when none is pending). The app
+		// says each reset once across launches by it. Always present.
+		"store_recovered_id": storeRecoveredID(c),
 		// `recent_errors`: the last engine calls that failed, newest
 		// last — {time, call, text, count}. In memory only; the text is
 		// an error CLASS run through the log scrubber (no addresses,
