@@ -125,12 +125,12 @@ address of the server in your file."
    costs money". Leave it until the button under it reads "Give it back"
    (there is then no line under the address), then press it. While the
    button reads "Give it back anyway", the line under the address says
-   what to do first. Do that, and the button turns into "Give it back":
+   what to do first:
    - "Send the update under “Keep files working” first.": send it.
    - "Put the relay's file at your download address, then send the
      update.": put the file there, then send the update.
    - "Give each person a new file first.": give everyone their new
-     file. The button does not change by itself after that.
+     file.
    Press "Give it back anyway" only when no step is left to do (each
    person has a new file, or the download address cannot be used):
    first check that each person connects, then press it. It says
