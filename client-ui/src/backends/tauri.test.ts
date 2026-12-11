@@ -449,6 +449,25 @@ describe('wipe and delete forget what the webview wrote down', () => {
         expect(store.size).toBe(0);
         vi.unstubAllGlobals();
     });
+    it('panicWipe stops the VPN before the wipe (F17), and a stop that fails does not keep the wipe from running', async () => {
+        withStorage();
+        vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 13)' });
+        handlers.set('plugin:daal-platform|vpn_stop', () => undefined);
+        handlers.set('disconnect', () => undefined);
+        handlers.set('panic_wipe', () => undefined);
+        await new TauriContract().panicWipe();
+        const at = (c: string) => calls.indexOf(c);
+        expect(at('plugin:daal-platform|vpn_stop')).toBeGreaterThanOrEqual(0);
+        expect(at('plugin:daal-platform|vpn_stop')).toBeLessThan(at('panic_wipe'));
+        expect(at('disconnect')).toBeLessThan(at('panic_wipe'));
+        // The engine refuses the stop (nothing running, or already gone).
+        calls.length = 0;
+        handlers.delete('disconnect');
+        handlers.delete('plugin:daal-platform|vpn_stop');
+        await new TauriContract().panicWipe();
+        expect(calls).toContain('panic_wipe');
+        vi.unstubAllGlobals();
+    });
     it('publisherDelete drops that fingerprint; routeDelete drops a pin on that route', async () => {
         withStorage();
         handlers.set('publisher_delete', () => 2);

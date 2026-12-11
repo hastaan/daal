@@ -1,0 +1,260 @@
+// Home (ConnectionPage), the whole page mounted in the mini DOM against
+// the harness backend (AC-26, TW-16f): the tap, an automatic pass and
+// its Cancel, a verdict and Try again, the one-notice order (the
+// store-reset notice above the Always-on nudge, F17-D), and "Try this
+// way again" after a picked way failed (F9).
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { all, byAttr, type FakeNode } from '../test/miniDom';
+import { createRig, type Rig } from '../test/rig';
+import type { AutoStatus, ConnectionSummary, RouteDisplayRow } from '../contract/D2Contract';
+import type { Scenario } from '../harness/scenarios';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: () => Promise.reject('not mocked') }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+
+let fake: unknown = null;
+vi.mock('../contract/ContractProvider', () => ({ useContract: () => fake }));
+
+// The page asks the bridge whether it runs on Android and opens the
+// system's settings through it; nothing else of the bridge is reached
+// with the harness backend.
+let android = false;
+const opened: string[] = [];
+vi.mock('../lib/bridge', async (orig) => ({
+    ...(await orig<typeof import('../lib/bridge')>()),
+    isAndroid: () => android,
+    openVpnSettings: async () => {
+        opened.push('vpn');
+        return true;
+    },
+    openBatterySettings: async () => {
+        opened.push('battery');
+        return true;
+    },
+}));
+
+const en = (await import('../i18n/d2/d2-extra.en.json')).default as Record<string, string>;
+const legacyEn = (await import('../i18n/en.json')).default as Record<string, string>;
+const EN = { ...legacyEn, ...en };
+const t = (k: string) => EN[k] ?? k;
+const { default: ConnectionPage } = await import('./ConnectionPage');
+const { HarnessContract } = await import('../backends/harness');
+const { setPinnedRoute } = await import('../lib/autoConnect');
+const { resetAlwaysOnNudgeMemoryForTest } = await import('../lib/alwaysOnNudge');
+const { resetStoreNoticeMemoryForTest } = await import('../lib/storeNotice');
+
+let rig: Rig;
+const store = new Map<string, string>();
+beforeAll(() => {
+    rig = createRig();
+    const ls = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, String(v)),
+        removeItem: (k: string) => void store.delete(k),
+        clear: () => store.clear(),
+    };
+    for (const g of [globalThis, rig.win] as unknown as Record<string, unknown>[]) {
+        g.localStorage = ls;
+        g.sessionStorage = ls;
+    }
+});
+beforeEach(() => {
+    store.clear();
+    setPinnedRoute(null);
+    resetAlwaysOnNudgeMemoryForTest();
+    resetStoreNoticeMemoryForTest();
+    android = false;
+    opened.length = 0;
+});
+afterEach(async () => {
+    await rig.unmountAll();
+});
+
+function route(id: string, over: Partial<RouteDisplayRow> = {}): RouteDisplayRow {
+    return {
+        routeId: id,
+        publisherId: 'b7e1',
+        publisherName: 'Test',
+        routeNickname: id,
+        trustClass: 'trusted',
+        family: 'vless-reality',
+        familyMaturity: 'stable',
+        inCooldown: false,
+        ...over,
+    };
+}
+
+const IDLE: AutoStatus = { state: 'idle', mode: false, trying: '', index: 0, total: 0, tried: [], verdict: '', routeId: '' };
+const ROUTES = [route('r1'), route('r2', { family: 'hysteria2' })];
+
+const scenario = {
+    id: 't',
+    title: 't',
+    screen: 'home',
+    connection: { state: 'disconnected', mode: 'normal', auto: IDLE },
+    availableRoutes: ROUTES,
+} as unknown as Scenario;
+
+type Fn = ReturnType<typeof vi.fn>;
+
+/** A harness whose connect behaves like Android's (resolves at once; the
+ *  engine's answer comes in the polled summary) and whose summary says
+ *  what the test sets. */
+function home(opts: { connect?: () => Promise<void> } = {}) {
+    const h = new HarnessContract({ stepMs: 1, scenario });
+    let summary: ConnectionSummary = { ...(scenario.connection as ConnectionSummary) };
+    const c = h as unknown as Record<string, unknown>;
+    c.connectAuto = vi.fn(async () => null);
+    c.connect = vi.fn(opts.connect ?? (async () => {}));
+    c.connectionSummary = async () => summary;
+    c.routesStrict = async () => ROUTES;
+    c.disconnect = vi.fn(async () => {
+        summary = { ...summary, state: 'disconnected', auto: IDLE };
+    });
+    fake = h;
+    return {
+        calls: c as unknown as { connectAuto: Fn; connect: Fn; disconnect: Fn },
+        set(over: Partial<ConnectionSummary>) {
+            summary = { ...summary, ...over };
+        },
+    };
+}
+
+async function mount(): Promise<FakeNode> {
+    await rig.mount(<ConnectionPage t={t} onNavigate={() => {}} />);
+    return rig.win.document.body;
+}
+
+/** Wait past the page's 2 s poll. */
+async function nextPoll() {
+    await new Promise((r) => setTimeout(r, 2100));
+    await rig.settle();
+}
+
+const btn = (body: FakeNode, id: string) => byAttr(body, 'data-button', id);
+
+describe('Home, mounted', () => {
+    it('the tap starts an automatic connect', async () => {
+        const e = home();
+        const body = await mount();
+        expect(body.textContent).toContain(t('conn.headline_disconnected'));
+        await rig.click(btn(body, 'bird'));
+        expect(e.calls.connectAuto).toHaveBeenCalledTimes(1);
+        expect(e.calls.connect).not.toHaveBeenCalled();
+    });
+
+    it('"Trying way 1 of 2" with Cancel; Cancel stops it', async () => {
+        const e = home();
+        e.set({ state: 'connecting', auto: { ...IDLE, state: 'trying', mode: true, trying: 'r1', index: 1, total: 2 } });
+        const body = await mount();
+        expect(body.textContent).toContain('1 of 2');
+        await rig.click(btn(body, 'cancel-connect'));
+        expect(e.calls.disconnect).toHaveBeenCalled();
+    });
+
+    it('a pass that found nothing says why, and Try again connects again', async () => {
+        const e = home();
+        e.set({ state: 'disconnected', auto: { ...IDLE, state: 'failed', mode: true, verdict: 'all_failed', tried: [] } });
+        const body = await mount();
+        expect(byAttr(body, 'data-testid', 'home-headline')?.textContent).toBe(t('conn.headline_error'));
+        expect(body.textContent).toContain(t('auto.verdict.all_failed.do'));
+        await rig.click(btn(body, 'try-again'));
+        expect(e.calls.connectAuto).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('one notice at most', () => {
+    it('the store-reset notice is said, and once read stays away for that reset', async () => {
+        const e = home();
+        e.set({ storeRecovered: true, storeRecoveredId: 'reset-1' });
+        const body = await mount();
+        expect(body.textContent).toContain(t('store.reset.title'));
+        await rig.click(btn(body, 'store-reset-ok'));
+        expect(body.textContent).not.toContain(t('store.reset.title'));
+        await rig.unmountAll();
+        // A later launch, the same reset still pending.
+        resetStoreNoticeMemoryForTest();
+        const again = await mount();
+        expect(again.textContent).not.toContain(t('store.reset.title'));
+    });
+
+    it('the Always-on nudge: Android, connected, not Always-on; under the higher notice; asked once', async () => {
+        android = true;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: false, storeRecovered: true, storeRecoveredId: 'reset-2' });
+        const body = await mount();
+        // The store-reset notice wins; the nudge waits.
+        expect(body.textContent).toContain(t('store.reset.title'));
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        await rig.click(btn(body, 'store-reset-ok'));
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeTruthy();
+        expect(body.textContent).toContain(t('home.always_on.line'));
+        await rig.click(btn(body, 'always-on-turn-on'));
+        expect(opened).toEqual(['vpn']);
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        await nextPoll();
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+    }, 10_000);
+
+    it('no nudge when Daal is the Always-on VPN, off Android, or not connected', async () => {
+        const e = home();
+        android = true;
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: true });
+        let body = await mount();
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        await rig.unmountAll();
+        e.set({ alwaysOn: undefined, state: 'disconnected' });
+        body = await mount();
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        await rig.unmountAll();
+        android = false;
+        e.set({ state: 'connected', alwaysOn: false });
+        body = await mount();
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+    });
+
+    it('"Not now" ends the nudge; the battery line opens its screen', async () => {
+        android = true;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], alwaysOn: false });
+        const body = await mount();
+        await rig.click(btn(body, 'notice-details'));
+        await rig.click(btn(body, 'always-on-battery'));
+        expect(opened).toEqual(['battery']);
+        await rig.click(btn(body, 'always-on-dismiss'));
+        expect(byAttr(body, 'data-testid', 'always-on-nudge')).toBeFalsy();
+        expect(store.get('daal.d2.always_on_nudge.done')).toBe('1');
+    });
+});
+
+describe('a way picked by hand that did not work (F9)', () => {
+    it('the recovery sheet offers that way again, and it connects that way', async () => {
+        setPinnedRoute('r2');
+        const e = home({
+            connect: async () => {
+                throw new Error('did not connect');
+            },
+        });
+        const body = await mount();
+        await rig.click(btn(body, 'bird'));
+        expect(e.calls.connect).toHaveBeenCalledWith('r2');
+        const retry = btn(body, 'retry-way');
+        expect(retry?.textContent).toContain(t('conn.recovery.retry_way'));
+        await rig.click(retry);
+        expect(e.calls.connect).toHaveBeenCalledTimes(2);
+        expect(e.calls.connect.mock.calls[1]).toEqual(['r2']);
+    });
+
+    it('the sheet offers "Try this way again" only when a way is picked', async () => {
+        const { default: RecoverySheet } = await import('../components/RecoverySheet');
+        const noop = () => {};
+        const props = { t, onClose: noop, onAuto: noop, onFiles: noop, onAdd: noop, onLifeline: noop, onExportDiag: noop };
+        await rig.mount(<RecoverySheet {...props} />);
+        expect(all(rig.win.document.body, (n) => n.getAttribute?.('data-button') === 'retry-way')).toHaveLength(0);
+        await rig.unmountAll();
+        let retried = 0;
+        await rig.mount(<RecoverySheet {...props} onRetryWay={() => retried++} />);
+        await rig.click(btn(rig.win.document.body, 'retry-way'));
+        expect(retried).toBe(1);
+    });
+});
