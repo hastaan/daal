@@ -22,6 +22,7 @@ import {
     recoveryView,
     serverFoldKey,
     serverWhere,
+    alsoOwnWhere,
 } from './setupRecovery';
 import type { RecoveryButton } from './setupRecovery';
 
@@ -178,6 +179,13 @@ export function SetupRecoveryCard({
                 ))}
                 {rec && view.billing && rec.billing === 'yes' && rec.leftovers.length > 0 && (
                     <WhatWillGo t={t} rec={rec} />
+                )}
+                {alsoOwnWhere(rec) && (
+                    // PA-2: the person's own server, also partly set up,
+                    // named so it does not go unseen while it bills.
+                    <div style={SUB} data-testid="setup-recovery-also-yours">
+                        {t('pub.setup.recover.also_yours').replace('{where}', alsoOwnWhere(rec))}
+                    </div>
                 )}
                 {outcome && <DeleteOutcome t={t} report={outcome} onRetry={onDone ? undefined : onRetry} busy={busy} />}
                 {onDone && (

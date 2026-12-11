@@ -484,6 +484,10 @@ export default function PublisherWizard({
     const autoRegion = REGION_MAP[provider] || 'fsn1';
     const [nickname, setNickname] = useState('');
     const [serverType, setServerType] = useState<string>(providerDef.defaultServer);
+    // F2: the size was restored from the saved setup or picked by hand.
+    // Only then does it survive the live list; otherwise the list's
+    // cheapest (the one marked best value) is chosen.
+    const serverTypeChosen = useRef(false);
     const [serverOptions, setServerOptions] = useState<ServerTypeOption[]>([]);
     const [existingServers, setExistingServers] = useState<ExistingServer[]>([]);
     const [useExisting, setUseExisting] = useState<string | null>(null);
@@ -616,7 +620,10 @@ export default function PublisherWizard({
             .then((state) => {
                 if (cancelled) return;
                 setProvider((state.provider || 'hetzner') as ProviderId);
-                if (state.server_type) setServerType(state.server_type);
+                if (state.server_type) {
+                    setServerType(state.server_type);
+                    serverTypeChosen.current = true;
+                }
                 if (state.nickname) setNickname(state.nickname);
                 // The ticked extras are chosen on screen 2 and used by
                 // the build; a relaunch in between must not silently
@@ -1082,10 +1089,12 @@ export default function PublisherWizard({
                     setExistingServers(existing);
                     // A stale or hardcoded default must never survive a
                     // successful fetch — that is exactly how the retired
-                    // `cx22` kept reaching the provisioner.
+                    // `cx22` kept reaching the provisioner. Nor may the
+                    // seed beat the cheapest size the list marks best
+                    // value (F2): only a restored or picked size stays.
                     if (
                         filtered.length > 0 &&
-                        !filtered.some((o) => o.id === serverType)
+                        (!serverTypeChosen.current || !filtered.some((o) => o.id === serverType))
                     ) {
                         setServerType(filtered[0].id);
                     }
@@ -1093,18 +1102,17 @@ export default function PublisherWizard({
                     // Harness data mirrors the real catalogue shape,
                     // including the ARM rows the live filter drops —
                     // this is the case that must never reach the UI.
-                    setServerOptions(
-                        hideDominated(
-                            [
-                                { id: 'cax11', description: 'CAX11', cpus: 2, memory_gb: 4, disk_gb: 40, monthly_eur: 3.79, hourly_eur: 0.006, location: 'fsn1', arch: 'arm' },
-                                { id: 'cpx12', description: 'CPX12', cpus: 1, memory_gb: 2, disk_gb: 40, monthly_eur: 14.36, hourly_eur: 0.023, location: 'fsn1', arch: 'x86' },
-                                { id: 'cpx22', description: 'CPX22', cpus: 2, memory_gb: 4, disk_gb: 80, monthly_eur: 19.36, hourly_eur: 0.031, location: 'fsn1', arch: 'x86' },
-                            ]
-                                .filter((st) => st.arch === SUPPORTED_ARCH)
-                                .sort((a, b) => a.monthly_eur - b.monthly_eur),
-                        ),
+                    const preview = hideDominated(
+                        [
+                            { id: 'cax11', description: 'CAX11', cpus: 2, memory_gb: 4, disk_gb: 40, monthly_eur: 3.79, hourly_eur: 0.006, location: 'fsn1', arch: 'arm' },
+                            { id: 'cpx12', description: 'CPX12', cpus: 1, memory_gb: 2, disk_gb: 40, monthly_eur: 14.36, hourly_eur: 0.023, location: 'fsn1', arch: 'x86' },
+                            { id: 'cpx22', description: 'CPX22', cpus: 2, memory_gb: 4, disk_gb: 80, monthly_eur: 19.36, hourly_eur: 0.031, location: 'fsn1', arch: 'x86' },
+                        ]
+                            .filter((st) => st.arch === SUPPORTED_ARCH)
+                            .sort((a, b) => a.monthly_eur - b.monthly_eur),
                     );
-                    setServerType('cpx12');
+                    setServerOptions(preview);
+                    if (!serverTypeChosen.current && preview.length > 0) setServerType(preview[0].id);
                 }
             } catch (e) {
                 setError(String(e));
@@ -1505,6 +1513,7 @@ export default function PublisherWizard({
                                 const def = CLOUD_PROVIDERS.find((p) => p.id === id)!;
                                 setProvider(id);
                                 setServerType(def.defaultServer);
+                                serverTypeChosen.current = false;
                                 setServerOptions([]);
                                 setUseExisting(null);
                             }}
@@ -1854,6 +1863,7 @@ export default function PublisherWizard({
                                                         onClick={() => {
                                                             setUseExisting(null);
                                                             setServerType(opt.id);
+                                                            serverTypeChosen.current = true;
                                                         }}
                                                         style={optionStyle(
                                                             sel,
@@ -2318,10 +2328,14 @@ export default function PublisherWizard({
                                             lineHeight: 1.5,
                                         }}
                                     >
-                                        {t(
-                                            (failedAt && FAIL_KEY[failedAt]) ||
-                                                'wiz.build.fail.provision',
-                                        )}
+                                        {/* TW-15d: a relay whose key changed under the
+                                            Sign step is said in plain words. */}
+                                        {failedAt === 'sign' && !!error && classifyPublisherError(error) === 'E_RELAY_KEYS_CHANGED'
+                                            ? <span data-testid="wizard-keys-changed">{t('pub.relay_keys_changed')}</span>
+                                            : t(
+                                                  (failedAt && FAIL_KEY[failedAt]) ||
+                                                      'wiz.build.fail.provision',
+                                              )}
                                     </p>
                                     {error && !errorPlain && buildLog.length === 0 && (
                                         <Disclosure summary={t('ui.details')} dataButton="wizard-error-details">
