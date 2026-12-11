@@ -61,6 +61,10 @@ type StoreAdapter struct {
 	// (owner_repair.go) on S; core/abi sets it to log what it did.
 	// Unset, EnsureOwnerRepair runs RepairRouteOwners.
 	OwnerRepair func() error
+
+	// fixtures: the once-per-adapter drop of the fixture publishers
+	// (fixture_publishers.go, LOOKUP-3).
+	fixtures fixtureDrop
 }
 
 // EnsureOwnerRepair runs the one-time owner repair if it has not run on
@@ -68,6 +72,9 @@ type StoreAdapter struct {
 // be saved beside rows the repair has not looked at (its label rule
 // would then judge rows this build wrote, which are fine).
 func (a *StoreAdapter) EnsureOwnerRepair() error {
+	// The fixture pins an older build wrote (LOOKUP-3) go first, once:
+	// nothing they sign is to be trusted.
+	a.EnsureFixturePublishersDropped()
 	if done, err := a.S.OwnerRepairDone(); err == nil && done {
 		return nil
 	}
