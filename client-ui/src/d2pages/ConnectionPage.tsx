@@ -66,6 +66,8 @@ import PointerBanner from '../components/connection/PointerBanner';
 import ModePickerSheet from '../components/connection/ModePickerSheet';
 import { idOnlyRoute, routeForDisplay, summaryExtras } from '../lib/activeRoute';
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
+import { alwaysOnNudgeDue, markAlwaysOnNudgeDone } from '../lib/alwaysOnNudge';
+import { isAndroid, openBatterySettings, openVpnSettings } from '../lib/bridge';
 import { EngineStartNotice, NoticeRow, StoreResetNotice } from './PageNotices';
 import { tapAllowedWithStartProblem, useEngineStartProblem } from '../lib/engineStart';
 import RecoverySheet from '../components/RecoverySheet';
@@ -130,6 +132,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // The engine set a damaged store aside at start; said once
     // (lib/storeNotice.ts), here and on the Connections page.
     const [storeReset, setStoreReset] = useState(false);
+    // F17-D: the person answered the Always-on nudge in this page's life
+    // (lib/alwaysOnNudge.ts remembers it for good).
+    const [nudgeAnswered, setNudgeAnswered] = useState(false);
     // Daal could not start its engine. Without this the page drew an
     // ordinary "not connected" with a Connect button, as if it had read
     // that from somewhere.
@@ -569,8 +574,18 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         ) : null;
     const failureRows = failure ? triedRows(t, failure.tried, routes) : [];
 
+    // F17-D: the last and lowest notice, asked once: make Daal the
+    // phone's Always-on VPN, so Android restarts it after a kill. The
+    // polled state, never the optimistic one: "connected" must be true.
+    const alwaysOnNudge =
+        !nudgeAnswered && alwaysOnNudgeDue({ android: isAndroid(), state: conn?.state, alwaysOn: conn?.alwaysOn });
+    const answerNudge = () => {
+        markAlwaysOnNudgeDone();
+        setNudgeAnswered(true);
+    };
     // One notice at most: Daal did not start > the saved files were
-    // reset > this build cannot carry traffic > the engine refused.
+    // reset > this build cannot carry traffic > the engine refused >
+    // the Always-on nudge.
     const notice = startProblem ? (
         <EngineStartNotice t={t} detail={startProblem.detail} />
     ) : storeReset ? (
@@ -585,6 +600,39 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         <NoticeRow t={t} text={t('conn.no_data_plane.title')} more={t('conn.no_data_plane.body')} />
     ) : refusedKey ? (
         <NoticeRow t={t} text={t(refusedKey)} />
+    ) : alwaysOnNudge ? (
+        <NoticeRow
+            t={t}
+            tone="warn"
+            dataTestId="always-on-nudge"
+            text={t('home.always_on.line')}
+            action={
+                <>
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                            answerNudge();
+                            void openVpnSettings();
+                        }}
+                        dataButton="always-on-turn-on"
+                    >
+                        {t('home.always_on.turn_on')}
+                    </Button>
+                    <Button size="sm" variant="link" onClick={answerNudge} dataButton="always-on-dismiss">
+                        {t('home.always_on.dismiss')}
+                    </Button>
+                </>
+            }
+            more={
+                <>
+                    <div>{t('home.always_on.more')}</div>
+                    <Button variant="link" onClick={() => void openBatterySettings()} dataButton="always-on-battery">
+                        {t('home.always_on.battery')}
+                    </Button>
+                </>
+            }
+        />
     ) : null;
 
     const onTryAgain = () => void connectNow(retryTarget(pinnedId));
@@ -993,6 +1041,8 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                     t={t}
                     onClose={() => setShowRecovery(false)}
                     onAuto={onLetDaalChoose}
+                    // F9: the way the person picked, once more.
+                    onRetryWay={pinnedId ? () => void connectNow(retryTarget(pinnedId)) : undefined}
                     onFiles={() => onNavigate('network')}
                     onAdd={openAddFile}
                     onLifeline={() => void onPickMode('lifeline')}

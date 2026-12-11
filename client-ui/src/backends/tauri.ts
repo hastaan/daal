@@ -21,6 +21,7 @@ import {
 } from '../lib/activeRoute';
 import { errorText } from '../lib/errorText';
 import { parseAuto, parseAutoNote, parseAutoResult, parseHolding, stateWithAuto } from '../lib/autoConnect';
+import { parseAlwaysOn } from '../lib/alwaysOnNudge';
 import { clearLocalTraces, forgetPublisher, forgetRoute } from '../lib/localTraces';
 import { MissingRoutes } from '../lib/missingRoutes';
 import { parseMeasured, rowForThisNetwork } from '../lib/measured';
@@ -103,6 +104,7 @@ import {
 interface RawRouteSummary {
     route_id: string;
     publisher_id: string;
+    relay_pack_id?: string;
     publisher_name: string;
     route_nickname: string;
     trust_class: string;
@@ -237,6 +239,7 @@ function rawToRowAll(r: RawRouteSummary): RouteDisplayRow {
     return {
         routeId: r.route_id,
         publisherId: r.publisher_id,
+        ...(typeof r.relay_pack_id === 'string' && r.relay_pack_id ? { relayPackId: r.relay_pack_id } : {}),
         publisherName: r.publisher_name,
         routeNickname: r.route_nickname,
         trustClass: deriveTrustClass(r.trust_class),
@@ -525,6 +528,9 @@ export class TauriContract implements D2Contract {
             lastSwitch: parseLastSwitch(vpnStatus) ?? parseSwitchBack(d.switch_back),
             autoFailedNote: parseAutoNote(vpnStatus),
             holding: parseHolding(vpnStatus),
+            // F17-D: whether Daal is the phone's Always-on VPN (Android 10
+            // and later, while the service runs); undefined elsewhere.
+            alwaysOn: parseAlwaysOn(vpnStatus),
             // Only 'none' and 'singbox' are meaningful. Anything else —
             // including the absent field an older engine emits — stays
             // undefined so the UI claims nothing rather than accusing a
@@ -745,6 +751,15 @@ export class TauriContract implements D2Contract {
         // wipe does not reach them, and they must be gone even if the
         // call below fails or the app is killed in the middle of it.
         clearLocalTraces();
+        // F17: stop the VPN first. On Android that is the person's own
+        // Disconnect, which clears the service's saved wish to stay on
+        // and cancels its watchdog job; without it the job could
+        // reconnect, or post its "Off" notification, after the wipe.
+        // Best effort: a stop that fails must not keep the wipe from
+        // running.
+        try {
+            await bridgeDisconnect();
+        } catch { /* nothing was running, or the engine is gone already */ }
         await invoke<void>('panic_wipe');
     }
 

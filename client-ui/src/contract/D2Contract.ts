@@ -92,6 +92,11 @@ export interface RouteDisplayRow {
   routeId: string;
   /** Engine publisher_id (fingerprint hex) — the id delete/forget use. */
   publisherId: string;
+  /** The relay pack (one relay's file) the route came in
+   *  (`relay_pack_id`). One owner's two relays share publisherId but
+   *  never a pack: the way list groups and names by this (F4). Absent
+   *  for a route from no relay pack (a pasted link) or an older engine. */
+  relayPackId?: string;
   /** Localizable: "Pars Relays". */
   publisherName: string;
   /** Localizable: "Rescue 03". */
@@ -216,6 +221,11 @@ export interface ConnectionSummary {
    *  service retries on a timer). Every other app is cut off meanwhile.
    *  Read through lib/autoConnect.ts isHolding. */
   holding?: boolean;
+  /** Android 10 and later, while the VPN service runs: whether Daal is
+   *  the phone's Always-on VPN (`vpn_status.always_on`). `undefined` =
+   *  not told (desktop, older Android, the service down). Read by
+   *  lib/alwaysOnNudge.ts (F17-D). */
+  alwaysOn?: boolean;
   /** `route_count` from the diagnostics blob: a HINT only (the engine
    *  reads it with the store error dropped, so 0 can mean "could not
    *  read"). Pages use a change in it as the cue to re-read the real

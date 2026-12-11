@@ -22,13 +22,14 @@
 // In automatic mode no route is named on the main path: the name the
 // engine has for a route falls back to its raw id, and a person who
 // chose nothing has no use for either. Names are for the list.
+import { useRef } from 'react';
 import { sep } from '../../lib/format';
 import type { RouteDisplayRow } from '../../contract/D2Contract';
 import { groupName, pastedHere, pastedName } from '../files/pasted';
 import { Button, StateIcon } from '../../design/primitives';
 import { familyLabel, familyName } from '../../lib/familyName';
 import { setupText, wayTitles } from '../../lib/fileFacts';
-import { gradeText } from '../../lib/measured';
+import { gradeText, localDigits } from '../../lib/measured';
 import { effectiveLocale } from '../../lib/i18n';
 
 interface Props {
@@ -58,10 +59,39 @@ interface Props {
     bare?: boolean;
 }
 
+/** Which file (one relay's pack) a way came in. One owner's two relays
+ *  share a publisher key but never a pack (F4), so the pack decides;
+ *  a route from no pack (pasted, or an older engine) falls back to its
+ *  publisher and the name it carries. */
+export function fileKeyOf(r: RouteDisplayRow): string {
+    return r.relayPackId ? `pack:${r.relayPackId}` : `pub:${r.publisherId}\u0000${r.publisherName}`;
+}
+
+/** The name of each way's file, by route id: the relay's own name (the
+ *  publisher name a relay pack carries), the pasted group's own words,
+ *  and, when two files carry the same name, "· 2" on the second. */
+export function fileNames(t: (k: string) => string, routes: readonly RouteDisplayRow[]): Map<string, string> {
+    const keysByName = new Map<string, string[]>();
+    for (const r of routes) {
+        const name = groupName(t, r);
+        const keys = keysByName.get(name) ?? [];
+        if (!keys.includes(fileKeyOf(r))) keys.push(fileKeyOf(r));
+        keysByName.set(name, keys);
+    }
+    const out = new Map<string, string>();
+    for (const r of routes) {
+        const name = groupName(t, r);
+        const keys = keysByName.get(name) ?? [];
+        const n = keys.indexOf(fileKeyOf(r)) + 1;
+        out.set(r.routeId, keys.length > 1 && n > 1 ? `${name} · ${localDigits(n, effectiveLocale())}` : name);
+    }
+    return out;
+}
+
 /** The way's kind, told apart from another of the same kind in its
  *  file ("VLESS Reality · 2"), and its own name when it means something. */
 function wayTitle(t: (k: string) => string, r: RouteDisplayRow, routes?: readonly RouteDisplayRow[]) {
-    const peers = (routes ?? []).filter((x) => x.publisherId === r.publisherId);
+    const peers = (routes ?? []).filter((x) => fileKeyOf(x) === fileKeyOf(r));
     if (!peers.some((x) => x.routeId === r.routeId)) peers.push(r);
     return wayTitles(t, peers, effectiveLocale()).get(r.routeId) ?? { title: familyName(t, r) };
 }
@@ -73,8 +103,25 @@ export function routeLabel(t: (k: string) => string, r: RouteDisplayRow, routes?
     // A kind this app cannot name adds nothing to a label that has the
     // file's name ("Current connection · name not available" stays as is).
     const kind = familyLabel(t, r) ? w.title : undefined;
-    const label = [groupName(t, r), kind, pastedHere(r) ? pastedName(r) : w.nickname].filter(Boolean).join(sep());
+    const all = routes?.some((x) => x.routeId === r.routeId) ? routes : [...(routes ?? []), r];
+    const file = fileNames(t, all).get(r.routeId) ?? groupName(t, r);
+    const label = [file, kind, pastedHere(r) ? pastedName(r) : w.nickname].filter(Boolean).join(sep());
     return label || w.title;
+}
+
+/** F3: the list keeps the order it had when it opened. The engine sorts
+ *  its list by live health, and the page reads it again while the list
+ *  is open; a row that moved under the finger took the tap meant for
+ *  its neighbour. Rows keep their places, a new way goes at the end, a
+ *  gone way drops out. `prev` null: the first look, in the given order. */
+export function keepOrder(
+    prev: readonly string[] | null,
+    routes: readonly RouteDisplayRow[],
+): { order: string[]; rows: RouteDisplayRow[] } {
+    const byId = new Map(routes.map((r) => [r.routeId, r] as const));
+    const order = (prev ?? []).filter((id) => byId.has(id));
+    for (const r of routes) if (!order.includes(r.routeId)) order.push(r.routeId);
+    return { order, rows: order.map((id) => byId.get(id)!) };
 }
 
 export default function WayChooser({
@@ -206,9 +253,17 @@ function ChoiceList({
     note?: string;
     framed: boolean;
 }) {
+    // F3: the order the list had when it opened (this list is mounted
+    // when it opens: the sheet, or the fold's `open && list`).
+    const orderRef = useRef<string[] | null>(null);
+    const kept = keepOrder(orderRef.current, routes ?? []);
+    orderRef.current = kept.order;
+    const rows = routes === undefined ? undefined : kept.rows;
     // Every way from one file: its name on every row would say the same
-    // thing four times.
-    const oneFile = routes !== undefined && routes.length > 0 && routes.every((r) => r.publisherId === routes[0].publisherId);
+    // thing four times. One file is one relay's pack (F4): two relays of
+    // one owner are two files, each row then names its relay.
+    const oneFile = rows !== undefined && rows.length > 0 && rows.every((r) => fileKeyOf(r) === fileKeyOf(rows[0]));
+    const names = rows && !oneFile ? fileNames(t, rows) : undefined;
     return (
                 <div
                     style={{
@@ -227,10 +282,10 @@ function ChoiceList({
                         selected={selectedId === null}
                         onClick={onBackToAuto}
                     />
-                    {routes !== undefined && routes.length > 0 && (
+                    {rows !== undefined && rows.length > 0 && (
                         <>
-                            {routes.map((r) => {
-                                const w = wayTitle(t, r, routes);
+                            {rows.map((r) => {
+                                const w = wayTitle(t, r, rows);
                                 // Under the kind: which file and the way's own
                                 // name if it has one; then how it did on this
                                 // network, with the Files tab's disc (only
@@ -238,7 +293,7 @@ function ChoiceList({
                                 // connect here at the end.
                                 // The file's name only when the ways come from
                                 // more than one file.
-                                const sub = [oneFile ? undefined : groupName(t, r), pastedHere(r) ? pastedName(r) : w.nickname]
+                                const sub = [names?.get(r.routeId), pastedHere(r) ? pastedName(r) : w.nickname]
                                     .filter(Boolean)
                                     .join(sep());
                                 const g = r.measured?.grade;
