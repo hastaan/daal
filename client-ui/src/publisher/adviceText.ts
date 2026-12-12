@@ -17,6 +17,7 @@
 // is what makes the miss detectable here instead of silent.
 
 import type { RelayHealth, RotationRecommendation } from './wizardCommands';
+import { healthIsFresh, nowUnix } from './relayHealth';
 
 /** A translator: `t(key)` returns the key itself when neither catalog
  *  carries it, which is what every fallback below tests for. */
@@ -150,16 +151,40 @@ export function termList(t: T, terms: string[]): string {
  *  check says nothing that picks a change (not checked, the server
  *  itself is down, nothing answers from here at all). */
 export type HealthAdvice =
-    | { k: 'in_use_dead'; ip: string }
+    | { k: 'in_use_dead'; ip: string; standbyAnswers?: boolean }
     | { k: 'in_use_wrong_server'; ip: string }
     | { k: 'standby_dead' }
     | { k: 'ways_failing' }
     | { k: 'working' };
 
-export function adviceFromHealth(h: RelayHealth | null | undefined): HealthAdvice | null {
+/** What the page knows besides the check: the addresses the relay is on
+ *  now (the operator record's `public_ip` / `public_ipv6`), and the
+ *  clock. */
+export interface HealthAdviceCtx {
+    inUse?: readonly string[];
+    now?: number;
+}
+
+export function adviceFromHealth(h: RelayHealth | null | undefined, ctx: HealthAdviceCtx = {}): HealthAdvice | null {
     if (!h || h.overall === 'unknown' || !(h.checked_at_unix > 0)) return null;
-    // The address people dial is the problem: change it.
-    if (h.address_problem === 'in_use_dead' && h.dead_address) return { k: 'in_use_dead', ip: h.dead_address };
+    // An old check is not a fact to act on (the health card's own 600 s
+    // rule): a stale "does not answer" would advise renting an address
+    // for a relay that was already fixed (review C-safety-2).
+    if (!healthIsFresh(h, ctx.now ?? nowUnix())) return null;
+    // A check of an address the relay has since left (an address change
+    // or a switch finished after it): it says nothing about the relay now.
+    const inUse = (ctx.inUse ?? []).filter((a) => !!a);
+    const deadIsCurrent = (ip: string) => inUse.length === 0 || inUse.includes(ip);
+    if ((h.address_problem === 'in_use_dead' || h.address_problem === 'in_use_wrong_server') && h.dead_address) {
+        if (!deadIsCurrent(h.dead_address)) return null;
+    }
+    // The address people dial is the problem: change it, or switch to a
+    // standby that answers (it costs nothing more, review C-safety-3).
+    if (h.address_problem === 'in_use_dead' && h.dead_address) {
+        return standbyAnswers(h)
+            ? { k: 'in_use_dead', ip: h.dead_address, standbyAnswers: true }
+            : { k: 'in_use_dead', ip: h.dead_address };
+    }
     if (h.address_problem === 'in_use_wrong_server' && h.dead_address) {
         return { k: 'in_use_wrong_server', ip: h.dead_address };
     }
@@ -172,6 +197,13 @@ export function adviceFromHealth(h: RelayHealth | null | undefined): HealthAdvic
     }
     if (h.overall === 'working') return { k: 'working' };
     return null;
+}
+
+/** The standby address answered this check. A sealed standby the check
+ *  left alone is `not_checked`: not known, so not offered. */
+function standbyAnswers(h: RelayHealth): boolean {
+    const addrs = Array.isArray(h.addresses) ? h.addresses : [];
+    return addrs.some((a) => a.role === 'standby' && (a.mgmt === 'answers' || a.data === 'answers'));
 }
 
 /** What the advice card shows: a rung (with how sure), one line, an
@@ -192,6 +224,15 @@ export function adviceView(health: HealthAdvice | null, rec: RotationRecommendat
     const fromRec: AdviceView = { level: null, confidence: 'low', line: null, step: null, fromRecommender: true };
     switch (health?.k) {
         case 'in_use_dead':
+            if (health.standbyAnswers) {
+                return {
+                    level: null,
+                    confidence: 'low',
+                    line: { key: 'pub.health.addr.in_use_dead', ip: health.ip },
+                    step: 'pub.danger.advice.health.use_standby',
+                    fromRecommender: false,
+                };
+            }
             return {
                 level: 'L3',
                 confidence: 'high',

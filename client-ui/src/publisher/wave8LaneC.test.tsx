@@ -23,7 +23,7 @@ type Handler = (args: Record<string, unknown> | undefined) => unknown;
 let handlers: Record<string, Handler> = {};
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string, args?: Record<string, unknown>) => {
-        const h = handlers[cmd];
+        const h = handlers[cmd] ?? handlers['*'];
         if (!h) throw `E_NOT_BUILT: ${cmd} is not mocked`;
         return h(args);
     },
@@ -157,6 +157,10 @@ describe('C2: a person whose file the relay moved away from', () => {
         expect(visible(row)).toContain(en('pub.people.badge.needs_new_file'));
         expect(visible(row)).not.toContain(en('pub.people.badge.ready'));
         expect(byAttr(row, 'data-button', 'person-send')).toBeNull();
+        // The confirmed "Give a new file" (its sheet says the current file
+        // stops working). Every way to make a file re-keys the person:
+        // "Make their file again" (repack) revokes and re-mints too, with
+        // no confirm, so it is not the row's tap (review C-safety-1).
         await rig.click(byAttr(row, 'data-button', 'person-replace'));
         expect(onReplace).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
         // The other person is untouched.
@@ -175,7 +179,8 @@ describe('C2: a person whose file the relay moved away from', () => {
 function health(over: Partial<RelayHealth> = {}): RelayHealth {
     return {
         operator_id: 1,
-        checked_at_unix: 1_765_000_000,
+        // A check a minute old: fresh (HEALTH_FRESH_SECONDS).
+        checked_at_unix: Math.floor(Date.now() / 1000) - 60,
         from_cache: false,
         overall: 'working',
         server: 'running',
@@ -273,8 +278,45 @@ describe('C3: Help me choose reads the health check', () => {
         expect(card.getAttribute('data-from')).toBe('health');
         const shown = visible(card);
         expect(shown).toContain(en('pub.danger.advice.suggests').replace('{rung}', en('pub.danger.advice.level.l3')));
-        expect(shown).toContain(en('pub.health.addr.in_use_dead').replace('{ip}', '49.12.115.59'));
+        // The address isolated left to right, as on the health card
+        // (review C-tests-rules-3).
+        expect(shown).toContain(en('pub.health.addr.in_use_dead').replace('{ip}', '\u206649.12.115.59\u2069'));
         expect(shown).not.toContain(en('pub.danger.advice.reason.no_evidence_at_all'));
+    });
+
+    // Review C-safety-2 / C-tests-rules-1: a check from before a change,
+    // or an old one, must not advise renting another address.
+    it('an old check, or one of an address the relay has left, picks nothing', () => {
+        const now = Math.floor(Date.now() / 1000);
+        expect(adviceFromHealth({ ...WALK, checked_at_unix: now - 3600 })).toBeNull();
+        expect(adviceView(adviceFromHealth({ ...WALK, checked_at_unix: now - 3600 }), NO_EVIDENCE).fromRecommender).toBe(true);
+        // The relay is now on another address: the dead one is history.
+        expect(adviceFromHealth(WALK, { inUse: ['198.51.100.7', ''] })).toBeNull();
+        // Still on the dead address: the advice stands.
+        expect(adviceFromHealth(WALK, { inUse: ['49.12.115.59', ''] })?.k).toBe('in_use_dead');
+    });
+
+    // Review C-safety-3: a standby that answers costs nothing more and
+    // works while an address change cannot (F19).
+    it('the address in use is dead and the standby answers: switch to the standby first, no rung', () => {
+        const h = adviceFromHealth({
+            ...WALK,
+            addresses: [
+                { ip: '49.12.115.59', role: 'in_use', mgmt: 'no_answer', data: 'no_answer' },
+                { ip: '203.0.113.20', role: 'standby', mgmt: 'answers', data: 'answers' },
+            ],
+        });
+        expect(h).toEqual({ k: 'in_use_dead', ip: '49.12.115.59', standbyAnswers: true });
+        const v = adviceView(h, NO_EVIDENCE);
+        expect(v.level).toBeNull();
+        expect(v.step).toBe('pub.danger.advice.health.use_standby');
+        expect(v.line).toEqual({ key: 'pub.health.addr.in_use_dead', ip: '49.12.115.59' });
+        // A sealed standby the check left alone is not known to answer.
+        const sealed = adviceFromHealth({
+            ...WALK,
+            addresses: [{ ip: '203.0.113.20', role: 'standby', mgmt: 'not_checked', data: 'not_checked' }],
+        });
+        expect(adviceView(sealed, NO_EVIDENCE).level).toBe('L3');
     });
 
     it('a working relay with nothing recorded: one line', async () => {
@@ -359,6 +401,7 @@ describe('wave 8 lane C strings', () => {
         'pub.danger.advice.health.working',
         'pub.danger.advice.health.ways_failing',
         'pub.danger.advice.health.standby_dead',
+        'pub.danger.advice.health.use_standby',
         'pub.relays.destroy.write_down.many',
     ];
     it('every new key is in English and Persian, and short', () => {
@@ -369,5 +412,99 @@ describe('wave 8 lane C strings', () => {
             expect(EN[k].split(/\s+/).length, k).toBeLessThanOrEqual(12);
             expect(FA[k], k).not.toMatch(/بزنید/);
         }
+    });
+});
+
+// ---- the relay page, mounted (review C-tests-rules-5) ------------------------
+
+const PAGE_OP = {
+    id: 1,
+    status: 'provisioned',
+    provider: 'hetzner',
+    region: 'fsn1',
+    server_type: 'cx22',
+    publisher_pub_hex: 'aa',
+    created_at_unix: 1,
+    nickname: 'Walk',
+    public_ip: '49.12.115.59',
+    public_ipv6: '',
+    server_id: '9',
+    helper_ip: '198.51.100.2',
+    last_provisioned_at_unix: 1,
+    decommissioned_at_unix: 0,
+    has_signed_sbp: true,
+    signed_sbp_at_unix: 1,
+    live_recipient_count: 1,
+    total_recipient_count: 1,
+    floating_ip_id: 'fip-1',
+    can_reserve_address: true,
+    toolbox_profile: 'default',
+    served_families: [],
+    people_needing_renewal: 0,
+    kept_addresses: [KEPT],
+};
+
+describe('the relay page after an address change', () => {
+    it('reads people and health again; the row follows, the kept card shows, and the advice forgets the old address', async () => {
+        let op = { ...PAGE_OP };
+        let lists = 0;
+        let checks = 0;
+        let moved = false;
+        handlers = {
+            '*': () => new Promise(() => {}),
+            wizard_list_operators: () => [op],
+            wizard_get_helper_ip: () => '198.51.100.2',
+            wizard_addons_list: () => [],
+            wizard_freshness_status: () => ({ endpoints: [], distinct_providers: 0, min_mirrors: 2, pack_url: '', mirrors_in_pack: [], pack_signed_at_unix: 1 }),
+            wizard_list_artifacts: () => [file(1)],
+            wizard_recipient_list: () => {
+                lists++;
+                return [person(1, { file_behind: moved })];
+            },
+            wizard_relay_health: () => {
+                checks++;
+                // Before the change: the walk. After: the new address answers.
+                return moved ? health() : WALK;
+            },
+            wizard_rotate_execute: () => {
+                moved = true;
+                op = { ...op, public_ip: '198.51.100.7', floating_ip_id: 'fip-2' };
+                return { summary: 'moved' };
+            },
+            diagnostics_explain: () => {
+                throw 'engine not up';
+            },
+            wizard_rotate_recommend: () => NO_EVIDENCE,
+        };
+        const { default: Page } = await import('./PublisherRecipientsPage');
+        const m = await rig.mount(<Page t={en} operatorId={1} onBack={noop} />);
+        await rig.settle(8);
+        // C4: the old address a switch left, with its give-back, on this page.
+        expect(byAttr(m.container, 'data-testid', 'relay-kept')).not.toBeNull();
+        expect(byAttr(m.container, 'data-person', 'Person 1')?.getAttribute('data-person-state')).toBe('ready');
+        const listsBefore = lists;
+        const checksBefore = checks;
+
+        await rig.click(byAttr(m.container, 'data-button', 'danger-zone'));
+        await rig.click(byAttr(m.container, 'data-button', 'rotation-advice'));
+        await rig.settle(4);
+        expect(visible(byAttr(m.container, 'data-testid', 'rotation-advice-card')!)).toContain(
+            en('pub.danger.advice.suggests').replace('{rung}', en('pub.danger.advice.level.l3')),
+        );
+
+        await rig.click(byAttr(m.container, 'data-button', 'address-change'));
+        await rig.settle();
+        await rig.click(byAttr(m.container, 'data-button', 'address-change-go'));
+        await rig.settle(10);
+
+        // The people and the health check are read again.
+        expect(lists).toBeGreaterThan(listsBefore);
+        expect(checks).toBeGreaterThan(checksBefore);
+        expect(byAttr(m.container, 'data-person', 'Person 1')?.getAttribute('data-person-state')).toBe('behind');
+        // The advice no longer says to change the address of 49.12.115.59.
+        const card = byAttr(m.container, 'data-testid', 'rotation-advice-card');
+        const shown = card ? visible(card) : '';
+        expect(shown).not.toContain('49.12.115.59');
+        expect(shown).not.toContain(en('pub.danger.advice.level.l3'));
     });
 });

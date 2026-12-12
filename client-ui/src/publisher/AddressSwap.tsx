@@ -519,7 +519,6 @@ export function AddressSwap({
                 {costLineShown({
                   canReserve,
                   fipId,
-                  failed: failedTitle,
                   failMoney,
                   noRetry,
                 }) && (
@@ -740,22 +739,18 @@ export function fieldFailure(e: unknown): boolean {
 }
 
 /** "A new address costs money every month." only where the press rents
- *  one: Daal can rent, the id field is empty, and this is the question,
- *  not the result of a failed press (walk 2026-12-12). */
+ *  one: Daal can rent and the id field is empty (walk 2026-12-12: not
+ *  with an id typed). That holds on a failure sheet too: its button is
+ *  the retry, and with the field empty a retry rents (review C-safety-7,
+ *  floor 2, PV-10). Not where the button is gone (noRetry), nor where
+ *  the failure's own lines already say the money (failMoney). */
 export function costLineShown(o: {
   canReserve: boolean;
   fipId: string;
-  failed: boolean;
   failMoney: boolean;
   noRetry: boolean;
 }): boolean {
-  return (
-    o.canReserve &&
-    o.fipId.trim() === "" &&
-    !o.failed &&
-    !o.failMoney &&
-    !o.noRetry
-  );
+  return o.canReserve && o.fipId.trim() === "" && !o.failMoney && !o.noRetry;
 }
 
 /** Whether the lines of a failed press already say the money at stake:

@@ -285,6 +285,10 @@ pub fn recipient_provision(
             } else {
                 (None, None)
             };
+        // The note of an earlier file goes first: a pack that lands and a
+        // note that does not (a kill in between) must read "no claim",
+        // never an older file's claim (review C-safety-6).
+        let _ = std::fs::remove_file(file_made_path(ctx, operator_id, &summary.name));
         if let Ok(res) = ctx.cli.run_users_pack_sbpx(
             crate::cli_bridge::UsersPackSbpxArgs {
                 in_sbp_path: &in_sbp_path,
@@ -748,17 +752,25 @@ pub fn recipient_list(
         .db
         .list_recipients(operator_id)
         .map_err(WizardError::Db)?;
-    let now = ctx
-        .db
-        .get(operator_id)
+    let op_row = ctx.db.get(operator_id).ok();
+    let now = op_row
+        .as_ref()
         .map(|r| relay_now_for_files(&r.operator_record_json))
         .unwrap_or_default();
+    let moved_at = last_address_change(ctx, operator_id);
+    // The refresh addresses of the pack now: the best guess of what the
+    // files made before the change named, for files with no note.
+    let pack_mirrors = op_row
+        .as_ref()
+        .map(|r| !crate::commands::pack_mirror_urls(&r.freshness_mirrors_in_pack).is_empty())
+        .unwrap_or(true);
     Ok(rows
         .into_iter()
         .map(|r| {
             let name = r.name.clone();
             let fp = r.fingerprint_hex.clone();
             let live = r.revoked_at_unix == 0;
+            let provisioned_at = r.provisioned_at_unix;
             let mut s: RecipientSummary = r.into();
             // FRP-14 Layer 3b.5: surface the per-recipient .sbpx
             // path when it's on disk so the roster card can render
@@ -767,10 +779,19 @@ pub fn recipient_list(
             if p.exists() {
                 s.sbpx_path = p.to_string_lossy().to_string();
                 if live {
-                    let made = read_file_made(ctx, operator_id, &name);
-                    let reaches = made.as_ref().map(|m| m.update_secret).unwrap_or(false)
-                        && crate::addon_notes::note_reaches_person(ctx, operator_id, &fp);
-                    s.file_behind = file_is_behind(made.as_ref(), &now, reaches);
+                    s.file_behind = match read_file_made(ctx, operator_id, &name) {
+                        Some(made) => {
+                            let reaches = made.update_secret
+                                && crate::addon_notes::note_reaches_person(ctx, operator_id, &fp);
+                            file_is_behind(Some(&made), &now, reaches)
+                        }
+                        None => file_behind_without_note(
+                            provisioned_at,
+                            moved_at,
+                            pack_mirrors,
+                            crate::addon_notes::note_reaches_person(ctx, operator_id, &fp),
+                        ),
+                    };
                 }
             }
             s
@@ -978,6 +999,9 @@ pub(crate) fn merge_and_pack_sbpx<C: Serialize>(
         .join(format!("{operator_id}.{name}.creds.json"));
     std::fs::write(&creds_path, creds_json.as_bytes())
         .map_err(|e| WizardError::Pricing(format!("stage creds: {e}")))?;
+    // As in recipient_provision: the old note goes before the new file
+    // lands, so a note write that never happens leaves no claim.
+    let _ = std::fs::remove_file(file_made_path(ctx, operator_id, name));
     let res = ctx.cli.run_users_pack_sbpx(crate::cli_bridge::UsersPackSbpxArgs {
         in_sbp_path: &in_sbp_path,
         recipient_pub_hex,
@@ -1023,6 +1047,12 @@ pub(crate) struct FileMade {
     /// reach it.
     #[serde(default)]
     pub update_secret: bool,
+    /// The standby address the record named when the file was made ('' for
+    /// none). The signed pack then carries the standby, so after a switch
+    /// to it the person follows with the code the switch sheet gives
+    /// (review C-safety-4): not a file to replace.
+    #[serde(default)]
+    pub standby: String,
 }
 
 /// The relay as it is now, for [`file_is_behind`].
@@ -1064,9 +1094,10 @@ pub(crate) fn relay_now_for_files(record_json: &str) -> RelayNowForFiles {
     }
 }
 
-/// Write what the file just made for `name` names. Best effort: a
-/// marker that cannot be written leaves the row as it was ("Ready"),
-/// which is what every file made before this build shows too.
+/// Write what the file just made for `name` names. Best effort: the
+/// pack sites remove the old note before the new file lands, so a note
+/// that cannot be written leaves no note, and the row falls back to
+/// [`file_behind_without_note`], as a file made before this build does.
 pub(crate) fn note_file_made(
     ctx: &WizardCtx,
     operator_id: i64,
@@ -1080,11 +1111,21 @@ pub(crate) fn note_file_made(
         .get(operator_id)
         .map(|r| !crate::commands::pack_mirror_urls(&r.freshness_mirrors_in_pack).is_empty())
         .unwrap_or(false);
+    let standby = serde_json::from_str::<serde_json::Value>(record_json)
+        .ok()
+        .and_then(|v| {
+            v.get("standby")
+                .and_then(|s| s.get("ip"))
+                .and_then(|ip| ip.as_str())
+                .map(|ip| ip.trim().to_string())
+        })
+        .unwrap_or_default();
     let made = FileMade {
         server: now.server,
         cover: now.cover,
         mirrors,
         update_secret,
+        standby,
     };
     if let Ok(body) = serde_json::to_vec(&made) {
         let _ = std::fs::write(file_made_path(ctx, operator_id, name), body);
@@ -1110,7 +1151,9 @@ pub(crate) fn file_is_behind(
     if now.server.is_empty() || m.server.is_empty() {
         return false;
     }
-    let moved = m.server != now.server;
+    // A switch to the standby the file carries: the code brings them.
+    let followed_to_standby = !m.standby.is_empty() && m.standby == now.server;
+    let moved = m.server != now.server && !followed_to_standby;
     let disguise_moved =
         now.has_disguised_way && !m.cover.is_empty() && !now.cover.is_empty() && m.cover != now.cover;
     if !moved && !disguise_moved {
@@ -1123,6 +1166,40 @@ pub(crate) fn file_is_behind(
         return false;
     }
     true
+}
+
+/// A file with no note (made by a build before the notes, restored from a
+/// backup, or one whose note was never written): behind when the person's
+/// credentials were minted before the relay's last address change, the
+/// files of the time could not learn it (no refresh addresses) and no
+/// GitHub note reaches them (review C-tests-rules-2). `provisioned_at` is
+/// the credential time of the roster row (every new file re-mints them);
+/// `moved_at` the newest address change (an L3 history row). A standby
+/// switch is not counted: a file made after the standby went on follows
+/// with the code, and which files those are is not known without a note.
+pub(crate) fn file_behind_without_note(
+    provisioned_at: i64,
+    moved_at: Option<i64>,
+    files_had_mirrors: bool,
+    note_reaches: bool,
+) -> bool {
+    let Some(moved_at) = moved_at else { return false };
+    if provisioned_at <= 0 || provisioned_at >= moved_at {
+        return false;
+    }
+    !files_had_mirrors && !note_reaches
+}
+
+/// When the relay last changed its address ("Change the address", an L3
+/// that recorded its history row), if ever.
+fn last_address_change(ctx: &WizardCtx, operator_id: i64) -> Option<i64> {
+    ctx.db
+        .list_signed_sbps_history(operator_id)
+        .ok()?
+        .into_iter()
+        .filter(|r| r.rotation_kind == "direct_l3")
+        .map(|r| r.signed_at_unix)
+        .max()
 }
 
 /// The relay-wide fields of a reply, owned, for callers that have to
@@ -1815,6 +1892,7 @@ mod tests {
             cover: cover.into(),
             mirrors,
             update_secret: secret,
+            standby: String::new(),
         }
     }
 
@@ -1891,14 +1969,162 @@ mod tests {
         assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
     }
 
-    /// A file made by an older build has no note: no claim either way.
+    /// A file with no note made after the last address change (or on a
+    /// relay that never changed it): no claim.
     #[test]
-    fn a_file_without_a_note_stays_as_it_was() {
+    fn a_file_without_a_note_stays_ready_when_no_change_came_after_it() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        std::fs::remove_file(file_made_path(&ctx, op, &r.name)).unwrap();
+        // No address change recorded at all.
+        move_record(&ctx, op, "198.51.100.9");
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+        // A change recorded BEFORE the person's credentials were minted
+        // (the mock relay mints them at 1_700_000_000).
+        record_l3(&ctx, op, 1_699_000_000);
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+    }
+
+    fn record_l3(ctx: &WizardCtx, op: i64, at: i64) {
+        ctx.db
+            .record_rotated_sbp(
+                op,
+                at,
+                "/tmp/l3.sbp",
+                &"c".repeat(64),
+                "rp-l3",
+                1,
+                "L3 | address",
+                &crate::operator_db::PriorPackFate::StillServes,
+            )
+            .unwrap();
+    }
+
+    /// Review C-tests-rules-2: the re-walk upgrades the APK over a phone
+    /// whose people got their files from the older build (no note), then
+    /// changes the address. Their rows must not stay "Ready".
+    #[test]
+    fn a_file_from_an_older_build_is_behind_after_a_later_address_change() {
         let (ctx, _mock, op) = mk_ctx();
         std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
         let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
         std::fs::remove_file(file_made_path(&ctx, op, &r.name)).unwrap();
         move_record(&ctx, op, "198.51.100.9");
+        record_l3(&ctx, op, 1_700_000_400);
+        assert!(recipient_list(&ctx, op).unwrap()[0].file_behind);
+        // A pack that named refresh addresses: the app finds the new one.
+        ctx.db
+            .set_freshness_mirrors_in_pack(op, r#"["r2=https://r2.example.com/f.json"]"#)
+            .unwrap();
         assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+    }
+
+    #[test]
+    fn the_no_note_rule() {
+        // Never changed: no claim.
+        assert!(!file_behind_without_note(100, None, false, false));
+        // Minted before the change, nothing to follow it with.
+        assert!(file_behind_without_note(100, Some(200), false, false));
+        // Minted after it (a new file since).
+        assert!(!file_behind_without_note(300, Some(200), false, false));
+        // Not known.
+        assert!(!file_behind_without_note(0, Some(200), false, false));
+        // Refresh addresses or a note that reaches them.
+        assert!(!file_behind_without_note(100, Some(200), true, false));
+        assert!(!file_behind_without_note(100, Some(200), false, true));
+    }
+
+    /// Review C-safety-6: the note of an earlier file is gone before the
+    /// new file lands, so a lost note write reads as no note, never as
+    /// the old file's claim.
+    #[test]
+    fn a_new_file_never_keeps_the_old_files_note() {
+        let (ctx, mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        move_record(&ctx, op, "198.51.100.9");
+        assert!(recipient_list(&ctx, op).unwrap()[0].file_behind);
+        // The pack fails: the person has no current file, and the old
+        // note is not left claiming one.
+        *mock.pack_sbpx_error.lock().unwrap() = Some("pack failed".into());
+        assert!(recipient_repack_sbpx(&ctx, op, r.id).is_err());
+        assert!(!file_made_path(&ctx, op, &r.name).exists());
+    }
+
+    /// Review C-safety-4: a file made while the standby was on carries
+    /// it, and after a switch to it the person follows with the code.
+    #[test]
+    fn a_file_that_carries_the_standby_follows_a_switch_to_it() {
+        let now = now_at("203.0.113.20", "a.example");
+        let carried = FileMade { standby: "203.0.113.20".into(), ..made("198.51.100.1", "a.example", false, false) };
+        assert!(!file_is_behind(Some(&carried), &now, false));
+        // A file from before the standby went on does not.
+        assert!(file_is_behind(Some(&made("198.51.100.1", "a.example", false, false)), &now, false));
+        // A later address change that is not the standby: behind again.
+        assert!(file_is_behind(Some(&carried), &now_at("198.51.100.7", "a.example"), false));
+
+        // Through the list: a record with a standby when the file is made,
+        // then the switch puts the standby in use.
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        ctx.db
+            .update_record_json(
+                op,
+                r#"{"region":"fsn1","server_type":"cpx12","public_ip":"1.2.3.4","mgmt_port":42424,"standby":{"floating_ip_id":"77","ip":"203.0.113.20","mode":"sealed","salt":"AAAAAAAAAAAAAAAA"}}"#,
+            )
+            .unwrap();
+        recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        move_record(&ctx, op, "203.0.113.20");
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+    }
+
+    /// Review C-safety-5: the row trusts the GitHub note only when the
+    /// address sheet does (noteCover): the last write went through with a
+    /// document, signed, and phones still find it.
+    #[test]
+    fn the_note_reaches_a_person_only_when_it_can_carry_the_change() {
+        use crate::addons::{AddonKind, AddonState, NewAddon};
+        let (ctx, _mock, op) = mk_ctx();
+        let now = (ctx.clock)();
+        let good = serde_json::json!({
+            "owner": "o", "repo": "r",
+            "epoch": crate::addon_notes::epoch_at(now),
+            "last_ok_at_unix": now, "last_try_at_unix": now,
+            "last_error": "", "carried_document": true, "sign_code": "",
+            "people_before": 0, "before_fps": ["bb"],
+        });
+        let id = crate::addons::insert(
+            &ctx,
+            &NewAddon {
+                operator_id: op,
+                kind: Some(AddonKind::Gittag),
+                state: Some(AddonState::Ready),
+                detail: Some(good.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reaches = |fp: &str| crate::addon_notes::note_reaches_person(&ctx, op, fp);
+        assert!(reaches("aa"));
+        // Had a file before the switch went on, none since.
+        assert!(!reaches("bb"));
+        let with = |k: &str, v: serde_json::Value| {
+            let mut d = good.clone();
+            d[k] = v;
+            crate::addons::set_detail(&ctx, id, &d).unwrap();
+        };
+        with("last_error", serde_json::json!("token"));
+        assert!(!reaches("aa"), "the last write failed");
+        with("carried_document", serde_json::json!(false));
+        assert!(!reaches("aa"), "filler, no document");
+        with("sign_code", serde_json::json!("E_SIGN"));
+        assert!(!reaches("aa"), "the signing failed");
+        with("epoch", serde_json::json!(crate::addon_notes::epoch_at(now) - 2));
+        assert!(!reaches("aa"), "too old for phones to read");
+        with("epoch", serde_json::json!(0));
+        assert!(!reaches("aa"), "no epoch: cannot tell");
+        with("epoch", serde_json::json!(crate::addon_notes::epoch_at(now) - 1));
+        assert!(reaches("aa"), "last week's note is still read");
     }
 }

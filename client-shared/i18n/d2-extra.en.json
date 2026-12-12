@@ -822,6 +822,7 @@
   "pub.danger.advice.health.standby_dead": "Turn the standby address off, then on again.",
   "pub.danger.advice.health.ways_failing": "The address answers, but some ways do not.",
   "pub.danger.advice.health.working": "The relay answers from this phone.",
+  "pub.danger.advice.health.use_standby": "Switch to standby first.",
   "wiz.more.title": "More ways to connect",
   "wiz.more.summary.off": "All off",
   "wiz.more.summary.on": "{n} on",

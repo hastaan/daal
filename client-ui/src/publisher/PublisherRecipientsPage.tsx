@@ -570,6 +570,16 @@ export default function PublisherRecipientsPage({
         [operatorId, t],
     );
 
+    // After a change that moves the relay (an address change, a switch to
+    // the standby, a rebuild) the last check is about a relay that is no
+    // longer there: drop it and check again, so the health card and "Help
+    // me choose" never act on it (review C-safety-2: a stale "Address
+    // ... does not answer" advised renting a second address).
+    const recheckAfterChange = useCallback(() => {
+        setHealth(null);
+        void runHealth(true);
+    }, [runHealth]);
+
     // Once per opening, for a finished relay. Rust answers from its
     // cache when the last check is younger than ten minutes.
     const provisioned = operator?.status === 'provisioned';
@@ -1777,7 +1787,10 @@ export default function PublisherRecipientsPage({
                     people={liveRecipientCount}
                     // A switch to the standby moves the address people's
                     // files name: their rows read again (PERSON-READY-AFTER-CHANGE).
-                    onRelayChanged={() => void Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()])}
+                    onRelayChanged={() => {
+                        void Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()]);
+                        recheckAfterChange();
+                    }}
                 />
             )}
 
@@ -1892,6 +1905,7 @@ export default function PublisherRecipientsPage({
                         operatorId={operatorId}
                         reloadToken={freshTick}
                         health={healthShown}
+                        inUse={[operator?.public_ip ?? '', operator?.public_ipv6 ?? '']}
                     />
                     {/* The plain key file: developer tools only (PB-21,
                         decision 4). Everyone else uses the encrypted
@@ -1960,6 +1974,7 @@ export default function PublisherRecipientsPage({
                             void reloadOperator();
                             void reloadArtifacts();
                             void reloadRecipients();
+                            recheckAfterChange();
                             setFreshTick((n) => n + 1);
                         }}
                     />
@@ -1989,6 +2004,7 @@ export default function PublisherRecipientsPage({
                             void reloadOperator();
                             void reloadArtifacts();
                             void reloadRecipients();
+                            recheckAfterChange();
                             setFreshTick((n) => n + 1);
                         }}
                         onRenew={() => setRenewOpen(true)}

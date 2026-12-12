@@ -80,6 +80,7 @@ import type { Failure } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import type { RelayHealth, RotationRecommendation } from './wizardCommands';
 import { diagnosticsExplain } from '../lib/bridge';
+import { renderLine } from './relayHealth';
 import { ListRow, Button, Card, Badge } from '../design/primitives';
 // The text layer lives next door so it can be tested without a
 // renderer. Every lookup in it keys a Go-emitted code and falls back to
@@ -102,6 +103,9 @@ interface Props {
     /** The page's last health check (HELP-CHOOSE-BLIND): a dead address
      *  or failing ways decide the advice before the recorded failures. */
     health?: RelayHealth | null;
+    /** The addresses the relay is on now (the record's): a check that
+     *  names another address is from before a change, and is not used. */
+    inUse?: readonly string[];
 }
 
 const BODY: React.CSSProperties = {
@@ -115,7 +119,7 @@ const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 1
  *  visible line (CALM-TEXT 2, design2-danger-rebuild B). */
 const STEP_REASONS = new Set(['address_timeout_attributed', 'address_timeout_unattributed']);
 
-export function RotationAdvice({ t, operatorId, reloadToken, health = null }: Props) {
+export function RotationAdvice({ t, operatorId, reloadToken, health = null, inUse }: Props) {
     const [rec, setRec] = useState<RotationRecommendation | null>(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<Failure | null>(null);
@@ -164,7 +168,7 @@ export function RotationAdvice({ t, operatorId, reloadToken, health = null }: Pr
 
     // The health check first (HELP-CHOOSE-BLIND); the recorded failures
     // when it says nothing that picks a change.
-    const healthSays = shown ? adviceFromHealth(health) : null;
+    const healthSays = shown ? adviceFromHealth(health, { inUse }) : null;
     const view = adviceView(healthSays, rec);
     const byHealth = shown && !view.fromRecommender;
     const grounded = rec?.grounded === true;
@@ -251,7 +255,8 @@ export function RotationAdvice({ t, operatorId, reloadToken, health = null }: Pr
                             )}
                             {view.line && (
                                 <div style={BODY} data-testid="rotation-advice-reason">
-                                    {t(view.line.key).replace('{ip}', view.line.ip ?? '')}
+                                    {/* The address isolated, as on the health card. */}
+                                    {renderLine(t, { key: view.line.key, ip: view.line.ip, tone: 'bad' })}
                                 </div>
                             )}
                             {view.step && (

@@ -822,6 +822,7 @@
   "pub.danger.advice.health.standby_dead": "آدرس یدکی را خاموش و دوباره روشن کنید.",
   "pub.danger.advice.health.ways_failing": "آدرس جواب می‌دهد، ولی بعضی راه‌ها نه.",
   "pub.danger.advice.health.working": "رله از این گوشی جواب می‌دهد.",
+  "pub.danger.advice.health.use_standby": "اول به آدرس یدکی بروید.",
   "wiz.more.title": "راه‌های بیشتر برای اتصال",
   "wiz.more.summary.off": "همه خاموش",
   "wiz.more.summary.on": "{n} روشن",

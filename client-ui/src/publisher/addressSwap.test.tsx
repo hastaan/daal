@@ -1073,7 +1073,7 @@ describe('the confirm sheet outside its fold (CR-8, PV-10)', () => {
         expect(body().textContent).toContain(en('pub.danger.address.field.fip_same'));
     });
 
-    it('a coded refusal that rented nothing: the failure sheet has no cost line (walk 2026-12-12, was PV-10)', async () => {
+    it('a coded refusal that rented nothing keeps the cost line before the button: its retry with the field empty rents (PV-10, review C-safety-7)', async () => {
         handlers.wizard_rotate_execute = () => {
             throw 'E_RELAY_TOO_OLD: the relay cannot bind an address';
         };
@@ -1107,6 +1107,11 @@ describe('the confirm sheet outside its fold (CR-8, PV-10)', () => {
         await rig.settle();
         expect(tid('address-error')?.textContent).toBe(en('pub.rotate.too_old'));
         expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(btn('address-change-go')?.getAttribute('disabled') ?? null).toBeNull();
+        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
+        // With an id typed the retry rents nothing: no cost line.
+        await openDetails();
+        await rig.type(all(body(), (x) => x.nodeName === 'INPUT')[0], 'fip-3');
         expect(tid('address-cost')).toBeNull();
     });
 });
