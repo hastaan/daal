@@ -9,7 +9,7 @@ import "unsafe"
 // engine_standby_key (optional add-ons S7, specs/optional-addons-v1.md
 // §3.4): a recipient's standby key, checked against the sealed
 // `_standby` of the held routes and kept on each it opens. JSON
-// {"outcome":"accepted|no_match|malformed|no_standby","routes":<n>} via
+// {"outcome":"accepted|no_match|malformed|no_standby|no_match_or_no_standby","routes":<n>} via
 // copyOut. Never echoes the key or the address. -1 when the engine is
 // not initialised or the store cannot be written.
 //
