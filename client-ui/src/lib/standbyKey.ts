@@ -11,9 +11,19 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
-export type StandbyKeyOutcome = 'accepted' | 'no_match' | 'malformed' | 'no_standby' | 'unavailable';
+// `no_match_or_no_standby`: the code opens no held standby AND some held
+// file has none (made before the standby was turned on). A code carries
+// no mark of its file, so the engine cannot say which; the line names
+// both (COLD-CODE-WORDING, core/abi/standby.go).
+export type StandbyKeyOutcome =
+    | 'accepted'
+    | 'no_match'
+    | 'no_match_or_no_standby'
+    | 'malformed'
+    | 'no_standby'
+    | 'unavailable';
 
-const KNOWN: ReadonlySet<string> = new Set(['accepted', 'no_match', 'malformed', 'no_standby']);
+const KNOWN: ReadonlySet<string> = new Set(['accepted', 'no_match', 'no_match_or_no_standby', 'malformed', 'no_standby']);
 
 export function parseStandbyKey(body: string): StandbyKeyOutcome {
     try {
