@@ -126,13 +126,14 @@ export default function DesktopShell({ locale, onLocaleChange, engineHealthy, ap
                             }}
                             subPage={nav.settingsPage}
                             onSubPageChange={nav.setSettingsPage}
+                            onErased={nav.afterErase}
                         />
                     )}
                     {nav.section === 'publisher' && publisherEnabled && <PublisherPage t={t} locale={locale} />}
                 </main>
             </div>
 
-            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} />}
+            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} onErased={nav.afterErase} />}
             {nav.fileWaiting && (
                 <OpenedFileToast t={t} onOpen={nav.openWaitingFile} onDismiss={nav.dismissFileWaiting} />
             )}

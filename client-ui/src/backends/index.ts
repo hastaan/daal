@@ -15,6 +15,8 @@ import type { D2Contract } from '../contract/D2Contract';
 import { isHarnessActive } from '../harness/scenarios';
 import { HarnessContract } from './harness';
 import { TauriContract } from './tauri';
+import { engineStatus } from '../lib/bridge';
+import { finishWipeAtStart } from '../lib/localTraces';
 
 /** True when the runtime exposes the Tauri 2 invoke bridge. */
 export function isTauriRuntime(): boolean {
@@ -25,7 +27,13 @@ export function isTauriRuntime(): boolean {
 
 function pickBackend(): D2Contract {
     if (isHarnessActive()) return new HarnessContract();
-    if (isTauriRuntime()) return new TauriContract();
+    if (isTauriRuntime()) {
+        // Once per app start: a panic wipe that was cut off and finished
+        // by the shell before anything loaded has a webview half too
+        // (lib/localTraces.ts finishWipeAtStart).
+        void engineStatus().then(finishWipeAtStart, () => false);
+        return new TauriContract();
+    }
     return new HarnessContract();
 }
 

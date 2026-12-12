@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPinnedRoute, setPinnedRoute } from './autoConnect';
 import { importOriginOf, recordImportOrigin } from './importOrigin';
-import { clearLocalTraces, forgetPublisher, forgetRoute } from './localTraces';
+import { clearLocalTraces, finishWipeAtStart, forgetPublisher, forgetRoute } from './localTraces';
 import { checkWordsSeen, markCheckWordsSeen } from './checkWordsSeen';
 
 const store = new Map<string, string>();
@@ -78,5 +78,17 @@ describe('local traces', () => {
         expect(() => clearLocalTraces()).not.toThrow();
         expect(() => forgetPublisher('aabbcc')).not.toThrow();
         expect(() => forgetRoute('r1')).not.toThrow();
+    });
+});
+
+describe('a wipe finished at start (PANIC-WIPE-CRASH)', () => {
+    it('clears the traces only when the shell says it finished a cut-off wipe', () => {
+        setPinnedRoute('route-4f2a');
+        expect(finishWipeAtStart(null)).toBe(false);
+        expect(finishWipeAtStart({ engine_ready: true })).toBe(false);
+        expect(finishWipeAtStart({ engine_ready: true, wiped_at_start: 'yes' })).toBe(false);
+        expect(getPinnedRoute()).toBe('route-4f2a');
+        expect(finishWipeAtStart({ engine_ready: true, wiped_at_start: true })).toBe(true);
+        expect(getPinnedRoute()).toBeNull();
     });
 });

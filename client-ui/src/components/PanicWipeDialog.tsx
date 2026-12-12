@@ -37,6 +37,10 @@ export function eraseWordMatches(t: (k: string) => string, typed: string): boole
 interface Props {
     t: (k: string) => string;
     onClose: () => void;
+    /** After an erase that finished (instead of onClose): the shell
+     *  closes the sheet and goes to the first screen, which now shows a
+     *  clean start (WIPE-AFTER-CARD, walk 2026-12-12). */
+    onErased?: () => void;
     /** How long the button is held. Tests shorten it. */
     holdMs?: number;
 }
@@ -53,7 +57,7 @@ export function useEraseWording(): boolean {
     }
 }
 
-export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props) {
+export default function PanicWipeDialog({ t, onClose, onErased, holdMs = HOLD_MS }: Props) {
     const contract = useContract();
     const { isRTL } = useDensity();
     const onPhone = useEraseWording();
@@ -69,6 +73,8 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
     const firedRef = useRef(false);
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
+    const onErasedRef = useRef(onErased);
+    onErasedRef.current = onErased;
 
     useEffect(() => {
         if (holdSince == null) {
@@ -100,7 +106,7 @@ export default function PanicWipeDialog({ t, onClose, holdMs = HOLD_MS }: Props)
     function wipe() {
         setFailed(false);
         contract.panicWipe().then(
-            () => setTimeout(() => onCloseRef.current(), 250),
+            () => setTimeout(() => (onErasedRef.current ?? onCloseRef.current)(), 250),
             () => setFailed(true),
         );
     }

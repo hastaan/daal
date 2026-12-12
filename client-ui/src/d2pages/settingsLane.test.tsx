@@ -580,6 +580,37 @@ describe('Shells (C8, C9)', () => {
         expect(byAttr(win.document.body, 'data-panic-dialog')).toBeTruthy();
     });
 
+    it('WIPE-AFTER-CARD: after an erase that finished, the phone lands on Home, not on Settings', async () => {
+        let wiped = 0;
+        engine({ panicWipe: async () => void wiped++ });
+        const m = await rig.mount(<MobileShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy appVersion="0.9.0" />);
+        await rig.click(btn(m.container, 'tab-settings'));
+        await rig.click(btn(m.container, 'erase'));
+        const body = win.document.body;
+        await rig.type(btn(body, 'erase-word'), 'erase');
+        await React.act(async () => {
+            btn(body, 'erase-hold')!.dispatchEvent(new FakeEvent('pointerdown'));
+        });
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 5600));
+        });
+        await rig.settle(4);
+        expect(wiped).toBe(1);
+        expect(byAttr(body, 'data-panic-dialog')).toBeNull();
+        expect(byAttr(m.container, 'data-page', 'connection')).toBeTruthy();
+        expect(btn(m.container, 'tab-connection')!.getAttribute('aria-selected')).toBe('true');
+    }, 10000);
+
+    it('a cancelled erase leaves the person where they were', async () => {
+        engine();
+        const m = await rig.mount(<MobileShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy appVersion="0.9.0" />);
+        await rig.click(btn(m.container, 'tab-settings'));
+        await rig.click(btn(m.container, 'erase'));
+        await rig.click(btn(win.document.body, 'erase-cancel'));
+        expect(byAttr(m.container, 'data-page', 'connection')).toBeNull();
+        expect(btn(m.container, 'tab-settings')!.getAttribute('aria-selected')).toBe('true');
+    });
+
     it('desktop: when the engine stops answering, one warning opens Status; Ctrl+3 picks the third place', async () => {
         win.innerWidth = 1280;
         const m = await rig.mount(<DesktopShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy={false} appVersion="0.9.0" />);

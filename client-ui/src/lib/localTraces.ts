@@ -33,6 +33,20 @@ export function clearLocalTraces(): void {
     forgetStoreResetNotice();
 }
 
+/** At start: the shell found a panic wipe that had been cut off (the
+ *  app was killed in the middle of it) and finished it before anything
+ *  was loaded; `engine_status.wiped_at_start` says so. This side's half
+ *  is finished here, in case the webview's own clear above had not
+ *  reached its storage before the process died (PANIC-WIPE-CRASH).
+ *  Anything else — no status, an older shell — clears nothing. Returns
+ *  whether it cleared. */
+export function finishWipeAtStart(status: unknown): boolean {
+    if (!status || typeof status !== 'object') return false;
+    if ((status as { wiped_at_start?: unknown }).wiped_at_start !== true) return false;
+    clearLocalTraces();
+    return true;
+}
+
 /** A publisher (and every route under it) was removed. */
 export function forgetPublisher(publisherId: string): void {
     forgetImportOrigin(publisherId);

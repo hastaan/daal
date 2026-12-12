@@ -87,6 +87,16 @@ export function useShellNav(publisherEnabled: boolean) {
     }, []);
     const dismissFileWaiting = useCallback(() => setFileWaiting(false), []);
 
+    /** After an erase that finished: close the sheet and land on the
+     *  first screen. The shell has started a fresh engine, so Home
+     *  (mounted anew, it asks engine_status again) shows the clean
+     *  start, not "Daal did not start" (WIPE-AFTER-CARD). */
+    const afterErase = useCallback(() => {
+        setEraseOpen(false);
+        setSettingsPage('main');
+        setSection('connection');
+    }, []);
+
     // A section that is switched off is never shown.
     const shown: ShellSection = section === 'publisher' && !publisherEnabled ? 'connection' : section;
 
@@ -99,6 +109,7 @@ export function useShellNav(publisherEnabled: boolean) {
         pick,
         eraseOpen,
         setEraseOpen,
+        afterErase,
         /** A handed-over file waits while the person is elsewhere. */
         fileWaiting: fileWaiting && openedFileWaiting(),
         openWaitingFile,

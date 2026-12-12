@@ -77,6 +77,7 @@ export default function MobileShell(props: Props) {
                         }}
                         subPage={nav.settingsPage}
                         onSubPageChange={nav.setSettingsPage}
+                        onErased={nav.afterErase}
                     />
                 )}
                 {nav.section === 'publisher' && publisherEnabled && <PublisherPage t={t} locale={locale} />}
@@ -92,7 +93,7 @@ export default function MobileShell(props: Props) {
                 }))}
             />
 
-            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} />}
+            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} onErased={nav.afterErase} />}
             {nav.fileWaiting && (
                 <OpenedFileToast t={t} onOpen={nav.openWaitingFile} onDismiss={nav.dismissFileWaiting} />
             )}
