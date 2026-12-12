@@ -333,7 +333,11 @@ func freshAttempt(o reachOpts) time.Duration {
 // of a one-address record) and may add candidates.
 //
 // waitAll (health): every address at once, each until it has an answer
-// or a verdict.
+// or a verdict. With a beforeOthers (a one-address record) the in-use
+// address still gets its head start first: the provider is asked only
+// when it has not answered by then, as before wave 8 (when it was asked
+// only after nothing answered), so a check of a live relay does not
+// call the provider or dial addresses the record does not name.
 //
 // In both, the first answer proves the firewall rule is in effect, so
 // each address still without an answer (not waitAll: each ranked above
@@ -348,7 +352,14 @@ func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh 
 		return -1
 	}
 	rctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Every handshake started here has ended when race returns: the
+	// cancel cuts the ones still running at once, and none is left
+	// behind reading the client after locate returned.
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 	type result struct {
 		i     int
 		fresh bool
@@ -388,7 +399,9 @@ func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh 
 		get(i).started = true
 		running++
 		ip := l.cands[i].ip
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			send(result{i: i, err: l.c.handshakeUntil(rctx, ip, l.port, l.deadline)})
 		}()
 	}
@@ -396,7 +409,9 @@ func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh 
 		get(i).freshOn = true
 		running++
 		ip := l.cands[i].ip
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			fctx, fcancel := context.WithTimeout(rctx, fresh)
 			defer fcancel()
 			send(result{i: i, fresh: true, err: l.c.pinnedHandshake(fctx, ip, l.port)})
@@ -413,7 +428,7 @@ func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh 
 		}
 	}
 	var headC <-chan time.Time
-	if waitAll || from > 0 {
+	if from > 0 || (waitAll && beforeOthers == nil) {
 		launch(from)
 		startOthers()
 	} else {
@@ -566,8 +581,9 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 	var beforeOthers func()
 	if len(cands) == 1 && !o.only {
 		// Nothing else on the record: ask the provider as soon as the
-		// in-use address has had its head start, rather than after the
-		// window.
+		// in-use address has had its head start without an answer
+		// (health too), rather than after the window. When it answers
+		// in time, the provider is not asked.
 		beforeOthers = func() { lookup() }
 	}
 	fresh := freshAttempt(o)

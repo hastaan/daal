@@ -372,3 +372,75 @@ func TestCapabilitiesForAddressFlow_StandbyOnlyRecordDoesNotFallBack(t *testing.
 		t.Fatalf("fell back: server conns=%d provider lookups=%d", srv.conns.Load(), prov.calls)
 	}
 }
+
+// A health check of a live one-address record asks the provider
+// nothing and dials no address the record does not name: the provider
+// is asked only when the in-use address gave no answer in its head
+// start (review of wave 8: every automatic check had made two provider
+// calls and dialled every attached address). Both shapes: on the
+// server's own address, and a pre-wave-7 floating-IP record.
+func TestHealth_LiveOneAddressRecordDoesNotAskTheProvider(t *testing.T) {
+	quickLocate(t, func(net.IP) error { return nil })
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	port := freePort(t)
+	b := &rosterBox{users: map[string]int{"r1": 1}, identityOK: true}
+	startAddrBox(t, "127.0.0.2", port, b.mux(pub), nil)
+	other := startAddrBox(t, "127.0.0.3", port, b.mux(pub), nil)
+	for _, fipID := range []string{"", "7"} {
+		rec := addrRec(testPin(t), port, "127.0.0.2", "")
+		rec.FloatingIPID = fipID
+		prov := &listerProv{stubProvider: &stubProvider{}, ips: []net.IP{net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.3")}}
+		for _, checkStandby := range []bool{false, true} {
+			h := HealthWithFWOpts(context.Background(), prov, rec, priv, "1.2.3.4", 8*time.Second, checkStandby)
+			if h.State != MgmtAnswers || h.AnsweredOn != "127.0.0.2" {
+				t.Fatalf("fip=%q health = %+v", fipID, h)
+			}
+			if len(h.Addresses) != 1 {
+				t.Fatalf("fip=%q addresses = %+v", fipID, h.Addresses)
+			}
+		}
+		if prov.calls != 0 || other.conns.Load() != 0 {
+			t.Fatalf("fip=%q: provider lookups=%d, unnamed address dialled %d times", fipID, prov.calls, other.conns.Load())
+		}
+	}
+}
+
+// The other side of it: a pre-wave-7 floating-IP record whose address
+// is dead. The provider is asked once the head start ran out (not after
+// the whole 30 s window), and the check settles on the server's address.
+func TestHealth_DeadOneAddressRecordAsksTheProviderAfterTheHeadStart(t *testing.T) {
+	quickLocate(t, func(ip net.IP) error {
+		if ip.String() == "127.0.0.3" {
+			return nil
+		}
+		return errors.New("i/o timeout")
+	})
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	port := freePort(t)
+	b := &rosterBox{users: map[string]int{"r1": 1}, identityOK: true}
+	deadAddress(t, "127.0.0.2", port)
+	startAddrBox(t, "127.0.0.3", port, b.mux(pub), nil)
+	rec := addrRec(testPin(t), port, "127.0.0.2", "")
+	rec.FloatingIPID = "7"
+	prov := &listerProv{stubProvider: &stubProvider{}, ips: []net.IP{net.ParseIP("127.0.0.3")}}
+	start := time.Now()
+	h := HealthWithFWOpts(context.Background(), prov, rec, priv, "1.2.3.4", 8*time.Second, false)
+	el := time.Since(start)
+	if h.State != MgmtAnswers || h.AnsweredOn != "127.0.0.3" || prov.calls != 1 {
+		t.Fatalf("lookups=%d health = %+v", prov.calls, h)
+	}
+	got := map[string]AddressState{}
+	for _, a := range h.Addresses {
+		got[a.IP] = a
+	}
+	if a := got["127.0.0.2"]; a.Mgmt != AddrNoAnswer || a.Role != RoleInUse {
+		t.Fatalf("in-use = %+v", a)
+	}
+	if a := got["127.0.0.3"]; a.Mgmt != AddrAnswers || a.Data != AddrAnswers || a.Role != RoleAttached {
+		t.Fatalf("listed = %+v", a)
+	}
+	// head start 0.5 s + one fresh 0.5 s attempt, far from the window.
+	if el > 3*time.Second {
+		t.Fatalf("took %v", el)
+	}
+}
