@@ -1539,9 +1539,12 @@ Always-on on and "Don't keep activities", R36 with Private DNS off, R37
 voice call, R16-R19 power off and on, P1 fresh-install consent, the
 publisher phone on mobile data, R33/R34 after a disguise change.
 
-Wave 8 rows (2026-12-12, branch `wave8`; each is in the tree and not yet
-seen on a phone). Delete the test relay right after, and read Hetzner
-(read-only): no stray floating IPs or daal-eph rules.
+Wave 8 rows (2026-12-12, branch `wave8`). Walked the same day on APK
+0.3.0-df6cb7e with relay RT-W8; results are in `docs/backlog-post-45.md`
+section 26, "Wave 8 re-walk". Not yet run: W7-3, W8-A4, the W8-B1 undo
+path, the W8-B3 standby switch with the in-use address dead, W8-C2 step 4.
+Delete the test relay right after, and read Hetzner (read-only): no stray
+floating IPs or daal-eph rules.
 
 W8-A1. A wipe cut off (Sony).
 1. Connected, start Erase everything and at once `adb -s <sony> shell am
