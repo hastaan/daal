@@ -186,7 +186,10 @@ commitment decides. Checks `key` (the text
 form, `bundle.ParseStandbyKeyText`) against the `_standby.commit` of the
 held routes (`Standby.Matches`) and keeps it on every route it matches,
 as 16 raw bytes at `bundle.StandbyKeyStoreKey(route)`. Writes JSON to `out` via `copyOut`:
-`{"outcome":"accepted|no_match|malformed|no_standby","routes":<n>}`.
+`{"outcome":"accepted|no_match|malformed|no_standby|no_match_or_no_standby","routes":<n>}`
+(`no_match_or_no_standby`: the key opens no sealed standby held, and
+some held file has no standby at all; a code carries no mark of its
+file, so the engine cannot say which).
 Never echoes the key or the address. Returns the number of bytes, or
 -1 when the engine is not initialised. Optional symbol: the desktop core
 binds it if present (`Engine::standby_key`), and the shell command

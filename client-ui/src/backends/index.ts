@@ -15,6 +15,8 @@ import type { D2Contract } from '../contract/D2Contract';
 import { isHarnessActive } from '../harness/scenarios';
 import { HarnessContract } from './harness';
 import { TauriContract } from './tauri';
+import { engineStatus, wipeWebviewDone } from '../lib/bridge';
+import { finishWipeAtStart } from '../lib/localTraces';
 
 /** True when the runtime exposes the Tauri 2 invoke bridge. */
 export function isTauriRuntime(): boolean {
@@ -25,7 +27,14 @@ export function isTauriRuntime(): boolean {
 
 function pickBackend(): D2Contract {
     if (isHarnessActive()) return new HarnessContract();
-    if (isTauriRuntime()) return new TauriContract();
+    if (isTauriRuntime()) {
+        // Once per page start: a panic wipe has a webview half too, and
+        // the shell says whether it is known to be done (lib/localTraces.ts
+        // finishWipeAtStart). After an erase the page is loaded again
+        // (shell/afterErase.ts), so this runs then as well.
+        void engineStatus().then((s) => finishWipeAtStart(s, wipeWebviewDone), () => false);
+        return new TauriContract();
+    }
     return new HarnessContract();
 }
 

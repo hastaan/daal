@@ -1864,6 +1864,7 @@
   "add.code.no_match": "این کد به فایل شما نمی‌خورد. با فرستنده چک کنید.",
   "add.code.malformed": "این شبیه کد نیست. دوباره نگاه کنید.",
   "add.code.no_standby": "فایل شما با کد کار نمی‌کند. فایل تازه بخواهید.",
+  "add.code.no_match_or_no_standby": "این کد به فایل‌های شما نمی‌خورد. با فرستنده چک کنید یا فایل تازه بخواهید.",
   "add.code.unavailable": "دال نتوانست از این کد استفاده کند. فایل تازه بخواهید.",
   "add.unavailable.needs_newer_app": "{family}: دال را به‌روز کنید.",
   "pub.accounts.summary.start": "شروع از اینجا",

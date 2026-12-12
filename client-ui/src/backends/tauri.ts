@@ -793,6 +793,11 @@ export class TauriContract implements D2Contract {
             await bridgeDisconnect();
         } catch { /* nothing was running, or the engine is gone already */ }
         await invoke<void>('panic_wipe');
+        // Once more at the end: anything a page wrote while the wipe ran
+        // (a poll, a timer) goes too. The page is then loaded afresh
+        // (shell/afterErase.ts), which clears again and tells the shell
+        // once the clear has had time to reach the disk.
+        clearLocalTraces();
     }
 
     async exportDiagnostics(): Promise<string> {

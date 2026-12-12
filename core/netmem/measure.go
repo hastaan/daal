@@ -175,6 +175,13 @@ type Measured struct {
 	// Last: unix seconds of the hour bucket of the latest recorded
 	// check; 0 when there is none.
 	Last int64 `json:"last"`
+	// LastFailed: the latest recorded check on this network did not
+	// carry. The grade keeps its word through one failure (a single
+	// sample never moves it), so a route that worked here and has just
+	// failed still reads "good"; this says the latest try failed, and a
+	// page must not call such a route "works here" (REUSED-IP-ALIVE,
+	// walk 2026-12-12: a deleted relay's file kept "works here").
+	LastFailed bool `json:"last_failed,omitempty"`
 }
 
 // Measured projects the record. The zero record is {"unknown", 0, …}.
@@ -184,7 +191,8 @@ func (m RouteMemory) Measured() Measured {
 		last = m.FailedHour
 	}
 	return Measured{Grade: m.Grade(), SetupMs: m.SetupMs, Samples: m.Samples,
-		Carried: m.carriedCount(), Failed: m.failedCount(), Last: last}
+		Carried: m.carriedCount(), Failed: m.failedCount(), Last: last,
+		LastFailed: m.FailedSeq > m.CarriedSeq}
 }
 
 // GradeRank orders the words for "is this one better": higher is

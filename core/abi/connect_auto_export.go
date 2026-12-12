@@ -29,7 +29,8 @@ import "unsafe"
 // answer is in the JSON.
 //
 //export engine_connect_auto
-func engine_connect_auto(out unsafe.Pointer, outLen C.int) C.int {
+func engine_connect_auto(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_connect_auto", &rc)
 	body, err := ConnectAuto()
 	if err != nil {
 		return exportFail("engine_connect_auto", err)

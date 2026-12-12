@@ -55,6 +55,14 @@ const (
 	// StandbyKeyNoStandby: no held route (of that file) has a sealed
 	// standby a key could open.
 	StandbyKeyNoStandby = "no_standby"
+	// StandbyKeyNoMatchOrNoStandby: the key opens none of the sealed
+	// standbys held, AND some held file has no standby at all (a file
+	// made before the standby was turned on). A code carries no mark of
+	// the file it was made for — the plain form is salt and address, the
+	// wrapped form is that under a pad of the file's own secret — so the
+	// engine cannot tell "mistyped" from "meant for the older file". The
+	// page says both in one line (COLD-CODE-WORDING, walk 2026-12-12).
+	StandbyKeyNoMatchOrNoStandby = "no_match_or_no_standby"
 )
 
 // StandbyKeyResult is engine_standby_key's JSON body.
@@ -134,6 +142,10 @@ func (c *Core) acceptStandbyKey(relayPackID string, k bundle.StandbyKeyBytes) (S
 		return StandbyKeyResult{}, fmt.Errorf("abi: list routes: %w", err)
 	}
 	sealed, n := 0, 0
+	// Per file in scope: does it hold any standby at all? A file none of
+	// whose routes holds one was made before the standby (it cannot use
+	// a code). An open standby counts as held: that file needs no code.
+	fileHasStandby := map[string]bool{}
 	for _, row := range rows {
 		if row.RelayPackID == "" || (relayPackID != "" && row.RelayPackID != relayPackID) {
 			continue
@@ -143,12 +155,19 @@ func (c *Core) acceptStandbyKey(relayPackID string, k bundle.StandbyKeyBytes) (S
 		if row.TransportFamily == string(bundle.TransportShadowsocks) || row.TrustState == "revoked" || row.TrustState == "expired" || row.NeedsReimport {
 			continue
 		}
+		if _, seen := fileHasStandby[row.RelayPackID]; !seen {
+			fileHasStandby[row.RelayPackID] = false
+		}
 		raw, err := c.store.GetSecret(bundle.StandbyStoreKey(row.RouteID))
 		if err != nil || len(raw) == 0 {
 			continue
 		}
 		sb, err := bundle.ParseStandbyJSON(raw)
-		if err != nil || sb.Mode != bundle.StandbyModeSealed {
+		if err != nil {
+			continue
+		}
+		fileHasStandby[row.RelayPackID] = true
+		if sb.Mode != bundle.StandbyModeSealed {
 			continue
 		}
 		sealed++
@@ -179,10 +198,18 @@ func (c *Core) acceptStandbyKey(relayPackID string, k bundle.StandbyKeyBytes) (S
 		}
 		n++
 	}
+	coldFiles := 0
+	for _, has := range fileHasStandby {
+		if !has {
+			coldFiles++
+		}
+	}
 	res := StandbyKeyResult{Outcome: StandbyKeyNoStandby}
 	switch {
 	case n > 0:
 		res = StandbyKeyResult{Outcome: StandbyKeyAccepted, Routes: n}
+	case sealed > 0 && coldFiles > 0:
+		res.Outcome = StandbyKeyNoMatchOrNoStandby
 	case sealed > 0:
 		res.Outcome = StandbyKeyNoMatch
 	}

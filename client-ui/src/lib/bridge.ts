@@ -25,6 +25,18 @@ export async function engineStatus(): Promise<unknown> {
     }
 }
 
+/** `wipe_webview_done`: the page cleared its half of a wipe and the
+ *  WebView has had time to write that to disk; the shell drops its
+ *  marker, so `engine_status.wiped_at_start` turns false. Never rejects
+ *  (an older shell has no such command: nothing to drop). */
+export async function wipeWebviewDone(): Promise<void> {
+    try {
+        await invoke<void>('wipe_webview_done');
+    } catch (_) {
+        /* the next start clears again and asks again */
+    }
+}
+
 export interface PreviewedBundle {
     fingerprint_hex: string;
     fingerprint_en: string;

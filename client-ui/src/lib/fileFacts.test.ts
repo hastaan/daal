@@ -153,6 +153,26 @@ describe('one file', () => {
         expect(fileState(file([route('p', 'naive', { proven: true })]), null, idle, NOW)).toBe('proven');
         expect(fileState(file([route('n', 'naive')]), null, idle, NOW)).toBe('none');
     });
+    it('REUSED-IP-ALIVE: a way that worked and whose latest check here failed is not "works here"', () => {
+        // The walk: the relay was deleted; the file still said "works
+        // here" because the grade keeps its word through one failure.
+        const lapsed = route('l', 'vless-reality', { measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true } });
+        expect(fileState(file([lapsed]), null, idle, NOW)).toBe('proven');
+        expect(fileGlyph(fileState(file([lapsed]), null, idle, NOW))).not.toBe('ok');
+        expect(fileState(file([lapsed, fail]), null, idle, NOW)).toBe('proven');
+        expect(fileState(file([lapsed, untried]), null, idle, NOW)).toBe('some_failed');
+        // Another way that carried last still makes the file work here.
+        expect(fileState(file([lapsed, good]), null, idle, NOW)).toBe('works');
+        // The way itself: "worked before", not its old grade.
+        const ws = wayState(lapsed, 'idle', NOW);
+        expect(ws).toBe('proven');
+        expect(wayGlyph(ws)).not.toBe('ok');
+        // And the kind's tag is not green on it alone.
+        expect(familyTags(t, [lapsed], null, NOW)[0].mark).not.toBe('good');
+        // Carried again: works here.
+        const back = route('l', 'vless-reality', { measured: { grade: 'good', samples: 4, carried: 3, failed: 1 } });
+        expect(fileState(file([back]), null, idle, NOW)).toBe('works');
+    });
     it('"Not working here" only when every usable way failed here', () => {
         expect(fileState(file([fail, unsupported]), null, idle, NOW)).toBe('failing');
         expect(fileState(file([fail, untried]), null, idle, NOW)).toBe('some_failed');

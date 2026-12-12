@@ -63,6 +63,11 @@ export interface Measured {
    *  the pages say it as "21 minutes ago" from this. Absent when the
    *  engine sent none (or sent the bucket already written out). */
   lastUnix?: number;
+  /** The latest check on this network failed (the engine's
+   *  `last_failed`). The grade keeps its word through one failure, so a
+   *  route that worked here and has just failed still reads good: such a
+   *  route is not "works here" (REUSED-IP-ALIVE). Absent = false. */
+  lastFailed?: boolean;
 }
 
 /** What the HOST last told the engine about the network the device is

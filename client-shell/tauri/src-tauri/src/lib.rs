@@ -27,7 +27,6 @@ mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
 
-#[cfg(desktop)]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -478,6 +477,13 @@ struct EngineStatus {
     engine_error: Option<String>,
     publisher_store_ready: bool,
     publisher_store_error: Option<String>,
+    /// A panic wipe happened and the page has not yet said its own half
+    /// is done (client-ui lib/localTraces.ts): the page clears its
+    /// storage, then answers `wipe_webview_done`. Read from the disk
+    /// (daal-desktop-core wipe.rs, the webview's marker), so it holds
+    /// across processes and turns false once the page has answered
+    /// (review A-tests-rules-1, A-safety-4).
+    wiped_at_start: bool,
 }
 
 #[tauri::command]
@@ -487,7 +493,18 @@ fn engine_status(state: State<'_, AppState>, problems: State<'_, StartupProblems
         engine_error: state.engine.unavailable_reason(),
         publisher_store_ready: problems.publisher_store_error.is_none(),
         publisher_store_error: problems.publisher_store_error.clone(),
+        wiped_at_start: daal_desktop_core::wipe::webview_pending(&state.state_dir),
     }
+}
+
+/// The page cleared its half of a wipe (its localStorage) and waited
+/// long enough for the WebView to have written that to disk: the
+/// webview's marker goes. Answers nothing about what was cleared.
+#[tauri::command]
+fn wipe_webview_done(state: State<'_, AppState>) -> Result<(), String> {
+    cmdlog::logged("wipe_webview_done", || {
+        daal_desktop_core::wipe::clear_webview_pending(&state.state_dir).map_err(|e| format!("{:?}", e.kind()))
+    })
 }
 
 /// Render a `DesktopError` for the React layer. When the error is a
@@ -710,105 +727,183 @@ fn throughput_snapshot(state: State<'_, AppState>) -> Result<String, String> {
 
 /// Device Custody B5: full multiplatform panic-wipe.
 ///
-/// Steps, ordered so a power-loss mid-wipe still leaves a
-/// recoverable state (the engine-side `RemoveAll(state_dir)` is
-/// the last thing we do):
+/// The order is `daal_desktop_core::wipe::run` (PANIC-WIPE-CRASH, walk
+/// 2026-12-12; tested there):
 ///
-///   1. Snapshot every keystore alias known to the wizard DB
-///      (publisher Ed25519 priv, cloud-provider token, cell admin
-///      / signer privs).
-///   2. Append the audit event NOW so it's visible if the wipe
-///      is interrupted before the DB is removed.
-///   3. `Keystore::forget(alias)` for each → wipes desktop OS
-///      keyring entries (libsecret / Keychain / Credential
-///      Manager). On Android this hits `<state>/keyblobs/`,
-///      which step 7 also nukes via `RemoveAll`.
-///   4. `custody.forget_prefix("")` → wipes every custody blob
-///      under `<state>/custody/aliases/` (current + history
-///      privs, anything else).
-///   5. `custody.lock()` → drops the in-memory DWK so a
-///      crashed-mid-wipe process can't be ptrace-scraped.
-///   6. Best-effort `RemoveAll(staging_dir)` (separate from
-///      `state_dir` on desktop) — drops `.sbp`/`.sbpx`
-///      stagings, pre-provision JSON, picked-file scratch.
-///   7. `engine.panic_wipe()` → shuts the engine down and
-///      removes `state_dir` (wizard.db, custody/, keyblobs/,
-///      engine routestore, vault, logs).
+///   0. The wipe marker beside the state directory, before anything is
+///      removed: a process killed mid-wipe finishes it at the next start
+///      (`finish_interrupted_wipe`, and the engine's own init).
+///   1. The VPN stopped and waited for (`stop_vpn_for_wipe`): on Android
+///      the wish to stay connected, the watchdog job and the "off"
+///      notification are forgotten (F17), and the service's teardown —
+///      which calls into the engine — has finished (bounded) before the
+///      engine is wiped. On the Sony that teardown ran during the wipe
+///      and the process died with everything still on disk.
+///   2. The shell's secrets (`forget_wizard_secrets`): keystore aliases
+///      known to the wizard DB (publisher Ed25519 priv, cloud-provider
+///      token, cell admin / signer privs; OS keyring on desktop,
+///      `<state>/keyblobs/` on Android), every custody blob, the
+///      in-memory DWK, the staging dir (outside state_dir on desktop),
+///      the setup journals. An audit event is appended first.
+///   3. `engine.panic_wipe()`: the engine shuts down and removes
+///      `state_dir` (wizard.db, custody/, keyblobs/, engine routestore,
+///      vault, logs).
+///   4. `state_dir` removed by the shell as well: an engine that was not
+///      running cannot wipe it.
+///   5. Only once the state is gone: the marker cleared, then a fresh
+///      start in place (`restart_after_wipe`: an empty operator database,
+///      a fresh engine) so the app lands on its first screen rather than
+///      "Daal did not start" (WIPE-AFTER-CARD).
 ///
-/// On any step's failure we still proceed to subsequent steps —
-/// panic-wipe must be best-effort once initiated.
+/// Every step runs whatever the one before it answered. The answer is
+/// success only when the state directory is gone.
 ///
-/// Step 0, Android (F17): the saved wish to stay connected, the
-/// watchdog job and the "off" notification are forgotten natively,
-/// whatever the page did first. The flag can be set while the VPN
-/// service is not running (after a kill, before the watchdog restores
-/// it); left behind, the watchdog would re-create the wiped state dir
-/// and post Daal's name. Sent off the main thread (the plugin call waits
-/// for the Kotlin side) and not waited for: it touches no engine state.
+/// Async, with the work on the blocking pool: the plugin calls wait for
+/// the Kotlin side, which must not be waited for on the main thread. The
+/// wizard state is optional: a phone whose operator database did not
+/// open must still be able to wipe.
 #[tauri::command]
-fn panic_wipe(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    wstate: State<'_, WizardStateMgr>,
-) -> Result<(), String> {
-    cmdlog::logged("panic_wipe", || {
-    // 0. The wish to stay connected (a no-op on desktop).
-    {
-        let app = app.clone();
-        drop(tauri::async_runtime::spawn_blocking(move || {
-            use tauri_plugin_daal_platform::PlatformExt;
-            if let Err(e) = app.platform().stay_on_forget() {
-                log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
+async fn panic_wipe(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cmdlog::logged("panic_wipe", || panic_wipe_blocking(&app))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+fn panic_wipe_blocking(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let wstate = app.try_state::<WizardStateMgr>();
+    let state_dir = state.state_dir.clone();
+    let out = daal_desktop_core::wipe::run(
+        &state_dir,
+        || stop_vpn_for_wipe(app),
+        || {
+            if let Some(w) = &wstate {
+                forget_wizard_secrets(&w.0);
+            } else {
+                forget_secrets_without_db(&state_dir);
             }
-        }));
+        },
+        || cmd::panic_wipe(&state).map_err(|e| e.to_string()),
+        || restart_after_wipe(&state_dir, wstate.as_ref().map(|w| &w.0)),
+    );
+    log::info!(
+        "panic_wipe: state_gone={} engine_ok={} marked={} restarted={}",
+        out.state_gone,
+        out.engine_ok,
+        out.marked,
+        out.restarted
+    );
+    out.result()
+}
+
+/// Step 1 of a wipe: the platform forgets the wish to stay connected
+/// and stops the tunnel; on Android `vpn_stop` comes back once the VPN
+/// service's engine teardown has run (bounded on the Kotlin side). A
+/// no-op on desktop.
+fn stop_vpn_for_wipe(app: &tauri::AppHandle) {
+    use tauri_plugin_daal_platform::PlatformExt;
+    if let Err(e) = app.platform().stay_on_forget() {
+        log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
     }
-    let now = (wstate.0.clock)();
-    let level = wstate.0.custody.level().as_str().to_string();
+    if let Err(e) = app.platform().vpn_stop() {
+        log::warn!("panic_wipe: the VPN stop did not answer: {e}");
+    }
+}
 
-    // 1. Snapshot aliases.
-    let aliases = wstate.0.db.list_all_keystore_aliases().unwrap_or_default();
-    let alias_count = aliases.len();
-    let custody_history_count = wstate
-        .0
-        .db
-        .list_recipient_identity_history()
-        .map(|h| h.len())
-        .unwrap_or(0);
-
-    // 2. Audit event before destructive steps.
+/// Step 2 of a wipe: the shell's own secrets, best effort.
+fn forget_wizard_secrets(ctx: &wcmd::WizardCtx) {
+    let now = (ctx.clock)();
+    let level = ctx.custody.level().as_str().to_string();
+    let aliases = ctx.db.list_all_keystore_aliases().unwrap_or_default();
+    let custody_history_count = ctx.db.list_recipient_identity_history().map(|h| h.len()).unwrap_or(0);
+    // The audit event before the destructive steps (it goes with the
+    // database a moment later).
     let detail = serde_json::json!({
-        "alias_count": alias_count,
+        "alias_count": aliases.len(),
         "custody_history_count": custody_history_count,
     });
-    let _ = wstate
-        .0
-        .db
-        .insert_custody_event(now, "panic_wipe", &level, &detail.to_string());
-
-    // 3. Wipe keystore aliases.
+    let _ = ctx.db.insert_custody_event(now, "panic_wipe", &level, &detail.to_string());
     for a in aliases {
-        let _ = wstate.0.keystore.forget(&a);
+        let _ = ctx.keystore.forget(&a);
     }
-
-    // 4. Wipe every custody blob.
-    let _ = wstate.0.custody.forget_prefix("");
-    // 5. Drop in-memory DWK.
-    wstate.0.custody.lock();
-
-    // 6. Staging dir (may be under config_dir, distinct from state_dir).
-    let staging = wstate.0.staging_dir.clone();
-    if staging.exists() {
-        let _ = std::fs::remove_dir_all(&staging);
+    let _ = ctx.custody.forget_prefix("");
+    ctx.custody.lock();
+    if ctx.staging_dir.exists() {
+        let _ = std::fs::remove_dir_all(&ctx.staging_dir);
     }
-    // 6b. Setup journals. They live under state_dir and step 7 removes
-    //     that too, but they name cloud servers and addresses: do not
-    //     let a failed engine nuke leave them behind.
-    let _ = std::fs::remove_dir_all(&wstate.0.journal_dir);
+    // They live under state_dir and step 3 removes that too, but they
+    // name cloud servers and addresses: not left to the engine alone.
+    let _ = std::fs::remove_dir_all(&ctx.journal_dir);
+}
 
-    // 7. Engine-owned nuke — last because it removes wizard.db
-    //    so step 2's audit event is gone after this.
-    cmd::panic_wipe(&state).map_err(|e| e.to_string())
-    })
+/// Step 2 when the operator database was never opened (it failed at
+/// start), and the first half of finishing a wipe at start: what can be
+/// reached without the running wizard. The database file, if any, is
+/// opened only to list the keystore aliases it names.
+fn forget_secrets_without_db(state_dir: &Path) {
+    let db_path = state_dir.join("wizard.db");
+    if db_path.is_file() {
+        if let Ok(db) = OperatorDb::open_at(&db_path) {
+            let keystore = Keystore::new_os(state_dir);
+            for a in db.list_all_keystore_aliases().unwrap_or_default() {
+                let _ = keystore.forget(&a);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let staging = default_staging_dir();
+        if staging.exists() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+    }
+}
+
+/// Step 5 of a wipe, once the state is gone: the operator database
+/// reopened empty in place (its old handle read the deleted file) and a
+/// fresh engine started on the same directory through the same path as
+/// every start (`ensure_engine`).
+fn restart_after_wipe(state_dir: &Path, wizard: Option<&wcmd::WizardCtx>) {
+    // The wiped directory was this install's state home; say so again,
+    // or the next start would look for "earlier state" to adopt.
+    #[cfg(target_os = "android")]
+    daal_wizard::mark_state_home(state_dir);
+    if let Some(ctx) = wizard {
+        if let Err(e) = ctx.db.reopen_empty_at(state_dir.join("wizard.db")) {
+            log::error!("panic_wipe: the operator database was not reopened: {}", cmdlog::scrub(&e.to_string()));
+        }
+        // Custody's directory and binding salt went with the state:
+        // a new store in place, or every put fails until a restart
+        // (review A-safety-2).
+        if let Err(e) = ctx.custody.reset_after_wipe() {
+            log::error!("panic_wipe: custody was not reset: {}", cmdlog::scrub(&e.to_string()));
+        }
+    }
+    let r = ensure_engine();
+    let code = daal_desktop_core::engine_boot::boot_code(&r);
+    log::info!("panic_wipe: fresh engine after the wipe rc={code}");
+}
+
+/// What the start found about an earlier wipe (set once, by the first
+/// `ensure_engine` of the process, before anything is loaded).
+static WIPE_AT_START: std::sync::OnceLock<daal_desktop_core::wipe::AtStart> = std::sync::OnceLock::new();
+
+/// A panic wipe that was cut off (the app was killed in the middle):
+/// finished before the engine is loaded or the operator database opened.
+fn finish_interrupted_wipe(state_dir: &Path) {
+    let at = daal_desktop_core::wipe::finish_pending(state_dir, || forget_secrets_without_db(state_dir));
+    #[cfg(target_os = "android")]
+    if at == daal_desktop_core::wipe::AtStart::Finished {
+        // As after any wipe: this is still the state home.
+        daal_wizard::mark_state_home(state_dir);
+    }
+    let _ = WIPE_AT_START.set(at);
+}
+
+fn wipe_unfinished_at_start() -> bool {
+    WIPE_AT_START.get() == Some(&daal_desktop_core::wipe::AtStart::Unfinished)
 }
 
 #[tauri::command]
@@ -4495,7 +4590,14 @@ pub fn run() {
     // each command that needs it is rejected by Tauri ("state not
     // managed…"), `engine_status` carries the reason, and connecting
     // through routes already imported is unaffected.
-    let (wizard_ctx, publisher_store_error) = match build_wizard_ctx(&state_dir) {
+    let built = if wipe_unfinished_at_start() {
+        // A wipe that was cut off could not be finished: nothing of the
+        // operator database the person asked to be gone is opened.
+        Err("an interrupted wipe could not be finished".to_string())
+    } else {
+        build_wizard_ctx(&state_dir)
+    };
+    let (wizard_ctx, publisher_store_error) = match built {
         Ok(ctx) => (Some(ctx), None),
         Err(e) => {
             log::error!("operator database did not open; publisher features are off: {}", cmdlog::scrub(&e));
@@ -4520,6 +4622,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             version_info,
             engine_status,
+            wipe_webview_done,
             preview_bundle,
             import_sbp,
             // Wave 4 Step 11: the same import, taking pasted text.
@@ -4935,7 +5038,10 @@ fn ensure_engine() -> Result<(Arc<Engine>, PathBuf), String> {
         || {
             #[cfg(target_os = "android")]
             ensure_android_temp_dir();
-            default_state_dir()
+            let dir = default_state_dir();
+            // Before anything of the state is loaded (PANIC-WIPE-CRASH).
+            finish_interrupted_wipe(&dir);
+            dir
         },
         |dir: &std::path::Path| {
             let lib_path = locate_engine_lib(&dir.to_path_buf()).ok_or_else(|| {

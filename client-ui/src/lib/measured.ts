@@ -69,12 +69,41 @@ export function parseMeasured(v: unknown): Measured | undefined {
         failed: count(m.failed),
         ...(last ? { last } : {}),
         ...(lastUnix ? { lastUnix } : {}),
+        ...(m.last_failed === true ? { lastFailed: true } : {}),
     };
+}
+
+/** Does this route work on this network NOW, as far as the engine's
+ *  record goes: it carried here (good, ok or slow) and the latest check
+ *  here did not fail. A route that worked and has just failed — a relay
+ *  that was deleted, say — is "worked before", not "works here"
+ *  (REUSED-IP-ALIVE, walk 2026-12-12). */
+export function worksHere(m: Measured | undefined): boolean {
+    if (!m || m.lastFailed === true) return false;
+    return m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow';
+}
+
+/** It carried here before and its latest check here failed. */
+export function lapsedHere(m: Measured | undefined): boolean {
+    return !!m && m.lastFailed === true && (m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow');
+}
+
+/** The dot beside a way's grade line (Home's way list, the way picker):
+ *  green only while it works here now. A way that carried here and has
+ *  just failed reads "Worked before" with no colour, as on the Files tab
+ *  (fileFacts wayGlyph 'proven'), never a green tick (REUSED-IP-ALIVE). */
+export function gradeState(m: Measured | undefined): 'ok' | 'warn' | 'bad' | 'none' {
+    if (!m || lapsedHere(m)) return 'none';
+    if (m.grade === 'good' || m.grade === 'ok') return 'ok';
+    if (m.grade === 'slow') return 'warn';
+    if (m.grade === 'failing') return 'bad';
+    return 'none';
 }
 
 /** i18n key of the plain phrase for a route's grade on this network, or
  *  `undefined` when the engine said nothing about it. */
 export function gradeKey(m: Measured | undefined): string | undefined {
+    if (lapsedHere(m)) return 'files.state.proven';
     return m ? `measure.grade.${m.grade}` : undefined;
 }
 

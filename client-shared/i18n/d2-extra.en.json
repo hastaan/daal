@@ -1864,6 +1864,7 @@
   "add.code.no_match": "The code does not match. Check it with the sender.",
   "add.code.malformed": "That does not look like a code. Check it.",
   "add.code.no_standby": "Your file cannot use a code. Ask for a new file.",
+  "add.code.no_match_or_no_standby": "The code does not match. Check it with the sender, or ask for a new file.",
   "add.code.unavailable": "Daal could not use this code. Ask for a new file.",
   "add.unavailable.needs_newer_app": "{family}: update Daal to use it.",
   "pub.accounts.summary.start": "Start here",

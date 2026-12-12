@@ -1188,7 +1188,14 @@ class DaalVpnService : VpnService() {
       // connection check; the teardown below is queued BEHIND it.
       cancelInFlight(pendingStart, stopping = true)
     }
-    control.execute { teardownEngine("stop gen=$gen ($why)") }
+    stops.queued()
+    control.execute {
+      try {
+        teardownEngine("stop gen=$gen ($why)")
+      } finally {
+        stops.done()
+      }
+    }
     stopForeground(STOP_FOREGROUND_REMOVE)
   }
 
@@ -1529,6 +1536,12 @@ class DaalVpnService : VpnService() {
     private const val CANCEL_POLL_MS = 100L
     private const val CANCEL_MAX_MS = 60_000L
 
+    // How often, and for how long at most, vpnStop waits for the stop's
+    // engine teardown before it answers (awaitStopped). The teardown is
+    // three quick engine calls; a start in flight is cancelled first.
+    private const val STOP_POLL_MS = 25L
+    const val STOP_WAIT_MS = 4_000L
+
     // Not engine return codes: this side's own, for the log.
     private const val RC_SUPERSEDED = -2
     private const val RC_THREW = -3
@@ -1632,6 +1645,24 @@ class DaalVpnService : VpnService() {
      * setRoute" with a cancel thread's clearRoute call.
      */
     private val cancelLock = Any()
+
+    /**
+     * Stops asked for and their engine teardowns (StopWait,
+     * PANIC-WIPE-CRASH): what vpnStop waits for before it answers.
+     */
+    private val stops = StopWait(now = { SystemClock.elapsedRealtime() }, sleep = { Thread.sleep(it) })
+
+    /** Read BEFORE sending ACTION_STOP; handed to [awaitStopped]. */
+    @JvmStatic fun stopTicket(): Int = stops.ticket()
+
+    /**
+     * Waits (on the caller's thread, never the main one) until a stop
+     * asked after [ticket] has had its engine teardown and none is still
+     * queued, or until [timeoutMs] has passed. True when it finished in
+     * time.
+     */
+    @JvmStatic fun awaitStopped(ticket: Int, timeoutMs: Long): Boolean =
+      stops.await(ticket, timeoutMs, STOP_POLL_MS)
 
     @JvmStatic fun isConnected(): Boolean = connected
     @JvmStatic fun currentRouteId(): String? = activeRouteId

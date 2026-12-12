@@ -603,6 +603,47 @@ impl OperatorDb {
         Ok(db)
     }
 
+    /// After a panic wipe removed the state directory: drop the handle
+    /// on the deleted file and start over with an empty database at
+    /// `path` (WIPE-AFTER-CARD, walk 2026-12-12).
+    ///
+    /// Until the app was restarted, the open handle kept reading the
+    /// deleted file — the publisher's servers and people were still on
+    /// screen after the wipe. The old connection is closed first, then
+    /// whatever is left at `path` (and its -wal / -shm / -journal) is
+    /// removed, and a new database is opened and migrated. On an error
+    /// the handle is left on an empty in-memory database, never on the
+    /// old file.
+    pub fn reopen_empty_at(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        {
+            let mut conn = self.conn.lock().unwrap();
+            let old = std::mem::replace(&mut *conn, Connection::open_in_memory()?);
+            drop(old);
+            let mut leftovers = vec![path.to_path_buf()];
+            for sfx in ["-wal", "-shm", "-journal"] {
+                let mut p = path.as_os_str().to_os_string();
+                p.push(sfx);
+                leftovers.push(p.into());
+            }
+            for p in leftovers {
+                match std::fs::remove_file(&p) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let fresh = Connection::open(path)?;
+            fresh.pragma_update(None, "journal_mode", &"WAL")?;
+            fresh.pragma_update(None, "foreign_keys", &"ON")?;
+            *conn = fresh;
+        }
+        self.run_migrations()
+    }
+
     /// Run `f` against the raw connection. Used by `publisher_backup`,
     /// which works table by table and needs one transaction across all
     /// of them. `f` must not call back into `OperatorDb` (the lock is
@@ -4714,5 +4755,45 @@ mod moved_path_tests {
         add("https://r8.example.com/f.json", 2);
         let list = db.removed_refresh_addresses(a).unwrap();
         assert_eq!(list.iter().find(|e| e.removed_refresh.starts_with("https://r8.")).unwrap().at, 108);
+    }
+}
+
+#[cfg(test)]
+mod reopen_after_wipe_tests {
+    use super::*;
+
+    fn rows(db: &OperatorDb) -> i64 {
+        db.with_conn(|c| {
+            c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'held'", [], |r| r.get(0))
+                .unwrap()
+        })
+    }
+
+    /// WIPE-AFTER-CARD: the wipe deletes the directory under an open
+    /// handle; the handle must not go on serving the deleted data.
+    #[test]
+    fn a_wiped_database_is_reopened_empty_in_place() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("daal");
+        let path = dir.join("wizard.db");
+        let db = OperatorDb::open_at(&path).unwrap();
+        db.with_conn(|c| {
+            c.execute_batch("CREATE TABLE held(x TEXT); INSERT INTO held VALUES ('a server');").unwrap();
+        });
+        assert_eq!(rows(&db), 1);
+        // The engine's wipe: the whole directory goes, the handle stays.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(rows(&db), 1, "an open handle still reads the deleted file");
+
+        db.reopen_empty_at(&path).unwrap();
+        assert_eq!(rows(&db), 0, "nothing of the wiped database is served");
+        assert!(path.is_file(), "a fresh database is on disk");
+        // Migrated and usable: it answers as a new database does.
+        let fresh = OperatorDb::open_in_memory().unwrap();
+        assert_eq!(db.list_all_keystore_aliases().unwrap(), fresh.list_all_keystore_aliases().unwrap());
+        // A database that is still there is replaced too.
+        db.with_conn(|c| c.execute_batch("CREATE TABLE held(x TEXT);").unwrap());
+        db.reopen_empty_at(&path).unwrap();
+        assert_eq!(rows(&db), 0);
     }
 }

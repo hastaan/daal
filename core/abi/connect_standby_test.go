@@ -329,3 +329,52 @@ func TestStandby_FallOverMovesToTheStandbyWhileConnected(t *testing.T) {
 		return a["state"] == AutoStateConnected && a["route_id"] == "r1" && a["variant"] == variantStandbyWord && st == RouteCheckOK
 	})
 }
+
+// COLD-CODE-WORDING (walk 2026-12-12). A file made before the standby
+// was turned on holds no standby, so no code can be used for it. When
+// the phone also holds a file that does, a code that opens nothing
+// cannot be pinned on either file (a code carries no mark of its file),
+// so the answer names both cases; with no such older file it stays
+// no_match, and for the older file alone it is no_standby. Matching is
+// unchanged: the right code is still accepted, and only where it opens
+// the commitment.
+func TestStandbyKey_ACodeBesideAFileWithoutAStandby(t *testing.T) {
+	rig := newAutoRig(t, [][3]string{
+		{"r1", "vless-reality", sbPrimaryREALITY},
+		{"r3", "vless-reality", sbOtherREALITY},
+	})
+	c := rig.c
+	packRoute(t, c, "r1", "fresh")
+	packRoute(t, c, "r3", "cold")
+	putStandby(t, c, "r1", sbSealed)
+	other := bundle.StandbyKeyBytes{0xff, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 203, 0, 113, 20}
+
+	if got := standbyKeyCall(t, "", other.Text()); got.Outcome != StandbyKeyNoMatchOrNoStandby || got.Routes != 0 {
+		t.Fatalf("every file, a code that opens nothing, an older file held: %+v", got)
+	}
+	if got := standbyKeyCall(t, "fresh", other.Text()); got.Outcome != StandbyKeyNoMatch {
+		t.Fatalf("the file with the standby alone: %+v", got)
+	}
+	if got := standbyKeyCall(t, "cold", other.Text()); got.Outcome != StandbyKeyNoStandby {
+		t.Fatalf("the older file alone: %+v", got)
+	}
+	for _, id := range []string{"r1", "r3"} {
+		if _, err := c.store.GetSecret(bundle.StandbyKeyStoreKey(id)); err == nil {
+			t.Fatalf("a key that opens nothing was kept on %s", id)
+		}
+	}
+	// The right code is accepted, on the file it opens only.
+	if got := standbyKeyCall(t, "", sbKeyText); got.Outcome != StandbyKeyAccepted || got.Routes != 1 {
+		t.Fatalf("the right code: %+v", got)
+	}
+	if _, err := c.store.GetSecret(bundle.StandbyKeyStoreKey("r3")); err == nil {
+		t.Fatal("the key was kept on the older file")
+	}
+
+	// An open standby is a standby: that file needs no code, and a code
+	// that opens nothing is just no_match.
+	putStandby(t, c, "r3", sbOpen)
+	if got := standbyKeyCall(t, "", other.Text()); got.Outcome != StandbyKeyNoMatch {
+		t.Fatalf("beside a file with an open standby: %+v", got)
+	}
+}

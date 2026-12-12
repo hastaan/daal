@@ -12,7 +12,8 @@ import "errors"
 // (vault profile not enabled). Its argument is never read or logged.
 
 //export engine_unlock_secrets
-func engine_unlock_secrets(pin *C.char) C.int {
+func engine_unlock_secrets(pin *C.char) (rc C.int) {
+	defer exportGuard("engine_unlock_secrets", &rc)
 	err := UnlockSecrets(C.GoString(pin))
 	if err == nil {
 		return 0
@@ -36,7 +37,8 @@ func engine_unlock_secrets(pin *C.char) C.int {
 // yet) the call is a no-op.
 
 //export engine_set_allow_bulk_capable
-func engine_set_allow_bulk_capable(allow C.int) C.int {
+func engine_set_allow_bulk_capable(allow C.int) (rc C.int) {
+	defer exportGuard("engine_set_allow_bulk_capable", &rc)
 	SetAllowBulkCapable(allow != 0)
 	return 0
 }

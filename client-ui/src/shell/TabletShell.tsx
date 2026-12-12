@@ -64,7 +64,7 @@ export default function TabletShell({ locale, onLocaleChange, engineHealthy, app
                         />
                     }
                 />
-                <main style={{ minWidth: 0, minHeight: 0, overflow: 'auto', padding: 'var(--gutter)' }}>
+                <main key={nav.eraseEpoch} style={{ minWidth: 0, minHeight: 0, overflow: 'auto', padding: 'var(--gutter)' }}>
                     {nav.section === 'connection' && <ConnectionPage t={t} onNavigate={nav.navigate} />}
                     {nav.section === 'network' && <NetworkPage t={t} onNavigate={nav.navigate} />}
                     {nav.section === 'settings' && (
@@ -80,12 +80,13 @@ export default function TabletShell({ locale, onLocaleChange, engineHealthy, app
                             }}
                             subPage={nav.settingsPage}
                             onSubPageChange={nav.setSettingsPage}
+                            onErased={nav.afterErase}
                         />
                     )}
                     {nav.section === 'publisher' && publisherEnabled && <PublisherPage t={t} locale={locale} />}
                 </main>
             </div>
-            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} />}
+            {nav.eraseOpen && <PanicWipeDialog t={t} onClose={() => nav.setEraseOpen(false)} onErased={nav.afterErase} />}
             {nav.fileWaiting && (
                 <OpenedFileToast t={t} onOpen={nav.openWaitingFile} onDismiss={nav.dismissFileWaiting} />
             )}

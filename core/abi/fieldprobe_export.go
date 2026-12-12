@@ -21,7 +21,8 @@ import "unsafe"
 //	           "consent_version","vpn_active","ipv6_global","blocked"}
 //
 //export engine_field_probe_start
-func engine_field_probe_start(optsJSON *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_field_probe_start(optsJSON *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_field_probe_start", &rc)
 	body, err := FieldProbeStart(C.GoString(optsJSON))
 	if err != nil {
 		return exportFail("engine_field_probe_start", err)
@@ -35,7 +36,8 @@ func engine_field_probe_start(optsJSON *C.char, out unsafe.Pointer, outLen C.int
 //	int engine_field_probe_status(void* out, int out_len);
 //
 //export engine_field_probe_status
-func engine_field_probe_status(out unsafe.Pointer, outLen C.int) C.int {
+func engine_field_probe_status(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_field_probe_status", &rc)
 	body, err := FieldProbeStatus()
 	if err != nil {
 		return exportFail("engine_field_probe_status", err)
@@ -50,7 +52,8 @@ func engine_field_probe_status(out unsafe.Pointer, outLen C.int) C.int {
 //	int engine_field_probe_cancel(const char* reason);
 //
 //export engine_field_probe_cancel
-func engine_field_probe_cancel(reason *C.char) C.int {
+func engine_field_probe_cancel(reason *C.char) (rc C.int) {
+	defer exportGuard("engine_field_probe_cancel", &rc)
 	if FieldProbeCancel(C.GoString(reason)) {
 		return 1
 	}
@@ -66,7 +69,8 @@ func engine_field_probe_cancel(reason *C.char) C.int {
 //	ignores out_path.
 //
 //export engine_field_probe_seal
-func engine_field_probe_seal(optsJSON *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_field_probe_seal(optsJSON *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_field_probe_seal", &rc)
 	body, err := FieldProbeSeal(C.GoString(optsJSON))
 	if err != nil {
 		return exportFail("engine_field_probe_seal", err)
@@ -80,7 +84,8 @@ func engine_field_probe_seal(optsJSON *C.char, out unsafe.Pointer, outLen C.int)
 //	int engine_field_probe_discard(void);
 //
 //export engine_field_probe_discard
-func engine_field_probe_discard() C.int {
+func engine_field_probe_discard() (rc C.int) {
+	defer exportGuard("engine_field_probe_discard", &rc)
 	n, err := FieldProbeDiscard()
 	if err != nil {
 		return exportFail("engine_field_probe_discard", err)

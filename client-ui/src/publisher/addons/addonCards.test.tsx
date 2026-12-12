@@ -64,6 +64,7 @@ const errs = await import('./addonErrors');
 const { addonItemLine } = await import('../AccountCheckSheet');
 const { StandbyCodeEntry, normaliseCode } = await import('../../components/StandbyCodeEntry');
 const { unavailableLines } = await import('../../lib/importVerdict');
+const { parseStandbyKey } = await import('../../lib/standbyKey');
 
 const en = (k: string) => translate('en', k);
 const fa = (k: string) => translate('fa', k);
@@ -234,7 +235,7 @@ describe('the add-ons outside their sheets', () => {
 
     it('the recipient types a code: each answer has its own line, and an accepted one clears the field', async () => {
         const typed: string[] = [];
-        let answer: 'accepted' | 'no_match' | 'malformed' | 'no_standby' | 'unavailable' = 'no_match';
+        let answer: 'accepted' | 'no_match' | 'no_match_or_no_standby' | 'malformed' | 'no_standby' | 'unavailable' = 'no_match';
         const onAccepted = vi.fn();
         const m = await rig.mount(
             <StandbyCodeEntry
@@ -252,7 +253,7 @@ describe('the add-ons outside their sheets', () => {
         await rig.click(go());
         expect(typed).toEqual(['000G40 R40M3 0E209 185WP 03H2G']);
         expect(m.container.textContent).toContain(en('add.code.no_match'));
-        for (const o of ['malformed', 'no_standby', 'unavailable'] as const) {
+        for (const o of ['malformed', 'no_standby', 'no_match_or_no_standby', 'unavailable'] as const) {
             answer = o;
             await rig.click(go());
             expect(m.container.textContent).toContain(en(`add.code.${o}`));
@@ -263,6 +264,14 @@ describe('the add-ons outside their sheets', () => {
         expect(onAccepted).toHaveBeenCalledTimes(1);
         expect((btn(m.container, 'standby-code-input') as unknown as { value: string }).value).toBe('');
         expect(normaliseCode(' ab-cd ')).toBe('AB CD');
+    });
+
+    it('COLD-CODE-WORDING: the engine\'s "no match, and an older file is held" answer is understood and says both', async () => {
+        expect(parseStandbyKey('{"outcome":"no_match_or_no_standby","routes":0}')).toBe('no_match_or_no_standby');
+        const line = en('add.code.no_match_or_no_standby');
+        expect(line).toContain('sender');
+        expect(line).toContain('new file');
+        expect(fa('add.code.no_match_or_no_standby')).not.toBe('add.code.no_match_or_no_standby');
     });
 });
 
@@ -287,7 +296,7 @@ function usedKeys(): string[] {
     // Why a GitHub note was filler (NoteCarries, specs/update-ladder-v2.md §6.1).
     for (const r of ['no_signed_pack', 'signed_pack_changed', 'pack_expired', 'pack_too_big', 'sign_failed', 'document_expired', 'no_document', 'unknown'])
         keys.add(`pub.addons.gittag.filler.${r}`);
-    for (const o of ['accepted', 'no_match', 'malformed', 'no_standby', 'unavailable']) keys.add(`add.code.${o}`);
+    for (const o of ['accepted', 'no_match', 'no_match_or_no_standby', 'malformed', 'no_standby', 'unavailable']) keys.add(`add.code.${o}`);
     for (const c of ['EUR', 'USD']) keys.add(`pub.addons.money.${c}`);
     keys.add('add.unavailable.needs_newer_app');
     return [...keys].sort();
