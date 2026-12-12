@@ -145,8 +145,8 @@ your user (`/etc/subuid`, `newuidmap`), `/dev/net/tun`, nftables with
 conntrack and NFQUEUE usable inside a user namespace, and `go gcc ip nft tc
 ss python3(+PyYAML) openssl flock timeout`. `run.sh --preflight` checks all
 of it and says what is missing (exit 77). The release artefacts this
-tree PINS must be staged in `dist-release/relay-v1.7.0/` (`gh release
-download relay-v1.7.0 --dir dist-release/relay-v1.7.0`, as CI does). The
+tree PINS must be staged in `dist-release/relay-v1.7.1/` (`gh release
+download relay-v1.7.1 --dir dist-release/relay-v1.7.1`, as CI does). The
 release script builds a release FROM THIS TREE into its own tag's
 directory and, without `--upload`, publishes nothing;
 `tools/release/README.md` says how the "pinned" box is pointed at such a
@@ -1165,8 +1165,8 @@ the `nf_conntrack` module, which `nft … ct state` loads or finds loaded.
 ./run.sh --mgmt=tree --ops reboot,l3-fail clean vless-reality websocket-tls    # daemon restart and provider reboot; an address move whose probe fails
 ./run.sh --mgmt=tree --ops journal clean            # run last: no client address and no destination in the box's logs
 WB_STAGED_PUBKEY=<pem> ./run.sh --mgmt=staged:<dir> --ops release,prober,hello,renew,reboot,journal clean @default
-./run.sh --mgmt=previous:../../dist-release/relay-v1.6.0 --ops release,lifecycle clean @default   # an OLDER release's box, managed by this tree's helper
-./run.sh --mgmt=previous:../../dist-release/relay-v1.6.0 --old-template --ops l2,l3,hello,prober clean @default   # ...set up with no site name, as the relays in the field are
+./run.sh --mgmt=previous:../../dist-release/relay-v1.7.0 --ops release,lifecycle clean @default   # an OLDER release's box, managed by this tree's helper
+./run.sh --mgmt=previous:../../dist-release/relay-v1.7.0 --old-template --ops l2,l3,hello,prober clean @default   # ...set up with no site name, as the relays in the field are
 ```
 
 Which programs the box runs is what the rig built, passed to the driver
@@ -1242,7 +1242,7 @@ The one exception is a box set up on purpose with the old template
   `e2e.sh full` runs `previous.lifecycle`, `previous.standby`,
   `previous.hello` and `previous.oldtemplate.lifecycle`, `.standby` and
   `.l2` on
-  `WB_PREVIOUS_DIR` (default `dist-release/relay-v1.6.0`); a missing
+  `WB_PREVIOUS_DIR` (default `dist-release/relay-v1.7.0`); a missing
   folder makes them SKIPPED (exit 77).
 * `--old-template` (with `--mgmt=previous:<dir>` or the pinned release;
   run.sh refuses it with tree or staged): the box is set up the way every

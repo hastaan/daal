@@ -291,7 +291,10 @@ func TestRender_GoldenSHA256(t *testing.T) {
 	// 2026-12-10: a third download address per artefact, the stopgap
 	// second host hastaan/assets (SecondHostIsGitHub, backlog
 	// SECOND-HOST-GITHUB). Nothing else moved.
-	const want = "59ff43810079045e788f04b12b4f92e611772b2ca13481e60154d688a6ea4d5c"
+	// 2026-12-12: the pin bump to relay-v1.7.1 (artefact URLs, and the
+	// daal-relay-health / daal-relay-mgmt hashes and signatures). The
+	// time-sync wait of the same release was pinned by wave 7 before it.
+	const want = "8dacf1c05e55578646b326d27c7e9107cfee8b9772e4d1125a989c9c9888f190"
 	if gotHex != want {
 		t.Errorf("rendered cloud-init drift: got %s want %s", gotHex, want)
 	}
@@ -389,7 +392,7 @@ func TestArtifacts_FieldFormats(t *testing.T) {
 func TestArtifacts_AllSigsVerifyAgainstPubkey(t *testing.T) {
 	dir := os.Getenv("DAAL_ARTIFACT_TESTDATA_DIR")
 	if dir == "" {
-		dir = filepath.Clean("../../../dist-release/relay-v1.7.0")
+		dir = filepath.Clean("../../../dist-release/relay-v1.7.1")
 	}
 	if _, err := os.Stat(filepath.Join(dir, V2Artifacts.Artefacts[0].Name)); err != nil {
 		// ./daal test sets DAAL_REQUIRE_RELAY_ARTIFACTS=1 in CI and whenever

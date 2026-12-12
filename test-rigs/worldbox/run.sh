@@ -10,7 +10,7 @@
 #   WB_STAGED_PUBKEY=<pem> ./run.sh --mgmt=staged:<dir> clean
 #                                          run a STAGED release (built and signed, not uploaded): the helper pins <dir>'s files
 #   ./run.sh --mgmt=previous:<dir> clean   run an OLDER release's programs (one still in the field, e.g.
-#                                          dist-release/relay-v1.6.0 after the pin moved on): the box is built
+#                                          dist-release/relay-v1.7.0 after the pin moved on): the box is built
 #                                          with <dir>'s files, then this tree's helper manages it
 #   ./run.sh --mgmt=previous:<dir> --old-template clean
 #                                          ...and set up with no site name, as every relay before wave 3
@@ -37,7 +37,7 @@ set -euo pipefail
 RIG="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$RIG/../.." && pwd)"
 BIN="${WB_BIN:-$RIG/bin}"
-ART="${WB_ARTIFACTS:-$REPO/dist-release/relay-v1.7.0}"
+ART="${WB_ARTIFACTS:-$REPO/dist-release/relay-v1.7.1}"
 # The tag set tools/build-engine-android.sh ships (minus cshared): naive is
 # part of the phone's engine, so it is part of the lab's.
 ENGINE_TAGS="singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego"
@@ -137,7 +137,7 @@ unshare -Urn sh -c 'nft add table inet wb_pre && nft add chain inet wb_pre f "{ 
   || cannot "nftables with conntrack and NFQUEUE is not usable inside a user namespace (modules nf_tables, nf_conntrack, nfnetlink_queue)"
 [[ -z "${cannot_previous:-}" ]] || cannot "--mgmt=previous: no such folder (download the older release: gh release download <tag> --dir dist-release/<tag>)"
 for f in sing-box-1.13.12-linux-amd64 daal-relay-mgmt-0.1.0-linux-amd64 daal-relay-health-0.1.0-linux-amd64; do
-  [[ -f "$ART/$f" ]] || cannot "release artefact $ART/$f is missing — stage the release this tree pins: gh release download relay-v1.7.0 --dir $ART (see tools/release/README.md)"
+  [[ -f "$ART/$f" ]] || cannot "release artefact $ART/$f is missing — stage the release this tree pins: gh release download relay-v1.7.1 --dir $ART (see tools/release/README.md)"
 done
 [[ -n "$preflight_only" ]] && { echo "worldbox: this machine can host the rig"; exit 0; }
 

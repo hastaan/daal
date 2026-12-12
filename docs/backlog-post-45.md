@@ -4159,6 +4159,17 @@ known limits are in `core/trust/owner_repair.go`.
   phone dials. Left: the VM gate `test-rigs/networkd-keep-vm`, the
   release (tag, pin bump, APK), the publisher's health line (lane L3,
   with F19), and one throwaway Hetzner relay deleted straight after.
+
+  **VM gate green 2026-12-11** (`test-rigs/networkd-keep-vm`, Ubuntu
+  24.04 cloud image, systemd 255.4-1ubuntu8.18). The cause is proven: a
+  networkd restart drops the foreign /32 (A1), and `unattended-upgrade`
+  on the fresh image restarted networkd (E1). With relay-v1.7.1's binary
+  the address survives a networkd restart, `networkctl reload` and
+  `netplan apply` (B2) and the upgrade (E2); deleted by hand, the keep
+  loop put it back in about 26 s with no address in its journal (C1-C3);
+  `netplan generate` leaves the drop-in alone (D1); the time-sync wait is
+  bounded to 90 s and not in boot (T0-T2). relay-v1.7.1 staged and pinned
+  2026-12-12; left: the upload, the APK and the walk.
 - F19 (UI honesty). The publisher reaches a relay only at the record's
   current address (`rec.PublicIP`, `boxURL` in
   `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
