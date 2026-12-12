@@ -4280,6 +4280,12 @@ keys, volumes, load balancers, networks, placement groups, certificates).
   the wipe; a wipe marker written first and finished on the next start, so
   a crash mid-wipe still ends wiped; a test that wipes while connected.
   Must be fixed before any family test.
+  Done 2026-12-12 (wave 8 lane A), not yet seen on a phone: no engine
+  export can stop the process any more (when the engine is not running a
+  call returns rc -1; ClearRoute is a no-op with no Core), the shell
+  closes its gate before the Go wipe, Android's vpnStop answers only after
+  its teardown ran (or 4 s), and a `daal.wipe-pending` marker beside the
+  state finishes a cut-off wipe at the next start. Phone row W7-1.
 - F19-SWAP-OVER-BUDGET (resilience). With the in-use address dead,
   "Change the address" fails every time: "took 22s/23s, over the 15s
   budget", E_ADDRESS_MOVE_UNDONE. The undo is clean (the rented address was
@@ -4292,38 +4298,178 @@ keys, volumes, load balancers, networks, placement groups, certificates).
   the route found by the probe for the bind in the same run; skip the
   in-use-first try when the probe just saw it dead; a rig world with a
   dead in-use address.
+  Done 2026-12-12 (wave 8 lane B), not yet seen on a phone: assign-fip
+  runs probe, reserve, attach, bind, check and undo inside one firewall
+  window with one locate (`mgmt.WithAddressFlow`), and address flows give
+  the in-use address a 1.5 s head start plus one fresh 1.5 s try. Modelled
+  8-12 s with the in-use address dead (was 28-34 s); the margin to 15 s is
+  only 2-5 s, so the phone time decides. Phone row W7-2.
 - WIPE-AFTER-CARD. After a good wipe the app shows the red "Daal did not
   start. Close Daal and open it again." card; clean only after a restart.
+  Done 2026-12-12 (wave 8 lane A), not yet seen on a phone: after the wipe
+  the shell reopens an empty operator database in place, resets custody
+  and starts a fresh engine; the page is mounted anew (and the webview
+  reloaded) and lands on Home. Phone rows W7-1 and W8-A3.
 - COMPARE-ALWAYS-DIFFERS (F10). "Compare the list with the relay"
   compares relay user names (`recipient_list_remote`,
   `daal-wizard/src/recipient_book.rs`) with local addresses
   (`PublisherRecipientsPage.tsx` `onSync`), so it always says the lists
   differ, and shows that with a green check.
+  Done 2026-12-12 (wave 8 lane C), not yet seen on a phone: the wizard
+  compares relay user names on both sides (`RosterCompare`), `r0` (the
+  file for everyone) is never a person, and a difference is an amber
+  result that stays until closed. Phone row W7-3.
 - COLD-CODE-WORDING (R26 cold). A file from before the standby cannot use
   a code (safe), but when other held files have standbys the answer is
   "The code does not match" instead of "Your file cannot use a code. Ask
   for a new file." (`core/abi/standby.go` acceptStandbyKey).
+  Done 2026-12-12 (wave 8 lane A), not yet seen on a phone: a code that
+  opens nothing while an older file without a standby is held now gets
+  `no_match_or_no_standby`, one line naming both cases. Matching is
+  unchanged (a code carries no mark of its file). Row W8-A4.
 - REUSED-IP-ALIVE. Hetzner hands out old addresses again: this relay's
   standby was New Test's old standby, its new address RT-1.7.0's. The
   dead New Test file then shows "works here" on the Sony, because another
   relay answers there.
+  Partly done 2026-12-12 (wave 8 lane A), not yet seen on a phone: the
+  stale grade was the cause (the proof checks the pins, so another relay
+  cannot pass it); "works here" now needs the latest check of a way on
+  this network to have carried, else "Worked before" with no green. Left:
+  REUSED-IP-ALIVE (rest) in the wave 8 subsection below. Row W8-A5.
 - PERSON-READY-AFTER-CHANGE. After an address change the sheet says "1
   person needs a new file" but the person's row still says "Ready".
+  Done 2026-12-12 (wave 8 lane C), not yet seen on a phone: each new
+  person file gets a `<op>.<name>.sbpx.made.json` note (address, disguise,
+  standby, whether it can follow); a row whose file names what the relay
+  left and cannot follow shows "Needs a new file" and opens Give a new
+  file. Files from older builds fall back to the L3 history. Row W8-C2.
 - HELP-CHOOSE-BLIND. "Help me choose" says "Daal found no record of a
   failed connection." while health on the same page says the address does
   not answer.
+  Done 2026-12-12 (wave 8 lane C), not yet seen on a phone: Help me choose
+  reads the page's health check first (fresh, under 10 minutes, and about
+  this record's address): dead in-use address gives "change the address",
+  or "Switch to standby first." when the standby answers; failing ways
+  give "change the disguise". Row W8-C3.
 - BOUND-UNUSED-FIP. After the switch to standby, the earlier address
   stays attached ("bound", not checked) and billed; no card offers to give
   it back. (It was given back with the server.)
+  Partly done 2026-12-12 (wave 8 lane C), not yet seen on a phone: a standby
+  switch already lists the address it left as kept (A11); the give-back card
+  was drawn only on the Relays list and now shows on the relay page too.
+  Whether the walk's record wrote the kept entry at all is row W8-C4.
 - Small: health took about 2.5 min to settle with a dead address; the red
   error under the address field stays after the field is cleared; "A new
   address costs money every month." also shows when an existing address
   ID is typed and on the failure sheet; "Write this address down." with
   two addresses listed.
+  Done 2026-12-12, not yet seen on a phone: health (lane B) probes ports and
+  ways at once and gives a dead address one more 5 s try, about 10-15 s a
+  run; the address sheet (lane C) clears the field's red line on edit, shows
+  the cost line only when Daal will rent, and says "Write these addresses
+  down." for more than one. Rows W8-B2, W8-C5.
 - Persian: «فقط همین راه» (`files.way.use_only`) and «اتصال فقط با این
   راه» (`files.way.use_only_now`) sit side by side on way rows; for Fable.
+  Deferred: waits for Fable (back Dec 15); listed in
+  `docs/fable-farsi-review.md`.
 
 **Not run** (owner): a router block of the first address, Always-on on
 and "Don't keep activities", R36 with Private DNS off, R37 voice call,
 R16-R19 power off and on, P1 fresh-install consent, the Samsung on
 mobile data. Not run: R33/R34 (Cronet after a disguise change).
+
+### Wave 8 (2026-12-12)
+
+Branch `wave8`: lanes A (wipe, code wording, works here), B (dead in-use
+address timing) and C (relay page truth). In the tree; nothing below has
+been seen on a phone. The Kotlin and src-tauri parts are proven only by
+`cargo check` for aarch64-android and the JVM tests until the APK build.
+
+**Decisions**
+- Export guard: only "engine not running" (the errNotInitialized
+  sentinel, or no Core) becomes rc -1; any other panic is raised again, so
+  real bugs still show. `engine_version` and the one-line probes are exempt.
+- The wipe order lives in `daal-desktop-core/src/wipe.rs` (testable without
+  GTK); success means the state directory is gone, whatever the engine
+  answered. The marker sits beside the state, holds fixed text and no
+  secret; if a cut-off wipe cannot be finished at start, the operator
+  database is not opened. `<state>.superseded-*` copies are wiped too.
+- After a wipe Daal starts fresh in place (empty operator database, fresh
+  custody, fresh engine) and lands on Home with no restart; language and
+  theme are kept.
+- COLD-CODE-WORDING: one line names both cases; matching is unchanged.
+- REUSED-IP-ALIVE: a way that worked and whose latest check here failed
+  reads "Worked before" (existing string); one sample still never moves the
+  grade itself.
+- F19: the 15 s budget is not raised. One firewall window for the whole
+  assign-fip; address flows (assign, release, unassign, standby add/remove,
+  undo) give the in-use address 1.5 s alone and one fresh 1.5 s try. People
+  calls and health keep 5 s for that extra try (a false "does not answer"
+  would show on the card).
+- The standby add's "answers on the standby" check now names only the
+  standby (it could fall back to another address through the provider).
+- Compare: by relay user name, in Rust; a difference is a new amber "warn"
+  result, not "fail".
+- PERSON-READY-AFTER-CHANGE: a staging note beside each new `.sbpx`, no
+  database migration; no note means no claim, except the L3-history
+  fallback. A behind row opens Give a new file (re-key), not "make their
+  file again".
+- Help me choose: a fresh health check about this record wins over the
+  recorded failures when it names a problem; with a dead in-use address and
+  a standby that answers it says "Switch to standby first." with no rung
+  (the brief named L3; owner to confirm).
+- Address sheet: the cost line shows only when Daal will rent (field empty),
+  so it shows again on a cleanly undone "Address not changed" sheet with an
+  empty field, because the retry rents (owner to confirm this is what the
+  walk meant).
+
+**Left**
+- APK build and phone re-walk: W7-1..W7-3 and the W8 rows in
+  `docs/phone-checklist.md`. The F19 margin (about 2-5 s) is the first number
+  to read.
+- Persian drafts of this wave wait for Fable (`docs/fable-farsi-review.md`,
+  "Wave 8").
+- REUSED-IP-ALIVE (rest): a file not checked since its relay went away keeps
+  its last word until something checks it. Option: a light, bounded
+  background check of the files shown as "works here" when the network
+  changes, proving through the outbound as now, only on unmetered networks.
+  The identity side needs nothing: the proof checks the pins and relay keys
+  are made per box.
+- ADDRESS-FLOW-HEAD-START: 1.5 s (0.3 of the handshake timeout). On a lossy
+  line one lost SYN can push a live in-use handshake past it, so the call
+  goes over the server address more often. Allowed, pin still checked; a
+  larger value (say 2.5 s) fits the budget. For the owner and Fable.
+- PEOPLE-CALLS-DEAD-INUSE (resilience, small): with the in-use address dead,
+  every people call (add, revoke, sign, renew, list, identity,
+  rotate-credentials/tls, CDN door) still spends about 10 s on it
+  (`publisher/deploy/mgmt/addresses.go` headStart/freshAttempt). Options: the
+  address-flow timing, or remember which address answered last. Also: with no
+  stored identity the wizard's L3 re-sign (`relay_identity.rs` ask_relay)
+  opens one more window inside the 15 s budget, and a dead standby in the
+  standby add's check fails only after the HTTP client's 30 s.
+- HEALTH-SEQUENTIAL: the list page's automatic check and a "Check now"
+  pressed during it still run one after the other
+  (`client-ui/src/publisher/relayHealth.ts` checkSequentially), so the worst
+  case is about 20-30 s of "Checking…".
+- RIG-DEAD-INUSE (test): a worldbox world with the relay on a floating IP and
+  the publisher's link dropping packets to it (a new driver hook; the censor
+  sits only on the insider path today). Covered now by
+  `publisher/deploy/mgmt/address_flow_test.go` at the real timeouts.
+- PERSON-READY-AFTER-CHANGE follow-ups: the people-generation case is not
+  checked per person (needs custody); the everyone-file row has no badge;
+  the `.sbpx.made.json` note is not in publisher backups, so after a restore
+  rows make no claim until the next new file; a failed repack leaves an old
+  `.sbpx` showing Ready (older).
+- BOUND-UNUSED-FIP: if the walk's Relays list showed no kept card either,
+  the kept entry was never written; check that `standby promote` returned
+  `prior_floating_ip_id` after an earlier address change. Health lists such
+  an address as "bound" with no link to the kept list.
+- Wipe, minor: an `ensure_engine` from another thread between the gate
+  closing and Go's PanicWipe could re-init on the marked directory; the
+  shell's next step removes it, so the end state is still wiped. The export
+  guard covers panics on the export's own goroutine only. On desktop the OS
+  keyring key outlives a wipe (blobs stay unopenable: the salt is new).
+- `files.way.use_only` / `files.way.use_only_now` wording: for Fable.
+- Shared `CARGO_TARGET_DIR` across worktrees can run a stale test binary
+  built from another worktree; touch the crate's sources in the same
+  `heavy.sh` call as `cargo test`.
