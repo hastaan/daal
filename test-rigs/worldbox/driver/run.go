@@ -47,7 +47,7 @@ type RunCtx struct {
 	// without an endpoint because the relay said their key was not made
 	// yet. Both belong to the app's order of operations at mint.
 	identity  RelayIdentityDoc
-	artifacts string // the release folder the lab mirror serves (run.sh: dist-release/relay-v1.7.0, or a staged one)
+	artifacts string // the release folder the lab mirror serves (run.sh: dist-release/relay-v1.7.1, or a staged one)
 	// box is which relay programs the box runs (run.sh --box-release):
 	// what decides whether the wave 3 relay checks are judged.
 	box BoxRelease
@@ -461,7 +461,7 @@ func (rc *RunCtx) provision() bool {
 		// (--mgmt=staged), whose pins the helper was built with.
 		artDir := rc.artifacts
 		if artDir == "" {
-			artDir = filepath.Join(p.Repo, "dist-release", "relay-v1.7.0")
+			artDir = filepath.Join(p.Repo, "dist-release", "relay-v1.7.1")
 		}
 		matches, _ := filepath.Glob(filepath.Join(artDir, art))
 		same := false

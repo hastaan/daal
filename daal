@@ -96,7 +96,7 @@ fi
 
 # The relay release whose files the real-parser tests read from
 # dist-release/. The Go tests name the same folder; change both together.
-RELAY_ARTIFACTS="relay-v1.7.0"
+RELAY_ARTIFACTS="relay-v1.7.1"
 
 # --- Output dirs.
 BUILD_DIR="$REPO_ROOT/build"

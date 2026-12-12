@@ -21,7 +21,7 @@ import "strings"
 // feature whose two halves live on opposite sides of that line is live
 // on one side and absent on the other for as long as the pin is stale,
 // and nothing in the build detects it. The couplings so far (none is
-// outstanding since the 2026-12-10 pin, relay-v1.7.0):
+// outstanding since the 2026-12-12 pin, relay-v1.7.1):
 //
 //   - COVER SNI (Wave 2 Step 4). RESOLVED 2026-08-17: the pin below was
 //     bumped to an artefact built from this tree, so a freshly provisioned
@@ -139,6 +139,22 @@ import "strings"
 //     files handed out before it stop connecting). A relay-v1.5.1 box
 //     keeps every one of the old names for its life.
 //
+//   - BOUND-ADDRESS KEEPER (F18) and RELAY-V1.7.1. RESOLVED 2026-12-12:
+//     the pin below moved to relay-v1.7.1. On Ubuntu 24.04 a standby
+//     address added with `ip addr add` is foreign to systemd-networkd,
+//     which drops it whenever it restarts (unattended-upgrades did, on
+//     day one, on both walk relays of 2026-12-11). This daal-relay-mgmt
+//     writes a KeepConfiguration=static drop-in for the interface, puts a
+//     recorded address back within 30 s if it goes anyway, and reports
+//     `bound_addresses` on /identity (proven on a KVM VM of the noble
+//     image by test-rigs/networkd-keep-vm, 2026-12-11, step E included).
+//     The template half (mgmt waits up to 90 s for time sync) ships with
+//     this tree. A relay-v1.7.0 box loses its standby on the next
+//     networkd restart and does not get it back: provision a new one
+//     before turning a standby on. Not a protocol break: a publisher
+//     from this tree still manages a relay-v1.7.0 box; bound_addresses
+//     is optional and absent there.
+//
 //   - RELAY-V1.7.0 (finishing plan, wave 3). RESOLVED 2026-12-10: the
 //     pin below moved to relay-v1.7.0 (specs/relay-v1.7.0.md). Its
 //     daal-relay-mgmt renews the data-plane certificate by itself,
@@ -205,7 +221,7 @@ const SecondHostIsGitHub = true
 // PinnedRelayRelease is the release tag the hashes below were built
 // for. The helper compares a relay's stated release with it (the
 // health report's `relay.older`).
-const PinnedRelayRelease = "relay-v1.7.0"
+const PinnedRelayRelease = "relay-v1.7.1"
 
 // mirrorsFor lists the download addresses of one release file, in the
 // order the box tries them: the GitHub release tag, the GitHub mirror
@@ -281,8 +297,8 @@ var V2Artifacts = ArtifactManifest{
 		{
 			Name:      "daal-relay-mgmt-0.1.0-linux-amd64",
 			InstallAs: "daal-relay-mgmt",
-			Sha256:    "cdc89a489cd7ea32baa8fe7f289be49f45158dfac5fce1f08554bdfd191b774f",
-			SigHex:    "04728a4f7edaadd0bcf0a14a4dc826a1ba7e28aafb7ae9cd19cf04022cef2d1ffdb9705514a576880fd0f7f65d79abef19510938ca47a22274f4e7fb0581a80b",
+			Sha256:    "4ae33de8344052afb6049d2e899c8b45b6922a08a94624805780b2c76b56a132",
+			SigHex:    "14b0c5dbdfcf139df8cc72c5b58cb10d10a6db24337bbc579a1c1722607654f6a83fca86873d7e6da9e277592fc1809b84297ee9c2ee7b69c7ae6f0a4f249e0f",
 			Mirrors:   mirrorsFor(PinnedRelayRelease, "daal-relay-mgmt-0.1.0-linux-amd64"),
 		},
 	},

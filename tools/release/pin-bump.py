@@ -84,6 +84,7 @@ KEEP = {
         "2026-11-19: the pin bump to relay-v1.5.1",
         "2026-11-21: the pin bump to relay-v1.6.0",
         "2026-12-10: the pin bump to relay-v1.7.0",
+        "2026-12-12: the pin bump to relay-v1.7.1",
     ],
 }
 # Places that name the release BEFORE the pinned one: relays built from

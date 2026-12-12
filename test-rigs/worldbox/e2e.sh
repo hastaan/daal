@@ -153,7 +153,7 @@ plan=()
 # host): the previous.oldtemplate.* worlds (run.sh --old-template,
 # driver/old_template.go) are those.
 previous_worlds() {
-  local prev="${WB_PREVIOUS_DIR:-$(cd "$RIG/../.." && pwd)/dist-release/relay-v1.6.0}"
+  local prev="${WB_PREVIOUS_DIR:-$(cd "$RIG/../.." && pwd)/dist-release/relay-v1.7.0}"
   plan+=("previous.lifecycle"$'\t'"--mgmt=previous:$prev --ops release,lifecycle clean @default")   # an old relay: the release it states (none), then recipients, revoke and the rotation rungs L1, L3, L2 by this tree's helper
   plan+=("previous.standby"$'\t'"--mgmt=previous:$prev --ops standby,standby-promote clean vless-reality hysteria2")   # an old relay: rent a standby, switch to it under a connected phone
   plan+=("previous.hello"$'\t'"--mgmt=previous:$prev --ops hello clean websocket-tls anytls hysteria2 tuic")   # an old relay: both hello forms on every pinned family

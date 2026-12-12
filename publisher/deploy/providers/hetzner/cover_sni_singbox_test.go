@@ -135,7 +135,7 @@ func singboxBinaryForTest(t *testing.T) string {
 	// so its absence is normal on a fresh clone; ./daal test makes it
 	// required where it is present and in CI (requireOrSkip below).
 	for _, p := range []string{
-		"../../../../dist-release/relay-v1.7.0/sing-box-1.13.12-linux-amd64",
+		"../../../../dist-release/relay-v1.7.1/sing-box-1.13.12-linux-amd64",
 	} {
 		if _, err := os.Stat(p); err == nil {
 			abs, err := filepath.Abs(p)
