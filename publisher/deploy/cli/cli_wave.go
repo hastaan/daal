@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -292,6 +293,20 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 		Limits:     []string{LimitInsideCountryUnknown},
 	}
 
+	// HEALTH-SLOW-DEAD: the ways the record names are probed while the
+	// server and management legs run, not after them. With the in-use
+	// address dead the management leg takes seconds (a firewall window
+	// opened and closed at the provider, a fresh attempt on the dead
+	// address) and the ways a whole timeout; one after the other kept
+	// "Checking…" up far longer than either. The relay's own statement
+	// (/identity) still decides which ways are reported: what it adds,
+	// or a cover host or pin it states differently, is probed after.
+	earlyWays, _ := healthWays(rec, nil)
+	earlyOpts := health.WayProbeOpts{CoverSNI: rec.CoverSNI, CertPin: rec.TLSCertSHA256, Timeout: *timeout}
+	earlyCh := make(chan []health.WayResult, 1)
+	earlyIP := append(net.IP(nil), rec.PublicIP...)
+	go func() { earlyCh <- healthProbeWays(ctx, earlyIP, earlyWays, earlyOpts) }()
+
 	if *tokenFile != "" {
 		prov, perr := buildProviderFn(rec.Provider, *tokenFile, false)
 		if perr != nil {
@@ -331,7 +346,8 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 			pin = id.TLSCertSHA256
 		}
 	}
-	rep.Ways = healthProbeWays(ctx, rec.PublicIP, ways, health.WayProbeOpts{CoverSNI: coverSNI, CertPin: pin, Timeout: *timeout})
+	opts := health.WayProbeOpts{CoverSNI: coverSNI, CertPin: pin, Timeout: *timeout}
+	rep.Ways = joinWayResults(ctx, rec.PublicIP, ways, opts, earlyOpts, <-earlyCh)
 	rep.Cert = healthCert(rep.Ways, rep.Management.Identity)
 	rep.Relay = healthRelay(rep.Management.Identity, cloudinit.PinnedRelayRelease)
 	if anyUDP {
@@ -342,6 +358,41 @@ func runRelayHealth(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return 1
 	}
 	return 0
+}
+
+// joinWayResults reports ways, in their order: a way the early probe
+// already answered for, with the same cover host and pin, keeps that
+// result; the rest are probed now, together.
+func joinWayResults(ctx context.Context, ip net.IP, ways []health.Way, opts, earlyOpts health.WayProbeOpts, early []health.WayResult) []health.WayResult {
+	type key struct {
+		family string
+		port   int
+		udp    bool
+	}
+	have := map[key]health.WayResult{}
+	if opts.CoverSNI == earlyOpts.CoverSNI && opts.CertPin == earlyOpts.CertPin {
+		for _, r := range early {
+			have[key{r.Family, r.Port, r.UDP}] = r
+		}
+	}
+	var missing []health.Way
+	for _, w := range ways {
+		if _, ok := have[key{w.Family, w.Port, w.UDP}]; !ok {
+			missing = append(missing, w)
+		}
+	}
+	if len(missing) > 0 {
+		for _, r := range healthProbeWays(ctx, ip, missing, opts) {
+			have[key{r.Family, r.Port, r.UDP}] = r
+		}
+	}
+	out := make([]health.WayResult, 0, len(ways))
+	for _, w := range ways {
+		if r, ok := have[key{w.Family, w.Port, w.UDP}]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // healthWays lists the ways in to probe: the relay's own statement when

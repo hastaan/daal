@@ -18,6 +18,7 @@
 import type { MeasuredGrade, PublisherTreeRow, RouteDisplayRow } from '../contract/D2Contract';
 import type { RowState } from './networkRows';
 import { restingNow } from './networkRows';
+import { lapsedHere, worksHere } from './measured';
 import { familyName, meaningfulNickname, type KindOf } from './familyName';
 
 // Shared with Home and the way chooser: one name per kind everywhere.
@@ -121,6 +122,9 @@ export function wayState(r: RouteDisplayRow, st: RowState, nowMs: number): WaySt
     if (r.needsNewFile === true) return 'needs_file';
     if (r.familyMaturity === 'unsupported') return 'unsupported';
     if (restingNow(r, nowMs)) return 'resting';
+    // Worked here, and the latest check here failed: "worked before",
+    // not its old grade (REUSED-IP-ALIVE).
+    if (lapsedHere(r.measured)) return 'proven';
     const g = r.measured?.grade;
     if (g === 'unknown') return 'untried';
     if (g) return g;
@@ -249,16 +253,21 @@ export function fileState(
     if (live.length === 0) return 'needs_file';
     const usable = live.filter((r) => r.familyMaturity !== 'unsupported');
     if (usable.length === 0) return routes.length > live.length ? 'needs_file' : 'unsupported';
-    const grades = usable.map((r) => r.measured?.grade);
-    if (grades.some((g) => g === 'good' || g === 'ok' || g === 'slow')) return 'works';
+    // "Works here" only for a way whose latest check here carried
+    // (lib/measured.ts worksHere): one that worked and has just failed is
+    // counted with the failed ones, and a file of nothing else "worked
+    // before" (REUSED-IP-ALIVE).
+    if (usable.some((r) => worksHere(r.measured))) return 'works';
     const free = usable.filter((r) => !restingNow(r, nowMs));
     if (free.length === 0) return 'resting';
     const withBlock = usable.filter((r) => r.measured !== undefined);
     if (withBlock.length > 0) {
         const failed = withBlock.filter((r) => r.measured!.grade === 'failing').length;
-        const untried = usable.length - failed;
-        if (failed > 0 && untried === 0) return 'failing';
-        if (failed > 0) return 'some_failed';
+        const lapsed = withBlock.filter((r) => lapsedHere(r.measured)).length;
+        const bad = failed + lapsed;
+        const untried = usable.length - bad;
+        if (bad > 0 && untried === 0) return lapsed > 0 ? 'proven' : 'failing';
+        if (bad > 0) return 'some_failed';
         return 'untried';
     }
     return usable.some((r) => r.proven) ? 'proven' : 'none';
@@ -364,8 +373,7 @@ export function familyTags(
     return order.map((k) => {
         const list = by.get(k)!;
         let mark: FamilyMark = 'none';
-        const g = list.map((r) => r.measured?.grade);
-        if (list.some((r) => r.routeId === activeRouteId) || g.some((x) => x === 'good' || x === 'ok' || x === 'slow')) {
+        if (list.some((r) => r.routeId === activeRouteId) || list.some((r) => worksHere(r.measured))) {
             mark = 'good';
         } else if (list.every((r) => r.familyMaturity === 'unsupported')) {
             mark = 'off';

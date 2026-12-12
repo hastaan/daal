@@ -50,3 +50,14 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 ## Walk on relay-v1.7.1 (2026-12-12)
 
 - files.way.use_only «فقط همین راه» and files.way.use_only_now «اتصال فقط با این راه» (client-ui/src/i18n/d2/d2-extra.fa.json): the same action reads two ways on neighbouring way rows (AnyTLS and Naive). Pick one wording, or make the difference (keep vs. this once) plain.
+
+## Wave 8 (2026-12-12)
+
+- add.code.no_match_or_no_standby (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane A, COLD-CODE-WORDING: the standby code line when a code opens nothing and an older file without a standby is held; names both cases in one line)
+- pub.people.badge.needs_new_file (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C, PERSON-READY-AFTER-CHANGE: badge on a person's row whose file names an address or disguise the relay has left)
+- pub.people.state.needs_new_file (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: the same row's state line, read by screen readers)
+- pub.danger.advice.health.working (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C, HELP-CHOOSE-BLIND: Help me choose when health is fine and no failure is recorded)
+- pub.danger.advice.health.ways_failing (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: under "Daal suggests: change the disguise" when the address answers but some ways do not)
+- pub.danger.advice.health.standby_dead (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: the step under "The standby address does not answer.")
+- pub.danger.advice.health.use_standby (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: the step under "Address … does not answer." when the standby answers; an instruction, check the imperative against docs/style/farsi.md)
+- pub.relays.destroy.write_down.many (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: delete sheet, "Remove from Daal only", when more than one address is listed; plural of the existing write-down line)

@@ -270,6 +270,13 @@ export function destroyTarget(op: OperatorSummary): DestroyTarget {
     };
 }
 
+/** "Write this address down." names one address; with the reserved ones
+ *  listed beside the server's there are several (walk 2026-12-12). */
+export function writeDownKey(addr: string, reserved: string[]): string {
+    const n = (addr ? 1 : 0) + reserved.filter((ip) => ip && ip !== addr).length;
+    return n > 1 ? 'pub.relays.destroy.write_down.many' : 'pub.relays.destroy.write_down';
+}
+
 /** F20: the reserved addresses, one short line, LTR. */
 function ReservedLine({ t, ips, keyName }: { t: (k: string) => string; ips: string[]; keyName: string }) {
     if (ips.length === 0) return null;
@@ -721,8 +728,8 @@ export function RelayDestroySheet({
                                     <ServerAddress t={t} addr={addr} />
                                     <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
                                     {addr && (
-                                        <span style={{ fontSize: 13, color: 'var(--amber)' }}>
-                                            {t('pub.relays.destroy.write_down')}
+                                        <span style={{ fontSize: 13, color: 'var(--amber)' }} data-testid="destroy-write-down">
+                                            {t(writeDownKey(addr, reserved))}
                                         </span>
                                     )}
                                 </span>

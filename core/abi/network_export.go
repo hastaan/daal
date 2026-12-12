@@ -12,7 +12,8 @@ import "unsafe"
 
 //export engine_network_changed
 func engine_network_changed(kind, carrier, ssid *C.char,
-	out unsafe.Pointer, outLen C.int) C.int {
+	out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_network_changed", &rc)
 	body, err := NetworkChanged(C.GoString(kind), C.GoString(carrier), C.GoString(ssid))
 	if err != nil && body == "" {
 		return exportFail("engine_network_changed", err)

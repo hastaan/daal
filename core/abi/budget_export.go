@@ -13,7 +13,8 @@ import "unsafe"
 
 //export engine_set_route_budget
 func engine_set_route_budget(routeID *C.char, budgetTag *C.char,
-	out unsafe.Pointer, outLen C.int) C.int {
+	out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_set_route_budget", &rc)
 	body, err := SetRouteBudget(C.GoString(routeID), C.GoString(budgetTag))
 	if err != nil && body == "" {
 		return exportFail("engine_set_route_budget", err)

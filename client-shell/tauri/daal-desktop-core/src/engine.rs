@@ -1258,16 +1258,19 @@ impl Engine {
     /// (or reload the GUI) once this returns.
     pub fn panic_wipe(&self) -> Result<()> {
         self.ensure_ready()?;
-        let rc = (self.panic_wipe)();
         // The wipe shuts the Core down before it deletes the state, so
         // there is no Core afterwards whatever rc says. Not ready from
-        // here on: before this the shell still believed the engine
-        // ready, so the next call (or the next ensure_engine, which then
-        // skipped init) reached `abi.mustCore` with no Core and aborted
-        // the process. Set before `failed`, which would otherwise ask
-        // the gone Core for its diagnostics.
+        // here on — and from BEFORE the call (PANIC-WIPE-CRASH, walk
+        // 2026-12-12): with the gate closed only after the wipe, the VPN
+        // service's teardown passed it while the wipe was shutting the
+        // Core down, reached `abi.mustCore` with no Core and aborted the
+        // process mid-wipe. A call that passed the gate a moment earlier
+        // is answered -1 by the engine's export guard
+        // (core/abi/export_guard.go). Also before `failed`, which would
+        // otherwise ask the gone Core for its diagnostics.
         self.ready.store(false, Ordering::SeqCst);
         *self.start_error.lock().unwrap_or_else(|p| p.into_inner()) = Some("the engine was wiped".to_string());
+        let rc = (self.panic_wipe)();
         if rc != 0 {
             return Err(self.failed("engine_panic_wipe", rc as i32));
         }

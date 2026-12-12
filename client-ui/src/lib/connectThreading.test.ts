@@ -127,7 +127,7 @@ describe('Android: no engine call on the service main thread', () => {
         expect(calls).toHaveLength(4); // definition + 3 call sites
         expect(begin.slice(exec)).toContain('teardownEngine(');
         expect(body(kt, 'private fun start(', nextFun)).toMatch(/override fun teardown\(why: String\) = teardownEngine\(/);
-        expect(body(kt, 'private fun requestStop(', nextFun)).toMatch(/control\.execute\s*\{\s*teardownEngine\(/);
+        expect(body(kt, 'private fun requestStop(', nextFun)).toMatch(/control\.execute\s*\{\s*(?:try\s*\{\s*)?teardownEngine\(/);
     });
 
     it('following the engine when it moves by itself happens on the control thread', () => {
@@ -149,7 +149,7 @@ describe('Android: no engine call on the service main thread', () => {
         // only QUEUE the teardown.
         expect(stop).toContain('generation.incrementAndGet()');
         expect(stop).toMatch(/cancelInFlight\(pendingStart, stopping = true\)/);
-        expect(stop).toMatch(/control\.execute\s*\{\s*teardownEngine\(/);
+        expect(stop).toMatch(/control\.execute\s*\{\s*(?:try\s*\{\s*)?teardownEngine\(/);
         // No engine call directly on the caller's (main) thread.
         expect(stop).not.toContain('DaalCoreBridge.');
 

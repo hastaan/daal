@@ -14,7 +14,8 @@ import (
 // for the schema.
 
 //export engine_scheduler_status
-func engine_scheduler_status(out unsafe.Pointer, outLen C.int) C.int {
+func engine_scheduler_status(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_scheduler_status", &rc)
 	body, err := SchedulerStatus()
 	if err != nil {
 		return exportFail("engine_scheduler_status", err)
@@ -35,7 +36,8 @@ func engine_scheduler_status(out unsafe.Pointer, outLen C.int) C.int {
 // error.
 
 //export engine_scheduler_tick
-func engine_scheduler_tick() C.int {
+func engine_scheduler_tick() (rc C.int) {
+	defer exportGuard("engine_scheduler_tick", &rc)
 	if err := SchedulerTick(time.Now().UTC()); err != nil {
 		return exportFail("engine_scheduler_tick", err)
 	}

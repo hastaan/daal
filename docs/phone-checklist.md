@@ -1507,8 +1507,12 @@ Rows to run again on the next build (each was a fail or not run):
 
 W7-1. Panic wipe while connected (PANIC-WIPE-CRASH).
 1. Connect on the spare phone. Settings, panic wipe, type the word, hold.
-2. Pass: the app returns to "Add your file" with no error card; after a
-   force-stop and reopen, still no files.
+2. Pass: the app lands on Home (first-run state, no files) with no error
+   card; after a force-stop and reopen, still no files.
+3. Wave 8 (lane A): no crash, no red «دال راه نیفتاد…» card, no restart
+   needed. Afterwards `adb -s <sony> shell run-as org.daal.desktop ls files`
+   shows no daal state and no `daal.wipe-pending`. A `daal.webview-wipe-pending`
+   may stay until the page has cleared its own traces; it is not a failure.
 
 W7-2. Change the address with the in-use address dead (F19-SWAP-OVER-BUDGET).
 1. On a throwaway relay, switch to the standby, then (owner's OK) unassign
@@ -1516,13 +1520,102 @@ W7-2. Change the address with the in-use address dead (F19-SWAP-OVER-BUDGET).
 2. Danger zone, Change the address, empty ID, Change address.
 3. Pass: "Address changed" and the new address answers on 443/8444/8445;
    Hetzner shows no extra address afterwards.
+4. Wave 8 (lane B): no over_budget error; note the time from tap to sheet
+   (must be under 15 s; the model says 8-12 s). The old address is listed
+   as kept. While it runs, Hetzner shows one daal-eph firewall rule, gone
+   afterwards (not two in turn).
 
 W7-3. Compare the list with the relay (COMPARE-ALWAYS-DIFFERS).
 1. Relay page, People, Compare with one person added.
 2. Pass: "The lists match" (or the real difference), and no green check
    on a difference.
+3. Wave 8 (lane C): with one person and an everyone file, "The list here
+   matches the relay." with the green tick. Remove a person on the relay
+   side (or add one on the other phone): amber result with the yellow !,
+   the difference counted, stays until closed.
 
 W7-4. Owner-only, still open: router block of the first address,
 Always-on on and "Don't keep activities", R36 with Private DNS off, R37
 voice call, R16-R19 power off and on, P1 fresh-install consent, the
 publisher phone on mobile data, R33/R34 after a disguise change.
+
+Wave 8 rows (2026-12-12, branch `wave8`; each is in the tree and not yet
+seen on a phone). Delete the test relay right after, and read Hetzner
+(read-only): no stray floating IPs or daal-eph rules.
+
+W8-A1. A wipe cut off (Sony).
+1. Connected, start Erase everything and at once `adb -s <sony> shell am
+   force-stop org.daal.desktop`.
+2. Pass: the next start is a clean first run, no old files or relays, no
+   `daal.wipe-pending` file.
+
+W8-A2. Erase while disconnected, and with the VPN never started.
+1. Pass: both finish quickly. Logcat shows "vpnStop: the teardown did not
+   finish in time" at most once, and no wait over about 4 s.
+
+W8-A3. Connect after an erase without a restart.
+1. After W7-1 or W8-A2, add a new file and connect, without closing Daal.
+2. Pass: it connects (fresh engine, empty operator database).
+
+W8-A4. A code that matches nothing (COLD-CODE-WORDING).
+1. Hold an older file with no standby; paste a code that matches nothing.
+2. Pass: «این کد به فایل‌های شما نمی‌خورد. با فرستنده چک کنید یا فایل تازه
+   بخواهید.»
+
+W8-A5. Works here after the relay is gone (REUSED-IP-ALIVE).
+1. Connect on a relay, disconnect, delete the relay, Connect again (one
+   failed check).
+2. Pass: the file card says «قبلاً کار کرده» / "Worked before", not "Works
+   here", and its glyph and way rows are not green.
+
+W8-B1. Change the address, other cases (F19).
+1. In-use address alive: Change the address finishes, all ports answer,
+   faster than before.
+2. Undo path, if it can be forced (block the new address at Hetzner right
+   after attach): the rented address is gone within about 40 s and no
+   daal-eph rule is left.
+
+W8-B2. Health with a dead address (HEALTH-SLOW-DEAD).
+1. In-use address unassigned at Hetzner; relay page, Check now.
+2. Pass: settles well under 30 s (expect 10-20 s): "Address … does not
+   answer.", server and relay ticked, the server address answering, the ways
+   listed. With every address alive it settles in a few seconds.
+
+W8-B3. Standby and kept addresses with a dead in-use address.
+1. Standby add with the in-use address alive still works.
+2. With it dead: giving back a kept address, and the standby switch, still
+   work.
+
+W8-C2. A person's row after a move (PERSON-READY-AFTER-CHANGE).
+1. On the new APK make a fresh file first (add a person or Give a new
+   file): files from the old APK carry no note.
+2. Danger zone, Change the address, on a relay with no refresh addresses:
+   the sheet says "1 person needs a new file" and the row shows the amber
+   "Needs a new file" (no Ready, no send icon). Tap it: Give a new file
+   opens; after it the row is Ready.
+3. Switch to standby: a person added before the standby turns to "Needs a
+   new file"; one added after the standby was on stays Ready.
+4. On a relay whose pack has refresh addresses, Change the address leaves
+   the row Ready.
+
+W8-C3. Help me choose (HELP-CHOOSE-BLIND).
+1. In-use address unassigned at Hetzner, run the health check, then Danger
+   zone, Help me choose.
+2. Pass: "Daal suggests: change the address · Fairly sure" with the same
+   address line; or "Switch to standby first." when the standby answers.
+   With everything working: "The relay answers from this phone."
+
+W8-C4. The old address after a switch to standby (BOUND-UNUSED-FIP).
+1. Change the address, then Switch to standby.
+2. Pass: the relay page (under the health card) and the Relays list both
+   show "Old address … still answers and costs money." with Give it back.
+   Give it back from the relay page: "Given back.", gone at Hetzner. If
+   neither place shows the card, report it: the kept entry was not written.
+
+W8-C5. Address and delete sheets (small).
+1. Change the address, Details, type a kept address ID, Change: the red
+   line shows; clear the field: it goes. Typing any ID hides "A new address
+   costs money every month."; clearing the field brings it back.
+2. Delete relay with a floating address plus a kept one: "Remove from Daal
+   only" says "Write these addresses down." («این آدرس‌ها را یادداشت
+   کنید.»).

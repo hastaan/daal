@@ -81,6 +81,12 @@ export function fetchCustodyStatus(
     return statusPromise;
 }
 
+/** After a panic wipe: custody was made anew, the probe from before
+ *  says nothing about it. */
+export function forgetCustodyStatus(): void {
+    statusPromise = null;
+}
+
 /**
  * i18n key for the one-line custody label. device_custody.rs:69-70 is
  * explicit that these strings carry the security promise to the user,

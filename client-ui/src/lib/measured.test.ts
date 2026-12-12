@@ -13,11 +13,14 @@ import {
     connectedQualityKey,
     familyHere,
     gradeKey,
+    gradeState,
+    lapsedHere,
     measuredCode,
     measuredWords,
     parseMeasured,
     rowForThisNetwork,
     rowGradeSuffix,
+    worksHere,
 } from './measured';
 import {
     autoConnectedNoteKey,
@@ -97,6 +100,29 @@ describe('parseMeasured: the engine\'s block', () => {
         expect(parseMeasured('good')).toBeUndefined();
         expect(parseMeasured({ grade: 'excellent', samples: 3 })).toBeUndefined();
         expect(parseMeasured({ samples: 3 })).toBeUndefined();
+    });
+    it('REUSED-IP-ALIVE: the latest check failing is kept, and such a way is not "works here"', () => {
+        const m = parseMeasured({ grade: 'good', setup_ms: 300, samples: 3, carried: 2, failed: 1, last_failed: true });
+        expect(m?.lastFailed).toBe(true);
+        expect(worksHere(m)).toBe(false);
+        expect(lapsedHere(m)).toBe(true);
+        expect(gradeKey(m)).toBe('files.state.proven');
+        // Only `true` counts; anything else is absent.
+        expect(parseMeasured({ grade: 'good', samples: 2, last_failed: 'yes' })?.lastFailed).toBeUndefined();
+        const fine = parseMeasured({ grade: 'slow', samples: 2, carried: 2 });
+        expect(worksHere(fine)).toBe(true);
+        expect(lapsedHere(fine)).toBe(false);
+        // A route that never carried is failing, not "worked before".
+        const never = parseMeasured({ grade: 'failing', samples: 1, failed: 1, last_failed: true });
+        expect(lapsedHere(never)).toBe(false);
+        expect(gradeKey(never)).toBe('measure.grade.failing');
+        expect(worksHere(undefined)).toBe(false);
+        // The dot beside it: no green for a way that just failed.
+        expect(gradeState(m)).toBe('none');
+        expect(gradeState(fine)).toBe('warn');
+        expect(gradeState(parseMeasured({ grade: 'good', samples: 2, carried: 2 }))).toBe('ok');
+        expect(gradeState(never)).toBe('bad');
+        expect(gradeState(undefined)).toBe('none');
     });
     it('nonsense numbers are zero, and a `last` that is not a time bucket is dropped', () => {
         const r = parseMeasured({ grade: 'ok', setup_ms: -5, samples: 'many', carried: NaN, failed: 2, last: '<b>x</b>' });

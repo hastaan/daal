@@ -29,7 +29,7 @@ import { groupName, pastedHere, pastedName } from '../files/pasted';
 import { Button, StateIcon } from '../../design/primitives';
 import { familyLabel, familyName } from '../../lib/familyName';
 import { setupText, wayTitles } from '../../lib/fileFacts';
-import { gradeText, localDigits } from '../../lib/measured';
+import { gradeState, gradeText, localDigits } from '../../lib/measured';
 import { effectiveLocale } from '../../lib/i18n';
 
 interface Props {
@@ -306,7 +306,6 @@ function ChoiceList({
                                 const sub = [names?.get(r.routeId), pastedHere(r) ? pastedName(r) : w.nickname]
                                     .filter(Boolean)
                                     .join(sep());
-                                const g = r.measured?.grade;
                                 const gradeLine = gradeText(t, r.measured);
                                 return (
                                     <ChoiceRow
@@ -317,14 +316,7 @@ function ChoiceList({
                                             gradeLine
                                                 ? {
                                                       text: gradeLine,
-                                                      state:
-                                                          g === 'good' || g === 'ok'
-                                                              ? 'ok'
-                                                              : g === 'slow'
-                                                              ? 'warn'
-                                                              : g === 'failing'
-                                                              ? 'bad'
-                                                              : 'none',
+                                                      state: gradeState(r.measured),
                                                   }
                                                 : undefined
                                         }

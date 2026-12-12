@@ -26,6 +26,7 @@ pub mod engine;
 pub mod engine_boot;
 pub mod errors;
 pub mod singbox;
+pub mod wipe;
 pub mod state;
 pub mod tun_helper;
 

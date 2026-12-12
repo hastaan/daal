@@ -318,7 +318,9 @@ export function rememberedHealth(op: number): RelayHealth | null {
     return lastHealth.get(op) ?? null;
 }
 
-/** Tests only. */
+/** After a panic wipe (the operator database starts over and numbers
+ *  relays from 1 again, so nothing remembered by id may stay), and in
+ *  tests. */
 export function forgetRememberedHealth(): void {
     lastHealth.clear();
 }

@@ -19,7 +19,8 @@ import "unsafe"
 // See specs/wasm-kill-switch-v1.md.
 
 //export engine_wasm_kill_switch_pubkey
-func engine_wasm_kill_switch_pubkey(out unsafe.Pointer, outLen C.int) C.int {
+func engine_wasm_kill_switch_pubkey(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_wasm_kill_switch_pubkey", &rc)
 	body := WASMKillSwitchPubkeyHex()
 	return copyOut(body, out, outLen)
 }
@@ -36,7 +37,8 @@ func engine_wasm_kill_switch_pubkey(out unsafe.Pointer, outLen C.int) C.int {
 // See specs/wasm-transport-v1.md "Diagnostics".
 
 //export engine_loaded_wasm_modules
-func engine_loaded_wasm_modules(out unsafe.Pointer, outLen C.int) C.int {
+func engine_loaded_wasm_modules(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_loaded_wasm_modules", &rc)
 	body := WASMLoadedModulesJSON()
 	return copyOut(body, out, outLen)
 }

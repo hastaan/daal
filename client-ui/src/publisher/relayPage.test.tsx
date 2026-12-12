@@ -171,9 +171,14 @@ describe('relay page copy', () => {
         ]) {
             expect(all.includes(`Wizard.${cmd}`), cmd).toBe(true);
         }
-        for (const part of ['<RotationAdvice', '<AddressSwap', '<RelayRebuild', '<RelayGonePanel', '<QrSendSheet', '<RelayDestroySheet']) {
+        for (const part of ['<RotationAdvice', '<AddressSwap', '<RelayRebuild', '<RelayGonePanel', '<QrSendSheet', '<RelayDestroySheet', '<RelayKeptCard']) {
             expect(pageSource.includes(part), part).toBe(true);
         }
+        // Wave 8 (review C-tests-rules-5): the address change, the rebuild
+        // and the standby switch read the people and the health again.
+        expect(pageSource.split('recheckAfterChange();').length - 1).toBe(3);
+        expect(pageSource.split('void reloadRecipients();').length - 1).toBeGreaterThanOrEqual(2);
+        expect(pageSource).toContain('void Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()]);');
     });
 });
 

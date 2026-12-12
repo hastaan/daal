@@ -4323,6 +4323,8 @@ pub struct MockRunner {
     pub relay_identity_unsupported: Mutex<bool>,
     /// Make the identity call FAIL (as opposed to "cannot say").
     pub relay_identity_error: Mutex<Option<String>>,
+    /// Make the next `users-pack-sbpx` FAIL once, writing nothing.
+    pub pack_sbpx_error: Mutex<Option<String>>,
     /// Every signature, in order, with what it was signed from.
     pub bind_calls: Mutex<Vec<MockBindCall>>,
     /// Write a pack ([`mock_signed_pack_bytes`]) to the output path on
@@ -4755,6 +4757,7 @@ impl MockRunner {
             relay_identity_calls: Mutex::new(0),
             relay_identity_unsupported: Mutex::new(false),
             relay_identity_error: Mutex::new(None),
+            pack_sbpx_error: Mutex::new(None),
             bind_calls: Mutex::new(Vec::new()),
             bind_writes_pack: Mutex::new(false),
             fixture,
@@ -6229,6 +6232,9 @@ impl CliRunner for MockRunner {
             out_sbpx_path: args.out_sbpx_path.to_path_buf(),
             server: args.server.map(str::to_string),
         });
+        if let Some(msg) = self.pack_sbpx_error.lock().unwrap().take() {
+            return Err(BridgeError::SubprocessFailed { rc: 1, stderr: msg });
+        }
         let in_bytes = std::fs::read(args.in_sbp_path).unwrap_or_default();
         let mut out = Vec::with_capacity(in_bytes.len() + 6);
         out.extend_from_slice(&[b'D', b'S', b'B', b'P', 0x00, 0x01]);

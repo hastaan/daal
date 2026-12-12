@@ -124,6 +124,34 @@ describe('the open list (F3)', () => {
     });
 });
 
+describe('the grade dot (REUSED-IP-ALIVE)', () => {
+    it('a way whose latest check here failed reads "worked before" with no green dot', async () => {
+        const routes = [
+            route('r1', { measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true } }),
+            route('r2', { family: 'hysteria2', measured: { grade: 'good', samples: 2, carried: 2, failed: 0 } }),
+        ];
+        const m = await rig.mount(
+            <WayChooser
+                t={t}
+                bare
+                pinned={null}
+                routes={routes}
+                busy={false}
+                open
+                onToggle={() => {}}
+                onPick={() => {}}
+                onBackToAuto={() => {}}
+                onManage={() => {}}
+            />,
+        );
+        const dots = all(m.container, (x) => x.getAttribute?.('data-grade') != null);
+        expect(dots.map((n) => [n.getAttribute('data-grade'), n.textContent])).toEqual([
+            ['none', t('files.state.proven')],
+            ['ok', t('measure.grade.good')],
+        ]);
+    });
+});
+
 describe('two relays from one owner (F4)', () => {
     const two = [
         route('a1', { relayPackId: 'rp-a', publisherName: 'Frankfurt' }),

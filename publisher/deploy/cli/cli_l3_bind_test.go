@@ -56,6 +56,12 @@ func TestAssignFIP_ProbesTheBoxThenBindsThenChecksItAnswers(t *testing.T) {
 	if strings.Join(box.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("call order = %v, want %v", box.calls, want)
 	}
+	// F19-SWAP-OVER-BUDGET: ONE firewall window carries the whole swap
+	// (two windows, each locating a dead in-use address, ran over the
+	// 15 s budget on the relay-v1.7.1 walk).
+	if box.windows != 1 || strings.Join(box.inWindow, "|") != strings.Join(want, "|") {
+		t.Fatalf("windows = %d, inside the window = %v; want one window around %v", box.windows, box.inWindow, want)
+	}
 	// The bind travelled over the address the relay still answers on,
 	// not the one it is bringing up.
 	if len(box.bound) != 1 || box.bound[0][0] != "198.51.100.7" || box.bound[0][1] != "203.0.113.5" {
@@ -184,6 +190,10 @@ func TestAssignFIP_UnbindsAndGivesBackWhenTheAddressDoesNotServe(t *testing.T) {
 		"probe 203.0.113.5", "unbind 203.0.113.5", "release fip-reserved"}
 	if strings.Join(box.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("call order = %v, want %v", box.calls, want)
+	}
+	// The undo's unbind travels in the same window as the bind.
+	if box.windows != 1 || strings.Join(box.inWindow, "|") != strings.Join(want, "|") {
+		t.Errorf("windows = %d, inside the window = %v", box.windows, box.inWindow)
 	}
 	if len(f.released) != 1 || f.released[0] != "fip-reserved" {
 		t.Errorf("released = %v, want the reserved address handed back", f.released)

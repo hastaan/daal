@@ -89,17 +89,22 @@ export function joinPeople(
 
 /** Where a person stands: what their one badge says, and what a tap on
  *  their row does. */
-export type PersonState = 'ready' | 'no_file' | 'waiting' | 'removed';
+export type PersonState = 'ready' | 'behind' | 'no_file' | 'waiting' | 'removed';
 
+/** `behind` (PERSON-READY-AFTER-CHANGE): their file is on this phone but
+ *  names an address or disguise the relay has left, and cannot learn the
+ *  new one; the result sheet of that change said they need a new file. */
 export function personStateOf(p: PersonRow, waiting = false): PersonState {
     if (p.revoked) return 'removed';
     if (waiting) return 'waiting';
     if (!p.file?.exists) return 'no_file';
+    if (p.recipient?.file_behind === true) return 'behind';
     return 'ready';
 }
 
 const STATE_BADGE: Record<PersonState, { tone: 'good' | 'warn' | 'neutral'; key: string }> = {
     ready: { tone: 'good', key: 'pub.people.badge.ready' },
+    behind: { tone: 'warn', key: 'pub.people.badge.needs_new_file' },
     no_file: { tone: 'warn', key: 'pub.people.badge.no_file' },
     waiting: { tone: 'warn', key: 'pub.people.badge.needs_answer' },
     removed: { tone: 'neutral', key: 'pub.people.badge.removed' },
@@ -111,6 +116,7 @@ export function personState(t: (k: string) => string, p: PersonRow, waiting = fa
     if (s === 'removed') return t('pub.people.state.removed');
     if (s === 'waiting') return t('pub.people.state.needs_answer');
     if (s === 'no_file') return t('pub.people.state.no_file');
+    if (s === 'behind') return t('pub.people.state.needs_new_file');
     return t('pub.people.state.has_file');
 }
 
@@ -187,9 +193,11 @@ export function PeopleSection({
                 ? () => onSend(p)
                 : state === 'no_file' && r
                   ? () => onRemake(r)
-                  : state === 'waiting'
-                    ? onWaitingTap
-                    : undefined;
+                  : state === 'behind' && r
+                    ? () => onReplace(r)
+                    : state === 'waiting'
+                      ? onWaitingTap
+                      : undefined;
         const items: MenuItem[] = [];
         if (r && state !== 'waiting') {
             items.push({
@@ -228,6 +236,17 @@ export function PeopleSection({
                         style={{ color: 'var(--gold-warm)' }}
                     >
                         <Icon name="share" size={20} />
+                    </IconButton>
+                )}
+                {state === 'behind' && r && (
+                    <IconButton
+                        label={t('pub.people.replace')}
+                        dataButton="person-replace"
+                        disabled={busy}
+                        onClick={() => onReplace(r)}
+                        style={{ color: 'var(--gold-warm)' }}
+                    >
+                        <Icon name="refresh" size={20} />
                     </IconButton>
                 )}
                 {state === 'no_file' && r && (

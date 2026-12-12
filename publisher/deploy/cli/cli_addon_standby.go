@@ -500,8 +500,11 @@ func runStandbyAdd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	ctrl := *rec
 	ctrl.PublicIP = append(net.IP(nil), sbIP...)
 	// Only the standby: no fallback to another address (F19), or a
-	// standby that does not answer would pass this check.
-	ctrl.Standby, ctrl.ServerIPv4 = nil, nil
+	// standby that does not answer would pass this check. The reserved
+	// address's id goes too: a record naming one but no server address
+	// makes the locate ask the provider for the server's others
+	// (needsLookup), and the check would pass over one of them.
+	ctrl.Standby, ctrl.ServerIPv4, ctrl.FloatingIPID = nil, nil, ""
 	if _, err := l3BoxCapabilities(ctx, env.p, &ctrl, env.helperIP); err != nil {
 		return fail(1, "standby add: the relay's management key could not be checked over %s: %v", sbIP, err)
 	}

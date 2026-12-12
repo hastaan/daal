@@ -61,6 +61,9 @@ interface Props {
     /** The open sub-page, when the shell drives it. */
     subPage?: SettingsSubPage;
     onSubPageChange?: (p: SettingsSubPage) => void;
+    /** After an erase that finished: the shell lands on the first
+     *  screen (WIPE-AFTER-CARD). Without it the sheet just closes. */
+    onErased?: () => void;
 }
 
 /** Seven taps on the version line within this window switch developer tools. */
@@ -77,6 +80,7 @@ export default function SettingsPage({
     onOpenDiagnostics,
     subPage,
     onSubPageChange,
+    onErased,
 }: Props) {
     const contract = useContract();
     const { density } = useDensity();
@@ -197,6 +201,7 @@ export default function SettingsPage({
             onOpenAdvanced={() => go('advanced')}
             versionText={versionText}
             onVersionTap={onVersionTap}
+            onErased={onErased}
         />,
     );
 }
@@ -227,6 +232,7 @@ function MainList({
     onOpenAdvanced,
     versionText,
     onVersionTap,
+    onErased,
 }: {
     t: (k: string) => string;
     locale: Locale;
@@ -238,6 +244,7 @@ function MainList({
     onOpenAdvanced: () => void;
     versionText: string;
     onVersionTap: () => void;
+    onErased?: () => void;
 }) {
     const { density } = useDensity();
     const onPhone = useEraseWording();
@@ -373,7 +380,16 @@ function MainList({
                 </div>
             )}
 
-            {showErase && <PanicWipeDialog t={t} onClose={() => setShowErase(false)} />}
+            {showErase && (
+                <PanicWipeDialog
+                    t={t}
+                    onClose={() => setShowErase(false)}
+                    onErased={() => {
+                        setShowErase(false);
+                        onErased?.();
+                    }}
+                />
+            )}
         </>
     );
 }

@@ -403,18 +403,31 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /**
+   * Answers once the service's engine teardown for this stop has run
+   * (DaalVpnService.awaitStopped, at most STOP_WAIT_MS), not when the
+   * stop was merely sent: a panic wipe follows a Disconnect, and the
+   * teardown must not reach the engine while the wipe shuts it down
+   * (PANIC-WIPE-CRASH). The wait is on a thread of its own; `stopped`
+   * says whether it finished in time.
+   */
   @Command
   fun vpnStop(invoke: Invoke) {
     try {
+      val ticket = DaalVpnService.stopTicket()
       val intent = Intent(activity, DaalVpnService::class.java).apply {
         action = DaalVpnService.ACTION_STOP
       }
       activity.startService(intent)
-      val response = JSObject().apply {
-        put("applied", true)
-        put("platform", "android")
-      }
-      invoke.resolve(response)
+      Thread({
+        val stopped = DaalVpnService.awaitStopped(ticket, DaalVpnService.STOP_WAIT_MS)
+        if (!stopped) Logger.warn("DaalPlatformPlugin.vpnStop: the teardown did not finish in time")
+        invoke.resolve(JSObject().apply {
+          put("applied", true)
+          put("platform", "android")
+          put("stopped", stopped)
+        })
+      }, "daal-vpn-stop-wait").start()
     } catch (t: Throwable) {
       Logger.error("DaalPlatformPlugin.vpnStop failed: ${t.message}")
       invoke.reject(t.message ?: "vpnStop failed")

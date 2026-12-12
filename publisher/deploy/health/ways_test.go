@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"math/big"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,5 +161,68 @@ func TestProbeWays_CertEndDateOnlyFromThePinnedLeaf(t *testing.T) {
 		WayProbeOpts{Timeout: 2 * time.Second})
 	if unpinned[0].CertNotAfterUnix != 0 {
 		t.Errorf("no pin: date %d taken from a leaf nothing vouched for", unpinned[0].CertNotAfterUnix)
+	}
+}
+
+// HEALTH-SLOW-DEAD: every way of a dead address (it accepts and never
+// answers a handshake) is probed at once, so the check costs one
+// timeout, not one per way; the result keeps the order of the ways.
+func TestProbeWays_DeadAddressCostsOneTimeoutNotOnePerWay(t *testing.T) {
+	var ports []int
+	var mu sync.Mutex
+	var held []net.Conn
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
+	for i := 0; i < 4; i++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				held = append(held, c)
+				mu.Unlock()
+			}
+		}()
+		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+	}
+	ways := []Way{
+		{Family: "vless-reality", Port: ports[0]},
+		{Family: "naive", Port: ports[1]},
+		{Family: "hysteria2", Port: 443, UDP: true},
+		{Family: "anytls", Port: ports[2]},
+		{Family: "websocket-tls", Port: ports[3]},
+	}
+	const timeout = 400 * time.Millisecond
+	start := time.Now()
+	got := ProbeWays(context.Background(), net.ParseIP("127.0.0.1"), ways, WayProbeOpts{CoverSNI: "example.com", CertPin: "x", Timeout: timeout})
+	if el := time.Since(start); el > 2*timeout {
+		t.Fatalf("took %v for %d ways of %v each", el, len(ways), timeout)
+	}
+	if len(got) != len(ways) {
+		t.Fatalf("got %d results", len(got))
+	}
+	for i, r := range got {
+		if r.Family != ways[i].Family || r.Port != ways[i].Port {
+			t.Fatalf("result %d is %s:%d, want %s:%d (order kept)", i, r.Family, r.Port, ways[i].Family, ways[i].Port)
+		}
+		want := WayNoAnswer
+		if ways[i].UDP {
+			want = WayNotTestableHere
+		}
+		if r.State != want {
+			t.Fatalf("%s: state %s, want %s", r.Family, r.State, want)
+		}
 	}
 }

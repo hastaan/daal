@@ -33,7 +33,8 @@ import "unsafe"
 //
 //export engine_network_facts
 func engine_network_facts(kind, id *C.char, validated, metered C.int,
-	out unsafe.Pointer, outLen C.int) C.int {
+	out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_network_facts", &rc)
 	body, err := NetworkFacts(C.GoString(kind), C.GoString(id), int(validated), int(metered))
 	if err != nil {
 		return exportFail("engine_network_facts", err)

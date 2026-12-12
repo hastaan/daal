@@ -12,6 +12,7 @@ import type { SectionId } from './Sidebar';
 import type { SettingsSubPage } from '../d2pages/SettingsPage';
 import { harnessStart } from './harnessStart';
 import { openedFileWaiting, startOpenedFile, watchUnclaimedOpenedFiles } from '../recipient/openedFile';
+import { forgetPageMemory, reloadAfterErase } from './afterErase';
 
 export type ShellSection = 'connection' | 'network' | 'publisher' | 'settings';
 
@@ -87,6 +88,26 @@ export function useShellNav(publisherEnabled: boolean) {
     }, []);
     const dismissFileWaiting = useCallback(() => setFileWaiting(false), []);
 
+    /** Bumped by an erase that finished: the shells key their page on
+     *  it, so the page is mounted anew even when it was already showing
+     *  (the Desktop and Tablet erase sits beside the page). */
+    const [eraseEpoch, setEraseEpoch] = useState(0);
+
+    /** After an erase that finished: close the sheet and land on the
+     *  first screen. The shell has started a fresh engine, so Home,
+     *  mounted anew, asks engine_status again and shows the clean start,
+     *  not "Daal did not start" (WIPE-AFTER-CARD). The page's memory of
+     *  the wiped state goes with it, and inside the app the page is
+     *  loaded again (shell/afterErase.ts). */
+    const afterErase = useCallback(() => {
+        forgetPageMemory();
+        setEraseOpen(false);
+        setSettingsPage('main');
+        setSection('connection');
+        setEraseEpoch((n) => n + 1);
+        reloadAfterErase();
+    }, []);
+
     // A section that is switched off is never shown.
     const shown: ShellSection = section === 'publisher' && !publisherEnabled ? 'connection' : section;
 
@@ -99,6 +120,8 @@ export function useShellNav(publisherEnabled: boolean) {
         pick,
         eraseOpen,
         setEraseOpen,
+        afterErase,
+        eraseEpoch,
         /** A handed-over file waits while the person is elsewhere. */
         fileWaiting: fileWaiting && openedFileWaiting(),
         openWaitingFile,

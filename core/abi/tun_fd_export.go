@@ -15,7 +15,8 @@ import "unsafe"
 // Returns the number of bytes written to `out` on success, -1 on error.
 //
 //export engine_set_tun_fd
-func engine_set_tun_fd(fd C.int, out unsafe.Pointer, outLen C.int) C.int {
+func engine_set_tun_fd(fd C.int, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_set_tun_fd", &rc)
 	body, err := SetTunFD(int(fd))
 	if err != nil {
 		return exportFail("engine_set_tun_fd", err)
@@ -27,7 +28,8 @@ func engine_set_tun_fd(fd C.int, out unsafe.Pointer, outLen C.int) C.int {
 // it. Idempotent; safe to call without a prior set.
 //
 //export engine_clear_tun_fd
-func engine_clear_tun_fd(out unsafe.Pointer, outLen C.int) C.int {
+func engine_clear_tun_fd(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_clear_tun_fd", &rc)
 	body, err := ClearTunFD()
 	if err != nil {
 		return exportFail("engine_clear_tun_fd", err)
@@ -45,7 +47,8 @@ func engine_clear_tun_fd(out unsafe.Pointer, outLen C.int) C.int {
 // Pass cb == 0 to clear the binding.
 //
 //export engine_register_protect_callback
-func engine_register_protect_callback(cb C.uintptr_t, out unsafe.Pointer, outLen C.int) C.int {
+func engine_register_protect_callback(cb C.uintptr_t, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_register_protect_callback", &rc)
 	body, err := RegisterProtectCallback(uintptr(cb))
 	if err != nil {
 		return exportFail("engine_register_protect_callback", err)

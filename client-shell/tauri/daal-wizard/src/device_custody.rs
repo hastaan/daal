@@ -50,7 +50,7 @@
 //! never migrate ciphertext on disk.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use aes_gcm::{
     aead::{rand_core::RngCore, Aead, KeyInit, OsRng as AeadRng},
@@ -160,6 +160,16 @@ pub trait DeviceCustody: Send + Sync {
     /// prefix wipes everything. Returns the number of aliases
     /// removed (informational; used by tests).
     fn forget_prefix(&self, prefix: &str) -> Result<usize>;
+
+    /// After a panic wipe removed the state directory, while the app
+    /// goes on in place (WIPE-AFTER-CARD): make the store usable again
+    /// as on a first start — its directory back, a new binding salt,
+    /// no key material from before. Without it every `put` fails until
+    /// the app is restarted. A custody that keeps nothing on disk has
+    /// nothing to do.
+    fn reset_after_wipe(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -191,6 +201,13 @@ pub trait DwkProvider: Send + Sync {
     /// Drop in-memory key material. No-op for providers whose DWK
     /// is re-fetched from a keystore on each call.
     fn clear(&self);
+
+    /// The binding salt was replaced (a new store after a panic wipe):
+    /// a provider that derives its DWK from the salt derives it anew.
+    /// Every provider drops what it holds in memory.
+    fn rebind(&self, _binding_salt: &[u8; BINDING_SALT_LEN]) {
+        self.clear();
+    }
 }
 
 /// In-memory passphrase-derived DWK. `SessionPassphrase` level.
@@ -198,7 +215,7 @@ pub trait DwkProvider: Send + Sync {
 /// salt doubles as the Argon2 salt so the derived key is itself
 /// machine-bound.
 pub struct PassphraseDwk {
-    binding_salt: [u8; BINDING_SALT_LEN],
+    binding_salt: Mutex<[u8; BINDING_SALT_LEN]>,
     state: Mutex<Option<[u8; KEY_LEN]>>,
 }
 
@@ -211,7 +228,7 @@ impl PassphraseDwk {
         std::fs::create_dir_all(&base)?;
         let binding_salt = read_or_create_binding_salt(&base)?;
         Ok(Self {
-            binding_salt,
+            binding_salt: Mutex::new(binding_salt),
             state: Mutex::new(None),
         })
     }
@@ -244,7 +261,8 @@ impl DwkProvider for PassphraseDwk {
         if passphrase.is_empty() {
             return Err(CustodyError::WrongPassphrase);
         }
-        let key = derive_passphrase_key(passphrase.as_bytes(), &self.binding_salt)?;
+        let salt = *self.binding_salt.lock().unwrap();
+        let key = derive_passphrase_key(passphrase.as_bytes(), &salt)?;
         let mut g = self.state.lock().unwrap();
         if let Some(mut old) = g.replace(key) {
             old.zeroize();
@@ -258,6 +276,11 @@ impl DwkProvider for PassphraseDwk {
             k.zeroize();
         }
     }
+
+    fn rebind(&self, binding_salt: &[u8; BINDING_SALT_LEN]) {
+        *self.binding_salt.lock().unwrap() = *binding_salt;
+        self.clear();
+    }
 }
 
 /// Deterministic DWK derived from the binding salt alone. **Tests
@@ -265,7 +288,7 @@ impl DwkProvider for PassphraseDwk {
 /// hardware) so it cannot mislead the UI if it ever escapes a test
 /// build. Always ready; `set_passphrase`/`clear` are no-ops.
 pub struct StaticTestDwk {
-    dwk: [u8; KEY_LEN],
+    dwk: Mutex<[u8; KEY_LEN]>,
 }
 
 impl StaticTestDwk {
@@ -274,7 +297,7 @@ impl StaticTestDwk {
         std::fs::create_dir_all(&base)?;
         let salt = read_or_create_binding_salt(&base)?;
         Ok(Self {
-            dwk: derive_test_key(&salt),
+            dwk: Mutex::new(derive_test_key(&salt)),
         })
     }
 }
@@ -287,12 +310,15 @@ impl DwkProvider for StaticTestDwk {
         true
     }
     fn ensure_dwk(&self) -> Result<[u8; KEY_LEN]> {
-        Ok(self.dwk)
+        Ok(*self.dwk.lock().unwrap())
     }
     fn set_passphrase(&self, _passphrase: &str) -> Result<()> {
         Ok(())
     }
     fn clear(&self) {}
+    fn rebind(&self, binding_salt: &[u8; BINDING_SALT_LEN]) {
+        *self.dwk.lock().unwrap() = derive_test_key(binding_salt);
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -305,7 +331,8 @@ pub struct FileCustody {
     provider: Arc<dyn DwkProvider>,
     /// `<config_dir>/custody/`
     base_dir: PathBuf,
-    binding_salt: [u8; BINDING_SALT_LEN],
+    /// Replaced only by [`DeviceCustody::reset_after_wipe`].
+    binding_salt: RwLock<[u8; BINDING_SALT_LEN]>,
     /// When `unlock(Some(passphrase))` last succeeded, used solely to
     /// disambiguate AEAD failures. An AEAD tag mismatch is
     /// indistinguishable at the crypto layer between "you typed the
@@ -338,7 +365,7 @@ impl FileCustody {
         Ok(Self {
             provider,
             base_dir: base,
-            binding_salt,
+            binding_salt: RwLock::new(binding_salt),
             last_passphrase_unlock: Mutex::new(None),
         })
     }
@@ -429,7 +456,7 @@ impl DeviceCustody for FileCustody {
 
     fn put(&self, alias: &str, secret: &[u8]) -> Result<()> {
         let mut dwk = self.provider.ensure_dwk()?;
-        let mut wrap_key = mix_binding(&dwk, &self.binding_salt);
+        let mut wrap_key = mix_binding(&dwk, &self.binding_salt.read().unwrap());
         dwk.zeroize();
         let sealed = aes_gcm_seal(&wrap_key, secret);
         wrap_key.zeroize();
@@ -451,7 +478,7 @@ impl DeviceCustody for FileCustody {
         };
         let blob = B64.decode(encoded.as_bytes())?;
         let mut dwk = self.provider.ensure_dwk()?;
-        let mut wrap_key = mix_binding(&dwk, &self.binding_salt);
+        let mut wrap_key = mix_binding(&dwk, &self.binding_salt.read().unwrap());
         dwk.zeroize();
         let plain = aes_gcm_open(&wrap_key, &blob);
         wrap_key.zeroize();
@@ -484,6 +511,20 @@ impl DeviceCustody for FileCustody {
             }
         }
         Ok(n)
+    }
+
+    fn reset_after_wipe(&self) -> Result<()> {
+        // The salt is held for the whole reset: no put seals under the
+        // old salt into the new directory.
+        let mut salt = self.binding_salt.write().unwrap();
+        std::fs::create_dir_all(self.base_dir.join("aliases"))?;
+        // A store that was not wiped keeps its salt (read back); a
+        // wiped one gets a new salt, as on a first start.
+        let fresh = read_or_create_binding_salt(&self.base_dir)?;
+        *salt = fresh;
+        self.provider.rebind(&fresh);
+        *self.last_passphrase_unlock.lock().unwrap() = None;
+        Ok(())
     }
 }
 
@@ -783,14 +824,60 @@ mod tests {
         ));
     }
 
+    /// After a panic wipe deleted the state directory the app goes on in
+    /// place (review A-safety-2): the same custody must take a put at
+    /// once, and what it sealed must still open after a restart.
+    #[test]
+    fn reset_after_wipe_makes_a_fresh_store_in_place() {
+        let dir = tempdir().unwrap();
+        let state = dir.path().join("daal");
+        let c = FileCustody::static_test(&state).unwrap();
+        c.put("daal/recipient", b"before").unwrap();
+        let old_salt = *c.binding_salt.read().unwrap();
+        c.forget_prefix("").unwrap();
+        c.lock();
+        std::fs::remove_dir_all(&state).unwrap();
+        // Before the reset a put fails: its directory is gone.
+        assert!(c.put("daal/recipient", b"after").is_err());
+        c.reset_after_wipe().unwrap();
+        assert_ne!(*c.binding_salt.read().unwrap(), old_salt, "a wiped store gets a new salt");
+        c.put("daal/recipient", b"after").unwrap();
+        assert_eq!(c.get("daal/recipient").unwrap(), b"after");
+        // The next start reads the new salt from disk and opens the blob.
+        drop(c);
+        let c2 = FileCustody::static_test(&state).unwrap();
+        assert_eq!(c2.get("daal/recipient").unwrap(), b"after");
+        // A reset with nothing wiped keeps the store as it is.
+        c2.reset_after_wipe().unwrap();
+        assert_eq!(c2.get("daal/recipient").unwrap(), b"after");
+    }
+
+    #[test]
+    fn reset_after_wipe_rederives_a_passphrase_key_from_the_new_salt() {
+        let dir = tempdir().unwrap();
+        let state = dir.path().join("daal");
+        let c = FileCustody::session_passphrase(&state).unwrap();
+        c.unlock(Some("pw")).unwrap();
+        std::fs::remove_dir_all(&state).unwrap();
+        c.reset_after_wipe().unwrap();
+        // Nothing from before the wipe stays in memory.
+        assert!(!c.is_unlocked());
+        c.unlock(Some("pw")).unwrap();
+        c.put("a", b"x").unwrap();
+        drop(c);
+        let c2 = FileCustody::session_passphrase(&state).unwrap();
+        c2.unlock(Some("pw")).unwrap();
+        assert_eq!(c2.get("a").unwrap(), b"x");
+    }
+
     #[test]
     fn binding_salt_is_persisted_and_reused() {
         let dir = tempdir().unwrap();
         let c1 = FileCustody::static_test(dir.path()).unwrap();
-        let salt1 = c1.binding_salt;
+        let salt1 = *c1.binding_salt.read().unwrap();
         drop(c1);
         let c2 = FileCustody::static_test(dir.path()).unwrap();
-        assert_eq!(c2.binding_salt, salt1);
+        assert_eq!(*c2.binding_salt.read().unwrap(), salt1);
     }
 
     #[test]
