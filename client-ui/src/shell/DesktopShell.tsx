@@ -103,6 +103,7 @@ export default function DesktopShell({ locale, onLocaleChange, engineHealthy, ap
                     footer={<SidebarFooter t={t} appVersion={appVersion} onErase={() => nav.setEraseOpen(true)} />}
                 />
                 <main
+                    key={nav.eraseEpoch}
                     style={{
                         minWidth: 0,
                         minHeight: 0,

@@ -51,6 +51,7 @@ export default function MobileShell(props: Props) {
             }}
         >
             <main
+                key={nav.eraseEpoch}
                 style={{
                     flex: 1,
                     minHeight: 0,

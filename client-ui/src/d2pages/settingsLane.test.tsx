@@ -28,13 +28,28 @@ const fake: Record<string, (...a: unknown[]) => Promise<unknown>> = {};
 vi.mock('../contract/ContractProvider', () => ({ useContract: () => fake }));
 
 // Other lanes' pages: the shells only need to know which one is up.
-vi.mock('./ConnectionPage', () => ({
-    default: ({ onNavigate }: { onNavigate: (s: string) => void }) => (
-        <div data-page="connection">
-            <button data-button="home-status" onClick={() => onNavigate('status')}>status</button>
-        </div>
-    ),
-}));
+// Home asks "did the engine start?" the way the real page does
+// (lib/engineStart.ts), so the erase can be seen to leave no red card;
+// `homeHook.report` is its 2 s poll reporting a rejected call.
+const homeHook: { report: (e: unknown) => void; mounts: number } = { report: () => {}, mounts: 0 };
+vi.mock('./ConnectionPage', async () => {
+    const { useEngineStartProblem } = await import('../lib/engineStart');
+    const R = await import('react');
+    return {
+        default: ({ onNavigate }: { onNavigate: (s: string) => void }) => {
+            const [problem, report] = useEngineStartProblem();
+            homeHook.report = report;
+            R.useEffect(() => {
+                homeHook.mounts++;
+            }, []);
+            return (
+                <div data-page="connection" data-start-problem={problem ? 'yes' : 'no'}>
+                    <button data-button="home-status" onClick={() => onNavigate('status')}>status</button>
+                </div>
+            );
+        },
+    };
+});
 vi.mock('./NetworkPage', () => ({ default: () => <div data-page="network" /> }));
 vi.mock('./PublisherPage', () => ({ default: () => <div data-page="publisher" /> }));
 
@@ -599,6 +614,53 @@ describe('Shells (C8, C9)', () => {
         expect(byAttr(body, 'data-panic-dialog')).toBeNull();
         expect(byAttr(m.container, 'data-page', 'connection')).toBeTruthy();
         expect(btn(m.container, 'tab-connection')!.getAttribute('aria-selected')).toBe('true');
+    }, 10000);
+
+    it('WIPE-AFTER-CARD on a computer: an erase from the sidebar over Home, with a poll caught in the restart, leaves no red card', async () => {
+        win.innerWidth = 1280;
+        let ready = true;
+        tauri['engine_status'] = () => ({ engine_ready: ready, engine_error: ready ? null : 'the engine was wiped', publisher_store_ready: true });
+        let custodyProbes = 0;
+        tauri['publisher_custody_status'] = () => ({ ok: true, level: 'hardware', n: ++custodyProbes });
+        const { rememberHealth, rememberedHealth } = await import('../publisher/relayHealth');
+        const { fetchCustodyStatus } = await import('../publisher/CustodyGate');
+        const { setKeptCheck, keptCheck } = await import('../lib/backupCheck');
+        // What the page remembers of the state that is about to be wiped.
+        rememberHealth({ operator_id: 1, checked_at_unix: 5 } as unknown as Parameters<typeof rememberHealth>[0]);
+        await fetchCustodyStatus();
+        setKeptCheck({ fileKey: 'f' } as unknown as Parameters<typeof setKeptCheck>[0]);
+        engine({
+            panicWipe: async () => {
+                // The engine is down for its restart; Home's poll lands
+                // in that window and the status it asks says "not ready".
+                ready = false;
+                await React.act(async () => homeHook.report('engine_unavailable: the engine was wiped'));
+                await rig.settle(2);
+                ready = true;
+            },
+        });
+        const m = await rig.mount(<DesktopShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy appVersion="0.9.0" />);
+        await rig.settle(2);
+        expect(byAttr(m.container, 'data-page', 'connection')!.getAttribute('data-start-problem')).toBe('no');
+        const mountsBefore = homeHook.mounts;
+        await rig.click(btn(m.container, 'erase'));
+        const body = win.document.body;
+        await rig.type(btn(body, 'erase-word'), 'erase');
+        await React.act(async () => {
+            btn(body, 'erase-hold')!.dispatchEvent(new FakeEvent('pointerdown'));
+        });
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 5600));
+        });
+        await rig.settle(4);
+        expect(byAttr(body, 'data-panic-dialog')).toBeNull();
+        expect(homeHook.mounts).toBeGreaterThan(mountsBefore);
+        expect(byAttr(m.container, 'data-page', 'connection')!.getAttribute('data-start-problem')).toBe('no');
+        // Nothing the page remembered of the wiped state is left.
+        expect(rememberedHealth(1)).toBeNull();
+        expect(keptCheck()).toBeNull();
+        await fetchCustodyStatus();
+        expect(custodyProbes).toBe(2);
     }, 10000);
 
     it('a cancelled erase leaves the person where they were', async () => {

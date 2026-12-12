@@ -33,17 +33,37 @@ export function clearLocalTraces(): void {
     forgetStoreResetNotice();
 }
 
-/** At start: the shell found a panic wipe that had been cut off (the
- *  app was killed in the middle of it) and finished it before anything
- *  was loaded; `engine_status.wiped_at_start` says so. This side's half
- *  is finished here, in case the webview's own clear above had not
- *  reached its storage before the process died (PANIC-WIPE-CRASH).
+/** How long the page waits after its clear before it tells the shell
+ *  the clear is done. A WebView writes localStorage to disk some seconds
+ *  after the change (Chromium batches its commits); a process killed
+ *  before that comes back with the old values, so the shell's marker
+ *  must outlive that window. */
+export const WIPE_SETTLE_MS = 10_000;
+
+/** At start: a panic wipe happened and this side's half is not known to
+ *  have reached the disk — `engine_status.wiped_at_start`, which the
+ *  shell reads from a marker of its own (daal-desktop-core wipe.rs). It
+ *  stands after a wipe that was cut off and finished at start, and
+ *  after any wipe until the page has answered: a person who erases and
+ *  swipes Daal away at once may have killed the WebView before its
+ *  clear above was written (PANIC-WIPE-CRASH). The traces are cleared
+ *  again here, and once that has had time to reach the disk `done`
+ *  tells the shell, so later starts clear nothing the person made since.
  *  Anything else — no status, an older shell — clears nothing. Returns
  *  whether it cleared. */
-export function finishWipeAtStart(status: unknown): boolean {
+export function finishWipeAtStart(
+    status: unknown,
+    done?: () => Promise<unknown>,
+    later: (f: () => void, ms: number) => unknown = setTimeout,
+): boolean {
     if (!status || typeof status !== 'object') return false;
     if ((status as { wiped_at_start?: unknown }).wiped_at_start !== true) return false;
     clearLocalTraces();
+    if (done) {
+        later(() => {
+            void done().catch(() => undefined);
+        }, WIPE_SETTLE_MS);
+    }
     return true;
 }
 

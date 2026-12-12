@@ -64,7 +64,7 @@ export default function TabletShell({ locale, onLocaleChange, engineHealthy, app
                         />
                     }
                 />
-                <main style={{ minWidth: 0, minHeight: 0, overflow: 'auto', padding: 'var(--gutter)' }}>
+                <main key={nav.eraseEpoch} style={{ minWidth: 0, minHeight: 0, overflow: 'auto', padding: 'var(--gutter)' }}>
                     {nav.section === 'connection' && <ConnectionPage t={t} onNavigate={nav.navigate} />}
                     {nav.section === 'network' && <NetworkPage t={t} onNavigate={nav.navigate} />}
                     {nav.section === 'settings' && (

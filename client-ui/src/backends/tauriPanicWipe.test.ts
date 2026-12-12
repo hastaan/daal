@@ -11,6 +11,7 @@ const calls: string[] = [];
 let releaseStop: (() => void) | null = null;
 let stopFails = false;
 let disconnectFails = false;
+let duringWipe: (() => void) | null = null;
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string) => {
@@ -23,6 +24,7 @@ vi.mock('@tauri-apps/api/core', () => ({
             return { applied: true, platform: 'android', stopped: true };
         }
         if (cmd === 'disconnect' && disconnectFails) throw 'engine_unavailable: the engine was wiped';
+        if (cmd === 'panic_wipe') duringWipe?.();
         calls.push(`end:${cmd}`);
         return undefined;
     },
@@ -37,6 +39,7 @@ beforeEach(() => {
     releaseStop = null;
     stopFails = false;
     disconnectFails = false;
+    duringWipe = null;
     store.clear();
     vi.stubGlobal('localStorage', {
         getItem: (k: string) => store.get(k) ?? null,
@@ -71,6 +74,15 @@ describe('panicWipe: the order', () => {
             'start:panic_wipe',
             'end:panic_wipe',
         ]);
+    });
+
+    it('a trace written while the wipe ran (a poll, a timer) is cleared at the end too', async () => {
+        duringWipe = () => setPinnedRoute('route-written-during-the-wipe');
+        const done = new TauriContract().panicWipe();
+        await until(() => releaseStop !== null);
+        releaseStop!();
+        await done;
+        expect(getPinnedRoute()).toBeNull();
     });
 
     it('a stop or a disconnect that fails does not keep the wipe from running', async () => {
