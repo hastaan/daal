@@ -537,3 +537,35 @@ func TestDecimalCents(t *testing.T) {
 		}
 	}
 }
+
+// STEP 3 proves the relay's management key over the standby and nothing
+// else: the record it checks with names the standby alone, with no
+// server address, no other standby and no reserved-address id (which
+// would make the locate ask the provider for the server's other
+// addresses and pass over one of them).
+func TestStandbyAdd_TheStandbyCheckNamesOnlyTheStandby(t *testing.T) {
+	box := withFakeBox(t, newFakeBox())
+	var seen []provider.OperatorRecord
+	inner := l3BoxCapabilities
+	l3BoxCapabilities = func(ctx context.Context, p provider.Provider, rec *provider.OperatorRecord, ip string) (*mgmt.BoxCapabilities, error) {
+		seen = append(seen, *rec)
+		return inner(ctx, p, rec, ip)
+	}
+	f := newStandbyFake(box)
+	withFakeProvider(t, f)
+	recordFile, tokenFile, keyFile := standbyFixture(t, func(r *provider.OperatorRecord) {
+		r.FloatingIPID = "77"
+		r.ServerIPv4 = net.ParseIP("198.51.100.9")
+	})
+	var stdout, stderr bytes.Buffer
+	if rc := Run(standbyAddArgs(recordFile, tokenFile, keyFile), &stdout, &stderr); rc != 0 {
+		t.Fatalf("rc=%d stderr=%s", rc, stderr.String())
+	}
+	if len(seen) != 2 {
+		t.Fatalf("capability checks = %d, want 2", len(seen))
+	}
+	c := seen[1]
+	if !c.PublicIP.Equal(net.ParseIP("203.0.113.20")) || c.Standby != nil || len(c.ServerIPv4) != 0 || c.FloatingIPID != "" {
+		t.Fatalf("standby check record: public=%v standby=%v server=%v fip=%q", c.PublicIP, c.Standby, c.ServerIPv4, c.FloatingIPID)
+	}
+}

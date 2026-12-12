@@ -1219,7 +1219,19 @@ var (
 	l3BoxCapabilities = mgmt.CapabilitiesForAddressFlowWithFW
 	l3BindAddress     = mgmt.BindAddressWithFW
 	l3UnbindAddress   = mgmt.UnbindAddressWithFW
+	// assign-fip's one window (F19-SWAP-OVER-BUDGET).
+	l3AddressFlow = func(ctx context.Context, p provider.Provider, rec *provider.OperatorRecord, helperIP string, fn func(l3Box) error) error {
+		return mgmt.WithAddressFlow(ctx, p, rec, helperIP, func(f *mgmt.AddressFlow) error { return fn(f) })
+	}
 )
+
+// l3Box is the relay as the one firewall window of an address flow sees
+// it (mgmt.AddressFlow): every call over the address its locate found.
+type l3Box interface {
+	Capabilities(ctx context.Context) (*mgmt.BoxCapabilities, error)
+	Bind(ctx context.Context, priv ed25519.PrivateKey, controlIP, target net.IP) (*mgmt.BindAddressResp, error)
+	Unbind(ctx context.Context, priv ed25519.PrivateKey, controlIP, target net.IP) (*mgmt.UnbindAddressResp, error)
+}
 
 // THE ORDER OF AN L3 SWAP, AND WHY IT IS THIS ORDER.
 //
@@ -1318,8 +1330,43 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	// the CLOUD is touched at all, because by the time the bind would
 	// refuse, an address has been reserved (billing) and attached
 	// (routing to a box that ignores it). The probe is non-mutating and
-	// costs one short window.
-	caps, err := l3BoxCapabilities(ctx, p, rec, *helperIP)
+	// costs nothing on the cloud.
+	//
+	// ONE WINDOW FOR THE WHOLE SWAP (F19-SWAP-OVER-BUDGET). The probe,
+	// the reserve and attach, the bind, the check and the undo all run
+	// inside one firewall window, over the one address the window's
+	// locate found answering. Two windows meant two provider writes to
+	// open, two to close, and the relay located twice — with the in-use
+	// address dead (the case this rung exists for) that ran over the
+	// 15 s budget every time. The window still closes on every path
+	// (mgmt.WithAddressFlow), and the probe still comes before the
+	// cloud is touched.
+	rc := 0
+	ran := false
+	ferr := l3AddressFlow(ctx, p, rec, *helperIP, func(box l3Box) error {
+		ran = true
+		rc = assignFIPInWindow(ctx, box, p, rec, priv, *fipID, stderr)
+		return nil
+	})
+	if ferr != nil && !ran {
+		fmt.Fprintf(stderr, "assign-fip: capability probe failed (refusing to swap the address of a relay whose software we cannot identify): %v\n", ferr)
+		return 1
+	}
+	if ferr != nil {
+		fmt.Fprintf(stderr, "assign-fip: %v\n", ferr)
+		return 1
+	}
+	if rc != 0 {
+		return rc
+	}
+	return emitRecord(rec, *recordFile, stdout, stderr)
+}
+
+// assignFIPInWindow is assign-fip from STEP 0 on, inside the swap's one
+// firewall window. It returns the exit code; 0 means the record may be
+// written.
+func assignFIPInWindow(ctx context.Context, box l3Box, p providerFace, rec *provider.OperatorRecord, priv ed25519.PrivateKey, fipID string, stderr io.Writer) int {
+	caps, err := box.Capabilities(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "assign-fip: capability probe failed (refusing to swap the address of a relay whose software we cannot identify): %v\n", err)
 		return 1
@@ -1329,7 +1376,7 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		return exitCapabilityUnsupported
 	}
 
-	id := *fipID
+	id := fipID
 	reservedHere := false
 	if id == "" {
 		res, ok := p.(floatingIPReserver)
@@ -1424,7 +1471,7 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 			"repair the record (or reprovision) before swapping its address")
 		return 1
 	}
-	bound, err := l3BindAddress(ctx, p, rec, priv, *helperIP, priorIP, rec.PublicIP)
+	bound, err := box.Bind(ctx, priv, priorIP, rec.PublicIP)
 	if err != nil {
 		giveBack()
 		fmt.Fprintf(stderr, "assign-fip: bind %s on the relay: %v\n", rec.PublicIP, err)
@@ -1463,7 +1510,7 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		// so a failed unbind keeps the address reserved (costing money,
 		// visibly, with the id printed) instead of giving it away.
 		unbindFailed := false
-		if un, uerr := l3UnbindAddress(ctx, p, rec, priv, *helperIP, priorIP, rec.PublicIP); uerr != nil {
+		if un, uerr := box.Unbind(ctx, priv, priorIP, rec.PublicIP); uerr != nil {
 			unbindFailed = true
 			fmt.Fprintf(stderr, "warning: could not unbind %s from the relay after the failed probe (%v); "+
 				"the address may still be configured on its interface\n", rec.PublicIP, uerr)
@@ -1506,7 +1553,7 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 			"release it with `daal-deploy floating-ip release --fip-id %s --fip-address %s` once the new pack is signed and distributed\n",
 			priorFIPID, priorIP, priorFIPID, priorIP)
 	}
-	return emitRecord(rec, *recordFile, stdout, stderr)
+	return 0
 }
 
 // runReleaseFIP gives an address back. Separate from `unassign`, which

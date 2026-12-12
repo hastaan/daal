@@ -4471,12 +4471,18 @@ fn rotation_families(rec: &RotateRecordForProvision) -> Vec<String> {
 ///
 /// WHAT THE 15 SECONDS NOW HAS TO COVER. Before Wave 3c the measured
 /// subprocess was reserve → attach → record readback → TCP probe. It is
-/// now capability probe (one ephemeral firewall window: a provider
-/// read-modify-write of the rules, a TLS handshake, `GET /health`, then
-/// the blocking removal in a defer) → reserve → attach → readback →
-/// bind (a SECOND full window, plus its own capability re-check and a
-/// `POST /bind-address` whose handler configures the address and writes
-/// its persistence) → reachability probe → re-sign. The number was not
+/// now, inside ONE ephemeral firewall window (a provider
+/// read-modify-write of the rules to open it, the blocking removal in a
+/// defer to close it), a locate of the relay (the in-use address first,
+/// its other addresses when it does not answer) → capability probe
+/// (`GET /health`) → reserve → attach → readback → bind (its own
+/// capability re-check and a `POST /bind-address` whose handler
+/// configures the address and writes its persistence) → reachability
+/// probe; then the re-sign. Until wave 8 the bind had a second window
+/// and each window waited out a dead in-use address twice, which ran
+/// over this budget on the relay-v1.7.1 walk (F19-SWAP-OVER-BUDGET; the
+/// time table is at the top of `publisher/deploy/mgmt/address_flow.go`).
+/// The number was not
 /// moved for it: it is a product promise pinned in three places and the
 /// spec supplement, and a "fast path" that quietly grew to 30 seconds
 /// would be an outage the operator was not warned about. What changed

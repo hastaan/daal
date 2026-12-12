@@ -797,6 +797,30 @@ type fakeBox struct {
 	// prove the request travelled over an address the box answers on.
 	bound   [][2]string
 	unbound [][2]string
+	// windows counts assign-fip's address-flow windows (l3AddressFlow);
+	// inWindow is every call made while one was open.
+	windows  int
+	inWindow []string
+}
+
+// seamBox is the l3Box an address-flow window hands assign-fip, routed
+// through the per-call seams so a test stubs one set of functions.
+type seamBox struct {
+	p        provider.Provider
+	rec      *provider.OperatorRecord
+	helperIP string
+}
+
+func (s seamBox) Capabilities(ctx context.Context) (*mgmt.BoxCapabilities, error) {
+	return l3BoxCapabilities(ctx, s.p, s.rec, s.helperIP)
+}
+
+func (s seamBox) Bind(ctx context.Context, priv ed25519.PrivateKey, controlIP, target net.IP) (*mgmt.BindAddressResp, error) {
+	return l3BindAddress(ctx, s.p, s.rec, priv, s.helperIP, controlIP, target)
+}
+
+func (s seamBox) Unbind(ctx context.Context, priv ed25519.PrivateKey, controlIP, target net.IP) (*mgmt.UnbindAddressResp, error) {
+	return l3UnbindAddress(ctx, s.p, s.rec, priv, s.helperIP, controlIP, target)
 }
 
 func newFakeBox() *fakeBox {
@@ -815,7 +839,14 @@ func newFakeBox() *fakeBox {
 // probe" is one assertion on one slice rather than two clocks.
 func withFakeBox(t *testing.T, b *fakeBox) *fakeBox {
 	t.Helper()
-	prevCaps, prevBind, prevUnbind, prevServes := l3BoxCapabilities, l3BindAddress, l3UnbindAddress, l3AddressServes
+	prevCaps, prevBind, prevUnbind, prevServes, prevFlow := l3BoxCapabilities, l3BindAddress, l3UnbindAddress, l3AddressServes, l3AddressFlow
+	l3AddressFlow = func(_ context.Context, p provider.Provider, rec *provider.OperatorRecord, helperIP string, fn func(l3Box) error) error {
+		b.windows++
+		from := len(b.calls)
+		err := fn(seamBox{p: p, rec: rec, helperIP: helperIP})
+		b.inWindow = append(b.inWindow, b.calls[from:]...)
+		return err
+	}
 	l3BoxCapabilities = func(_ context.Context, _ provider.Provider, _ *provider.OperatorRecord, _ string) (*mgmt.BoxCapabilities, error) {
 		b.calls = append(b.calls, "capabilities")
 		return b.caps, b.capsErr
@@ -841,7 +872,7 @@ func withFakeBox(t *testing.T, b *fakeBox) *fakeBox {
 		return nil
 	}
 	t.Cleanup(func() {
-		l3BoxCapabilities, l3BindAddress, l3UnbindAddress, l3AddressServes = prevCaps, prevBind, prevUnbind, prevServes
+		l3BoxCapabilities, l3BindAddress, l3UnbindAddress, l3AddressServes, l3AddressFlow = prevCaps, prevBind, prevUnbind, prevServes, prevFlow
 	})
 	return b
 }

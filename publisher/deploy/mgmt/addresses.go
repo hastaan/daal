@@ -158,6 +158,12 @@ type reachOpts struct {
 	// address flow (decisions.md, F19: a sealed standby stays unlinked
 	// for an operator inside Iran); health sets it unless "Check now".
 	skipStandby bool
+	// addressFlow: an address flow (assign-fip, bind, unbind, release,
+	// the standby add), which exists for the case where the in-use
+	// address is dead and may use every address of the box. The in-use
+	// address gets a short head start and a short fresh attempt instead
+	// of whole ones (headStart, freshAttempt; F19-SWAP-OVER-BUDGET).
+	addressFlow bool
 	// window is how long an address may take to answer before it is
 	// called dead (the firewall rule may apply late). Zero: the HTTP
 	// client's timeout.
@@ -208,6 +214,11 @@ func candidates(rec *provider.OperatorRecord, o reachOpts) []candidate {
 // defaultReach is the reach for every call that is not an address flow:
 // the standby stays quiet (decisions.md, F19).
 var defaultReach = reachOpts{skipStandby: true}
+
+// addressFlowReach is the reach of an address flow: every address of
+// the box may carry the call, the standby included, and a dead in-use
+// address costs a head start and a short fresh attempt.
+var addressFlowReach = reachOpts{addressFlow: true}
 
 // reachWindow: how long locate gives an address that times out. At
 // least the caller's own timeout, so a firewall rule that applies a few
@@ -281,74 +292,234 @@ func (c *Client) handshakeUntil(ctx context.Context, ip net.IP, port int, deadli
 	}
 }
 
-type probeResult struct {
-	i   int
-	err error
+// headStart is how long the in-use address is dialled alone before the
+// others are (F19-SWAP-OVER-BUDGET). A live in-use address answers well
+// inside it, so no other address is contacted. A people call keeps the
+// whole attempt (the shape the F19 review pinned); an address flow gives
+// it 0.3 of an attempt, because those flows exist for exactly the case
+// where it is dead, and the L3 one has a 15 s budget.
+func headStart(o reachOpts) time.Duration {
+	if o.addressFlow {
+		return locateTimeout * 3 / 10
+	}
+	return locateTimeout
 }
 
-// probeAll runs the pinned handshake on cands[from:] at once, each
-// until the deadline, and records the states. It returns the index of
-// the best answering address (lowest index), or -1.
+// freshAttempt bounds the one fresh attempt an address still without an
+// answer gets once another address answered. That answer proves the
+// firewall rule is in effect (one rule covers every address of the
+// server), so a fresh SYN reaches a live address at once; the attempt
+// only has to outlast a round trip or two and a lost SYN. People calls
+// and health keep a whole attempt; an address flow, which may carry its
+// call over any address of the box (the pin is checked on each), 0.3 of
+// one.
+func freshAttempt(o reachOpts) time.Duration {
+	if o.addressFlow && !o.full {
+		return locateTimeout * 3 / 10
+	}
+	return locateTimeout
+}
+
+// race runs the pinned handshakes of one locate over l.cands[from:] and
+// records the states. It returns the index of the best answering address
+// (lowest index), or -1 when none answered before the deadline.
 //
-// Not waitAll: it stops at the first address that answers. That
-// answer proves the firewall rule is in effect (one rule covers every
-// address of the server), so each address ranked above it that has not
-// answered gets one fresh attempt, and the best of those wins. A live
-// in-use address is never passed over because the rule was slow.
-func (c *Client) probeAll(ctx context.Context, port int, cands []candidate, states []AddressState, from int, waitAll bool, deadline time.Time) int {
-	n := len(cands) - from
-	if n <= 0 {
+// Not waitAll (a call): the in-use address (from 0) is dialled alone
+// for head; the others start when that runs out, or at once when it
+// failed for good (refused, wrong certificate). It keeps being dialled
+// meanwhile. From a later index (the provider's addresses, after
+// nothing on the record answered) every address starts at once.
+// beforeOthers runs just before the others start (the provider lookup
+// of a one-address record) and may add candidates.
+//
+// waitAll (health): every address at once, each until it has an answer
+// or a verdict. With a beforeOthers (a one-address record) the in-use
+// address still gets its head start first: the provider is asked only
+// when it has not answered by then, as before wave 8 (when it was asked
+// only after nothing answered), so a check of a live relay does not
+// call the provider or dial addresses the record does not name.
+//
+// In both, the first answer proves the firewall rule is in effect, so
+// each address still without an answer (not waitAll: each ranked above
+// the best) gets one fresh attempt, bounded by fresh, started at once
+// next to the one still running; its verdict is final. Before that
+// proof a timeout is tried again until the deadline (a rule that applies
+// late). A live in-use address is therefore not passed over because the
+// rule was slow, and a dead one costs head + an answer + fresh, not the
+// whole window.
+func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh time.Duration, beforeOthers func()) int {
+	if from >= len(l.cands) {
 		return -1
 	}
-	pctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ch := make(chan probeResult, n)
-	for i := from; i < len(cands); i++ {
-		go func(i int) {
-			ch <- probeResult{i: i, err: c.handshakeUntil(pctx, cands[i].ip, port, deadline)}
-		}(i)
+	rctx, cancel := context.WithCancel(ctx)
+	// Every handshake started here has ended when race returns: the
+	// cancel cuts the ones still running at once, and none is left
+	// behind reading the client after locate returned.
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	type result struct {
+		i     int
+		fresh bool
+		err   error
+	}
+	ch := make(chan result)
+	send := func(r result) {
+		select {
+		case ch <- r:
+		case <-rctx.Done():
+		}
+	}
+	type slot struct {
+		started, answered, origDone, freshOn, freshDone bool
+	}
+	slots := map[int]*slot{}
+	get := func(i int) *slot {
+		s := slots[i]
+		if s == nil {
+			s = &slot{}
+			slots[i] = s
+		}
+		return s
+	}
+	final := func(i int) bool {
+		s := get(i)
+		if s.answered {
+			return true
+		}
+		if s.freshOn {
+			return s.freshDone
+		}
+		return s.origDone
+	}
+	running := 0
+	launch := func(i int) {
+		get(i).started = true
+		running++
+		ip := l.cands[i].ip
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			send(result{i: i, err: l.c.handshakeUntil(rctx, ip, l.port, l.deadline)})
+		}()
+	}
+	launchFresh := func(i int) {
+		get(i).freshOn = true
+		running++
+		ip := l.cands[i].ip
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fctx, fcancel := context.WithTimeout(rctx, fresh)
+			defer fcancel()
+			send(result{i: i, fresh: true, err: l.c.pinnedHandshake(fctx, ip, l.port)})
+		}()
+	}
+	othersStarted := false
+	startOthers := func() {
+		othersStarted = true
+		if beforeOthers != nil {
+			beforeOthers()
+		}
+		for i := from + 1; i < len(l.cands); i++ {
+			launch(i)
+		}
+	}
+	var headC <-chan time.Time
+	if from > 0 || (waitAll && beforeOthers == nil) {
+		launch(from)
+		startOthers()
+	} else {
+		launch(from)
+		t := time.NewTimer(head)
+		defer t.Stop()
+		headC = t.C
 	}
 	best := -1
-	for k := 0; k < n; k++ {
-		r := <-ch
-		setMgmtState(&states[r.i], r.err)
-		if r.err == nil && (best == -1 || r.i < best) {
-			best = r.i
+	proof := false
+	done := func() bool {
+		if !waitAll && best == from {
+			return true
 		}
-		if !waitAll && best != -1 {
-			break
+		if waitAll {
+			for i := from; i < len(l.cands); i++ {
+				if !final(i) {
+					return running == 0
+				}
+			}
+			return true
 		}
+		if best > from {
+			for i := from; i < best; i++ {
+				if !final(i) {
+					return running == 0
+				}
+			}
+			return true
+		}
+		return othersStarted && running == 0
 	}
-	cancel()
-	if waitAll || best <= from {
-		return best
-	}
-	// The rule is in effect: one fresh try for each address above.
-	errs := make([]error, best-from)
-	tried := make([]bool, best-from)
-	var wg sync.WaitGroup
-	for j := from; j < best; j++ {
-		if states[j].Mgmt == AddrWrongServer {
-			continue
-		}
-		tried[j-from] = true
-		wg.Add(1)
-		go func(j int) {
-			defer wg.Done()
-			errs[j-from] = c.pinnedHandshake(ctx, cands[j].ip, port)
-		}(j)
-	}
-	wg.Wait()
-	for j := best - 1; j >= from; j-- {
-		if !tried[j-from] {
-			continue
-		}
-		setMgmtState(&states[j], errs[j-from])
-		if errs[j-from] == nil {
-			best = j
+	for !done() {
+		select {
+		case <-ctx.Done():
+			return best
+		case <-headC:
+			headC = nil
+			if !othersStarted {
+				startOthers()
+			}
+		case r := <-ch:
+			running--
+			// An address with a verdict keeps it, unless this is an
+			// answer: the attempt still running beside its fresh one
+			// can only add one.
+			wasFinal := final(r.i)
+			s := get(r.i)
+			if r.fresh {
+				s.freshDone = true
+			} else {
+				s.origDone = true
+			}
+			if s.answered || (wasFinal && r.err != nil) {
+				continue
+			}
+			setMgmtState(&l.states[r.i], r.err)
+			if r.err != nil {
+				if r.i == from && !othersStarted && final(r.i) {
+					// Failed for good before its head start ran out.
+					startOthers()
+				}
+				continue
+			}
+			s.answered = true
+			if best == -1 || r.i < best {
+				best = r.i
+			}
+			if proof {
+				continue
+			}
+			proof = true
+			for j := from; j < len(l.cands); j++ {
+				sj := get(j)
+				if j == r.i || !sj.started || final(j) || (!waitAll && j > best) {
+					continue
+				}
+				launchFresh(j)
+			}
 		}
 	}
 	return best
+}
+
+// locator is one locate's candidates, their states and its deadline.
+type locator struct {
+	c        *Client
+	port     int
+	cands    []candidate
+	states   []AddressState
+	deadline time.Time
 }
 
 func setMgmtState(s *AddressState, err error) {
@@ -388,67 +559,100 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 		}
 		return nil
 	}
-	deadline := time.Now().Add(c.reachWindow(o))
-	states := make([]AddressState, len(cands))
+	l := &locator{c: c, port: rec.MgmtPort, cands: cands, deadline: time.Now().Add(c.reachWindow(o))}
+	l.states = make([]AddressState, len(cands))
 	for i, cand := range cands {
-		states[i] = AddressState{IP: cand.ip.String(), Role: cand.role, Mgmt: AddrNotChecked}
+		l.states[i] = AddressState{IP: cand.ip.String(), Role: cand.role, Mgmt: AddrNotChecked}
+	}
+	// Health: the data port of every address is probed while the
+	// management port is (HEALTH-SLOW-DEAD: one after the other, a dead
+	// address cost both timeouts).
+	var data dataProbes
+	if o.full {
+		data.start(ctx, l.cands, 0)
 	}
 	looked := false
 	lookup := func() int {
 		looked = true
-		from := len(cands)
-		cands, states = c.addListed(ctx, prov, rec, o, cands, states)
+		from := len(l.cands)
+		l.cands, l.states = c.addListed(ctx, prov, rec, o, l.cands, l.states)
 		return from
 	}
-	best := -1
-	if o.full {
-		best = c.probeAll(ctx, rec.MgmtPort, cands, states, 0, true, deadline)
-	} else {
-		// The in-use address first and alone: when it answers, no
-		// other address is contacted.
-		err := c.pinnedHandshake(ctx, cands[0].ip, rec.MgmtPort)
-		setMgmtState(&states[0], err)
-		if err == nil {
-			best = 0
-		} else {
-			if len(cands) == 1 && !o.only {
-				// Nothing else on the record: ask the provider now
-				// rather than after the window.
-				lookup()
-			}
-			// Every address at once, the in-use one again when it only
-			// timed out (the rule may have been late), each until the
-			// deadline.
-			from := 1
-			if mayBeLateWindow(err) {
-				from = 0
-			}
-			best = c.probeAll(ctx, rec.MgmtPort, cands, states, from, false, deadline)
-		}
+	var beforeOthers func()
+	if len(cands) == 1 && !o.only {
+		// Nothing else on the record: ask the provider as soon as the
+		// in-use address has had its head start without an answer
+		// (health too), rather than after the window. When it answers
+		// in time, the provider is not asked.
+		beforeOthers = func() { lookup() }
 	}
+	fresh := freshAttempt(o)
+	best := l.race(ctx, 0, o.full, headStart(o), fresh, beforeOthers)
 	// Nothing on the record answered: ask the hosting company which
 	// addresses it routes to the server, and try the new ones.
 	if best == -1 && !looked && !o.only {
-		if from := lookup(); from < len(cands) {
-			best = c.probeAll(ctx, rec.MgmtPort, cands, states, from, o.full, deadline)
+		if from := lookup(); from < len(l.cands) {
+			best = l.race(ctx, from, o.full, 0, fresh, nil)
 		}
 	}
-	c.states = states
 	if o.full {
-		probeDataAll(ctx, cands, states)
+		n := data.n
+		data.start(ctx, l.cands, n)
+		data.merge(l.states)
 	}
+	c.states = l.states
 	if best >= 0 {
-		c.route = cands[best].ip
+		c.route = l.cands[best].ip
 		return nil
 	}
 	// Something answered with another certificate and nothing proved
 	// the pin: that is a refusal, as before, not "unreachable".
-	for _, st := range states {
+	for _, st := range l.states {
 		if st.Mgmt == AddrWrongServer {
 			return fmt.Errorf("%w (at %s)", ErrFingerprintMismatch, st.IP)
 		}
 	}
-	return c.classifyUnreached(ctx, cands, states, nil)
+	return c.classifyUnreached(ctx, l.cands, l.states, nil)
+}
+
+// dataProbes runs the data-port probes of a health check in the
+// background; merge waits for them and writes Data.
+type dataProbes struct {
+	n   int
+	wg  sync.WaitGroup
+	mu  sync.Mutex
+	got map[int]string
+}
+
+func (d *dataProbes) start(ctx context.Context, cands []candidate, from int) {
+	if d.got == nil {
+		d.got = map[int]string{}
+	}
+	for i := from; i < len(cands); i++ {
+		d.wg.Add(1)
+		go func(i int, ip net.IP) {
+			defer d.wg.Done()
+			st := AddrNoAnswer
+			if probeData(ctx, ip) == nil {
+				st = AddrAnswers
+			}
+			d.mu.Lock()
+			d.got[i] = st
+			d.mu.Unlock()
+		}(i, cands[i].ip)
+	}
+	if len(cands) > d.n {
+		d.n = len(cands)
+	}
+}
+
+func (d *dataProbes) merge(states []AddressState) {
+	d.wg.Wait()
+	for i, st := range d.got {
+		if i < len(states) {
+			states[i].Data = st
+		}
+	}
 }
 
 // needsLookup: a one-address record that names a reserved address but
@@ -502,23 +706,6 @@ func (c *Client) addListed(ctx context.Context, prov provider.Provider, rec *pro
 		}
 	}
 	return cands, states
-}
-
-// probeDataAll fills Data for every address at once.
-func probeDataAll(ctx context.Context, cands []candidate, states []AddressState) {
-	var wg sync.WaitGroup
-	for i := range cands {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			if probeData(ctx, cands[i].ip) == nil {
-				states[i].Data = AddrAnswers
-			} else {
-				states[i].Data = AddrNoAnswer
-			}
-		}(i)
-	}
-	wg.Wait()
 }
 
 // classifyUnreached probes the data port of every address that did not
