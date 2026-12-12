@@ -51,7 +51,10 @@ export interface ActionOutcome {
      *  still two results (the toast re-announces). */
     seq: number;
     key: string;
-    kind: 'ok' | 'fail';
+    /** 'warn': it ran, and what it found is not good news (a compare
+     *  that found differences). Never the green tick; stays until
+     *  dismissed, like a failure. */
+    kind: 'ok' | 'warn' | 'fail';
     /** Plain words. Never a raw error. */
     message: string;
     /** The untranslated error, shown only behind "Details". */
@@ -69,6 +72,9 @@ export interface RunOptions<T> {
      *  a path, a count…). Return null to say nothing — only for actions
      *  whose success opens its own result screen. */
     ok?: string | null | ((value: T) => string | null);
+    /** It ran but what it found needs attention: return the line to
+     *  show it amber, never green; null to fall through to `ok`. */
+    warn?: (value: T) => string | null;
     /** What did not happen, as a full sentence: "The file was not
      *  saved." The reason is appended by the explainer. */
     fail: string;
@@ -108,7 +114,7 @@ export class ActionController {
 
     /** Report a result that did not come from `run` (a sheet that has
      *  its own busy state, say). */
-    report = (key: string, kind: 'ok' | 'fail', message: string, detail?: string): void => {
+    report = (key: string, kind: 'ok' | 'warn' | 'fail', message: string, detail?: string): void => {
         this.set({
             ...this.state,
             outcome: { seq: ++this.seq, key, kind, message, detail },
@@ -126,11 +132,12 @@ export class ActionController {
         this.set({ busy: key, outcome: null });
         try {
             const value = await fn();
-            const said = typeof opts.ok === 'function' ? opts.ok(value) : opts.ok;
+            const warned = opts.warn ? opts.warn(value) : null;
+            const said = warned ?? (typeof opts.ok === 'function' ? opts.ok(value) : opts.ok);
             this.set({
                 busy: null,
                 outcome: said
-                    ? { seq: ++this.seq, key, kind: 'ok', message: said }
+                    ? { seq: ++this.seq, key, kind: warned ? 'warn' : 'ok', message: said }
                     : null,
             });
             return { ran: true, ok: true, value };
@@ -242,13 +249,14 @@ export function ActionToast({
         phone = true;
     }
     const failed = outcome.kind === 'fail';
+    const warned = outcome.kind === 'warn';
     return (
         <div
             // `alert` interrupts a screen reader, `status` waits its
             // turn — a failure is worth interrupting for.
             role={failed ? 'alert' : 'status'}
             data-kind={outcome.kind}
-            data-toast={failed ? 'bad' : 'good'}
+            data-toast={failed ? 'bad' : warned ? 'warn' : 'good'}
             key={outcome.seq}
             style={{
                 position: 'fixed',
@@ -264,7 +272,7 @@ export function ActionToast({
                 paddingInlineStart: 14,
                 paddingInlineEnd: 4,
                 background: 'var(--surface-2)',
-                border: `1px solid ${failed ? 'var(--red)' : 'var(--line)'}`,
+                border: `1px solid ${failed ? 'var(--red)' : warned ? 'var(--amber)' : 'var(--line)'}`,
                 borderRadius: 'var(--r-tile)',
                 boxShadow: 'var(--shadow-md)',
                 color: 'var(--fg)',
@@ -272,7 +280,7 @@ export function ActionToast({
             }}
         >
             <span style={{ display: 'inline-flex', paddingBlockStart: 12 }}>
-                <StateIcon state={failed ? 'bad' : 'ok'} size={20} />
+                <StateIcon state={failed ? 'bad' : warned ? 'warn' : 'ok'} size={20} />
             </span>
             <div style={{ flex: 1, minWidth: 0, display: 'grid', gap: 2, paddingBlock: 10 }}>
                 <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.45 }}>{outcome.message}</div>

@@ -352,7 +352,16 @@ export function AddressSwap({
   const fipField = (
     <Input
       value={fipId}
-      onChange={(e) => setFipId(e.target.value)}
+      onChange={(e) => {
+        setFipId(e.target.value);
+        // A refusal about the id typed is about that id: once the field
+        // changes it no longer applies (walk 2026-12-12: the red line
+        // stayed after the field was cleared).
+        if (errRaw && fieldFailure(errRaw.e)) {
+          setErr(null);
+          setErrRaw(null);
+        }
+      }}
       style={{ fontFamily: "var(--font-mono)" }}
     />
   );
@@ -507,7 +516,12 @@ export function AddressSwap({
                                     rents an address (floor 2). Not repeated
                                     after a failure whose lines already say
                                     the money at stake (L11, PV-10). */}
-                {canReserve && !failMoney && !noRetry && (
+                {costLineShown({
+                  canReserve,
+                  fipId,
+                  failMoney,
+                  noRetry,
+                }) && (
                   <div style={BODY} data-testid="address-cost">
                     {t("pub.danger.address.confirm.cost")}
                   </div>
@@ -689,6 +703,14 @@ export function sheetFailure(
   const code = classifyPublisherError(e);
   if (code === "E_ADDRESS_MOVE_UNDONE" || code === "E_ROTATION_NOT_RECORDED")
     return p;
+  // The wizard refused the id of the address the relay is on, before
+  // anything was rented: the field's own line, not "not changed".
+  if (SAME_ADDRESS_REFUSAL.test(rawErrorText(e)))
+    return {
+      lines: [t("pub.danger.address.field.fip_same")],
+      fold: [],
+      raw: p.raw,
+    };
   const key = failureKey(e);
   if (key !== "pub.fail.generic" && key !== "pub.fail.unreachable") return p;
   return {
@@ -701,6 +723,34 @@ export function sheetFailure(
     fold: key === "pub.fail.unreachable" ? [t(key), ...p.fold] : p.fold,
     raw: p.raw,
   };
+}
+
+/** The wizard's refusal of the id the relay is already on (commands.rs
+ *  `rotate_execute`, uncoded). */
+const SAME_ADDRESS_REFUSAL = /this relay is already on floating IP/i;
+
+/** A refusal about the address id typed: it stops applying once the
+ *  field changes. */
+export function fieldFailure(e: unknown): boolean {
+  return (
+    classifyPublisherError(e) === "E_ADDRESS_IS_KEPT" ||
+    SAME_ADDRESS_REFUSAL.test(rawErrorText(e))
+  );
+}
+
+/** "A new address costs money every month." only where the press rents
+ *  one: Daal can rent and the id field is empty (walk 2026-12-12: not
+ *  with an id typed). That holds on a failure sheet too: its button is
+ *  the retry, and with the field empty a retry rents (review C-safety-7,
+ *  floor 2, PV-10). Not where the button is gone (noRetry), nor where
+ *  the failure's own lines already say the money (failMoney). */
+export function costLineShown(o: {
+  canReserve: boolean;
+  fipId: string;
+  failMoney: boolean;
+  noRetry: boolean;
+}): boolean {
+  return o.canReserve && o.fipId.trim() === "" && !o.failMoney && !o.noRetry;
 }
 
 /** Whether the lines of a failed press already say the money at stake:

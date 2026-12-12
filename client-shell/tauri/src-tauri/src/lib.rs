@@ -3177,7 +3177,7 @@ fn wizard_recipient_list(
 fn wizard_recipient_list_remote(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
-) -> Result<Vec<String>, String> {
+) -> Result<daal_wizard::recipient_book::RosterCompare, String> {
     cmdlog::logged("wizard_recipient_list_remote", || {
     daal_wizard::recipient_book::recipient_list_remote(&wstate.0, operator_id)
         .map_err(|e| e.to_string())

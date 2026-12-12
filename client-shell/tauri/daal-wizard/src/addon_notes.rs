@@ -1720,6 +1720,39 @@ pub(crate) fn ready_gittag_detail(ctx: &WizardCtx, op: i64) -> Option<NotesDetai
         .map(|r| detail_of(&r))
 }
 
+/// Whether the relay's GitHub note can tell this person's app a new
+/// address: the switch is on, its last write went through and carried a
+/// document, the last signing did not fail, phones still find it (this
+/// week's note or last week's), and the person is not among the people
+/// who had a file before it went on and have not had one since
+/// (`before_fps`). The caller checks that their file carries an update
+/// secret. The sheets ask the same facts (`noteCover`, client-ui): when
+/// they fall back to "needs a new file", so does the row (review
+/// C-safety-5).
+pub(crate) fn note_reaches_person(ctx: &WizardCtx, op: i64, fp: &str) -> bool {
+    let Some(d) = ready_gittag_detail(ctx, op) else {
+        return false;
+    };
+    if !note_carries_now(&d, (ctx.clock)()) {
+        return false;
+    }
+    match &d.before_fps {
+        Some(list) => !list.iter().any(|v| v == fp),
+        // A row from before the list: only "nobody before" is sure.
+        None => d.people_before <= 0,
+    }
+}
+
+/// The last note can repair a file now: `noteCover`'s facts (client-ui
+/// noteCover.ts). A row with no epoch is "cannot tell": no.
+pub(crate) fn note_carries_now(d: &NotesDetail, now: i64) -> bool {
+    d.last_error.is_empty()
+        && d.carried_document
+        && d.sign_code.is_empty()
+        && d.epoch > 0
+        && epoch_at(now).saturating_sub(d.epoch) <= 1
+}
+
 /// The code of the last note-document signing kept on a switch's row.
 pub(crate) fn sign_code_of(row: &AddonRow) -> String {
     detail_of(row).sign_code

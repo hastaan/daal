@@ -89,6 +89,23 @@ export interface RecipientSummary {
     /** FRP-14 Layer 3b.5: absolute path to the per-recipient
      *  `.sbpx` envelope, or empty string when not yet produced. */
     sbpx_path: string;
+    /** PERSON-READY-AFTER-CHANGE: their file on this phone names an
+     *  address or disguise the relay has left and cannot learn the new
+     *  one: they need a new file. Absent from an older shell. */
+    file_behind?: boolean;
+}
+
+/** F10: "Compare the list with the relay", by relay name (`r<n>`).
+ *  Mirrors `recipient_book::RosterCompare`. */
+export interface RosterCompare {
+    /** Live here, not let in by the relay (`r0`: the file for everyone). */
+    only_here: string[];
+    /** Let in by the relay, no live person here (never `r0`). */
+    only_relay: string[];
+    /** The part of `only_relay` removed on this phone. */
+    removed_on_relay: string[];
+    /** The relay has the everyone-file user. Not a person. */
+    everyone_on_relay: boolean;
 }
 
 /**
@@ -2013,7 +2030,7 @@ export const Wizard = {
             operatorId: operator_id,
         }),
     recipientListRemote: (operator_id: number) =>
-        invoke<string[]>('wizard_recipient_list_remote', {
+        invoke<RosterCompare>('wizard_recipient_list_remote', {
             operatorId: operator_id,
         }),
     // Hard-remove an already-revoked recipient from the local roster.
