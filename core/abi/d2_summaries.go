@@ -721,7 +721,12 @@ func PanicWipe() error {
 	if c != nil {
 		stateDir = c.stateDir
 	}
-	if stateDir != "" && stateDirIsOurs(stateDir) {
+	// Whoever wrote the marker clears it. The shell writes it first
+	// (daal-desktop-core wipe.rs) and still has steps after this call
+	// (earlier copies of the state beside it); clearing its marker here
+	// would leave a process killed in between with nothing to finish.
+	hadMarker := stateDir != "" && wipePending(stateDir)
+	if stateDir != "" && stateDirIsOurs(stateDir) && !hadMarker {
 		if err := writeWipeMarker(stateDir); err != nil {
 			// Not a reason to stop: the wipe itself matters more than
 			// the note that it is under way.
@@ -737,6 +742,9 @@ func PanicWipe() error {
 	// Sanity: never wipe a directory that doesn't look like ours.
 	if err := removeStateDir(stateDir); err != nil {
 		return err
+	}
+	if hadMarker {
+		return nil
 	}
 	if err := clearWipeMarker(stateDir); err != nil {
 		// The state is gone; the next Init wipes an empty directory.

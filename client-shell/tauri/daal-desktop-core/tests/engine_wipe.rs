@@ -184,8 +184,15 @@ fn a_wipe_survives_late_teardown_calls_and_lands_on_a_fresh_engine() {
         &dir,
         || order.borrow_mut().push("stop_vpn"),
         || order.borrow_mut().push("forget"),
-        || engine.panic_wipe().map_err(|e| e.to_string()),
         || {
+            let r = engine.panic_wipe().map_err(|e| e.to_string());
+            // The shell still has steps (earlier copies beside the
+            // state): the engine leaves the marker the shell wrote.
+            assert!(wipe::is_pending(&dir), "the engine cleared the shell's marker before the shell had finished");
+            r
+        },
+        || {
+            assert!(!wipe::is_pending(&dir), "the shell clears its marker before the restart");
             let r = cell.ensure(|| unreachable!(), |_| unreachable!());
             assert_eq!(boot_code(&r), 0, "the restart starts a fresh engine");
         },

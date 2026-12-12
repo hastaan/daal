@@ -55,6 +55,42 @@ pub fn marker_path(state_dir: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The webview's half of a wipe (its localStorage, client-ui
+/// `lib/localTraces.ts`) has a marker of its own beside the state:
+/// `<state_dir>.webview-wipe-pending`. A WebView commits localStorage
+/// some seconds after a write, so a page that cleared it and was killed
+/// at once (a person who erases and swipes Daal away) may come back with
+/// the old values. The shell never clears this marker itself: the page
+/// clears its storage at every start while it is there and tells the
+/// shell (`wipe_webview_done`) only once that clear has had time to
+/// reach the disk. It works across processes (a VPN-service-only process
+/// that finished a cut-off wipe leaves it for the next page) and says
+/// nothing but that a wipe happened.
+pub const WEBVIEW_MARKER_SUFFIX: &str = ".webview-wipe-pending";
+
+/// Where the webview's marker for `state_dir` lives.
+pub fn webview_marker_path(state_dir: &Path) -> PathBuf {
+    let p = marker_path(state_dir);
+    let s = p.to_string_lossy();
+    PathBuf::from(format!("{}{}", &s[..s.len() - MARKER_SUFFIX.len()], WEBVIEW_MARKER_SUFFIX))
+}
+
+/// Notes that the webview still has to clear its half.
+pub fn mark_webview_pending(state_dir: &Path) -> io::Result<()> {
+    write_durably(&webview_marker_path(state_dir))
+}
+
+/// Whether the webview still has to clear its half of a wipe.
+pub fn webview_pending(state_dir: &Path) -> bool {
+    fs::symlink_metadata(webview_marker_path(state_dir)).is_ok()
+}
+
+/// The page has cleared its half, and the clear has had time to reach
+/// its storage.
+pub fn clear_webview_pending(state_dir: &Path) -> io::Result<()> {
+    remove_marker(&webview_marker_path(state_dir))
+}
+
 /// The one sanity rule: never delete a directory whose path does not
 /// say "daal" (the engine keeps the same rule).
 pub fn state_dir_is_ours(state_dir: &Path) -> bool {
@@ -63,16 +99,19 @@ pub fn state_dir_is_ours(state_dir: &Path) -> bool {
 
 /// Writes the marker and makes it durable (file and directory entry).
 pub fn mark_pending(state_dir: &Path) -> io::Result<()> {
+    write_durably(&marker_path(state_dir))
+}
+
+fn write_durably(p: &Path) -> io::Result<()> {
     use std::io::Write as _;
-    let p = marker_path(state_dir);
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).open(&p)?;
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).open(p)?;
     f.write_all(MARKER_BODY.as_bytes())?;
     f.sync_all()?;
     drop(f);
-    sync_parent(&p);
+    sync_parent(p);
     Ok(())
 }
 
@@ -83,13 +122,16 @@ pub fn is_pending(state_dir: &Path) -> bool {
 
 /// Removes the marker (absent is fine). Only once the state is gone.
 pub fn clear_pending(state_dir: &Path) -> io::Result<()> {
-    let p = marker_path(state_dir);
-    match fs::remove_file(&p) {
+    remove_marker(&marker_path(state_dir))
+}
+
+fn remove_marker(p: &Path) -> io::Result<()> {
+    match fs::remove_file(p) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    sync_parent(&p);
+    sync_parent(p);
     Ok(())
 }
 
@@ -174,13 +216,16 @@ impl Outcome {
 
 /// A panic wipe, in its order:
 ///
-/// 1. the marker;
+/// 1. the marker, and the webview's marker ([`WEBVIEW_MARKER_SUFFIX`],
+///    left for the page to clear);
 /// 2. `stop_vpn` — the platform stops the tunnel and waits (bounded) for
 ///    its teardown, so nothing calls into the engine while it is wiped;
 /// 3. `forget_secrets` — the shell's keys, custody blobs, staging and
 ///    journals (best effort, as before);
 /// 4. `engine_wipe` — the engine shuts down and removes the state;
-/// 5. the state directory removed by the shell as well;
+///    the marker is written again after it (the shell's own steps are
+///    not over);
+/// 5. the state directory and its earlier copies removed by the shell;
 /// 6. only if the state is gone: the marker removed, then `restart`.
 ///
 /// Every step runs whatever the one before it answered.
@@ -199,6 +244,9 @@ pub fn run(
             false
         }
     };
+    if let Err(e) = mark_webview_pending(state_dir) {
+        log::warn!("panic_wipe: the webview's wipe marker could not be written: {}", e.kind());
+    }
     stop_vpn();
     forget_secrets();
     let engine_ok = match engine_wipe() {
@@ -208,6 +256,15 @@ pub fn run(
             false
         }
     };
+    // The shell's steps are not over: whatever the engine did with the
+    // marker (an older engine clears it as soon as its own directory is
+    // gone), it stands again until the earlier copies beside the state
+    // are gone too.
+    if marked {
+        if let Err(e) = mark_pending(state_dir) {
+            log::warn!("panic_wipe: the wipe marker could not be written again: {}", e.kind());
+        }
+    }
     remove_all_state(state_dir);
     let state_gone = !state_dir.exists() && superseded_siblings(state_dir).is_empty();
     let mut restarted = false;
@@ -244,6 +301,11 @@ pub fn finish_pending(state_dir: &Path, forget_secrets: impl FnOnce()) -> AtStar
         return AtStart::Nothing;
     }
     log::warn!("an interrupted wipe was found; finishing it before anything is loaded");
+    // The page clears its half at its next start, whichever process
+    // finishes this one.
+    if let Err(e) = mark_webview_pending(state_dir) {
+        log::warn!("the webview's wipe marker could not be written: {}", e.kind());
+    }
     forget_secrets();
     remove_all_state(state_dir);
     if state_dir.exists() || !superseded_siblings(state_dir).is_empty() {
@@ -313,6 +375,68 @@ mod tests {
         assert_eq!(out, Outcome { state_gone: true, engine_ok: true, marked: true, restarted: true });
         assert!(out.result().is_ok());
         assert!(!is_pending(&d));
+        // The webview's half is the page's to clear, not the shell's.
+        assert!(webview_pending(&d));
+        assert_eq!(webview_marker_path(&d), t.path().join("daal.webview-wipe-pending"));
+        assert_eq!(fs::read_to_string(webview_marker_path(&d)).unwrap(), MARKER_BODY);
+        clear_webview_pending(&d).unwrap();
+        assert!(!webview_pending(&d), "a second read after the page's answer must say nothing is pending");
+        clear_webview_pending(&d).unwrap();
+    }
+
+    /// The engine's wipe removed the state AND the marker (an engine
+    /// that clears what it finds), and an earlier copy of the state
+    /// beside it cannot be removed: the marker stands, so the next start
+    /// finishes the wipe (review A-safety-3).
+    #[cfg(unix)]
+    #[test]
+    fn the_marker_stands_until_the_shells_own_steps_are_done() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let d = state(&t);
+        let old = t.path().join("daal.superseded-1764000000");
+        let inner = old.join("inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("wizard.db"), b"older servers").unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).unwrap();
+        if fs::remove_file(inner.join("wizard.db")).is_ok() {
+            // Running as a user the permission does not stop (root).
+            return;
+        }
+        let out = run(
+            &d,
+            || {},
+            || {},
+            || {
+                fs::remove_dir_all(&d).map_err(|e| e.to_string())?;
+                clear_pending(&d).map_err(|e| e.to_string())
+            },
+            || panic!("nothing restarts while an earlier copy is left"),
+        );
+        let still_pending = is_pending(&d);
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!out.state_gone && !out.restarted);
+        assert!(out.result().is_err());
+        assert!(still_pending, "the marker was gone while an earlier copy of the state survived");
+        // The next start finishes it.
+        assert_eq!(finish_pending(&d, || {}), AtStart::Finished);
+        assert!(!old.exists());
+    }
+
+    /// A cut-off wipe finished at start leaves the webview's marker for
+    /// the page, even when the wipe that was cut off never wrote it.
+    #[test]
+    fn a_wipe_finished_at_start_leaves_the_page_its_half() {
+        let t = tempfile::tempdir().unwrap();
+        let d = state(&t);
+        mark_pending(&d).unwrap();
+        assert!(!webview_pending(&d));
+        assert_eq!(finish_pending(&d, || {}), AtStart::Finished);
+        assert!(webview_pending(&d));
+        // Nothing pending: nothing written.
+        clear_webview_pending(&d).unwrap();
+        assert_eq!(finish_pending(&d, || {}), AtStart::Nothing);
+        assert!(!webview_pending(&d));
     }
 
     /// An earlier copy of the state kept beside it by an update goes too;

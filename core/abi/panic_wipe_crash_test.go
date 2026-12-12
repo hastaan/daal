@@ -224,6 +224,27 @@ func TestPanicWipe_MarkerFirstAndLast(t *testing.T) {
 	}
 }
 
+// The shell writes the marker before its own steps and has more after
+// the engine's wipe (earlier copies of the state beside it): the engine
+// removes the state but leaves a marker it did not write, so a process
+// killed between the two still finishes at the next start.
+func TestPanicWipe_AMarkerTheShellWroteOutlivesTheEnginesWipe(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "daal")
+	newAutoRigIn(t, dir, autoFourRoutes)
+	if err := writeWipeMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := PanicWipe(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("state after the wipe: %v", err)
+	}
+	if !wipePending(dir) {
+		t.Fatal("the engine cleared the shell's marker before the shell had finished")
+	}
+}
+
 // A wipe cut off after its marker (the process died, as on the Sony):
 // the next Init finishes it before anything is opened, so nothing of
 // the old state is loaded, and the marker goes last.
