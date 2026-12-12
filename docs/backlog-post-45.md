@@ -4473,3 +4473,90 @@ been seen on a phone. The Kotlin and src-tauri parts are proven only by
 - Shared `CARGO_TARGET_DIR` across worktrees can run a stale test binary
   built from another worktree; touch the crate's sources in the same
   `heavy.sh` call as `cargo test`.
+
+### Wave 8 re-walk (2026-12-12, APK 0.3.0-df6cb7e, relay RT-W8)
+
+Throwaway relay RT-W8 (relay-v1.7.1, fsn1) rented from the publisher
+phone, Sony as the recipient. Relay deleted from the app afterwards
+("Delete the server too"); Hetzner read back empty (servers, floating and
+primary IPs, firewalls, SSH keys, volumes, load balancers, networks,
+placement groups, certificates all 0).
+
+**Passed**
+- W7-1 (P0 PANIC-WIPE-CRASH): erase while connected wipes everything, no
+  crash, lands on Home, no red card.
+- W8-A2: erase while disconnected and with the VPN never started, both
+  quick.
+- W8-A3: a new file connects (0.2 s) in the same app session as the wipe.
+- W8-A1: after a force-stop during the erase the next start was clean, but
+  the kill landed after the wipe had finished both times; the marker path
+  (finish a cut-off wipe at start) is proven only by the unit and e2e
+  tests.
+- W8-B1: Change the address with the in-use address alive, about 10 s from
+  tap to "Address changed"; the new address answers 443/8444/8445.
+- W7-2 (F19, the key number): in-use address unassigned at Hetzner, Change
+  the address took about 11.5 s from tap to "Address changed" (budget 15 s,
+  no over_budget). The new address answers on all three ports; the dead
+  address was given back by itself; Hetzner afterwards held only the
+  standby and the new address. One daal-eph window during the change.
+- W8-B2: Check now with a dead in-use address settled in about 12 s:
+  "Address … does not answer.", server and relay ticked, the three ways
+  "no answer".
+- W8-C2: after the change every person row showed amber "Needs a new file";
+  tapping it opened Give a new file and the row turned Ready. After Switch
+  to standby, rows added after the standby was on stayed Ready.
+- W8-C3: all working: "The relay answers from this phone."; dead in-use
+  address: "Address … does not answer. Switch to standby first."
+- W8-C4: after Change the address then Switch to standby, the relay page
+  and the Relays list both showed "Old address … still answers and costs
+  money." with Give it back anyway.
+- W8-B3 step 2 (give back): with the in-use address dead, Give it back
+  anyway on the old address said "Given back." and the address was gone at
+  Hetzner about 13 s after the tap. Standby add with the address alive
+  worked when the relay was made.
+- W8-C5: typing an ID hides the cost line. The delete sheet with a standby
+  and a kept address lists both and says "Write these addresses down.";
+  "Delete the server too" lists both as also given back.
+- W8-A5: after the relay was deleted, Connect on the Sony tried all three
+  ways and was cancelled; the file card says "Worked before" and no way row
+  is green. (Note: the card already says "Worked before" right after a
+  normal Disconnect with the relay alive; the signal bars stay green.)
+
+**New finding: STANDBY-ID-AS-NEW (P2)**
+Change the address, Details, Address ID = the relay's own standby id.
+- The helper accepts it as the new address; bind-and-sign refuses ("the
+  standby is the address recipients already dial"); the undo tries to give
+  it back and the release guard refuses (E_ADDRESS_IN_USE). Hetzner is
+  unchanged throughout, so nothing is lost.
+- But the sheet says "Address not changed" with the red line "New address
+  … still costs money. Remove it at your hosting company.", which tells the
+  owner to delete their standby. The raw text also says "the record no
+  longer names it", which is false.
+- The relay page then shows "Unused address <standby> costs money. [Give
+  it back]" (a `leaked_new` kept entry). Give it back is refused by the
+  helper and the card turns to "… Kept. Your relay uses it."; the line went
+  away after the page was reopened.
+- Fix: refuse the standby id and the standby address up front in
+  `rotate_execute`, as a field refusal like SAME_ADDRESS_REFUSAL; never
+  write a kept entry for an id the release refused as the standby.
+- Because the standby took this path, W8-C5 step 1 (a real kept ID: the
+  red line clears when the field is cleared) is still not proven on a
+  phone.
+
+**Small notes**
+- W8-C4: "Give each person a new file first." also shows when no file
+  names the old address; it could be skipped then.
+- After a change the Help card said "Daal found no record of a failed
+  connection." (true, but not useful right after a move).
+- Besides the one daal-eph window during a change, one or two short
+  windows opened as the result showed (likely the page's health check);
+  all were gone within about 3 s.
+
+**Not run on this walk**
+W7-3 (Compare), W8-A4 (cold code wording), the W8-B1 undo path, the W8-B3
+standby switch with the in-use address dead (the switch was done with the
+address alive), W8-C2 step 4 (a pack with refresh addresses).
+
+**Owner decisions still open**: "Switch to standby first." with no rung
+(seen on the phone now), and the cost line on a cleanly undone "Address
+not changed" sheet.
