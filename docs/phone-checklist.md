@@ -91,10 +91,10 @@ list of files and their ways to connect.
 | R13 (P2) | Disconnect | "Connect" within a second. | 2026-11 (truth wave) |
 | R14 | On "Files", the file's card: "Connect with this file" | Connects; the home screen says why this way was used, for example "The first way Daal tried worked" or "{family} did not get through here, so Daal used this one". | not recorded |
 | R15 | Switch between every way of the file, one after another, from "Files" | Each one connects, or says in words why not. | 2026-11 (truth wave, four routes) |
-| R16 (P5) | Switch the server OFF in the console. Tap Connect | "Checking the connection…", then within about 8 seconds "This way did not work. Try another one.". No freeze. Not a bare "Connect" with no reason. | not recorded |
-| R17 (P6) | Right away, Connect again on the same way, from "Files" | "This way failed a moment ago. Try again in a few minutes." | not recorded |
-| R18 (P7) | After 5 minutes, Connect, and tap the button again while it says "Checking the connection…" | The button reads "Cancel"; the check stops at once, no freeze, no error left behind. | not recorded |
-| R19 (P8) | Server ON, wait a minute, connect. Then switch the server OFF while connected | Within about a minute "Reconnecting…" ("Connection lost"). "Disconnect" stops the retrying. | not recorded |
+| R16 (P5) | Switch the server OFF in the console. Tap Connect | "Connecting…" with the way being tried, then a red "Couldn't connect" with a reason in words ("If other apps work, ask for a new file."). No freeze. Not a bare "Connect" with no reason. Today this takes about 90 s (every way, then the standby); the try counter must not count past its own total. | 2026-12-12 (W9 home): no freeze, honest end, but 92 s and the counter said "of 7" for 11 tries |
+| R17 (P6) | Right away, from "Files", "Connect with this file" | A new pass over the file's ways starts (the old per-way "failed a moment ago" refusal is gone); it ends the same way as R16. After an all-ways failure with a cool-down: "Try again in about 3 min." | 2026-12-12 (W9 home): new pass, as described |
+| R18 (P7) | Connect, and tap the button again while it says "Connecting…" | The button reads "Cancel"; the check stops at once, no freeze, no error left behind. | 2026-12-12 (W9 home): stopped in 0.4 s, tunnel released |
+| R19 (P8) | Server ON, wait a minute, connect. Then switch the server OFF while connected | Within about a minute "Reconnecting…" ("Connection lost"). "Disconnect" stops the retrying. | 2026-12-12 (W9 home): FAIL, noticed only at the 3-min liveness check, and the screen said "Connecting… · 4 of 5", not "Reconnecting…" (DEAD-RELAY-3MIN, FALLOVER-SAYS-CONNECTING); Cancel stopped the retrying |
 | R20 (P18) | Whenever a connect ends with "The network is too slow right now." or "The server has no internet. Tell whoever sent your file." | The main button tries the SAME way again. Cannot be forced; tick it if it happens. | not recorded |
 | R21 (P17) | Import the same person's file made BEFORE a disguise change (R33), or a file missing some ways | Either "File added" with the list "Some ways to connect are not in this file", each line in plain words, or a plain refusal. Never raw text from inside the file, never a code. Write down what you saw. | not recorded |
 | R22 (P19) | The whole session | No freeze; Android never offered "Close app / Wait". | |
@@ -122,8 +122,8 @@ matter on a phone that still holds such a file. Skip them unless it does.
 | R30 | The Sony connects on the Cloudflare way only (pick it on "Files") | "Connected"; a website opens. | not recorded |
 | R31 (P14) | Add a second person, then remove them | Both finish; no message containing `401` or `unauthorized`. | not recorded |
 | R32 | Make a backup on the Samsung ("Make a backup"). On the Sony, before it is wiped for a publisher test: "Restore from a backup", the file and the 12 words | The Sony lists the same relays and people. Its relay page "Check now" shows the badge "Working". No relay page on the Sony shows "Your check words changed" (W-1). Then wipe the Sony's Daal (the backup holds the keys to the family's relays; never leave it restored on a test phone). | not recorded |
-| R33 (P15) | Danger zone, "Change the disguise", "Change", then "Change disguise" | It finishes; the result says in words who needs a new file. R12 still passes with the file already held, on another way. | not recorded |
-| R34 (P16) | After R33, give a new file, import it, connect on naive | "Connected" (the certificate followed the new disguise). | not recorded |
+| R33 (P15) | Danger zone, "Change the disguise", "Change", then "Change disguise" | It finishes; the result says in words who needs a new file. R12 still passes with the file already held, on another way. | 2026-12-12 (W9 home): pass on the 2nd try; the 1st, under a minute after a power-on, failed with E_HELPER_IP_STALE (MGMT-LATE-AFTER-BOOT) |
+| R34 (P16) | After R33, give a new file, import it, connect on naive | "Connected" (the certificate followed the new disguise). | 2026-12-12 (W9 home): pass, 1.6 s |
 | R35 (P13) | Only with the owner's yes (a server for an hour): a second relay with "More ways to connect" switched on, a person, a file | The extra ways are listed and connect. Delete it with "Delete the server too" and check the console. A remove pressed while a move runs on that relay (either choice) waits until the move ends, then goes on; the window stays live. | not recorded |
 
 ### F. Checks the field findings still wait on (FIELD-PHONE, TW-4)
@@ -133,8 +133,8 @@ rig cannot see them; only a phone can.
 
 | # | do | pass | seen |
 |---|---|---|---|
-| R36 (P9) | Android settings, Private DNS **Off**. Connect on **naive**; open a site you have not opened today, by name. Then the same on any second way | The page loads on both. | not recorded |
-| R37 (P10) | Still on naive: a one-minute voice call in any messenger (calls are UDP) | Sound both ways. Note delay or battery. | not recorded |
+| R36 (P9) | Android settings, Private DNS **Off**. Connect on **naive**; open a site you have not opened today, by name. Then the same on any second way | The page loads on both. | 2026-12-12 (W9 home): naive pass; second way not run |
+| R37 (P10) | Still on naive: a one-minute voice call in any messenger (calls are UDP) | Sound both ways. Note delay or battery. | 2026-12-12 (W9 home): pass, Telegram voice 2 min and video |
 | R38 (P12) | Leave naive connected for a day of normal use. Then `adb -s <serial> logcat -b crash -d > crash.txt; grep -i -c -e libdaalcore -e libcronet crash.txt` | Prints `0`. | not recorded |
 | R39 | Connected, switch to another way from "Files" without disconnecting first | The new way carries traffic; no gap longer than a few seconds; no freeze. | not recorded |
 | R40 (P11) | If you have Tor bridges: Add, "Add Tor bridges", paste them (no screen offers "Add Tor bridges": its strings were unread already at 2f4a550 and were removed in CALM-TEXT, 2026-12-09; write down where bridges can be given) | Daal says plainly what it can do with them ("Your Tor bridges": "Daal cannot use your Tor bridges. Orbot can."). Write down what you saw. | not recorded |
@@ -1645,8 +1645,9 @@ W9-3. A deleted relay (re-walk of W8-A5).
 2. Pass: "Worked before", grey dot and grey bars; no green.
 
 W9-4. The kept card after a switch to standby (KEPT-CODE).
-1. Change the address, give everyone a new file, Switch to standby, add one
-   person.
+1. On a relay with no file for everyone (one held by unknown people makes
+   the step-3 line the right one), change the address, give everyone a new
+   file, Switch to standby, add one person.
 2. Pass: "Old address … still answers and costs money." / "Send the standby
    code to everyone first." / red "Give it back anyway".
 3. With one person whose file predates the standby: "Give each person a new
