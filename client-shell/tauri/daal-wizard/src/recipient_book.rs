@@ -1168,6 +1168,48 @@ pub(crate) fn file_is_behind(
     true
 }
 
+/// KEPT-CODE (wave 9 C1): the address a standby switch left can wait on the
+/// switch code instead of new files. True only when no Everyone file is out
+/// (its holders are unknown), the last switch was to a sealed standby, every
+/// live person's latest file has a note and names `now_server` as its address
+/// or as its standby, and at least one names it only as its standby (someone
+/// needs the code). A person with no note, or a note naming another address:
+/// false (not known, so the line keeps asking for new files). This is not a
+/// safety claim: nobody confirms the code was received or entered.
+pub(crate) fn standby_code_carries_everyone(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    now_server: &str,
+) -> bool {
+    let now_server = now_server.trim();
+    if now_server.is_empty()
+        || crate::addon_standby::everyone_file(ctx, operator_id)
+        || !crate::addon_standby::last_switch_sealed(ctx, operator_id)
+    {
+        return false;
+    }
+    let Ok(rows) = ctx.db.list_recipients(operator_id) else {
+        return false;
+    };
+    let mut needs_code = false;
+    for r in rows.iter().filter(|r| r.revoked_at_unix == 0) {
+        let Some(m) = read_file_made(ctx, operator_id, &r.name) else {
+            return false;
+        };
+        let server = m.server.trim();
+        let standby = m.standby.trim();
+        if server == now_server {
+            continue;
+        }
+        if !standby.is_empty() && standby == now_server {
+            needs_code = true;
+            continue;
+        }
+        return false;
+    }
+    needs_code
+}
+
 /// A file with no note (made by a build before the notes, restored from a
 /// backup, or one whose note was never written): behind when the person's
 /// credentials were minted before the relay's last address change, the

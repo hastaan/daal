@@ -2088,6 +2088,7 @@
   "pub.danger.address.done.body_held": "Old address {ip} still answers and costs money.",
   "pub.danger.address.done.body_held_more": "If the Relays page lists it, give it back there when it says you can.",
   "pub.danger.address.field.fip_kept": "This relay still keeps that address. Enter another.",
+  "pub.danger.address.field.fip_standby": "That is this relay's standby address. Enter another.",
   "pub.danger.address.note_who": "People with an older file need a new one.",
   "pub.danger.address.confirm.no_self_heal.one": "1 person may lose the connection at once.",
   "pub.danger.address.confirm.cost": "A new address costs money every month.",
@@ -2130,5 +2131,6 @@
   "pub.relays.kept.result.address_mismatch": "Not given back: the hosting company's records differ. Nothing was changed.",
   "pub.relays.kept.still_needed": "People's apps may not have the new address yet.",
   "pub.relays.destroy.report.not_deleted": "Server not deleted",
-  "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update."
+  "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update.",
+  "pub.relays.kept.wait.code": "Send the standby code to everyone first."
 }

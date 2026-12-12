@@ -212,6 +212,10 @@ pub const E_ADDRESS_STILL_NEEDED: &str = "E_ADDRESS_STILL_NEEDED";
 /// still keeps. Refused before the hosting company is touched: a later
 /// undo of that move would give back an address people use.
 pub const E_ADDRESS_IS_KEPT: &str = "E_ADDRESS_IS_KEPT";
+/// An address move was asked to land on this relay's standby address.
+/// Refused before the hosting company is touched: the standby is not a
+/// new address, and an undo of that move would try to give it back.
+pub const E_ADDRESS_IS_STANDBY: &str = "E_ADDRESS_IS_STANDBY";
 /// The relay already holds four addresses (its current floating
 /// address, its standby and kept old addresses), the most it can bind.
 /// Refused before the hosting company is touched.
@@ -719,8 +723,12 @@ pub struct KeptAddressSummary {
     /// button: the update naming the current address is confirmed out,
     /// or the address is one nobody's file names.
     pub safe_to_release: bool,
-    /// What the person waits for: `pack` | `github` | `refresh` | `none`
-    /// (the first step to take; see `carriers_verdict`).
+    /// What the person waits for: `pack` | `github` | `refresh` | `code` |
+    /// `none` (the first step to take; see `carriers_verdict`). `code`: a
+    /// `standby_switch` entry with no carrier that can confirm, where every
+    /// live person's file reaches the current address directly or through
+    /// the sealed standby (`recipient_book::standby_code_carries_everyone`);
+    /// the person sends the switch code. Not safe.
     pub wait_on: String,
     /// A give-back of this address was tried and failed (`kept` keeps
     /// its reason). The card shows the failed line for it.
@@ -2783,13 +2791,32 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
     }
     // One read of the row and the pack for the whole card (RR2-5).
     let now_read = RelayNow::read(ctx, operator_id);
+    // An address the relay uses (its current address or its standby) is
+    // never "unused, costs money" (wave 9, lane A: an older undo listed
+    // the standby as leaked). Hidden here, not deleted: this read runs
+    // without the relay lock (H3-RACE); the give-back drops such an
+    // entry under the lock. Unfiltered when the row could not be read.
+    let rec = now_read.as_ref().map(|n| n.row.operator_record_json.clone());
+    // KEPT-CODE (wave 9 C1): read once per card, only when a switch left
+    // an address. It changes the word only, never `safe_to_release`.
+    let code_carries = kept.iter().any(|k| k.kept == "standby_switch")
+        && rec.as_deref().is_some_and(|r| {
+            let server = crate::recipient_book::relay_now_for_files(r).server;
+            crate::recipient_book::standby_code_carries_everyone(ctx, operator_id, &server)
+        });
     Ok(kept
         .into_iter()
+        .filter(|k| !rec.as_deref().is_some_and(|r| pair_is_relays_own(r, &k.fip_id, &k.ip)))
         .map(|k| {
             let (confirmed, wait, _) = kept_verdict_of(ctx, operator_id, now_read.as_ref(), &k);
+            let safe = kept_is_safe(&k.kept, confirmed);
+            let mut wait_on = kept_wait_on(&k.kept, wait);
+            if !safe && wait_on == "none" && k.kept == "standby_switch" && !k.failed && !k.mismatch && code_carries {
+                wait_on = "code";
+            }
             KeptAddressSummary {
-                safe_to_release: kept_is_safe(&k.kept, confirmed),
-                wait_on: kept_wait_on(&k.kept, wait).to_string(),
+                safe_to_release: safe,
+                wait_on: wait_on.to_string(),
                 ip: k.ip,
                 fip_id: k.fip_id,
                 kept: k.kept,
@@ -2919,6 +2946,29 @@ fn pair_in_use(record_json: &str, fip_id: &str, ip: &str) -> bool {
     let (sb_fip, sb_ip) = record_standby_pair(record_json);
     let same = |a: &str, b: &str| !a.is_empty() && a == b;
     same(fip_id, &cur_fip) || same(ip, &cur_ip) || same(fip_id, &sb_fip) || same(ip, &sb_ip)
+}
+
+/// Stricter than `pair_in_use`, for the paths that stop LISTING an
+/// address (wave 9 review A-IP-ONLY): true only when the pair is the very
+/// object the record names as its current address or its standby. When
+/// both sides carry a floating-IP id, only the ids count: the same address
+/// under another id is a separate floating IP the hosting company bills
+/// (an address handed out again after the named one was deleted), and
+/// hiding it would let it bill unseen. The address decides only where an
+/// id is missing on either side. `pair_in_use` stays the give-back guard
+/// (refusing more is the safe direction there).
+fn pair_is_relays_own(record_json: &str, fip_id: &str, ip: &str) -> bool {
+    let slots = [
+        (record_floating_ip_id(record_json), record_public_ip(record_json)),
+        record_standby_pair(record_json),
+    ];
+    slots.iter().any(|(rid, rip)| {
+        if !fip_id.is_empty() && !rid.is_empty() {
+            fip_id == rid
+        } else {
+            !ip.is_empty() && ip == rip
+        }
+    })
 }
 
 /// Lane 2G `wizard_release_kept_address`: give back one old address the
@@ -5231,6 +5281,18 @@ fn unwind_failed_rotation(
             stands: true,
         };
     }
+    // The address the move landed on IS the record's own floating IP
+    // (its standby, or the address it is on; by id, see
+    // `pair_is_relays_own`): not this move's to give back, and not a
+    // leak. Giving it back would make the relay drop an address people
+    // connect to; the helper refuses it anyway (E_ADDRESS_IN_USE).
+    // Nothing is listed and nothing is released. The same address under
+    // another id is NOT this case: it goes on to be listed and named.
+    if pair_is_relays_own(before, &unwind.new_fip_id, &unwind.new_public_ip) {
+        drop_kept_entry(ctx, operator_id, &record_floating_ip_id(before));
+        drop_kept_entry(ctx, operator_id, &unwind.new_fip_id);
+        return done(err);
+    }
     // LIST FIRST, REMOVE ON SUCCESS (review G-6): from here the new
     // address is in nobody's record, so an app killed before or during
     // its give-back leaves it on the card, not billing unseen. Listed
@@ -5311,11 +5373,9 @@ fn unwind_failed_rotation(
         priv_buf.as_slice(),
     );
     let _ = std::fs::remove_file(&release_path);
-    if res.is_ok() {
-        drop_kept_entry(ctx, operator_id, &unwind.new_fip_id);
-    }
     match res {
         Ok(outcome) => {
+            drop_kept_entry(ctx, operator_id, &unwind.new_fip_id);
             if outcome.warnings.is_empty() {
                 done(err)
             } else {
@@ -5332,6 +5392,10 @@ fn unwind_failed_rotation(
                 )))
             }
         }
+        // Every failure is a named leak, E_ADDRESS_IN_USE included: the
+        // record's own addresses never get here (checked above, by id),
+        // so a helper refusal by address means another floating IP holds
+        // that address, a separate object that bills (wave 9 review).
         Err(e) => leaked(e.to_string()),
     }
 }
@@ -5618,6 +5682,21 @@ fn rotate_execute_inner(
                     "this relay is already on floating IP {fip_id}; re-attaching it would change nothing a censor can see. Leave the field empty to reserve a NEW address, or supply a different id"
                 )));
             }
+            // THE STANDBY IS NOT A NEW ADDRESS (wave 9, lane A). Typing
+            // the standby's id here attached it "again" (it is already on
+            // the server), the sign step then refused it, and the undo
+            // tried to give the standby back and called it a leak. Refused
+            // before the hosting company is touched and before the kept
+            // check, so a stale kept entry for the standby still gets
+            // this answer. The standby's address is compared too.
+            let (standby_fip, standby_ip) = record_standby_pair(&prior_record_json);
+            if !fip_id.is_empty() && (fip_id == standby_fip || fip_id == standby_ip) {
+                let _ = std::fs::remove_file(&record_path);
+                return Err(coded(
+                    E_ADDRESS_IS_STANDBY,
+                    "that address is this relay's standby; nothing was changed",
+                ));
+            }
             // OLD ADDRESSES THE RELAY STILL KEEPS (design-2G A3, D10).
             // Both refusals come before the hosting company is touched.
             let kept = ctx.db.kept_addresses(operator_id)?;
@@ -5634,8 +5713,15 @@ fn rotate_execute_inner(
             // The relay binds at most four addresses (its own server
             // address is not one of them). A fifth is refused by the
             // relay after an address was rented, so count first.
-            let standby = !record_standby_pair(&prior_record_json).0.is_empty();
-            let held = kept.len() + usize::from(standby) + usize::from(!prior_floating_ip_id.is_empty());
+            // A kept entry for an address the relay uses (a stale one for
+            // its current address or standby) is already counted below.
+            let standby = !standby_fip.is_empty();
+            let held = kept
+                .iter()
+                .filter(|k| !pair_is_relays_own(&prior_record_json, &k.fip_id, &k.ip))
+                .count()
+                + usize::from(standby)
+                + usize::from(!prior_floating_ip_id.is_empty());
             if held >= MAX_BOUND_ADDRESSES {
                 let _ = std::fs::remove_file(&record_path);
                 return Err(coded(
@@ -10716,6 +10802,151 @@ mod tests {
         assert_eq!(ctx.db.get(id).unwrap().operator_record_json, before);
     }
 
+    /// Set the record's standby address (wave 9, lane A tests).
+    fn set_standby(ctx: &WizardCtx, id: i64, fip: &str, addr: &str) {
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&ctx.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["standby"] = serde_json::json!({"floating_ip_id": fip, "ip": addr});
+        ctx.db.update_record_json(id, &rec.to_string()).unwrap();
+    }
+
+    /// STANDBY-ID-AS-NEW (wave 9, lane A, seen on the phone 2026-12-12).
+    /// The standby's id (or its address) typed as the new address is
+    /// refused before the hosting company is touched: no assign, no
+    /// give-back, no kept entry, the record byte-identical, and no
+    /// staging copy left behind. A stale kept entry for the standby still
+    /// gets the standby answer, and stays as it was.
+    #[test]
+    fn rotate_execute_l3_refuses_the_standby_address() {
+        for (typed, stale_kept) in [("fip-sb", false), ("192.0.2.1", false), ("fip-sb", true)] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = make_provisioned_op(&ctx);
+            put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+            set_standby(&ctx, id, "fip-sb", "192.0.2.1");
+            let stale = crate::operator_db::KeptAddress {
+                kept: "leaked_new".into(),
+                ip: "192.0.2.1".into(),
+                fip_id: "fip-sb".into(),
+                at: 1,
+                ..Default::default()
+            };
+            if stale_kept {
+                ctx.db.add_kept_address(id, stale.clone()).unwrap();
+            }
+            let before = ctx.db.get(id).unwrap().operator_record_json;
+            let kept_before = ctx.db.kept_addresses(id).unwrap();
+
+            let err = l3(&ctx, typed).unwrap_err();
+            assert!(err.to_string().starts_with(E_ADDRESS_IS_STANDBY), "{typed}: {err}");
+            assert_eq!(mock.assign_fip_calls.lock().unwrap().len(), 0);
+            assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+            assert_eq!(ctx.db.kept_addresses(id).unwrap(), kept_before);
+            assert_eq!(kept_before.len(), usize::from(stale_kept));
+            assert_eq!(ctx.db.get(id).unwrap().operator_record_json, before);
+            assert!(ctx.db.list_signed_sbps_history(id).unwrap().is_empty());
+            assert!(!ctx.staging_dir.join(format!("{id}.rotate.record.json")).exists());
+        }
+    }
+
+    /// Defence in depth: an L3 whose new floating IP turned out to be the
+    /// restored record's own standby (same id; the up-front refusal is
+    /// bypassed here by an empty field the mock "reserves" as that id) is
+    /// undone without listing it as leaked and without a give-back. The
+    /// error never says "could NOT be given back" or "still billing".
+    #[test]
+    fn rotate_execute_l3_undo_never_lists_or_gives_back_the_standby() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+        // The mock reserves "fip-reserved-by-cli" at 198.51.100.20.
+        set_standby(&ctx, id, "fip-reserved-by-cli", "198.51.100.20");
+        *mock.bind_error.lock().unwrap() = Some("bind: standby is the address recipients already dial".into());
+        let before = ctx.db.get(id).unwrap().operator_record_json;
+
+        let s = l3(&ctx, "").unwrap_err().to_string();
+        assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: "), "{s}");
+        let head = s.split(':').nth(1).unwrap().trim();
+        assert_eq!(head.split(' ').nth(2), Some("-"), "{s}");
+        assert!(!s.contains("could NOT be given back") && !s.contains("still billing"), "{s}");
+        assert!(mock.release_fip_calls.lock().unwrap().is_empty());
+        assert!(ctx.db.kept_addresses(id).unwrap().is_empty());
+        assert_eq!(ctx.db.get(id).unwrap().operator_record_json, before);
+    }
+
+    /// Wave 9 review A-IP-ONLY: the standby's ADDRESS under ANOTHER id is
+    /// a separate floating IP that bills (the hosting company handed the
+    /// address out again after the named one was deleted). The undo still
+    /// lists it, tries the give-back, and names the leak when the helper
+    /// refuses it as in use: never hidden.
+    #[test]
+    fn rotate_execute_l3_undo_names_the_standby_address_under_another_id() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+        // The mock gives "fip-x" the address 198.51.100.6.
+        set_standby(&ctx, id, "fip-sb", "198.51.100.6");
+        *mock.bind_error.lock().unwrap() = Some("bind: standby is the address recipients already dial".into());
+        *mock.release_fip_fail.lock().unwrap() = Some((
+            2,
+            "E_ADDRESS_IN_USE: floating IP fip-x is this relay's standby address; nothing was changed\n".into(),
+        ));
+        let s = l3(&ctx, "fip-x").unwrap_err().to_string();
+        assert!(s.starts_with("E_ADDRESS_MOVE_UNDONE: "), "{s}");
+        let head = s.split(':').nth(1).unwrap().trim();
+        assert_eq!(head.split(' ').nth(2), Some("fip-x"), "{s}");
+        assert!(s.contains("still billing"), "{s}");
+        assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+        assert_eq!(kept_of(&ctx, id), vec![("leaked_new".to_string(), "198.51.100.6".to_string(), "fip-x".to_string())]);
+        // The card shows it: same address as the standby, another id.
+        assert_eq!(kept_address_summaries(&ctx, id).unwrap().len(), 1);
+    }
+
+    /// The helper refusing the undo's give-back (E_ADDRESS_IN_USE) for a
+    /// floating IP the record does not name is a named leak like any
+    /// other failure; so is any other refusal.
+    #[test]
+    fn rotate_execute_l3_undo_treats_a_refused_give_back_as_a_leak() {
+        for stderr in [
+            "E_ADDRESS_IN_USE: floating IP fip-new is this relay's standby address; nothing was changed\n",
+            "E_ADDRESS_MISMATCH: floating IP fip-new has a different address; nothing was changed\n",
+        ] {
+            let (ctx, _dir, mock) = l3_ctx();
+            let id = make_provisioned_op(&ctx);
+            put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+            *mock.bind_error.lock().unwrap() = Some("bind: refused".into());
+            *mock.release_fip_fail.lock().unwrap() = Some((2, stderr.into()));
+            let s = l3(&ctx, "fip-new").unwrap_err().to_string();
+            assert!(s.contains("still billing"), "{s}");
+            assert_eq!(mock.release_fip_calls.lock().unwrap().len(), 1);
+            assert_eq!(kept_of(&ctx, id), vec![("leaked_new".to_string(), "198.51.100.8".to_string(), "fip-new".to_string())]);
+        }
+    }
+
+    /// A stale kept entry for an address the relay uses (here its
+    /// standby) is not counted twice: current + standby + one real kept
+    /// address is three, and a move is allowed past the count.
+    #[test]
+    fn rotate_execute_l3_counts_a_stale_standby_entry_once() {
+        let (ctx, _dir, mock) = l3_ctx();
+        let id = make_provisioned_op(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-old", "203.0.113.5");
+        set_standby(&ctx, id, "fip-sb", "192.0.2.1");
+        for (fip, ip) in [("fip-9", "192.0.2.9"), ("fip-sb", "192.0.2.1")] {
+            ctx.db
+                .add_kept_address(
+                    id,
+                    crate::operator_db::KeptAddress { kept: "not_told".into(), ip: ip.into(), fip_id: fip.into(), at: 1, ..Default::default() },
+                )
+                .unwrap();
+        }
+        // A bind failure stops the move after the count; what matters is
+        // that it got as far as the hosting company.
+        *mock.bind_error.lock().unwrap() = Some("bind: refused".into());
+        let e = l3(&ctx, "fip-new").unwrap_err();
+        assert!(!e.to_string().starts_with(E_RELAY_ADDRESSES_FULL), "{e}");
+        assert_eq!(mock.assign_fip_calls.lock().unwrap().len(), 1);
+    }
+
     /// The previous address is released AFTER the history row commits,
     /// and never before.
     ///
@@ -14449,6 +14680,40 @@ mod tests {
         id
     }
 
+    /// Wave 9, lane A self-heal: a kept entry for the very floating IP the
+    /// relay uses (its standby or the address it is on, by id; by address
+    /// only where an id is missing) is never shown as an unused address
+    /// that costs money. Hidden on read, not deleted (no relay lock on
+    /// this path). The same address under ANOTHER id is a separate,
+    /// billed floating IP and stays shown (wave 9 review A-IP-ONLY).
+    #[test]
+    fn kept_summaries_hide_addresses_the_relay_uses() {
+        // relay_with_kept: the relay is on fip-new/198.51.100.8 and keeps
+        // fip-old/203.0.113.5. (standby, current, shown)
+        type Case = (Option<(&'static str, &'static str)>, Option<(&'static str, &'static str)>, bool);
+        let cases: [Case; 6] = [
+            (Some(("fip-old", "192.0.2.77")), None, false),
+            (Some(("", "203.0.113.5")), None, false),
+            (None, Some(("fip-old", "203.0.113.5")), false),
+            (Some(("fip-other", "203.0.113.5")), None, true),
+            (None, Some(("fip-new", "203.0.113.5")), true),
+            (Some(("fip-sb", "192.0.2.77")), None, true),
+        ];
+        for (standby, current, shown) in cases {
+            let (ctx, _dir, _mock) = l3_ctx();
+            let id = relay_with_kept(&ctx, "leaked_new");
+            if let Some((fip, ip)) = standby {
+                set_standby(&ctx, id, fip, ip);
+            }
+            if let Some((fip, ip)) = current {
+                put_on_floating_ip(&ctx, id, fip, ip);
+            }
+            let rows = kept_address_summaries(&ctx, id).unwrap();
+            assert_eq!(rows.len(), usize::from(shown), "{standby:?} {current:?}: {rows:?}");
+            assert_eq!(ctx.db.kept_addresses(id).unwrap().len(), 1, "hidden, never deleted");
+        }
+    }
+
     /// KEPT-ID-CHECK: the hosting company names another address for the
     /// stored id (E_ADDRESS_MISMATCH). Nothing changed; the entry stays
     /// listed (it may cost money), marked, and a second press does not
@@ -15285,7 +15550,9 @@ mod tests {
                 id,
                 crate::operator_db::KeptAddress {
                     kept: "not_told".into(),
-                    ip: "203.0.113.5".into(),
+                    // Not the address the relay is on (203.0.113.5): an
+                    // entry for that one is never shown (wave 9, lane A).
+                    ip: "203.0.113.6".into(),
                     fip_id: "fip-x".into(),
                     at: 1,
                     files_mirrors: Some(vec![GOOGLE_URL.to_string()]),

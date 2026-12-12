@@ -93,6 +93,8 @@ export function failureKey(e: unknown): string {
     // Kept old addresses (design-2G): each refused, nothing changed.
     case "E_ADDRESS_IS_KEPT":
       return "pub.danger.address.field.fip_kept";
+    case "E_ADDRESS_IS_STANDBY":
+      return "pub.danger.address.field.fip_standby";
     case "E_RELAY_ADDRESSES_FULL":
       return "pub.rotate.addresses_full";
     case "E_ADDRESS_STILL_NEEDED":

@@ -456,4 +456,52 @@ class NetworkWatchTest {
     // Android's own check failing is not proof on a filtered network.
     assertFalse(NetworkWatch.noNetwork(homeFacts().copy(validated = 0)))
   }
+
+  // ---- after the service stops: is the phone still where the engine thinks? ----
+
+  @Test
+  fun describeIsWhatTheWatchItselfWouldReport() {
+    assertNull(NetworkWatch.describe(null, homeLink))
+    assertNull(NetworkWatch.describe(homeWifi, null))
+    assertNull(NetworkWatch.describe(homeWifi.copy(vpn = true), homeLink))
+    // The same caps and link through the watch and through describe.
+    assertEquals(onHomeWifiFacts(), NetworkWatch.describe(homeWifi, homeLink))
+    assertEquals(homeFacts(), NetworkWatch.describe(homeWifi, homeLink))
+    assertEquals(mobileFacts(), NetworkWatch.describe(mobile, mobileLink))
+  }
+
+  private fun onHomeWifiFacts(): Facts {
+    val w = NetworkWatch()
+    w.start(hasNetwork = true, nowMs = 0)
+    w.available(3, 0)
+    w.capabilities(3, homeWifi, 0)
+    w.link(3, homeLink, 0)
+    return w.due(0)!!
+  }
+
+  @Test
+  fun sameNetworkComparesKindAndIdOnly() {
+    val home = homeFacts()
+    assertTrue(NetworkWatch.sameNetwork(home, NetworkWatch.describe(homeWifi, homeLink)))
+    // Validated and metered change on the same network.
+    assertTrue(NetworkWatch.sameNetwork(home, home.copy(validated = 0)))
+    assertTrue(NetworkWatch.sameNetwork(home, home.copy(metered = 1)))
+    // Another Wi-Fi, or mobile data: not the same.
+    assertFalse(NetworkWatch.sameNetwork(home, NetworkWatch.describe(homeWifi, cafeLink)))
+    assertFalse(NetworkWatch.sameNetwork(home, mobileFacts()))
+    assertFalse(NetworkWatch.sameNetwork(home, home.copy(kind = "ethernet")))
+    // The engine was last told "no network": nothing to be still on.
+    assertFalse(NetworkWatch.sameNetwork(NetworkWatch.NONE, NetworkWatch.NONE))
+    // Either side unknown.
+    assertFalse(NetworkWatch.sameNetwork(null, home))
+    assertFalse(NetworkWatch.sameNetwork(home, null))
+    assertFalse(NetworkWatch.sameNetwork(null, null))
+    // Mobile data with no readable operator on both sides: the kind is
+    // the whole identity, as the engine files it.
+    val noOp = NetworkWatch.describe(mobile.copy(operator = ""), mobileLink)
+    assertEquals("", noOp!!.id)
+    assertTrue(NetworkWatch.sameNetwork(noOp, NetworkWatch.describe(mobile.copy(operator = ""), Link())))
+    // A VPN as the default network describes nothing: never "same".
+    assertFalse(NetworkWatch.sameNetwork(home, NetworkWatch.describe(homeWifi.copy(vpn = true), homeLink)))
+  }
 }

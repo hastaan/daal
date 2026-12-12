@@ -41,6 +41,16 @@ function serviceUp(vpnStatus: unknown): boolean {
     return s.running === true || s.connected === true || s.holding === true;
 }
 
+/** Has the service stopped while the phone is still on the network the
+ *  engine was last told about? `network_same` in `vpn_status`: the host
+ *  compares that network's kind and opaque id with the phone's default
+ *  network on every call (false while the service runs, on another
+ *  network, on a VPN default network, and from an older host). */
+function sameNetworkAfterStop(vpnStatus: unknown): boolean {
+    if (!vpnStatus || typeof vpnStatus !== 'object') return false;
+    return (vpnStatus as Record<string, unknown>).network_same === true;
+}
+
 /** Is what the engine remembers about its routes filed under THE
  *  NETWORK THE DEVICE IS ON NOW — so that "Works well here" and "Not
  *  tried here yet" are true?
@@ -54,9 +64,13 @@ function serviceUp(vpnStatus: unknown): boolean {
  *      record there is EMPTY even on a network Daal has used a hundred
  *      times, so every row said "Not tried here yet". On desktop it is
  *      always (no shell reports the network there).
- *    - on Android the fact comes from the VPN service and only while it
- *      runs. After it stops the engine still holds the last network it
- *      was told about, and the phone may have moved since.
+ *    - on Android the fact comes from the VPN service while it runs.
+ *      After it stops the engine still holds the last network it was
+ *      told about, and the phone may have moved since: the grades stay
+ *      only while the host says the phone is still on that network
+ *      (`network_same`). So "Works here" survives a normal Disconnect
+ *      (lane B, wave 9: every file read "Worked before" right after
+ *      one), and goes the moment the phone moves.
  *
  *  When this is false the pages show no grade at all — not a guess, and
  *  not "not tried". */
@@ -67,7 +81,7 @@ export function gradesAreForThisNetwork(input: {
 }): boolean {
     if (input.network?.fromHost !== true) return false;
     if (input.network.kind === 'none') return false;
-    return input.android ? serviceUp(input.vpnStatus) : true;
+    return input.android ? serviceUp(input.vpnStatus) || sameNetworkAfterStop(input.vpnStatus) : true;
 }
 
 /** May the webview send its own network fact to the engine now?

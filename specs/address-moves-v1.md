@@ -535,10 +535,30 @@ note switch was on carries `note_on`; when the switch is gone later, its
 note never confirms (P7 b). An entry without the member reads the switch
 as it is now.
 
+A `standby_switch` entry whose word is `none` reads `code` instead when
+no Everyone file is out, the last switch went to a sealed standby, and
+every live person's latest file note (`<op>.<name>.sbpx.made.json`)
+names the current address as its address or its standby, at least one
+only as its standby (wave 9 KEPT-CODE). The person sends the switch code
+(Show the code). Not safe: nobody confirms the code arrived, so
+`safe_to_release` stays false and the give-back still asks "anyway". A
+person with no note keeps `none`. An entry that failed or is a mismatch
+keeps its own line.
+
 A3. **The rotation.** Before the hosting company is touched, an L3 is
-refused with `E_ADDRESS_IS_KEPT` when the id typed is a kept one, and
-with `E_RELAY_ADDRESSES_FULL` when kept entries plus the standby plus the
-current floating address already make four. After the publish:
+refused with `E_ADDRESS_IS_STANDBY` when the id (or address) typed is
+the record's standby, with `E_ADDRESS_IS_KEPT` when the id typed is a
+kept one, and with `E_RELAY_ADDRESSES_FULL` when kept entries plus the
+standby plus the current floating address already make four (a kept
+entry for the very floating IP the relay uses is not counted). The undo
+of a failed L3 never lists or gives back the floating IP the restored
+record names as its current address or standby (`pair_is_relays_own`:
+by id when both sides have one, by address only where an id is
+missing). The same address under another id is a separate floating IP
+that bills: it is listed and named as a leak, also when the helper
+refuses its give-back with `E_ADDRESS_IN_USE`. The card hides (on read,
+never deletes) a kept entry for the relay's own floating IP by the same
+rule. After the publish:
 
     confirmed_out = carriers_verdict(note of this write, the refresh
                     addresses phones ask, each of which took it and
@@ -621,8 +641,8 @@ S1. **The relay's card** (`RelayListPage.tsx`, `DestroyAddresses.tsx`):
 under the left addresses, one group per kept entry: the line
 (`pub.relays.kept.old`, `.spare` for `leaked_new`, `.failed_line` for
 `release_failed`), the state line once under the first old address
-(`pub.relays.kept.wait.<wait_on>`; a safe entry has no state line, its
-button says it), and the button: "Give it back"
+(`pub.relays.kept.wait.<wait_on>`: `.pack`, `.github`, `.refresh`,
+`.code`, `.none`; a safe entry has no state line, its button says it), and the button: "Give it back"
 when safe, else "Give it back anyway", which first opens a confirm sheet
 (`pub.relays.kept.anyway.title`, `.anyway.body`). (The safe line
 `pub.relays.kept.safe` and the "Details" text `pub.relays.kept.details`
@@ -632,7 +652,8 @@ is set up.
 S2. **The address sheets** (`AddressSwap.tsx`, `failureText.ts`): the
 confirm line `pub.danger.address.confirm.old_ip`; the result's first
 line `pub.danger.address.done.body_held` when the old address was kept;
-`E_ADDRESS_IS_KEPT`, `E_RELAY_ADDRESSES_FULL` and `E_ADDRESS_STILL_NEEDED`
+`E_ADDRESS_IS_KEPT`, `E_ADDRESS_IS_STANDBY` (field lines that clear when
+the field changes), `E_RELAY_ADDRESSES_FULL` and `E_ADDRESS_STILL_NEEDED`
 mapped; the three-word and five-word tails read as §1d. An undone move
 whose publish was blocked by the key store shows the key store sentence
 alone.

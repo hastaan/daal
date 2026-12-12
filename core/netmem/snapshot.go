@@ -170,6 +170,15 @@ type RouteMemory struct {
 	FailedHour     int64  `json:"failed_hour,omitempty"`
 	FailedSeq      uint64 `json:"failed_seq,omitempty"`
 	FailedCategory string `json:"failed_category,omitempty"`
+	// SilentSeq: the latest check of the route here got no answer at all,
+	// in a pass where nothing answered — forgiven, so NOT a failure (the
+	// automatic connect's autoSettleLocked). Ordered by the same counter.
+	// It moves no grade, count, streak or hour, and CarriedLast /
+	// FailedSince ignore it on purpose: the connect order after a network
+	// blip is unchanged. Only Measured().LastFailed reads it, so a page
+	// does not say "works here" of a route whose latest try here got
+	// silence (a deleted relay).
+	SilentSeq uint64 `json:"silent_seq,omitempty"`
 
 	// Measurement (measure.go): the smoothed setup time and how many
 	// samples went into it, how many recorded checks carried and failed,

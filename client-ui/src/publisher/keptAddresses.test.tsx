@@ -8,6 +8,7 @@ import { createRig } from '../test/rig';
 import type { Rig } from '../test/rig';
 import type { KeptAddressSummary, PublishReport } from './wizardCommands';
 import srcEn from '../../../client-shared/i18n/d2-extra.en.json';
+import srcFa from '../../../client-shared/i18n/d2-extra.fa.json';
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: async (cmd: string) => {
@@ -27,13 +28,14 @@ afterEach(async () => {
 });
 
 const { translate } = await import('../lib/i18n');
-const { KeptAddresses, keptLineKey } = await import('./DestroyAddresses');
+const { KeptAddresses, keptLineKey, keptWaitKey } = await import('./DestroyAddresses');
 const { releaseResultKey } = await import('./destroyReport');
 const { standbyNotTold, priorMirrorsOf } = await import('./addons/AddonsSection');
 const { noteWrittenBy } = await import('./FreshnessPanel');
 const { keyStoreNextKey, mirrorNextKey } = await import('./rotationWarnings');
 const en = (k: string) => translate('en', k);
 const EN = srcEn as Record<string, string>;
+const FA = srcFa as Record<string, string>;
 const body = () => rig.win.document.body as unknown as FakeNode;
 const tid = (id: string) => byAttr(body(), 'data-testid', id);
 const btn = (id: string) => byAttr(body(), 'data-button', id);
@@ -49,7 +51,7 @@ async function mountCard(kept: KeptAddressSummary[], calls: [string, boolean][],
 }
 
 describe('the relay card lists kept addresses (S1)', () => {
-    it.each(['pack', 'github', 'refresh', 'none'])('not safe, waiting on %s: its wait line and only the "anyway" button', async (wait) => {
+    it.each(['pack', 'github', 'refresh', 'code', 'none'])('not safe, waiting on %s: its wait line and only the "anyway" button', async (wait) => {
         await mountCard([entry({ wait_on: wait })], []);
         expect(tid('kept-addresses')).toBeTruthy();
         expect(tid('kept-state')?.textContent).toBe(en(`pub.relays.kept.wait.${wait}`));
@@ -93,6 +95,40 @@ describe('the relay card lists kept addresses (S1)', () => {
         const lines = all(body(), (n) => n.getAttribute?.('data-testid') === 'kept-state').map((n) => n.textContent);
         // Once per run of the same wait, under the first unsafe one.
         expect(lines).toEqual([en('pub.relays.kept.wait.github'), en('pub.relays.kept.wait.refresh')]);
+    });
+
+    it('KEPT-CODE: the address a standby switch left names the code, still behind the "anyway" sheet', async () => {
+        expect(keptWaitKey('code')).toBe('pub.relays.kept.wait.code');
+        expect(keptWaitKey('none')).toBe('pub.relays.kept.wait.none');
+        expect(keptWaitKey('some_new_word')).toBe('pub.relays.kept.wait.none');
+        const calls: [string, boolean][] = [];
+        await mountCard([entry({ kept: 'standby_switch', wait_on: 'code' })], calls);
+        expect(tid('kept-state')?.textContent).toBe(EN['pub.relays.kept.wait.code']);
+        expect(btn('kept-give-back')).toBeNull();
+        await rig.click(btn('kept-give-back-anyway'));
+        expect(calls).toEqual([]);
+        expect(body().textContent).toContain(en('pub.relays.kept.anyway.title'));
+        await rig.click(btn('confirm-cancel'));
+        expect(calls).toEqual([]);
+    });
+
+    it('KEPT-CODE: two entries on the code say it once', async () => {
+        const { all } = await import('../test/miniDom');
+        await mountCard(
+            [
+                entry({ ip: '198.51.100.41', fip_id: 'a', kept: 'standby_switch', wait_on: 'code' }),
+                entry({ ip: '198.51.100.42', fip_id: 'b', kept: 'standby_switch', wait_on: 'code' }),
+            ],
+            [],
+        );
+        const lines = all(body(), (n) => n.getAttribute?.('data-testid') === 'kept-state').map((n) => n.textContent);
+        expect(lines).toEqual([en('pub.relays.kept.wait.code')]);
+    });
+
+    it('KEPT-CODE: both catalogs carry the line, the Persian is not the English stand-in', () => {
+        expect(EN['pub.relays.kept.wait.code']).toBeTruthy();
+        expect(FA['pub.relays.kept.wait.code']).toBeTruthy();
+        expect(FA['pub.relays.kept.wait.code']).not.toBe(EN['pub.relays.kept.wait.code']);
     });
 
     it('safe: no state line (the button says it), and the plain button gives it back at once', async () => {
@@ -179,6 +215,7 @@ describe('the relay card lists kept addresses (S1)', () => {
             'pub.relays.kept.wait.pack',
             'pub.relays.kept.wait.github',
             'pub.relays.kept.wait.refresh',
+            'pub.relays.kept.wait.code',
             'pub.relays.kept.wait.none',
             'pub.relays.kept.result.detached_only',
             'pub.relays.kept.mismatch_line',

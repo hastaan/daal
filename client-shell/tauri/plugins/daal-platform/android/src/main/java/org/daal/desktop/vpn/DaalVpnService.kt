@@ -866,6 +866,7 @@ class DaalVpnService : VpnService() {
     if (rc < 0) return
     val before = lastNetFacts
     lastNetFacts = facts
+    engineNetFacts = facts
     val gen = generation.get()
     // Only a search the service itself would start: an automatic
     // connect in charge, the interface held, nothing connected, and no
@@ -1621,6 +1622,18 @@ class DaalVpnService : VpnService() {
     /** The facts the engine last accepted since the watch started. */
     @Volatile private var lastNetFacts: NetworkWatch.Facts? = null
 
+    /**
+     * The facts the engine last accepted from ANY host reporter in this
+     * process (this service, or the field probe's watch). Unlike
+     * [lastNetFacts] it is NOT cleared when the watch stops: after a
+     * Disconnect the engine still files what it remembers under this
+     * network, and vpn_status compares it with the network the phone is
+     * on now (`network_same`). An engine re-initialised since (a panic
+     * wipe, a restart in process) forgets its host facts, and the page
+     * checks that itself (the `from_host` flag of the diagnostics).
+     */
+    @Volatile private var engineNetFacts: NetworkWatch.Facts? = null
+
     /** When a search was last started by the network coming back (elapsedRealtime). */
     @Volatile private var lastNetRetryAt: Long = 0L
 
@@ -1696,6 +1709,14 @@ class DaalVpnService : VpnService() {
      * fact (it knows neither the kind nor the identity).
      */
     @JvmStatic fun isReportingNetwork(): Boolean = reportingNetwork
+
+    /** See [engineNetFacts]. Null before any reporter was heard. */
+    @JvmStatic fun engineNetwork(): NetworkWatch.Facts? = engineNetFacts
+
+    /** Another host reporter (FieldProbeWatch) had [f] accepted by the engine. */
+    @JvmStatic fun noteEngineNetwork(f: NetworkWatch.Facts) {
+      engineNetFacts = f
+    }
 
     /**
      * The TUN is held with no route behind it while an automatic

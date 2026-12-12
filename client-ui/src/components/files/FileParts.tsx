@@ -23,6 +23,7 @@ import {
     healthTone,
     localNumber,
     maturityBadgeKey,
+    scoreTone,
     setupText,
     wayGlyph,
     wayStateKey,
@@ -115,10 +116,13 @@ export function FileCard({ t, p, state, summary, restingUntil, last, onOpen }: F
     );
 }
 
-/** A score meter: four short bars, filled by the engine's score. */
-export function ScoreMeter({ pct, label }: { pct: number; label: string }) {
-    const tone = healthTone(pct) ?? 'good';
-    const color = tone === 'good' ? 'var(--green)' : tone === 'warn' ? 'var(--amber)' : 'var(--red)';
+/** A score meter: four short bars, filled by the engine's score.
+ *  `tone` (lib/fileFacts.ts scoreTone): 'neutral' greys the filled bars
+ *  beside a way that reads "Worked before". */
+export function ScoreMeter({ pct, label, tone: toneIn }: { pct: number; label: string; tone?: 'good' | 'warn' | 'bad' | 'neutral' }) {
+    const tone = toneIn ?? healthTone(pct) ?? 'good';
+    const color =
+        tone === 'good' ? 'var(--green)' : tone === 'warn' ? 'var(--amber)' : tone === 'neutral' ? 'var(--muted)' : 'var(--red)';
     const filled = Math.max(1, Math.min(4, Math.ceil((Math.max(0, Math.min(100, pct)) / 100) * 4)));
     return (
         // Signal bars rise to the right in both languages.
@@ -341,7 +345,11 @@ export function WayRow({
                             </span>
                         )}
                         {score !== undefined && scoreText && (
-                            <ScoreMeter pct={score} label={`${t('files.way.facts.score')}: ${scoreText}`} />
+                            <ScoreMeter
+                                pct={score}
+                                tone={scoreTone(score, state) ?? 'good'}
+                                label={`${t('files.way.facts.score')}: ${scoreText}`}
+                            />
                         )}
                     </span>
                 )}

@@ -73,6 +73,10 @@ type RouteOutcome struct {
 	SetupMs  int
 	// Slow: it carried, and the check called it slow.
 	Slow bool
+	// Silent: no answer at all, in a pass where nothing answered (the
+	// pass was forgiven: it is not a failure). Only SilentSeq is written:
+	// no count, streak, hour, grade or connect order moves.
+	Silent bool
 }
 
 // speedBand is the word one setup sample alone would get.
@@ -89,6 +93,10 @@ func speedBand(ms int) string {
 // apply folds one outcome into the record. seq / hour are the ordering
 // counter and the hour bucket the caller took (Store.recordRoute).
 func (m *RouteMemory) apply(o RouteOutcome, seq uint64, hour int64) {
+	if o.Silent {
+		m.SilentSeq = seq
+		return
+	}
 	if !o.Carried {
 		m.FailedSeq, m.FailedHour, m.FailedCategory = seq, hour, o.Category
 		m.Failed++
@@ -181,6 +189,8 @@ type Measured struct {
 	// failed still reads "good"; this says the latest try failed, and a
 	// page must not call such a route "works here" (REUSED-IP-ALIVE,
 	// walk 2026-12-12: a deleted relay's file kept "works here").
+	// A silent try that was forgiven (RouteOutcome.Silent) counts too:
+	// it is not a failure, but the latest try here did not carry.
 	LastFailed bool `json:"last_failed,omitempty"`
 }
 
@@ -192,7 +202,7 @@ func (m RouteMemory) Measured() Measured {
 	}
 	return Measured{Grade: m.Grade(), SetupMs: m.SetupMs, Samples: m.Samples,
 		Carried: m.carriedCount(), Failed: m.failedCount(), Last: last,
-		LastFailed: m.FailedSeq > m.CarriedSeq}
+		LastFailed: max(m.FailedSeq, m.SilentSeq) > m.CarriedSeq}
 }
 
 // GradeRank orders the words for "is this one better": higher is
@@ -215,6 +225,12 @@ func (s *Store) RecordRouteOutcome(networkID, routeID string, o RouteOutcome, no
 	return s.recordRoute(networkID, routeID, now, func(m *RouteMemory, seq uint64, hour int64) {
 		m.apply(o, seq, hour)
 	})
+}
+
+// RecordRouteSilent notes that the latest try of routeID on networkID
+// got no answer, in a pass where nothing answered (RouteOutcome.Silent).
+func (s *Store) RecordRouteSilent(networkID, routeID string, now time.Time) error {
+	return s.RecordRouteOutcome(networkID, routeID, RouteOutcome{Silent: true}, now)
 }
 
 // AdoptRouteMemory moves what is remembered about the routes on network

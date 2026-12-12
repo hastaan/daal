@@ -31,6 +31,8 @@ import org.daal.desktop.vpn.BACK_JS
 import org.daal.desktop.vpn.StayOnStore
 import org.daal.desktop.vpn.DaalVpnService
 import org.daal.desktop.vpn.LinkResolvers
+import org.daal.desktop.vpn.NetworkNow
+import org.daal.desktop.vpn.NetworkWatch
 import org.daal.desktop.vpn.SecureFlagChange
 import org.daal.desktop.vpn.SecureScreen
 import org.daal.desktop.vpn.backWasHandled
@@ -471,6 +473,22 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       // network itself (from a start until the stop, connected or
       // not): the page keeps its own network_changed call to itself.
       put("running", DaalVpnService.isReportingNetwork())
+      // The service has stopped, and the phone is still on the network
+      // the engine was last told about: what the engine remembers "here"
+      // is about this network, so the pages may keep the grades after a
+      // Disconnect (lane B, wave 9). False while the service reports
+      // (`running` already says that), on another network, on a VPN
+      // default network, or when nothing is known. Read fresh on every
+      // poll: a move makes it false at the next one.
+      put(
+        "network_same",
+        try {
+          !DaalVpnService.isReportingNetwork() &&
+            NetworkWatch.sameNetwork(DaalVpnService.engineNetwork(), NetworkNow.facts(activity.applicationContext))
+        } catch (_: Throwable) {
+          false
+        },
+      )
       // F17-D: whether Daal is the phone's Always-on VPN (Android 10+,
       // while the service runs). Absent when it cannot be told.
       DaalVpnService.alwaysOn()?.let { put("always_on", it) }

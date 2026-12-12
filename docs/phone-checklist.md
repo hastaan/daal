@@ -1622,3 +1622,32 @@ W8-C5. Address and delete sheets (small).
 2. Delete relay with a floating address plus a kept one: "Remove from Daal
    only" says "Write these addresses down." («این آدرس‌ها را یادداشت
    کنید.»).
+
+Wave 9 rows (2026-12-12, branch `wave9`). Results in
+`docs/backlog-post-45.md` section 26, "Wave 9".
+
+W9-1. The standby id is not a new address (STANDBY-ID-AS-NEW).
+1. Relay with a standby: Danger zone, Change the address, Details, type the
+   standby's floating IP id, Change.
+2. Pass: the red field line "That is this relay's standby address. Enter
+   another."; edit the field: it goes. Hetzner unchanged, no daal-eph rule,
+   no "Unused address" line on the relay page.
+
+W9-2. Grades after a normal Disconnect (Sony).
+1. Connect, Disconnect, open Files at once.
+2. Pass: "Works here" with green bars; Home's way list keeps its grade.
+3. Disconnect, then move from Wi-Fi to mobile data: no "Works here" from
+   the Wi-Fi record.
+
+W9-3. A deleted relay (re-walk of W8-A5).
+1. Connect on a relay, disconnect, delete the relay, Connect again (cancel
+   after the ways are tried). Also with a phone holding only that file.
+2. Pass: "Worked before", grey dot and grey bars; no green.
+
+W9-4. The kept card after a switch to standby (KEPT-CODE).
+1. Change the address, give everyone a new file, Switch to standby, add one
+   person.
+2. Pass: "Old address … still answers and costs money." / "Send the standby
+   code to everyone first." / red "Give it back anyway".
+3. With one person whose file predates the standby: "Give each person a new
+   file first."

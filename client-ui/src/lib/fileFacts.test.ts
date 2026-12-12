@@ -13,6 +13,7 @@ import {
     maturityBadgeKey,
     meaningfulNickname,
     restingUntilMs,
+    scoreTone,
     setupText,
     waysCountText,
     wayGlyph,
@@ -21,6 +22,8 @@ import {
     wayTitles,
 } from './fileFacts';
 import type { RowState } from './networkRows';
+import { rowForThisNetwork } from './measured';
+import { gradesAreForThisNetwork, parseHostNetwork } from './networkFacts';
 
 const EN = en as Record<string, string>;
 const FA = fa as Record<string, string>;
@@ -160,7 +163,8 @@ describe('one file', () => {
         expect(fileState(file([lapsed]), null, idle, NOW)).toBe('proven');
         expect(fileGlyph(fileState(file([lapsed]), null, idle, NOW))).not.toBe('ok');
         expect(fileState(file([lapsed, fail]), null, idle, NOW)).toBe('proven');
-        expect(fileState(file([lapsed, untried]), null, idle, NOW)).toBe('some_failed');
+        expect(fileState(file([lapsed, untried]), null, idle, NOW)).toBe('proven');
+        expect(fileState(file([lapsed, fail, untried]), null, idle, NOW)).toBe('some_failed');
         // Another way that carried last still makes the file work here.
         expect(fileState(file([lapsed, good]), null, idle, NOW)).toBe('works');
         // The way itself: "worked before", not its old grade.
@@ -172,6 +176,50 @@ describe('one file', () => {
         // Carried again: works here.
         const back = route('l', 'vless-reality', { measured: { grade: 'good', samples: 4, carried: 3, failed: 1 } });
         expect(fileState(file([back]), null, idle, NOW)).toBe('works');
+    });
+    it('lane B: right after a normal Disconnect on the same network, a way that just carried still works here', () => {
+        // The walk (2026-12-12, Sony): Connect, Disconnect, open Files —
+        // the card read "Worked before". The service had stopped, the
+        // grades were hidden, and the fallback said "Worked before".
+        const told = parseHostNetwork({ from_host: true, kind: 'wifi', validated: 1, metered: 0 });
+        const afterStop = { connected: false, holding: false, running: false, network_same: true };
+        const here = gradesAreForThisNetwork({ android: true, network: told, vpnStatus: afterStop });
+        expect(here).toBe(true);
+        const justCarried = route('j', 'vless-reality', { proven: true, measured: { grade: 'good', samples: 1, carried: 1, failed: 0 } });
+        const row = rowForThisNetwork(justCarried, here);
+        expect(fileState(file([row]), null, idle, NOW)).toBe('works');
+        expect(fileBadge(fileState(file([row]), null, idle, NOW))?.key).toBe('files.state.works');
+        // The same row whose latest try here did not carry (a deleted
+        // relay, a silent try): "Worked before", with a grey dot.
+        const lapsed = rowForThisNetwork(
+            route('j', 'vless-reality', { proven: true, measured: { grade: 'good', samples: 1, carried: 1, failed: 0, lastFailed: true } }),
+            here,
+        );
+        expect(fileState(file([lapsed]), null, idle, NOW)).toBe('proven');
+        expect(wayState(lapsed, 'idle', NOW)).toBe('proven');
+        expect(wayGlyph(wayState(lapsed, 'idle', NOW))).toBe('none');
+        // On another network (no `network_same`) the grades go, as before.
+        const moved = gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, holding: false } });
+        expect(moved).toBe(false);
+        expect(rowForThisNetwork(justCarried, moved).measured).toBeUndefined();
+    });
+    it('the score bars are grey beside "Worked before", and green only where the row may be', () => {
+        expect(scoreTone(100, 'proven')).toBe('neutral');
+        expect(scoreTone(80, 'proven')).toBe('neutral');
+        expect(scoreTone(100, 'good')).toBe('good');
+        expect(scoreTone(100, 'in_use')).toBe('good');
+        expect(scoreTone(100, 'ok')).toBe('good');
+        expect(scoreTone(50, 'ok')).toBe('warn');
+        expect(scoreTone(10, 'failing')).toBe('bad');
+        // Green bars only beside a green dot (wave 9 review B-bars-1).
+        for (const s of ['needs_file', 'untried', 'none', 'unsupported', 'resting', 'slow', 'failing', 'checking'] as const) {
+            expect(scoreTone(100, s), s).toBe('neutral');
+            expect(wayGlyph(s), s).not.toBe('ok');
+        }
+        expect(scoreTone(50, 'untried')).toBe('warn');
+        expect(scoreTone(10, 'proven')).toBe('bad');
+        expect(scoreTone(undefined, 'proven')).toBeUndefined();
+        expect(scoreTone(Number.NaN, 'good')).toBeUndefined();
     });
     it('"Not working here" only when every usable way failed here', () => {
         expect(fileState(file([fail, unsupported]), null, idle, NOW)).toBe('failing');
