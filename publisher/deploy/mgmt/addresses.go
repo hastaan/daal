@@ -324,12 +324,13 @@ func freshAttempt(o reachOpts) time.Duration {
 // records the states. It returns the index of the best answering address
 // (lowest index), or -1 when none answered before the deadline.
 //
-// Not waitAll (a call): the first address (the in-use one when from is
-// 0) is dialled alone for head; the others start when that runs out, or
-// at once when it failed for good (refused, wrong certificate). It keeps
-// being dialled meanwhile. beforeOthers runs just before the others
-// start (the provider lookup of a one-address record) and may add
-// candidates.
+// Not waitAll (a call): the in-use address (from 0) is dialled alone
+// for head; the others start when that runs out, or at once when it
+// failed for good (refused, wrong certificate). It keeps being dialled
+// meanwhile. From a later index (the provider's addresses, after
+// nothing on the record answered) every address starts at once.
+// beforeOthers runs just before the others start (the provider lookup
+// of a one-address record) and may add candidates.
 //
 // waitAll (health): every address at once, each until it has an answer
 // or a verdict.
@@ -339,9 +340,9 @@ func freshAttempt(o reachOpts) time.Duration {
 // the best) gets one fresh attempt, bounded by fresh, started at once
 // next to the one still running; its verdict is final. Before that
 // proof a timeout is tried again until the deadline (a rule that applies
-// late). A live in-use address is therefore never passed over because
-// the rule was slow, and a dead one costs head + an answer + fresh, not
-// the whole window.
+// late). A live in-use address is therefore not passed over because the
+// rule was slow, and a dead one costs head + an answer + fresh, not the
+// whole window.
 func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh time.Duration, beforeOthers func()) int {
 	if from >= len(l.cands) {
 		return -1
@@ -456,13 +457,17 @@ func (l *locator) race(ctx context.Context, from int, waitAll bool, head, fresh 
 			}
 		case r := <-ch:
 			running--
+			// An address with a verdict keeps it, unless this is an
+			// answer: the attempt still running beside its fresh one
+			// can only add one.
+			wasFinal := final(r.i)
 			s := get(r.i)
 			if r.fresh {
 				s.freshDone = true
 			} else {
 				s.origDone = true
 			}
-			if s.answered {
+			if s.answered || (wasFinal && r.err != nil) {
 				continue
 			}
 			setMgmtState(&l.states[r.i], r.err)
@@ -571,7 +576,7 @@ func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provid
 	// addresses it routes to the server, and try the new ones.
 	if best == -1 && !looked && !o.only {
 		if from := lookup(); from < len(l.cands) {
-			best = l.race(ctx, from, true, 0, fresh, nil)
+			best = l.race(ctx, from, o.full, 0, fresh, nil)
 		}
 	}
 	if o.full {

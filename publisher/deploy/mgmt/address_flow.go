@@ -23,6 +23,28 @@ package mgmt
 //     this window, before they send anything;
 //   - a call is never delivered over the address it brings up or
 //     removes.
+//
+// WHERE THE 15 SECONDS GO (Hetzner, from a phone, the in-use address
+// dropping every packet; a provider API call about 0.3 s, a round trip
+// about 0.15 s; the dead address's share in brackets):
+//
+//	step                                   before        after
+//	open the window (4 API calls)          1.2-2         1.2-2
+//	locate: in-use alone / head start      5   [5]       1.5 [1.5]
+//	locate: another address answers        0.3           0.3
+//	locate: fresh attempt on the in-use    5   [5]       1.5 [1.5]
+//	capability probe                       0.3           0.3
+//	close + reopen for the bind            2.4-4         0
+//	reserve + attach                       1.5-3         1.5-3
+//	locate again for the bind              10.3 [10]     0
+//	bind (re-check + POST)                 0.8           0.8
+//	check the new address answers          0.3-1         0.3-1
+//	close the window                       1.2-2         1.2-2
+//	whole helper run                       ~28-34 [20]   ~8-12 [3]
+//
+// The wizard adds its key reads and the re-sign (no relay call: the L3
+// re-sign reuses the stored identity). A live in-use address answers
+// inside its head start and costs nothing extra.
 
 import (
 	"context"
