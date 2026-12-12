@@ -4633,3 +4633,97 @@ sheet with an empty field ("it is ok").
   "Worked before" (MP-16). The survey's silent results are not marked.
 - `capsOf`/`linkOf` now exist in three Kotlin places; if they drift,
   `network_same` goes false (safe, the grades hide again).
+
+### Wave 9 home session (2026-12-12, APK 0.3.0-3bc931e, relay RT-W9)
+
+Throwaway relay RT-W9 (relay-v1.7.1, fsn1) rented from the publisher phone
+with a standby address; Sony (Android 12) as the person's phone. The owner
+allowed power off/on of RT-W9 through the Hetzner API for the outage rows.
+Relay deleted from the app afterwards ("Delete the server too"); Hetzner
+read back empty in every resource type.
+
+**Passed**
+- W9-1 (standby id refused as a new address, Hetzner untouched), W9-2 steps
+  1-2 (grades kept after Disconnect), W7-3 (compare lists), the address
+  change, W8-C2 steps 2-3, W8-C4 (kept card and give-back), W8-A4 (code
+  errors), W8-C5 step 2 (delete sheet names both addresses), W7-1 again
+  (erase while connected: clean first run, also after a force-stop).
+- The standby code end to end: after the give-back of the moved-to address
+  the Sony fell over to the standby by itself; a fresh connect uses it.
+- R18, R33 (second try), R34, R36 (naive), R37 (Telegram voice and video).
+- StayOn: a forced StayOnJob with no process starts the service and engine
+  without the activity; Always-on starts Daal after a reboot (after the
+  first unlock) and connects; the boot receiver does not start it twice.
+- A power-cycled relay's standby answers 22 s after power-on (F18 not
+  seen).
+
+**Not run**: W9-2 step 3 and the mobile-data rows (the Sony has no SIM),
+W9-4 step 2 (the relay had a file for everyone; checklist row reworded),
+W8-C2 step 4 (would write to the owner's GitHub/Cloudflare), W8-C5 step 1
+(no kept address left), the WebView-reinstall and router-block checks.
+
+**Bugs, for wave 10** (most severe first)
+- ACTIVITY-EXIT-KILLS-VPN / RECENTS-SWIPE-KILLS-VPN (critical): when the
+  activity is destroyed (swiped away in Recents, or "Don't keep
+  activities") the whole process exits cleanly (exit code 0) and the VPN
+  goes down; Always-on does not bring it back. The exit is in the Tauri
+  activity/runtime path after onDestroy, not in Daal's Kotlin. A family
+  member who clears Recents loses the connection silently.
+- RESTORE-BEFORE-NETWORK / RESTORE-NO-STANDBY: the StayOn restore pass
+  starts before the engine has the network's facts, so the remembered
+  `a:standby` is not tried first. It dials the given-back address, then the
+  standby is refused as a side probe ("standby stop=hourly", 12 an hour per
+  network, spent by the day's tests) -> all failed -> cool-down. Meanwhile
+  the held TUN leaves the phone with no internet. A person's "Try again"
+  during the cool-down tears down and turns stay-on off ("Try again in
+  about 3 min."). The standby a person already proved here should not count
+  against the side-probe allowance.
+- BOOT-NOT-REMEMBERED-FIRST: the Always-on boot pass also tried the direct
+  ways first and needed 41 s to reach the standby (a person's pass on the
+  same network went to `a:standby` first, 190 ms).
+- PINNED-WAY-NO-STANDBY: "Use only this way" dials only the file's own
+  address and never the standby the code opened (the standby is a ladder
+  variant only). Someone who pinned a way stays on a dead address.
+- ONE-WAY-NO-END: that pinned attempt said "Connecting…" for 85 s+ with no
+  failure line.
+- DEAD-RELAY-3MIN (R19): a relay powered off under a connected phone is
+  noticed only at the liveness check (3 min ± 25 %), though traffic fails
+  at once. Failing traffic should trigger the check.
+- FALLOVER-SAYS-CONNECTING (R19): the fall-over after a lost connection says
+  "Connecting… Trying WebSocket TLS · 4 of 5", not "Reconnecting…".
+- R16 slow and miscounted: a dead relay takes 92 s and 11 tries to end; the
+  counter said "of 7". REALITY-45S-TIMEOUT: one Reality try to a dead
+  address took 45 s.
+- MGMT-LATE-AFTER-BOOT (R33): a disguise change 47 s after power-on fails
+  with E_HELPER_IP_STALE, whose text blames this network's address; the
+  management port was simply not up yet. Retry once after a short wait, and
+  say "the relay is still starting" instead.
+- STALE-PEOPLE-COUNT: the Change the address and rebuild sheets read the
+  operator row's live count from before a person was added ("No people on
+  this relay yet" with Sony1 listed). PublisherRecipientsPage should pass
+  its own liveRecipientCount to AddressSwap and RelayRebuild.
+- SEND-NEW-FILE-SKIPS-CHOICES: "Send the new file" and "Replace and send"
+  open Android's share sheet at once; the row's send icon opens Daal's
+  sheet (Share / QR / Copy / Save to phone). The family-safe choices are
+  skipped on the most used path.
+
+**Notes**
+- EVERYONE-ROW-NO-MARK: after an address change the sheet says the file for
+  everyone needs replacing, but its row shows no mark.
+- KEPT-LINE-VS-READY: "Give each person a new file first." while every
+  person row is Ready; the reason (the file for everyone, holders unknown)
+  is not said.
+- HOME-WORKED-BEFORE-GREEN: Home's way list shows a deleted relay's ways as
+  "Worked before" with green score bars; two "WebSocket TLS" rows with no
+  file name to tell them apart.
+- After R16 the WS row stayed "Worked before" (grey) while it had failed too.
+  A Reality way that failed once at a dead address stays red though it
+  answers on the standby (the ladder does not retry it once another way
+  carries).
+- While a person's pass runs the TUN is held, so other apps have no
+  internet for the whole pass (92 s in R16). The screen says so.
+- Importing a new file for the same relay resets the way history
+  (reason=another_server when the file names a different address) and the
+  running session keeps showing "In use" until Disconnect.
+- The first "Hold to erase" right after typing did nothing; the second
+  worked.
