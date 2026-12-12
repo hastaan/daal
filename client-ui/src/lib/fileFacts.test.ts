@@ -163,7 +163,8 @@ describe('one file', () => {
         expect(fileState(file([lapsed]), null, idle, NOW)).toBe('proven');
         expect(fileGlyph(fileState(file([lapsed]), null, idle, NOW))).not.toBe('ok');
         expect(fileState(file([lapsed, fail]), null, idle, NOW)).toBe('proven');
-        expect(fileState(file([lapsed, untried]), null, idle, NOW)).toBe('some_failed');
+        expect(fileState(file([lapsed, untried]), null, idle, NOW)).toBe('proven');
+        expect(fileState(file([lapsed, fail, untried]), null, idle, NOW)).toBe('some_failed');
         // Another way that carried last still makes the file work here.
         expect(fileState(file([lapsed, good]), null, idle, NOW)).toBe('works');
         // The way itself: "worked before", not its old grade.

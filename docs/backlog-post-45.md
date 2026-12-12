@@ -4510,6 +4510,9 @@ sheet with an empty field ("it is ok").
   mark (`silent_seq`): not a failure (no grade, count, streak, cooldown or
   connect order moves), but "Works here" is not said until it carries
   again. Signal bars turn grey beside any way state that is not green.
+  On the Sony (d00e469) a deleted relay's card then said "Some failed
+  here" above rows of "Worked before" and "Not tried here yet"; the card
+  now says "Worked before" unless a way's grade here is failing.
 - KEPT-CODE: the kept old-address card after a switch to a sealed standby
   says "Send the standby code to everyone first." (wait word `code`) when
   every live person's latest file reaches the in-use address, at least one

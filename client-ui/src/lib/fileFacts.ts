@@ -279,8 +279,16 @@ export function fileState(
         const lapsed = withBlock.filter((r) => lapsedHere(r.measured)).length;
         const bad = failed + lapsed;
         const untried = usable.length - bad;
-        if (bad > 0 && untried === 0) return lapsed > 0 ? 'proven' : 'failing';
-        if (bad > 0) return 'some_failed';
+        // A way that worked here and has just failed reads "Worked before"
+        // on its row, so the card does not call it failed: "Some failed
+        // here" only when a way's grade here is failing and others are
+        // untried (walk 2026-12-12, wave 9: a deleted relay's card said
+        // "Some failed here" above rows of "Worked before" and "Not tried
+        // here yet").
+        if (bad > 0) {
+            if (failed > 0 && untried > 0) return 'some_failed';
+            return lapsed > 0 ? 'proven' : 'failing';
+        }
         return 'untried';
     }
     return usable.some((r) => r.proven) ? 'proven' : 'none';
