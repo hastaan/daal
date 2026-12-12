@@ -114,6 +114,38 @@ pub fn remove_state_dir(state_dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Earlier copies of the state kept beside it: when an update moved the
+/// state into place over a directory that stood there, that directory
+/// was kept as `<name>.superseded-<time>` (daal-wizard
+/// `adopt_earlier_state`). It holds an older operator database and
+/// engine state; a wipe that left it would not be one.
+pub fn superseded_siblings(state_dir: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(name)) = (state_dir.parent(), state_dir.file_name()) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}.superseded-", name.to_string_lossy());
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Removes the state directory and the earlier copies kept beside it.
+fn remove_all_state(state_dir: &Path) {
+    if let Err(e) = remove_state_dir(state_dir) {
+        log::error!("panic_wipe: the state directory could not be removed: {}", e.kind());
+    }
+    for old in superseded_siblings(state_dir) {
+        if let Err(e) = remove_state_dir(&old) {
+            log::error!("panic_wipe: an earlier copy of the state could not be removed: {}", e.kind());
+        }
+    }
+}
+
 /// What one wipe did. Never carries a path or a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -176,10 +208,8 @@ pub fn run(
             false
         }
     };
-    if let Err(e) = remove_state_dir(state_dir) {
-        log::error!("panic_wipe: the state directory could not be removed: {}", e.kind());
-    }
-    let state_gone = !state_dir.exists();
+    remove_all_state(state_dir);
+    let state_gone = !state_dir.exists() && superseded_siblings(state_dir).is_empty();
     let mut restarted = false;
     if state_gone {
         if let Err(e) = clear_pending(state_dir) {
@@ -215,10 +245,8 @@ pub fn finish_pending(state_dir: &Path, forget_secrets: impl FnOnce()) -> AtStar
     }
     log::warn!("an interrupted wipe was found; finishing it before anything is loaded");
     forget_secrets();
-    if let Err(e) = remove_state_dir(state_dir) {
-        log::error!("the interrupted wipe could not be finished: {}", e.kind());
-    }
-    if state_dir.exists() {
+    remove_all_state(state_dir);
+    if state_dir.exists() || !superseded_siblings(state_dir).is_empty() {
         return AtStart::Unfinished;
     }
     if let Err(e) = clear_pending(state_dir) {
@@ -285,6 +313,30 @@ mod tests {
         assert_eq!(out, Outcome { state_gone: true, engine_ok: true, marked: true, restarted: true });
         assert!(out.result().is_ok());
         assert!(!is_pending(&d));
+    }
+
+    /// An earlier copy of the state kept beside it by an update goes too;
+    /// another app's directory next to it does not.
+    #[test]
+    fn earlier_copies_beside_the_state_are_wiped_too() {
+        let t = tempfile::tempdir().unwrap();
+        let d = state(&t);
+        let old = t.path().join("daal.superseded-1764000000");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("wizard.db"), b"older servers").unwrap();
+        let other = t.path().join("daalnotes");
+        fs::create_dir_all(&other).unwrap();
+        assert_eq!(superseded_siblings(&d), vec![old.clone()]);
+        let out = run(&d, || {}, || {}, || Ok(()), || {});
+        assert!(out.state_gone);
+        assert!(!old.exists(), "the earlier copy outlived the wipe");
+        assert!(other.exists(), "a directory that is not a copy of the state was touched");
+        // And at the start that finishes a cut-off wipe.
+        let d = state(&t);
+        fs::create_dir_all(&old).unwrap();
+        mark_pending(&d).unwrap();
+        assert_eq!(finish_pending(&d, || {}), AtStart::Finished);
+        assert!(!old.exists());
     }
 
     /// The engine was not running (it failed to start, or was already
