@@ -16,7 +16,7 @@
 // a bare key. `translate` returns the key itself on a total miss, which
 // is what makes the miss detectable here instead of silent.
 
-import type { RotationRecommendation } from './wizardCommands';
+import type { RelayHealth, RotationRecommendation } from './wizardCommands';
 
 /** A translator: `t(key)` returns the key itself when neither catalog
  *  carries it, which is what every fallback below tests for. */
@@ -132,4 +132,109 @@ export function termText(t: T, term: string): string {
  *  both languages. */
 export function termList(t: T, terms: string[]): string {
     return terms.map((x) => termText(t, x)).join(', ');
+}
+
+// ---- the relay's own health (HELP-CHOOSE-BLIND) ------------------------
+//
+// The recommender reads what THIS phone's engine recorded while
+// connecting. On the walk it answered "Daal found no record of a failed
+// connection." while the health card on the same page said "Not working
+// · Address 49.12.115.59 does not answer." Both were true, and the
+// answer to "Help me choose" was useless. The health check is the
+// freshest fact this page has about the relay, so it is read first: a
+// dead address, a dead standby or ways that fail while the address
+// answers decide the advice; a relay that answers leaves it to the
+// recorded failures, and says it answers when there are none.
+
+/** What the last health check says about which change helps. null: the
+ *  check says nothing that picks a change (not checked, the server
+ *  itself is down, nothing answers from here at all). */
+export type HealthAdvice =
+    | { k: 'in_use_dead'; ip: string }
+    | { k: 'in_use_wrong_server'; ip: string }
+    | { k: 'standby_dead' }
+    | { k: 'ways_failing' }
+    | { k: 'working' };
+
+export function adviceFromHealth(h: RelayHealth | null | undefined): HealthAdvice | null {
+    if (!h || h.overall === 'unknown' || !(h.checked_at_unix > 0)) return null;
+    // The address people dial is the problem: change it.
+    if (h.address_problem === 'in_use_dead' && h.dead_address) return { k: 'in_use_dead', ip: h.dead_address };
+    if (h.address_problem === 'in_use_wrong_server' && h.dead_address) {
+        return { k: 'in_use_wrong_server', ip: h.dead_address };
+    }
+    if (h.address_problem === 'standby_dead') return { k: 'standby_dead' };
+    // The relay answers on its address, and some ways in do not: the
+    // disguise (and the ways) are what to change, not the address.
+    const ways = Array.isArray(h.ways) ? h.ways : [];
+    if (h.management === 'answers' && ways.some((w) => w.state === 'no_answer' || w.state === 'wrong_server')) {
+        return { k: 'ways_failing' };
+    }
+    if (h.overall === 'working') return { k: 'working' };
+    return null;
+}
+
+/** What the advice card shows: a rung (with how sure), one line, an
+ *  optional step, and whether the recommender's own answer is the card. */
+export interface AdviceView {
+    /** 'L2' | 'L3' | ... or null for no headline. */
+    level: string | null;
+    confidence: string;
+    /** The visible line: a catalog key, `{ip}` filled from `ip`. */
+    line: { key: string; ip?: string } | null;
+    /** A step under the line, a catalog key. */
+    step: string | null;
+    /** The recommender's answer stands (health said nothing that wins). */
+    fromRecommender: boolean;
+}
+
+export function adviceView(health: HealthAdvice | null, rec: RotationRecommendation | null): AdviceView {
+    const fromRec: AdviceView = { level: null, confidence: 'low', line: null, step: null, fromRecommender: true };
+    switch (health?.k) {
+        case 'in_use_dead':
+            return {
+                level: 'L3',
+                confidence: 'high',
+                line: { key: 'pub.health.addr.in_use_dead', ip: health.ip },
+                step: null,
+                fromRecommender: false,
+            };
+        case 'in_use_wrong_server':
+            return {
+                level: 'L3',
+                confidence: 'high',
+                line: { key: 'pub.health.addr.in_use_wrong_server', ip: health.ip },
+                step: null,
+                fromRecommender: false,
+            };
+        case 'standby_dead':
+            return {
+                level: null,
+                confidence: 'low',
+                line: { key: 'pub.health.addr.standby_dead' },
+                step: 'pub.danger.advice.health.standby_dead',
+                fromRecommender: false,
+            };
+        case 'ways_failing':
+            return {
+                level: 'L2',
+                confidence: 'medium',
+                line: { key: 'pub.danger.advice.health.ways_failing' },
+                step: null,
+                fromRecommender: false,
+            };
+        case 'working':
+            // Recorded failures still count: the relay answering from
+            // here says nothing about a network inside the country.
+            if (rec?.grounded === true) return fromRec;
+            return {
+                level: null,
+                confidence: 'low',
+                line: { key: 'pub.danger.advice.health.working' },
+                step: null,
+                fromRecommender: false,
+            };
+        default:
+            return fromRec;
+    }
 }

@@ -56,6 +56,12 @@ pub struct RecipientSummary {
     /// rows from before Layer 3b.5 landed).
     #[serde(default)]
     pub sbpx_path: String,
+    /// PERSON-READY-AFTER-CHANGE: their file on this phone names an
+    /// address (or disguise) the relay is no longer on, and it cannot
+    /// learn the new one by itself: they need a new file. False when not
+    /// known (a file made by an older build), and when there is no file.
+    #[serde(default)]
+    pub file_behind: bool,
 }
 
 impl From<RecipientRow> for RecipientSummary {
@@ -69,6 +75,7 @@ impl From<RecipientRow> for RecipientSummary {
             provisioned_at_unix: r.provisioned_at_unix,
             revoked_at_unix: r.revoked_at_unix,
             sbpx_path: String::new(),
+            file_behind: false,
         }
     }
 }
@@ -170,6 +177,7 @@ pub fn recipient_provision(
     // released daal-relay-mgmt, so the record is the authoritative
     // source. `helper_ip` is the publisher's own WAN and is NOT the
     // server the client dials.
+    let row_record_json = row.operator_record_json.clone();
     let rec_val = serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
         .unwrap_or(serde_json::Value::Null);
     let field = |k: &str| -> String {
@@ -288,6 +296,13 @@ pub fn recipient_provision(
             },
         ) {
             summary.sbpx_path = out_path.to_string_lossy().to_string();
+            note_file_made(
+                ctx,
+                operator_id,
+                &summary.name,
+                &row_record_json,
+                grant.is_some() && res.update_secret,
+            );
             // Recorded only once the helper says the file carries it.
             if let (Some(g), true) = (&grant, res.update_secret) {
                 let _ = crate::addon_standby::record_holder(ctx, operator_id, &fp_hex, g.gen);
@@ -719,6 +734,7 @@ pub fn recipient_delete(
         .staging_dir
         .join(format!("{operator_id}.{}.sbpx", r.name));
     let _ = std::fs::remove_file(&sbpx);
+    let _ = std::fs::remove_file(file_made_path(ctx, operator_id, &r.name));
 
     Ok(())
 }
@@ -732,10 +748,17 @@ pub fn recipient_list(
         .db
         .list_recipients(operator_id)
         .map_err(WizardError::Db)?;
+    let now = ctx
+        .db
+        .get(operator_id)
+        .map(|r| relay_now_for_files(&r.operator_record_json))
+        .unwrap_or_default();
     Ok(rows
         .into_iter()
         .map(|r| {
             let name = r.name.clone();
+            let fp = r.fingerprint_hex.clone();
+            let live = r.revoked_at_unix == 0;
             let mut s: RecipientSummary = r.into();
             // FRP-14 Layer 3b.5: surface the per-recipient .sbpx
             // path when it's on disk so the roster card can render
@@ -743,19 +766,101 @@ pub fn recipient_list(
             let p = ctx.staging_dir.join(format!("{operator_id}.{}.sbpx", name));
             if p.exists() {
                 s.sbpx_path = p.to_string_lossy().to_string();
+                if live {
+                    let made = read_file_made(ctx, operator_id, &name);
+                    let reaches = made.as_ref().map(|m| m.update_secret).unwrap_or(false)
+                        && crate::addon_notes::note_reaches_person(ctx, operator_id, &fp);
+                    s.file_behind = file_is_behind(made.as_ref(), &now, reaches);
+                }
             }
             s
         })
         .collect())
 }
 
-/// `recipient_list_remote` confirms the box's authoritative roster
-/// matches the local one. Used for a "verify" button in the UI;
-/// surfaces drift so the operator can re-sync.
+/// What "Compare the list with the relay" found (F10,
+/// COMPARE-ALWAYS-DIFFERS). Relay names (`r<n>`) on both sides: the
+/// relay knows people only by the name this phone minted for them
+/// (`reserve_recipient_name`), never by their Daal address.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RosterCompare {
+    /// People live on this phone whom the relay does not let in, by
+    /// relay name; `r0` when the file for everyone is on this phone and
+    /// its user is not on the relay.
+    pub only_here: Vec<String>,
+    /// Names the relay lets in that no live person here has: people
+    /// removed here whom the relay still lets in, and names this phone
+    /// never had. Never `r0`.
+    pub only_relay: Vec<String>,
+    /// The part of `only_relay` that this phone removed.
+    pub removed_on_relay: Vec<String>,
+    /// The relay has the everyone-file user (`r0`). Not a person, so
+    /// never a difference by itself.
+    pub everyone_on_relay: bool,
+}
+
+impl RosterCompare {
+    pub fn same(&self) -> bool {
+        self.only_here.is_empty() && self.only_relay.is_empty()
+    }
+}
+
+/// Compare the people on this phone with the names the relay lets in.
+/// `everyone_here`: the file for everyone is on this phone.
+pub(crate) fn compare_roster(
+    rows: &[RecipientRow],
+    relay_users: &[String],
+    everyone_here: bool,
+) -> RosterCompare {
+    use std::collections::BTreeSet;
+    let relay: BTreeSet<&str> = relay_users
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let live: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| r.revoked_at_unix == 0)
+        .map(|r| r.name.as_str())
+        .collect();
+    let removed: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| r.revoked_at_unix != 0)
+        .map(|r| r.name.as_str())
+        .filter(|n| !live.contains(n))
+        .collect();
+    let everyone_on_relay = relay.contains(SHARED_USER_NAME);
+    let mut out = RosterCompare {
+        everyone_on_relay,
+        ..Default::default()
+    };
+    for name in &live {
+        if !relay.contains(name) {
+            out.only_here.push((*name).to_string());
+        }
+    }
+    if everyone_here && !everyone_on_relay {
+        out.only_here.push(SHARED_USER_NAME.to_string());
+    }
+    for name in &relay {
+        if *name == SHARED_USER_NAME || live.contains(name) {
+            continue;
+        }
+        out.only_relay.push((*name).to_string());
+        if removed.contains(name) {
+            out.removed_on_relay.push((*name).to_string());
+        }
+    }
+    out
+}
+
+/// `recipient_list_remote` reads the relay's list of the people it lets
+/// in and compares it with this phone's (see [`RosterCompare`]). Used by
+/// the "Compare the list with the relay" button under Details.
 pub fn recipient_list_remote(
     ctx: &WizardCtx,
     operator_id: i64,
-) -> Result<Vec<String>, WizardError> {
+) -> Result<RosterCompare, WizardError> {
     let helper_ip = crate::commands::require_helper_ip(ctx, operator_id)?;
     let row = ctx.db.get(operator_id).map_err(WizardError::Db)?;
     let priv_buf = crate::commands::custody_get(ctx, &row.publisher_priv_keystore_alias)?;
@@ -773,7 +878,16 @@ pub fn recipient_list_remote(
         )
         .map_err(map_bridge_err)?;
     let _ = std::fs::remove_file(&record_path);
-    Ok(users.into_iter().map(|u| u.name).collect())
+    let names: Vec<String> = users.into_iter().map(|u| u.name).collect();
+    let rows = ctx
+        .db
+        .list_recipients(operator_id)
+        .map_err(WizardError::Db)?;
+    let everyone_here = ctx
+        .staging_dir
+        .join(format!("{operator_id}.shared.sbp"))
+        .exists();
+    Ok(compare_roster(&rows, &names, everyone_here))
 }
 
 // -----------------------------------------------------------------
@@ -874,10 +988,141 @@ pub(crate) fn merge_and_pack_sbpx<C: Serialize>(
     });
     let _ = std::fs::remove_file(&creds_path);
     let res = res.map_err(map_bridge_err)?;
+    note_file_made(ctx, operator_id, name, record_json, grant.is_some() && res.update_secret);
     if let (Some(g), Some(fp), true) = (&grant, fp_hex.as_deref(), res.update_secret) {
         let _ = crate::addon_standby::record_holder(ctx, operator_id, fp, g.gen);
     }
     Ok(out_path)
+}
+
+// -----------------------------------------------------------------
+// What a person's file was made for (PERSON-READY-AFTER-CHANGE)
+// -----------------------------------------------------------------
+
+/// Kept beside a person's `.sbpx` in staging, written each time Daal
+/// makes the file: the relay address and disguise it names, and whether
+/// it can learn a new address by itself. No secret, no credential.
+///
+/// After an address change, a switch to the standby, a disguise change
+/// or a rebuild, the result sheet says who needs a new file. The
+/// person's row on the relay page used to keep its green "Ready" chip,
+/// because all it looked at was whether a file was on the phone. The
+/// row now asks the same question of the file itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FileMade {
+    /// The relay address the file dials (the record's `public_ip`).
+    pub server: String,
+    /// The disguise (cover host) in the file.
+    #[serde(default)]
+    pub cover: String,
+    /// The signed pack it came from names refresh addresses: the app
+    /// finds a new address by itself.
+    #[serde(default)]
+    pub mirrors: bool,
+    /// It carries the person's update secret, so a GitHub note can
+    /// reach it.
+    #[serde(default)]
+    pub update_secret: bool,
+}
+
+/// The relay as it is now, for [`file_is_behind`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RelayNowForFiles {
+    pub server: String,
+    pub cover: String,
+    /// The relay serves the one way the disguise is on the wire for.
+    pub has_disguised_way: bool,
+}
+
+pub(crate) fn file_made_path(ctx: &WizardCtx, operator_id: i64, name: &str) -> PathBuf {
+    ctx.staging_dir
+        .join(format!("{operator_id}.{name}.sbpx.made.json"))
+}
+
+fn record_str(rec: &serde_json::Value, k: &str) -> String {
+    rec.get(k)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+pub(crate) fn relay_now_for_files(record_json: &str) -> RelayNowForFiles {
+    let rec = serde_json::from_str::<serde_json::Value>(record_json)
+        .unwrap_or(serde_json::Value::Null);
+    let has_disguised_way = serde_json::from_str::<crate::staging::PreProvisionRecord>(record_json)
+        .map(|r| {
+            crate::commands::record_served_families(&r)
+                .iter()
+                .any(|f| f == "vless-reality")
+        })
+        .unwrap_or(true);
+    RelayNowForFiles {
+        server: record_str(&rec, "public_ip"),
+        cover: record_str(&rec, "cover_sni"),
+        has_disguised_way,
+    }
+}
+
+/// Write what the file just made for `name` names. Best effort: a
+/// marker that cannot be written leaves the row as it was ("Ready"),
+/// which is what every file made before this build shows too.
+pub(crate) fn note_file_made(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    name: &str,
+    record_json: &str,
+    update_secret: bool,
+) {
+    let now = relay_now_for_files(record_json);
+    let mirrors = ctx
+        .db
+        .get(operator_id)
+        .map(|r| !crate::commands::pack_mirror_urls(&r.freshness_mirrors_in_pack).is_empty())
+        .unwrap_or(false);
+    let made = FileMade {
+        server: now.server,
+        cover: now.cover,
+        mirrors,
+        update_secret,
+    };
+    if let Ok(body) = serde_json::to_vec(&made) {
+        let _ = std::fs::write(file_made_path(ctx, operator_id, name), body);
+    }
+}
+
+pub(crate) fn read_file_made(ctx: &WizardCtx, operator_id: i64, name: &str) -> Option<FileMade> {
+    let raw = std::fs::read(file_made_path(ctx, operator_id, name)).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+/// Does this file need replacing? Only when the relay moved off what the
+/// file names AND the file cannot follow by itself: the same rule the
+/// result sheets use (a pack with refresh addresses heals itself; a
+/// GitHub note reaches the people it covers). `None` (made by an older
+/// build, or not readable): not known, so no claim.
+pub(crate) fn file_is_behind(
+    made: Option<&FileMade>,
+    now: &RelayNowForFiles,
+    note_reaches: bool,
+) -> bool {
+    let Some(m) = made else { return false };
+    if now.server.is_empty() || m.server.is_empty() {
+        return false;
+    }
+    let moved = m.server != now.server;
+    let disguise_moved =
+        now.has_disguised_way && !m.cover.is_empty() && !now.cover.is_empty() && m.cover != now.cover;
+    if !moved && !disguise_moved {
+        return false;
+    }
+    if m.mirrors {
+        return false;
+    }
+    if m.update_secret && note_reaches {
+        return false;
+    }
+    true
 }
 
 /// The relay-wide fields of a reply, owned, for callers that have to
@@ -1478,5 +1723,182 @@ mod tests {
         .unwrap_err();
         let p = unwound.downcast_ref::<PathBuf>().expect("the staged path");
         assert!(!p.exists(), "a panic");
+    }
+
+    // ---- F10 COMPARE-ALWAYS-DIFFERS --------------------------------
+
+    fn row(name: &str, revoked: i64) -> RecipientRow {
+        RecipientRow {
+            id: 0,
+            operator_id: 1,
+            name: name.into(),
+            display_name: String::new(),
+            address_str: String::new(),
+            pubkey_x25519_hex: String::new(),
+            fingerprint_hex: String::new(),
+            vless_uuid: String::new(),
+            reality_short_id: String::new(),
+            hy2_password: String::new(),
+            naive_password: String::new(),
+            ws_path: String::new(),
+            provisioned_at_unix: 0,
+            revoked_at_unix: revoked,
+        }
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The walk: one person here, the relay lets in that person and the
+    /// everyone-file user. The old compare (addresses against names)
+    /// said "1 only here, 2 only on the relay".
+    #[test]
+    fn the_walk_relay_compares_the_same() {
+        let c = compare_roster(&[row("r1", 0)], &names(&["r0", "r1"]), false);
+        assert!(c.same(), "{c:?}");
+        assert!(c.everyone_on_relay);
+        // With the everyone file on this phone too.
+        assert!(compare_roster(&[row("r1", 0)], &names(&["r0", "r1"]), true).same());
+    }
+
+    #[test]
+    fn real_differences_are_counted_and_the_everyone_user_never_is() {
+        let rows = [row("r1", 0), row("r2", 0), row("r3", 5)];
+        let c = compare_roster(&rows, &names(&["r0", "r1", "r3", "r9"]), false);
+        assert_eq!(c.only_here, names(&["r2"]));
+        assert_eq!(c.only_relay, names(&["r3", "r9"]));
+        assert_eq!(c.removed_on_relay, names(&["r3"]));
+        assert!(!c.same());
+        // A removed person the relay forgot is no difference.
+        let c = compare_roster(&[row("r1", 0), row("r3", 5)], &names(&["r1"]), false);
+        assert!(c.same(), "{c:?}");
+        // The everyone file here, its user gone from the relay.
+        let c = compare_roster(&[row("r1", 0)], &names(&["r1"]), true);
+        assert_eq!(c.only_here, names(&["r0"]));
+        assert!(c.only_relay.is_empty());
+        // Nobody anywhere.
+        assert!(compare_roster(&[], &[], false).same());
+    }
+
+    #[test]
+    fn compare_reads_the_relay_and_answers_with_names() {
+        let (ctx, mock, op) = mk_ctx();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        {
+            let mut users = mock.box_users.lock().unwrap();
+            users.insert(r.name.clone());
+            users.insert(SHARED_USER_NAME.into());
+        }
+        let c = recipient_list_remote(&ctx, op).unwrap();
+        assert!(c.same(), "{c:?}");
+        // The relay forgot the person.
+        mock.box_users.lock().unwrap().remove(&r.name);
+        let c = recipient_list_remote(&ctx, op).unwrap();
+        assert_eq!(c.only_here, vec![r.name.clone()]);
+        assert!(c.only_relay.is_empty());
+    }
+
+    // ---- PERSON-READY-AFTER-CHANGE ---------------------------------
+
+    fn now_at(server: &str, cover: &str) -> RelayNowForFiles {
+        RelayNowForFiles {
+            server: server.into(),
+            cover: cover.into(),
+            has_disguised_way: true,
+        }
+    }
+
+    fn made(server: &str, cover: &str, mirrors: bool, secret: bool) -> FileMade {
+        FileMade {
+            server: server.into(),
+            cover: cover.into(),
+            mirrors,
+            update_secret: secret,
+        }
+    }
+
+    #[test]
+    fn a_file_is_behind_only_when_the_relay_moved_and_it_cannot_follow() {
+        let now = now_at("198.51.100.2", "a.example");
+        // Not known: no claim.
+        assert!(!file_is_behind(None, &now, false));
+        // Same address and disguise.
+        assert!(!file_is_behind(Some(&made("198.51.100.2", "a.example", false, false)), &now, false));
+        // Moved, nothing to learn it from.
+        assert!(file_is_behind(Some(&made("198.51.100.1", "a.example", false, false)), &now, false));
+        // Moved, the file names refresh addresses: it heals itself.
+        assert!(!file_is_behind(Some(&made("198.51.100.1", "a.example", true, false)), &now, false));
+        // Moved, a note reaches this person (and their file can open it).
+        assert!(!file_is_behind(Some(&made("198.51.100.1", "a.example", false, true)), &now, true));
+        // A note on, but their file has no update secret.
+        assert!(file_is_behind(Some(&made("198.51.100.1", "a.example", false, false)), &now, true));
+        // The disguise changed.
+        assert!(file_is_behind(Some(&made("198.51.100.2", "b.example", false, false)), &now, false));
+        // ... on a relay with no disguised way: nothing in the file changed.
+        let plain = RelayNowForFiles { has_disguised_way: false, ..now.clone() };
+        assert!(!file_is_behind(Some(&made("198.51.100.2", "b.example", false, false)), &plain, false));
+        // A record with no address: no claim.
+        assert!(!file_is_behind(Some(&made("198.51.100.1", "", false, false)), &now_at("", ""), false));
+    }
+
+    fn move_record(ctx: &WizardCtx, op: i64, ip: &str) {
+        ctx.db
+            .update_record_json(
+                op,
+                &format!(r#"{{"region":"fsn1","server_type":"cpx12","public_ip":"{ip}","mgmt_port":42424}}"#),
+            )
+            .unwrap();
+    }
+
+    /// The walk: after "Change the address" the sheet said the person
+    /// needs a new file, and their row still said "Ready".
+    #[test]
+    fn after_an_address_change_the_row_says_the_file_is_behind_until_a_new_one() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        assert!(!r.sbpx_path.is_empty(), "the add made a file");
+        assert!(file_made_path(&ctx, op, &r.name).exists());
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+
+        move_record(&ctx, op, "198.51.100.9");
+        let after = recipient_list(&ctx, op).unwrap();
+        assert!(after[0].file_behind, "{after:?}");
+
+        // A new file (the repack path every "new file" takes) is current.
+        recipient_repack_sbpx(&ctx, op, r.id).unwrap();
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+
+        // A removed person's row never claims it.
+        move_record(&ctx, op, "198.51.100.10");
+        recipient_revoke(&ctx, op, r.id).unwrap();
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+        // Removing the row takes the note with it.
+        recipient_delete(&ctx, op, r.id).unwrap();
+        assert!(!file_made_path(&ctx, op, &r.name).exists());
+    }
+
+    #[test]
+    fn a_file_with_refresh_addresses_stays_ready_after_a_move() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        ctx.db
+            .set_freshness_mirrors_in_pack(op, r#"["r2=https://r2.example.com/f.json"]"#)
+            .unwrap();
+        recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        move_record(&ctx, op, "198.51.100.9");
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
+    }
+
+    /// A file made by an older build has no note: no claim either way.
+    #[test]
+    fn a_file_without_a_note_stays_as_it_was() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        std::fs::remove_file(file_made_path(&ctx, op, &r.name)).unwrap();
+        move_record(&ctx, op, "198.51.100.9");
+        assert!(!recipient_list(&ctx, op).unwrap()[0].file_behind);
     }
 }

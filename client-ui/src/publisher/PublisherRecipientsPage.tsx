@@ -82,6 +82,8 @@ import { AddressSwap } from './AddressSwap';
 import { RelayRebuild } from './RelayRebuild';
 import { RelayGonePanel } from './RelayGonePanel';
 import { RotationAdvice } from './RotationAdvice';
+import { compareLine } from './rosterCompare';
+import { RelayKeptCard } from './RelayKeptCard';
 import { RelayDestroySheet, destroyAddressesOf, relayTitle } from './RelayListPage';
 // Wave 4 Step 11. The one share affordance that needs no network at
 // all: the pack leaves this device as light, off the screen.
@@ -1108,37 +1110,31 @@ export default function PublisherRecipientsPage({
         if (ok && out.v) {
             setConfirmRotateTls(false);
             setRotateTlsDone(out.v);
-            await Promise.all([reloadOperator(), reloadArtifacts()]);
+            await Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()]);
         }
-    }, [googleOnly, liveRecipientCount, mirrorsInPack, noteRow, operatorId, reloadArtifacts, reloadOperator, runMgmt]);
+    }, [googleOnly, liveRecipientCount, mirrorsInPack, noteRow, operatorId, reloadArtifacts, reloadOperator, reloadRecipients, runMgmt]);
 
     // Compare the list here with the list on the relay. (It was dead in
     // one shipped build: it passed pin: '' and validate_pin rejected it
     // before the call ever left the app.) A maintainer's check, so it
     // lives under Details — but it reaches the relay, takes seconds, and
     // used to answer in grey text at the top of the page.
+    //
+    // F10 (COMPARE-ALWAYS-DIFFERS): it compared Daal addresses here with
+    // relay names there, so it always said "differ", in green. The wizard
+    // compares by relay name now and never counts the everyone-file user
+    // as a person; a difference is amber, never the success tick.
     const onSync = useCallback(async () => {
         await action.run(
             'details:compare',
-            viaMgmt(async () => {
-                const remote = await Wizard.recipientListRemote(operatorId);
-                const local = new Set(
-                    recipients
-                        .filter((r) => r.revoked_at_unix === 0)
-                        .map((r) => r.address_str.toLowerCase()),
-                );
-                const remoteSet = new Set(remote.map((s) => s.toLowerCase()));
-                const onlyLocal = [...local].filter((a) => !remoteSet.has(a));
-                const onlyRemote = [...remoteSet].filter((a) => !local.has(a));
-                return onlyLocal.length === 0 && onlyRemote.length === 0
-                    ? t('pub.details.compare.same')
-                    : t('pub.details.compare.differ')
-                          .replace('{onlyLocal}', String(onlyLocal.length))
-                          .replace('{onlyRemote}', String(onlyRemote.length));
-            }),
-            { ok: (msg) => msg, fail: t('pub.details.compare.fail') },
+            viaMgmt(async () => compareLine(t, await Wizard.recipientListRemote(operatorId), (x) => num(locale, x))),
+            {
+                warn: (c) => (c.kind === 'warn' ? c.message : null),
+                ok: (c) => c.message,
+                fail: t('pub.details.compare.fail'),
+            },
         );
-    }, [action.run, operatorId, recipients, t, viaMgmt]);
+    }, [action.run, locale, operatorId, t, viaMgmt]);
 
     // ---- danger zone ---------------------------------------------------
 
@@ -1674,6 +1670,20 @@ export default function PublisherRecipientsPage({
                 />
             )}
 
+            {/* BOUND-UNUSED-FIP: an old address a move or a switch to the
+                standby left attached still costs money; give it back here
+                as on the Relays list (design-2G S1). */}
+            {provisioned && (
+                <RelayKeptCard
+                    t={t}
+                    operatorId={operatorId}
+                    kept={Array.isArray(operator?.kept_addresses) ? operator.kept_addresses : []}
+                    canAct={operator?.status === 'provisioned'}
+                    action={action}
+                    onChanged={() => void reloadOperator()}
+                />
+            )}
+
             {/* ---------------- People ---------------- */}
             <PeopleSection
                 waiting={waitingSet}
@@ -1765,7 +1775,9 @@ export default function PublisherRecipientsPage({
                     }
                     everyoneFile={sharedArtifact?.exists === true}
                     people={liveRecipientCount}
-                    onRelayChanged={() => void Promise.all([reloadOperator(), reloadArtifacts()])}
+                    // A switch to the standby moves the address people's
+                    // files name: their rows read again (PERSON-READY-AFTER-CHANGE).
+                    onRelayChanged={() => void Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()])}
                 />
             )}
 
@@ -1879,6 +1891,7 @@ export default function PublisherRecipientsPage({
                         t={t}
                         operatorId={operatorId}
                         reloadToken={freshTick}
+                        health={healthShown}
                     />
                     {/* The plain key file: developer tools only (PB-21,
                         decision 4). Everyone else uses the encrypted
@@ -1946,6 +1959,7 @@ export default function PublisherRecipientsPage({
                         onDone={() => {
                             void reloadOperator();
                             void reloadArtifacts();
+                            void reloadRecipients();
                             setFreshTick((n) => n + 1);
                         }}
                     />
@@ -1974,6 +1988,7 @@ export default function PublisherRecipientsPage({
                             setJustRebuilt(true);
                             void reloadOperator();
                             void reloadArtifacts();
+                            void reloadRecipients();
                             setFreshTick((n) => n + 1);
                         }}
                         onRenew={() => setRenewOpen(true)}

@@ -78,13 +78,15 @@ import { Wizard } from './wizardCommands';
 import { explainFailure } from './failureText';
 import type { Failure } from './failureText';
 import { WhatIsThis } from './Disclosure';
-import type { RotationRecommendation } from './wizardCommands';
+import type { RelayHealth, RotationRecommendation } from './wizardCommands';
 import { diagnosticsExplain } from '../lib/bridge';
 import { ListRow, Button, Card, Badge } from '../design/primitives';
 // The text layer lives next door so it can be tested without a
 // renderer. Every lookup in it keys a Go-emitted code and falls back to
 // the Go prose; see adviceText.ts for why that shape is load-bearing.
 import {
+    adviceFromHealth,
+    adviceView,
     confidenceKey,
     levelKey,
     reasonText,
@@ -97,6 +99,9 @@ interface Props {
     /** Bumped by the parent after anything that could change the
      *  relay's situation, so the advice does not go stale on screen. */
     reloadToken?: number;
+    /** The page's last health check (HELP-CHOOSE-BLIND): a dead address
+     *  or failing ways decide the advice before the recorded failures. */
+    health?: RelayHealth | null;
 }
 
 const BODY: React.CSSProperties = {
@@ -110,7 +115,7 @@ const MUTED: React.CSSProperties = { ...BODY, color: 'var(--muted)', fontSize: 1
  *  visible line (CALM-TEXT 2, design2-danger-rebuild B). */
 const STEP_REASONS = new Set(['address_timeout_attributed', 'address_timeout_unattributed']);
 
-export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
+export function RotationAdvice({ t, operatorId, reloadToken, health = null }: Props) {
     const [rec, setRec] = useState<RotationRecommendation | null>(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<Failure | null>(null);
@@ -140,10 +145,12 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
                 explanation_json: explanation,
             });
             setRec(out);
-            setShown(true);
         } catch (e) {
             setErr(explainFailure(t, e));
         } finally {
+            // Shown after a failed ask too: the health check's advice
+            // does not need the recorder (HELP-CHOOSE-BLIND).
+            setShown(true);
             setBusy(false);
         }
     }, [operatorId]);
@@ -155,6 +162,11 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [reloadToken]);
 
+    // The health check first (HELP-CHOOSE-BLIND); the recorded failures
+    // when it says nothing that picks a change.
+    const healthSays = shown ? adviceFromHealth(health) : null;
+    const view = adviceView(healthSays, rec);
+    const byHealth = shown && !view.fromRecommender;
     const grounded = rec?.grounded === true;
     const ev = rec?.evidence;
     const stepReason = !!rec && STEP_REASONS.has(rec.reason_code ?? '');
@@ -221,7 +233,49 @@ export function RotationAdvice({ t, operatorId, reloadToken }: Props) {
                 </div>
             )}
 
-            {rec && (
+            {byHealth && (
+                <div style={{ padding: '0 14px 14px', display: 'grid', gap: 10 }}>
+                    <Card raised>
+                        <div data-testid="rotation-advice-card" data-from="health" style={{ display: 'grid', gap: 10 }}>
+                            {view.level && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                                    <div style={{ ...BODY, fontWeight: 600 }} data-testid="rotation-advice-level" data-level={view.level}>
+                                        {t('pub.danger.advice.suggests').replace('{rung}', t(levelKey(view.level)))}
+                                    </div>
+                                    <span data-testid="rotation-advice-confidence">
+                                        <Badge tone="neutral" size="sm" icon={false}>
+                                            {t(confidenceKey(view.confidence))}
+                                        </Badge>
+                                    </span>
+                                </div>
+                            )}
+                            {view.line && (
+                                <div style={BODY} data-testid="rotation-advice-reason">
+                                    {t(view.line.key).replace('{ip}', view.line.ip ?? '')}
+                                </div>
+                            )}
+                            {view.step && (
+                                <div style={BODY} data-testid="rotation-advice-step">
+                                    {t(view.step)}
+                                </div>
+                            )}
+                            {/* What the recorded failures said, under the fold. */}
+                            {(rec || sawList !== '') && (
+                                <WhatIsThis label={t('ui.details')} dataButton="rotation-advice-details">
+                                    {rec && <div style={MUTED}>{reasonText(t, rec)}</div>}
+                                    {sawList !== '' && (
+                                        <div style={MUTED}>
+                                            {t('pub.danger.advice.saw').replace('{list}', sawList)}
+                                        </div>
+                                    )}
+                                </WhatIsThis>
+                            )}
+                        </div>
+                    </Card>
+                </div>
+            )}
+
+            {rec && !byHealth && (
                 <div style={{ padding: '0 14px 14px', display: 'grid', gap: 10 }}>
                     <Card raised>
                         <div data-testid="rotation-advice-card" style={{ display: 'grid', gap: 10 }}>

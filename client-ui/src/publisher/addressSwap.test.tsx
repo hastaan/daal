@@ -780,8 +780,9 @@ describe('a failed move says what stands (M1, M2)', () => {
         expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
         expect(tid('address-error')).toBeNull();
         // Daal rented nothing, so the line about money is not on the
-        // failure; the cost line of the button stays (PV-10).
-        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
+        // failure. The cost line is not either: an id was typed, so the
+        // press rents nothing, and this is a result (walk 2026-12-12).
+        expect(tid('address-cost')).toBeNull();
         // "Daal could not reach the relay." is the cause, under Details.
         expect(tid('address-error-more')?.textContent).toBe(en('pub.fail.unreachable'));
     });
@@ -1072,7 +1073,7 @@ describe('the confirm sheet outside its fold (CR-8, PV-10)', () => {
         expect(body().textContent).toContain(en('pub.danger.address.field.fip_same'));
     });
 
-    it('a coded refusal that rented nothing keeps the cost line before the button (PV-10)', async () => {
+    it('a coded refusal that rented nothing: the failure sheet has no cost line (walk 2026-12-12, was PV-10)', async () => {
         handlers.wizard_rotate_execute = () => {
             throw 'E_RELAY_TOO_OLD: the relay cannot bind an address';
         };
@@ -1106,6 +1107,97 @@ describe('the confirm sheet outside its fold (CR-8, PV-10)', () => {
         await rig.settle();
         expect(tid('address-error')?.textContent).toBe(en('pub.rotate.too_old'));
         expect(body().textContent).toContain(en('pub.danger.address.failed.title'));
+        expect(tid('address-cost')).toBeNull();
+    });
+});
+
+// Walk 2026-12-12 (C5): the red line under the address id stayed after
+// the field was cleared, and the cost line showed where nothing is rented.
+describe('wave 8: the address id field and the cost line', () => {
+    async function mountReal() {
+        const { failureBlock } = await import('./failureText');
+        return rig.mount(
+            <AddressSwap
+                t={en}
+                operatorId={1}
+                relayLabel="Family relay"
+                currentFloatingIpId="fip-1"
+                canReserve
+                mirrorsInPack={0}
+                liveRecipients={3}
+                now={() => NOW}
+                runMgmt={async (fn, setErr, onRaw) => {
+                    setErr(null);
+                    try {
+                        await fn();
+                        return true;
+                    } catch (e) {
+                        onRaw?.(e);
+                        setErr(failureBlock(en, e));
+                        return false;
+                    }
+                }}
+                onDone={() => {}}
+            />,
+        );
+    }
+    const idInput = () => all(body(), (x) => x.nodeName === 'INPUT')[0];
+
+    it('a kept-address refusal goes once the field changes', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_ADDRESS_IS_KEPT: that address is an old one this relay still keeps; nothing was changed';
+        };
+        await mountReal();
+        await openSheet();
+        await openDetails();
+        await rig.type(idInput(), 'fip-old');
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.danger.address.field.fip_kept'));
+        // Cleared: the line is about an id no longer there.
+        await rig.type(idInput(), '');
+        expect(tid('address-error')).toBeNull();
+        expect(body().textContent).not.toContain(en('pub.danger.address.field.fip_kept'));
+        expect(body().textContent).toContain(en('pub.danger.address.confirm.title').replace('{relay}', 'Family relay'));
+    });
+
+    it('the wizard refusing the address the relay is on reads as the field line, and goes with the field', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'this relay is already on floating IP fip-9; re-attaching it would change nothing a censor can see. Leave the field empty to reserve a NEW address, or supply a different id';
+        };
+        await mountReal();
+        await openSheet();
+        await openDetails();
+        await rig.type(idInput(), 'fip-9');
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.danger.address.field.fip_same'));
+        await rig.type(idInput(), 'fip-10');
+        expect(tid('address-error')).toBeNull();
+    });
+
+    it('another failure stays when the field changes', async () => {
+        handlers.wizard_rotate_execute = () => {
+            throw 'E_RELAY_TOO_OLD: the relay cannot bind an address';
+        };
+        await mountReal();
+        await openSheet();
+        await openDetails();
+        await rig.type(idInput(), 'fip-3');
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        await rig.type(idInput(), '');
+        expect(tid('address-error')?.textContent).toBe(en('pub.rotate.too_old'));
+    });
+
+    it('the cost line only while the press rents an address', async () => {
+        await mountReal();
+        await openSheet();
+        expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
+        await openDetails();
+        await rig.type(idInput(), '12345678');
+        expect(tid('address-cost')).toBeNull();
+        await rig.type(idInput(), '  ');
         expect(tid('address-cost')?.textContent).toBe(en('pub.danger.address.confirm.cost'));
     });
 });
