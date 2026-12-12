@@ -40,7 +40,8 @@ import "unsafe"
 // JSON. No URL, address or host is ever in it.
 //
 //export engine_relaypack_refresh
-func engine_relaypack_refresh(relayPackID *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_relaypack_refresh(relayPackID *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_relaypack_refresh", &rc)
 	body, err := RelayPackRefresh(C.GoString(relayPackID))
 	if err != nil {
 		return exportFail("engine_relaypack_refresh", err)

@@ -22,7 +22,8 @@ import "unsafe"
 // initialised. A refusal is NOT an error: the answer is in the JSON.
 //
 //export engine_route_precheck
-func engine_route_precheck(routeID *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_route_precheck(routeID *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_route_precheck", &rc)
 	body, err := RouteConnectPrecheck(C.GoString(routeID))
 	if err != nil {
 		return exportFail("engine_route_precheck", err)

@@ -20,7 +20,8 @@ import "C"
 //	int engine_set_auto_scope(const char* route_ids_json);
 //
 //export engine_set_auto_scope
-func engine_set_auto_scope(routeIDsJSON *C.char) C.int {
+func engine_set_auto_scope(routeIDsJSON *C.char) (rc C.int) {
+	defer exportGuard("engine_set_auto_scope", &rc)
 	n, err := SetAutoScope(C.GoString(routeIDsJSON))
 	if err != nil {
 		return exportFailCode("engine_set_auto_scope", -1, "not initialised, or not a JSON list of route ids")

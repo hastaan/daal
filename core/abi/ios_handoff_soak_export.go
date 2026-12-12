@@ -10,6 +10,7 @@ import "C"
 
 //export engine_soak_set_wg_memory_kib
 func engine_soak_set_wg_memory_kib(kib C.longlong) {
+	defer exportGuardVoid("engine_soak_set_wg_memory_kib")
 	SetWGMemoryKiB(int64(kib))
 }
 
@@ -19,5 +20,6 @@ func engine_soak_set_wg_memory_kib(kib C.longlong) {
 
 //export engine_soak_force_wg_handoff
 func engine_soak_force_wg_handoff() {
+	defer exportGuardVoid("engine_soak_force_wg_handoff")
 	ForceWGHandoff()
 }

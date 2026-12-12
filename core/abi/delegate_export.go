@@ -27,7 +27,8 @@ import "unsafe"
 // engine_export_diagnostics).
 
 //export engine_redistribute_route
-func engine_redistribute_route(routeIDC, recipientFPC *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_redistribute_route(routeIDC, recipientFPC *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_redistribute_route", &rc)
 	routeID := C.GoString(routeIDC)
 	recipient := C.GoString(recipientFPC)
 	body := RedistributeRoute(routeID, recipient)

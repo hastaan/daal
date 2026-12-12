@@ -14,7 +14,8 @@ import "C"
 //	int engine_set_link_resolvers(const char* servers_json);
 //
 //export engine_set_link_resolvers
-func engine_set_link_resolvers(serversJSON *C.char) C.int {
+func engine_set_link_resolvers(serversJSON *C.char) (rc C.int) {
+	defer exportGuard("engine_set_link_resolvers", &rc)
 	n, err := SetLinkResolvers(C.GoString(serversJSON))
 	if err != nil {
 		return exportFailCode("engine_set_link_resolvers", -1, "not a JSON list of strings")

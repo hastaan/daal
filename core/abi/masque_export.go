@@ -24,7 +24,8 @@ import "C"
 // specs/masque-ladder-v1.md.
 
 //export engine_set_masque_submode_override
-func engine_set_masque_submode_override(submode *C.char) C.int {
+func engine_set_masque_submode_override(submode *C.char) (rc C.int) {
+	defer exportGuard("engine_set_masque_submode_override", &rc)
 	if loadedCore() == nil {
 		return exportNotReady("engine_set_masque_submode_override")
 	}

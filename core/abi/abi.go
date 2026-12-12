@@ -297,6 +297,12 @@ var soakDiagHook func(map[string]any)
 // was mid-flight and saw a nil pathmanager.Manager was a direct
 // consequence of the previous "publish-then-mutate" pattern.
 func Init(stateDir, logLevel string) error {
+	// Before anything of the state is opened: a panic wipe that was cut
+	// off is finished now (wipe_marker.go), and a wipe that cannot be
+	// finished fails Init rather than load what was asked to be gone.
+	if err := finishPendingWipe(stateDir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return err
 	}
@@ -762,7 +768,13 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 // the verdict of a connect that already failed or was refused stays in
 // the diagnostics (see below).
 func ClearRoute() error {
-	c := mustCore()
+	// A teardown call: with no Core there is nothing to stop. The VPN
+	// service's teardown can arrive after a panic wipe has shut the
+	// engine down (PANIC-WIPE-CRASH, export_guard.go).
+	c := loadedCore()
+	if c == nil {
+		return nil
+	}
 	// Before taking the lock: a connection check in flight must be
 	// abandoned, not waited for (it is bounded in seconds, and a
 	// Disconnect tap that hangs for them is the complaint behind
@@ -1371,7 +1383,7 @@ func Subscribe() <-chan engine.Event {
 func mustCore() *Core {
 	c := loadedCore()
 	if c == nil {
-		panic(errors.New("abi: not initialized — call Init first"))
+		panic(errNotInitialized)
 	}
 	return c
 }

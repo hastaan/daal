@@ -45,8 +45,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -712,11 +710,23 @@ func ThroughputSnapshot() (string, error) {
 //   - the user's home directory generally
 //   - OS keystore entries (those are platform-specific; clients
 //     should call platform-specific keystore-wipe before invoking this)
+//
+// Order (wipe_marker.go): the marker first, then Shutdown, then the
+// directory, and the marker last. A process killed anywhere in between
+// leaves the marker, and the next Init finishes the wipe before it opens
+// anything.
 func PanicWipe() error {
 	c := loadedCore()
 	stateDir := ""
 	if c != nil {
 		stateDir = c.stateDir
+	}
+	if stateDir != "" && stateDirIsOurs(stateDir) {
+		if err := writeWipeMarker(stateDir); err != nil {
+			// Not a reason to stop: the wipe itself matters more than
+			// the note that it is under way.
+			engine.LogError("panic_wipe: the wipe marker could not be written; wiping anyway")
+		}
 	}
 	// Best-effort shutdown — Shutdown() may already have been called by
 	// the UI's animation; ignore "not initialized" errors.
@@ -725,11 +735,12 @@ func PanicWipe() error {
 		return errors.New("abi: panic_wipe: no state_dir known (engine never initialized)")
 	}
 	// Sanity: never wipe a directory that doesn't look like ours.
-	if !strings.Contains(stateDir, "daal") {
-		return fmt.Errorf("abi: panic_wipe: refusing non-daal state_dir %q", stateDir)
+	if err := removeStateDir(stateDir); err != nil {
+		return err
 	}
-	if err := os.RemoveAll(stateDir); err != nil {
-		return fmt.Errorf("abi: panic_wipe: %w", err)
+	if err := clearWipeMarker(stateDir); err != nil {
+		// The state is gone; the next Init wipes an empty directory.
+		engine.LogError("panic_wipe: the wipe marker could not be removed")
 	}
 	return nil
 }

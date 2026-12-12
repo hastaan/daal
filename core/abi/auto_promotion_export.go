@@ -18,7 +18,8 @@ import "C"
 // auto-promotion for that bucket — the user's choice always wins.
 
 //export engine_set_auto_promotion
-func engine_set_auto_promotion(enabled C.int) C.int {
+func engine_set_auto_promotion(enabled C.int) (rc C.int) {
+	defer exportGuard("engine_set_auto_promotion", &rc)
 	SetAutoPromotion(enabled != 0)
 	return 0
 }

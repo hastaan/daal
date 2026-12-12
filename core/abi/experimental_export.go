@@ -15,7 +15,8 @@ import "C"
 // See specs/transport-families-v1.md "Experimental gate".
 
 //export engine_set_experimental_families_enabled
-func engine_set_experimental_families_enabled(enabled C.int) C.int {
+func engine_set_experimental_families_enabled(enabled C.int) (rc C.int) {
+	defer exportGuard("engine_set_experimental_families_enabled", &rc)
 	if loadedCore() == nil {
 		return exportNotReady("engine_set_experimental_families_enabled")
 	}

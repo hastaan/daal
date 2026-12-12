@@ -9,7 +9,8 @@ import "unsafe"
 //export engine_set_tunnel_socks
 func engine_set_tunnel_socks(host *C.char, port C.int,
 	username, password *C.char,
-	out unsafe.Pointer, outLen C.int) C.int {
+	out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_set_tunnel_socks", &rc)
 	body, err := SetTunnelSocks(C.GoString(host), int(port),
 		C.GoString(username), C.GoString(password))
 	if err != nil && body == "" {
@@ -28,7 +29,8 @@ func engine_set_tunnel_socks(host *C.char, port C.int,
 // refresh then stays fail-closed rather than dialling direct.
 //
 //export engine_set_tunnel_refresh
-func engine_set_tunnel_refresh(enabled C.int, out unsafe.Pointer, outLen C.int) C.int {
+func engine_set_tunnel_refresh(enabled C.int, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_set_tunnel_refresh", &rc)
 	body, err := SetTunnelRefresh(enabled != 0)
 	if err != nil && body == "" {
 		return exportFail("engine_set_tunnel_refresh", err)

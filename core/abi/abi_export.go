@@ -17,7 +17,8 @@ import (
 // 0, a call on another directory fails.
 //
 //export engine_init
-func engine_init(stateDir *C.char, logLevel *C.char) C.int {
+func engine_init(stateDir *C.char, logLevel *C.char) (rc C.int) {
+	defer exportGuard("engine_init", &rc)
 	if _, err := InitOnce(C.GoString(stateDir), C.GoString(logLevel)); err != nil {
 		return exportFail("engine_init", err)
 	}
@@ -25,7 +26,8 @@ func engine_init(stateDir *C.char, logLevel *C.char) C.int {
 }
 
 //export engine_shutdown
-func engine_shutdown() C.int {
+func engine_shutdown() (rc C.int) {
+	defer exportGuard("engine_shutdown", &rc)
 	if err := Shutdown(); err != nil {
 		return exportFail("engine_shutdown", err)
 	}
@@ -38,7 +40,8 @@ func engine_version() *C.char {
 }
 
 //export engine_set_route
-func engine_set_route(routeID *C.char) C.int {
+func engine_set_route(routeID *C.char) (rc C.int) {
+	defer exportGuard("engine_set_route", &rc)
 	id := C.GoString(routeID)
 	if err := SetRoute(id); err != nil {
 		return exportRouteFail("engine_set_route", id, err)
@@ -47,7 +50,8 @@ func engine_set_route(routeID *C.char) C.int {
 }
 
 //export engine_clear_route
-func engine_clear_route() C.int {
+func engine_clear_route() (rc C.int) {
+	defer exportGuard("engine_clear_route", &rc)
 	if err := ClearRoute(); err != nil {
 		return exportFail("engine_clear_route", err)
 	}
@@ -55,7 +59,8 @@ func engine_clear_route() C.int {
 }
 
 //export engine_set_mode
-func engine_set_mode(mode *C.char) C.int {
+func engine_set_mode(mode *C.char) (rc C.int) {
+	defer exportGuard("engine_set_mode", &rc)
 	if err := SetMode(C.GoString(mode)); err != nil {
 		return exportFail("engine_set_mode", err)
 	}
@@ -63,7 +68,8 @@ func engine_set_mode(mode *C.char) C.int {
 }
 
 //export engine_apply_cooldown
-func engine_apply_cooldown(routeID *C.char, seconds C.int) C.int {
+func engine_apply_cooldown(routeID *C.char, seconds C.int) (rc C.int) {
+	defer exportGuard("engine_apply_cooldown", &rc)
 	if err := ApplyCooldown(C.GoString(routeID), int(seconds)); err != nil {
 		return exportFail("engine_apply_cooldown", err)
 	}
@@ -80,7 +86,8 @@ func engine_probe_dns(timeoutMs C.int) C.int { return C.int(ProbeDNS(int(timeout
 func engine_probe_tcp443(timeoutMs C.int) C.int { return C.int(ProbeTCP443(int(timeoutMs))) }
 
 //export engine_stats_redacted
-func engine_stats_redacted(out unsafe.Pointer, outLen C.int) C.int {
+func engine_stats_redacted(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_stats_redacted", &rc)
 	body, err := StatsRedacted()
 	if err != nil {
 		return exportFail("engine_stats_redacted", err)
@@ -89,7 +96,8 @@ func engine_stats_redacted(out unsafe.Pointer, outLen C.int) C.int {
 }
 
 //export engine_export_diagnostics
-func engine_export_diagnostics(out unsafe.Pointer, outLen C.int) C.int {
+func engine_export_diagnostics(out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_export_diagnostics", &rc)
 	body, err := ExportDiagnostics()
 	if err != nil {
 		return exportFail("engine_export_diagnostics", err)
@@ -98,7 +106,8 @@ func engine_export_diagnostics(out unsafe.Pointer, outLen C.int) C.int {
 }
 
 //export engine_import_sbp
-func engine_import_sbp(path *C.char, out unsafe.Pointer, outLen C.int) C.int {
+func engine_import_sbp(path *C.char, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_import_sbp", &rc)
 	body, err := ImportSBP(C.GoString(path))
 	if err != nil {
 		// The verdict JSON is the answer; the error is only noted.
@@ -109,12 +118,27 @@ func engine_import_sbp(path *C.char, out unsafe.Pointer, outLen C.int) C.int {
 
 //export engine_resolve_trust_prompt
 func engine_resolve_trust_prompt(fingerprint *C.char, decision C.int,
-	out unsafe.Pointer, outLen C.int) C.int {
+	out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_resolve_trust_prompt", &rc)
 	body, err := ResolveTrustPrompt(C.GoString(fingerprint), int(decision))
 	if err != nil {
 		noteExportError("engine_resolve_trust_prompt", err)
 	}
 	return copyOut(body, out, outLen)
+}
+
+// exportGuard is deferred first in every export (export_guard.go): a
+// call made while the engine is not running answers -1 instead of
+// aborting the process. Other panics are raised again.
+func exportGuard(call string, rc *C.int) {
+	if recoverExport(call, recover()) {
+		*rc = -1
+	}
+}
+
+// exportGuardVoid is exportGuard for an export with no result.
+func exportGuardVoid(call string) {
+	recoverExport(call, recover())
 }
 
 // exportFail is the ONE way an export wrapper returns -1 for a Go

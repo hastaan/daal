@@ -27,7 +27,8 @@ import "C"
 // platforms, and the diagnostics fields simply stay absent.
 
 //export engine_lifecycle_event
-func engine_lifecycle_event(token *C.char) C.int {
+func engine_lifecycle_event(token *C.char) (rc C.int) {
+	defer exportGuard("engine_lifecycle_event", &rc)
 	if token == nil {
 		return exportFailCode("engine_lifecycle_event", -1, "bad argument: null token")
 	}

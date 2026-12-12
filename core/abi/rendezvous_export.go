@@ -23,7 +23,8 @@ import (
 // specs/rendezvous-channels-v1.md.
 
 //export engine_set_rendezvous_priority
-func engine_set_rendezvous_priority(priorityJSON *C.char) C.int {
+func engine_set_rendezvous_priority(priorityJSON *C.char) (rc C.int) {
+	defer exportGuard("engine_set_rendezvous_priority", &rc)
 	if loadedCore() == nil {
 		return exportNotReady("engine_set_rendezvous_priority")
 	}
@@ -51,7 +52,8 @@ func engine_set_rendezvous_priority(priorityJSON *C.char) C.int {
 // See specs/push-rendezvous-v1.md.
 
 //export engine_set_push_rendezvous_enabled
-func engine_set_push_rendezvous_enabled(enabled C.int) C.int {
+func engine_set_push_rendezvous_enabled(enabled C.int) (rc C.int) {
+	defer exportGuard("engine_set_push_rendezvous_enabled", &rc)
 	if loadedCore() == nil {
 		return exportNotReady("engine_set_push_rendezvous_enabled")
 	}

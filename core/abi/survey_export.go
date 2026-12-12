@@ -28,7 +28,8 @@ import "unsafe"
 // initialised.
 //
 //export engine_survey_routes
-func engine_survey_routes(start C.int, out unsafe.Pointer, outLen C.int) C.int {
+func engine_survey_routes(start C.int, out unsafe.Pointer, outLen C.int) (rc C.int) {
+	defer exportGuard("engine_survey_routes", &rc)
 	body, err := SurveyRoutes(start != 0)
 	if err != nil {
 		return exportFail("engine_survey_routes", err)
