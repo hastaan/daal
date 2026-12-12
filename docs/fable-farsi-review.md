@@ -46,3 +46,7 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 
 - daal_vpn_note_off (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Android stopped Daal and it could not start again; English "Off. Tap to connect.", written without an imperative)
 - daal_vpn_note_off_open (client-shell/tauri/plugins/daal-platform/android/src/main/res/values-fa/strings.xml): draft, needs Fable review (F17 notification when Daal is off and a tap opens the app instead of connecting: no VPN permission, or nothing to connect with; English "Off.")
+
+## Walk on relay-v1.7.1 (2026-12-12)
+
+- files.way.use_only «فقط همین راه» and files.way.use_only_now «اتصال فقط با این راه» (client-ui/src/i18n/d2/d2-extra.fa.json): the same action reads two ways on neighbouring way rows (AnyTLS and Naive). Pick one wording, or make the difference (keep vs. this once) plain.
