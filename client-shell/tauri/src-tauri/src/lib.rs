@@ -477,8 +477,12 @@ struct EngineStatus {
     engine_error: Option<String>,
     publisher_store_ready: bool,
     publisher_store_error: Option<String>,
-    /// This start finished a panic wipe that had been cut off: the page
-    /// clears its own half (client-ui lib/localTraces.ts).
+    /// A panic wipe happened and the page has not yet said its own half
+    /// is done (client-ui lib/localTraces.ts): the page clears its
+    /// storage, then answers `wipe_webview_done`. Read from the disk
+    /// (daal-desktop-core wipe.rs, the webview's marker), so it holds
+    /// across processes and turns false once the page has answered
+    /// (review A-tests-rules-1, A-safety-4).
     wiped_at_start: bool,
 }
 
@@ -489,8 +493,18 @@ fn engine_status(state: State<'_, AppState>, problems: State<'_, StartupProblems
         engine_error: state.engine.unavailable_reason(),
         publisher_store_ready: problems.publisher_store_error.is_none(),
         publisher_store_error: problems.publisher_store_error.clone(),
-        wiped_at_start: WIPE_AT_START.get() == Some(&daal_desktop_core::wipe::AtStart::Finished),
+        wiped_at_start: daal_desktop_core::wipe::webview_pending(&state.state_dir),
     }
+}
+
+/// The page cleared its half of a wipe (its localStorage) and waited
+/// long enough for the WebView to have written that to disk: the
+/// webview's marker goes. Answers nothing about what was cleared.
+#[tauri::command]
+fn wipe_webview_done(state: State<'_, AppState>) -> Result<(), String> {
+    cmdlog::logged("wipe_webview_done", || {
+        daal_desktop_core::wipe::clear_webview_pending(&state.state_dir).map_err(|e| format!("{:?}", e.kind()))
+    })
 }
 
 /// Render a `DesktopError` for the React layer. When the error is a
@@ -859,6 +873,12 @@ fn restart_after_wipe(state_dir: &Path, wizard: Option<&wcmd::WizardCtx>) {
     if let Some(ctx) = wizard {
         if let Err(e) = ctx.db.reopen_empty_at(state_dir.join("wizard.db")) {
             log::error!("panic_wipe: the operator database was not reopened: {}", cmdlog::scrub(&e.to_string()));
+        }
+        // Custody's directory and binding salt went with the state:
+        // a new store in place, or every put fails until a restart
+        // (review A-safety-2).
+        if let Err(e) = ctx.custody.reset_after_wipe() {
+            log::error!("panic_wipe: custody was not reset: {}", cmdlog::scrub(&e.to_string()));
         }
     }
     let r = ensure_engine();
@@ -4602,6 +4622,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             version_info,
             engine_status,
+            wipe_webview_done,
             preview_bundle,
             import_sbp,
             // Wave 4 Step 11: the same import, taking pasted text.

@@ -423,6 +423,33 @@ mod tests {
         }
     }
 
+    /// A panic wipe while the app stays up (WIPE-AFTER-CARD): the state
+    /// directory is gone, the operator database reopened empty and the
+    /// custody reset in place, as `restart_after_wipe` does. "Receive
+    /// privately" must work at once, not after a restart (review
+    /// A-safety-2).
+    #[test]
+    fn get_or_create_works_in_place_after_a_wipe() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state = tmp.path().join("daal");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut ctx = make_ctx();
+        ctx.db = Arc::new(OperatorDb::open_at(state.join("wizard.db")).unwrap());
+        ctx.custody = Arc::new(FileCustody::static_test(&state).expect("custody"));
+        let before = get_or_create(&ctx).expect("before the wipe");
+        // The wipe.
+        let _ = ctx.custody.forget_prefix("");
+        ctx.custody.lock();
+        std::fs::remove_dir_all(&state).unwrap();
+        // The restart in place.
+        std::fs::create_dir_all(&state).unwrap();
+        ctx.db.reopen_empty_at(state.join("wizard.db")).unwrap();
+        ctx.custody.reset_after_wipe().unwrap();
+        let after = get_or_create(&ctx).expect("after the wipe, in place");
+        assert_ne!(after.fingerprint_hex, before.fingerprint_hex, "a wipe makes a new identity");
+        assert_eq!(get_or_create(&ctx).unwrap().fingerprint_hex, after.fingerprint_hex);
+    }
+
     #[test]
     fn get_summary_empty() {
         let ctx = make_ctx();
