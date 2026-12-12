@@ -269,6 +269,9 @@ func TestPanicWipe_AnInterruptedWipeIsFinishedByTheNextInit(t *testing.T) {
 // asked to be gone is loaded.
 func TestPanicWipe_UnfinishableWipeFailsInit(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "notours")
+	if strings.Contains(dir, "daal") {
+		t.Skip("the temp directory itself passes the state-directory rule")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
