@@ -167,6 +167,7 @@ impl<R: Runtime> PlatformHandle<R> {
             holding: false,
             running: false,
             always_on: None,
+            network_same: false,
         })
     }
     /// PB-20: the desktop window has no capture flag; nothing to do.

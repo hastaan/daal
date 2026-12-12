@@ -92,6 +92,16 @@ pub struct VpnStatusResponse {
     /// Without this field serde would drop what Kotlin sends (F17-D).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_on: Option<bool>,
+    /// Android only. True when the service has STOPPED and the phone is
+    /// still on the network the engine was last told about (same kind
+    /// and same opaque id; read fresh on every status call). What the
+    /// engine remembers "here" is then about this network, and the
+    /// pages may keep its grades after a Disconnect. False while the
+    /// service runs (`running` says that), on another network, on a VPN
+    /// default network, on desktop and from an older service. Without
+    /// this field serde would drop what Kotlin sends.
+    #[serde(default)]
+    pub network_same: bool,
 }
 
 /// What the Kotlin `openVpnSettings` / `openBatterySettings` commands
@@ -205,6 +215,21 @@ pub struct SwitchNote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vpn_status_keeps_network_same() {
+        let r: VpnStatusResponse = serde_json::from_str(
+            r#"{"connected":false,"platform":"android","network_same":true}"#,
+        )
+        .unwrap();
+        assert!(r.network_same);
+        // It reaches the page as sent.
+        assert!(serde_json::to_string(&r).unwrap().contains(r#""network_same":true"#));
+        // An older service sends nothing: false.
+        let r: VpnStatusResponse =
+            serde_json::from_str(r#"{"connected":false,"platform":"android"}"#).unwrap();
+        assert!(!r.network_same);
+    }
 
     #[test]
     fn the_secure_screen_request_is_one_boolean_named_on() {

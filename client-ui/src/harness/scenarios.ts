@@ -1601,6 +1601,13 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-kept-pack',
             title: 'Relay list · a kept old address waiting for the file at the download address',
         }, { params: { kept: 'pack' } }),
+    // KEPT-CODE (wave 9): the address a standby switch left, when every
+    // person's file carries the standby: the line names the code.
+    ...pub(
+        {
+            id: 'pub-relay-kept-code',
+            title: 'Relay list · the address a standby switch left, waiting on the standby code',
+        }, { params: { kept: 'code', standby: 'promoted' } }),
     ...pub(
         {
             id: 'pub-relay-list-empty',
@@ -1893,6 +1900,26 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-address-undone-keys',
             title: 'Address change · failed and undone: the server shows a different key',
         }, { params: { move: 'undone_keys' }, steps: ADDRESS_FAILED }),
+    // STANDBY-ID-AS-NEW (wave 9, lane A): the standby's id typed in
+    // Details is refused before anything is touched; the red line is the
+    // field's own and goes when the field is edited.
+    ...pub(
+        {
+            id: 'pub-address-failed-standby-id',
+            title: "Address change · the standby's id typed as the new address: refused, nothing changed",
+        },
+        {
+            params: { move: 'standby_id', standby: 'ready' },
+            steps: [
+                ...ADDRESS_SHEET,
+                { click: 'btn:address-details' },
+                { type: 'css:input[data-button="address-fip"]', text: 'fip-5120' },
+                { click: 'btn:address-change-go' },
+                { waitFor: 'css:[data-testid="address-error"]' },
+                { scroll: 'css:[data-testid="address-error"]' },
+                { sleep: 400 },
+            ],
+        }),
     ...pub(
         {
             id: 'pub-address-failed-plain',

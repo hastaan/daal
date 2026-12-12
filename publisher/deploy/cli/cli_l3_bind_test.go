@@ -129,6 +129,55 @@ func TestAssignFIP_RefusesAnOlderBoxBeforeTouchingTheCloud(t *testing.T) {
 	}
 }
 
+// Wave 9 (STANDBY-ID-AS-NEW, seen on the phone 2026-12-12): the
+// standby's id given as the new address is refused before the firewall
+// window opens or the cloud is touched, and the record stays as it was.
+// Any other id still proceeds.
+func TestAssignFIP_RefusesTheStandbyBeforeTouchingTheCloud(t *testing.T) {
+	withStandby := func(rec *provider.OperatorRecord) {
+		rec.Standby = &provider.StandbyAddress{FloatingIPID: "fip-sb", IP: net.ParseIP("203.0.113.20").To4()}
+	}
+	box := withFakeBox(t, newFakeBox())
+	f := &fakeFIPProvider{newIP: "203.0.113.5", releaseOwned: true, box: box}
+	withFakeProvider(t, f)
+	recordFile, tokenFile, keyFile := standbyFixture(t, withStandby)
+	before, err := os.ReadFile(recordFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	rc := Run(assignArgs(recordFile, tokenFile, keyFile, "--fip-id", " fip-sb "), &stdout, &stderr)
+	if rc != 2 {
+		t.Fatalf("rc=%d, want 2; stderr=%s", rc, stderr.String())
+	}
+	if !strings.HasPrefix(stderr.String(), "E_ADDRESS_IN_USE:") {
+		t.Errorf("stderr = %q, want the E_ADDRESS_IN_USE refusal first", stderr.String())
+	}
+	if len(box.calls) != 0 || box.windows != 0 || len(f.assigned) != 0 || f.created != 0 {
+		t.Errorf("touched the relay or the cloud: calls=%v windows=%d assigned=%v created=%d",
+			box.calls, box.windows, f.assigned, f.created)
+	}
+	after, _ := os.ReadFile(recordFile)
+	if string(after) != string(before) {
+		t.Error("the record was rewritten despite the refusal")
+	}
+
+	// Control: another id goes on to the swap.
+	box2 := withFakeBox(t, newFakeBox())
+	f2 := &fakeFIPProvider{newIP: "203.0.113.5", releaseOwned: true, box: box2}
+	withFakeProvider(t, f2)
+	recordFile, tokenFile, keyFile = standbyFixture(t, withStandby)
+	stdout.Reset()
+	stderr.Reset()
+	if rc := Run(assignArgs(recordFile, tokenFile, keyFile, "--fip-id", "fip-new"), &stdout, &stderr); rc != 0 {
+		t.Fatalf("another id: rc=%d stderr=%s", rc, stderr.String())
+	}
+	if len(f2.assigned) != 1 || f2.assigned[0] != "fip-new" {
+		t.Errorf("assigned = %v, want [fip-new]", f2.assigned)
+	}
+}
+
 // A bind that fails leaves an address reserved and attached for no
 // reason. Give it back — the same leak class as an orphaned server —
 // and do not write the record.

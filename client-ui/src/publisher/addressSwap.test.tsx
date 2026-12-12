@@ -1181,6 +1181,29 @@ describe('wave 8: the address id field and the cost line', () => {
         expect(tid('address-error')).toBeNull();
     });
 
+    it('a standby refusal reads as the field line and goes with the field', async () => {
+        const { fieldFailure, failureSaysMoney } = await import('./AddressSwap');
+        const raw = "E_ADDRESS_IS_STANDBY: that address is this relay's standby; nothing was changed";
+        expect(fieldFailure(raw)).toBe(true);
+        expect(failureSaysMoney(raw, false)).toBe(false);
+        handlers.wizard_rotate_execute = () => {
+            throw raw;
+        };
+        await mountReal();
+        await openSheet();
+        await openDetails();
+        await rig.type(idInput(), 'fip-sb');
+        await rig.click(btn('address-change-go'));
+        await rig.settle();
+        expect(tid('address-error')?.textContent).toBe(en('pub.danger.address.field.fip_standby'));
+        // Never the money line that told the owner to delete the standby.
+        const leaked = en('pub.rotate.undone.leaked').split('{')[0];
+        expect(body().textContent).not.toContain(leaked);
+        await rig.type(idInput(), '');
+        expect(tid('address-error')).toBeNull();
+        expect(body().textContent).not.toContain(en('pub.danger.address.field.fip_standby'));
+    });
+
     it('another failure stays when the field changes', async () => {
         handlers.wizard_rotate_execute = () => {
             throw 'E_RELAY_TOO_OLD: the relay cannot bind an address';

@@ -352,6 +352,7 @@ export function AddressSwap({
   const fipField = (
     <Input
       value={fipId}
+      data-button="address-fip"
       onChange={(e) => {
         setFipId(e.target.value);
         // A refusal about the id typed is about that id: once the field
@@ -734,6 +735,7 @@ const SAME_ADDRESS_REFUSAL = /this relay is already on floating IP/i;
 export function fieldFailure(e: unknown): boolean {
   return (
     classifyPublisherError(e) === "E_ADDRESS_IS_KEPT" ||
+    classifyPublisherError(e) === "E_ADDRESS_IS_STANDBY" ||
     SAME_ADDRESS_REFUSAL.test(rawErrorText(e))
   );
 }

@@ -61,3 +61,8 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - pub.danger.advice.health.standby_dead (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: the step under "The standby address does not answer.")
 - pub.danger.advice.health.use_standby (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: the step under "Address … does not answer." when the standby answers; an instruction, check the imperative against docs/style/farsi.md)
 - pub.relays.destroy.write_down.many (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C: delete sheet, "Remove from Daal only", when more than one address is listed; plural of the existing write-down line)
+
+## Wave 9
+
+- pub.danger.address.field.fip_standby «آدرس یدکیِ رله است. یکی دیگر وارد کنید.» (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane A, STANDBY-ID-AS-NEW: the field line when the standby's id is typed as the new address; follows fip_kept and «آدرس یدکی»)
+- pub.relays.kept.wait.code «اول کد آدرس یدکی را برای همه بفرستید.» (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane C, KEPT-CODE: English "Send the standby code to everyone first."; the state line under "Old address {ip} still answers and costs money.", above the red "Give it back anyway", after a switch to a sealed standby that every person's file carries; uses «آدرس یدکی» of pub.addons.standby.title and «کد را برای همه بفرستید» of pub.addons.standby.key.title)

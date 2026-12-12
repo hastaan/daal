@@ -600,6 +600,24 @@ describe('grades are shown only for the network the device is on now', () => {
         expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, holding: true } })).toBe(true);
         expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, holding: false } })).toBe(false);
         expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: null })).toBe(false);
+        // Lane B (wave 9): the service has stopped and the host says the
+        // phone is still on the network the engine was last told about —
+        // the grades stay, so a normal Disconnect does not turn every
+        // file into "Worked before".
+        expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, holding: false, network_same: true } })).toBe(true);
+        // Only a literal true counts.
+        expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, network_same: 'true' } })).toBe(false);
+        expect(gradesAreForThisNetwork({ android: true, network: told, vpnStatus: { connected: false, network_same: 1 } })).toBe(false);
+        // The engine was re-initialised (no host fact): no claim, whatever the host remembers.
+        expect(gradesAreForThisNetwork({ android: true, network: parseHostNetwork({ from_host: false }), vpnStatus: { network_same: true } })).toBe(false);
+        // "No network" stays no network.
+        expect(
+            gradesAreForThisNetwork({
+                android: true,
+                network: parseHostNetwork({ from_host: true, kind: 'none', validated: 0, metered: -1 }),
+                vpnStatus: { network_same: true },
+            }),
+        ).toBe(false);
         // A host that reports elsewhere (none does today) is taken at its word.
         expect(gradesAreForThisNetwork({ android: false, network: told, vpnStatus: null })).toBe(true);
         // "No network" is not a network to have grades on.

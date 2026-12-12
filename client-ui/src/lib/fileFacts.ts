@@ -197,6 +197,19 @@ export function healthTone(pct: number | undefined): 'good' | 'warn' | 'bad' | u
     return pct >= 70 ? 'good' : pct >= 40 ? 'warn' : 'bad';
 }
 
+/** The colour of a way's score bars. The score is the route's durable
+ *  health, the same on every network, and a deleted relay keeps a high
+ *  one, so green bars may sit only beside a green dot (glyph 'ok'). Any
+ *  other state ("Worked before", "Not tried here yet", needs a new file,
+ *  resting, slow, failing, checking, unsupported, none) turns green bars
+ *  grey ('neutral', fill kept). Amber and red stay: a low score never
+ *  says more than the row. `undefined` when there is no score. */
+export function scoreTone(pct: number | undefined, s: WayState): 'good' | 'warn' | 'bad' | 'neutral' | undefined {
+    const tone = healthTone(pct);
+    if (tone === undefined) return undefined;
+    return tone === 'good' && wayGlyph(s) !== 'ok' ? 'neutral' : tone;
+}
+
 /** The badge for the kind's maturity: experimental, or not dialable by
  *  this build. Stable and unknown grades get none. */
 export function maturityBadgeKey(r: Pick<RouteDisplayRow, 'familyMaturity'>): string | undefined {

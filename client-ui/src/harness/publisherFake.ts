@@ -342,22 +342,28 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
 /** The old addresses an address move kept on the working relay, for
  *  `?kept=<case>` (design-2G S1). `wait`: the update naming the new
  *  address is not confirmed out (GitHub). `pack`: the relay's new file is
- *  not yet at the download address (packseen). `safe`: it is. Each adds
- *  one spare address an undone move could not give back. */
+ *  not yet at the download address (packseen). `safe`: it is. `code`: a
+ *  switch to a sealed standby every person's file carries (KEPT-CODE),
+ *  shown with `?standby=promoted`. Each but `code` adds one spare address
+ *  an undone move could not give back. */
 export function keptAddresses(f: FakeShell): KeptAddressSummary[] {
     const kept = f.params?.kept;
-    if (kept !== 'wait' && kept !== 'safe' && kept !== 'pack') return [];
+    if (kept !== 'wait' && kept !== 'safe' && kept !== 'pack' && kept !== 'code') return [];
     const at = NOW() - 2 * 3600;
     return [
         {
             ip: '203.0.113.24',
             fip_id: 'fip-4471',
-            kept: 'not_told',
+            kept: kept === 'code' ? 'standby_switch' : 'not_told',
             at_unix: at,
             safe_to_release: kept === 'safe',
-            wait_on: kept === 'safe' ? 'none' : kept === 'pack' ? 'pack' : 'github',
+            wait_on: kept === 'safe' ? 'none' : kept === 'pack' ? 'pack' : kept === 'code' ? 'code' : 'github',
         },
-        { ip: '203.0.113.77', fip_id: 'fip-9902', kept: 'leaked_new', at_unix: at, safe_to_release: true, wait_on: 'none' },
+        // The `code` case is the switch alone (pair it with
+        // `?standby=promoted`, as pub-relay-kept-code does).
+        ...(kept === 'code'
+            ? []
+            : [{ ip: '203.0.113.77', fip_id: 'fip-9902', kept: 'leaked_new', at_unix: at, safe_to_release: true, wait_on: 'none' }]),
     ];
 }
 
@@ -369,7 +375,9 @@ export function keptAddresses(f: FakeShell): KeptAddressSummary[] {
  *  because the key store was locked (an inner E_ code). `undone_leaked`:
  *  undone, but the new address could not be given back.
  *  `not_recorded`: the move stands, the history row failed, and the
- *  previous floating IP is still reserved and billing. */
+ *  previous floating IP is still reserved and billing. `standby_id`: the
+ *  standby's id typed as the new address, refused before anything was
+ *  touched (wave 9). */
 function rotateFailure(f: FakeShell): string {
     switch (f.params?.move) {
         case 'undone_mirrors':
@@ -393,6 +401,8 @@ function rotateFailure(f: FakeShell): string {
         // code (the hosting company refused); a move that did not finish.
         case 'undone_keys':
             return 'E_ADDRESS_MOVE_UNDONE: E_RELAY_KEYS_CHANGED - -: The address was not changed. E_RELAY_KEYS_CHANGED: the relay answered with a different reality key';
+        case 'standby_id':
+            return "E_ADDRESS_IS_STANDBY: that address is this relay's standby; nothing was changed";
         case 'failed_plain':
             return 'hetzner: assign floating ip 9902 to server 51234567: 503 service unavailable';
         case 'unfinished':
@@ -681,14 +691,16 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         ];
     }
     // `?standby=ready`: the standby address is on and ready to switch to.
-    if (f.params?.standby === 'ready') {
+    // `?standby=promoted`: the relay already switched to its sealed
+    // standby (Show the code stays; the KEPT-CODE card, wave 9).
+    if (f.params?.standby === 'ready' || f.params?.standby === 'promoted') {
         addons = [
             ...addons,
             {
                 id: 210,
                 operator_id: LIVE_RELAY_ID,
                 kind: 'standby',
-                state: 'ready',
+                state: f.params?.standby === 'promoted' ? 'promoted' : 'ready',
                 provider_ids: { floating_ip: 'fip-5120' },
                 monthly_cost_cents: 300,
                 cost_currency: 'EUR',

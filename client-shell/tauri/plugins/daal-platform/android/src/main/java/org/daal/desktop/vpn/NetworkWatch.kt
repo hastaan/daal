@@ -530,6 +530,39 @@ class NetworkWatch {
      */
     @JvmStatic
     fun noNetwork(facts: Facts?): Boolean = facts != null && facts.kind == KIND_NONE
+
+    /**
+     * The facts one reading of Android's default network gives, the way
+     * the watch itself would describe it once the pieces are in. Null
+     * when it describes no network to report: no capabilities, a VPN
+     * (ours, still tearing down, or another app's), or no addresses.
+     */
+    @JvmStatic
+    fun describe(caps: Caps?, link: Link?): Facts? {
+      if (caps == null || caps.vpn || link == null) return null
+      val kind = kind(caps)
+      return Facts(
+        kind = kind,
+        id = networkId(kind, caps.operator, link),
+        validated = if (caps.validated) 1 else 0,
+        metered = if (caps.notMetered) 0 else 1,
+      )
+    }
+
+    /**
+     * Is the phone, by [now], still on the network the engine was last
+     * told about ([engine])? The engine files what it learns under the
+     * kind and the id (HashID(kind, id)), so only those two are compared:
+     * validated and metered change on the same network. False when
+     * either side is unknown, or the engine was last told "no network"
+     * (there is then no network to be still on).
+     */
+    @JvmStatic
+    fun sameNetwork(engine: Facts?, now: Facts?): Boolean {
+      if (engine == null || now == null) return false
+      if (engine.kind == KIND_NONE) return false
+      return engine.kind == now.kind && engine.id == now.id
+    }
   }
 }
 

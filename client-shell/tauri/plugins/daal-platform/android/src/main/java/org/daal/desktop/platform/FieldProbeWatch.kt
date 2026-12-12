@@ -387,6 +387,8 @@ object FieldProbeWatch {
             "id=${if (facts.id.isEmpty()) "none" else "set"} engine_rc=$rc",
         )
         later(watch.delivered(facts, rc >= 0, now()))
+        // The engine's network moved; vpn_status's `network_same` reads it.
+        if (rc >= 0) DaalVpnService.noteEngineNetwork(facts)
       }
     } catch (_: Throwable) {
       // Stopped meanwhile.

@@ -2634,7 +2634,8 @@ To check on the phone (APK built from this tree with the rebuilt
    "Works well here" (or "Works here"), the others "Not tried here yet"
    or "Did not work here last time"; open Details and read the numbers.
    Disconnect: the grades go away (MP-16) — note whether that reads as
-   broken.
+   broken. (Wave 9: on Android they now stay after a Disconnect while the
+   phone is on the same network; see section 26, "Wave 9".)
 4. Turn wifi off and on again, same router: the log's `network_id` is
    the same as before. Another wifi: another id, grades start empty.
 5. Connected on wifi, app in the BACKGROUND, turn wifi off so the phone
@@ -4473,3 +4474,72 @@ been seen on a phone. The Kotlin and src-tauri parts are proven only by
 - Shared `CARGO_TARGET_DIR` across worktrees can run a stale test binary
   built from another worktree; touch the crate's sources in the same
   `heavy.sh` call as `cargo test`.
+
+### Wave 9 (2026-12-12)
+
+Branch `wave9`: the fixes for the wave 8 re-walk. Gate on the tree:
+daal-wizard 763 lib tests, `go test`/`vet`/`gofmt` clean in core and
+publisher, client-ui build and 2132 vitest, check-screen-text,
+check-hardcoded-strings, sync-i18n, `./daal test` green. The Kotlin
+changes are first compiled by the APK build. Needs the engine .so and the
+deploy helper .so rebuilt (no relay tag).
+
+**Owner decisions (2026-12-12)**: "Switch to standby first." stays with no
+rung, and the cost line stays on a cleanly undone "Address not changed"
+sheet with an empty field ("it is ok").
+
+**Done**
+- STANDBY-ID-AS-NEW: Change the address refuses the relay's own standby
+  (by id or address) before the hosting company is touched, with a new
+  field refusal `E_ADDRESS_IS_STANDBY` ("That is this relay's standby
+  address. Enter another."; the red line clears on edit). The deploy
+  helper's assign-fip refuses the standby id too. The undo of a move whose
+  new address is the relay's own (matched by floating-IP id) lists nothing
+  and gives nothing back. The kept card hides entries that are the relay's
+  current address or standby (by id; by address only when an id is
+  missing), and the address count skips them. A refused give-back of any
+  other address is still named as a leak (review A-IP-ONLY-MATCH: a match
+  by address alone could hide a real leak).
+- WORKED-BEFORE-AFTER-DISCONNECT: not a failed check (a check cut short by
+  our own Disconnect records nothing; pinned by a new core test). After a
+  Disconnect the page stopped trusting the grades because the VPN service
+  was down. Now `vpn_status` carries `network_same` (the engine's last
+  network equals the phone's current non-VPN network), and the grades stay
+  while it holds. W8-A5 had passed for the same wrong reason; now a pass
+  where nothing answered gives each route that carried here a "silent"
+  mark (`silent_seq`): not a failure (no grade, count, streak, cooldown or
+  connect order moves), but "Works here" is not said until it carries
+  again. Signal bars turn grey beside any way state that is not green.
+- KEPT-CODE: the kept old-address card after a switch to a sealed standby
+  says "Send the standby code to everyone first." (wait word `code`) when
+  every live person's latest file reaches the in-use address, at least one
+  only through the standby. Give it back stays behind the red "anyway"
+  sheet; safe_to_release is unchanged.
+- Help me choose right after a move: no change ("Daal found no record of a
+  failed connection." is true; the post-move health check replaces it).
+- Persian drafts for Fable: `pub.danger.address.field.fip_standby`,
+  `pub.relays.kept.wait.code` (`docs/fable-farsi-review.md`, "Wave 9").
+
+**Left**
+- Phone rows W9-1..W9-4 in `docs/phone-checklist.md`, with the rows the
+  re-walk did not run (W7-3, W8-A4, W8-B1 undo, W8-B3 switch with a dead
+  in-use address, W8-C2 step 4, W8-C5 step 1 with a real kept id).
+- A stale kept entry for the relay's own address is hidden, not deleted:
+  it still counts in release_kept_address's still-billing list, and a
+  rebuild's move_kept_to_left would turn it into a "left" address.
+- A new address that has the standby's address under another id (the
+  standby deleted in the console and its address handed out again) is
+  named as a leak, which tells the owner to remove it. Fixing the record's
+  standby id is its own item.
+- The made note records what Daal made, not what the person installed:
+  someone on an older file is told to use a code that matches nothing. The
+  person rows' Ready makes the same assumption.
+- The 'none' wait line never clears for any kept kind, even after everyone
+  has a new file. Help me choose reads recorded failures not tied to this
+  relay or to before/after a move.
+- After a real network blip with an all-silent pass, ways that worked here
+  read "Worked before" until one carries again (grade and order unchanged).
+  Before the first connect in a process the 'proven' fallback still says
+  "Worked before" (MP-16). The survey's silent results are not marked.
+- `capsOf`/`linkOf` now exist in three Kotlin places; if they drift,
+  `network_same` goes false (safe, the grades hide again).

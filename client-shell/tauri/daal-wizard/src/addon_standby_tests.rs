@@ -1009,6 +1009,136 @@ fn a_switch_judges_the_left_address_by_the_refresh_addresses_the_files_name() {
     assert_eq!(card[0].wait_on, "none");
 }
 
+/// KEPT-CODE (wave 9 C1): a switch, with people whose files name the
+/// address now in use or carry it as their sealed standby.
+struct Switched {
+    f: Fx,
+    op: i64,
+    old: String,
+    now: String,
+}
+
+fn switched(people: u8) -> Switched {
+    let f = fx();
+    let op = provisioned(&f);
+    added(&f, op);
+    for n in 1..=people {
+        person(&f, op, n);
+    }
+    let old = rec_of(&f, op)["public_ip"].as_str().unwrap().to_string();
+    f.helper.lock().unwrap().promote_prior_fip = "fip-main".into();
+    promote(&f.ctx, StandbyPromoteInput { operator_id: op }, &mut noop()).unwrap();
+    let now = rec_of(&f, op)["public_ip"].as_str().unwrap().to_string();
+    assert_ne!(old, now, "the switch moved the relay");
+    Switched { f, op, old, now }
+}
+
+/// Write the made note of person `n` (r{n}).
+fn made(s: &Switched, n: u8, server: &str, standby: &str) {
+    let note = crate::recipient_book::FileMade {
+        server: server.into(),
+        standby: standby.into(),
+        ..Default::default()
+    };
+    std::fs::write(
+        crate::recipient_book::file_made_path(&s.f.ctx, s.op, &format!("r{n}")),
+        serde_json::to_vec(&note).unwrap(),
+    )
+    .unwrap();
+}
+
+fn card_word(s: &Switched) -> (bool, String) {
+    let card = crate::commands::kept_address_summaries(&s.f.ctx, s.op).unwrap();
+    assert_eq!(card.len(), 1);
+    (card[0].safe_to_release, card[0].wait_on.clone())
+}
+
+/// The walk of 2026-12-12: people got files naming the old address and
+/// the standby, then the switch, then one more person. Every file reaches
+/// the address in use now, so the line names the code, not new files. It
+/// is still not safe: nobody confirms the code arrived.
+#[test]
+fn switch_left_address_waits_on_the_code_when_every_file_carries_the_standby() {
+    let s = switched(2);
+    made(&s, 1, &s.old, &s.now);
+    made(&s, 2, &s.now, "");
+    assert_eq!(card_word(&s), (false, "code".to_string()));
+    let e = crate::commands::release_kept_address(&s.f.ctx, s.op, &s.old, false).unwrap_err();
+    assert!(e.to_string().starts_with(crate::commands::E_ADDRESS_STILL_NEEDED), "{e}");
+    assert_eq!(s.f.ctx.db.kept_addresses(s.op).unwrap().len(), 1, "nothing given back");
+    // A third person whose file names only the old address; then removed.
+    person(&s.f, s.op, 3);
+    made(&s, 3, &s.old, "");
+    assert_eq!(card_word(&s).1, "none", "a third file names only the old address");
+    let r3 = s.f.ctx.db.list_recipients(s.op).unwrap().into_iter().find(|x| x.name == "r3").unwrap();
+    s.f.ctx.db.mark_recipient_revoked(r3.id, 1_900_000_000).unwrap();
+    assert_eq!(card_word(&s).1, "code", "removed: no longer counted");
+}
+
+/// KEPT-CODE: every case the wizard cannot vouch for keeps "Give each
+/// person a new file first."
+#[test]
+fn switch_left_address_keeps_none_when_a_file_is_not_known_to_reach() {
+    // (i) a person with no note.
+    let s = switched(2);
+    made(&s, 1, &s.old, &s.now);
+    assert_eq!(card_word(&s), (false, "none".to_string()), "no note");
+    // (ii) a note naming only the old address.
+    made(&s, 2, &s.old, "");
+    assert_eq!(card_word(&s), (false, "none".to_string()), "old address only");
+    // (iii) a note whose standby is another address.
+    made(&s, 2, &s.old, "198.51.100.99");
+    assert_eq!(card_word(&s), (false, "none".to_string()), "another standby");
+    // Back to the code case, then each condition in turn.
+    made(&s, 2, &s.now, "");
+    assert_eq!(card_word(&s), (false, "code".to_string()));
+    // (iv) an Everyone file is out: its holders are unknown.
+    let shared = s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op));
+    std::fs::write(&shared, b"x").unwrap();
+    assert_eq!(card_word(&s), (false, "none".to_string()), "Everyone file");
+    std::fs::remove_file(&shared).unwrap();
+    assert_eq!(card_word(&s).1, "code");
+    // (v) the switch went to an open standby: no code to send.
+    let row = list(&s.f.ctx, s.op)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|r| r.kind == AddonKind::Standby && r.state == AddonState::Promoted)
+        .unwrap();
+    let mut open = row.detail.clone();
+    open["mode"] = Value::from("open");
+    crate::addons::set_detail(&s.f.ctx, row.id, &open).unwrap();
+    assert_eq!(card_word(&s), (false, "none".to_string()), "open standby");
+    crate::addons::set_detail(&s.f.ctx, row.id, &row.detail).unwrap();
+    assert_eq!(card_word(&s).1, "code");
+    // (vi) every file names the address in use: nobody needs the code.
+    made(&s, 1, &s.now, "");
+    assert_eq!(card_word(&s), (false, "none".to_string()), "nobody needs the code");
+    made(&s, 1, &s.old, &s.now);
+    assert_eq!(card_word(&s).1, "code");
+    // (viii) another kept kind, (ix) failed or mismatch.
+    let base = s.f.ctx.db.kept_addresses(s.op).unwrap()[0].clone();
+    for (case, k) in [
+        ("not_told", crate::operator_db::KeptAddress { kept: "not_told".into(), ..base.clone() }),
+        ("undo_failed", crate::operator_db::KeptAddress { kept: "undo_failed".into(), ..base.clone() }),
+        ("failed", crate::operator_db::KeptAddress { failed: true, ..base.clone() }),
+        ("mismatch", crate::operator_db::KeptAddress { mismatch: true, ..base.clone() }),
+    ] {
+        s.f.ctx.db.set_kept_addresses(s.op, &[k]).unwrap();
+        let card = crate::commands::kept_address_summaries(&s.f.ctx, s.op).unwrap();
+        assert_eq!((card[0].safe_to_release, card[0].wait_on.as_str()), (false, "none"), "{case}");
+    }
+    s.f.ctx.db.set_kept_addresses(s.op, &[base]).unwrap();
+    assert_eq!(card_word(&s).1, "code");
+}
+
+/// (vii) No people: nobody needs the code, the line stays.
+#[test]
+fn switch_left_address_with_no_people_keeps_none() {
+    let s = switched(0);
+    assert_eq!(card_word(&s), (false, "none".to_string()));
+}
+
 #[test]
 fn promote_without_a_prior_id_lists_nothing() {
     let f = fx();

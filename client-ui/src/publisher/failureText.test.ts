@@ -332,6 +332,7 @@ describe('a failed rotation, this build’s tails', () => {
 
     it.each([
         ['E_ADDRESS_IS_KEPT: that address is kept', 'pub.danger.address.field.fip_kept'],
+        ["E_ADDRESS_IS_STANDBY: that address is this relay's standby; nothing was changed", 'pub.danger.address.field.fip_standby'],
         ['E_RELAY_ADDRESSES_FULL: 4 addresses', 'pub.rotate.addresses_full'],
         ['E_ADDRESS_STILL_NEEDED: not confirmed out', 'pub.relays.kept.still_needed'],
         // A plain give-back after a fresh look at the download address

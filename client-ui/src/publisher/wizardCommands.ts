@@ -243,6 +243,7 @@ export type PublisherErrorCode =
     // Kept old addresses (design-2G).
     | 'E_ADDRESS_STILL_NEEDED'
     | 'E_ADDRESS_IS_KEPT'
+    | 'E_ADDRESS_IS_STANDBY'
     | 'E_RELAY_ADDRESSES_FULL'
     | null;
 
@@ -340,6 +341,9 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     // An address move asked to move onto an address the relay keeps:
     // refused before anything was reserved.
     'E_ADDRESS_IS_KEPT',
+    // An address move asked to move onto the relay's standby: refused
+    // before anything was reserved.
+    'E_ADDRESS_IS_STANDBY',
     // An address move on a relay that already holds as many addresses as
     // it can: refused before anything was reserved.
     'E_RELAY_ADDRESSES_FULL',
@@ -511,7 +515,7 @@ export interface KeptAddressSummary {
     at_unix: number;
     /** Computed by the wizard at list time, and again at the call. */
     safe_to_release: boolean;
-    /** 'pack' | 'github' | 'refresh' | 'none'. */
+    /** 'pack' | 'github' | 'refresh' | 'code' | 'none'. */
     wait_on: string;
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */

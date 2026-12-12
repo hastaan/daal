@@ -190,7 +190,10 @@ function isOldAddress(k: KeptAddressSummary): boolean {
 export function keptWaitKey(waitOn: string): string {
     // `pack`: the relay's new file is not yet at the download address
     // (packseen). Not the `none` line: that names the costliest step.
-    if (waitOn === 'pack' || waitOn === 'github' || waitOn === 'refresh') return `pub.relays.kept.wait.${waitOn}`;
+    // `code`: everyone's file reaches the standby now in use; the switch code is the step (KEPT-CODE).
+    if (waitOn === 'pack' || waitOn === 'github' || waitOn === 'refresh' || waitOn === 'code') {
+        return `pub.relays.kept.wait.${waitOn}`;
+    }
     return 'pub.relays.kept.wait.none';
 }
 

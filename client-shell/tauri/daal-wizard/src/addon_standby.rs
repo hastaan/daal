@@ -384,7 +384,7 @@ fn live_row(ctx: &WizardCtx, op: i64) -> Result<Option<AddonRow>> {
 /// be gone after a restore or a cleanup while the file is still in use,
 /// so the database's stamp counts too. Any doubt is "yes": the plain
 /// code is the safe answer.
-fn everyone_file(ctx: &WizardCtx, op: i64) -> bool {
+pub(crate) fn everyone_file(ctx: &WizardCtx, op: i64) -> bool {
     ctx.staging_dir.join(format!("{op}.shared.sbp")).exists()
         || ctx.db.shared_box_fp(op).map(|f| !f.is_empty()).unwrap_or(true)
 }
@@ -801,6 +801,25 @@ pub(crate) fn revealed_key(ctx: &WizardCtx, op: i64) -> Option<[u8; 16]> {
         .rev()
         .filter(|r| r.kind == AddonKind::Standby && r.state == AddonState::Promoted)
         .find_map(|r| r.detail.get("key").and_then(Value::as_str).and_then(bytes_of_text))
+}
+
+/// The relay's latest switch went to a sealed standby, so the people whose
+/// file carries it follow with the code the switch gave (Show the code).
+/// An open standby needs no code; none promoted: false.
+pub(crate) fn last_switch_sealed(ctx: &WizardCtx, op: i64) -> bool {
+    let Ok(rows) = addons::list(ctx, op) else {
+        return false;
+    };
+    rows.into_iter()
+        .rev()
+        .find(|r| r.kind == AddonKind::Standby && r.state == AddonState::Promoted)
+        .is_some_and(|r| {
+            r.detail.get("mode").and_then(Value::as_str) != Some("open")
+                && r.detail
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| !k.trim().is_empty())
+        })
 }
 
 /// `bundle.StandbyCommit`: base64(SHA-256("daal/standby-v1" ‖ key)), the

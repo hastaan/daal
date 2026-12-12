@@ -2088,6 +2088,7 @@
   "pub.danger.address.done.body_held": "آدرس قدیمی {ip} هنوز جواب می‌دهد و هزینه دارد.",
   "pub.danger.address.done.body_held_more": "اگر در صفحهٔ «رله‌ها» هست، هر وقت آنجا ممکن شد آزادش کنید.",
   "pub.danger.address.field.fip_kept": "آدرس قدیمیِ رله است. یکی دیگر وارد کنید.",
+  "pub.danger.address.field.fip_standby": "آدرس یدکیِ رله است. یکی دیگر وارد کنید.",
   "pub.danger.address.note_who": "هر کس فایلش قدیمی‌تر است، فایل تازه لازم دارد.",
   "pub.danger.address.confirm.no_self_heal.one": "اتصال یک نفر شاید همان لحظه قطع شود.",
   "pub.danger.address.confirm.cost": "آدرس جدید هر ماه هزینه دارد.",
@@ -2130,5 +2131,6 @@
   "pub.relays.kept.result.address_mismatch": "پس داده نشد: اطلاعات شرکت میزبانی فرق دارد. چیزی تغییر نکرد.",
   "pub.relays.kept.still_needed": "برنامهٔ افراد شاید هنوز آدرس جدید را نداشته باشد.",
   "pub.relays.destroy.report.not_deleted": "سرور حذف نشد",
-  "pub.relays.kept.wait.pack": "فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید."
+  "pub.relays.kept.wait.pack": "فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید.",
+  "pub.relays.kept.wait.code": "اول کد آدرس یدکی را برای همه بفرستید."
 }

@@ -673,6 +673,7 @@ func (c *Core) autoSettleLocked(pending []autoCharge, carried bool, lost *autoLo
 			}
 			c.check.mu.Unlock()
 		}
+		c.markSilentLocked(pending)
 		engine.LogInfo(fmt.Sprintf("auto forgiven routes=%d reason=nothing_answered", len(pending)))
 		return true
 	}
@@ -683,6 +684,46 @@ func (c *Core) autoSettleLocked(pending []autoCharge, carried bool, lost *autoLo
 		c.rememberRoute(p.routeID, false, p.cat)
 	}
 	return false
+}
+
+// markSilentLocked: in a pass where nothing answered, each route that
+// has carried on this network gets the silent mark (RouteOutcome.Silent)
+// — so "Works here" is not said of a route whose latest try here got
+// only silence (a deleted relay: REUSED-IP-ALIVE). It is not a failure:
+// the route's grade, counts, cooldown, durable row and place in the
+// connect order all stay as the forgiveness left them. Routes that never
+// carried here are not marked (there is no "works here" to take back).
+// Nothing is marked when the host says there is no network, nor for the
+// network_offline category: that silence is about the device, not about
+// any route. The route the pass was moving away from (`lost`) is left
+// as its own liveness check left it.
+func (c *Core) markSilentLocked(pending []autoCharge) {
+	if hostFacts().noNetwork() {
+		return
+	}
+	mem := c.routeMemory()
+	if len(mem) == 0 {
+		return
+	}
+	carriedHere := func(routeID string) bool {
+		if mem[routeID].Measured().Carried > 0 {
+			return true
+		}
+		for _, vm := range netmem.VariantsOf(mem, routeID) {
+			if vm.Measured().Carried > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	marked := map[string]bool{}
+	for _, p := range pending {
+		if p.cat == diagnostics.NetworkOffline || marked[p.routeID] || !carriedHere(p.routeID) {
+			continue
+		}
+		marked[p.routeID] = true
+		c.rememberOutcome(p.routeID, netmem.RouteOutcome{Silent: true, Category: string(p.cat)})
+	}
 }
 
 // autoCandidate is one route of a pass. relayHost / relayPort / name

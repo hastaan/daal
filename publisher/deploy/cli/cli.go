@@ -1235,6 +1235,10 @@ type l3Box interface {
 
 // THE ORDER OF AN L3 SWAP, AND WHY IT IS THIS ORDER.
 //
+// Before any of it: a --fip-id that is the record's standby is refused
+// (exit 2, "E_ADDRESS_IN_USE:", nothing touched). The standby is already
+// on the server; it is not a new address.
+//
 //  0. ASK THE BOX WHAT IT CAN DO      — before anything is reserved or
 //     attached. A relay whose pinned
 //     mgmt binary cannot bind an
@@ -1309,6 +1313,15 @@ func runAssignFIP(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		fmt.Fprintf(stderr, "read record-file: %v\n", err)
 		return 1
+	}
+	// THE STANDBY IS NOT A NEW ADDRESS (wave 9). Attaching it "again"
+	// changes nothing at the hosting company (it is already on this
+	// server), yet the record would name it as the dialled address and
+	// as the standby, and any undo would try to give the standby back.
+	// Refused before the firewall window opens (a provider write).
+	if id := strings.TrimSpace(*fipID); id != "" && rec.Standby != nil && rec.Standby.FloatingIPID != "" && id == rec.Standby.FloatingIPID {
+		fmt.Fprintf(stderr, "E_ADDRESS_IN_USE: floating IP %s is this relay's standby address, not a new one; nothing was changed\n", id)
+		return 2
 	}
 	priv, err := readPrivKey(*privKeyFlag, stdin)
 	if err != nil {

@@ -1,6 +1,7 @@
 package netmem
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -197,5 +198,70 @@ func TestMeasured_LastFailedFollowsTheLatestCheck(t *testing.T) {
 	feed(&never, RouteOutcome{Category: "timeout"})
 	if got := never.Measured(); got.Grade != GradeFailing || !got.LastFailed {
 		t.Fatalf("never carried, failed: %+v", got)
+	}
+}
+
+// A silent, forgiven try (RouteOutcome.Silent) says only "the latest
+// try here did not carry": no grade, count, streak, hour or connect
+// order moves, and the next carry clears it.
+func TestMeasured_SilentTryMarksLastFailedOnly(t *testing.T) {
+	const hour = 1_700_000_000 / 3600 * 3600
+	var m RouteMemory
+	m.apply(carriedIn(400), 1, hour)
+	m.apply(carriedIn(400), 2, hour)
+	before := m.Measured()
+	if before.Grade != GradeGood || before.LastFailed {
+		t.Fatalf("premise: %+v", before)
+	}
+	m.apply(RouteOutcome{Silent: true, Category: "tcp_connect_timeout"}, 3, hour+3600)
+	got := m.Measured()
+	if !got.LastFailed {
+		t.Fatal("a silent try after a carry does not read as \"the latest try did not carry\"")
+	}
+	if got.Grade != GradeGood || got.Failed != 0 || m.FailStreak != 0 || got.Carried != 2 || got.Last != before.Last {
+		t.Fatalf("a silent try moved the record: %+v (fail streak %d)", got, m.FailStreak)
+	}
+	if m.FailedSeq != 0 || m.FailedCategory != "" || m.FailedHour != 0 {
+		t.Fatalf("a silent try was written as a failure: %+v", m)
+	}
+	if !m.CarriedLast() || m.FailedSince(time.Unix(0, 0)) {
+		t.Fatal("a silent try changed the connect order (CarriedLast / FailedSince)")
+	}
+
+	// The JSON keeps it.
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back RouteMemory
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.SilentSeq != 3 || !back.Measured().LastFailed {
+		t.Fatalf("silent_seq round trip: %s -> %+v", b, back)
+	}
+
+	m.apply(carriedIn(400), 4, hour+3600)
+	if m.Measured().LastFailed {
+		t.Fatal("a carry after the silent try still reads as \"did not carry\"")
+	}
+	// A real failure after the silent try reads as one, as before.
+	m.apply(RouteOutcome{Category: "tls_handshake_failed"}, 5, hour+3600)
+	if !m.Measured().LastFailed || m.Measured().Failed != 1 {
+		t.Fatalf("a failure after the silent mark: %+v", m.Measured())
+	}
+}
+
+// A record with no silent mark reads exactly as before.
+func TestMeasured_NoSilentMarkChangesNothing(t *testing.T) {
+	var m RouteMemory
+	feed(&m, carriedIn(300), RouteOutcome{Category: "tcp_connect_timeout"})
+	if !m.Measured().LastFailed {
+		t.Fatal("a failure after a carry must read as last_failed")
+	}
+	var n RouteMemory
+	feed(&n, carriedIn(300))
+	if n.Measured().LastFailed || n.SilentSeq != 0 {
+		t.Fatalf("a carry alone: %+v", n)
 	}
 }

@@ -1629,7 +1629,14 @@ func routeMeasured(mem map[string]netmem.RouteMemory, routeID string) netmem.Mea
 			m = vm
 		}
 	}
-	return m.Measured()
+	meas := m.Measured()
+	// A silent, forgiven try is marked on the route's own record
+	// (autoSettleLocked), even when a variant's record is the one shown:
+	// newer than whatever that record says, the latest try did not carry.
+	if s := mem[routeID].SilentSeq; s > m.CarriedSeq && s > m.FailedSeq {
+		meas.LastFailed = true
+	}
+	return meas
 }
 
 // ladderCarried: a variant of a route carried (or the route as it is,
