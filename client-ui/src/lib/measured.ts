@@ -69,12 +69,29 @@ export function parseMeasured(v: unknown): Measured | undefined {
         failed: count(m.failed),
         ...(last ? { last } : {}),
         ...(lastUnix ? { lastUnix } : {}),
+        ...(m.last_failed === true ? { lastFailed: true } : {}),
     };
+}
+
+/** Does this route work on this network NOW, as far as the engine's
+ *  record goes: it carried here (good, ok or slow) and the latest check
+ *  here did not fail. A route that worked and has just failed — a relay
+ *  that was deleted, say — is "worked before", not "works here"
+ *  (REUSED-IP-ALIVE, walk 2026-12-12). */
+export function worksHere(m: Measured | undefined): boolean {
+    if (!m || m.lastFailed === true) return false;
+    return m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow';
+}
+
+/** It carried here before and its latest check here failed. */
+export function lapsedHere(m: Measured | undefined): boolean {
+    return !!m && m.lastFailed === true && (m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow');
 }
 
 /** i18n key of the plain phrase for a route's grade on this network, or
  *  `undefined` when the engine said nothing about it. */
 export function gradeKey(m: Measured | undefined): string | undefined {
+    if (lapsedHere(m)) return 'files.state.proven';
     return m ? `measure.grade.${m.grade}` : undefined;
 }
 

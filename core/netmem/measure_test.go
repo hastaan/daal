@@ -167,3 +167,35 @@ func TestStore_RecordOutcomeAndAdopt(t *testing.T) {
 		t.Fatal("a network with its own memory was overwritten")
 	}
 }
+
+// REUSED-IP-ALIVE (walk 2026-12-12): the grade keeps its word through
+// one failure, so the record also says when the LATEST check failed —
+// a route that worked here and has just failed must not be shown as
+// "works here".
+func TestMeasured_LastFailedFollowsTheLatestCheck(t *testing.T) {
+	var m RouteMemory
+	if m.Measured().LastFailed {
+		t.Fatal("nothing recorded, yet the last check failed")
+	}
+	feed(&m, carriedIn(300), carriedIn(320))
+	if got := m.Measured(); got.Grade != GradeGood || got.LastFailed {
+		t.Fatalf("carried twice: %+v", got)
+	}
+	feed(&m, RouteOutcome{Category: "tls_handshake_failed"})
+	got := m.Measured()
+	if got.Grade != GradeGood {
+		t.Fatalf("one failure moved the grade: %+v", got)
+	}
+	if !got.LastFailed {
+		t.Fatalf("the latest check failed, the record does not say so: %+v", got)
+	}
+	feed(&m, carriedIn(300))
+	if got := m.Measured(); got.LastFailed {
+		t.Fatalf("carried again, still marked failed: %+v", got)
+	}
+	var never RouteMemory
+	feed(&never, RouteOutcome{Category: "timeout"})
+	if got := never.Measured(); got.Grade != GradeFailing || !got.LastFailed {
+		t.Fatalf("never carried, failed: %+v", got)
+	}
+}
