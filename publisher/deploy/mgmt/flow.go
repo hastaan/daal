@@ -78,19 +78,42 @@ func withFirewallWindowOpts[T any](
 	o reachOpts,
 	fn func(cli *Client) (T, error),
 ) (T, error) {
-	var zero T
+	var out T
+	err := withLocatedClient(ctx, prov, rec, callerIP, o, func(cli *Client) error {
+		var err error
+		out, err = fn(cli)
+		if err != nil {
+			err = cli.reachFailure(ctx, rec, o, err)
+		}
+		return err
+	})
+	return out, err
+}
+
+// withLocatedClient is the window itself: validate, open, defer the
+// close, locate, run fn. fn's error comes back as it is; callers that
+// talk only to the relay turn a transport failure into a typed one
+// (withFirewallWindowOpts, the AddressFlow methods).
+func withLocatedClient(
+	ctx context.Context,
+	prov provider.Provider,
+	rec *provider.OperatorRecord,
+	callerIP string,
+	o reachOpts,
+	fn func(cli *Client) error,
+) error {
 	if rec == nil {
-		return zero, errors.New("mgmt: nil OperatorRecord")
+		return errors.New("mgmt: nil OperatorRecord")
 	}
 	if prov == nil {
-		return zero, errors.New("mgmt: nil Provider (cannot open the ephemeral firewall window)")
+		return errors.New("mgmt: nil Provider (cannot open the ephemeral firewall window)")
 	}
 	if err := provider.ValidateMgmtPort(rec.MgmtPort); err != nil {
-		return zero, fmt.Errorf("mgmt: OperatorRecord.MgmtPort invalid (V2 fast path not available; redeploy required): %w", err)
+		return fmt.Errorf("mgmt: OperatorRecord.MgmtPort invalid (V2 fast path not available; redeploy required): %w", err)
 	}
 	rule, err := prov.SetEphemeralFirewallRule(ctx, rec.ServerID, callerIP, rec.MgmtPort, EphemeralWindowSeconds)
 	if err != nil {
-		return zero, fmt.Errorf("mgmt: open ephemeral fw: %w", err)
+		return fmt.Errorf("mgmt: open ephemeral fw: %w", err)
 	}
 	defer func() {
 		// Best-effort cleanup on a context the caller cannot cancel
@@ -104,20 +127,16 @@ func withFirewallWindowOpts[T any](
 
 	cli, err := NewClient(rec)
 	if err != nil {
-		return zero, err
+		return err
 	}
 	lerr := cli.locate(ctx, prov, rec, o)
 	if o.onLocate != nil {
 		o.onLocate(cli, lerr)
 	}
 	if lerr != nil {
-		return zero, lerr
+		return lerr
 	}
-	out, err := fn(cli)
-	if err != nil {
-		err = cli.reachFailure(ctx, rec, o, err)
-	}
-	return out, err
+	return fn(cli)
 }
 
 // RotateCredentialsWithFW orchestrates the L1 fast path — a TARGETED
@@ -316,7 +335,7 @@ func CapabilitiesWithFW(ctx context.Context, prov provider.Provider, rec *provid
 // relay over its standby when the in-use address does not answer.
 // Every other call leaves the standby alone (decisions.md, F19).
 func CapabilitiesForAddressFlowWithFW(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, callerIP string) (*BoxCapabilities, error) {
-	return withFirewallWindowOpts(ctx, prov, rec, callerIP, reachOpts{}, func(cli *Client) (*BoxCapabilities, error) {
+	return withFirewallWindowOpts(ctx, prov, rec, callerIP, addressFlowReach, func(cli *Client) (*BoxCapabilities, error) {
 		return cli.Capabilities(ctx, rec)
 	})
 }

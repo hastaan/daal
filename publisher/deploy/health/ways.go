@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -76,19 +77,28 @@ func ProbeWays(ctx context.Context, ip net.IP, ways []Way, opts WayProbeOpts) []
 	if opts.Timeout <= 0 {
 		opts.Timeout = 8 * time.Second
 	}
-	out := make([]WayResult, 0, len(ways))
-	for _, w := range ways {
-		r := WayResult{Family: w.Family, Port: w.Port, UDP: w.UDP}
+	// Every way at once (HEALTH-SLOW-DEAD): one after the other, a dead
+	// address cost the timeout once per way, which with the in-use
+	// address dead kept "Checking…" up for most of a minute. The order
+	// of the result is the order of ways.
+	out := make([]WayResult, len(ways))
+	var wg sync.WaitGroup
+	for i, w := range ways {
+		out[i] = WayResult{Family: w.Family, Port: w.Port, UDP: w.UDP}
 		switch {
 		case w.UDP:
-			r.State = WayNotTestableHere
+			out[i].State = WayNotTestableHere
 		case ip == nil || ip.IsUnspecified():
-			r.State, r.Error = WayNoAnswer, "the relay has no address on record"
+			out[i].State, out[i].Error = WayNoAnswer, "the relay has no address on record"
 		default:
-			r.State, r.Error, r.CertNotAfterUnix = probeTCP(ctx, ip, w, opts)
+			wg.Add(1)
+			go func(r *WayResult, w Way) {
+				defer wg.Done()
+				r.State, r.Error, r.CertNotAfterUnix = probeTCP(ctx, ip, w, opts)
+			}(&out[i], w)
 		}
-		out = append(out, r)
 	}
+	wg.Wait()
 	return out
 }
 
