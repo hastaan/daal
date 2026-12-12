@@ -1507,11 +1507,12 @@ Rows to run again on the next build (each was a fail or not run):
 
 W7-1. Panic wipe while connected (PANIC-WIPE-CRASH).
 1. Connect on the spare phone. Settings, panic wipe, type the word, hold.
-2. Pass: the app returns to "Add your file" with no error card; after a
-   force-stop and reopen, still no files.
+2. Pass: the app lands on Home (first-run state, no files) with no error
+   card; after a force-stop and reopen, still no files.
 3. Wave 8 (lane A): no crash, no red «دال راه نیفتاد…» card, no restart
    needed. Afterwards `adb -s <sony> shell run-as org.daal.desktop ls files`
-   shows no daal state and no `daal.wipe-pending`.
+   shows no daal state and no `daal.wipe-pending`. A `daal.webview-wipe-pending`
+   may stay until the page has cleared its own traces; it is not a failure.
 
 W7-2. Change the address with the in-use address dead (F19-SWAP-OVER-BUDGET).
 1. On a throwaway relay, switch to the standby, then (owner's OK) unassign
