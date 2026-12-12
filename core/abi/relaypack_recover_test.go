@@ -664,7 +664,9 @@ func TestC0_DuringTheWalk(t *testing.T) {
 	if res.Verdict != AutoVerdictLookingForAddress || res.Connected || time.Since(start) > time.Second {
 		t.Fatalf("connect_auto beside the walk: %+v after %s", res, time.Since(start))
 	}
-	if a := autoBlock(t); a["state"] != AutoStateTrying || a["verdict"] != AutoVerdictLookingForAddress || a["mode"] != true {
+	// reconnecting: the page says "Reconnecting…" while the walk for
+	// the lost route's new address runs (wave 10, R19).
+	if a := autoBlock(t); a["state"] != AutoStateTrying || a["verdict"] != AutoVerdictLookingForAddress || a["mode"] != true || a["reconnecting"] != true {
 		t.Fatalf("auto beside the walk = %v", a)
 	}
 	if b := recoveryBlock(t); b["state"] != RecoverLooking {
@@ -676,7 +678,7 @@ func TestC0_DuringTheWalk(t *testing.T) {
 
 	release()
 	r.waitSettled("the empty walk to put the route back")
-	if a := autoBlock(t); a["state"] != AutoStateFailed || a["verdict"] == AutoVerdictLookingForAddress {
+	if a := autoBlock(t); a["state"] != AutoStateFailed || a["verdict"] == AutoVerdictLookingForAddress || a["reconnecting"] != false {
 		t.Fatalf("auto after the walk = %v", a)
 	}
 	if refresh.RecoveryWindowOpen() || !refresh.TunnelRequired() || !refresh.RouteActive() {

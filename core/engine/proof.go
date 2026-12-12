@@ -65,7 +65,11 @@ type ProofConfig struct {
 	Targets []string
 	// AttemptTimeout bounds one attempt; Attempts is how many are made
 	// (each to a different target when there is more than one). The
-	// whole proof is bounded by their product.
+	// whole proof is bounded by their product. That holds for a
+	// multiplexed outbound too: its dial can queue behind app
+	// connections on a mutex that ignores the deadline, so the sing-box
+	// driver stops waiting for the dial when the attempt's time is up
+	// (proof_singbox.go dialBounded).
 	AttemptTimeout time.Duration
 	Attempts       int
 	// SlowAfter: a proof that succeeded but took longer than this in all
@@ -103,6 +107,17 @@ type ProofConfig struct {
 	// two AttemptTimeouts (AUTO-2), while a SYN answered late still
 	// counts as a slow path (CEN-O5).
 	StopAtUnreachedRelay bool
+	// Ceiling, when above zero, is a hard bound on the whole proof's
+	// wall time, whatever an attempt does with its context: an attempt
+	// still running at the ceiling is abandoned and the proof fails with
+	// a timeout (never Cancelled: that is the caller's word alone), and
+	// nothing follows it — no settle, no diagnose, no slow attempt. Set
+	// for the automatic connect's candidates (AutoCeiling), where one
+	// dead address must not hold the tunnel, and every other app on the
+	// phone, for longer than the check was designed to take (wave 10,
+	// REALITY-45S-TIMEOUT: one try at a dead address took 45 s). Zero,
+	// the default, changes nothing. Not part of the configuration file.
+	Ceiling time.Duration
 	// TimeHelloStop: when a TLS first flight is reset or closed, time
 	// one bare connect to the same address and port (at most
 	// helloTimingBudget), so the observation can say whether the stop
@@ -175,6 +190,19 @@ var DefaultProofTargets = func() []string {
 	}
 	return out
 }()
+
+// AutoCeiling is the Ceiling of an automatic candidate's proof: every
+// ordinary attempt, the slow path's one extra attempt, and two seconds
+// for what runs around them (the reach check's settle, starting and
+// reading). With the defaults, 30 s — the most the design allows a
+// candidate, made a bound instead of an expectation. cfg is read after
+// normalising, so a configuration file's own budgets are honoured.
+func AutoCeiling(cfg ProofConfig) time.Duration {
+	if n, err := cfg.Normalised(); err == nil {
+		cfg = n
+	}
+	return cfg.AttemptTimeout*time.Duration(cfg.Attempts) + cfg.SlowBudget + 2*time.Second
+}
 
 // DefaultProofConfig is what an install with no configuration runs.
 func DefaultProofConfig() ProofConfig {
@@ -352,17 +380,60 @@ func runProofWith(ctx context.Context, cfg ProofConfig, rnd func(int) int, attem
 	}
 	start := time.Now()
 	var res ProofResult
+	// pctx is what everything in the proof runs on: the caller's
+	// context, or with a Ceiling, that context bounded by the ceiling.
+	// outer stays the caller's, so a ceiling is never read as the caller
+	// giving up.
+	outer, pctx := ctx, ctx
+	walled := false // the ceiling ended the proof
+	if cfg.Ceiling > 0 {
+		var stop context.CancelFunc
+		pctx, stop = context.WithTimeout(ctx, cfg.Ceiling)
+		defer stop()
+	}
+	ctx = pctx
 	// One target beyond the ordinary attempts for each of the two
 	// follow-ups, so neither repeats a host unless the list is short.
 	order := proofOrder(cfg.Targets, cfg.Attempts+2, rnd)
 	next := 0
+	// run is one attempt. With a Ceiling it does not wait past it: an
+	// attempt that ignores its context is left to end on its own (its
+	// instance's teardown ends it) and reads as a timeout.
+	run := func(actx context.Context, fn proofAttempt, host string, port uint16) (diagnostics.Observation, error) {
+		if cfg.Ceiling <= 0 {
+			return fn(actx, host, port)
+		}
+		type out struct {
+			o   diagnostics.Observation
+			err error
+		}
+		ch := make(chan out, 1)
+		go func() {
+			o, err := fn(actx, host, port)
+			ch <- out{o, err}
+		}()
+		select {
+		case r := <-ch:
+			return r.o, r.err
+		case <-pctx.Done():
+			o := diagnostics.Observation{Timeout: true, Message: "check ran out of time"}
+			if n := len(res.Failed); n > 0 {
+				o = res.Failed[n-1]
+				o.Timeout = true
+			}
+			return o, context.DeadlineExceeded
+		}
+	}
 	try := func(timeout time.Duration, fn proofAttempt) bool {
 		host, port, _ := splitProofTarget(order[next%len(order)])
 		next++
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		attemptStart := time.Now()
-		obs, aerr := fn(actx, host, port)
+		obs, aerr := run(actx, fn, host, port)
 		cancel()
+		if cfg.Ceiling > 0 && pctx.Err() != nil && outer.Err() == nil {
+			walled = true
+		}
 		res.Attempts++
 		if aerr == nil {
 			res.OK, res.Err = true, nil
@@ -388,7 +459,7 @@ func runProofWith(ctx context.Context, cfg ProofConfig, rnd func(int) int, attem
 			res.Failed[n-1] = o
 		}
 	}
-	if !res.OK && ctx.Err() == nil && len(res.Failed) > 0 {
+	if !res.OK && ctx.Err() == nil && len(res.Failed) > 0 && !walled {
 		if aids.settle != nil {
 			o := res.Observation
 			aids.settle(ctx, &o)
@@ -427,7 +498,20 @@ func runProofWith(ctx context.Context, cfg ProofConfig, rnd func(int) int, attem
 		}
 	}
 	res.Elapsed = time.Since(start)
-	if !res.OK && ctx.Err() != nil {
+	if walled && !res.OK && outer.Err() == nil {
+		// The ceiling, not the caller: a failed proof, timed out.
+		if len(res.Failed) == 0 {
+			res.Observation = diagnostics.Observation{Timeout: true, Message: "check ran out of time"}
+			res.Failed = append(res.Failed, res.Observation)
+		}
+		if res.Err == nil {
+			res.Err = context.DeadlineExceeded
+		}
+		res.Observation.Timeout = true
+		res.Failed[len(res.Failed)-1] = res.Observation
+		return res
+	}
+	if !res.OK && outer.Err() != nil {
 		// The caller gave up; whatever error the abandoned attempt
 		// returned is an artefact of that, not a fact about the route.
 		return ProofResult{Cancelled: true, Err: ErrProofCancelled, Elapsed: res.Elapsed, Attempts: res.Attempts}

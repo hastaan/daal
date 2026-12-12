@@ -23,6 +23,9 @@ describe('failureKey', () => {
         // Not a lock: the key is not on this phone (X-11).
         ['E_SECRET_MISSING: no hetzner token', 'pub.fail.key_missing'],
         ['E_NOT_SUPPORTED: x', 'pub.fail.not_supported'],
+        // R33: a relay still starting is not this network's address,
+        // even though its tail names a refused connect.
+        ['E_RELAY_STARTING: the relay answers people but its management port refused the call: dial tcp 203.0.113.7:17847: connect: connection refused', 'pub.fail.relay_starting'],
         ['some error nobody classified', 'pub.fail.generic'],
         ['', 'pub.fail.generic'],
     ])('%s → %s', (raw, key) => {

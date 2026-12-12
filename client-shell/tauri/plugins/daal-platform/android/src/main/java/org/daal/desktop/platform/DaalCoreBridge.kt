@@ -243,6 +243,16 @@ object DaalCoreBridge {
   external fun fieldProbeCancel(reason: String): Int
 
   /**
+   * How many publisher operations run in this process now (a relay
+   * build, a move, a give-back, a delete: the shell counts each wizard
+   * operation on its blocking pool, daal_desktop_core::ui_life::work).
+   * PageGuard reads it before it ends a process whose page can no longer
+   * attach. Needs no engine; safe from any thread. An app library older
+   * than this class throws UnsatisfiedLinkError: callers catch Throwable.
+   */
+  external fun workInFlight(): Int
+
+  /**
    * Host-side protect implementation. Stored as a property so the
    * native side can fetch it (or so a unit test can stub it without
    * having to mock the JNI boundary). When the VpnService is the

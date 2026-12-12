@@ -1092,10 +1092,11 @@ fn switch_left_address_keeps_none_when_a_file_is_not_known_to_reach() {
     // Back to the code case, then each condition in turn.
     made(&s, 2, &s.now, "");
     assert_eq!(card_word(&s), (false, "code".to_string()));
-    // (iv) an Everyone file is out: its holders are unknown.
+    // (iv) an Everyone file is out: its holders are unknown. Every
+    // person's file follows, so the line names that file (wave 10 E5).
     let shared = s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op));
     std::fs::write(&shared, b"x").unwrap();
-    assert_eq!(card_word(&s), (false, "none".to_string()), "Everyone file");
+    assert_eq!(card_word(&s), (false, "everyone".to_string()), "Everyone file");
     std::fs::remove_file(&shared).unwrap();
     assert_eq!(card_word(&s).1, "code");
     // (v) the switch went to an open standby: no code to send.
@@ -1111,9 +1112,11 @@ fn switch_left_address_keeps_none_when_a_file_is_not_known_to_reach() {
     assert_eq!(card_word(&s), (false, "none".to_string()), "open standby");
     crate::addons::set_detail(&s.f.ctx, row.id, &row.detail).unwrap();
     assert_eq!(card_word(&s).1, "code");
-    // (vi) every file names the address in use: nobody needs the code.
+    // (vi) every file names the address in use: nobody needs the code,
+    // nor a new file (review repair-E5: not "Give each person a new file
+    // first."). Still not safe.
     made(&s, 1, &s.now, "");
-    assert_eq!(card_word(&s), (false, "none".to_string()), "nobody needs the code");
+    assert_eq!(card_word(&s), (false, "made".to_string()), "nobody needs the code");
     made(&s, 1, &s.old, &s.now);
     assert_eq!(card_word(&s).1, "code");
     // (viii) another kept kind, (ix) failed or mismatch.
@@ -1137,6 +1140,79 @@ fn switch_left_address_keeps_none_when_a_file_is_not_known_to_reach() {
 fn switch_left_address_with_no_people_keeps_none() {
     let s = switched(0);
     assert_eq!(card_word(&s), (false, "none".to_string()));
+}
+
+/// Write the made note of the file for everyone (r0).
+fn made_everyone(s: &Switched, server: &str) {
+    let note = crate::recipient_book::FileMade { server: server.into(), ..Default::default() };
+    std::fs::write(
+        crate::recipient_book::file_made_path(&s.f.ctx, s.op, crate::recipient_book::SHARED_USER_NAME),
+        serde_json::to_vec(&note).unwrap(),
+    )
+    .unwrap();
+}
+
+/// KEPT-LINE-VS-READY (wave 10 E5): every person's file follows and the
+/// file for everyone is the one reason left. The line names it; an
+/// everyone file made on the address now in use is no reason (it
+/// re-minted r0, so old copies stopped working). Never safe.
+#[test]
+fn switch_left_address_names_the_file_for_everyone() {
+    let s = switched(2);
+    made(&s, 1, &s.old, &s.now);
+    made(&s, 2, &s.now, "");
+    let shared = s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op));
+    std::fs::write(&shared, b"x").unwrap();
+    // No note (made before wave 10): not known to be on the new address.
+    assert_eq!(card_word(&s), (false, "everyone".to_string()), "no note");
+    made_everyone(&s, &s.old);
+    assert_eq!(card_word(&s), (false, "everyone".to_string()), "made on the old address");
+    made_everyone(&s, &s.now);
+    assert_eq!(card_word(&s), (false, "code".to_string()), "made on the address in use");
+    // A person not known to follow still wins: new files first.
+    made_everyone(&s, &s.old);
+    made(&s, 2, &s.old, "");
+    assert_eq!(card_word(&s), (false, "none".to_string()), "a person's file names the old address");
+    made(&s, 2, &s.now, "");
+    // An open standby on the record: the file for everyone cannot be
+    // replaced now, so the line does not ask for it.
+    let mut rec = rec_of(&s.f, s.op);
+    rec["standby"] = serde_json::json!({"floating_ip_id": "9", "ip": "198.51.100.7", "mode": "open"});
+    s.f.ctx.db.update_record_json(s.op, &rec.to_string()).unwrap();
+    assert_eq!(card_word(&s), (false, "none".to_string()), "open standby");
+    let e = crate::commands::release_kept_address(&s.f.ctx, s.op, &s.old, false).unwrap_err();
+    assert!(e.to_string().starts_with(crate::commands::E_ADDRESS_STILL_NEEDED), "{e}");
+}
+
+/// No people, a file for everyone out (review repair-E5): the line names
+/// that file before the replace, and after it no longer asks for new
+/// files: the one file there is names the address in use.
+#[test]
+fn switch_left_address_with_only_the_file_for_everyone() {
+    let s = switched(0);
+    std::fs::write(s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op)), b"x").unwrap();
+    assert_eq!(card_word(&s), (false, "everyone".to_string()), "before the replace");
+    made_everyone(&s, &s.now);
+    assert_eq!(card_word(&s), (false, "made".to_string()), "after the replace");
+}
+
+/// Every person's file names the address in use (nobody needs the code)
+/// and a file for everyone made on the old one is out (review
+/// repair-E5): the line names the file for everyone, the one true step
+/// left; after the replace it says no new file is needed. Never "Give
+/// each person a new file first.", and never safe.
+#[test]
+fn switch_left_address_names_the_file_for_everyone_when_nobody_needs_the_code() {
+    let s = switched(2);
+    made(&s, 1, &s.now, "");
+    made(&s, 2, &s.now, "");
+    std::fs::write(s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op)), b"x").unwrap();
+    made_everyone(&s, &s.old);
+    assert_eq!(card_word(&s), (false, "everyone".to_string()), "before the replace");
+    made_everyone(&s, &s.now);
+    assert_eq!(card_word(&s), (false, "made".to_string()), "after the replace");
+    let e = crate::commands::release_kept_address(&s.f.ctx, s.op, &s.old, false).unwrap_err();
+    assert!(e.to_string().starts_with(crate::commands::E_ADDRESS_STILL_NEEDED), "{e}");
 }
 
 #[test]

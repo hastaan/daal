@@ -327,9 +327,23 @@ export function TriedList({ rows }: { rows: readonly TriedRow[] }) {
     );
 }
 
-/** A score as a short bar and its number: "▬▬▬▭ 96%". */
-export function ScoreBar({ pct, label, locale }: { pct: number; label: string; locale: string }) {
-    const color = pct >= 70 ? 'var(--green)' : pct >= 40 ? 'var(--amber)' : 'var(--red)';
+/** A score as a short bar and its number: "▬▬▬▭ 96%". The colour
+ *  follows the row when it says one (`tone`, homeFacts WayRow.scoreTone):
+ *  a green score beside a row that is not green is grey, as on the Files
+ *  card. Without a tone, the number alone decides. */
+export function ScoreBar({
+    pct,
+    label,
+    locale,
+    tone,
+}: {
+    pct: number;
+    label: string;
+    locale: string;
+    tone?: 'good' | 'warn' | 'bad' | 'neutral';
+}) {
+    const tn = tone ?? (pct >= 70 ? 'good' : pct >= 40 ? 'warn' : 'bad');
+    const color = tn === 'good' ? 'var(--green)' : tn === 'warn' ? 'var(--amber)' : tn === 'neutral' ? 'var(--muted)' : 'var(--red)';
     const n = locale === 'fa' ? String(pct).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]) : String(pct);
     return (
         <span role="img" aria-label={label} title={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -391,6 +405,11 @@ export function WayList({
                         <span style={{ minWidth: 0, flex: 1, display: 'grid', gap: 2 }}>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 <FamilyChip name={w.family} />
+                                {w.file && (
+                                    <bdi data-testid="way-file" style={{ color: 'var(--muted)' }}>
+                                        {w.file}
+                                    </bdi>
+                                )}
                                 {w.name && <bdi style={{ color: 'var(--muted)' }}>{w.name}</bdi>}
                             </span>
                             {w.status && (
@@ -401,6 +420,7 @@ export function WayList({
                             <span style={{ marginBlockStart: 6 }}>
                                 <ScoreBar
                                     pct={w.scorePct}
+                                    tone={w.scoreTone}
                                     locale={locale}
                                     label={`${t('files.way.facts.score')}: ${t('files.way.facts.score_value').replace('{n}', String(w.scorePct))}`}
                                 />

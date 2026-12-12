@@ -96,3 +96,59 @@ describe('PeopleSection: links for other apps', () => {
         expect(button(m.container, 'links')).toBeNull();
     });
 });
+
+async function mountEveryone(everyone: { onSend: () => void; onAbout: () => void; behind?: boolean; onReplace?: () => void }) {
+    return rig.mount(
+        <DensityProvider>
+            <PeopleSection
+                t={t}
+                action={{ busy: null, outcome: null }}
+                loading={false}
+                people={joinPeople([person(1)], [file(1)])}
+                onAdd={noop}
+                onSend={noop}
+                onRemake={noop}
+                onReplace={noop}
+                onRemoveAccess={noop}
+                onRemoveFromList={noop}
+                everyone={everyone}
+            />
+        </DensityProvider>,
+    );
+}
+
+// EVERYONE-ROW-NO-MARK (wave 10 E4): the file for everyone shows "Needs a
+// new file" as a person's row does, and its tap and icon replace it.
+describe('PeopleSection: the file for everyone row', () => {
+    it('behind: the amber mark, the replace icon, and a tap that replaces', async () => {
+        const onSend = vi.fn();
+        const onReplace = vi.fn();
+        const m = await mountEveryone({ onSend, onAbout: noop, behind: true, onReplace });
+        const row = byAttr(m.container, 'data-testid', 'everyone-row');
+        expect(row?.getAttribute('data-everyone-state')).toBe('behind');
+        expect(row?.textContent).toContain(en['pub.people.badge.needs_new_file']);
+        expect(button(m.container, 'everyone-send')).toBeNull();
+        const replace = button(m.container, 'everyone-replace');
+        expect(replace).not.toBeNull();
+        await rig.click(replace);
+        expect(onReplace).toHaveBeenCalledTimes(1);
+        await rig.click(byAttr(row!, 'data-list-row'));
+        expect(onReplace).toHaveBeenCalledTimes(2);
+        expect(onSend).not.toHaveBeenCalled();
+        expect(button(m.container, 'everyone-more')).not.toBeNull();
+    });
+
+    it('not behind: no mark, the send icon, and a tap that sends', async () => {
+        const onSend = vi.fn();
+        const onReplace = vi.fn();
+        const m = await mountEveryone({ onSend, onAbout: noop, behind: false, onReplace });
+        const row = byAttr(m.container, 'data-testid', 'everyone-row');
+        expect(row?.getAttribute('data-everyone-state')).toBe('ready');
+        expect(row?.textContent).not.toContain(en['pub.people.badge.needs_new_file']);
+        expect(button(m.container, 'everyone-replace')).toBeNull();
+        await rig.click(button(m.container, 'everyone-send'));
+        await rig.click(byAttr(row!, 'data-list-row'));
+        expect(onSend).toHaveBeenCalledTimes(2);
+        expect(onReplace).not.toHaveBeenCalled();
+    });
+});

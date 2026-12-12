@@ -328,7 +328,7 @@ describe('EveryoneFileSheet', () => {
         expect(EN['pub.send.everyone_line']).toBe("Anyone with it can connect. You can't cut off one person.");
     });
 
-    it('the replace confirm says what it costs before "Replace and send" shares it (MUST KEEP 9, CR-4)', () => {
+    it('"Replace and send" opens Daal\'s send sheet, which says what the file costs (MUST KEEP 9, CR-4; wave 10 E3)', () => {
         const html = renderToStaticMarkup(
             <DensityProvider>
                 <ReplaceEveryoneSheet t={t} action={idle} onConfirm={noop} onCancel={noop} />
@@ -336,15 +336,35 @@ describe('EveryoneFileSheet', () => {
         );
         expect(html).not.toContain('MISSING:');
         const body = html.indexOf(EN['pub.artifacts.rotate.body']);
-        const cost = html.indexOf(EN['pub.send.everyone_line'].replace(/'/g, '&#x27;'));
         const button = html.indexOf(`>${EN['pub.artifacts.rotate.confirm']}<`);
         expect(body).toBeGreaterThan(0);
-        expect(cost).toBeGreaterThan(body);
         expect(button).toBeGreaterThan(0);
-        // The page draws this sheet for "Replace", whose button shares the
-        // new file without the send sheet.
+        // The cost line is on the send sheet that opens next, not repeated here.
+        expect(html).not.toContain(EN['pub.send.everyone_line'].replace(/'/g, '&#x27;'));
         expect(pageSource).toContain('<ReplaceEveryoneSheet');
         expect(pageSource).toMatch(/<ReplaceEveryoneSheet[\s\S]{0,200}onConfirm=\{\(\) => void onRotateShared\(\)\}/);
+        // The replace makes the file, then opens the everyone send sheet
+        // (Share / QR / Copy / Save); it never calls the system share itself.
+        const fn = pageSource.slice(pageSource.indexOf('const onRotateShared'), pageSource.indexOf('const onResendSbpx'));
+        expect(fn).toContain("setSendFor('everyone')");
+        expect(fn).not.toContain('shareInvite');
+        expect(fn).toContain("ok: t('pub.fb.everyone_replaced')");
+    });
+
+    it('the New file and renew sheets send through Daal\'s own sheet, not the system share (wave 10 E3)', () => {
+        const done = pageSource.slice(pageSource.indexOf('{rotateCredsDone && ('), pageSource.indexOf('data-testid="rotate-creds-done"'));
+        expect(done).toContain('dataButton="rotate-creds-send"');
+        expect(done).toContain('openSendFile(');
+        expect(done).not.toContain('onResendSbpx');
+        expect(pageSource).toMatch(/onOpen: \(id, path, label\) => openSendFile\(/);
+        expect(pageSource).toMatch(/const openSendFile = [\s\S]{0,120}setSendFor\(/);
+    });
+
+    it('the address and rebuild sheets count the people listed now, not the row read before an add (wave 10 E2)', () => {
+        expect(pageSource).not.toContain('operator?.live_recipient_count ?? 0}');
+        expect(pageSource).toMatch(/<AddressSwap[\s\S]{0,800}liveRecipients=\{peopleNow\}/);
+        expect(pageSource).toMatch(/<RelayRebuild[\s\S]{0,800}liveRecipients=\{peopleNow\}/);
+        expect(pageSource).toContain('const peopleNow = recipientsRead ? liveRecipientCount');
     });
 
     it('"Give a new file": the result says the file exists when it was made, and the old title when not (PV-18)', () => {

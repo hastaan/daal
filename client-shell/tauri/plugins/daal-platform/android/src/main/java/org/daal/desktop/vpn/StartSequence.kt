@@ -85,6 +85,16 @@ class StartSequence(private val host: Host) {
      */
     fun ensureEngine(): Int = 0
 
+    /**
+     * The engine is up: make sure it has the network's facts before it
+     * chooses (bounded). A first report sent before the engine was
+     * loaded (a start by the system or a restore, F17) is sent again
+     * now; otherwise the search would begin on no network, without
+     * what the phone learned here (wave 10, RESTORE-BEFORE-NETWORK).
+     * The default is for fakes.
+     */
+    fun networkReady() {}
+
     /** A stop or a newer start has been requested since this one. */
     fun superseded(): Boolean
 
@@ -166,6 +176,15 @@ class StartSequence(private val host: Host) {
       host.log("superseded before it began")
       return Outcome.SUPERSEDED
     }
+    // What this phone learned on this network is the engine's only if
+    // it knows the network (networkReady).
+    if (boot == 0) {
+      host.networkReady()
+      if (host.superseded()) {
+        host.log("superseded while the network was being told")
+        return Outcome.SUPERSEDED
+      }
+    }
     // A note about an EARLIER switch that did not take says nothing
     // about this request. The page answers a tap from the note
     // (vpnStatus.last_switch), so it must be gone before this start
@@ -231,8 +250,9 @@ class StartSequence(private val host: Host) {
   /**
    * Connect with no route named: the engine chooses.
    *
-   *   protect callback → (only when no TUN is held) build one →
-   *   connectAuto() → publish the route the engine ended on.
+   *   ensureEngine → networkReady → protect callback → (only when no
+   *   TUN is held) build one → connectAuto() → publish the route the
+   *   engine ended on.
    *
    * No pre-check: there is no single route to ask about, and the
    * engine leaves out the routes it would refuse by itself.
@@ -281,6 +301,16 @@ class StartSequence(private val host: Host) {
       host.log("auto: the engine is not ready (boot=$boot); nothing was built")
       host.teardown("auto: the engine is not ready; nothing was built")
       return Outcome.DOWN
+    }
+
+    // Before the engine chooses: it orders the routes by what carried on
+    // THIS network, so it must know which network it is on (wave 10:
+    // a restore and a boot dialled given-back addresses before the
+    // standby that had carried here).
+    if (boot == 0) host.networkReady()
+    if (host.superseded()) {
+      host.log("auto superseded while the network was being told")
+      return Outcome.SUPERSEDED
     }
 
     val protectRc = host.registerProtect()

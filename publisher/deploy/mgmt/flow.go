@@ -69,7 +69,14 @@ func withFirewallWindow[T any](
 // addresses may carry the call (F19). After the window opens, locate
 // finds an address that proves the pin (one window covers every
 // address of the server); a transport failure of fn is turned into
-// ErrRelayUnreachable or ErrCallerNotAllowed.
+// ErrRelayUnreachable, ErrRelayStarting or ErrCallerNotAllowed.
+//
+// A one-address record makes no locate handshake, so a relay that is
+// still starting (R33) shows only when fn's connect is refused. Then
+// the management port is waited for (waitForMgmt) and fn is run once
+// more, but only when NOTHING answered this client: a refused connect
+// sends nothing, while an answer means fn may have changed something on
+// the relay. Health (o.full) never waits.
 func withFirewallWindowOpts[T any](
 	ctx context.Context,
 	prov provider.Provider,
@@ -80,10 +87,19 @@ func withFirewallWindowOpts[T any](
 ) (T, error) {
 	var out T
 	err := withLocatedClient(ctx, prov, rec, callerIP, o, func(cli *Client) error {
-		var err error
-		out, err = fn(cli)
-		if err != nil {
-			err = cli.reachFailure(ctx, rec, o, err)
+		run := func() error {
+			var e error
+			out, e = fn(cli)
+			if e != nil {
+				e = cli.reachFailure(ctx, rec, o, e)
+			}
+			return e
+		}
+		err := run()
+		if !o.full && cli.answered.Load() == 0 {
+			if ips := startingAddrs(err); len(ips) > 0 && cli.waitForMgmt(ctx, rec.MgmtPort, ips, cli.startBy) {
+				err = run()
+			}
 		}
 		return err
 	})
@@ -129,7 +145,16 @@ func withLocatedClient(
 	if err != nil {
 		return err
 	}
+	// A relay still starting (R33) is waited for within this window,
+	// before fn: nothing has been sent, and the deferred removal above
+	// covers the wait. Health (o.full) reports what it sees, at once.
+	cli.startBy = time.Now().Add(startWait)
 	lerr := cli.locate(ctx, prov, rec, o)
+	if !o.full {
+		if ips := startingAddrs(lerr); len(ips) > 0 && cli.waitForMgmt(ctx, rec.MgmtPort, ips, cli.startBy) {
+			lerr = cli.locate(ctx, prov, rec, o)
+		}
+	}
 	if o.onLocate != nil {
 		o.onLocate(cli, lerr)
 	}

@@ -88,6 +88,9 @@ function androidLike(connect: () => Promise<null>) {
         set(auto: Partial<AutoStatus>) {
             summary = { ...summary, auto: { ...IDLE, ...auto } };
         },
+        setSummary(over: Partial<ConnectionSummary>) {
+            summary = { ...summary, ...over };
+        },
     };
 }
 
@@ -121,6 +124,27 @@ describe('Connect with this file, Android shape', () => {
         await nextPoll();
         expect(body.textContent).toContain(t('auto.verdict.all_failed'));
         expect(button(body)?.textContent).toBe(t('network.connect_file'));
+    }, 10_000);
+
+    // ui-tests-C-UI-1: the sheet shows the file connect's end line; when
+    // the engine then connects one of the file's ways (a pass that went on
+    // past the page's wait), that line is no longer true and goes.
+    it('the end line goes when one of the file\'s ways is then connected', async () => {
+        const e = androidLike(async () => null);
+        const body = await openFile('Test');
+        e.set({ state: 'trying', mode: true, trying: 'r1', index: 1, total: 2 });
+        await rig.click(button(body));
+        e.set({ state: 'failed', mode: true, verdict: 'all_failed' });
+        await nextPoll();
+        expect(body.textContent).toContain(t('auto.verdict.all_failed'));
+
+        e.setSummary({
+            state: 'connected',
+            activeRoute: route('r2', { family: 'hysteria2' }),
+            auto: { ...IDLE, state: 'connected', mode: true, routeId: 'r2' },
+        } as Partial<ConnectionSummary>);
+        await nextPoll();
+        expect(body.textContent).not.toContain(t('auto.verdict.all_failed'));
     }, 10_000);
 
     it('Cancel stops the connect, and says nothing more', async () => {

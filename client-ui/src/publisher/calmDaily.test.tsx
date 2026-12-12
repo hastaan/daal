@@ -133,13 +133,13 @@ describe('file for everyone', () => {
         size_bytes: 1,
         modified_at_unix: 1_700_000_000,
     };
-    function Sheet() {
+    function Sheet({ behind = false }: { behind?: boolean }) {
         const action = useAction((e) => ({ message: String(e), detail: '' }));
         return (
             <EveryoneFileSheet
                 t={en}
                 action={action}
-                file={file as never}
+                file={{ ...file, file_behind: behind } as never}
                 onSend={() => {}}
                 onMake={() => {}}
                 onReplace={() => {}}
@@ -153,6 +153,18 @@ describe('file for everyone', () => {
         expect(visible(body())).not.toContain(en('pub.send.everyone_line'));
         expect(btn('everyone-what')).toBeNull();
         expect(btn('everyone-send')?.textContent).toContain(en('pub.everyone.send_open'));
+        expect(btn('everyone-replace')?.textContent).toContain(en('pub.everyone.replace'));
+    });
+
+    // ui-tests-E4-1: the row says "Needs a new file"; so does the sheet,
+    // with Replace and no Send (a file the relay moved away from is not
+    // one to hand out).
+    it('a file that is behind: the mark, Replace, and no Send', async () => {
+        await rig.mount(<Sheet behind />);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.people.badge.needs_new_file'));
+        expect(shown).not.toContain(en('pub.everyone.made').split('{date}')[0]);
+        expect(btn('everyone-send')).toBeNull();
         expect(btn('everyone-replace')?.textContent).toContain(en('pub.everyone.replace'));
     });
 });

@@ -52,6 +52,17 @@ So: an earlier editor followed a rule that turned every "Tap X" into «روی X 
 
 If you think a fixed word is itself unnatural, keep it anyway and say so in `notes`.
 
+## Technical words: say them the way Iranians do (owner, 2026-12-12)
+Many technical words are used in Persian as the English word. Write those in
+Persian script, as people say them; never coin or dig up a literal Persian
+equivalent. Examples: سرور (not کارساز)، پروتکل، آی‌پی (IP)، توکن (a hosting API
+token, not کلید دسترسی)، فیلترشکن for a VPN app in general. Names (VLESS, Reality, Naive,
+WebSocket, Cloudflare, Hetzner) and VPN, QR, Wi-Fi stay in Latin letters.
+Plain everyday words stay Persian (آدرس، گوشی، فایل، تنظیمات، وصل). When
+unsure which form people use, pick the one an Iranian Telegram tech channel
+would use, and list it in `notes`. Owner's exceptions: keep «شرکت
+میزبانی» (hosting company) and «شناسه» (ID) as they are.
+
 ## Mechanics (a broken string breaks the app)
 - Keep every placeholder exactly: `{name}`, `{n}`, `{{count}}`, `%s` and so on (same spelling, same count). Keep `\n` where it is. Keep HTML-ish tags such as `<b>…</b>` if present.
 - Keep Latin tokens: file endings (.sbpx, .daalbackup), QR, PIN, VPN, Wi-Fi, product, company and protocol names, URLs, `daal1…`.

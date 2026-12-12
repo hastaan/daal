@@ -96,6 +96,12 @@ fn map_run_err(e: BridgeError) -> WizardError {
             "the setup helper bundled with this app cannot make new files for everyone",
         );
     }
+    // A relay still starting (R33) keeps its own code: try again later.
+    if let BridgeError::SubprocessFailed { stderr, .. } = &e {
+        if crate::commands::relay_reach_code(stderr) == Some(crate::commands::E_RELAY_STARTING) {
+            return coded(crate::commands::E_RELAY_STARTING, stderr.trim());
+        }
+    }
     match &e {
         BridgeError::SubprocessFailed { rc: 1, stderr } => coded(
             E_RELAY_UNREACHABLE,
@@ -805,5 +811,13 @@ mod tests {
             Some((2, "unknown subcommand \"users-renew\"".into()));
         let e = refile_people(&f.ctx, op).unwrap_err().to_string();
         assert!(e.starts_with("E_DEPLOY_TOO_OLD"), "{e}");
+        // R33: a relay still starting keeps its own code.
+        *f.mock.users_renew_error.lock().unwrap() = Some((
+            1,
+            "users-renew: E_RELAY_STARTING: the relay answers people but its management port refused the call".into(),
+        ));
+        let e = refile_people(&f.ctx, op).unwrap_err().to_string();
+        assert!(e.starts_with("E_RELAY_STARTING"), "{e}");
+        assert!(file.exists(), "a relay still starting leaves the files alone");
     }
 }

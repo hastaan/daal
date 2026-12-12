@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"daal/core/desync"
 	"daal/core/diagnostics"
@@ -129,7 +130,12 @@ func (s *singBox) SideProbe(ctx context.Context, configJSON []byte, cfg ProofCon
 		}
 		return ProofResult{}, err
 	}
-	defer func() { _ = closeInstance(inst, cancel); sideInstancesClosed.Add(1) }()
+	defer func() {
+		t0 := time.Now()
+		_ = closeInstance(inst, cancel)
+		logSlow("side close", time.Since(t0))
+		sideInstancesClosed.Add(1)
+	}()
 	return proofSubject{inst: inst, kind: kind}.prove(pctx, cfg), nil
 }
 

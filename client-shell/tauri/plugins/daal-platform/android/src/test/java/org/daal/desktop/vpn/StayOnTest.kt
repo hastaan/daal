@@ -77,6 +77,29 @@ class StayOnTest {
   }
 
   @Test
+  fun aProcessWithABrokenPageEndsOnlyWhenNothingIsLost() {
+    // Nothing runs: the process ends, and the next open starts clean.
+    assertEquals(StayOn.PageAct.END, StayOn.brokenPage(vpnRunning = false, workRunning = false))
+    // The tunnel: ending the process would let traffic out directly.
+    assertEquals(StayOn.PageAct.KEEP_FOR_VPN, StayOn.brokenPage(vpnRunning = true, workRunning = false))
+    assertEquals(StayOn.PageAct.KEEP_FOR_VPN, StayOn.brokenPage(vpnRunning = true, workRunning = true))
+    // A relay build or a move: ending it mid-run can leave a paid server behind.
+    assertEquals(StayOn.PageAct.KEEP_FOR_WORK, StayOn.brokenPage(vpnRunning = false, workRunning = true))
+  }
+
+  @Test
+  fun theSoonCheckAfterTheScreenGoesIsOnlyForAWantedConnection() {
+    assertTrue(StayOn.soonCheckAfterUiGone(wanted = true))
+    // After a Disconnect nothing may connect again.
+    assertFalse(StayOn.soonCheckAfterUiGone(wanted = false))
+    // What the soon check then does is the watchdog's own decision: with
+    // the process kept, the service is found running and nothing happens.
+    assertEquals(Act.NOTHING, StayOn.watchdog(wanted = true, running = true, consent = true, noted = false))
+    assertEquals(Act.START, StayOn.watchdog(wanted = true, running = false, consent = true, noted = false))
+    assertEquals(Act.CANCEL, StayOn.watchdog(wanted = false, running = true, consent = true, noted = false))
+  }
+
+  @Test
   fun aRefusedStartIsToldOnce() {
     assertEquals(Act.NOTIFY, StayOn.afterStartRefused(noted = false))
     assertEquals(Act.NOTHING, StayOn.afterStartRefused(noted = true))
@@ -91,6 +114,24 @@ class StayOnTest {
     assertEquals(StayOn.Tap.OPEN_APP, StayOn.offTap(consent = false, startRefused = true))
     // A verdict that cannot pass: a start would fail the same way.
     assertEquals(StayOn.Tap.OPEN_APP, StayOn.offTap(consent = true, startRefused = false))
+  }
+
+  @Test
+  fun aPersonsConnectJoinsOnlyAnUnattendedHold() {
+    // Wave 9 home session: a "Try again" during a restore's cool-down
+    // tore the hold down and turned stay-on off. It joins the hold now.
+    for (auto in listOf(true, false)) {
+      for (inHold in listOf(true, false)) {
+        for (holding in listOf(true, false)) {
+          assertEquals("auto=$auto inHold=$inHold holding=$holding", auto && inHold && holding,
+            StayOn.personJoinsHold(auto, inHold, holding))
+        }
+      }
+    }
+    // A route picked by hand keeps its own rules.
+    assertFalse(StayOn.personJoinsHold(auto = false, inHold = true, holding = true))
+    // A first connect still in flight (TUN up, nothing connected) is not a hold.
+    assertFalse(StayOn.personJoinsHold(auto = true, inHold = false, holding = true))
   }
 
   @Test

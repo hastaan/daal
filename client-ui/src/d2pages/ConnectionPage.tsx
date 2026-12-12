@@ -36,7 +36,7 @@ import type {
 import { effectiveLocale, toFaDigits } from '../lib/i18n';
 import { useDensity } from '../design/DensityProvider';
 import DaalButton from '../components/DaalButton';
-import WayChooser, { routeLabel } from '../components/connection/WayChooser';
+import WayChooser, { fileKeyOf, fileNames, routeLabel } from '../components/connection/WayChooser';
 import AutoFailure from '../components/connection/AutoFailure';
 import HandoffCard, { handoffShown } from '../components/connection/HandoffCard';
 import MeasuredDetails from '../components/connection/MeasuredDetails';
@@ -536,10 +536,14 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // it, or what the press itself answered until the next poll does.
     const survey: SurveyReport | null | undefined =
         conn?.survey?.trigger !== 'user' && pressedSurvey && pressedSurvey !== 'pending' ? pressedSurvey : conn?.survey;
+    // Rows from more than one file name their file, as the way chooser
+    // does (two "WebSocket TLS" rows from two relays, walk 2026-12-12).
+    const manyFiles = !!routes && routes.length > 1 && routes.some((r) => fileKeyOf(r) !== fileKeyOf(routes[0]));
     const allWays = wayRows({
         t,
         locale,
         routes,
+        fileOf: manyFiles && routes ? fileNames(t, routes) : undefined,
         activeId: state === 'connected' ? conn?.activeRoute?.routeId : undefined,
         why,
         tried: showFacts && passUp ? conn?.auto?.tried : undefined,

@@ -22,6 +22,7 @@ const legacyEn = (await import('../i18n/en.json')).default as Record<string, str
 const EN = { ...legacyEn, ...en };
 const t = (k: string) => EN[k] ?? k;
 const { FileSheet } = await import('./NetworkPage');
+type ConnectFailure = import('./NetworkPage').ConnectFailure;
 const { BackupCheckSheet } = await import('../components/files/BackupCheck');
 const { parseDrill } = await import('../lib/backupCheck');
 
@@ -62,7 +63,17 @@ function file(routes: RouteDisplayRow[]): PublisherTreeRow {
 
 const BACKUP = ['gittag', 'dns'] as const;
 
-async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; backup?: readonly ('gittag' | 'dns')[]; dev?: boolean } = {}) {
+async function mountSheet(
+    over: {
+        p?: PublisherTreeRow;
+        canCheck?: boolean;
+        backup?: readonly ('gittag' | 'dns')[];
+        dev?: boolean;
+        pendingId?: string | null;
+        connectingFile?: boolean;
+        failure?: ConnectFailure | null;
+    } = {},
+) {
     const onConnectRoute = vi.fn();
     const onConnectFile = vi.fn();
     const onCheck = vi.fn();
@@ -73,7 +84,7 @@ async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; back
             p={p}
             dev={over.dev ?? false}
             nowMs={Date.now()}
-            pendingId={null}
+            pendingId={over.pendingId ?? null}
             verifying="steady"
             activeRouteId={null}
             autoRouteId={null}
@@ -83,7 +94,8 @@ async function mountSheet(over: { p?: PublisherTreeRow; canCheck?: boolean; back
             onClose={vi.fn()}
             onConnectRoute={onConnectRoute}
             onConnectFile={onConnectFile}
-            connectingFile={false}
+            connectingFile={over.connectingFile ?? false}
+            failure={over.failure}
             backupRoutes={over.backup ?? []}
             canCheck={over.canCheck ?? false}
             onCheck={onCheck}
@@ -251,5 +263,35 @@ describe('the check sheet', () => {
         // The fact, never an order to disconnect (RA-1).
         expect(rig.win.document.body.textContent).toContain(t('files.check.connected'));
         expect(rig.win.document.body.textContent).toContain('Not tested while connected.');
+    });
+});
+
+// ONE-WAY-NO-END (wave 10): a connect of one way that did not work ends
+// with its sentence INSIDE the sheet the person is looking at. On a
+// phone the sheet covers the page, and the page's own notice was out of
+// sight: "Connecting…" simply went away.
+describe('a connect that did not work', () => {
+    const FAILED = 'This way did not work. Try another one.';
+
+    it("is said inside the sheet of the file whose way it was", async () => {
+        const m = await mountSheet({ failure: { key: 'conn.headline_route_failed', routeId: 'r1' } });
+        expect(m.container.textContent).toContain(FAILED);
+    });
+
+    it("is not said in another file's sheet", async () => {
+        const m = await mountSheet({ failure: { key: 'conn.headline_route_failed', routeId: 'x9' } });
+        expect(m.container.textContent).not.toContain(FAILED);
+    });
+
+    it('is not said while a connect of this file is on its way', async () => {
+        const m = await mountSheet({ pendingId: 'r1', failure: { key: 'conn.headline_route_failed', routeId: 'r1' } });
+        expect(m.container.textContent).not.toContain(FAILED);
+        const f = await mountSheet({ connectingFile: true, failure: { key: 'conn.headline_route_failed', routeId: 'r1' } });
+        expect(f.container.textContent).not.toContain(FAILED);
+    });
+
+    it('a "Connect with this file" that did not work is said in that file\'s sheet', async () => {
+        const m = await mountSheet({ failure: { key: 'conn.headline_route_failed', routeIds: ['r2', 'r3'] } });
+        expect(m.container.textContent).toContain(FAILED);
     });
 });

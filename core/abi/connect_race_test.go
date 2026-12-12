@@ -242,9 +242,11 @@ func TestRace_TheBlockNamesBothWhileTheyAreInFlight(t *testing.T) {
 	done := make(chan AutoResult, 1)
 	go func() { done <- rig.connectAuto() }()
 	waitFor(t, "two probes in flight", func() bool { return rig.stub.SideProbesInFlight() == 2 })
+	// total: 5 routes + the 3 tries the connect ladder may add, counted as
+	// the pass begins (ladderReserveLocked).
 	a := autoBlock(t)
 	racing := a["racing"].([]any)
-	if a["state"] != AutoStateTrying || len(racing) != 2 || racing[0] != "r1" || a["trying"] != "r1" || a["index"] != float64(1) || a["total"] != float64(5) {
+	if a["state"] != AutoStateTrying || len(racing) != 2 || racing[0] != "r1" || a["trying"] != "r1" || a["index"] != float64(1) || a["total"] != float64(8) {
 		t.Fatalf("auto block during a race: %v", a)
 	}
 	close(release)

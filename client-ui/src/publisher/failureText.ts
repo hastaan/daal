@@ -68,6 +68,10 @@ export function failureKey(e: unknown): string {
       return "pub.fail.not_supported";
     case "E_RELAY_UNREACHABLE":
       return "pub.fail.unreachable";
+    // R33: the relay answers people, its management port refused: most
+    // likely still starting. Not this network's address; nothing sent.
+    case "E_RELAY_STARTING":
+      return "pub.fail.relay_starting";
     case "E_FILE_MISSING":
       return "pub.fail.file_missing";
     case "E_DEPLOY_TOO_OLD":

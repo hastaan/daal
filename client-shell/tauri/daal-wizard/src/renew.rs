@@ -136,6 +136,12 @@ fn map_run_err(e: BridgeError) -> WizardError {
             "the setup helper bundled with this app cannot renew everyone's files",
         );
     }
+    // A relay still starting (R33) keeps its own code: try again later.
+    if let BridgeError::SubprocessFailed { stderr, .. } = &e {
+        if crate::commands::relay_reach_code(stderr) == Some(crate::commands::E_RELAY_STARTING) {
+            return coded(crate::commands::E_RELAY_STARTING, stderr.trim());
+        }
+    }
     match &e {
         BridgeError::SubprocessFailed { rc: 1, stderr } => coded(
             E_RELAY_UNREACHABLE,
@@ -449,5 +455,24 @@ fn store_and_write(
             slot.reason = "file_write_failed".into();
             slot.detail = e.to_string();
         }
+    }
+}
+
+#[cfg(test)]
+mod map_err_tests {
+    use super::*;
+
+    /// R33: a relay still starting keeps its own code; any other rc 1
+    /// is still "did not answer".
+    #[test]
+    fn a_relay_still_starting_keeps_its_code() {
+        let e = map_run_err(BridgeError::SubprocessFailed {
+            rc: 1,
+            stderr: "users-renew: E_RELAY_STARTING: the relay answers people but its management port refused the call".into(),
+        })
+        .to_string();
+        assert!(e.starts_with("E_RELAY_STARTING"), "{e}");
+        let e = map_run_err(BridgeError::SubprocessFailed { rc: 1, stderr: "dial tcp: timeout".into() }).to_string();
+        assert!(e.starts_with("E_RELAY_UNREACHABLE"), "{e}");
     }
 }

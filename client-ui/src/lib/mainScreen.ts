@@ -219,6 +219,9 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
         !holding &&
         state === 'connecting' &&
         (autoTrying(auto) || (optimistic === 'connecting' && input.intent === 'auto'));
+    // A pass after a lost connection: the engine says so (it survives
+    // this page being rebuilt), or this page saw the connection up.
+    const reconnecting = showProgress && (auto?.reconnecting === true || input.wasConnected);
     // The route the person chose failed its own connect and is resting
     // (not one of the two failures that rest nothing): the way forward
     // is to let Daal choose, and the page says so.
@@ -235,7 +238,7 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
         : failure
         ? t(autoVerdictKey(failure.verdict))
         : showProgress
-        ? input.wasConnected
+        ? reconnecting
             ? t('auto.moving')
             : autoProgressText(t, locale, auto)
         : needFile
@@ -248,10 +251,11 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
         : failure
         ? t('auto.state.failed')
         : showProgress
-        ? t('auto.state.trying')
+        ? t(reconnecting ? 'conn.state.lost' : 'auto.state.trying')
         : t(checkStateLabelKey(state, routeCheck) ?? STATE_LABEL_KEY[state]);
     const slow = state === 'connected' && !optimistic && conn?.routeCheck === 'degraded';
-    const trying = showProgress && !optimistic ? tryingFact(t, locale, conn, routes) : undefined;
+    // No "Trying … · 2 of 5" and no step dots under "Reconnecting…".
+    const trying = showProgress && !optimistic && !reconnecting ? tryingFact(t, locale, conn, routes) : undefined;
     // The engine refused the last connect: its notice says why, and a
     // "ways ready" line under it would contradict it.
     const refusedNow = !!conn?.connectRefused && !optimistic;
@@ -303,15 +307,19 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
                 : undefined;
         primary = 'try_again';
     } else if (state === 'connecting') {
-        const lost = routeCheck === 'failed' && !showProgress;
+        // Lost: the connected way stopped carrying — its own re-checks,
+        // or the engine moving to another way (R19: that pass read
+        // "Connecting… Trying WebSocket TLS · 4 of 5").
+        const lost = (routeCheck === 'failed' && !showProgress) || reconnecting;
         tone = lost ? 'holding' : 'busy';
         headline = t(lost ? 'conn.headline_lost' : 'conn.headline_connecting');
         // Which way, by its kind, and how far along: "Trying VLESS
-        // Reality · 2 of 4". After a connection dropped, the words are
-        // "that way stopped working" instead (the developer fold has it).
-        if (showProgress && !input.wasConnected && trying) line = trying.text;
+        // Reality · 2 of 4". After a connection dropped, nothing: the
+        // developer fold has "that way stopped working".
+        if (showProgress && !reconnecting && trying) line = trying.text;
         // The bird stops it too, but nobody should have to guess that.
-        link = 'cancel';
+        // Both links end it the same way (disconnectNow).
+        link = lost ? 'disconnect' : 'cancel';
     } else if (state === 'connected') {
         tone = slow ? 'slow' : 'good';
         headline = t('conn.headline_connected');

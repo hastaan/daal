@@ -740,6 +740,17 @@ A route is connected only once it has carried one real round trip
       its first round trip; 0 for a route that did not carry). The
       `auto` block gains `"racing":["r1","r4"]` while two are in flight
       (`[]` otherwise); `trying` is the first of the pair.
+    - (Wave 10.) The `auto` block gains `"reconnecting":bool`: true while
+      the engine is between routes because the connected one stopped
+      carrying (a fall-over pass, or the walk for its new address),
+      false otherwise; the page reads "Reconnecting…" then. `total` is
+      counted as the pass begins and includes the most tries the connect
+      ladder may add (an upper bound: a pass may end below it, never
+      above). An automatic candidate's check is bounded by a hard
+      ceiling (`engine.AutoCeiling`: every attempt + the slow budget +
+      2 s, 30 s by default); the liveness check also runs at once when
+      the tunnel's instance sees the apps' traffic stop coming back
+      (`liveness check now reason=stalled`; no probing of its own).
   - **Measurement** (added 2026-11-19; `core/netmem/measure.go`). Per
     (network, route), inside `route_memory`: `setup_ms` (smoothed: each
     sample moves it three tenths of the way; rounded to 10 ms),

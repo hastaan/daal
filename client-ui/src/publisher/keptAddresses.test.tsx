@@ -76,6 +76,11 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(keptWaitKey('github')).toBe('pub.relays.kept.wait.github');
         expect(keptWaitKey('refresh')).toBe('pub.relays.kept.wait.refresh');
         expect(keptWaitKey('none')).toBe('pub.relays.kept.wait.none');
+        // Wave 10 E5: the file for everyone is the one reason left.
+        expect(keptWaitKey('everyone')).toBe('pub.relays.kept.wait.everyone');
+        // 'made': every file names the address in use (review repair-E5); not the 'new files' line.
+        expect(keptWaitKey('made')).toBe('pub.relays.kept.still_needed');
+        expect(EN['pub.relays.kept.wait.everyone']).toBe('Replace the file for everyone first.');
         expect(keptWaitKey('a_newer_word')).toBe('pub.relays.kept.wait.none');
         expect(EN['pub.relays.kept.wait.pack']).not.toBe(EN['pub.relays.kept.wait.none']);
         expect(EN['pub.relays.kept.wait.pack'].split(/\s+/).length).toBeLessThanOrEqual(12);

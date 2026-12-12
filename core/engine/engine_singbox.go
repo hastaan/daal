@@ -72,6 +72,9 @@ type singBox struct {
 	// instance handles derives its context from this one, so cancelling
 	// first makes those dials return at once.
 	cancel context.CancelFunc
+	// stall watches the instance's app connections for traffic that
+	// stopped coming back (stall.go); nil with no instance.
+	stall *stallWatch
 }
 
 // boxBuildMu serialises the BUILDING of sing-box instances in this
@@ -132,7 +135,10 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 		// VpnService's onRevoke teardown — so the previous instance is
 		// still live here. Tear it down and start the new one rather
 		// than failing "already started" (which left the switch dead).
+		s.closeStallLocked()
+		t0 := time.Now()
 		closeInstance(s.instance, s.cancel)
+		logSlow("instance close", time.Since(t0))
 		s.instance, s.cancel, s.twin = nil, nil, nil
 		s.Stub.mu.Lock()
 		s.Stub.connected = false
@@ -279,7 +285,16 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	}
 	built = true
 	boxBuildMu.Unlock()
-	if err := inst.Start(); err != nil {
+	// The stall watch (stall.go) sees the instance's app connections.
+	// Appended BEFORE Start: the router reads its trackers without a
+	// lock once connections flow.
+	stall := newStallWatch(StallAfter, StallGap, s.Stub.SignalStall)
+	inst.Router().AppendTracker(stallTracker{w: stall})
+	t0 := time.Now()
+	err = inst.Start()
+	logSlow("start", time.Since(t0))
+	if err != nil {
+		stall.close()
 		LogError(fmt.Sprintf("start: instance.Start failed class=%s category=%s outbound=%s", errorClass(err), diagnostics.Classify(err.Error()), activeOutboundType(raw)))
 		_ = inst.Close()
 		s.Stub.mu.Lock()
@@ -294,6 +309,9 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	}
 
 	s.instance, s.cancel, started = inst, cancel, true
+	s.stall = stall
+	// A stall signal nobody read was about the instance that is gone.
+	s.Stub.DrainStalls()
 	s.kind = kindOfActive(raw)
 	s.twin = makeTwin(bctx, inst, options.Outbounds)
 
@@ -350,6 +368,27 @@ func activeOutboundType(raw map[string]any) string {
 	return "-"
 }
 
+// closeStallLocked ends the running instance's stall watch. Called
+// with s.mu held.
+func (s *singBox) closeStallLocked() {
+	if s.stall != nil {
+		s.stall.close()
+		s.stall = nil
+	}
+}
+
+// slowLifecycle: a start or close of the tunnel's instance that takes
+// longer than this is logged (logSlow), so a phone walk can tell where a
+// long automatic try went (REALITY-45S-TIMEOUT: a try to a dead address
+// that took 45 s, not explained by the check's own bounds).
+const slowLifecycle = time.Second
+
+func logSlow(what string, took time.Duration) {
+	if took > slowLifecycle {
+		LogInfo(fmt.Sprintf("%s slow ms=%d", what, took.Milliseconds()))
+	}
+}
+
 // closeInstance cancels the instance's context and then closes it. The
 // order is the point: see singBox.cancel.
 func closeInstance(inst *box.Box, cancel context.CancelFunc) error {
@@ -363,6 +402,7 @@ func (s *singBox) Stop() error {
 	s.mu.Lock()
 	inst, cancel := s.instance, s.cancel
 	s.instance, s.cancel, s.twin = nil, nil, nil
+	s.closeStallLocked()
 	s.mu.Unlock()
 	// Unconditionally — even on the no-instance path — so a stop can
 	// never leave a live inlet record behind a dead listener.
@@ -370,7 +410,9 @@ func (s *singBox) Stop() error {
 	if inst == nil {
 		return nil
 	}
+	t0 := time.Now()
 	err := closeInstance(inst, cancel)
+	logSlow("instance close", time.Since(t0))
 	s.Stub.mu.Lock()
 	s.Stub.connected = false
 	s.Stub.publishLocked(Event{Type: "state", State: StateDisconnected, Bucket: hourBucket(time.Now())})

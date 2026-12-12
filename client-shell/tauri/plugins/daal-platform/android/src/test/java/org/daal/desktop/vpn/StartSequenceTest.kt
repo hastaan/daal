@@ -83,6 +83,12 @@ class StartSequenceTest {
       return boot
     }
 
+    /** A stop or a newer start arrives while the network is being told. */
+    var supersedeOnNetwork = false
+    override fun networkReady() {
+      if (boot != null) calls += "networkReady"
+      if (supersedeOnNetwork) isSuperseded = true
+    }
     override fun tunHeld(): Boolean {
       // What DaalVpnService does: a held TUN whose descriptor no longer
       // matches what was built is released (route, TUN; not protect)
@@ -654,7 +660,45 @@ class StartSequenceTest {
   fun aSystemStartWithTheEngineReadyConnects() {
     val f = Fake(boot = 0, autoOrder = four)
     assertEquals(Outcome.UP, StartSequence(f).runAuto(origin = StartSequence.Origin.SYSTEM))
-    assertEquals(listOf("ensureEngine", "protect", "establishTun", "connectAuto", "routeIsUp(r1)"), f.calls)
+    assertEquals(listOf("ensureEngine", "networkReady", "protect", "establishTun", "connectAuto", "routeIsUp(r1)"), f.calls)
+  }
+
+  @Test
+  fun theNetworkIsToldBeforeTheEngineChooses() {
+    // Wave 10 (RESTORE-BEFORE-NETWORK): the engine orders the routes by
+    // what carried on THIS network, so it must know the network first.
+    for (origin in StartSequence.Origin.values()) {
+      for (reconnect in listOf(false, true)) {
+        val f = Fake(boot = 0, autoOrder = four)
+        StartSequence(f).runAuto(reconnect = reconnect, origin = origin)
+        val told = f.calls.indexOf("networkReady")
+        assertTrue("$origin $reconnect: ${f.calls}", told >= 0)
+        assertTrue("$origin $reconnect: ${f.calls}", told < f.calls.indexOf("connectAuto"))
+        assertTrue("$origin $reconnect: ${f.calls}", told > f.calls.indexOf("ensureEngine"))
+      }
+    }
+  }
+
+  @Test
+  fun aStopWhileTheNetworkIsToldBuildsNothing() {
+    val f = Fake(boot = 0, autoOrder = four).apply { supersedeOnNetwork = true }
+    assertEquals(Outcome.SUPERSEDED, StartSequence(f).runAuto(origin = StartSequence.Origin.RESTORE))
+    assertEquals(listOf("ensureEngine", "networkReady"), f.calls)
+    val g = Fake(boot = 0).apply { supersedeOnNetwork = true }
+    assertEquals(Outcome.SUPERSEDED, StartSequence(g).run("r1"))
+    assertEquals(listOf("ensureEngine", "networkReady"), g.calls)
+  }
+
+  @Test
+  fun noNetworkStepWhenTheEngineCannotBoot() {
+    for (boot in listOf(-1, 1)) {
+      val f = Fake(boot = boot, autoOrder = four)
+      StartSequence(f).runAuto(origin = StartSequence.Origin.RESTORE)
+      assertFalse("boot=$boot", f.did("networkReady"))
+      val g = Fake(boot = boot)
+      StartSequence(g).run("r1")
+      assertFalse("boot=$boot by hand", g.did("networkReady"))
+    }
   }
 
   @Test
@@ -728,7 +772,7 @@ class StartSequenceTest {
   fun aRouteByHandAsksForTheEngineFirst() {
     val f = Fake(boot = 0)
     assertEquals(Outcome.UP, StartSequence(f).run("r1"))
-    assertEquals(listOf("ensureEngine", "protect", "precheck(r1)", "establishTun", "setRoute(r1)", "routeIsUp(r1)"), f.calls)
+    assertEquals(listOf("ensureEngine", "networkReady", "protect", "precheck(r1)", "establishTun", "setRoute(r1)", "routeIsUp(r1)"), f.calls)
   }
 
   // ---- PH-24d: a TUN that went stale ----

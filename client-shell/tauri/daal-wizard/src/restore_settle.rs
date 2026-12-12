@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli_bridge::{verb_unknown, BridgeError, UsersListArgs, UsersRevokeArgs};
 use crate::commands::{
     coded, custody_get, custody_get_string, require_helper_ip, Result, WizardCtx, WizardError,
-    E_DEPLOY_TOO_OLD, E_HELPER_IP_STALE, E_RELAY_UNREACHABLE, E_RELAY_USER_INVALID,
+    E_DEPLOY_TOO_OLD, E_HELPER_IP_STALE, E_RELAY_STARTING, E_RELAY_UNREACHABLE, E_RELAY_USER_INVALID,
     E_RELAY_USER_IN_LIST, E_RESTORE_ALREADY_ANSWERED, E_RESTORE_NOT_ASKED, E_RESTORE_UNANSWERED,
 };
 use crate::operator_db::DbError;
@@ -193,6 +193,7 @@ fn map_relay_err(e: BridgeError, what: &str) -> WizardError {
     // which is the relay not answering.
     match crate::commands::relay_reach_code(&text) {
         Some(c) if c == E_HELPER_IP_STALE => return coded(E_HELPER_IP_STALE, text),
+        Some(c) if c == E_RELAY_STARTING => return coded(E_RELAY_STARTING, text),
         Some(_) => {}
         None => {
             if !crate::commands::looks_like_bare_timeout(&text)
@@ -528,5 +529,19 @@ mod tests {
         let (unknown, max) = relay_only_names(&users, &book);
         assert_eq!(unknown, vec!["r4".to_string(), "r10".to_string()]);
         assert_eq!(max, Some(10));
+    }
+
+    /// R33: a relay still starting keeps its own code here too.
+    #[test]
+    fn a_relay_still_starting_keeps_its_code() {
+        let e = map_relay_err(
+            BridgeError::SubprocessFailed {
+                rc: 1,
+                stderr: "users-list: E_RELAY_STARTING: the relay answers people but its management port refused the call".into(),
+            },
+            "read the relay's people",
+        )
+        .to_string();
+        assert!(e.starts_with(E_RELAY_STARTING), "{e}");
     }
 }

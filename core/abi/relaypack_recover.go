@@ -419,7 +419,7 @@ func (c *Core) autoRecoverBeginLocked(gen uint64, lost autoLost, verdict string)
 	t.gen, t.verdict = gen, verdict
 	// The route the pass moved away from is still the one to put back,
 	// for whoever takes over.
-	c.auto.lost = lost
+	c.setAutoLostLocked(lost)
 	a := &c.auto
 	a.mu.Lock()
 	a.state, a.mode, a.verdict = AutoStateTrying, true, AutoVerdictLookingForAddress
@@ -593,7 +593,7 @@ func (c *Core) recoverFinishLocked(t recoverTicket, results []refresh.RelayPackR
 		// the publisher's verified word, whoever asked.)
 		return false
 	}
-	c.auto.lost = autoLost{}
+	c.setAutoLostLocked(autoLost{})
 	_, mode := c.auto.snapshot()
 	if len(applied) > 0 {
 		// New information: this outage's pass back-off starts again.
@@ -741,7 +741,7 @@ func relayPackRefresh(c *Core, relayPackID string) RelayPackRefreshResult {
 		// charge, stays in charge, and is told the route it would put
 		// back.
 		if _, mode := c.auto.snapshot(); mode {
-			c.auto.lost = lost
+			c.setAutoLostLocked(lost)
 			a := &c.auto
 			a.mu.Lock()
 			t.verdict = a.verdict

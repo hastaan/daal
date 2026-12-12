@@ -519,8 +519,34 @@ describe('Home says what Daal knows, and nothing it does not', () => {
         const unknown = view({ conn: trying({ trying: 'r9' }), routes });
         expect(unknown.line).toBeUndefined();
         expect(unknown.trying).toBeUndefined();
-        // After a connection dropped: no "Trying …" under "Connecting…".
+        // After a connection dropped: no "Trying …" line at all.
         expect(view({ conn: trying({}), routes, wasConnected: true }).line).toBeUndefined();
+    });
+    it('a pass after a lost connection reads "Reconnecting…", whoever remembers it (R19)', () => {
+        const routes = [way('r1', { family: 'hysteria2' }), way('r2', { family: 'websocket-tls' }), way('r3'), way('r4')];
+        // The engine says so: this page may have been rebuilt since the
+        // connection was up (wasConnected false).
+        for (const v of [
+            view({ conn: trying({ reconnecting: true }), routes }),
+            view({ conn: trying({}), routes, wasConnected: true }),
+        ]) {
+            expect(v.headline).toBe('Reconnecting…');
+            expect(v.line).toBeUndefined();
+            expect(v.trying).toBeUndefined();
+            expect(v.link).toBe('disconnect');
+            expect(v.stateLabel).toBe('Connection lost');
+            expect(v.tone).toBe('holding');
+            expect(v.showProgress).toBe(true);
+        }
+        // A person's own Connect is unchanged.
+        const fresh = view({ conn: trying({ reconnecting: false }), routes });
+        expect(fresh.headline).toBe('Connecting…');
+        expect(fresh.line).toBe('Trying WebSocket TLS · 2 of 4');
+        expect(fresh.link).toBe('cancel');
+        expect(fresh.tone).toBe('busy');
+        // The flag outside a pass says nothing (the pass shows it).
+        const idle = view({ conn: { state: 'connected', mode: 'normal', routeCheck: 'ok', auto: auto({ state: 'connected', reconnecting: true }) }, routes });
+        expect(idle.headline).not.toBe('Reconnecting…');
     });
     it('connected on a way whose kind is unknown: the publisher alone', () => {
         const v = view({ conn: { state: 'connected', mode: 'normal', routeCheck: 'ok', activeRoute: way('r1', { publisherName: 'Maman', family: 'x' }) } });

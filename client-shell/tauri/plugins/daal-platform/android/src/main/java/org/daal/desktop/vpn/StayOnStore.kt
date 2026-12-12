@@ -35,6 +35,18 @@ object StayOnStore {
   /** The "off" notification's id; not the foreground notification's. */
   private const val OFF_NOTE_ID = 0xDAA3
 
+  /**
+   * The one-off check after the screen or the task went away (wave 10,
+   * StayOn.soonCheckAfterUiGone): StayOnJob, as the watchdog, once.
+   */
+  const val SOON_JOB_ID = 0xDAA4
+
+  /** The soon check runs no earlier than this... */
+  private const val SOON_MIN_MS = 5_000L
+
+  /** ...and no later than this. */
+  private const val SOON_MAX_MS = 60_000L
+
   /** How often the watchdog runs: Android's shortest period. */
   private const val PERIOD_MS = 15 * 60 * 1000L
 
@@ -103,9 +115,34 @@ object StayOnStore {
     }
   }
 
+  /**
+   * One check 5 to 60 s from now (StayOnJob, id [SOON_JOB_ID]): if the
+   * process died after its screen went away while the person wants to
+   * be connected, it starts the service again in seconds, not after the
+   * 15-minute watchdog. Not persisted (a reboot has its own start); a
+   * second call replaces a pending one. A setWanted(false) or a [forget]
+   * cancels it with the watchdog.
+   */
+  fun scheduleSoon(ctx: Context) {
+    try {
+      val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+      val job = JobInfo.Builder(SOON_JOB_ID, ComponentName(ctx, StayOnJob::class.java))
+        .setMinimumLatency(SOON_MIN_MS)
+        .setOverrideDeadline(SOON_MAX_MS)
+        .build()
+      val rc = js.schedule(job)
+      Log.i(TAG, "soon check scheduled rc=$rc")
+    } catch (t: Throwable) {
+      Log.w(TAG, "soon check could not be scheduled: ${t.javaClass.simpleName}")
+    }
+  }
+
+  /** Cancels the watchdog and the soon check: nothing is left that would connect again. */
   fun cancelWatchdog(ctx: Context) {
     try {
-      (ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler)?.cancel(JOB_ID)
+      val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+      js?.cancel(JOB_ID)
+      js?.cancel(SOON_JOB_ID)
     } catch (_: Throwable) {}
   }
 

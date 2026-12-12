@@ -319,10 +319,9 @@ mod android {
             return Ok(c);
         }
         let _ = env.exception_clear();
-        let ctx = ndk_context::android_context();
-        if ctx.context().is_null() {
+        let Some(ctx) = crate::live_android_context() else {
             return Err("no Android context".into());
-        }
+        };
         let context = unsafe { JObject::from_raw(ctx.context().cast()) };
         let run = |env: &mut JNIEnv<'l>| -> jni::errors::Result<JObject<'l>> {
             let loader = env
@@ -348,10 +347,9 @@ mod android {
     }
 
     fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> Result<T, String>) -> Result<T, String> {
-        let ctx = ndk_context::android_context();
-        if ctx.vm().is_null() {
+        let Some(ctx) = crate::live_android_context() else {
             return Err("no JavaVM".into());
-        }
+        };
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("attach JavaVM: {e}"))?;
         let out = match vm.attach_current_thread() {

@@ -131,6 +131,23 @@ path = sys.argv[1]
 src = open(path, encoding='utf-8').read()
 orig = src
 
+# Wave 10 (ACTIVITY-EXIT-KILLS-VPN): the app outlives its activity, and a
+# new activity re-attaches a page to the running app. A configuration
+# change Android relaunches the activity for runs the old onDestroy and
+# the new onCreate in ONE main-thread message; the new activity's wry
+# main pipe then takes the old activity's pending OnDestroy and
+# unregisters itself: a blank page. So the activity is never relaunched
+# for a configuration change: every kind is listed here (the generator's
+# list plus density, fontScale, layoutDirection, navigation, touchscreen,
+# colorMode, mcc, mnc, fontWeightAdjustment — Android 12's Bold text and
+# Samsung's bold font — and grammaticalGender, Android 14) and the WebView
+# adapts in place. A relaunch no manifest can declare (an Android 12+
+# resource overlay change) is handled in MainActivity
+# (tools/patch-android-mainactivity.sh, afterSameMessageRelaunch).
+CONFIG_CHANGES = ('orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|'
+                  'screenLayout|uiMode|density|fontScale|layoutDirection|navigation|touchscreen|'
+                  'colorMode|mcc|mnc|fontWeightAdjustment|grammaticalGender')
+
 BEGIN = '<!-- daal:open-with BEGIN (tools/patch-android-manifest.sh) -->'
 END = '<!-- daal:open-with END -->'
 I = ' ' * 12   # inside <activity>
@@ -162,7 +179,8 @@ block = '\n'.join([
     I + END,
 ])
 
-# The main activity's opening tag; make it singleTask.
+# The main activity's opening tag; make it singleTask, and keep it across
+# every configuration change (CONFIG_CHANGES below).
 m = re.search(r'<activity\b[^>]*android:name="\.MainActivity"[^>]*>', src, re.S)
 if not m:
     sys.stderr.write('FATAL: no .MainActivity <activity> in %s\n' % path)
@@ -172,6 +190,10 @@ if 'android:launchMode=' in tag:
     new_tag = re.sub(r'android:launchMode="[^"]*"', 'android:launchMode="singleTask"', tag)
 else:
     new_tag = tag.replace('<activity', '<activity\n            android:launchMode="singleTask"', 1)
+if 'android:configChanges=' in new_tag:
+    new_tag = re.sub(r'android:configChanges="[^"]*"', 'android:configChanges="%s"' % CONFIG_CHANGES, new_tag)
+else:
+    new_tag = new_tag.replace('<activity', '<activity\n            android:configChanges="%s"' % CONFIG_CHANGES, 1)
 src = src[:m.start()] + new_tag + src[m.start() + len(tag):]
 act_start = m.start()
 act_end = src.index('</activity>', act_start)
@@ -337,6 +359,7 @@ write_if_changed "$EXTRACTION_RULES" "$extraction_want"
 for needle in 'android.permission.CAMERA' 'android.hardware.camera' \
   'daal:open-with BEGIN' 'android.intent.action.SEND' 'android:mimeType="application/octet-stream"' \
   'android:launchMode="singleTask"' \
+  '|density|fontScale|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc|fontWeightAdjustment|grammaticalGender"' \
   'android:allowBackup="false"' \
   'android:fullBackupContent="@xml/daal_backup_rules"' \
   'android:dataExtractionRules="@xml/daal_data_extraction_rules"'; do

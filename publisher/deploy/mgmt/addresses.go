@@ -40,7 +40,9 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"daal/publisher/deploy/provider"
@@ -83,6 +85,11 @@ type AddressState struct {
 	AcceptsLocally *bool `json:"accepts_locally,omitempty"`
 	LostCount      int   `json:"lost_count,omitempty"`
 	RestoredCount  int   `json:"restored_count,omitempty"`
+	// refused: the management port's last answer was a refusal (a TCP
+	// reset), not a silence. Not serialized; classifyUnreached reads it
+	// to tell a relay still starting from a firewall that drops the
+	// caller.
+	refused bool
 }
 
 // ErrRelayUnreachable: no address of the relay answered on any port.
@@ -95,12 +102,34 @@ var ErrRelayUnreachable = errors.New("E_RELAY_UNREACHABLE")
 // that is no longer the caller's (E_HELPER_IP_STALE).
 var ErrCallerNotAllowed = errors.New("E_HELPER_IP_STALE")
 
-// reachError carries one of the two codes, a plain detail and the
-// transport error underneath.
+// ErrRelayStarting: the relay answers on its data port and its
+// management port REFUSED the connect (a TCP reset), on every address
+// that answers people. A refusal means the firewall let the call in and
+// nothing listens yet: after a power-on the management service waits up
+// to 90 s for the clock (cloud-init RELAY-TIME-SYNC) while sing-box
+// already serves 443. A cloud firewall that does not know the caller
+// drops instead (a timeout: ErrCallerNotAllowed). Nothing was sent.
+var ErrRelayStarting = errors.New("E_RELAY_STARTING")
+
+// reachError carries one of the codes, a plain detail and the transport
+// error underneath.
 type reachError struct {
 	code   error
 	detail string
 	cause  error
+	// starting: the addresses whose management port refused while their
+	// data port answered (ErrRelayStarting only).
+	starting []net.IP
+}
+
+// startingAddrs is the addresses an ErrRelayStarting names, or nil for
+// any other error.
+func startingAddrs(err error) []net.IP {
+	var re *reachError
+	if errors.As(err, &re) && re.code == ErrRelayStarting {
+		return re.starting
+	}
+	return nil
 }
 
 func (e *reachError) Error() string {
@@ -139,6 +168,25 @@ var (
 		}
 		_ = c.Close()
 		return nil
+	}
+	// startWait bounds how long a call waits for the management port of
+	// a relay that answers people but refuses management (it has just
+	// been powered on): the 90 s time-sync cap of the management unit,
+	// its RestartSec 5, and a margin. Well inside EphemeralWindowSeconds.
+	startWait = 100 * time.Second
+	// startPause is the pause between two checks while waiting.
+	startPause = 3 * time.Second
+	// isRefused: the connect was refused (a TCP reset), as opposed to
+	// dropped or timed out.
+	isRefused = func(err error) bool {
+		if err == nil {
+			return false
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return true
+		}
+		s := err.Error()
+		return strings.Contains(s, "connection refused") || strings.Contains(s, "actively refused")
 	}
 )
 
@@ -523,6 +571,7 @@ type locator struct {
 }
 
 func setMgmtState(s *AddressState, err error) {
+	s.refused = false
 	switch {
 	case err == nil:
 		s.Mgmt, s.Error = AddrAnswers, ""
@@ -530,6 +579,7 @@ func setMgmtState(s *AddressState, err error) {
 		s.Mgmt, s.Error = AddrWrongServer, err.Error()
 	default:
 		s.Mgmt, s.Error = AddrNoAnswer, err.Error()
+		s.refused = isRefused(err)
 	}
 }
 
@@ -539,8 +589,8 @@ func setMgmtState(s *AddressState, err error) {
 // request dials rec.PublicIP as before.
 //
 // It returns an error only when it has proved that no address answers
-// on the management port; the error is ErrCallerNotAllowed or
-// ErrRelayUnreachable (see classifyUnreached).
+// on the management port; the error is ErrCallerNotAllowed,
+// ErrRelayStarting or ErrRelayUnreachable (see classifyUnreached).
 func (c *Client) locate(ctx context.Context, prov provider.Provider, rec *provider.OperatorRecord, o reachOpts) error {
 	cands := candidates(rec, o)
 	c.states = nil
@@ -709,10 +759,13 @@ func (c *Client) addListed(ctx context.Context, prov provider.Provider, rec *pro
 }
 
 // classifyUnreached probes the data port of every address that did not
-// answer on the management port and says which of the two it is:
-// something answers on 443 (the relay lives; the firewall does not let
-// this caller in) or nothing answers at all. cause is the transport
-// error a call failed with, when there was one.
+// answer on the management port and says which it is: something
+// answers on 443 and the management port refused (the relay lives and
+// its management service is not up yet: ErrRelayStarting), something
+// answers on 443 and the management port was silent (the firewall does
+// not let this caller in: ErrCallerNotAllowed), or nothing answers at
+// all (ErrRelayUnreachable). cause is the transport error a call failed
+// with, when there was one.
 func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, states []AddressState, cause error) error {
 	var wg sync.WaitGroup
 	for i := range cands {
@@ -731,10 +784,29 @@ func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, state
 	}
 	wg.Wait()
 	alive := false
+	// dropped: an address answers people and its management port was
+	// silent (a firewall that drops this caller). refusedIPs: it answers
+	// people and its management port refused (nothing listens yet).
+	dropped := false
+	var refusedIPs []net.IP
 	for i := range cands {
 		if states[i].Mgmt != AddrWrongServer && states[i].Data == AddrAnswers {
 			alive = true
+			if states[i].refused {
+				refusedIPs = append(refusedIPs, cands[i].ip)
+			} else {
+				dropped = true
+			}
 		}
+	}
+	if len(refusedIPs) > 0 && !dropped {
+		// The firewall let the call in (a refusal comes from the relay's
+		// own kernel); the management service is not up yet. Not this
+		// network's address.
+		return &reachError{code: ErrRelayStarting,
+			detail:   "the relay answers people but its management port refused the call; it may still be starting",
+			cause:    cause,
+			starting: refusedIPs}
 	}
 	if alive {
 		return &reachError{code: ErrCallerNotAllowed,
@@ -769,7 +841,7 @@ func (c *Client) reachFailure(ctx context.Context, rec *provider.OperatorRecord,
 	}
 	states = make([]AddressState, len(cands))
 	for i := range cands {
-		states[i] = AddressState{IP: cands[i].ip.String(), Role: cands[i].role, Mgmt: AddrNoAnswer}
+		states[i] = AddressState{IP: cands[i].ip.String(), Role: cands[i].role, Mgmt: AddrNoAnswer, refused: isRefused(err)}
 	}
 	if len(cands) == 0 {
 		return err
@@ -777,6 +849,36 @@ func (c *Client) reachFailure(ctx context.Context, rec *provider.OperatorRecord,
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dataProbeTimeout+time.Second)
 	defer cancel()
 	return c.classifyUnreached(cctx, cands, states, err)
+}
+
+// waitForMgmt waits for the management port of a relay that is still
+// starting (ErrRelayStarting): every startPause it makes the pinned
+// handshake to each address, until one answers (true) or until passes.
+// No request byte is written and the provider is never called. A wrong
+// certificate ends the wait at once (false): it is never a relay that
+// is starting.
+func (c *Client) waitForMgmt(ctx context.Context, port int, ips []net.IP, until time.Time) bool {
+	for {
+		if !time.Now().Before(until) {
+			return false
+		}
+		t := time.NewTimer(startPause)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		case <-t.C:
+		}
+		for _, ip := range ips {
+			err := c.pinnedHandshake(ctx, ip, port)
+			if err == nil {
+				return true
+			}
+			if errors.Is(err, ErrFingerprintMismatch) {
+				return false
+			}
+		}
+	}
 }
 
 // isTransportFailure: the call got no answer at all (refused, reset,

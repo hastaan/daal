@@ -8,6 +8,7 @@ import { HomeDetails, HomeFactsCard, TriedList, TryingSteps, WayList } from './H
 import { FileCard, WayRow } from '../files/FileParts';
 import { connectedFacts, triedRows, wayRows } from '../../lib/homeFacts';
 import { wayTitles } from '../../lib/fileFacts';
+import { fileNames } from './WayChooser';
 import type { FileState, WayState } from '../../lib/fileFacts';
 import type { PublisherTreeRow, RouteDisplayRow } from '../../contract/D2Contract';
 import { byAttr, byText } from '../../test/miniDom';
@@ -108,6 +109,37 @@ describe('WayList (Details)', () => {
         expect(html).toContain('96%');
         expect(html).toContain('In use now');
         expect(html).not.toMatch(/>r[12]</);
+    });    it('HOME-WORKED-BEFORE-GREEN: a lapsed way keeps its high score but in grey; the way in use stays green', () => {
+        const rows = wayRows({
+            t,
+            locale: 'en',
+            routes: [
+                way('r1', { healthPct: 96 }),
+                way('r2', { family: 'websocket-tls', measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true }, healthPct: 100 }),
+            ],
+            activeId: 'r1',
+            nowMs: 0,
+        });
+        const lapsed = renderToStaticMarkup(<WayList t={t} locale="en" ways={[rows[1]]} />);
+        expect(lapsed).toContain('100%');
+        expect(lapsed).toContain('background:var(--muted)');
+        expect(lapsed).not.toContain('var(--green)');
+        const inUse = renderToStaticMarkup(<WayList t={t} locale="en" ways={[rows[0]]} />);
+        expect(inUse).toContain('background:var(--green)');
+    });
+    it('names each row\'s file only when the row carries one', () => {
+        const routes = [
+            way('a1', { family: 'websocket-tls', relayPackId: 'p8', publisherName: 'RT-W8' }),
+            way('b1', { family: 'websocket-tls', relayPackId: 'p9', publisherName: 'RT-W9' }),
+        ];
+        const named = renderToStaticMarkup(
+            <WayList t={t} locale="en" ways={wayRows({ t, locale: 'en', routes, activeId: undefined, fileOf: fileNames(t, routes), nowMs: 0 })} />,
+        );
+        expect(named.match(/data-testid="way-file"/g)?.length).toBe(2);
+        expect(named).toContain('RT-W8');
+        expect(named).toContain('RT-W9');
+        const bare = renderToStaticMarkup(<WayList t={t} locale="en" ways={wayRows({ t, locale: 'en', routes, activeId: undefined, nowMs: 0 })} />);
+        expect(bare).not.toContain('way-file');
     });
 });
 

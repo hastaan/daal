@@ -201,10 +201,13 @@ func TestConnectAuto_MovesOnToTheFirstRouteThatCarries(t *testing.T) {
 		t.Fatalf("auto block: %v", a)
 	}
 	for _, want := range []string{
-		"auto start candidates=4",
-		"auto try route=r1 family=vless-reality index=1 total=4",
+		// reserve / total: the tries the connect ladder may add are
+		// counted as the pass begins (ladderReserveLocked; R16), so the
+		// total is 4 routes + ladderPerPass.
+		"auto start candidates=4 reserve=3",
+		"auto try route=r1 family=vless-reality index=1 total=7",
 		"auto result route=r1 result=not_carrying category=tcp_connect_timeout",
-		"auto try route=r2 family=websocket-tls index=2 total=4",
+		"auto try route=r2 family=websocket-tls index=2 total=7",
 		"auto result route=r2 result=carried category=",
 		"auto done connected=true route=r2 verdict=moved_on",
 	} {
@@ -356,7 +359,9 @@ func TestConnectAuto_ClearRouteCancelsDuringACheck(t *testing.T) {
 	done := make(chan AutoResult, 1)
 	go func() { done <- rig.connectAuto() }()
 	<-inCheck
-	if a := autoBlock(t); a["state"] != AutoStateTrying || a["trying"] != "r1" || a["index"] != float64(1) || a["total"] != float64(4) || a["mode"] != true {
+	// total: the 4 routes plus the 3 tries the connect ladder may add
+	// (ladderPerPass; ladderReserveLocked), counted as the pass begins.
+	if a := autoBlock(t); a["state"] != AutoStateTrying || a["trying"] != "r1" || a["index"] != float64(1) || a["total"] != float64(7) || a["mode"] != true {
 		t.Fatalf("auto block during the first check: %v", a)
 	}
 	start := time.Now()

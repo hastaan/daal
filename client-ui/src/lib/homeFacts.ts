@@ -32,6 +32,7 @@ import { autoResultKey } from './autoConnect';
 import { gradeState, gradeText, localDigits } from './measured';
 import { isolate } from './format';
 import { restingNow } from './networkRows';
+import { healthTone } from './fileFacts';
 
 type T = (k: string) => string;
 
@@ -555,6 +556,14 @@ export interface WayRow {
     /** The engine's score, 0..100, last hour; `undefined` = no score yet
      *  (no bar: never a 0). */
     scorePct?: number;
+    /** The bar's colour (fileFacts scoreTone rule): green only beside a
+     *  green disc (state 'ok'); a green score beside any other state is
+     *  'neutral' (grey), since the score is the route's lasting health and
+     *  a deleted relay keeps a high one. Amber and red stay. */
+    scoreTone?: 'good' | 'warn' | 'bad' | 'neutral';
+    /** The file (one relay's pack) the way came in, by its name; only when
+     *  the ways on the device come from more than one file. */
+    file?: string;
     /** No score, and none will come by itself: the engine can check
      *  this kind of way only while it is connected on it. The card says
      *  "Checked when used" in the score's place. */
@@ -589,9 +598,12 @@ export function wayRows(input: {
     /** Route ids the engine's check of every way is on right now
      *  (lib/routeSurvey.ts). */
     checking?: ReadonlySet<string>;
+    /** Each way's file name by route id (WayChooser fileNames); pass it
+     *  only when the ways come from more than one file. */
+    fileOf?: ReadonlyMap<string, string>;
     nowMs: number;
 }): WayRow[] {
-    const { t, locale, routes, activeId, why, tried, scores, checking, nowMs } = input;
+    const { t, locale, routes, activeId, why, tried, scores, checking, fileOf, nowMs } = input;
     const restingFam = new Map<string, SkippedFamilyRow>();
     for (const f of why?.skippedFamilies ?? []) restingFam.set(f.family.trim().toLowerCase(), f);
     const skipped = new Map<string, string>();
@@ -643,14 +655,19 @@ export function wayRows(input: {
             : scores?.get(r.routeId);
         const scored = typeof pct === 'number' && Number.isFinite(pct);
         const nick = meaningfulNickname(r);
+        const tone = scored ? healthTone(pct) : undefined;
+        const scoreTone = tone === 'good' && state !== 'ok' ? 'neutral' : tone;
+        const file = fileOf?.get(r.routeId);
         return {
             routeId: r.routeId,
             family: familyName(t, r),
+            ...(file ? { file } : {}),
             ...(nick ? { name: nick } : {}),
             ...(status ? { status } : {}),
             state,
             active: r.routeId === activeId,
             ...(scored ? { scorePct: Math.max(0, Math.min(100, Math.round(pct))) } : {}),
+            ...(scored && scoreTone ? { scoreTone } : {}),
             ...(!scored && !needsFile && r.checkedWhenUsed && r.routeId !== activeId && r.familyMaturity !== 'unsupported'
                 ? { whenUsed: true }
                 : {}),
