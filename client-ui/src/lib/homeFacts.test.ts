@@ -275,6 +275,22 @@ describe('the Details fold: every way once', () => {
             ['Naive', undefined, 'none', undefined, undefined],
         ]);
     });
+    it('REUSED-IP-ALIVE: a way that worked here and whose latest check failed has no green dot', () => {
+        const rows = wayRows({
+            t,
+            locale: 'en',
+            routes: [
+                way('r1', { measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true } }),
+                way('r2', { family: 'hysteria2', measured: { grade: 'good', samples: 2, carried: 2, failed: 0 } }),
+            ],
+            activeId: undefined,
+            nowMs: NOW,
+        });
+        expect(rows.map((r) => [r.state, r.status])).toEqual([
+            ['none', t('files.state.proven')],
+            ['ok', t('measure.grade.good')],
+        ]);
+    });
     it('a way that failed in this pass says how; a skip says why, from the engine\'s token', () => {
         const rows = wayRows({
             t,

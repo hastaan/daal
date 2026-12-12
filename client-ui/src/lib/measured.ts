@@ -88,6 +88,18 @@ export function lapsedHere(m: Measured | undefined): boolean {
     return !!m && m.lastFailed === true && (m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow');
 }
 
+/** The dot beside a way's grade line (Home's way list, the way picker):
+ *  green only while it works here now. A way that carried here and has
+ *  just failed reads "Worked before" with no colour, as on the Files tab
+ *  (fileFacts wayGlyph 'proven'), never a green tick (REUSED-IP-ALIVE). */
+export function gradeState(m: Measured | undefined): 'ok' | 'warn' | 'bad' | 'none' {
+    if (!m || lapsedHere(m)) return 'none';
+    if (m.grade === 'good' || m.grade === 'ok') return 'ok';
+    if (m.grade === 'slow') return 'warn';
+    if (m.grade === 'failing') return 'bad';
+    return 'none';
+}
+
 /** i18n key of the plain phrase for a route's grade on this network, or
  *  `undefined` when the engine said nothing about it. */
 export function gradeKey(m: Measured | undefined): string | undefined {

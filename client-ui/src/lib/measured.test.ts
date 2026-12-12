@@ -13,6 +13,7 @@ import {
     connectedQualityKey,
     familyHere,
     gradeKey,
+    gradeState,
     lapsedHere,
     measuredCode,
     measuredWords,
@@ -116,6 +117,12 @@ describe('parseMeasured: the engine\'s block', () => {
         expect(lapsedHere(never)).toBe(false);
         expect(gradeKey(never)).toBe('measure.grade.failing');
         expect(worksHere(undefined)).toBe(false);
+        // The dot beside it: no green for a way that just failed.
+        expect(gradeState(m)).toBe('none');
+        expect(gradeState(fine)).toBe('warn');
+        expect(gradeState(parseMeasured({ grade: 'good', samples: 2, carried: 2 }))).toBe('ok');
+        expect(gradeState(never)).toBe('bad');
+        expect(gradeState(undefined)).toBe('none');
     });
     it('nonsense numbers are zero, and a `last` that is not a time bucket is dropped', () => {
         const r = parseMeasured({ grade: 'ok', setup_ms: -5, samples: 'many', carried: NaN, failed: 2, last: '<b>x</b>' });

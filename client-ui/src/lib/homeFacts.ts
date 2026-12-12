@@ -29,7 +29,7 @@ import type {
 } from '../contract/D2Contract';
 import { familyLabel, familyName, meaningfulNickname, type KindOf } from './familyName';
 import { autoResultKey } from './autoConnect';
-import { gradeText, localDigits } from './measured';
+import { gradeState, gradeText, localDigits } from './measured';
 import { isolate } from './format';
 import { restingNow } from './networkRows';
 
@@ -633,7 +633,7 @@ export function wayRows(input: {
             state = g === 'failing' ? 'bad' : 'none';
             status = skipped.get(r.routeId);
         } else {
-            state = g === 'good' || g === 'ok' ? 'ok' : g === 'slow' ? 'warn' : g === 'failing' ? 'bad' : 'none';
+            state = gradeState(r.measured);
             status = r.measured ? gradeText(t, r.measured) : r.familyMaturity === 'experimental' ? t('files.way.experimental') : undefined;
         }
         const pct = needsFile
