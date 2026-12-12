@@ -4168,8 +4168,9 @@ known limits are in `core/trust/owner_repair.go`.
   `netplan apply` (B2) and the upgrade (E2); deleted by hand, the keep
   loop put it back in about 26 s with no address in its journal (C1-C3);
   `netplan generate` leaves the drop-in alone (D1); the time-sync wait is
-  bounded to 90 s and not in boot (T0-T2). relay-v1.7.1 staged and pinned
-  2026-12-12; left: the upload, the APK and the walk.
+  bounded to 90 s and not in boot (T0-T2). relay-v1.7.1 released and
+  pinned 2026-12-12 (PR #33); the standby served after a switch on the
+  walk (section 26).
 - F19 (UI honesty). The publisher reaches a relay only at the record's
   current address (`rec.PublicIP`, `boxURL` in
   `publisher/deploy/mgmt/client.go`). After the R24 switch, that is the
@@ -4198,6 +4199,9 @@ known limits are in `core/trust/owner_repair.go`.
   the card says "Address … does not answer." or "The standby address does
   not answer."; the standby is probed only on "Check now". Bind and unbind
   go through whichever address answers.
+  Seen on the phone 2026-12-12 (section 26): health right; "Change the
+  address" with the in-use address dead runs over its 15 s budget
+  (F19-SWAP-OVER-BUDGET).
   Review repair (same day): "Check now" sends its own `probe_standby`
   flag (never derived from `force`, so the re-checks after a re-detected
   address, a key replace, a revoke or a rebuild leave the standby alone);
@@ -4222,6 +4226,7 @@ known limits are in `core/trust/owner_repair.go`.
   server by its own address and lists reserved addresses apart, with each
   provider error under Details. Device check left: delete a relay that
   switched to its standby and see nothing billing at Hetzner.
+  Seen on the phone 2026-12-12 (section 26): nothing left at Hetzner.
   Review repair (same day): when another Daal server carries the relay's
   name (PA-3, nothing deleted) the standby's provisional "removed with the
   relay" line is dropped.
@@ -4231,3 +4236,94 @@ known limits are in `core/trust/owner_repair.go`.
   but it is red noise.
 - The Persian strings added or cut down in PR #28 need Fable's re-read
   after Dec 15.
+
+## 26. The real-relay walk on relay-v1.7.1 (2026-12-12)
+
+Relay RT-1.7.1 (Hetzner fsn1, built from the app), relay-v1.7.1, APK
+0.3.0-7a3d533 on both phones. Deleted from the app at the end; Hetzner
+read empty afterwards (servers, floating and primary IPs, firewalls, SSH
+keys, volumes, load balancers, networks, placement groups, certificates).
+
+**Passed**
+- Build about 4 min, cheapest size preselected (F2); four ways answer.
+- F17 on the Sony: a WebView reinstall kills Daal and `StayOnJob` brings
+  it back (origin RESTORE, up in about 1 s); an update over itself up in
+  about 4 s; a reboot up about 27 s after boot; Disconnect removes the job
+  and nothing comes back. F17-D: the Always-on notice and the battery line
+  open the right screens and go away after.
+- Standby on in about 2 min. Address change: new address rented in about
+  6 s, sheet in under 30 s, all ports answer; "Old address … is the
+  server's own." when the old one is the server's.
+- Switch to standby in under 2 min; "People's apps were not told" (true:
+  no update channel). F8 (toggle "In use", locked) and F12 (Server fold
+  shows the address in use) pass.
+- R35 AnyTLS only and Naive only connect; exit is the relay.
+- F19, health with the in-use address unassigned at Hetzner: "Address …
+  does not answer.", server and relay ticked, the server address listed
+  as answering, no "Check your network address" card.
+- F19, refusals before anything is rented: the address already in use
+  ("The relay is already on this address"), and a kept address
+  (E_ADDRESS_IS_KEPT).
+- F20: the sheet lists every reserved address under "Also given back",
+  none called Server, no "still costs money" line; server and both
+  addresses gone at Hetzner within 10 s.
+- Panic wipe while disconnected erases the data.
+
+**Found** (new rows; P0 first)
+- PANIC-WIPE-CRASH (P0, safety). Panic wipe while connected crashed the
+  app and erased nothing (all files and ways still there). The service
+  teardown calls `engine_clear_route` after `PanicWipe` has run
+  `Shutdown()`; `mustCore()` panics (`core/abi/abi.go`), the process dies
+  before or during `os.RemoveAll` (`core/abi/d2_summaries.go` PanicWipe).
+  Fix ideas: exported teardown calls return an rc when there is no Core
+  (or every export recovers); the platform stops the VPN and waits before
+  the wipe; a wipe marker written first and finished on the next start, so
+  a crash mid-wipe still ends wiped; a test that wipes while connected.
+  Must be fixed before any family test.
+- F19-SWAP-OVER-BUDGET (resilience). With the in-use address dead,
+  "Change the address" fails every time: "took 22s/23s, over the 15s
+  budget", E_ADDRESS_MOVE_UNDONE. The undo is clean (the rented address was
+  gone at Hetzner by t+40 s). With the in-use address back, the same tap
+  succeeds. Cause: each management window tries the in-use address first
+  and alone for up to 5 s (`locate`, `locateTimeout`,
+  `publisher/deploy/mgmt/addresses.go`), and assign-fip opens at least two
+  windows (capability probe, then bind), so about 10 s go to the dead
+  address. The L3 rung fails exactly when it is needed. Fix ideas: keep
+  the route found by the probe for the bind in the same run; skip the
+  in-use-first try when the probe just saw it dead; a rig world with a
+  dead in-use address.
+- WIPE-AFTER-CARD. After a good wipe the app shows the red "Daal did not
+  start. Close Daal and open it again." card; clean only after a restart.
+- COMPARE-ALWAYS-DIFFERS (F10). "Compare the list with the relay"
+  compares relay user names (`recipient_list_remote`,
+  `daal-wizard/src/recipient_book.rs`) with local addresses
+  (`PublisherRecipientsPage.tsx` `onSync`), so it always says the lists
+  differ, and shows that with a green check.
+- COLD-CODE-WORDING (R26 cold). A file from before the standby cannot use
+  a code (safe), but when other held files have standbys the answer is
+  "The code does not match" instead of "Your file cannot use a code. Ask
+  for a new file." (`core/abi/standby.go` acceptStandbyKey).
+- REUSED-IP-ALIVE. Hetzner hands out old addresses again: this relay's
+  standby was New Test's old standby, its new address RT-1.7.0's. The
+  dead New Test file then shows "works here" on the Sony, because another
+  relay answers there.
+- PERSON-READY-AFTER-CHANGE. After an address change the sheet says "1
+  person needs a new file" but the person's row still says "Ready".
+- HELP-CHOOSE-BLIND. "Help me choose" says "Daal found no record of a
+  failed connection." while health on the same page says the address does
+  not answer.
+- BOUND-UNUSED-FIP. After the switch to standby, the earlier address
+  stays attached ("bound", not checked) and billed; no card offers to give
+  it back. (It was given back with the server.)
+- Small: health took about 2.5 min to settle with a dead address; the red
+  error under the address field stays after the field is cleared; "A new
+  address costs money every month." also shows when an existing address
+  ID is typed and on the failure sheet; "Write this address down." with
+  two addresses listed.
+- Persian: «فقط همین راه» (`files.way.use_only`) and «اتصال فقط با این
+  راه» (`files.way.use_only_now`) sit side by side on way rows; for Fable.
+
+**Not run** (owner): a router block of the first address, Always-on on
+and "Don't keep activities", R36 with Private DNS off, R37 voice call,
+R16-R19 power off and on, P1 fresh-install consent, the Samsung on
+mobile data. Not run: R33/R34 (Cronet after a disguise change).

@@ -1499,3 +1499,30 @@ Cronet build: walk step 12 is the phone proof. The case table is kept in
 `specs/relay-v1.7.0.md` section 6.1. The worlds that passed are listed
 in `docs/backlog-finish.md`, Wave 3 table; the rig's own record is
 `test-rigs/worldbox/README.md`.
+
+## Wave 7 walk on relay-v1.7.1 (2026-12-12)
+
+Results and new findings are in `docs/backlog-post-45.md` section 26.
+Rows to run again on the next build (each was a fail or not run):
+
+W7-1. Panic wipe while connected (PANIC-WIPE-CRASH).
+1. Connect on the spare phone. Settings, panic wipe, type the word, hold.
+2. Pass: the app returns to "Add your file" with no error card; after a
+   force-stop and reopen, still no files.
+
+W7-2. Change the address with the in-use address dead (F19-SWAP-OVER-BUDGET).
+1. On a throwaway relay, switch to the standby, then (owner's OK) unassign
+   that floating IP at Hetzner.
+2. Danger zone, Change the address, empty ID, Change address.
+3. Pass: "Address changed" and the new address answers on 443/8444/8445;
+   Hetzner shows no extra address afterwards.
+
+W7-3. Compare the list with the relay (COMPARE-ALWAYS-DIFFERS).
+1. Relay page, People, Compare with one person added.
+2. Pass: "The lists match" (or the real difference), and no green check
+   on a difference.
+
+W7-4. Owner-only, still open: router block of the first address,
+Always-on on and "Don't keep activities", R36 with Private DNS off, R37
+voice call, R16-R19 power off and on, P1 fresh-install consent, the
+publisher phone on mobile data, R33/R34 after a disguise change.
