@@ -108,6 +108,7 @@ func runAccountAudit(ctx context.Context, args []string, stdout, stderr io.Write
 	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner, vultr)")
 	tokenFile := fs.String("token-file", "", "API token file")
 	asJSON := fs.Bool("json", false, "emit the full audit as JSON instead of prose")
+	withServers := fs.Bool("with-servers", false, "also list EVERY server on the account (Daal's or not) with its price, and the paid things attached to nothing; fails (exit 1) when the server list cannot be read")
 	var records stringList
 	fs.Var(&records, "record-file", "OperatorRecord JSON path (REPEATABLE; optional — the audit works with none)")
 	if rc := parseFlags(fs, args); rc >= 0 {
@@ -126,7 +127,22 @@ func runAccountAudit(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	report, err := aud.AuditAccount(ctx, recs)
+	var report *provider.AccountAudit
+	lister, canList := aud.(provider.AccountServerLister)
+	switch {
+	case *withServers && canList:
+		// One read of the account: the audit and the server list come
+		// from the same server-list answer. A server list that cannot
+		// be read fails here, with the provider's error text unchanged.
+		report, err = lister.AuditAccountWithServers(ctx, recs)
+	default:
+		report, err = aud.AuditAccount(ctx, recs)
+		if err == nil && *withServers {
+			// servers_listed stays false (absent on the wire): the
+			// caller must not read an empty list as an empty account.
+			report.Warnf("servers not listed for this provider")
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "account-audit: %v\n", err)
 		return 1
@@ -206,6 +222,9 @@ func printAudit(w io.Writer, a *provider.AccountAudit) {
 				fmt.Fprintf(w, "      -> %s\n", r.Hint)
 			}
 		}
+	}
+	if a.ServersListed {
+		printServerList(w, a)
 	}
 	if len(a.Warnings) > 0 {
 		fmt.Fprintln(w, "\nwarnings:")
@@ -379,4 +398,38 @@ func printReclaim(w io.Writer, rep *provider.ReclaimReport) {
 	for _, warn := range rep.Warnings {
 		fmt.Fprintf(w, "  ! %s\n", warn)
 	}
+}
+
+// printServerList renders --with-servers: every server, then the paid
+// leftovers. Prices are monthly, in the account's currency; "?" is a
+// price this tool could not read, never a zero.
+func printServerList(w io.Writer, a *provider.AccountAudit) {
+	fmt.Fprintf(w, "\nservers on the account (%d), monthly %s:\n", len(a.Servers), a.Currency)
+	for _, s := range a.Servers {
+		price := centsText(s.MonthlyCents)
+		if s.MonthlyCents != nil && !s.PriceKnown {
+			price = "at least " + price
+		}
+		claim := "no record you supplied claims it"
+		if s.Claim != nil {
+			claim = fmt.Sprintf("claimed by record %d (by %s)", s.Claim.RecordIndex, s.Claim.By)
+		}
+		fmt.Fprintf(w, "  %-10s %s  %s  %s  %s  %s\n      %s\n", s.ID, s.Name, s.Location, s.PublicIP, s.Status, price, claim)
+	}
+	if len(a.Leftovers) > 0 || !a.LeftoversComplete {
+		fmt.Fprintln(w, "\npaid, attached to nothing (remove in the hosting console):")
+		for _, l := range a.Leftovers {
+			fmt.Fprintf(w, "  %-12s %s %s %s  %s\n", l.Kind, l.ID, l.Name, l.Address, centsText(l.MonthlyCents))
+		}
+		if !a.LeftoversComplete {
+			fmt.Fprintln(w, "  (incomplete: a list could not be read; see warnings)")
+		}
+	}
+}
+
+func centsText(c *int64) string {
+	if c == nil {
+		return "?"
+	}
+	return fmt.Sprintf("%d.%02d", *c/100, *c%100)
 }

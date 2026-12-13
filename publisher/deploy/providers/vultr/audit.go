@@ -51,14 +51,21 @@ type recordClaims struct {
 	relayIndex  map[string]int
 	instanceIDs map[string]string // instance id -> relay
 	reservedIPs map[string]string // reserved ip id -> relay
+	// instanceIDIndex and addresses feed the server list's claim: the
+	// argv position of the first record naming an instance id, and of
+	// the first record whose public_ip or server_ipv4 is an address.
+	instanceIDIndex map[string]int
+	addresses       map[string]int
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 	c := recordClaims{
-		relays:      map[string]*provider.OperatorRecord{},
-		relayIndex:  map[string]int{},
-		instanceIDs: map[string]string{},
-		reservedIPs: map[string]string{},
+		relays:          map[string]*provider.OperatorRecord{},
+		relayIndex:      map[string]int{},
+		instanceIDs:     map[string]string{},
+		reservedIPs:     map[string]string{},
+		instanceIDIndex: map[string]int{},
+		addresses:       map[string]int{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -73,6 +80,16 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 		}
 		if rec.ServerID != "" {
 			c.instanceIDs[rec.ServerID] = relay
+			if _, seen := c.instanceIDIndex[rec.ServerID]; !seen {
+				c.instanceIDIndex[rec.ServerID] = i
+			}
+		}
+		for _, ip := range []net.IP{rec.PublicIP, rec.ServerIPv4} {
+			if a := ipv4String(ip); a != "" {
+				if _, seen := c.addresses[a]; !seen {
+					c.addresses[a] = i
+				}
+			}
 		}
 		if rec.FloatingIPID != "" {
 			c.reservedIPs[rec.FloatingIPID] = relay
@@ -178,6 +195,13 @@ func looksLikeDerivedRelayLabel(name string) bool {
 // mutate the account even if its reasoning is wrong — which is why it
 // is safe to run first, and always.
 func (p *Provider) AuditAccount(ctx context.Context, records []*provider.OperatorRecord) (*provider.AccountAudit, error) {
+	return p.auditAccount(ctx, records, false)
+}
+
+// auditAccount is the audit, and with withServers also the account's
+// whole server list (audit_servers.go). Both read the SAME instance
+// list answer.
+func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -187,6 +211,12 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	// --- the ground truth every orphan finding depends on ---
 	instances, instErr := p.c.InstanceList(ctx)
+	if instErr != nil && withServers {
+		// A partial instance list must never reach a page that adds
+		// up a total or offers a delete. The provider's error text
+		// goes up unchanged.
+		return nil, instErr
+	}
 	byRelay := map[string]*InstanceInfo{}
 	byID := map[string]*InstanceInfo{}
 	if instErr != nil {
@@ -226,11 +256,16 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 	}
 
 	p.auditInstances(audit, instances, claims)
-	p.auditReservedIPs(ctx, audit, byRelay, claims)
+	// One reserved-IP read serves the audit and the server list.
+	rips, ripErr := p.c.ReservedIPList(ctx)
+	p.auditReservedIPs(audit, rips, ripErr, byRelay, claims)
 	p.auditSSHKeys(ctx, audit, byRelay)
 	p.auditFirewallGroups(ctx, audit, byRelay)
 
 	audit.Sort()
+	if withServers {
+		p.listServers(ctx, audit, instances, rips, ripErr, claims)
+	}
 	return audit, nil
 }
 
@@ -280,8 +315,7 @@ func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*Ins
 	}
 }
 
-func (p *Provider) auditReservedIPs(ctx context.Context, audit *provider.AccountAudit, byRelay map[string]*InstanceInfo, claims recordClaims) {
-	rips, err := p.c.ReservedIPList(ctx)
+func (p *Provider) auditReservedIPs(audit *provider.AccountAudit, rips []*ReservedIPInfo, err error, byRelay map[string]*InstanceInfo, claims recordClaims) {
 	if err != nil {
 		audit.Warnf("could not list reserved IPs (%v) — an address this tool reserved may be sitting on your bill unseen; check Products → Network → Reserved IPs in the Vultr console", err)
 		return

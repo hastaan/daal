@@ -260,7 +260,10 @@ Subcommands:
                 (--record-file, REPEATABLE, optional), and say which resources
                 are in use, which are provably orphaned, and which could not be
                 proven either way. Never mutates anything. Run it after a
-                provision or rotation that failed.
+                provision or rotation that failed. --with-servers also lists
+                EVERY server on the account with its monthly price and the
+                paid things attached to nothing (exit 1 if the server list
+                cannot be read).
   account-reclaim  Delete what account-audit PROVED orphaned: an unattached
                 address whose relay is gone, a one-shot SSH key that will block
                 the next provision, a firewall behind which nothing exists.

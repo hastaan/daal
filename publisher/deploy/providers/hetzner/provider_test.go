@@ -80,6 +80,16 @@ type fakeClient struct {
 	// its id WITH an error, as the live client does when set_rules
 	// landed and the read-back failed.
 	ephemeralLandsThenFails bool
+
+	// The account's server list (account-audit --with-servers).
+	// serverListCalls proves the audit and the list share ONE read.
+	serverListCalls   int
+	primaryIPs        []PrimaryIPInfo
+	volumes           []VolumeInfo
+	pricing           *AccountPricing
+	failPrimaryIPList error
+	failVolumeList    error
+	failPricing       error
 }
 
 // fakeSSHKey mirrors what Hetzner stores for an SSH key. Name is
@@ -185,6 +195,7 @@ func (f *fakeClient) ServerRebuild(ctx context.Context, id string, image string,
 func (f *fakeClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverListCalls++
 	if f.failServerList != nil {
 		return nil, f.failServerList
 	}
@@ -1682,4 +1693,34 @@ func TestProvision_FirewallAttachGivesUpAndSaysSo(t *testing.T) {
 	if !said {
 		t.Error("a relay left without its firewall was not reported")
 	}
+}
+
+func (f *fakeClient) PrimaryIPList(_ context.Context) ([]PrimaryIPInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failPrimaryIPList != nil {
+		return nil, f.failPrimaryIPList
+	}
+	return append([]PrimaryIPInfo(nil), f.primaryIPs...), nil
+}
+
+func (f *fakeClient) VolumeList(_ context.Context) ([]VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failVolumeList != nil {
+		return nil, f.failVolumeList
+	}
+	return append([]VolumeInfo(nil), f.volumes...), nil
+}
+
+func (f *fakeClient) AccountPricing(_ context.Context) (*AccountPricing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failPricing != nil {
+		return nil, f.failPricing
+	}
+	if f.pricing == nil {
+		return nil, errors.New("fake: no price list seeded")
+	}
+	return f.pricing, nil
 }

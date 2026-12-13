@@ -40,6 +40,11 @@ type vultrClient interface {
 	// distribution the day the catalogue is renumbered.
 	OSIDForImage(ctx context.Context, name string) (int, error)
 	PlanPrice(ctx context.Context, region, plan string) (hourlyEUR, monthlyEUR float64, err error)
+	// PlanList reads the whole plan catalogue once, by plan id.
+	PlanList(ctx context.Context) (map[string]PlanInfo, error)
+	// BlockList enumerates every block storage volume. Used only by the
+	// account's server list: an unattached volume still bills.
+	BlockList(ctx context.Context) ([]BlockInfo, error)
 
 	// --- ssh keys ---
 	SSHKeyCreate(ctx context.Context, name string, publicKey []byte) (id string, err error)
@@ -111,6 +116,28 @@ type InstanceInfo struct {
 	// top of the plan; the account list cannot price them, so a server
 	// with backups on has an unknown price.
 	BackupsOn bool
+}
+
+// PlanInfo is one plan in Vultr's catalogue. Costs are USD decimal
+// strings exactly as Vultr wrote them, so cents never pass through a
+// float.
+type PlanInfo struct {
+	ID          string
+	MonthlyCost string
+	HourlyCost  string
+	Locations   []string
+}
+
+// BlockInfo is one block storage volume. InstanceID is "" when it is
+// attached to nothing. MonthlyCost is Vultr's `cost`, USD per month.
+type BlockInfo struct {
+	ID          string
+	Label       string
+	Region      string
+	SizeGB      int
+	InstanceID  string
+	MonthlyCost string
+	Created     time.Time
 }
 
 // SSHKeyInfo is one account SSH key. Vultr keys carry a name and

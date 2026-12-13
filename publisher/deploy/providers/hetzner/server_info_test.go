@@ -174,3 +174,70 @@ func TestServerInfo_WireAnswerWithoutDatacenter(t *testing.T) {
 		t.Fatalf("list-servers entries = %+v", entries)
 	}
 }
+
+// The three extra reads of the account list, through the real SDK
+// decoder: the price list, primary IPs and volumes.
+func TestLiveClient_AccountListReads(t *testing.T) {
+	page := map[string]any{"pagination": map[string]any{"page": 1, "per_page": 50, "last_page": 1, "total_entries": 1}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/pricing":
+			_ = json.NewEncoder(w).Encode(map[string]any{"pricing": map[string]any{
+				"currency": "EUR", "vat_rate": "19.00",
+				"primary_ips": []any{map[string]any{"type": "ipv4", "prices": []any{
+					map[string]any{"location": "fsn1", "price_monthly": map[string]any{"net": "0.5000", "gross": "0.5950"}},
+				}}},
+				"floating_ips": []any{map[string]any{"type": "ipv4", "prices": []any{
+					map[string]any{"location": "fsn1", "price_monthly": map[string]any{"net": "3.0000", "gross": "3.5700"}},
+				}}},
+				"server_backup": map[string]any{"percentage": "20.00"},
+				"volume":        map[string]any{"price_per_gb_month": map[string]any{"net": "0.0440", "gross": "0.0524"}},
+			}})
+		case "/primary_ips":
+			_ = json.NewEncoder(w).Encode(map[string]any{"primary_ips": []any{
+				map[string]any{"id": 2, "name": "primary_ip-2", "ip": "198.51.100.4", "type": "ipv4", "assignee_id": nil,
+					"auto_delete": false, "created": "2026-10-01T00:00:00+00:00", "location": map[string]any{"id": 1, "name": "nbg1"}},
+				map[string]any{"id": 3, "name": "primary_ip-3", "ip": "203.0.113.7", "type": "ipv4", "assignee_id": 42,
+					"assignee_type": "server", "auto_delete": true, "location": map[string]any{"id": 1, "name": "fsn1"}},
+			}, "meta": page})
+		case "/volumes":
+			_ = json.NewEncoder(w).Encode(map[string]any{"volumes": []any{
+				map[string]any{"id": 31, "name": "data", "server": 42, "size": 10, "location": map[string]any{"id": 1, "name": "fsn1"}},
+				map[string]any{"id": 32, "name": "old", "server": nil, "size": 50, "location": map[string]any{"id": 1, "name": "fsn1"}},
+			}, "meta": page})
+		default:
+			w.WriteHeader(404)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_found", "message": r.URL.Path}})
+		}
+	}))
+	defer srv.Close()
+	live := &liveClient{c: hcloud.NewClient(hcloud.WithToken("t"), hcloud.WithEndpoint(srv.URL))}
+	ctx := context.Background()
+
+	pr, err := live.AccountPricing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.PrimaryIPMonthly["ipv4"]["fsn1"] != "0.5950" || pr.FloatingIPMonthly["ipv4"]["fsn1"] != "3.5700" ||
+		pr.BackupPercentage != "20.00" || pr.VolumePerGBMonthly != "0.0524" {
+		t.Fatalf("pricing = %+v (gross amounts expected)", pr)
+	}
+
+	pips, err := live.PrimaryIPList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pips) != 2 || pips[0].AssigneeID != "" || pips[0].Location != "nbg1" || pips[0].Type != "ipv4" ||
+		pips[1].AssigneeID != "42" || !pips[1].AutoDelete {
+		t.Fatalf("primary ips = %+v", pips)
+	}
+
+	vols, err := live.VolumeList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vols) != 2 || vols[0].ServerID != "42" || vols[0].SizeGB != 10 || vols[1].ServerID != "" || vols[1].Location != "fsn1" {
+		t.Fatalf("volumes = %+v", vols)
+	}
+}

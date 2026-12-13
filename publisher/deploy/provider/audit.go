@@ -236,6 +236,28 @@ type AccountAudit struct {
 	// Warnings are the non-fatal failures and the reasons the audit
 	// could not prove something. Never null; rendered verbatim.
 	Warnings []string `json:"warnings"`
+
+	// The fields below are filled only by AccountServerLister
+	// (account-audit --with-servers). Without it none of them appears
+	// on the wire, so an old reader sees the audit it always saw. See
+	// account_servers.go for what each one means.
+
+	// ServersListed: Servers is the account's whole server list, read
+	// from the same snapshot the audit judged.
+	ServersListed bool `json:"servers_listed,omitempty"`
+	// LeftoversComplete: every list the leftovers come from was read.
+	LeftoversComplete bool `json:"leftovers_complete,omitempty"`
+	// PricingComplete: the price list was read, so every part that
+	// needed a price had one to look up.
+	PricingComplete bool `json:"pricing_complete,omitempty"`
+	// Currency of every *_cents field: "EUR" (Hetzner) or "USD" (Vultr).
+	Currency string `json:"currency,omitempty"`
+	// Servers is every server on the account, Daal's or not. Never
+	// null when ServersListed ([] for an empty account).
+	Servers []ListedServer `json:"servers,omitempty"`
+	// Leftovers are paid things on the account attached to no server.
+	// Never null when ServersListed.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
 }
 
 // NewAccountAudit returns an audit with non-nil slices.
@@ -346,6 +368,22 @@ type ReclaimOpts struct {
 	// it, the server's own firewall, one-shot keys and unrecorded
 	// reserved addresses go in the same run.
 	IncludeUnclaimedServers bool
+}
+
+// AccountServerLister is implemented by adapters that can list every
+// server on the account with its price, beside the audit
+// (account-audit --with-servers).
+//
+// ONE SNAPSHOT. The audit's own single server-list read is reused:
+// the audit's server findings and the listed servers come from the
+// same slice, so a server cannot appear in one and not the other.
+//
+// A server list that cannot be read is an ERROR here, not a report
+// with ServerListComplete=false: a list of servers that is missing
+// servers must never reach a screen that adds up a monthly total or
+// offers a delete.
+type AccountServerLister interface {
+	AuditAccountWithServers(ctx context.Context, records []*OperatorRecord) (*AccountAudit, error)
 }
 
 // ServerReclaimer is implemented by adapters that can reclaim with

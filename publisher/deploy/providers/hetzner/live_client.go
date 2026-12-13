@@ -342,6 +342,8 @@ func floatingIPInfoFromHcloud(f *hcloud.FloatingIP) *FloatingIPInfo {
 	if f.Server != nil {
 		out.ServerID = strconv.FormatInt(f.Server.ID, 10)
 	}
+	out.Type = string(f.Type)
+	out.Created = f.Created
 	return out
 }
 
@@ -1506,4 +1508,103 @@ func (l *liveClient) FirewallDeleteByID(ctx context.Context, firewallID string) 
 		return nil
 	}
 	return err
+}
+
+// PrimaryIPList enumerates every primary IP on the account. All()
+// paginates internally.
+func (l *liveClient) PrimaryIPList(ctx context.Context) ([]PrimaryIPInfo, error) {
+	ips, err := l.c.PrimaryIP.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PrimaryIPInfo, 0, len(ips))
+	for _, p := range ips {
+		if p == nil {
+			continue
+		}
+		info := PrimaryIPInfo{
+			ID: strconv.FormatInt(p.ID, 10), Name: p.Name, IP: p.IP, Type: string(p.Type),
+			AutoDelete: p.AutoDelete, Created: p.Created, Labels: p.Labels,
+		}
+		if p.AssigneeID != 0 {
+			info.AssigneeID = strconv.FormatInt(p.AssigneeID, 10)
+		}
+		if p.Location != nil {
+			info.Location = p.Location.Name
+		}
+		//nolint:staticcheck // the documented fallback for an answer without Location
+		if info.Location == "" && p.Datacenter != nil && p.Datacenter.Location != nil {
+			info.Location = p.Datacenter.Location.Name
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// VolumeList enumerates every volume on the account.
+func (l *liveClient) VolumeList(ctx context.Context) ([]VolumeInfo, error) {
+	vols, err := l.c.Volume.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VolumeInfo, 0, len(vols))
+	for _, v := range vols {
+		if v == nil {
+			continue
+		}
+		info := VolumeInfo{
+			ID: strconv.FormatInt(v.ID, 10), Name: v.Name, SizeGB: v.Size,
+			Created: v.Created, Labels: v.Labels,
+		}
+		if v.Server != nil {
+			info.ServerID = strconv.FormatInt(v.Server.ID, 10)
+		}
+		if v.Location != nil {
+			info.Location = v.Location.Name
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// AccountPricing reads GET /pricing once and keeps the parts the
+// account list prices with (the same call StandbyMonthlyPrice makes).
+func (l *liveClient) AccountPricing(ctx context.Context) (*AccountPricing, error) {
+	pr, _, err := l.c.Pricing.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &AccountPricing{
+		Currency:           pr.Currency,
+		PrimaryIPMonthly:   map[string]map[string]string{},
+		FloatingIPMonthly:  map[string]map[string]string{},
+		BackupPercentage:   pr.ServerBackup.Percentage,
+		VolumePerGBMonthly: pr.Volume.PerGBMonthly.Gross,
+	}
+	for _, t := range pr.PrimaryIPs {
+		m := out.PrimaryIPMonthly[t.Type]
+		if m == nil {
+			m = map[string]string{}
+			out.PrimaryIPMonthly[t.Type] = m
+		}
+		for _, lp := range t.Pricings {
+			if lp.Location != "" {
+				m[lp.Location] = lp.Monthly.Gross
+			}
+		}
+	}
+	for _, t := range pr.FloatingIPs {
+		typ := string(t.Type)
+		m := out.FloatingIPMonthly[typ]
+		if m == nil {
+			m = map[string]string{}
+			out.FloatingIPMonthly[typ] = m
+		}
+		for _, lp := range t.Pricings {
+			if lp.Location != nil {
+				m[lp.Location.Name] = lp.Monthly.Gross
+			}
+		}
+	}
+	return out, nil
 }

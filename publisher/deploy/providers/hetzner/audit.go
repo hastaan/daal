@@ -193,14 +193,21 @@ type recordClaims struct {
 	// floatingIPs are the addresses records still name. Rule 3: a
 	// record-named address is never reclaimed.
 	floatingIPs map[string]string // fip id -> relay
+	// serverIDIndex and addresses feed the server list's claim: the
+	// argv position of the first record naming a server id, and of the
+	// first record whose public_ip or server_ipv4 is an address.
+	serverIDIndex map[string]int
+	addresses     map[string]int
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 	c := recordClaims{
-		relays:      map[string]*provider.OperatorRecord{},
-		relayIndex:  map[string]int{},
-		serverIDs:   map[string]string{},
-		floatingIPs: map[string]string{},
+		relays:        map[string]*provider.OperatorRecord{},
+		relayIndex:    map[string]int{},
+		serverIDs:     map[string]string{},
+		floatingIPs:   map[string]string{},
+		serverIDIndex: map[string]int{},
+		addresses:     map[string]int{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -215,6 +222,16 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 		}
 		if rec.ServerID != "" {
 			c.serverIDs[rec.ServerID] = relay
+			if _, seen := c.serverIDIndex[rec.ServerID]; !seen {
+				c.serverIDIndex[rec.ServerID] = i
+			}
+		}
+		for _, ip := range []net.IP{rec.PublicIP, rec.ServerIPv4} {
+			if a := ipv4String(ip); a != "" {
+				if _, seen := c.addresses[a]; !seen {
+					c.addresses[a] = i
+				}
+			}
 		}
 		if rec.FloatingIPID != "" {
 			c.floatingIPs[rec.FloatingIPID] = relay
@@ -238,6 +255,13 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 // mutate the account even if its reasoning is wrong, which is why it
 // is safe to run first and always.
 func (p *Provider) AuditAccount(ctx context.Context, records []*provider.OperatorRecord) (*provider.AccountAudit, error) {
+	return p.auditAccount(ctx, records, false)
+}
+
+// auditAccount is the audit, and with withServers also the account's
+// whole server list (audit_servers.go). Both read the SAME ServerList
+// answer, so a server cannot be in one and missing from the other.
+func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -247,6 +271,13 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	// --- the ground truth every orphan finding depends on ---
 	servers, serverErr := p.c.ServerList(ctx)
+	if serverErr != nil && withServers {
+		// A partial server list must never reach a page that adds up
+		// a total or offers a delete (S5). The error text is the
+		// provider's, unchanged, so the caller can still tell a
+		// revoked token from a network failure.
+		return nil, serverErr
+	}
 	byName := map[string]*ServerInfo{}
 	byID := map[string]*ServerInfo{}
 	if serverErr != nil {
@@ -285,11 +316,16 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	p.auditServers(audit, servers, claims)
 	alive := aliveRelays(byName, byID, claims)
-	p.auditFloatingIPs(ctx, audit, alive, claims)
+	// One floating-IP read serves the audit and the server list.
+	fips, fipErr := p.c.FloatingIPList(ctx)
+	p.auditFloatingIPs(audit, fips, fipErr, alive, claims)
 	p.auditSSHKeys(ctx, audit, alive)
 	p.auditFirewalls(ctx, audit, byID)
 
 	audit.Sort()
+	if withServers {
+		p.listServers(ctx, audit, servers, fips, fipErr, claims)
+	}
 	return audit, nil
 }
 
@@ -375,8 +411,7 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 	}
 }
 
-func (p *Provider) auditFloatingIPs(ctx context.Context, audit *provider.AccountAudit, byName map[string]*ServerInfo, claims recordClaims) {
-	fips, err := p.c.FloatingIPList(ctx)
+func (p *Provider) auditFloatingIPs(audit *provider.AccountAudit, fips []*FloatingIPInfo, err error, byName map[string]*ServerInfo, claims recordClaims) {
 	if err != nil {
 		audit.Warnf("could not list floating IPs (%v) — a reserved address bills whether or not anything is attached to it; check Hetzner console → Floating IPs for names starting \"daal-\"", err)
 		return

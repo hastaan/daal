@@ -1,0 +1,174 @@
+{
+  "provider": "hetzner",
+  "checked_at": "2026-12-13T09:00:00Z",
+  "known": [
+    {
+      "relay": "daal-fsn1-0011223344556677",
+      "record_server_id": "58123401",
+      "live_server_id": "58123401",
+      "region": "fsn1",
+      "record_index": 0
+    }
+  ],
+  "resources": [
+    {
+      "kind": "server",
+      "id": "58123401",
+      "name": "daal-fsn1-0011223344556677",
+      "relay": "daal-fsn1-0011223344556677",
+      "verdict": "in-use",
+      "reason": "a record you supplied claims this relay",
+      "billing": true,
+      "reclaimable": false,
+      "address": "203.0.113.7"
+    },
+    {
+      "kind": "floating-ip",
+      "id": "888",
+      "name": "daal-fip-888",
+      "relay": "daal-fsn1-0011223344556677",
+      "verdict": "in-use",
+      "reason": "attached to server 58123401 and answering on it",
+      "billing": true,
+      "reclaimable": false,
+      "address": "198.51.100.8"
+    }
+  ],
+  "server_list_complete": true,
+  "warnings": [],
+  "servers_listed": true,
+  "leftovers_complete": true,
+  "pricing_complete": true,
+  "currency": "EUR",
+  "servers": [
+    {
+      "id": "58123401",
+      "name": "daal-fsn1-0011223344556677",
+      "status": "running",
+      "server_type": "cx22",
+      "location": "fsn1",
+      "public_ip": "203.0.113.7",
+      "public_ipv6": "2a01:4f8:c0c:1::",
+      "created": "2026-11-19T10:02:11Z",
+      "labels": {
+        "daal-relay": "daal-fsn1-0011223344556677",
+        "managed-by": "daal-deploy"
+      },
+      "daal_marked": true,
+      "daal_relay": "daal-fsn1-0011223344556677",
+      "daal_uses": "",
+      "derived_name": true,
+      "provable": true,
+      "delete_protected": false,
+      "rebuild_protected": false,
+      "backups": false,
+      "primary_ipv4_id": "777",
+      "primary_ipv4_auto_delete": true,
+      "floating_ip_ids": [
+        "888"
+      ],
+      "volume_ids": [],
+      "monthly_cents": 519,
+      "price_known": true,
+      "price_parts": {
+        "server": 399,
+        "primary_ipv4": 60,
+        "backups": 0,
+        "volumes": 0,
+        "floating_ips": 60
+      },
+      "saves_cents": 459,
+      "claim": {
+        "by": "id",
+        "record_index": 0
+      },
+      "audit_verdict": "in-use"
+    },
+    {
+      "id": "60000002",
+      "name": "web-1",
+      "status": "off",
+      "server_type": "cx11",
+      "location": "nbg1",
+      "public_ip": "198.51.100.20",
+      "public_ipv6": "",
+      "created": "2025-03-02T08:00:00Z",
+      "labels": {
+        "env": "old"
+      },
+      "daal_marked": false,
+      "daal_relay": "",
+      "daal_uses": "",
+      "derived_name": false,
+      "provable": false,
+      "delete_protected": true,
+      "rebuild_protected": false,
+      "backups": true,
+      "primary_ipv4_id": "778",
+      "primary_ipv4_auto_delete": false,
+      "floating_ip_ids": [],
+      "volume_ids": [
+        "31"
+      ],
+      "monthly_cents": 455,
+      "price_known": false,
+      "price_parts": {
+        "server": 329,
+        "primary_ipv4": 60,
+        "backups": 66,
+        "volumes": null,
+        "floating_ips": 0
+      },
+      "saves_cents": 395,
+      "claim": null,
+      "audit_verdict": ""
+    }
+  ],
+  "leftovers": [
+    {
+      "kind": "floating-ip",
+      "id": "889",
+      "name": "daal-fip-889",
+      "location": "fsn1",
+      "address": "198.51.100.9",
+      "size_gb": 0,
+      "created": "2026-10-01T00:00:00Z",
+      "daal_marked": true,
+      "daal_relay": "daal-hel1-8899aabbccddeeff",
+      "monthly_cents": 357,
+      "price_known": true,
+      "audit_verdict": "orphan",
+      "reclaimable": true
+    },
+    {
+      "kind": "primary-ip",
+      "id": "999",
+      "name": "primary_ip-999",
+      "location": "nbg1",
+      "address": "198.51.100.4",
+      "size_gb": 0,
+      "created": "2026-10-01T00:00:00Z",
+      "daal_marked": false,
+      "daal_relay": "",
+      "monthly_cents": 60,
+      "price_known": true,
+      "audit_verdict": "",
+      "reclaimable": false
+    },
+    {
+      "kind": "volume",
+      "id": "32",
+      "name": "old",
+      "location": "fsn1",
+      "address": "",
+      "size_gb": 50,
+      "created": "2026-10-01T00:00:00Z",
+      "daal_marked": false,
+      "daal_relay": "",
+      "monthly_cents": null,
+      "price_known": false,
+      "audit_verdict": "",
+      "reclaimable": false
+    }
+  ]
+}

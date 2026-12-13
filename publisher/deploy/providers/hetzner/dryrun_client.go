@@ -114,3 +114,15 @@ func (dryRunClient) FirewallList(_ context.Context) ([]FirewallInfo, error) {
 func (dryRunClient) FirewallDeleteByID(_ context.Context, _ string) error {
 	return errors.New("hetzner: dry-run client cannot FirewallDeleteByID")
 }
+
+func (dryRunClient) PrimaryIPList(_ context.Context) ([]PrimaryIPInfo, error) {
+	return nil, errors.New("hetzner: dry-run client cannot PrimaryIPList")
+}
+
+func (dryRunClient) VolumeList(_ context.Context) ([]VolumeInfo, error) {
+	return nil, errors.New("hetzner: dry-run client cannot VolumeList")
+}
+
+func (dryRunClient) AccountPricing(_ context.Context) (*AccountPricing, error) {
+	return nil, errors.New("hetzner: dry-run client cannot AccountPricing")
+}

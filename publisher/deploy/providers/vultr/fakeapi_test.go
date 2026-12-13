@@ -42,7 +42,9 @@ type fakeVultr struct {
 	sshKeys   map[string]string // id -> name
 	groups    map[string]*fakeGroup
 	rips      map[string]*wireReservedIP
-	seq       int
+	// blocks is GET /blocks, served as written (cost is a JSON number).
+	blocks []map[string]any
+	seq    int
 
 	// calls is an ordered log of "METHOD /path" — the only way to
 	// assert that the firewall is created BEFORE the instance.
@@ -180,6 +182,12 @@ func (f *fakeVultr) handle(w http.ResponseWriter, r *http.Request) {
 		f.handleFirewalls(w, r, seg)
 	case "reserved-ips":
 		f.handleReservedIPs(w, r, seg)
+	case "blocks":
+		out := f.blocks
+		if out == nil {
+			out = []map[string]any{}
+		}
+		f.writeJSON(w, map[string]any{"blocks": out, "meta": emptyMeta()})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
