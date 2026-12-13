@@ -76,7 +76,10 @@ func withFirewallWindow[T any](
 // the management port is waited for (waitForMgmt) and fn is run once
 // more, but only when NOTHING answered this client: a refused connect
 // sends nothing, while an answer means fn may have changed something on
-// the relay. Health (o.full) never waits.
+// the relay. Health (o.full) never waits for a starting relay; when
+// people answer and management does not (ErrCallerNotAllowed) it
+// locates once more under the same rule (withLocatedClient), so a
+// stale-caller check takes about two reach windows, not one.
 func withFirewallWindowOpts[T any](
 	ctx context.Context,
 	prov provider.Provider,
@@ -147,7 +150,9 @@ func withLocatedClient(
 	}
 	// A relay still starting (R33) is waited for within this window,
 	// before fn: nothing has been sent, and the deferred removal above
-	// covers the wait. Health (o.full) reports what it sees, at once.
+	// covers the wait. Health (o.full) does not wait for a starting
+	// relay; it only looks a second time at a silent management port
+	// (below).
 	cli.startBy = time.Now().Add(startWait)
 	lerr := cli.locate(ctx, prov, rec, o)
 	if !o.full {
