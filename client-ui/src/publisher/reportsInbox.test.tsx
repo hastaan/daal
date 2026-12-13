@@ -334,6 +334,47 @@ describe("a person's Test phone switch", () => {
         expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
     });
 
+    it('turned on, then a new file made: the row is ready again, not "Needs a new file"', async () => {
+        // FT walk 2026-12-13: the badge outlived the new file until a reload.
+        shell({ inbox: true });
+        table.wizard_fieldtest_tester_set = () => ({
+            operator_id: 7,
+            recipient: FP,
+            on: true,
+            until: '2027-02-11',
+            needs_new_file: true,
+            revoke_sent: false,
+            refresh_note_published: false,
+        });
+        const React = await import('react');
+        let setFile: (f: ArtifactInfo) => void = () => {};
+        function Harness() {
+            const [f, set] = React.useState(file);
+            setFile = set;
+            return (
+                <PeopleSection
+                    t={t}
+                    action={{ busy: null, outcome: null }}
+                    loading={false}
+                    people={joinPeople([person()], [f])}
+                    onAdd={() => {}}
+                    onSend={() => {}}
+                    onRemake={() => {}}
+                    onReplace={() => {}}
+                    onRemoveAccess={() => {}}
+                    onRemoveFromList={() => {}}
+                />
+            );
+        }
+        const m = await rig.mount(<Harness />);
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('behind');
+        await React.act(async () => setFile({ ...file, modified_at_unix: file.modified_at_unix + 2580, size_bytes: 1010 }));
+        await rig.settle();
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+    });
+
     it('the until line names the real day and year', async () => {
         shell({
             inbox: true,

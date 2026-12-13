@@ -105,6 +105,12 @@ export function joinPeople(
     return rows;
 }
 
+/** Which file a person has on this phone: a new one (another path, time or
+ *  size) means the file was made again. */
+export function fileStamp(f: ArtifactInfo | null): string {
+    return f && f.exists ? `${f.path}|${f.modified_at_unix}|${f.size_bytes}` : '';
+}
+
 /** Where a person stands: what their one badge says, and what a tap on
  *  their row does. */
 export type PersonState = 'ready' | 'behind' | 'no_file' | 'waiting' | 'removed';
@@ -158,8 +164,12 @@ interface TesterState {
     shown: boolean;
     /** By recipient fingerprint: on, until (YYYY-MM-DD). */
     on: Map<string, string>;
-    /** Turned on here: their file needs the new slot. */
-    behind: Set<string>;
+    /** Turned on here: their file needs the new slot. By fingerprint:
+     *  the stamp of the file they had when the switch went on (fileStamp).
+     *  Once a new file is made the stamp differs and the overlay stops:
+     *  "Needs a new file" must not outlive the new file (FT walk,
+     *  2026-12-13). */
+    behind: Map<string, string>;
     /** By fingerprint: the test that ended by its date (until). */
     ended: Map<string, string>;
     /** Turned off here, and the revoke or the refresh note did not go:
@@ -176,7 +186,7 @@ function useTesters(people: PersonRow[], api: TesterApi | null) {
     const [st, setSt] = useState<TesterState>({
         shown: false,
         on: new Map(),
-        behind: new Set(),
+        behind: new Map(),
         ended: new Map(),
         offPending: new Set(),
         busy: null,
@@ -287,6 +297,8 @@ export function PeopleSection({
     const locale = useLocale();
     const toast = useToast();
     const { st, setSt, operatorId } = useTesters(people, testers);
+    /** The file a person has on this phone now (fileStamp), by fingerprint. */
+    const stampOf = (fp: string) => fileStamp(people.find((p) => p.recipient?.fingerprint_hex?.toLowerCase() === fp)?.file ?? null);
     const flip = async (r: RecipientSummary, on: boolean) => {
         if (!testers || operatorId === undefined) return;
         const fp = r.fingerprint_hex.toLowerCase();
@@ -298,14 +310,14 @@ export function PeopleSection({
             const unfinished = !res.on && (!res.revoke_sent || (res.refresh_note_problem ?? '') !== '');
             setSt((s) => {
                 const m = new Map(s.on);
-                const behind = new Set(s.behind);
+                const behind = new Map(s.behind);
                 const offPending = new Set(s.offPending);
                 const ended = new Map(s.ended);
                 if (res.on) {
                     m.set(fp, res.until);
                     ended.delete(fp);
                     offPending.delete(fp);
-                    if (res.needs_new_file) behind.add(fp);
+                    if (res.needs_new_file) behind.set(fp, stampOf(fp));
                 } else {
                     m.delete(fp);
                     behind.delete(fp);
@@ -335,7 +347,7 @@ export function PeopleSection({
         const fp0 = p0.recipient?.fingerprint_hex?.toLowerCase() ?? '';
         // Turned on here: the page's list has not been read again yet.
         const p =
-            p0.recipient && st.behind.has(fp0) && st.on.has(fp0)
+            p0.recipient && st.behind.get(fp0) === fileStamp(p0.file) && st.on.has(fp0)
                 ? { ...p0, recipient: { ...p0.recipient, file_behind: true } }
                 : p0;
         const state = personStateOf(p, isWaiting(p));
