@@ -35,15 +35,22 @@ use crate::staging::PreProvisionRecord;
 pub const HEALTH_CACHE_SECS: i64 = 600;
 
 /// How long a check stays fresh when its only failure is Daal's own
-/// management call (people's ways answered, no address problem): a
-/// firewall rule that applied late, a relay still starting, a stalled
+/// management call (people's ways answered, no address problem) and the
+/// caller's address is not suspected: a relay still starting, a stalled
 /// mobile link. One minute, not ten, so the next opening of the page
 /// looks again.
+///
+/// Not when the helper suspects this phone's address
+/// (`address_may_have_changed`): that check already looked twice under
+/// one firewall rule (mgmt flow.go), the page re-detects the address
+/// after it, and a carrier that keeps showing two addresses would
+/// otherwise open a firewall window, about 20 s, on every opening.
 pub const HEALTH_CACHE_MGMT_MISS_SECS: i64 = 60;
 
 /// How long `h` may be served from the cache.
 fn cache_secs(h: &RelayHealth) -> i64 {
     let mgmt_only_miss = h.management == "no_answer"
+        && h.management_reason != "address_may_have_changed"
         && h.address_problem.is_empty()
         && h.ways.iter().any(|w| w.state == "answers");
     if mgmt_only_miss {
@@ -560,6 +567,8 @@ fn check_once(
     }
     health.people_needing_answer = crate::restore_settle::count_needing_answer(ctx, operator_id)?;
     let json = serde_json::to_string(&health).unwrap_or_default();
-    ctx.db.set_last_health(operator_id, &json, now)?;
+    // Fresh from when the result is there, not from when the check began:
+    // a check can take 20 s and more (two reach windows, a retry).
+    ctx.db.set_last_health(operator_id, &json, (ctx.clock)().max(now))?;
     Ok(Some(health))
 }

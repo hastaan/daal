@@ -988,6 +988,48 @@ fn other_failures_are_kept_ten_minutes() {
     }
 }
 
+/// A management miss the helper puts on this phone's address
+/// (`caller_suspect`) keeps ten minutes: that check already looked twice
+/// under one firewall rule, and a carrier that keeps showing two
+/// addresses must not open a firewall window on every page opening.
+#[test]
+fn a_suspected_caller_address_is_kept_ten_minutes() {
+    let f = fx();
+    let p = people(&f);
+    let mut r = health_report("no_answer", "answers");
+    r.management.caller_suspect = Some(true);
+    r.management.error = "E_HELPER_IP_STALE: people answer, the management port does not".into();
+    *f.mock.relay_health_result.lock().unwrap() = Some(r);
+    let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert_eq!(h.management_reason, "address_may_have_changed", "{h:?}");
+    f.clock.fetch_add(599, Ordering::SeqCst);
+    assert!(crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+}
+
+/// The minute counts from when the result is there, not from when the
+/// check began: a check that takes 40 s is not stale 20 s after it is
+/// shown.
+#[test]
+fn a_check_is_fresh_from_its_end() {
+    let f = fx();
+    let p = people(&f);
+    *f.mock.relay_health_result.lock().unwrap() = Some(health_report("no_answer", "answers"));
+    let clock = f.clock.clone();
+    *f.mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+        clock.fetch_add(40, Ordering::SeqCst);
+    }));
+    let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert!(!h.from_cache);
+    assert_eq!(h.overall, "partly", "{h:?}");
+    f.clock.fetch_add(25, Ordering::SeqCst); // 65 s after the start, 25 s after the end
+    assert!(crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+    f.clock.fetch_add(36, Ordering::SeqCst); // 61 s after the end
+    assert!(!crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+}
+
 /// A change to the relay that holds it, commits a new address and lets
 /// go, as an address move does, run on a thread of its own.
 fn commit_a_move(ctx: &WizardCtx, id: i64, ip: &str) {
