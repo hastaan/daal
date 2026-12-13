@@ -91,6 +91,9 @@ pub mod renew;
 pub mod refile;
 pub mod restore_settle;
 pub mod setup_recovery;
+// Server visibility: every server on the hosting accounts, placed
+// against this phone's own relays (the Servers page, the wizard list).
+pub mod servers;
 // "Links for other apps": share links for one person.
 pub mod share_links;
 #[cfg(test)]

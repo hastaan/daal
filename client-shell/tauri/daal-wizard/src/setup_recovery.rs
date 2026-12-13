@@ -120,7 +120,7 @@ fn record_for_audit(ctx: &WizardCtx, row: &OperatorRow) -> Option<String> {
 }
 
 /// Classify a failed audit/reclaim run for the UI.
-fn classify_failure(e: &BridgeError) -> &'static str {
+pub(crate) fn classify_failure(e: &BridgeError) -> &'static str {
     let t = e.to_string().to_ascii_lowercase();
     if t.contains("401") || t.contains("unauthorized") || t.contains("forbidden") || t.contains("403")
     {
@@ -147,12 +147,12 @@ fn custody_failure(e: &WizardError) -> &'static str {
 }
 
 /// Stage record files under `<staging>/audit/`; removed on drop.
-struct StagedRecords {
-    paths: Vec<PathBuf>,
+pub(crate) struct StagedRecords {
+    pub(crate) paths: Vec<PathBuf>,
 }
 
 impl StagedRecords {
-    fn stage(ctx: &WizardCtx, tag: &str, bodies: &[String]) -> Result<Self> {
+    pub(crate) fn stage(ctx: &WizardCtx, tag: &str, bodies: &[String]) -> Result<Self> {
         let dir = ctx.staging_dir.join("audit");
         std::fs::create_dir_all(&dir)
             .map_err(|e| WizardError::Pricing(format!("mkdir audit staging: {e}")))?;
@@ -623,7 +623,7 @@ fn group_accounts(
 /// Every row of this phone on `provider` that names a relay, staged as a
 /// record — a record protects everything it names, so ALL of them go to
 /// the audit and the reclaim, not just the ones sharing this token.
-fn records_for_provider(
+pub(crate) fn records_for_provider(
     ctx: &WizardCtx,
     rows: &[OperatorRow],
     provider: &str,

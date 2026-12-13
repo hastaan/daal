@@ -1456,7 +1456,7 @@ fn wizard_hosting_account_disconnect(
 fn wizard_list_existing_servers(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
-) -> Result<Vec<daal_wizard::cli_bridge::ExistingServer>, String> {
+) -> Result<daal_wizard::servers::ExistingServers, String> {
     cmdlog::logged("wizard_list_existing_servers", || {
     wcmd::list_existing_servers(&wstate.0, operator_id).map_err(|e| e.to_string())
     })
@@ -1766,6 +1766,21 @@ async fn wizard_account_check(
         "wizard_account_check",
         on_blocking_pool(wstate.inner(), move |ctx| {
             daal_wizard::setup_recovery::account_check(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility, read-only: every server on every hosting account
+/// this phone holds a key for, placed against this phone's relays.
+#[tauri::command]
+async fn wizard_servers_overview(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<daal_wizard::servers::ServersOverview, String> {
+    cmdlog::result(
+        "wizard_servers_overview",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::servers_overview(ctx).map_err(|e| e.to_string())
         })
         .await,
     )
@@ -2254,6 +2269,7 @@ async fn wizard_provision_run(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     existing_server_id: Option<String>,
+    take_over_from: Option<i64>,
 ) -> Result<(), String> {
     cmdlog::result("wizard_provision_run", async move {
     // Extract Arc fields so we can move them into spawn_blocking
@@ -2309,7 +2325,7 @@ async fn wizard_provision_run(
                 }
             }
         };
-        let r = wcmd::provision_run(&ctx, operator_id, &esid, &mut on_progress);
+        let r = wcmd::provision_run_with(&ctx, operator_id, &esid, take_over_from, &mut on_progress);
         eprintln!("[provision] provision_run returned ok={}", r.is_ok());
         r.map_err(|e| {
             let msg = e.to_string();
@@ -4874,6 +4890,7 @@ pub fn run() {
             wizard_release_kept_address,
             wizard_account_check,
             wizard_account_cleanup,
+            wizard_servers_overview,
             wizard_renew_everyone,
             wizard_refile_people,
             wizard_refile_removals,

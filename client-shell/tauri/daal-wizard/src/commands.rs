@@ -186,6 +186,23 @@ pub const E_RELAY_STARTING: &str = "E_RELAY_STARTING";
 pub const E_FILE_MISSING: &str = "E_FILE_MISSING";
 /// The setup helper bundled with this app lacks the verb asked for.
 pub const E_DEPLOY_TOO_OLD: &str = "E_DEPLOY_TOO_OLD";
+/// "Use a server I already own" named a server a relay on this phone
+/// uses (its record, its setup journal or its address), and the build
+/// was not asked to take it over. Nothing was run.
+pub const E_SERVER_IN_USE_HERE: &str = "E_SERVER_IN_USE_HERE";
+/// A server picked for deletion is used by a relay on this phone.
+/// Nothing was run.
+pub const E_ON_THIS_PHONE: &str = "E_ON_THIS_PHONE";
+/// The relay whose server would be taken over holds more than its
+/// server (a reserved address, an add-on, a left or kept address).
+pub const E_HAS_EXTRAS: &str = "E_HAS_EXTRAS";
+/// What the person saw is no longer so (an account or a relay changed,
+/// or a take-over names a relay that does not use that server).
+pub const E_STALE: &str = "E_STALE";
+/// Another change is running (a relay lock, or a server delete).
+pub const E_BUSY: &str = "E_BUSY";
+/// This hosting company cannot do what was asked from the Servers page.
+pub const E_UNSUPPORTED: &str = "E_UNSUPPORTED";
 /// `decommission` / `reprovision` refused (helper exit 8): the record's
 /// server is marked `daal-uses` for ANOTHER relay, which took it over.
 /// Nothing was deleted. The tail starts with the server id.
@@ -1054,44 +1071,13 @@ pub fn store_cloudflare_token(ctx: &WizardCtx, operator_id: i64, token: &str) ->
     custody_put(ctx, &cloudflare_alias(operator_id), token.as_bytes())
 }
 
-/// List existing servers on the operator's cloud account.
-/// Reads the stored token and calls `daal-deploy list-servers`.
+/// Every server on the draft's hosting account, each with its place
+/// (PB-26: labelled, not hidden). See [`crate::servers::list_existing_servers`].
 pub fn list_existing_servers(
     ctx: &WizardCtx,
     operator_id: i64,
-) -> Result<Vec<crate::cli_bridge::ExistingServer>> {
-    let row = ctx.db.get(operator_id)?;
-    let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
-    let servers = ctx
-        .cli
-        .run_list_servers(&row.cloud_provider, token.as_str())
-        .map_err(|e| WizardError::Pricing(e.to_string()))?;
-    // "Use a server I already own" wipes the server it is given. A
-    // server another of this person's relays runs on is never a
-    // candidate: choosing it would destroy that relay (seen offered on
-    // the phone 2026-11-19, PB-26).
-    let mut taken_ids = std::collections::HashSet::new();
-    let mut taken_ips = std::collections::HashSet::new();
-    for other in ctx.db.list()? {
-        if other.id == operator_id || other.status == "decommissioned" {
-            continue;
-        }
-        let Ok(rec) = serde_json::from_str::<serde_json::Value>(&other.operator_record_json)
-        else {
-            continue;
-        };
-        for (key, set) in [("server_id", &mut taken_ids), ("public_ip", &mut taken_ips)] {
-            if let Some(v) = rec.get(key).and_then(|v| v.as_str()) {
-                if !v.trim().is_empty() {
-                    set.insert(v.trim().to_string());
-                }
-            }
-        }
-    }
-    Ok(servers
-        .into_iter()
-        .filter(|s| !taken_ids.contains(s.id.trim()) && !taken_ips.contains(s.public_ip.trim()))
-        .collect())
+) -> Result<crate::servers::ExistingServers> {
+    crate::servers::list_existing_servers(ctx, operator_id)
 }
 
 /// List available server types for the operator's cloud provider.
@@ -2019,6 +2005,33 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
         });
     }
     Ok(out)
+}
+
+/// Does this relay hold anything besides its server: a reserved address
+/// in its record, an add-on (standby, CDN front, anything), or an
+/// address it left or kept (the lists `list_operators` fills
+/// `unreleased_addresses` and `kept_addresses` from)?
+///
+/// "Start fresh" on a relay's server forgets the relay on this phone and
+/// leaves its server to the new one. Anything else the relay holds would
+/// then bill with nothing on this phone naming it, so a relay with extras
+/// is never taken over (`fresh_blocked = "extras"`, `E_HAS_EXTRAS`).
+/// Reads the raw lists, not the screen's filtered view: an entry the card
+/// hides still blocks.
+pub(crate) fn relay_has_extras(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
+    let row = ctx.db.get(operator_id)?;
+    let fip = serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
+        .ok()
+        .and_then(|v| v.get("floating_ip_id").and_then(|x| x.as_str()).map(str::to_string))
+        .unwrap_or_default();
+    if !fip.trim().is_empty() {
+        return Ok(true);
+    }
+    if !crate::addons::list(ctx, operator_id)?.is_empty() {
+        return Ok(true);
+    }
+    Ok(!ctx.db.unreleased_addresses(operator_id)?.is_empty()
+        || !ctx.db.kept_addresses(operator_id)?.is_empty())
 }
 
 /// V012: set (or clear, with "") the human nickname for a relay.
@@ -3535,6 +3548,24 @@ pub fn provision_run(
     existing_server_id: &str,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<()> {
+    provision_run_with(ctx, operator_id, existing_server_id, None, on_progress)
+}
+
+/// [`provision_run`], with the relay whose server the person chose to
+/// take over ("Start fresh", `take_over_from`).
+///
+/// "Use a server I already own" wipes the server it is given. A server a
+/// relay on this phone uses (its record, its setup journal, its address)
+/// is refused with `E_SERVER_IN_USE_HERE` before anything runs, unless
+/// the build names that relay in `take_over_from`. A `take_over_from`
+/// that no claim names is `E_STALE`.
+pub fn provision_run_with(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    existing_server_id: &str,
+    take_over_from: Option<i64>,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<()> {
     // The journal first: it decides whether there is anything to run.
     let journal = crate::provision_journal::prepare(&ctx.journal_dir, operator_id)
         .map_err(|e| WizardError::Pricing(format!("prepare setup journal: {e}")))?;
@@ -3565,6 +3596,44 @@ pub fn provision_run(
     let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
     let rec: PreProvisionRecord =
         serde_json::from_str(&row.operator_record_json).map_err(StagingError::from)?;
+
+    // A server a relay on this phone uses is never wiped by accident.
+    let esid = existing_server_id.trim();
+    let used_by = if esid.is_empty() {
+        None
+    } else {
+        crate::servers::server_used_here(
+            ctx,
+            operator_id,
+            &crate::servers::row_provider(&row),
+            token.as_str(),
+            esid,
+        )?
+    };
+    match (used_by, take_over_from) {
+        (Some(r), Some(x)) if r == x => {
+            // Taking a relay's server over ("Start fresh") forgets that
+            // relay first; it lands with the take-over step. Until then
+            // it is refused like any other server in use here.
+            return Err(coded(
+                E_SERVER_IN_USE_HERE,
+                format!("{r} relay {r} on this phone runs on server {esid}; taking it over is not available yet"),
+            ));
+        }
+        (Some(r), _) => {
+            return Err(coded(
+                E_SERVER_IN_USE_HERE,
+                format!("{r} relay {r} on this phone runs on server {esid}; nothing was run"),
+            ));
+        }
+        (None, Some(x)) => {
+            return Err(coded(
+                E_STALE,
+                format!("relay {x} does not use server {esid:?} any more; nothing was run"),
+            ));
+        }
+        (None, None) => {}
+    }
 
     // Pubkey was base64-encoded into the record at FRP-5.
     let pub_bytes = B64

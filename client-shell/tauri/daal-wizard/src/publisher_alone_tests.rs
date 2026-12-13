@@ -1489,39 +1489,50 @@ fn one_persons_file_is_handed_out_only_while_they_are_on_the_relay() {
     assert!(matches!(e, WizardError::Validation(_)));
 }
 
+/// PB-26, labelled, not hidden: "Use a server I already own" lists every
+/// server on the account. The one another relay here runs on says so
+/// (and the build refuses it unless that relay is taken over); a server
+/// that matches only by address cannot be taken over.
 #[test]
-fn a_new_relay_is_never_offered_the_server_another_relay_runs_on() {
-    use crate::cli_bridge::ExistingServer;
+fn a_new_relay_sees_every_server_with_its_place() {
+    use crate::cli_bridge::ListedServerRow;
     use crate::commands::{list_existing_servers, reuse_cloud_token};
     let f = fx();
     let live = provisioned(&f); // runs on server 123 at 203.0.113.7
-    let srv = |id: &str, ip: &str| ExistingServer {
+    let srv = |id: &str, ip: &str| ListedServerRow {
         id: id.into(),
         name: format!("srv-{id}"),
         status: "running".into(),
         server_type: "cx22".into(),
-        region: "fsn1".into(),
+        location: "fsn1".into(),
         public_ip: ip.into(),
-        public_ipv6: String::new(),
+        created: "2026-11-19T10:02:11Z".into(),
+        ..Default::default()
     };
-    *f.mock.list_servers_result.lock().unwrap() = Some(Ok(vec![
-        srv("123", "203.0.113.7"),
-        srv("999", "203.0.113.7"), // same address under another id: still the live relay's
-        srv("555", "198.51.100.50"),
-    ]));
+    *f.mock.account_audit_result.lock().unwrap() = Some(AccountAuditReport {
+        provider: "hetzner".into(),
+        server_list_complete: true,
+        servers_listed: true,
+        servers: vec![
+            srv("123", "203.0.113.7"),
+            srv("999", "203.0.113.7"), // same address under another id: still the live relay's
+            srv("555", "198.51.100.50"),
+        ],
+        ..Default::default()
+    });
     let fresh = reuse_cloud_token(&f.ctx, "hetzner").unwrap();
-    let offered: Vec<String> = list_existing_servers(&f.ctx, fresh)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.id)
-        .collect();
-    assert_eq!(offered, vec!["555".to_string()]);
-    // The relay that runs on it still sees its own server.
-    let own: Vec<String> = list_existing_servers(&f.ctx, live)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.id)
-        .collect();
-    assert!(own.contains(&"123".to_string()));
+    let got = list_existing_servers(&f.ctx, fresh).unwrap();
+    let ids: Vec<&str> = got.servers.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, vec!["123", "999", "555"], "every server, none hidden");
+    let by = |id: &str| got.servers.iter().find(|s| s.id == id).unwrap().clone();
+    let own = by("123");
+    assert_eq!((own.place.as_str(), own.relay_id, own.match_by.as_str()), ("here", Some(live), "id"));
+    assert_eq!(own.fresh_blocked, "");
+    let addr = by("999");
+    assert_eq!((addr.place.as_str(), addr.relay_id), ("here", Some(live)));
+    assert_eq!((addr.match_by.as_str(), addr.fresh_blocked.as_str()), ("address", "address"));
+    assert_eq!(by("555").place, "not_daal");
+    assert!(!own.can_delete && !addr.can_delete, "a server on this phone is never deletable");
+    assert!(got.reuse_supported);
 }
 

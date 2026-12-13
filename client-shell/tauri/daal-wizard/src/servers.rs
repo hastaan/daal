@@ -1,0 +1,1036 @@
+//! Every server on the hosting accounts this phone holds a key for, and
+//! where each one stands from here (specs/server-visibility-v1.md §3,
+//! §5.2): the Servers page, and the wizard's "Use a server I already
+//! own" list.
+//!
+//! FACTS COME FROM GO, POLICY FROM HERE. `account-audit --with-servers`
+//! lists every server with its price, labels and which supplied record
+//! claims it. Whether a server is "on this phone" is decided here, from
+//! this phone's own rows and setup journals first (S2: record id,
+//! journal id, address, then Go's relay-label claim). A wrong "on this
+//! phone" only ever blocks.
+//!
+//! READ-ONLY. Nothing in this module deletes or changes anything. The
+//! `can_delete` / `can_pick` flags are what the screens may offer; every
+//! destructive command decides again at press time from fresh reads
+//! (S1) and never trusts a list the UI rendered.
+//!
+//! Secrets: tokens are read from custody, grouped by a hash that never
+//! leaves this process, and handed to the helper only through the
+//! bridge's 0600 tempfile. Nothing returned here contains one.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use crate::cli_bridge::{
+    AccountAuditReport, BridgeError, ExistingServer, ListedLeftoverRow, ListedServerRow,
+    PricePartsRow,
+};
+use crate::commands::{
+    custody_get_string, Result, WizardCtx, WizardError, E_LEGACY_PIN_REQUIRED, E_SECRET_MISSING,
+};
+use crate::operator_db::OperatorRow;
+use crate::provision_journal;
+use crate::setup_recovery::{
+    account_items, classify_failure, mark_addon_items, records_for_provider, AccountItem,
+    StagedRecords,
+};
+
+/// The account key came from the Accounts page.
+pub const SOURCE_ACCOUNTS_PAGE: &str = "accounts_page";
+/// The account key is only a relay's own copy.
+pub const SOURCE_RELAY: &str = "relay";
+
+/// Places a server can have (§3.2).
+pub const PLACE_THIS_SETUP: &str = "this_setup";
+pub const PLACE_HERE: &str = "here";
+pub const PLACE_HERE_SETUP: &str = "here_setup";
+pub const PLACE_HERE_SPARE: &str = "here_spare";
+pub const PLACE_SPARE: &str = "spare";
+pub const PLACE_DELETING: &str = "deleting";
+pub const PLACE_DAAL_ELSEWHERE: &str = "daal_elsewhere";
+pub const PLACE_NOT_DAAL: &str = "not_daal";
+pub const PLACE_UNKNOWN: &str = "unknown";
+
+/// The places that count as "not on this phone" for the reminder and
+/// the totals. `unknown` is not among them: with an old helper the
+/// reminder is suppressed anyway.
+pub fn is_not_here(place: &str) -> bool {
+    matches!(place, PLACE_DAAL_ELSEWHERE | PLACE_NOT_DAAL | PLACE_SPARE)
+}
+
+/// Hosting companies whose helper adapter can list every server.
+pub fn can_list(provider: &str) -> bool {
+    matches!(provider, "hetzner" | "vultr")
+}
+
+// --------------------------------------------------------------------
+// Types the screens read (mirrored in wizardCommands.ts)
+// --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ServersOverview {
+    pub accounts: Vec<ServersAccount>,
+    pub checked_at_unix: i64,
+    /// sha256 hex of the sorted `"{provider}:{id}"` of every server not
+    /// on this phone; "" when any account is incomplete, errored or has
+    /// an old helper (nothing then may feed the reminder).
+    pub not_here_sig: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ServersAccount {
+    pub account_key: String,
+    pub provider: String,
+    /// `accounts_page` | `relay`.
+    pub source: String,
+    pub relay_ids: Vec<i64>,
+    /// `""` | `offline` | `token_rejected` | `cannot_list` | `failed`.
+    pub error_code: String,
+    /// Raw reason, for Details only.
+    pub error_detail: String,
+    /// The server list was read in full and nothing failed.
+    pub complete: bool,
+    /// False: an old helper; servers come from `list-servers`, without
+    /// prices, and nothing is deletable.
+    pub servers_listed: bool,
+    pub leftovers_complete: bool,
+    pub pricing_complete: bool,
+    /// `EUR` | `USD`.
+    pub currency: String,
+    /// A setup or a relay change is running on this provider: nothing
+    /// is deletable until it ends.
+    pub busy: bool,
+    pub servers: Vec<ServerRow>,
+    pub leftovers: Vec<LeftoverRow>,
+    /// Daal's free leftovers (one-shot keys, firewalls), as the account
+    /// check judged them; `can_delete` by its rules.
+    pub free_leftovers: Vec<AccountItem>,
+    pub totals: Totals,
+    /// Raw notes, for Details only.
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ServerRow {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub server_type: String,
+    pub location: String,
+    pub public_ip: String,
+    pub public_ipv6: String,
+    pub created_unix: i64,
+    /// `this_setup` | `here` | `here_setup` | `here_spare` | `spare` |
+    /// `deleting` | `daal_elsewhere` | `not_daal` | `unknown`.
+    pub place: String,
+    pub relay_id: Option<i64>,
+    /// The relay's nickname, or "" (the UI applies its own fallback).
+    pub relay_name: String,
+    /// `""` | `id` | `journal` | `address` | `relay`.
+    pub match_by: String,
+    pub monthly_cents: Option<i64>,
+    pub saves_cents: Option<i64>,
+    pub price_known: bool,
+    pub price_parts: PricePartsRow,
+    pub delete_protected: bool,
+    pub can_delete: bool,
+    pub can_pick: bool,
+    /// Only for `here`: `""` (Start fresh allowed) | `address` |
+    /// `extras` | `status`.
+    pub fresh_blocked: String,
+    pub floating_ip_ids: Vec<String>,
+    pub volume_ids: Vec<String>,
+    /// Deleting the server would leave its primary IPv4 billing.
+    pub primary_ip_left_risk: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct LeftoverRow {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub address: String,
+    pub size_gb: i64,
+    pub created_unix: i64,
+    /// `here` | `daal_elsewhere` | `not_daal`.
+    pub place: String,
+    /// A relay's standby address: already in that relay's cost, so
+    /// never a leftover cost line. Still shown.
+    pub addon: bool,
+    pub monthly_cents: Option<i64>,
+    pub price_known: bool,
+    /// Only a Daal-proven orphan floating IP the account check marks
+    /// deletable (through `account_cleanup`).
+    pub can_delete: bool,
+    /// The `AccountItem.kind` to hand `account_cleanup` when `can_delete`.
+    pub item_kind: String,
+}
+
+/// Per account; the UI adds them up per currency across accounts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Totals {
+    pub currency: String,
+    pub all_cents: i64,
+    /// Servers and leftovers whose price is unknown, or known only in part.
+    pub all_unknown: u32,
+    pub not_here_cents: i64,
+    pub not_here_count: u32,
+    pub not_here_unknown: u32,
+}
+
+/// `wizard_list_existing_servers`: the wizard's "Use a server I already
+/// own" list for one draft relay.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ExistingServers {
+    /// The hosting company can build a relay on a server it already has.
+    pub reuse_supported: bool,
+    pub complete: bool,
+    pub servers: Vec<ServerRow>,
+}
+
+// --------------------------------------------------------------------
+// Accounts
+// --------------------------------------------------------------------
+
+/// One hosting account this phone holds a key for. No `Debug`: the
+/// token must never reach a log line.
+pub struct AccountToken {
+    /// `"{provider}:acct"` when the Accounts-page key opens it, else
+    /// `"{provider}:r{lowest relay id}"`.
+    pub account_key: String,
+    pub provider: String,
+    /// `accounts_page` | `relay`.
+    pub source: String,
+    /// Every live relay whose own key opens this account; may be empty.
+    pub relay_ids: Vec<i64>,
+    pub(crate) token: Zeroizing<String>,
+}
+
+/// The hosting company of a row: the column, else the record's.
+pub(crate) fn row_provider(row: &OperatorRow) -> String {
+    let p = row.cloud_provider.trim().to_ascii_lowercase();
+    if !p.is_empty() {
+        return p;
+    }
+    serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
+        .ok()
+        .and_then(|v| v.get("provider").and_then(|x| x.as_str()).map(str::to_ascii_lowercase))
+        .unwrap_or_default()
+}
+
+/// A key from custody, or `None` when there is none to read. A locked
+/// custody (or any other custody failure) is the caller's error.
+fn read_token(ctx: &WizardCtx, alias: &str) -> Result<Option<Zeroizing<String>>> {
+    match custody_get_string(ctx, alias) {
+        Ok(t) if t.trim().is_empty() => Ok(None),
+        Ok(t) => Ok(Some(t)),
+        Err(e) => {
+            let s = e.to_string();
+            if s.starts_with(E_SECRET_MISSING) || s.starts_with(E_LEGACY_PIN_REQUIRED) {
+                Ok(None)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Every hosting account this phone holds a key for: the Accounts-page
+/// key of each company, plus every live relay's own key, grouped by
+/// `(provider, sha256(token))`. The hash is only a grouping key.
+///
+/// A locked custody fails the whole call (`E_CUSTODY_LOCKED`): a list of
+/// accounts missing the locked ones must never read as complete.
+pub fn gather_accounts(ctx: &WizardCtx) -> Result<Vec<AccountToken>> {
+    struct Group {
+        provider: String,
+        token: Zeroizing<String>,
+        page: bool,
+        relay_ids: Vec<i64>,
+    }
+    let mut groups: BTreeMap<(String, String), Group> = BTreeMap::new();
+    let mut add = |provider: &str, token: Zeroizing<String>, page: bool, relay: Option<i64>| {
+        let digest = hex::encode(Sha256::digest(token.trim().as_bytes()));
+        let g = groups.entry((provider.to_string(), digest)).or_insert_with(|| Group {
+            provider: provider.to_string(),
+            token,
+            page: false,
+            relay_ids: Vec::new(),
+        });
+        g.page |= page;
+        if let Some(id) = relay {
+            g.relay_ids.push(id);
+        }
+    };
+    for (p, _) in crate::hosting_account::PROVIDERS {
+        if let Some(t) = read_token(ctx, &crate::hosting_account::account_alias(p))? {
+            add(p, t, true, None);
+        }
+    }
+    for row in ctx.db.list()? {
+        if row.status == "decommissioned" || row.cloud_token_keystore_alias.is_empty() {
+            continue;
+        }
+        let provider = row_provider(&row);
+        if provider.is_empty() {
+            continue;
+        }
+        if let Some(t) = read_token(ctx, &row.cloud_token_keystore_alias)? {
+            add(&provider, t, false, Some(row.id));
+        }
+    }
+    let mut out: Vec<AccountToken> = groups
+        .into_values()
+        .map(|mut g| {
+            g.relay_ids.sort_unstable();
+            g.relay_ids.dedup();
+            let (account_key, source) = if g.page {
+                (format!("{}:acct", g.provider), SOURCE_ACCOUNTS_PAGE)
+            } else {
+                (format!("{}:r{}", g.provider, g.relay_ids[0]), SOURCE_RELAY)
+            };
+            AccountToken {
+                account_key,
+                provider: g.provider,
+                source: source.into(),
+                relay_ids: g.relay_ids,
+                token: g.token,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.account_key.cmp(&b.account_key));
+    Ok(out)
+}
+
+/// An account key made safe for a staging file name.
+pub(crate) fn key_tag(account_key: &str) -> String {
+    account_key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+// --------------------------------------------------------------------
+// What this phone holds
+// --------------------------------------------------------------------
+
+/// This phone's own claims on one provider's servers and addresses,
+/// built fresh on every call (§3.1).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LocalClaims {
+    /// A record's `server_id` -> its row.
+    pub by_record_id: HashMap<String, i64>,
+    /// A setup journal's servers (every origin) and the id its last run
+    /// was asked to build on -> its row.
+    pub by_journal_id: HashMap<String, i64>,
+    /// A record's `public_ip` and `server_ipv4` -> its row.
+    pub by_ip: HashMap<String, i64>,
+    /// Floating IPs a record or an add-on names.
+    pub fips_here: HashSet<String>,
+    /// Some row's setup journal is held by a running helper.
+    pub journal_locked: bool,
+    /// The rows whose journal is held.
+    pub locked_rows: HashSet<i64>,
+    /// The draft's own journal ids (only with a draft).
+    pub draft_ids: HashSet<String>,
+    /// Addresses the journals recorded for their servers.
+    pub journal_ips: BTreeSet<String>,
+    /// The rows considered (not the draft).
+    pub row_ids: Vec<i64>,
+}
+
+fn str_at<'a>(v: &'a serde_json::Value, path: &[&str]) -> &'a str {
+    let mut cur = v;
+    for k in path {
+        match cur.get(k) {
+            Some(x) => cur = x,
+            None => return "",
+        }
+    }
+    cur.as_str().map(str::trim).unwrap_or("")
+}
+
+/// The ids a journal holds: its live servers and the server its last
+/// run was asked to build on.
+fn journal_ids(j: &provision_journal::JournalSummary) -> Vec<String> {
+    let mut ids: Vec<String> = j
+        .servers
+        .iter()
+        .map(|s| s.id.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(b) = &j.last_begin {
+        let e = b.existing_server_id.trim();
+        if !e.is_empty() {
+            ids.push(e.to_string());
+        }
+    }
+    ids
+}
+
+/// §3.1: every live row on `provider` (not decommissioned), except the
+/// draft, which contributes only `draft_ids`.
+pub fn local_claims(ctx: &WizardCtx, provider: &str, draft_op: Option<i64>) -> Result<LocalClaims> {
+    let mut c = LocalClaims::default();
+    let mut rows = ctx.db.list()?;
+    rows.sort_by_key(|r| r.id);
+    for row in rows {
+        if row.status == "decommissioned" {
+            continue;
+        }
+        if Some(row.id) == draft_op {
+            if let Some(j) = provision_journal::read(&ctx.journal_dir, row.id) {
+                c.draft_ids.extend(journal_ids(&j));
+            }
+            continue;
+        }
+        if !row_provider(&row).eq_ignore_ascii_case(provider) {
+            continue;
+        }
+        c.row_ids.push(row.id);
+        let rec: serde_json::Value =
+            serde_json::from_str(&row.operator_record_json).unwrap_or(serde_json::Value::Null);
+        let sid = str_at(&rec, &["server_id"]);
+        if !sid.is_empty() {
+            c.by_record_id.entry(sid.to_string()).or_insert(row.id);
+        }
+        for k in ["public_ip", "server_ipv4"] {
+            let ip = str_at(&rec, &[k]);
+            if !ip.is_empty() {
+                c.by_ip.entry(ip.to_string()).or_insert(row.id);
+            }
+        }
+        for path in [&["floating_ip_id"][..], &["standby", "floating_ip_id"][..]] {
+            let f = str_at(&rec, path);
+            if !f.is_empty() {
+                c.fips_here.insert(f.to_string());
+            }
+        }
+        if let Some(j) = provision_journal::read(&ctx.journal_dir, row.id) {
+            for id in journal_ids(&j) {
+                c.by_journal_id.entry(id).or_insert(row.id);
+            }
+            for s in &j.servers {
+                if !s.public_ip.trim().is_empty() {
+                    c.journal_ips.insert(s.public_ip.trim().to_string());
+                }
+            }
+        }
+        if provision_journal::is_locked(&provision_journal::journal_path(&ctx.journal_dir, row.id)) {
+            c.journal_locked = true;
+            c.locked_rows.insert(row.id);
+        }
+        for a in crate::addons::list(ctx, row.id)? {
+            if let Some(f) = a.provider_ids.get("floating_ip_id").map(|s| s.trim()) {
+                if !f.is_empty() {
+                    c.fips_here.insert(f.to_string());
+                }
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// What `classify` needs to know about a row.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RowFacts {
+    pub status: String,
+    pub nickname: String,
+    /// The record's `server_id` ("" when it names none).
+    pub record_server_id: String,
+    /// [`crate::commands::relay_has_extras`]; only read for `here`.
+    pub has_extras: bool,
+}
+
+pub type RowsById = HashMap<i64, RowFacts>;
+
+/// Facts for every live row (not decommissioned). Extras are read only
+/// for provisioned rows on `provider`: they decide Start fresh.
+pub(crate) fn rows_by_id(ctx: &WizardCtx, rows: &[OperatorRow], provider: &str) -> Result<RowsById> {
+    let mut out = RowsById::new();
+    for row in rows {
+        if row.status == "decommissioned" {
+            continue;
+        }
+        let rec: serde_json::Value =
+            serde_json::from_str(&row.operator_record_json).unwrap_or(serde_json::Value::Null);
+        let has_extras = row.status == "provisioned"
+            && row_provider(row).eq_ignore_ascii_case(provider)
+            && crate::commands::relay_has_extras(ctx, row.id)?;
+        out.insert(
+            row.id,
+            RowFacts {
+                status: row.status.clone(),
+                nickname: row.nickname.clone(),
+                record_server_id: str_at(&rec, &["server_id"]).to_string(),
+                has_extras,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// A relay change or a setup is running on one of these rows.
+pub(crate) fn rows_busy(ctx: &WizardCtx, claims: &LocalClaims) -> bool {
+    claims.journal_locked
+        || claims
+            .row_ids
+            .iter()
+            .any(|r| crate::relay_lock::held_by_other(ctx, *r))
+}
+
+// --------------------------------------------------------------------
+// Classification (pure)
+// --------------------------------------------------------------------
+
+pub(crate) fn unix_of(rfc3339: &str) -> i64 {
+    time::OffsetDateTime::parse(rfc3339.trim(), &time::format_description::well_known::Rfc3339)
+        .map(|t| t.unix_timestamp())
+        .unwrap_or(0)
+}
+
+/// A server from an old helper's `list-servers`: no labels, no prices.
+pub(crate) fn listed_from_existing(s: ExistingServer) -> ListedServerRow {
+    ListedServerRow {
+        id: s.id,
+        name: s.name,
+        status: s.status,
+        server_type: s.server_type,
+        location: s.region,
+        public_ip: s.public_ip,
+        public_ipv6: s.public_ipv6,
+        ..Default::default()
+    }
+}
+
+/// §3.2, first match wins. Pure: every fact it needs is passed in.
+///
+/// With `report.servers_listed == false` (an old helper, servers from
+/// `list-servers`) only rules 0-5 apply; anything else is `unknown`.
+pub fn classify(
+    report: &AccountAuditReport,
+    claims: &LocalClaims,
+    index_to_row: &[i64],
+    rows: &RowsById,
+    draft_op: Option<i64>,
+    busy: bool,
+) -> Vec<ServerRow> {
+    let listed = report.servers_listed;
+    let complete = report.server_list_complete && listed;
+    let vultr = report.provider.eq_ignore_ascii_case("vultr");
+    let status = |r: i64| rows.get(&r).map(|f| f.status.as_str()).unwrap_or("");
+    let pre = |r: i64| status(r) == "pre-provision";
+    report
+        .servers
+        .iter()
+        .map(|s| {
+            let id = s.id.trim();
+            let ip = s.public_ip.trim();
+            let by_ip = if ip.is_empty() { None } else { claims.by_ip.get(ip).copied() };
+            // A Go claim, mapped back to a live row through the
+            // `--record-file` order.
+            let go_claim = s.claim.as_ref().and_then(|c| {
+                let r = *index_to_row.get(c.record_index)?;
+                (Some(r) == draft_op || rows.contains_key(&r)).then_some((c.by.as_str(), r))
+            });
+            let (place, relay, match_by): (&str, Option<i64>, &str) =
+                if draft_op.is_some() && claims.draft_ids.contains(id) {
+                    (PLACE_THIS_SETUP, draft_op, "journal")
+                } else if let Some(&r) = claims.by_record_id.get(id) {
+                    (if pre(r) { PLACE_HERE_SETUP } else { PLACE_HERE }, Some(r), "id")
+                } else if let Some(&r) = claims.by_journal_id.get(id) {
+                    let setup = pre(r) || claims.locked_rows.contains(&r);
+                    (if setup { PLACE_HERE_SETUP } else { PLACE_HERE_SPARE }, Some(r), "journal")
+                } else if let Some(r) = by_ip {
+                    (if pre(r) { PLACE_HERE_SETUP } else { PLACE_HERE }, Some(r), "address")
+                } else if !listed {
+                    (PLACE_UNKNOWN, None, "")
+                } else if let Some((by, r)) = go_claim {
+                    if Some(r) == draft_op {
+                        // A server under the draft's own derived name: an
+                        // earlier run of this setup the journal lost.
+                        (PLACE_THIS_SETUP, Some(r), "relay")
+                    } else if by == "relay" {
+                        let empty = rows.get(&r).map_or(true, |f| f.record_server_id.is_empty());
+                        (if pre(r) || empty { PLACE_HERE_SETUP } else { PLACE_SPARE }, Some(r), "relay")
+                    } else {
+                        // A claim by id or address the local maps did not
+                        // make (they read the same records): blocks.
+                        (if pre(r) { PLACE_HERE_SETUP } else { PLACE_HERE_SPARE }, Some(r), by)
+                    }
+                } else if s.status == "deleting" {
+                    (PLACE_DELETING, None, "")
+                } else if s.daal_marked || !s.daal_uses.is_empty() || s.derived_name {
+                    (PLACE_DAAL_ELSEWHERE, None, "")
+                } else {
+                    (PLACE_NOT_DAAL, None, "")
+                };
+            let mut can_delete = matches!(place, PLACE_SPARE | PLACE_DAAL_ELSEWHERE | PLACE_NOT_DAAL);
+            let mut can_pick = matches!(
+                place,
+                PLACE_THIS_SETUP
+                    | PLACE_HERE
+                    | PLACE_SPARE
+                    | PLACE_DAAL_ELSEWHERE
+                    | PLACE_NOT_DAAL
+                    | PLACE_UNKNOWN
+            );
+            if s.delete_protected || !complete || busy {
+                can_delete = false;
+            }
+            if s.rebuild_protected || vultr {
+                can_pick = false;
+            }
+            let fresh_blocked = if place != PLACE_HERE {
+                ""
+            } else if match_by == "address" {
+                "address"
+            } else if relay.map(status) != Some("provisioned") {
+                "status"
+            } else if relay.and_then(|r| rows.get(&r)).is_some_and(|f| f.has_extras) {
+                "extras"
+            } else {
+                ""
+            };
+            ServerRow {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                status: s.status.clone(),
+                server_type: s.server_type.clone(),
+                location: s.location.clone(),
+                public_ip: s.public_ip.clone(),
+                public_ipv6: s.public_ipv6.clone(),
+                created_unix: unix_of(&s.created),
+                place: place.into(),
+                relay_id: relay,
+                relay_name: relay
+                    .and_then(|r| rows.get(&r))
+                    .map(|f| f.nickname.clone())
+                    .unwrap_or_default(),
+                match_by: match_by.into(),
+                monthly_cents: s.monthly_cents,
+                saves_cents: s.saves_cents,
+                price_known: s.price_known,
+                price_parts: s.price_parts.clone(),
+                delete_protected: s.delete_protected,
+                can_delete,
+                can_pick,
+                fresh_blocked: fresh_blocked.into(),
+                floating_ip_ids: s.floating_ip_ids.clone(),
+                volume_ids: s.volume_ids.clone(),
+                primary_ip_left_risk: !s.primary_ipv4_id.trim().is_empty()
+                    && !s.primary_ipv4_auto_delete,
+            }
+        })
+        .collect()
+}
+
+/// The paid things attached to nothing, placed. Never deletable here;
+/// a Daal-proven orphan floating IP is marked afterwards from the
+/// account check.
+pub fn classify_leftovers(leftovers: &[ListedLeftoverRow], claims: &LocalClaims) -> Vec<LeftoverRow> {
+    leftovers
+        .iter()
+        .map(|l| {
+            let here = claims.fips_here.contains(l.id.trim())
+                || (!l.address.trim().is_empty() && claims.by_ip.contains_key(l.address.trim()));
+            let place = if here {
+                PLACE_HERE
+            } else if l.daal_marked {
+                PLACE_DAAL_ELSEWHERE
+            } else {
+                PLACE_NOT_DAAL
+            };
+            LeftoverRow {
+                kind: l.kind.clone(),
+                id: l.id.clone(),
+                name: l.name.clone(),
+                location: l.location.clone(),
+                address: l.address.clone(),
+                size_gb: l.size_gb,
+                created_unix: unix_of(&l.created),
+                place: place.into(),
+                addon: false,
+                monthly_cents: l.monthly_cents,
+                price_known: l.price_known,
+                can_delete: false,
+                item_kind: String::new(),
+            }
+        })
+        .collect()
+}
+
+/// Per account (§5.2 Totals). Addon leftovers are a relay's cost
+/// already. A price that is unknown, or known only in part, counts in
+/// `*_unknown`; its known part is still added.
+pub fn totals(currency: &str, servers: &[ServerRow], leftovers: &[LeftoverRow]) -> Totals {
+    let mut t = Totals {
+        currency: currency.into(),
+        ..Default::default()
+    };
+    let mut add = |cents: Option<i64>, known: bool, not_here: bool| {
+        t.all_cents += cents.unwrap_or(0);
+        let unknown = cents.is_none() || !known;
+        if unknown {
+            t.all_unknown += 1;
+        }
+        if not_here {
+            t.not_here_count += 1;
+            t.not_here_cents += cents.unwrap_or(0);
+            if unknown {
+                t.not_here_unknown += 1;
+            }
+        }
+    };
+    for s in servers {
+        add(s.monthly_cents, s.price_known, is_not_here(&s.place));
+    }
+    for l in leftovers.iter().filter(|l| !l.addon) {
+        add(l.monthly_cents, l.price_known, false);
+    }
+    t
+}
+
+/// sha256 hex of the sorted `"{provider}:{id}"` of every server not on
+/// this phone, or "" when any account is incomplete, errored or has an
+/// old helper, or there is no account.
+pub fn not_here_sig(accounts: &[ServersAccount]) -> String {
+    if accounts.is_empty()
+        || accounts
+            .iter()
+            .any(|a| !(a.complete && a.servers_listed && a.error_code.is_empty()))
+    {
+        return String::new();
+    }
+    let ids: BTreeSet<String> = accounts
+        .iter()
+        .flat_map(|a| {
+            a.servers
+                .iter()
+                .filter(|s| is_not_here(&s.place))
+                .map(move |s| format!("{}:{}", a.provider, s.id.trim()))
+        })
+        .collect();
+    let joined = ids.into_iter().collect::<Vec<_>>().join("\n");
+    hex::encode(Sha256::digest(joined.as_bytes()))
+}
+
+// --------------------------------------------------------------------
+// Reading the accounts
+// --------------------------------------------------------------------
+
+/// The error words of a failed read.
+fn failure_code(e: &BridgeError) -> &'static str {
+    match classify_failure(e) {
+        "offline" => "offline",
+        "token_rejected" => "token_rejected",
+        "unsupported_provider" => "cannot_list",
+        _ => "failed",
+    }
+}
+
+fn default_currency(provider: &str) -> &'static str {
+    if provider == "vultr" {
+        "USD"
+    } else {
+        "EUR"
+    }
+}
+
+/// Nothing on this account may be deleted from the page.
+fn block_deletes(a: &mut ServersAccount) {
+    a.servers.iter_mut().for_each(|s| s.can_delete = false);
+    a.leftovers.iter_mut().for_each(|l| l.can_delete = false);
+    a.free_leftovers.iter_mut().for_each(|i| i.can_delete = false);
+}
+
+/// One account, read and placed. Errors of the read go into the row;
+/// only local failures (database, staging) are `Err`.
+fn read_account(ctx: &WizardCtx, rows: &[OperatorRow], acc: &AccountToken) -> Result<ServersAccount> {
+    let provider = acc.provider.as_str();
+    let mut out = ServersAccount {
+        account_key: acc.account_key.clone(),
+        provider: provider.into(),
+        source: acc.source.clone(),
+        relay_ids: acc.relay_ids.clone(),
+        currency: default_currency(provider).into(),
+        ..Default::default()
+    };
+    if !can_list(provider) {
+        out.error_code = "cannot_list".into();
+        return Ok(out);
+    }
+    let claims = local_claims(ctx, provider, None)?;
+    let facts = rows_by_id(ctx, rows, provider)?;
+    out.busy = rows_busy(ctx, &claims);
+    let (bodies, index_to_row) = records_for_provider(ctx, rows, provider);
+    let staged = StagedRecords::stage(ctx, &format!("servers-{}", key_tag(&acc.account_key)), &bodies)?;
+    let res = ctx.cli.run_account_audit(provider, acc.token.as_str(), &staged.paths, true);
+    drop(staged);
+    let mut report = match res {
+        Ok(r) => r,
+        Err(e) => {
+            out.error_code = failure_code(&e).into();
+            out.error_detail = e.to_string();
+            return Ok(out);
+        }
+    };
+    if !report.servers_listed {
+        // An old helper: the names from `list-servers`, no prices, no
+        // deletes (S5).
+        out.details.push("deploy_too_old".into());
+        match ctx.cli.run_list_servers(provider, acc.token.as_str()) {
+            Ok(list) => {
+                report.servers = list.into_iter().map(listed_from_existing).collect();
+                report.leftovers.clear();
+            }
+            Err(e) => {
+                out.error_code = failure_code(&e).into();
+                out.error_detail = e.to_string();
+                return Ok(out);
+            }
+        }
+    }
+    out.complete = report.server_list_complete;
+    out.servers_listed = report.servers_listed;
+    out.leftovers_complete = report.servers_listed && report.leftovers_complete;
+    out.pricing_complete = report.servers_listed && report.pricing_complete;
+    if !report.currency.is_empty() {
+        out.currency = report.currency.clone();
+    }
+    out.details.extend(report.warnings.iter().cloned());
+    out.servers = classify(&report, &claims, &index_to_row, &facts, None, out.busy);
+    out.leftovers = classify_leftovers(&report.leftovers, &claims);
+
+    // Daal's free leftovers and proven orphan floating IPs, judged by
+    // the account check on the same report. Servers come only from the
+    // server list.
+    let status_of: HashMap<i64, String> = rows.iter().map(|r| (r.id, r.status.clone())).collect();
+    let mut items = account_items(&report, &index_to_row, &status_of);
+    mark_addon_items(ctx, &mut items);
+    for it in items {
+        match it.kind.as_str() {
+            "server" => {}
+            "floating-ip" => match out.leftovers.iter_mut().find(|l| l.id == it.id) {
+                Some(l) => {
+                    l.addon |= !it.addon.is_empty();
+                    if it.can_delete {
+                        l.can_delete = true;
+                        l.item_kind = it.kind.clone();
+                    }
+                }
+                // Attached to something: not a leftover. Kept visible
+                // only when the check offers it.
+                None if it.can_delete => out.free_leftovers.push(it),
+                None => {}
+            },
+            _ => out.free_leftovers.push(it),
+        }
+    }
+    if out.busy {
+        out.details.push("a change is running".into());
+    }
+    if provider == "hetzner" {
+        out.details.push("a Hetzner key sees one project".into());
+    }
+    if !out.complete || !out.servers_listed || out.busy {
+        block_deletes(&mut out);
+    }
+    Ok(out)
+}
+
+/// Accounts of one provider that are one account opened by two keys:
+/// their server ids intersect (Hetzner and Vultr ids are global), or,
+/// when neither has a server, their floating-IP ids do.
+fn same_account(a: &ServersAccount, b: &ServersAccount) -> bool {
+    if a.provider != b.provider || !a.error_code.is_empty() || !b.error_code.is_empty() {
+        return false;
+    }
+    let ids = |x: &ServersAccount| -> HashSet<String> { x.servers.iter().map(|s| s.id.clone()).collect() };
+    if !a.servers.is_empty() || !b.servers.is_empty() {
+        return !ids(a).is_disjoint(&ids(b));
+    }
+    let fips = |x: &ServersAccount| -> HashSet<String> {
+        x.leftovers.iter().filter(|l| l.kind == "floating-ip").map(|l| l.id.clone()).collect()
+    };
+    !fips(a).is_disjoint(&fips(b))
+}
+
+fn min_relay(a: &ServersAccount) -> i64 {
+    a.relay_ids.first().copied().unwrap_or(i64::MAX)
+}
+
+/// Fold `b` into `a`. The Accounts-page key wins, else the lowest relay.
+fn merge_into(a: &mut ServersAccount, mut b: ServersAccount) {
+    let b_wins = b.source == SOURCE_ACCOUNTS_PAGE && a.source != SOURCE_ACCOUNTS_PAGE
+        || (a.source == b.source && min_relay(&b) < min_relay(a));
+    if b_wins {
+        std::mem::swap(a, &mut b);
+    }
+    let a_ids: BTreeSet<&str> = a.servers.iter().map(|s| s.id.as_str()).collect();
+    let b_ids: BTreeSet<&str> = b.servers.iter().map(|s| s.id.as_str()).collect();
+    let differ = a_ids != b_ids;
+    a.relay_ids.extend(b.relay_ids);
+    a.relay_ids.sort_unstable();
+    a.relay_ids.dedup();
+    for s in b.servers {
+        if !a.servers.iter().any(|x| x.id == s.id) {
+            a.servers.push(s);
+        }
+    }
+    for l in b.leftovers {
+        if !a.leftovers.iter().any(|x| x.id == l.id && x.kind == l.kind) {
+            a.leftovers.push(l);
+        }
+    }
+    for i in b.free_leftovers {
+        if !a.free_leftovers.iter().any(|x| x.id == i.id && x.kind == i.kind) {
+            a.free_leftovers.push(i);
+        }
+    }
+    a.complete &= b.complete;
+    a.servers_listed &= b.servers_listed;
+    a.leftovers_complete &= b.leftovers_complete;
+    a.pricing_complete &= b.pricing_complete;
+    a.busy |= b.busy;
+    for d in b.details {
+        if !a.details.contains(&d) {
+            a.details.push(d);
+        }
+    }
+    a.details.push("two keys open this account".into());
+    if differ {
+        a.details.push("the two keys see different servers".into());
+    }
+    if !a.complete || !a.servers_listed || a.busy {
+        block_deletes(a);
+    }
+}
+
+/// Merge every pair of accounts that are one account (§5.2 Merge).
+pub(crate) fn merge_accounts(mut accts: Vec<ServersAccount>) -> Vec<ServersAccount> {
+    'again: loop {
+        for i in 0..accts.len() {
+            for j in (i + 1)..accts.len() {
+                if same_account(&accts[i], &accts[j]) {
+                    let b = accts.remove(j);
+                    merge_into(&mut accts[i], b);
+                    continue 'again;
+                }
+            }
+        }
+        break;
+    }
+    accts.sort_by(|a, b| a.account_key.cmp(&b.account_key));
+    accts
+}
+
+/// `wizard_servers_overview`: every server on every hosting account
+/// this phone holds a key for. Read-only, no locks taken.
+pub fn servers_overview(ctx: &WizardCtx) -> Result<ServersOverview> {
+    let accounts = gather_accounts(ctx)?;
+    let rows = ctx.db.list()?;
+    let mut read = Vec::with_capacity(accounts.len());
+    for acc in &accounts {
+        read.push(read_account(ctx, &rows, acc)?);
+    }
+    let mut accounts = merge_accounts(read);
+    for a in &mut accounts {
+        a.totals = totals(&a.currency, &a.servers, &a.leftovers);
+    }
+    let not_here_sig = not_here_sig(&accounts);
+    Ok(ServersOverview {
+        accounts,
+        checked_at_unix: (ctx.clock)(),
+        not_here_sig,
+    })
+}
+
+/// `wizard_list_existing_servers`: every server on this draft's hosting
+/// account, each with its place (PB-26: labelled, not hidden). Uses only
+/// the draft's own key. Errors propagate: an empty list is never what a
+/// failed read says.
+pub fn list_existing_servers(ctx: &WizardCtx, operator_id: i64) -> Result<ExistingServers> {
+    let row = ctx.db.get(operator_id)?;
+    let provider = row_provider(&row);
+    let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
+    let claims = local_claims(ctx, &provider, Some(operator_id))?;
+    let rows = ctx.db.list()?;
+    let facts = rows_by_id(ctx, &rows, &provider)?;
+    let busy = rows_busy(ctx, &claims);
+    let (bodies, index_to_row) = records_for_provider(ctx, &rows, &provider);
+    let mut report = if can_list(&provider) {
+        let staged = StagedRecords::stage(ctx, &format!("wizard-{operator_id}"), &bodies)?;
+        let res = ctx.cli.run_account_audit(&provider, token.as_str(), &staged.paths, true);
+        drop(staged);
+        res.map_err(|e| WizardError::Pricing(e.to_string()))?
+    } else {
+        AccountAuditReport {
+            provider: provider.clone(),
+            server_list_complete: true,
+            ..Default::default()
+        }
+    };
+    if report.provider.is_empty() {
+        report.provider = provider.clone();
+    }
+    if !report.servers_listed {
+        report.servers = ctx
+            .cli
+            .run_list_servers(&provider, token.as_str())
+            .map_err(|e| WizardError::Pricing(e.to_string()))?
+            .into_iter()
+            .map(listed_from_existing)
+            .collect();
+    }
+    let servers = classify(&report, &claims, &index_to_row, &facts, Some(operator_id), busy);
+    Ok(ExistingServers {
+        reuse_supported: provider == "hetzner",
+        complete: report.server_list_complete,
+        servers,
+    })
+}
+
+/// The relay on this phone that uses server `server_id`, if any: by its
+/// record, its setup journal, or (when a record names an address) the
+/// address the hosting company lists for that server. The draft itself
+/// is never "another relay". A failed address lookup is an error: this
+/// guards a wipe.
+pub(crate) fn server_used_here(
+    ctx: &WizardCtx,
+    draft_op: i64,
+    provider: &str,
+    token: &str,
+    server_id: &str,
+) -> Result<Option<i64>> {
+    let claims = local_claims(ctx, provider, Some(draft_op))?;
+    if let Some(&r) = claims
+        .by_record_id
+        .get(server_id)
+        .or_else(|| claims.by_journal_id.get(server_id))
+    {
+        return Ok(Some(r));
+    }
+    if claims.by_ip.is_empty() {
+        return Ok(None);
+    }
+    let list = ctx
+        .cli
+        .run_list_servers(provider, token)
+        .map_err(|e| WizardError::Pricing(e.to_string()))?;
+    Ok(list
+        .iter()
+        .find(|s| s.id.trim() == server_id)
+        .map(|s| s.public_ip.trim())
+        .filter(|ip| !ip.is_empty())
+        .and_then(|ip| claims.by_ip.get(ip).copied()))
+}
+
+#[cfg(test)]
+#[path = "servers_tests.rs"]
+mod tests;
