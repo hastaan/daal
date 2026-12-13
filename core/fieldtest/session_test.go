@@ -778,6 +778,86 @@ func TestStart_SeedsPhoneFactsOnSameNetwork(t *testing.T) {
 	}
 }
 
+const phoneNetCell = `{"kind":"net","type":"cellular","validated":true,"metered":true,"roaming":false,"captive":false,"ipv6":true,"sim_mccmnc":"43211","sim_operator":"MCI","net_operator":"MCI","dns":["10.0.0.1"],"private_dns":"opportunistic"}`
+
+func phoneEvent(t *testing.T, r *rig, s *Session, raw string) {
+	t.Helper()
+	e, err := ParseEvent([]byte(raw), r.clk.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Event(e)
+	r.sync()
+}
+
+// TestHostFacts_NetworkChangeNeverTakesTheOldNetworksPhoneFacts: inside
+// a session, a new network starts with no phone facts (or the newest
+// kept row of that same network), never the facts of the one before.
+func TestHostFacts_NetworkChangeNeverTakesTheOldNetworksPhoneFacts(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetWiFi)
+
+	r.clk.add(time.Minute)
+	s.HostFacts("cellular", &yes, &yes, "idB")
+	r.sync()
+	n := newestNet(t, s)
+	if n.NetRef != NetRef("idB") || n.Kind != "cellular" || len(n.DNSServers) != 0 || n.PrivateDNS != "unknown" {
+		t.Fatalf("new network took the old one's phone facts: %+v", n)
+	}
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetCell)
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idB") || len(n.DNSServers) != 1 || n.DNSServers[0] != "10.0.0.1" {
+		t.Fatalf("phone facts not filed under the new network: %+v", n)
+	}
+
+	// Back on A: its own kept facts, not B's.
+	r.clk.add(time.Minute)
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idA") || len(n.DNSServers) != 1 || n.DNSServers[0] != "192.168.1.1" || n.PrivateDNS != "off" {
+		t.Fatalf("back on A: %+v", n)
+	}
+}
+
+// TestHostFacts_PhoneFactsJustAheadOfAChangeAreTheNewNetworks: Android
+// tells the two sides of one change separately; a `net` event that came
+// just before the engine's new network is that network's.
+func TestHostFacts_PhoneFactsJustAheadOfAChangeAreTheNewNetworks(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetWiFi)
+
+	r.clk.add(time.Minute)
+	phoneEvent(t, r, s, phoneNetCell) // the phone side first
+	r.clk.add(time.Second)
+	s.HostFacts("cellular", &yes, &yes, "idB")
+	r.sync()
+	n := newestNet(t, s)
+	if n.NetRef != NetRef("idB") || len(n.DNSServers) != 1 || n.DNSServers[0] != "10.0.0.1" {
+		t.Fatalf("facts that came just ahead were lost: %+v", n)
+	}
+
+	// Long after the last event, a change takes nothing.
+	r.clk.add(time.Minute)
+	s.HostFacts("wifi", &yes, &no, "idC")
+	r.sync()
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idC") || len(n.DNSServers) != 0 || n.PrivateDNS != "unknown" {
+		t.Fatalf("idC: %+v", n)
+	}
+}
+
 func TestBundle_DenySetAndSecretsNeverInAReport(t *testing.T) {
 	r := newRig(t)
 	r.host.deny = []string{"relay-a.example", "203.0.113.9"}

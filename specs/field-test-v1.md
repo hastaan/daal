@@ -446,10 +446,19 @@ most N; `word` = closed vocabulary from the named Go enum, `[a-z0-9_:#.-]`
 `public_ip`/`colo`/`loc` are set only on `src: trace` rows, from the
 Cloudflare trace the network test's B7/B8 already fetch (§3.9).
 A host row keeps the phone's facts (the `net` event, §11.3: operators,
-roaming, DNS, private DNS, IPv6, captive) of the row before it. A new
-session (a hand-over, a resume, an engine start) begins with none; its
-first host row takes them from the newest kept host row only when the
-`net_ref` is the same, so they never carry over to another network.
+roaming, DNS, private DNS, IPv6, captive) of the row before it while the
+`net_ref` stays the same. On another network (or in a new session: a
+hand-over, a resume, an engine start) it takes them from the newest kept
+host row with that `net_ref`, else it has none (`private_dns` unknown, no
+DNS servers) until the phone's next `net` event. Two exceptions, both
+because Android tells the phone side and the engine side of one change
+separately and either can come first: a `net` event that came after the
+last host row and at most 5 s before the change is taken as the new
+network's (its own row stays under the old `net_ref`); and a `net` event
+that came before the engine named any network is filed under the
+`net_ref` of the empty id, and the first host row takes its facts. A new
+session starts with a host row for the network the engine already knows,
+when it knows one.
 
 **Pass** (one connect pass; recorded at pass END, including a pass with
 no candidate — the `connect_auto.go` path that sets `a.tried = left`
