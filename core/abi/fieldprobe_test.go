@@ -277,6 +277,64 @@ func TestFieldProbe_RunSealOpenDiscard(t *testing.T) {
 	}
 }
 
+// fpRunReport runs one network test to its end and opens the sealed
+// report.
+func fpRunReport(t *testing.T, r *fpRig) *fieldreport.Report {
+	t.Helper()
+	if m := fpStart(t, fpOK); m["started"] != true {
+		t.Fatalf("start: %v", m)
+	}
+	if st := fpWait(t); st["state"] != FieldProbeDone {
+		t.Fatalf("after the run: %v", st)
+	}
+	body, err := FieldProbeSeal(`{"transient":true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sealed struct {
+		Sealed bool   `json:"sealed"`
+		Path   string `json:"path"`
+	}
+	_ = json.Unmarshal([]byte(body), &sealed)
+	if !sealed.Sealed {
+		t.Fatalf("seal: %s", body)
+	}
+	raw, err := os.ReadFile(sealed.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := fieldreport.Open(raw, r.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+// TestFieldProbe_NetFactsInReport: the host's facts reach report.net;
+// facts not yet seen are "unknown" all through, never validated "no".
+func TestFieldProbe_NetFactsInReport(t *testing.T) {
+	t.Run("not seen", func(t *testing.T) {
+		r := newFieldProbeRig(t, true)
+		n := fpRunReport(t, r).Net
+		if n.Kind != "unknown" || n.Validated != "unknown" || n.Metered != "unknown" {
+			t.Fatalf("no facts: %+v", n)
+		}
+	})
+	t.Run("wifi", func(t *testing.T) {
+		r := newFieldProbeRig(t, true)
+		if _, err := NetworkFacts(NetKindWiFi, "home", 1, 0); err != nil {
+			t.Fatal(err)
+		}
+		rep := fpRunReport(t, r)
+		if n := rep.Net; n.Kind != "wifi" || n.Validated != "yes" || n.Metered != "no" {
+			t.Fatalf("wifi facts: %+v", n)
+		}
+		if rep.Run.AbortReason != "" {
+			t.Fatalf("aborted: %q", rep.Run.AbortReason)
+		}
+	})
+}
+
 func TestFieldProbe_ShutdownStopsTheRun(t *testing.T) {
 	newFieldProbeRig(t, true)
 	globalFieldProbe.mu.Lock()
