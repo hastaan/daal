@@ -39,7 +39,7 @@ So: an earlier editor followed a rule that turned every "Tap X" into «روی X 
 | app | برنامه |
 | server | سرور |
 | hosting company | شرکت میزبانی |
-| access key (hosting) | کلید دسترسی |
+| access key / API token (hosting, GitHub, Cloudflare) | توکن (S3/R2 «Access Key ID» fields keep their own names) |
 | backup | نسخهٔ پشتیبان (short label: «پشتیبان») |
 | recovery words | کلمه‌های بازیابی |
 | route | راه |

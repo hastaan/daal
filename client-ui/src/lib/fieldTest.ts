@@ -106,11 +106,16 @@ const HOUR_MS = 3_600_000;
  *  "13:30" up to 59 minutes early. */
 export function queueText(t: (k: string) => string, locale: Locale, st: FieldTestStatus): string {
     const n = locale === 'fa' ? toFaDigits(String(st.queued)) : String(st.queued);
+    // Nothing waiting has its own sentence: "0 waiting" reads as a count,
+    // and in Persian «۰ گزارش در صف» is not how an app says it.
+    const zero = st.queued === 0 ? '.zero' : '';
     const at = st.lastSent ? new Date(Date.parse(st.lastSent)) : null;
-    if (!at || Number.isNaN(at.getTime())) return t('ft.queue.none').replace('{n}', n);
+    if (!at || Number.isNaN(at.getTime())) return t(`ft.queue.none${zero}`).replace('{n}', n);
     const end = new Date(at.getTime() + HOUR_MS);
-    const time = `${formatDate(locale, at, 'dayTime')}–${formatTime(locale, end)}`;
-    return t('ft.queue').replace('{n}', n).replace('{time}', time);
+    // The hour window: "9:00–10:00" in English, «۹:۰۰ تا ۱۰:۰۰» in Persian.
+    const dash = locale === 'fa' ? ' تا ' : '–';
+    const time = `${formatDate(locale, at, 'dayTime')}${dash}${formatTime(locale, end)}`;
+    return t(`ft.queue${zero}`).replace('{n}', n).replace('{time}', time);
 }
 
 /** `t` with the "Copy a report" label of a sheet this page does not draw

@@ -17,7 +17,3 @@ none now; do not add one without the owner's say.
 
 - docs/pilot/recipient-fa.md, «تنظیم باتری», the Samsung line: the Persian names for Unrestricted, Background usage limits, Never sleeping apps, Sleeping apps and Deep sleeping apps. They are Samsung One UI's own menu labels and nothing in the repo shows them, so they can only be confirmed on a Samsung phone set to Persian (phone-checklist, "The battery setting", step 5). A guess would send family members looking for a menu that does not exist.
 - home.always_on.more: the quoted Android labels «VPN همیشه روشن» and «مسدود کردن اتصال‌های بدون VPN». They are AOSP's Persian as far as anyone here knows, but Samsung One UI may word them differently. Check them on a Persian-language phone before the family sees them. The same check covers home.always_on.line («دال همیشه روشن بماند؟»), which leans on «همیشه روشن» as the setting's name.
-
-## Wording the code builds
-
-- ft.queue / ft.queue.none (Status → Details, test mode only): queueText in client-ui/src/lib/fieldTest.ts joins the hour window with «–», where a native writer would put «تا», and it fills {n}=0 into the sentence, which then reads «۰ گزارش در صف». A native app says «گزارشی در صف نیست», which needs a separate zero-count key. The colon added to ft.queue fixes only the double comma.

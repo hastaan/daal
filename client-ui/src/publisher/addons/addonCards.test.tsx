@@ -342,7 +342,7 @@ describe('the strings', () => {
         expect(FA['pub.addons.standby.title']).toContain('آدرس');
         expect(FA['pub.addons.try_again']).toBe('تلاش دوباره');
         expect(FA['pub.addons.close']).toBe('بستن');
-        expect(FA['pub.accounts.cf.key']).toBe('کلید دسترسی');
+        expect(FA['pub.accounts.cf.key']).toBe('توکن');
         expect(FA['pub.addons.title']).toBe('محافظت بیشتر');
         expect(FA['pub.accounts.title']).toBe('حساب‌ها');
         expect(FA['pub.accounts.connected']).toBe('✓ وصل است');

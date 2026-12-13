@@ -103,6 +103,8 @@
     "ft.report": "Copy a report only the publisher can read",
     "ft.queue": "{n} waiting, last sent {time}",
     "ft.queue.none": "{n} waiting, none sent yet",
+    "ft.queue.zero": "None waiting, last sent {time}",
+    "ft.queue.none.zero": "None waiting, none sent yet",
     "ft.nettest.queued": "Test mode also tries to send this to the publisher.",
     "status.overall.good": "Good",
     "status.overall.mixed": "Some ways are weak",
