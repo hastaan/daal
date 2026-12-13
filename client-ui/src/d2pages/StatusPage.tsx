@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useContract } from '../contract/ContractProvider';
 import type {
+    AutoTried,
     BootstrapStatus,
     ProbeResult,
     RouteDisplayRow,
@@ -72,18 +73,45 @@ export function wayName(t: (k: string) => string, r: RouteDisplayRow | undefined
     return parts.length ? parts.join(sep()) : undefined;
 }
 
+/** The ways the last automatic connect TRIED and that did not carry,
+ *  while that failed pass is still the latest thing that happened
+ *  (`autoFailure`). A way that was not tried (refused, cancelled) is not
+ *  in it: it did not fail. */
+export function failedNow(failure: { tried: AutoTried[] } | undefined): Set<string> {
+    const out = new Set<string>();
+    for (const x of failure?.tried ?? []) {
+        if (x.result === 'not_carrying' || x.result === 'start_failed') out.add(x.routeId);
+    }
+    return out;
+}
+
 /** The summary's rollup of per-way health. Only MEASURED ways count:
  *  a way nobody has tried is not a failure, and averaging it in would
- *  turn silence into a verdict. */
-export function healthRollup(rows: StatusPagePayload['routeHealth'] | undefined) {
+ *  turn silence into a verdict.
+ *
+ *  `failed`: the ways the last pass tried and that did not carry
+ *  (`failedNow`). Each counts as not working, whatever its stored
+ *  health says — and the average is not drawn at all. When NOTHING
+ *  answered in a pass the engine forgives every way (the network was
+ *  down, not the ways: core/abi/connect_auto.go autoSettleLocked), so
+ *  their health stays where it was, often 100%. "Ways that work 5 of 6"
+ *  and "Average health 100%" under "Couldn't connect" were the stored
+ *  numbers, not what just happened (field-test walk 2026-12-13). The
+ *  engine's scoring is untouched; only what this page claims is. */
+export function healthRollup(
+    rows: StatusPagePayload['routeHealth'] | undefined,
+    failed: ReadonlySet<string> = new Set(),
+) {
     const all = rows ?? [];
-    const measured = all.filter((r) => typeof r.pct === 'number');
-    const ok = measured.filter((r) => r.severity === 'ok').length;
-    const warn = measured.filter((r) => r.severity === 'warn').length;
-    const bad = measured.filter((r) => r.severity === 'bad').length;
+    const measured = all.filter((r) => typeof r.pct === 'number' || failed.has(r.routeId));
+    const sev = (r: (typeof all)[number]) => (failed.has(r.routeId) ? 'bad' : r.severity);
+    const ok = measured.filter((r) => sev(r) === 'ok').length;
+    const warn = measured.filter((r) => sev(r) === 'warn').length;
+    const bad = measured.filter((r) => sev(r) === 'bad').length;
+    const withPct = measured.filter((r) => typeof r.pct === 'number');
     const avg =
-        measured.length > 0
-            ? Math.round(measured.reduce((s, r) => s + (r.pct ?? 0), 0) / measured.length)
+        withPct.length > 0 && !all.some((r) => failed.has(r.routeId))
+            ? Math.round(withPct.reduce((s, r) => s + (r.pct ?? 0), 0) / withPct.length)
             : null;
     return { total: all.length, measured: measured.length, ok, warn, bad, avg };
 }
@@ -138,8 +166,9 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     const conn = payload?.connection;
     const connState = conn?.state;
     const using = connState === 'connected' ? wayName(t, conn?.activeRoute) : undefined;
-    const h = healthRollup(payload?.routeHealth);
     const failure = autoFailure(conn);
+    const failed = failedNow(failure);
+    const h = healthRollup(payload?.routeHealth, failed);
     const noInternet = !online || failure?.verdict === 'network_down';
     const num = (n: number) => (locale === 'fa' ? toFaDigits(String(n)) : String(n));
     // Persian writes the percent sign after the digits as ٪.
@@ -306,9 +335,16 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
                                 {t('status.acc.routes')}
                             </div>
                             {payload!.routeHealth.map((r) => {
-                                const st = r.severity === 'ok' ? 'ok' : r.severity === 'warn' ? 'warn' : r.severity === 'bad' ? 'bad' : 'none';
-                                const right =
-                                    typeof r.pct === 'number' ? pct(r.pct) : gradeText(t, r.measured);
+                                // Tried in the failed pass just now: that is
+                                // how it did, not its stored health.
+                                const now = failed.has(r.routeId);
+                                const sev = now ? 'bad' : r.severity;
+                                const st = sev === 'ok' ? 'ok' : sev === 'warn' ? 'warn' : sev === 'bad' ? 'bad' : 'none';
+                                const right = now
+                                    ? t('status.badge.failed')
+                                    : typeof r.pct === 'number'
+                                        ? pct(r.pct)
+                                        : gradeText(t, r.measured);
                                 return (
                                     <div
                                         key={r.routeId}
