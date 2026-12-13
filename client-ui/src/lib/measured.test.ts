@@ -20,6 +20,7 @@ import {
     parseMeasured,
     rowForThisNetwork,
     rowGradeSuffix,
+    silentHere,
     worksHere,
 } from './measured';
 import {
@@ -150,9 +151,29 @@ describe('the grade in plain words', () => {
     it('nothing is said when the engine said nothing', () => {
         expect(gradeKey(undefined)).toBeUndefined();
     });
+    it('wave 11 walk: tried here, no answer, never carried here reads "No answer here last time", grey', () => {
+        // The engine's silent mark on a route with no carry and no failure
+        // here: a forgiven silence, not "not tried" and not a failure.
+        const silent = m('unknown', { lastFailed: true });
+        expect(silentHere(silent)).toBe(true);
+        expect(gradeKey(silent)).toBe('measure.grade.no_answer');
+        expect(t(gradeKey(silent)!)).toBe('No answer here last time');
+        expect(gradeState(silent)).toBe('none');
+        expect(worksHere(silent)).toBe(false);
+        expect(lapsedHere(silent)).toBe(false);
+        // Plain unknown is still "Not tried here yet"; a lapsed way is still "Worked before".
+        expect(silentHere(m('unknown'))).toBe(false);
+        expect(gradeKey(m('unknown'))).toBe('measure.grade.unknown');
+        expect(silentHere(m('good', { lastFailed: true }))).toBe(false);
+        expect(gradeKey(m('good', { lastFailed: true }))).toBe('files.state.proven');
+        expect(silentHere(m('failing', { lastFailed: true }))).toBe(false);
+        // A kind with such a way was tried here, and it did not work.
+        expect(familyHere([way('a', { measured: silent }), way('b', { measured: m('unknown') })])).toEqual({ worked: 0, tried: 1 });
+        expect(familyHere([way('a', { measured: silent }), way('b', { measured: m('good') })])).toEqual({ worked: 1, tried: 2 });
+    });
     it('the phrases carry no number, no code and no kind of connection, in either language', () => {
         const keys = Object.keys(EN).filter((k) => /^measure\.(grade|connected)\./.test(k));
-        expect(keys.length).toBe(9);
+        expect(keys.length).toBe(10);
         for (const k of keys) {
             expect(EN[k], k).not.toMatch(/[0-9]/);
             expect(EN[k], k).not.toMatch(ENGINE_WORDS);

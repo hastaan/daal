@@ -816,6 +816,11 @@ describe('D3 health check', () => {
         expect(healthFailure(t, 'E_DEPLOY_TOO_OLD: no relay-health').message).toBe(EN['pub.fail.deploy_too_old']);
         expect(healthFailure(t, 'something odd').message).toBe(EN['pub.health.could_not_check']);
         expect(healthFailure(t, 'E_DEPLOY_TOO_OLD: x').detail).toContain('E_DEPLOY_TOO_OLD');
+        // Wave 12: a change ran through the check: no verdict, and not
+        // "could not run" either.
+        const changing = healthFailure(t, 'E_RELAY_CHANGING: a change to this relay ran during the check; nothing was concluded');
+        expect(changing.message).toBe(EN['pub.health.changing']);
+        expect(changing.message).not.toBe(EN['pub.health.could_not_check']);
     });
 
     it('checks relays one after another, and one failure does not stop the next', async () => {

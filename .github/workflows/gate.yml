@@ -15,6 +15,9 @@
 #
 # Two more jobs run only at night (and by hand): the whole rig, and the
 # engine's tests under the race detector. They are too long for a push.
+#
+# One more runs on every event: desktop-shell, the Tauri app crate's own
+# tests, which need GTK/WebKitGTK headers the laptop does not have.
 name: gate
 
 on:
@@ -154,6 +157,54 @@ jobs:
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate
         run: bash tools/hooks/pre-push
+
+  # The desktop shell (client-shell/tauri/src-tauri) is its own cargo
+  # workspace, outside the one `./daal test` covers, and it links GTK and
+  # WebKitGTK, whose headers the build laptop does not have. So its tests
+  # run only here, and this job is deliberately not part of
+  # tools/hooks/pre-push. Since wave 11 the crate builds patched copies of
+  # wry and tao (client-shell/tauri/vendor/*/PATCHES.md, its
+  # [patch.crates-io]): the Android side is checked on the laptop, and this
+  # job is what builds the desktop (Linux GTK) side of those crates.
+  # The second check is the release shape (`tauri build` turns on
+  # custom-protocol, which embeds client-ui/dist). A one-line page stands
+  # in for the UI build: only the Rust is checked here. No secrets; Ubuntu
+  # apt and crates.io only.
+  desktop-shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # Nothing here uses git after the checkout: the token is not kept
+      # where crates' build scripts could read it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e7034d06f556bc56f6786eea364de027532b4da5 # 1.89.0
+        with:
+          toolchain: 1.89.0
+      # Saved also when a test fails, so a red run does not make every
+      # next run build Tauri and WebKitGTK cold again.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: client-shell/tauri/src-tauri
+          cache-on-failure: true
+      # libappindicator (tray) is opened at run time, not linked; no test
+      # needs it, nor librsvg, libxdo or OpenSSL.
+      - name: GTK and WebKitGTK headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Desktop shell tests
+        run: cargo test --locked
+        working-directory: client-shell/tauri/src-tauri
+      # Runs after a failed test step too: the two checks are independent.
+      - name: Desktop shell, release shape (custom-protocol)
+        if: ${{ !cancelled() }}
+        run: |
+          if [[ ! -e ../../../client-ui/dist/index.html ]]; then
+            mkdir -p ../../../client-ui/dist
+            printf '<!doctype html>\n' > ../../../client-ui/dist/index.html
+          fi
+          cargo check --locked --features custom-protocol --lib --bins
+        working-directory: client-shell/tauri/src-tauri
 
   # The whole rig: every censor scenario on all seven families, the
   # pinned-release lifecycle, rotation, the standby, the CDN and Google

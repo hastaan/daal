@@ -2496,7 +2496,7 @@ export const SCENARIOS: Scenario[] = [
             { click: 'btn:add-person' },
             { type: 'css:input', text: 'Khaleh', nth: 0 },
             // Pasted from a chat, with its line breaks and spaces.
-            { type: 'css:input, textarea', text: 'daal1 qm3n 8v2c\n5m3n 8v2c 5m3n 8v2c 5m3n 8v2c 5m3n 8v2c5', nth: 1 },
+            { type: 'css:input, textarea', text: 'daal1 etlt 40k2 l6at ajh7 h2lv 4l46 hm90\naw47 etlt 40k2 l6at ajh7 h2lq 8rah 2x', nth: 1 },
         ],
     }),
     ...pub(

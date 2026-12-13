@@ -714,39 +714,30 @@ func (c *Core) autoSettleLocked(pending []autoCharge, carried bool, lost *autoLo
 	return false
 }
 
-// markSilentLocked: in a pass where nothing answered, each route that
-// has carried on this network gets the silent mark (RouteOutcome.Silent)
-// — so "Works here" is not said of a route whose latest try here got
-// only silence (a deleted relay: REUSED-IP-ALIVE). It is not a failure:
-// the route's grade, counts, cooldown, durable row and place in the
-// connect order all stay as the forgiveness left them. Routes that never
-// carried here are not marked (there is no "works here" to take back).
-// Nothing is marked when the host says there is no network, nor for the
-// network_offline category: that silence is about the device, not about
-// any route. The route the pass was moving away from (`lost`) is left
-// as its own liveness check left it.
+// markSilentLocked: in a pass where nothing answered, each route the
+// pass tried gets the silent mark (RouteOutcome.Silent) — so "Works
+// here" is not said of a route whose latest try here got only silence
+// (a deleted relay: REUSED-IP-ALIVE), and "Not tried here yet" is not
+// said of a route that was tried here (wave 11 walk: a way whose carries
+// were dropped by an endpoint reset, then tried at an address given
+// back). It is not a failure: the route's grade, counts, hours,
+// cooldown, durable row and place in the connect order all stay as the
+// forgiveness left them. Nothing is marked on a network with no memory
+// at all (the first pass there writes nothing), nor when the host says
+// there is no network, nor for the network_offline category: that
+// silence is about the device, not about any route. The route the pass
+// was moving away from (`lost`) is left as its own liveness check left
+// it.
 func (c *Core) markSilentLocked(pending []autoCharge) {
 	if hostFacts().noNetwork() {
 		return
 	}
-	mem := c.routeMemory()
-	if len(mem) == 0 {
+	if len(c.routeMemory()) == 0 {
 		return
-	}
-	carriedHere := func(routeID string) bool {
-		if mem[routeID].Measured().Carried > 0 {
-			return true
-		}
-		for _, vm := range netmem.VariantsOf(mem, routeID) {
-			if vm.Measured().Carried > 0 {
-				return true
-			}
-		}
-		return false
 	}
 	marked := map[string]bool{}
 	for _, p := range pending {
-		if p.cat == diagnostics.NetworkOffline || marked[p.routeID] || !carriedHere(p.routeID) {
+		if p.cat == diagnostics.NetworkOffline || marked[p.routeID] {
 			continue
 		}
 		marked[p.routeID] = true

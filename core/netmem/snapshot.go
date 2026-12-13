@@ -177,7 +177,8 @@ type RouteMemory struct {
 	// FailedSince ignore it on purpose: the connect order after a network
 	// blip is unchanged. Only Measured().LastFailed reads it, so a page
 	// does not say "works here" of a route whose latest try here got
-	// silence (a deleted relay).
+	// silence (a deleted relay), nor "not tried here" of a route that was
+	// tried.
 	SilentSeq uint64 `json:"silent_seq,omitempty"`
 
 	// Measurement (measure.go): the smoothed setup time and how many

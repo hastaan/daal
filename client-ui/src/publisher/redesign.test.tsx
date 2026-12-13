@@ -93,11 +93,16 @@ describe('the send sheet (C7.2a)', () => {
 describe('adding a person (C7.3)', () => {
     it('an address pasted with spaces, capitals or a line break is accepted', async () => {
         const { looksLikeDaalAddress, normalizeDaalAddress } = await import('./PublisherRecipientsPage');
-        const pasted = 'DAAL1 qm3n 8v2k\nx7p4 9w0e rt5y';
-        expect(normalizeDaalAddress(pasted)).toBe('daal1qm3n8v2kx7p49w0ert5y');
+        const pasted = 'DAAL1 ETLT 40k2 l6at ajh7 h2lv 4l46 hm90\naw47 etlt 40k2 l6at ajh7 h2lq 8rah 2x';
+        expect(normalizeDaalAddress(pasted)).toBe('daal1etlt40k2l6atajh7h2lv4l46hm90aw47etlt40k2l6atajh7h2lq8rah2x');
         expect(looksLikeDaalAddress(pasted)).toBe(true);
         expect(looksLikeDaalAddress('hello there')).toBe(false);
         expect(looksLikeDaalAddress('daal1 short')).toBe(false);
+        // Wave 11 walk: one character dropped, or one changed, is caught
+        // under the field, before anything is sent.
+        const good = 'daal1etlt40k2l6atajh7h2lv4l46hm90aw47etlt40k2l6atajh7h2lq8rah2x';
+        expect(looksLikeDaalAddress(good.slice(0, 30) + good.slice(31))).toBe(false);
+        expect(looksLikeDaalAddress(good.slice(0, 30) + 'q' + good.slice(31))).toBe(false);
     });
 
     it('the name comes first and is required; the sheet then offers "Send their file"', () => {

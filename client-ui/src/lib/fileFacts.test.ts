@@ -105,6 +105,16 @@ describe('one way', () => {
         expect(wayState(r, 'idle', NOW)).toBe('good');
         expect(wayState({ ...r, measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0 } }, 'idle', NOW)).toBe('untried');
     });
+    it('wave 11 walk: a way tried here that got no answer is not "Not tried here yet", and not red', () => {
+        const silent = route('s', 'vless-reality', { measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0, lastFailed: true }, healthPct: 100 });
+        const ws = wayState(silent, 'idle', NOW);
+        expect(ws).toBe('no_answer');
+        expect(wayStateKey(ws)).toBe('measure.grade.no_answer');
+        expect(wayGlyph(ws)).toBe('none');
+        expect(scoreTone(100, ws)).toBe('neutral');
+        // Plain unknown stays untried.
+        expect(wayState({ ...silent, measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0 } }, 'idle', NOW)).toBe('untried');
+    });
     it('claims nothing about here without a measured block', () => {
         const bare = route('a', 'naive');
         expect(wayState(bare, 'idle', NOW)).toBe('none');
@@ -115,7 +125,7 @@ describe('one way', () => {
         expect(wayGlyph('proven')).toBe('none');
     });
     it('every state has words in both languages', () => {
-        for (const s of ['in_use', 'checking', 'lost', 'unsupported', 'resting', 'good', 'ok', 'slow', 'failing', 'untried', 'proven'] as const) {
+        for (const s of ['in_use', 'checking', 'lost', 'unsupported', 'resting', 'good', 'ok', 'slow', 'failing', 'untried', 'no_answer', 'proven'] as const) {
             const k = wayStateKey(s)!;
             expect(EN[k], k).toBeTruthy();
             expect(FA[k], k).toBeTruthy();
@@ -161,6 +171,24 @@ describe('one file', () => {
         expect(fileGlyph('lost')).toBe('busy');
         expect(fileOrder('lost')).toBe(fileOrder('checking') + 1);
         expect(fileState(file([good], true), 'g', idle, NOW)).toBe('revoked');
+    });
+    it('wave 11 walk: a file whose ways got no answer here (forgiven) says so, neutral', () => {
+        const silent = route('s', 'vless-reality', { measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0, lastFailed: true } });
+        expect(fileState(file([silent, untried]), null, idle, NOW)).toBe('no_answer');
+        expect(fileState(file([silent]), null, idle, NOW)).toBe('no_answer');
+        expect(fileBadge('no_answer')).toEqual({ key: 'measure.grade.no_answer', tone: 'neutral' });
+        expect(fileGlyph('no_answer')).toBe('none');
+        expect(fileOrder('no_answer')).toBe(fileOrder('untried') - 1);
+        // With a real failure the failing / some_failed rules are unchanged:
+        // the silent way counts with the untried ones, never as failed.
+        expect(fileState(file([fail, silent]), null, idle, NOW)).toBe('some_failed');
+        expect(fileState(file([fail, silent, untried]), null, idle, NOW)).toBe('some_failed');
+        expect(fileState(file([fail]), null, idle, NOW)).toBe('failing');
+        const lapsed = route('l', 'naive', { measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true } });
+        expect(fileState(file([lapsed, silent]), null, idle, NOW)).toBe('proven');
+        expect(fileState(file([silent, good]), null, idle, NOW)).toBe('works');
+        // Plain unknown is still untried.
+        expect(fileState(file([untried]), null, idle, NOW)).toBe('untried');
     });
     it('works here only from a grade on this network', () => {
         expect(fileState(file([good, fail]), null, idle, NOW)).toBe('works');

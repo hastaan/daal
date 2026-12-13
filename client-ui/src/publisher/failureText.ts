@@ -96,6 +96,10 @@ export function failureKey(e: unknown): string {
       return "pub.fail.relay_user_in_list";
     case "E_RELAY_USER_INVALID":
       return "pub.fail.relay_user_invalid";
+    case "E_DAAL_ADDRESS_INVALID":
+      return "pub.recipients.add.bad_address";
+    case "E_RELAY_CHANGING":
+      return "pub.health.changing";
     case "E_RESTORE_UNFINISHED":
       // A restore committed and must finish before anything else.
       return "pub.backup.err.unfinished";
