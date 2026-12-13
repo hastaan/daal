@@ -34,6 +34,25 @@ use crate::staging::PreProvisionRecord;
 /// How long a check stays fresh.
 pub const HEALTH_CACHE_SECS: i64 = 600;
 
+/// How long a check stays fresh when its only failure is Daal's own
+/// management call (people's ways answered, no address problem): a
+/// firewall rule that applied late, a relay still starting, a stalled
+/// mobile link. One minute, not ten, so the next opening of the page
+/// looks again.
+pub const HEALTH_CACHE_MGMT_MISS_SECS: i64 = 60;
+
+/// How long `h` may be served from the cache.
+fn cache_secs(h: &RelayHealth) -> i64 {
+    let mgmt_only_miss = h.management == "no_answer"
+        && h.address_problem.is_empty()
+        && h.ways.iter().any(|w| w.state == "answers");
+    if mgmt_only_miss {
+        HEALTH_CACHE_MGMT_MISS_SECS
+    } else {
+        HEALTH_CACHE_SECS
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct HealthWay {
     pub family: String,
@@ -423,8 +442,9 @@ fn check_once(
     let now = (ctx.clock)();
     if !force {
         let (json, at) = ctx.db.last_health(operator_id)?;
-        if at > 0 && now - at < HEALTH_CACHE_SECS {
-            if let Ok(mut cached) = serde_json::from_str::<RelayHealth>(&json) {
+        // An empty or unreadable saved check is never served.
+        if let Ok(mut cached) = serde_json::from_str::<RelayHealth>(&json) {
+            if at > 0 && now - at < cache_secs(&cached) {
                 cached.from_cache = true;
                 return Ok(Some(cached));
             }
