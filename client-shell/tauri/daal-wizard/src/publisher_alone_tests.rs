@@ -347,6 +347,7 @@ fn audit(complete: bool, known_live: &str, resources: Vec<AuditedResourceRow>) -
             record_index: Some(0),
             ..Default::default()
         }],
+        ..Default::default()
     }
 }
 
@@ -493,6 +494,7 @@ fn account_findings_and_what_may_be_deleted() {
             res("floating-ip", "6", "relay-z", "unclaimed", true),
             res("server", "7", "", "unproven", true),
         ],
+        ..Default::default()
     };
     let items = account_items(&report, &[10, 11], &status);
     let find = |id: &str| items.iter().find(|i| i.id == id).unwrap();

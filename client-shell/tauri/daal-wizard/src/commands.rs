@@ -186,6 +186,10 @@ pub const E_RELAY_STARTING: &str = "E_RELAY_STARTING";
 pub const E_FILE_MISSING: &str = "E_FILE_MISSING";
 /// The setup helper bundled with this app lacks the verb asked for.
 pub const E_DEPLOY_TOO_OLD: &str = "E_DEPLOY_TOO_OLD";
+/// `decommission` / `reprovision` refused (helper exit 8): the record's
+/// server is marked `daal-uses` for ANOTHER relay, which took it over.
+/// Nothing was deleted. The tail starts with the server id.
+pub const E_SERVER_REUSED: &str = "E_SERVER_REUSED";
 /// An address move (L3) failed after the new address landed and was
 /// undone: the relay keeps its old address. The tail is
 /// `<cause> <reason> <leaked>: The address was not changed. <detail>`,
@@ -461,6 +465,9 @@ pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
 /// become `E_HELPER_IP_STALE`, so the UI can re-detect the publisher's
 /// IP and retry once instead of showing a dead end.
 pub(crate) fn map_deploy_err(e: crate::cli_bridge::BridgeError) -> WizardError {
+    if let crate::cli_bridge::BridgeError::ServerReused { server_id } = &e {
+        return coded(E_SERVER_REUSED, format!("{server_id} now runs another relay"));
+    }
     let text = e.to_string();
     if let Some(code) = relay_reach_code(&text) {
         // The helper's "nothing sent" moves up next to the code, so the
@@ -1194,7 +1201,7 @@ pub fn account_audit(
     let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
     let report = ctx
         .cli
-        .run_account_audit(&row.cloud_provider, token.as_str(), &[])
+        .run_account_audit(&row.cloud_provider, token.as_str(), &[], false)
         .map_err(|e| WizardError::Pricing(e.to_string()))?;
     Ok(report)
 }

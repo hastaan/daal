@@ -358,7 +358,7 @@ fn setup_recovery_inner(ctx: &WizardCtx, operator_id: i64) -> Result<SetupRecove
         return Ok(out);
     };
     let staged = StagedRecords::stage(ctx, &format!("recovery-{operator_id}"), &[body])?;
-    let report = ctx.cli.run_account_audit(&provider, token.as_str(), &staged.paths);
+    let report = ctx.cli.run_account_audit(&provider, token.as_str(), &staged.paths, false);
     drop(staged);
     let report = match report {
         Ok(r) => r,
@@ -761,7 +761,7 @@ pub fn account_check(ctx: &WizardCtx) -> Result<AccountCheck> {
             ..Default::default()
         };
         let staged = StagedRecords::stage(ctx, &format!("check-{}", acc.relay_ids[0]), &bodies)?;
-        let res = ctx.cli.run_account_audit(&acc.provider, acc.token.as_str(), &staged.paths);
+        let res = ctx.cli.run_account_audit(&acc.provider, acc.token.as_str(), &staged.paths, false);
         drop(staged);
         match res {
             Ok(report) => {
