@@ -22,6 +22,9 @@
 //
 // Every refusal and every reason a run stopped is one plain line
 // (lib/netTest.ts maps the engine's closed codes to keys).
+//
+// Test mode on a test phone (specs/field-test-v1.md §10.2): the result
+// adds one line, "Also queued for the publisher". Send stays.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnState } from '../contract/D2Contract';
@@ -44,6 +47,7 @@ import { NetTest } from '../lib/netTestCommands';
 import { toFaDigits } from '../lib/i18n';
 import { useDensity } from '../design/DensityProvider';
 import type { NetTestApi } from '../lib/netTestCommands';
+import { useFieldTestStatus } from '../lib/fieldTest';
 
 interface Props {
     t: (k: string) => string;
@@ -88,6 +92,9 @@ function NoLine({ text, testId }: { text: string; testId?: string }) {
 
 export default function NetTestPage({ t, connState, onBack, backLabel, api = NetTest, pollMs = 1000 }: Props) {
     const contract = useContract();
+    // Test mode (specs/field-test-v1.md §10.2): the engine also queued
+    // the run's report for the publisher's inbox. Send stays.
+    const ft = useFieldTestStatus(contract);
     const { isRTL } = useDensity();
     /** A number in the reader's digits. */
     const n = (v: number) => (isRTL ? toFaDigits(String(v)) : String(v));
@@ -481,6 +488,11 @@ export default function NetTestPage({ t, connState, onBack, backLabel, api = Net
                                     <p style={MUTED} data-testid="nettest-privacy">
                                         {fill(t('netTest.summary.privacy'), { name })}
                                     </p>
+                                    {ft.on && status.reportJson !== '' && (
+                                        <p style={MUTED} data-testid="nettest-ft-queued">
+                                            {t('ft.nettest.queued')}
+                                        </p>
+                                    )}
                                     {!connected && (
                                         <p style={BODY} data-testid="nettest-connect-first">
                                             {t('netTest.send.whenConnected')}

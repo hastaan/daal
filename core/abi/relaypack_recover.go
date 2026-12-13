@@ -326,7 +326,12 @@ func (c *Core) recoverPacksLocked(first string, failure bool, only string) (pack
 
 // recoverTicket is one walk, from the moment it was registered.
 type recoverTicket struct {
-	ctx     context.Context
+	ctx context.Context
+	// base: the walk's CANCEL-ONLY context (ctx without the budget): a
+	// stop cancels it as it cancels ctx, the walk's budget does not. The
+	// field-test recovery slot runs under it after the walk
+	// (specs/field-test-v1.md §5.2), when ctx's budget may be spent.
+	base    context.Context
 	seq     uint64
 	gen     uint64
 	lost    autoLost
@@ -351,6 +356,7 @@ type recoverTicket struct {
 // no walk is registered.
 func (c *Core) recoverRegisterLocked(packs []string, trigger string, budget time.Duration) recoverTicket {
 	ctx, cancel := context.WithCancel(context.Background())
+	base := ctx
 	if budget > 0 {
 		var cancelBudget context.CancelFunc
 		ctx, cancelBudget = context.WithTimeout(ctx, budget)
@@ -363,7 +369,7 @@ func (c *Core) recoverRegisterLocked(packs []string, trigger string, budget time
 	c.recover.done = done
 	c.recover.paused = false
 	c.recover.set(RecoverLooking, trigger, len(packs), "", nowUTC())
-	return recoverTicket{ctx: ctx, seq: c.recover.seq, gen: c.auto.gen, packs: packs,
+	return recoverTicket{ctx: ctx, base: base, seq: c.recover.seq, gen: c.auto.gen, packs: packs,
 		trigger: trigger, netKey: activeNetworkID(), done: done, stops: c.recover.stops}
 }
 
@@ -427,7 +433,13 @@ func (c *Core) autoRecoverBeginLocked(gen uint64, lost autoLost, verdict string)
 	a.routeID, a.family = "", ""
 	a.mu.Unlock()
 	go func() {
+		ftRecovering.Add(1)
 		results := runRecoverWalk(t, true)
+		ftRecovering.Add(-1)
+		// Test mode's recovery-window upload slot (specs/field-test-v1.md
+		// §5.2): outside Core.mu, before the window closes, only after
+		// this (the engine's own) walk applied nothing; ≤ 30 s.
+		c.fieldTestRecoverySlot(t, results)
 		c.mu.Lock()
 		c.recoverFinishLocked(t, results)
 		c.mu.Unlock()
@@ -569,9 +581,11 @@ func (c *Core) recoverFinishLocked(t recoverTicket, results []refresh.RelayPackR
 	if stopped && len(applied) == 0 {
 		// Stopped from outside (cancelRecoverLocked already said so).
 		engine.LogInfo(fmt.Sprintf("recover done route=%s result=cancelled", engine.LogID(t.lost.routeID)))
+		fieldTestRecoveryDone(RecoverCancelled, "")
 		return false
 	}
 	c.recover.setResult(state, outcome)
+	fieldTestRecoveryDone(state, outcome)
 	engine.LogInfo(fmt.Sprintf("recover done route=%s result=%s outcome=%s packs_updated=%d",
 		engine.LogID(t.lost.routeID), state, engine.LogID(outcome), len(applied)))
 
@@ -624,6 +638,7 @@ func (c *Core) recoverFinishLocked(t recoverTicket, results []refresh.RelayPackR
 	case !resumed && len(applied) > 0 && mode:
 		// The route itself is gone (the new pack does not carry it).
 		// Restart the pass over what the device holds now.
+		c.ftOrigin = "recheck"
 		c.autoPassLocked(nil, false)
 	}
 	return false

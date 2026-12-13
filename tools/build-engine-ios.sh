@@ -62,7 +62,16 @@ sysroot="$(xcrun --sdk "$SDK" --show-sdk-path)"
 archive="$TMP/${SDK}-${GOARCH}.a"
 dylib="$OUT_DIR/libdaalcore.dylib"
 
-echo "==> $SDK / GOARCH=$GOARCH -> c-archive"
+# Field test (specs/field-test-v1.md §9): `nofieldtest` unless
+# DAAL_FIELD_TEST=1 asks for the field-test engine in so many words.
+TAGS="cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api"
+if [ "${DAAL_FIELD_TEST:-}" = "1" ]; then
+  echo "==> FIELD-TEST engine (DAAL_FIELD_TEST=1): never ship it as the release." >&2
+else
+  TAGS="$TAGS,nofieldtest"
+fi
+
+echo "==> $SDK / GOARCH=$GOARCH -> c-archive (tags $TAGS)"
 (
   cd "$ROOT/core"
   CC="$cc" \
@@ -71,7 +80,7 @@ echo "==> $SDK / GOARCH=$GOARCH -> c-archive"
   GOARCH="$GOARCH" \
   CGO_CFLAGS="-isysroot $sysroot -arch $GOARCH $MIN_FLAG -fembed-bitcode" \
   CGO_LDFLAGS="-isysroot $sysroot -arch $GOARCH $MIN_FLAG" \
-  go build -buildmode=c-archive -tags cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api \
+  go build -buildmode=c-archive -tags "$TAGS" \
     -o "$archive" \
     ./cmd/libdaalcore
 )

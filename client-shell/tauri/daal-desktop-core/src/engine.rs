@@ -246,6 +246,15 @@ pub struct Engine {
     /// among that file's routes. Optional: an older library loads, and
     /// the app then connects automatically over every route.
     set_auto_scope: Option<extern "C" fn(*const c_char) -> c_int>,
+
+    /// Field test (`core/abi/fieldtest_export.go`, specs/field-test-v1.md
+    /// §11.1). Plain `cshared`: in a field-test engine AND in a release
+    /// engine (where they answer "not compiled"). Optional all the same:
+    /// a library that predates them still loads, the commands answer
+    /// "not in this engine library" and the phone sends no host event.
+    fieldtest_status: Option<extern "C" fn(*mut c_void, c_int) -> c_int>,
+    fieldtest_event: Option<extern "C" fn(*const c_char) -> c_int>,
+    fieldtest_report: Option<extern "C" fn(*const c_char, *mut c_void, c_int) -> c_int>,
 }
 
 impl Engine {
@@ -586,6 +595,19 @@ impl Engine {
                 lookup::<unsafe extern "C" fn(*const c_char) -> c_int>(&lib, b"engine_set_auto_scope")
                     .ok()
                     .map(|sym| *sym);
+            let fieldtest_status =
+                lookup::<unsafe extern "C" fn(*mut c_void, c_int) -> c_int>(&lib, b"engine_fieldtest_status")
+                    .ok()
+                    .map(|sym| *sym);
+            let fieldtest_event =
+                lookup::<unsafe extern "C" fn(*const c_char) -> c_int>(&lib, b"engine_fieldtest_event")
+                    .ok()
+                    .map(|sym| *sym);
+            let fieldtest_report = lookup::<
+                unsafe extern "C" fn(*const c_char, *mut c_void, c_int) -> c_int,
+            >(&lib, b"engine_fieldtest_report")
+            .ok()
+            .map(|sym| *sym);
 
             // Reinterpret each unsafe-extern as the safe-extern variant
             // we store in the struct. The wrapper methods enforce all
@@ -667,6 +689,9 @@ impl Engine {
                 survey_routes: survey_routes.map(|f| std::mem::transmute(f)),
                 standby_key: standby_key.map(|f| std::mem::transmute(f)),
                 set_auto_scope: set_auto_scope.map(|f| std::mem::transmute(f)),
+                fieldtest_status: fieldtest_status.map(|f| std::mem::transmute(f)),
+                fieldtest_event: fieldtest_event.map(|f| std::mem::transmute(f)),
+                fieldtest_report: fieldtest_report.map(|f| std::mem::transmute(f)),
             };
 
             // Verify ABI version BEFORE returning the handle.
@@ -1664,6 +1689,66 @@ impl Engine {
         Ok(Some(rc as i32))
     }
 
+    /// `engine_fieldtest_status` (specs/field-test-v1.md §11.1):
+    /// `{"compiled","on","until","queued","sent","last_sent","last_try","build"}`
+    /// in a field-test engine, `{"compiled":false,"on":false}` in a
+    /// release one. `Ok(None)`: this library has no such call.
+    pub fn fieldtest_status(&self) -> Result<Option<String>> {
+        self.ensure_ready()?;
+        let Some(f) = self.fieldtest_status else {
+            return Ok(None);
+        };
+        self.call_buf("engine_fieldtest_status", |buf, len| (f)(buf, len)).map(Some)
+    }
+
+    /// `engine_fieldtest_event`: one host event (§11.3), checked here
+    /// first ([`fieldtest_event_check`]) so a malformed one never crosses.
+    /// `Ok(Some(rc))` with the engine's code: 0 recorded, 1 ignored (test
+    /// mode off or not compiled), -1 malformed (refused here or by the
+    /// engine). `Ok(None)`: this library has no such call. Never blocks
+    /// on the engine's store or network (the engine only enqueues), so
+    /// a callback thread may call it. Nothing about the event is logged.
+    pub fn fieldtest_event(&self, json: &str) -> Result<Option<i32>> {
+        self.ensure_ready()?;
+        let Some(f) = self.fieldtest_event else {
+            return Ok(None);
+        };
+        if fieldtest_event_check(json).is_err() {
+            return Ok(Some(-1));
+        }
+        let c = CString::new(json).map_err(|_| DesktopError::EngineSymbol("fieldtest event NUL".into()))?;
+        Ok(Some(match (f)(c.as_ptr()) {
+            0 => 0,
+            1 => 1,
+            _ => -1,
+        }))
+    }
+
+    /// `engine_fieldtest_report("person")`: build, seal and queue a report
+    /// and answer its armored text (`{"queued","armor","chunks"}`) or a
+    /// refusal (`{"refused":"off|busy|too_large|error"}`). `Ok(None)`:
+    /// this library has no such call.
+    ///
+    /// ONE call with a [`FIELDTEST_REPORT_OUT_MAX`] buffer, never the
+    /// grow-and-retry of `call_buf`: the call queues a bundle, so it is
+    /// not made twice to size a buffer (§11.1). An answer that does not
+    /// fit (-2) is an error; the engine keeps the armor, and a press
+    /// within 2 minutes gets the same one without queuing again. Slow on
+    /// an old phone (up to ~1 s): never call it on the UI thread.
+    pub fn fieldtest_report(&self) -> Result<Option<String>> {
+        self.ensure_ready()?;
+        let Some(f) = self.fieldtest_report else {
+            return Ok(None);
+        };
+        let trigger = CString::new(FIELDTEST_REPORT_TRIGGER).expect("no NUL in a literal");
+        call_once(FIELDTEST_REPORT_OUT_MAX, |buf, len| (f)(trigger.as_ptr(), buf, len))
+            .map(Some)
+            .map_err(|e| match e {
+                DesktopError::EngineReturn(rc) if rc != -2 => self.failed("engine_fieldtest_report", rc),
+                other => other,
+            })
+    }
+
     pub fn register_protect_callback(&self, fn_ptr: usize) -> Result<String> {
         self.ensure_ready()?;
         self.call_buf("engine_register_protect_callback", |buf, len| (self.register_protect_callback)(fn_ptr, buf, len))
@@ -1757,6 +1842,38 @@ unsafe fn lookup<'a, T>(lib: &'a Library, name: &[u8]) -> Result<Symbol<'a, T>> 
 
 /// Helper: invoke any `engine_*` function that fills a UTF-8 buffer.
 /// Grows on -ERANGE up to a 1 MB ceiling.
+/// Bytes the host hands `engine_fieldtest_report` (§11.1): the armor is
+/// at most 4 chunks of ~3,600 characters, well inside.
+pub const FIELDTEST_REPORT_OUT_MAX: usize = 64 * 1024;
+
+/// The one trigger a host may ask `engine_fieldtest_report` for.
+pub const FIELDTEST_REPORT_TRIGGER: &str = "person";
+
+/// One call into an export with a fixed `size`-byte buffer, for an
+/// export with side effects that must not be called twice. -2 (the
+/// answer does not fit, nothing written) is `EngineTooLarge(size)`; any
+/// other negative code is `EngineReturn(rc)`; an answer that claims to
+/// fill the buffer is `EngineTooLarge` too (it was cut).
+fn call_once<F>(size: usize, call: F) -> Result<String>
+where
+    F: FnOnce(*mut c_void, c_int) -> c_int,
+{
+    let mut buf = vec![0u8; size];
+    let rc = call(buf.as_mut_ptr() as *mut c_void, size as c_int);
+    if rc == -2 {
+        return Err(DesktopError::EngineTooLarge(size));
+    }
+    if rc < 0 {
+        return Err(DesktopError::EngineReturn(rc as i32));
+    }
+    let n = rc as usize;
+    if n >= size {
+        return Err(DesktopError::EngineTooLarge(n));
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).map_err(|_| DesktopError::EngineUtf8)
+}
+
 fn call_buf<F>(call: F) -> Result<String>
 where
     F: Fn(*mut c_void, c_int) -> c_int,
@@ -1953,6 +2070,263 @@ pub fn connect_auto_summary_json(body: &str) -> Option<String> {
         })
         .to_string(),
     )
+}
+
+// ---- field test host events (specs/field-test-v1.md §11.3) ----------
+
+/// The largest host event `engine_fieldtest_event` takes.
+pub const FIELDTEST_EVENT_MAX: usize = 4096;
+
+/// The host event kinds (§11.3). Anything else is refused.
+pub const FIELDTEST_EVENT_KINDS: &[&str] = &["process_start", "vpn", "watchdog", "power", "net"];
+
+/// `process_start.exit.reason` (ApplicationExitInfo, mapped to words).
+pub const FIELDTEST_EXIT_REASONS: &[&str] = &[
+    "unknown",
+    "exit_self",
+    "signaled",
+    "low_memory",
+    "crash",
+    "crash_native",
+    "anr",
+    "init_failure",
+    "permission_change",
+    "excessive_resource",
+    "user_requested",
+    "user_stopped",
+    "dependency_died",
+    "other",
+    "freezer",
+    "package_state_change",
+    "package_updated",
+];
+
+const FT_VPN_WHATS: &[&str] = &["start", "established", "stop", "revoke", "establish_failed"];
+const FT_VPN_ORIGINS: &[&str] = &["user", "stay_on", "boot", "always_on", "watchdog", "reconnect", "other"];
+const FT_WATCH_DECISIONS: &[&str] = &["restart", "skip", "ok"];
+const FT_DATA_SAVERS: &[&str] = &["enabled", "whitelisted", "disabled"];
+const FT_NET_TYPES: &[&str] = &["wifi", "cellular", "ethernet", "vpn", "none"];
+const FT_PRIVATE_DNS: &[&str] = &["off", "opportunistic", "strict"];
+
+/// Checks one host event against §11.3 before it reaches the engine: a
+/// JSON object of at most [`FIELDTEST_EVENT_MAX`] bytes, a known `kind`,
+/// exactly the fields of that kind (unknown members refused), each a
+/// closed word, a bounded number, a bounded label, an IP literal or a
+/// hostname. The engine checks again; this keeps a malformed event from
+/// crossing at all. `Err` carries a closed word naming what failed,
+/// never the value.
+pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str> {
+    use serde_json::{Map, Value};
+    if json.len() > FIELDTEST_EVENT_MAX {
+        return Err("too_large");
+    }
+    let v: Value = serde_json::from_str(json).map_err(|_| "not_json")?;
+    let o = v.as_object().ok_or("not_object")?;
+    let kind = o.get("kind").and_then(|k| k.as_str()).ok_or("kind")?;
+    if !FIELDTEST_EVENT_KINDS.contains(&kind) {
+        return Err("kind");
+    }
+
+    // Field rules. `req`: the member must be there; nullable ones may be null.
+    fn closed(o: &Map<String, Value>, k: &str, words: &[&str], req: bool) -> std::result::Result<(), &'static str> {
+        match o.get(k) {
+            None if !req => Ok(()),
+            Some(Value::String(s)) if words.contains(&s.as_str()) => Ok(()),
+            _ => Err("word"),
+        }
+    }
+    fn word(o: &Map<String, Value>, k: &str) -> std::result::Result<(), &'static str> {
+        match o.get(k) {
+            Some(Value::String(s)) if ft_word_ok(s) => Ok(()),
+            _ => Err("word"),
+        }
+    }
+    fn boolean(o: &Map<String, Value>, k: &str, nullable: bool) -> std::result::Result<(), &'static str> {
+        match o.get(k) {
+            Some(Value::Bool(_)) => Ok(()),
+            None | Some(Value::Null) if nullable => Ok(()),
+            _ => Err("bool"),
+        }
+    }
+    fn int(o: &Map<String, Value>, k: &str, min: i64, max: i64, nullable: bool) -> std::result::Result<(), &'static str> {
+        match o.get(k) {
+            Some(Value::Number(n)) if n.as_i64().map(|x| x >= min && x <= max).unwrap_or(false) => Ok(()),
+            None | Some(Value::Null) if nullable => Ok(()),
+            _ => Err("number"),
+        }
+    }
+    fn label(o: &Map<String, Value>, k: &str, max: usize, req: bool) -> std::result::Result<(), &'static str> {
+        match o.get(k) {
+            None if !req => Ok(()),
+            Some(Value::String(s)) if ft_label_ok(s, max) => Ok(()),
+            _ => Err("label"),
+        }
+    }
+    fn only(o: &Map<String, Value>, allowed: &[&str]) -> std::result::Result<(), &'static str> {
+        if o.keys().all(|k| k == "kind" || allowed.contains(&k.as_str())) {
+            Ok(())
+        } else {
+            Err("member")
+        }
+    }
+
+    match kind {
+        "process_start" => {
+            only(o, &["exit", "vpn_wanted", "vpn_running", "sdk", "release", "maker", "model", "low_ram"])?;
+            let exit = o.get("exit").and_then(|e| e.as_object()).ok_or("exit")?;
+            if !exit.keys().all(|k| k == "reason" || k == "status" || k == "at") {
+                return Err("member");
+            }
+            closed(exit, "reason", FIELDTEST_EXIT_REASONS, true)?;
+            int(exit, "status", i32::MIN as i64, i32::MAX as i64, true)?;
+            match exit.get("at") {
+                None | Some(Value::Null) => {}
+                Some(Value::String(s)) if s.is_empty() || ft_time_ok(s) => {}
+                _ => return Err("time"),
+            }
+            boolean(o, "vpn_wanted", false)?;
+            boolean(o, "vpn_running", false)?;
+            int(o, "sdk", 0, 1000, false)?;
+            match o.get("release") {
+                Some(Value::String(s)) if s.len() <= 8 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {}
+                _ => return Err("release"),
+            }
+            label(o, "maker", 24, true)?;
+            label(o, "model", 40, true)?;
+            boolean(o, "low_ram", true)?;
+        }
+        "vpn" => {
+            only(o, &["what", "gen", "origin", "why", "retry"])?;
+            closed(o, "what", FT_VPN_WHATS, true)?;
+            int(o, "gen", 0, i32::MAX as i64, false)?;
+            closed(o, "origin", FT_VPN_ORIGINS, true)?;
+            word(o, "why")?;
+            int(o, "retry", 0, i32::MAX as i64, false)?;
+        }
+        "watchdog" => {
+            only(o, &["decision", "why"])?;
+            closed(o, "decision", FT_WATCH_DECISIONS, true)?;
+            word(o, "why")?;
+        }
+        "power" => {
+            only(
+                o,
+                &["power_save", "idle", "battery_exempt", "data_saver", "always_on", "lockdown", "charging", "battery_pct"],
+            )?;
+            boolean(o, "power_save", false)?;
+            boolean(o, "idle", false)?;
+            boolean(o, "battery_exempt", false)?;
+            closed(o, "data_saver", FT_DATA_SAVERS, true)?;
+            boolean(o, "always_on", true)?;
+            boolean(o, "lockdown", true)?;
+            boolean(o, "charging", true)?;
+            int(o, "battery_pct", 0, 100, true)?;
+        }
+        "net" => {
+            only(
+                o,
+                &[
+                    "type",
+                    "validated",
+                    "metered",
+                    "roaming",
+                    "captive",
+                    "ipv6",
+                    "sim_mccmnc",
+                    "sim_operator",
+                    "net_operator",
+                    "dns",
+                    "private_dns",
+                    "private_dns_name",
+                ],
+            )?;
+            closed(o, "type", FT_NET_TYPES, true)?;
+            for k in ["validated", "metered", "roaming", "captive", "ipv6"] {
+                boolean(o, k, true)?;
+            }
+            match o.get("sim_mccmnc") {
+                None => {}
+                Some(Value::String(s))
+                    if s.is_empty() || ((5..=6).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())) => {}
+                _ => return Err("mccmnc"),
+            }
+            label(o, "sim_operator", 32, false)?;
+            label(o, "net_operator", 32, false)?;
+            match o.get("dns") {
+                None => {}
+                Some(Value::Array(a))
+                    if a.len() <= 4
+                        && a.iter().all(|x| x.as_str().map(|s| s.parse::<std::net::IpAddr>().is_ok()).unwrap_or(false)) => {}
+                _ => return Err("dns"),
+            }
+            closed(o, "private_dns", FT_PRIVATE_DNS, false)?;
+            match o.get("private_dns_name") {
+                None => {}
+                Some(Value::String(s)) if s.is_empty() || ft_hostname_ok(s) => {}
+                _ => return Err("hostname"),
+            }
+        }
+        _ => return Err("kind"),
+    }
+    Ok(())
+}
+
+/// A free word (`why`): `[a-z0-9_:#.-]{0,32}`, as the bundle's word rule.
+fn ft_word_ok(s: &str) -> bool {
+    s.len() <= 32
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b':' | b'#' | b'.' | b'-'))
+}
+
+/// A label after the capture rule: `[A-Za-z0-9 _+-]`, at most `max`.
+fn ft_label_ok(s: &str, max: usize) -> bool {
+    s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'+' | b'-'))
+}
+
+/// `([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}`, at most 64 characters.
+fn ft_hostname_ok(s: &str) -> bool {
+    if s.len() > 64 {
+        return false;
+    }
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    let (tld, rest) = parts.split_last().expect("two or more");
+    (2..=24).contains(&tld.len())
+        && tld.bytes().all(|b| b.is_ascii_alphabetic())
+        && rest
+            .iter()
+            .all(|p| (1..=63).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+/// The bundle's `time`: `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC).
+fn ft_time_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 24 {
+        return false;
+    }
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(|c| c.is_ascii_digit());
+    let num = |r: std::ops::Range<usize>| std::str::from_utf8(&b[r]).ok().and_then(|x| x.parse::<u32>().ok());
+    digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+        && b[10] == b'T'
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19)
+        && b[19] == b'.'
+        && digits(20..23)
+        && b[23] == b'Z'
+        && num(5..7).map(|m| (1..=12).contains(&m)).unwrap_or(false)
+        && num(8..10).map(|d| (1..=31).contains(&d)).unwrap_or(false)
+        && num(11..13).map(|h| h < 24).unwrap_or(false)
+        && num(14..16).map(|m| m < 60).unwrap_or(false)
+        && num(17..19).map(|x| x < 60).unwrap_or(false)
 }
 
 fn path_to_cstring(p: &Path) -> Result<CString> {
@@ -2267,5 +2641,189 @@ mod connection_state_tests {
         assert!(v["route_running"].is_null());
         assert!(connection_state_json("[]").is_none());
         assert!(connection_state_json("nope").is_none());
+    }
+}
+
+#[cfg(test)]
+mod fieldtest_event_tests {
+    use super::{fieldtest_event_check as check, FIELDTEST_EVENT_KINDS, FIELDTEST_EVENT_MAX};
+
+    fn ok(j: serde_json::Value) {
+        let s = j.to_string();
+        assert_eq!(check(&s), Ok(()), "{s}");
+    }
+    fn bad(j: serde_json::Value, why: &str) {
+        let s = j.to_string();
+        assert_eq!(check(&s), Err(why), "{s}");
+    }
+
+    fn process_start() -> serde_json::Value {
+        serde_json::json!({
+            "kind": "process_start",
+            "exit": {"reason": "low_memory", "status": 0, "at": "2026-12-13T08:01:02.345Z"},
+            "vpn_wanted": true, "vpn_running": false,
+            "sdk": 31, "release": "12", "maker": "samsung", "model": "SM-A125F", "low_ram": true
+        })
+    }
+
+    #[test]
+    fn every_kind_of_section_11_3_passes() {
+        ok(process_start());
+        // Below API 30: the reason alone.
+        ok(serde_json::json!({
+            "kind": "process_start", "exit": {"reason": "unknown"},
+            "vpn_wanted": false, "vpn_running": false,
+            "sdk": 29, "release": "10", "maker": "", "model": "", "low_ram": null
+        }));
+        ok(serde_json::json!({"kind": "vpn", "what": "establish_failed", "gen": 7, "origin": "watchdog", "why": "establish_null", "retry": 2}));
+        ok(serde_json::json!({"kind": "watchdog", "decision": "restart", "why": "wanted_not_running"}));
+        ok(serde_json::json!({
+            "kind": "power", "power_save": false, "idle": true, "battery_exempt": false,
+            "data_saver": "whitelisted", "always_on": null, "lockdown": false, "charging": null, "battery_pct": 54
+        }));
+        ok(serde_json::json!({"kind": "power", "power_save": false, "idle": false, "battery_exempt": true, "data_saver": "disabled"}));
+        ok(serde_json::json!({
+            "kind": "net", "type": "cellular", "validated": true, "metered": true, "roaming": false,
+            "captive": null, "ipv6": true, "sim_mccmnc": "43211", "sim_operator": "MCI",
+            "net_operator": "IR-MCI", "dns": ["10.0.0.1", "2001:db8::53"],
+            "private_dns": "strict", "private_dns_name": "dns.example.org"
+        }));
+        ok(serde_json::json!({"kind": "net", "type": "none", "sim_mccmnc": "", "dns": [], "private_dns": "off", "private_dns_name": ""}));
+    }
+
+    #[test]
+    fn kinds_are_closed() {
+        assert_eq!(FIELDTEST_EVENT_KINDS, &["process_start", "vpn", "watchdog", "power", "net"]);
+        for k in ["engine_init", "test_mode", "recovery", "Vpn", "", "bundle_refused"] {
+            bad(serde_json::json!({"kind": k}), "kind");
+        }
+        bad(serde_json::json!({"what": "start"}), "kind");
+        bad(serde_json::json!({"kind": 3}), "kind");
+    }
+
+    #[test]
+    fn refused_shapes() {
+        assert_eq!(check("not json"), Err("not_json"));
+        assert_eq!(check("[]"), Err("not_object"));
+        assert_eq!(check(r#""vpn""#), Err("not_object"));
+        // Too big, whatever is in it.
+        let big = format!(r#"{{"kind":"watchdog","decision":"ok","why":"{}"}}"#, "a".repeat(FIELDTEST_EVENT_MAX));
+        assert_eq!(check(&big), Err("too_large"));
+
+        // An unknown member, at the top or in `exit`: the free-text
+        // description of an exit must never cross.
+        let mut e = process_start();
+        e["exit"]["description"] = "killed by lmkd".into();
+        bad(e, "member");
+        let mut e = process_start();
+        e["process"] = "main".into();
+        bad(e, "member");
+        bad(serde_json::json!({"kind": "watchdog", "decision": "ok", "why": "x", "route": "r1"}), "member");
+
+        // Closed words.
+        let mut e = process_start();
+        e["exit"]["reason"] = "LOW_MEMORY".into();
+        bad(e, "word");
+        bad(serde_json::json!({"kind": "vpn", "what": "up", "gen": 1, "origin": "user", "why": "", "retry": 0}), "word");
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": 1, "origin": "page", "why": "", "retry": 0}), "word");
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": 1, "origin": "user", "why": "Route 10.0.0.1", "retry": 0}), "word");
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": 1, "origin": "user", "why": "a".repeat(33), "retry": 0}), "word");
+        bad(serde_json::json!({"kind": "watchdog", "decision": "maybe", "why": ""}), "word");
+        bad(serde_json::json!({"kind": "power", "power_save": false, "idle": false, "battery_exempt": false, "data_saver": "on"}), "word");
+        bad(serde_json::json!({"kind": "net", "type": "bluetooth"}), "word");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "private_dns": "hostname"}), "word");
+
+        // Numbers: bounded, never a string, never fractional.
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": -1, "origin": "user", "why": "", "retry": 0}), "number");
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": "1", "origin": "user", "why": "", "retry": 0}), "number");
+        bad(serde_json::json!({"kind": "vpn", "what": "start", "gen": 1.5, "origin": "user", "why": "", "retry": 0}), "number");
+        bad(
+            serde_json::json!({"kind": "power", "power_save": false, "idle": false, "battery_exempt": false, "data_saver": "disabled", "battery_pct": 101}),
+            "number",
+        );
+        let mut e = process_start();
+        e["sdk"] = 5000.into();
+        bad(e, "number");
+
+        // Bools: nullable only where the spec says `bool?`.
+        bad(serde_json::json!({"kind": "power", "power_save": null, "idle": false, "battery_exempt": false, "data_saver": "disabled"}), "bool");
+        let mut e = process_start();
+        e["vpn_wanted"] = serde_json::Value::Null;
+        bad(e, "bool");
+
+        // Labels: normalised at capture, bounded.
+        let mut e = process_start();
+        e["maker"] = "samsung.com".into();
+        bad(e, "label");
+        let mut e = process_start();
+        e["model"] = "M".repeat(41).into();
+        bad(e, "label");
+        bad(serde_json::json!({"kind": "net", "type": "cellular", "sim_operator": "ایرانسل"}), "label");
+        let mut e = process_start();
+        e["release"] = "Tiramisu".into();
+        bad(e, "release");
+        let mut e = process_start();
+        e["exit"]["at"] = "yesterday".into();
+        bad(e, "time");
+        let mut e = process_start();
+        e["exit"]["at"] = "2026-12-13T08:01:02Z".into();
+        bad(e, "time");
+
+        // Network facts.
+        bad(serde_json::json!({"kind": "net", "type": "cellular", "sim_mccmnc": "4321"}), "mccmnc");
+        bad(serde_json::json!({"kind": "net", "type": "cellular", "sim_mccmnc": "43211a"}), "mccmnc");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "dns": ["1.1.1.1", "8.8.8.8", "9.9.9.9", "1.0.0.1", "8.8.4.4"]}), "dns");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "dns": ["dns.google"]}), "dns");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "dns": ["fe80::1%wlan0"]}), "dns");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "dns": "1.1.1.1"}), "dns");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "private_dns_name": "localhost"}), "hostname");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "private_dns_name": "1.1.1.1"}), "hostname");
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "private_dns_name": format!("{}.example.org", "a".repeat(60))}), "hostname");
+    }
+}
+
+#[cfg(test)]
+mod call_once_tests {
+    use super::{call_once, FIELDTEST_REPORT_OUT_MAX};
+    use crate::errors::DesktopError;
+    use std::cell::Cell;
+    use std::ffi::c_void;
+
+    fn write(buf: *mut c_void, len: i32, body: &[u8]) -> i32 {
+        assert!(body.len() < len as usize);
+        // SAFETY: buf has len bytes (call_once allocated them).
+        unsafe {
+            std::ptr::copy_nonoverlapping(body.as_ptr(), buf as *mut u8, body.len());
+            *(buf as *mut u8).add(body.len()) = 0;
+        }
+        body.len() as i32
+    }
+
+    /// A report export is called exactly once, with the whole 64 KiB.
+    #[test]
+    fn one_call_with_the_whole_buffer() {
+        let calls = Cell::new(0);
+        let got = call_once(FIELDTEST_REPORT_OUT_MAX, |buf, len| {
+            calls.set(calls.get() + 1);
+            assert_eq!(len as usize, FIELDTEST_REPORT_OUT_MAX);
+            write(buf, len, br#"{"queued":true,"armor":"ABCD","chunks":1}"#)
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(got, r#"{"queued":true,"armor":"ABCD","chunks":1}"#);
+    }
+
+    /// -2 (does not fit) is too large and is NOT retried with more room.
+    #[test]
+    fn minus_two_is_too_large_and_not_retried() {
+        let calls = Cell::new(0);
+        let r = call_once(FIELDTEST_REPORT_OUT_MAX, |_, _| {
+            calls.set(calls.get() + 1);
+            -2
+        });
+        assert!(matches!(r, Err(DesktopError::EngineTooLarge(_))));
+        assert_eq!(calls.get(), 1);
+        assert!(matches!(call_once(16, |_, _| -1), Err(DesktopError::EngineReturn(-1))));
+        assert!(matches!(call_once(16, |_, _| 16), Err(DesktopError::EngineTooLarge(16))));
     }
 }

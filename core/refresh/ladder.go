@@ -75,6 +75,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"daal/bundle-go/bundle"
@@ -410,6 +411,9 @@ type ladderResult struct {
 	// drill: the richer per-class words (drill.go); read only by the
 	// drill, built on every walk.
 	drill *drillTrace
+	// googleConns: the walk's connections to Google's front, the mirror
+	// walk's included (the count runLadder was given plus its own).
+	googleConns int
 }
 
 // ladderMode is who started the walk the ladder runs in.
@@ -435,9 +439,11 @@ const (
 // and googleConns the connections it already made to Google's front.
 // mode: who started the walk.
 func (r *RelayPackRefresher) runLadder(ctx context.Context, t RelayPackTarget, rec freshnessRecord,
-	dialer bootstrap.Dialer, now time.Time, networkKey string, googleConns int, mode ladderMode) ladderResult {
+	dialer bootstrap.Dialer, now time.Time, networkKey string, googleConns int, mode ladderMode) (out ladderResult) {
 
-	var out ladderResult
+	// The walk's total of connections to Google's front (the mirror
+	// walk's plus the ladder's), for RelayPackResult.GoogleConns.
+	defer func() { out.googleConns = googleConns }()
 	out.drill = &drillTrace{classes: map[string]DrillClass{}}
 	if r.Store == nil || ctx.Err() != nil {
 		return out
@@ -936,8 +942,58 @@ func phoneClockSuspect(err error) bool {
 		errors.Is(err, ErrFreshnessFromFuture)
 }
 
+// LadderEvent is one update-ladder or freshness walk, as the field-test
+// recorder sees it (specs/field-test-v1.md §3.3 Walk): closed words and
+// counts only — never a host, a name, an address or a key. End is false
+// for the ladder's own record (recordLadder) and true for the walk's end
+// (relaypack_refresh.go), which carries the outcome.
+type LadderEvent struct {
+	At          time.Time
+	RelayPackID string
+	Kind        string // the walk's kind (RelayPackResult.Kind)
+	ViaTunnel   bool
+	Elapsed     time.Duration
+	Classes     map[string]string
+	GoogleConns int
+	Applied     bool
+	Standby     bool // a standby key was accepted (a count of one, never the key)
+	End         bool
+}
+
+// ladderObserver, when set, receives every LadderEvent. nil by default;
+// only the field-test recorder sets it. The call must be a non-blocking
+// hand-off (specs/field-test-v1.md §3.10).
+var ladderObserver atomic.Pointer[func(LadderEvent)]
+
+// SetLadderObserver installs f (nil removes it).
+func SetLadderObserver(f func(LadderEvent)) {
+	if f == nil {
+		ladderObserver.Store(nil)
+		return
+	}
+	ladderObserver.Store(&f)
+}
+
+// observeLadder hands e to the observer, if any. A panicking observer
+// never reaches the walk.
+func observeLadder(e LadderEvent) {
+	f := ladderObserver.Load()
+	if f == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	(*f)(e)
+}
+
 // recordLadder writes one audit row per class the ladder reached.
 func (r *RelayPackRefresher) recordLadder(relayPackID string, classes map[string]string, now time.Time) {
+	if len(classes) > 0 {
+		cp := make(map[string]string, len(classes))
+		for k, v := range classes {
+			cp[k] = v
+		}
+		observeLadder(LadderEvent{At: now, RelayPackID: relayPackID, Classes: cp})
+	}
 	names := make([]string, 0, len(classes))
 	for c := range classes {
 		names = append(names, c)

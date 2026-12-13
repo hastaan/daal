@@ -131,6 +131,15 @@ describe('Use as test relay', () => {
         expect(m.container.textContent).toContain(t('pub.fail.deploy_too_old'));
         expect(tid(m.container, 'test-relay-sheet')?.getAttribute('data-on')).toBe('0');
     });
+
+    it('a relay with test phones is refused with its own line (field test §1.4)', async () => {
+        shell({ state: 'none', relayPeople: 0, relayEveryone: false });
+        table.wizard_test_relay_set = () => Promise.reject('E_TEST_RELAY_HAS_TESTERS: this relay has test phones');
+        const m = await rig.mount(<TestRelaySheet t={t} operatorId={1} onClose={() => {}} onOpenReport={() => {}} />);
+        await rig.click(btn(m.container, 'test-relay-on'));
+        expect(m.container.textContent).toContain(t('pub.ft.err.has_testers'));
+        expect(tid(m.container, 'test-relay-sheet')?.getAttribute('data-on')).toBe('0');
+    });
 });
 
 describe('Open a network test report', () => {

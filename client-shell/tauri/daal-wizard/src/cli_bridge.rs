@@ -1483,6 +1483,11 @@ pub struct UsersPackSbpxResult {
     /// from a helper too old to know the field (it ignores the secret).
     #[serde(default)]
     pub update_secret: bool,
+    /// Field test: the file carries the tester member the creds JSON
+    /// offered (`"field_test": true`). False from a helper too old to
+    /// know the member.
+    #[serde(default)]
+    pub field_test: bool,
 }
 
 /// Shared-.sbp path: args for `daal-deploy users-pack-sbp`. Rewrites a
@@ -2219,6 +2224,12 @@ pub struct BindAndSignArgs<'a> {
     /// it: every file is then made from the signed pack, and the helper
     /// copies the name from there.
     pub hello_name: Option<&'a str>,
+    /// Field test (specs/field-test-v1.md §1.3, §7.7): a 0600 JSON file
+    /// with the gate of this relay's active testers
+    /// (`--field-test-gate-file`), made by
+    /// `fieldtest_testers::gate_for_signing` and removed after the call.
+    /// `None` signs without a gate (a relay with no active tester).
+    pub field_test_gate_path: Option<&'a Path>,
 }
 
 /// Extension trait so `.apply_env()` can be chained on `Command`.
@@ -2538,10 +2549,13 @@ impl CliRunner for SubprocessRunner {
             // secret, name or address: theirs is kept on every exit.
             // `sign-freshness` answers every failure the same way
             // (§6.6), with no key, content or path but its own output.
-            let note_verb = req
-                .args
-                .first()
-                .is_some_and(|a| a.starts_with("note-") || a == "sign-freshness");
+            // So do the reports inbox's `reports-pull` and
+            // `report-drop-slot` (specs/field-test-v1.md §7.5: exit 1
+            // `{"error": word}`, the inbox's refusal word and nothing
+            // else), so the Publisher can say busy, quota, full….
+            let note_verb = req.args.first().is_some_and(|a| {
+                a.starts_with("note-") || a == "sign-freshness" || a == "reports-pull" || a == "report-drop-slot"
+            });
             let stderr = if (rc == ADDON_REFUSED_RC || note_verb) && !stdout.is_empty() {
                 format!("{}\n{stderr_tail}", String::from_utf8_lossy(&stdout).trim())
             } else {
@@ -3561,6 +3575,9 @@ impl CliRunner for SubprocessRunner {
             cmd.arg("--report-to").arg(addr);
         }
         push_hello_name(&mut cmd, args.hello_name);
+        if let Some(path) = args.field_test_gate_path {
+            cmd.arg("--field-test-gate-file").arg(path);
+        }
         let mut child = cmd
             .apply_env()
             .stdin(Stdio::piped())
@@ -4293,6 +4310,9 @@ pub struct MockBindCall {
     pub expiry_days: u32,
     /// `--hello-name`, as passed (`None` = left out).
     pub hello_name: Option<String>,
+    /// The `--field-test-gate-file` content, read at the call (`None` =
+    /// no gate).
+    pub field_test_gate: Option<String>,
 }
 
 /// The signer's own default publisher name (`relaypack.defaultPublisherDisplayName`).
@@ -4461,6 +4481,14 @@ pub struct MockRunner {
     pub report_open_result: Mutex<Option<String>>,
     /// Network test: the key (hex) each `run_report_open` was handed.
     pub report_open_keys: Mutex<Vec<String>>,
+    /// Field test: when set, only this key (hex) opens a report.
+    pub report_open_ok_key: Mutex<Option<String>>,
+    /// Field test: `run_report_open` returns the file after its 6-byte
+    /// magic (the fakes "seal" by prefixing it).
+    pub report_open_echo: Mutex<bool>,
+    /// Field test: the `field_test` member of each users-pack-sbpx
+    /// creds JSON (`None` = no member), in call order.
+    pub pack_sbpx_field_test: Mutex<Vec<Option<String>>>,
     /// Wave 4 Step 11: the `.sbp` path the last `run_qr_fountain` was
     /// pointed at. The QR sender can only be wrong in one way that
     /// nothing downstream notices — streaming the wrong file, flawlessly
@@ -4791,6 +4819,9 @@ impl MockRunner {
             report_keygen_calls: Mutex::new(0),
             report_open_result: Mutex::new(None),
             report_open_keys: Mutex::new(Vec::new()),
+            report_open_ok_key: Mutex::new(None),
+            report_open_echo: Mutex::new(false),
+            pack_sbpx_field_test: Mutex::new(Vec::new()),
             last_qr_fountain_path: Mutex::new(None),
             rotation_recommendation: Mutex::new(None),
             reprovision_calls: Mutex::new(Vec::new()),
@@ -5837,6 +5868,9 @@ impl CliRunner for MockRunner {
             publisher_name: args.publisher_name.to_string(),
             expiry_days: args.expiry_days,
             hello_name: args.hello_name.map(str::to_string),
+            field_test_gate: args
+                .field_test_gate_path
+                .and_then(|p| std::fs::read_to_string(p).ok()),
         });
         // The digest a written pack is reported with is the digest of
         // its bytes, as the real signer's is: the event checks the file
@@ -6242,17 +6276,38 @@ impl CliRunner for MockRunner {
         std::fs::write(args.out_sbpx_path, &out).ok();
         // Like the real helper: the file carries the secret the creds
         // JSON offered.
-        let update_secret = args
+        let creds = args
             .creds_file_path
             .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        let update_secret = creds
+            .as_ref()
             .map(|v| v.get("update_secret").and_then(|s| s.as_str()).is_some())
             .unwrap_or(false);
+        // Like the real helper: the member only beside a person's
+        // update secret. Kept so tests can read what the file carries.
+        let member = creds
+            .as_ref()
+            .and_then(|v| v.get("field_test"))
+            .filter(|m| !m.is_null())
+            .cloned();
+        if member.is_some() && !update_secret {
+            return Err(BridgeError::SubprocessFailed {
+                rc: 2,
+                stderr: "users-pack-sbpx: field_test needs a person's update_secret in the same creds\n".into(),
+            });
+        }
+        let field_test = member.is_some();
+        self.pack_sbpx_field_test
+            .lock()
+            .unwrap()
+            .push(member.map(|m| m.to_string()));
         Ok(UsersPackSbpxResult {
             sbpx_path: args.out_sbpx_path.to_string_lossy().to_string(),
             plaintext_size: in_bytes.len() as i64,
             sbpx_size: out.len() as i64,
             update_secret,
+            field_test,
         })
     }
     fn run_users_pack_sbp(&self, args: UsersPackSbpArgs<'_>) -> Result<UsersPackSbpResult> {
@@ -6306,11 +6361,31 @@ impl CliRunner for MockRunner {
         })
     }
 
-    fn run_report_open(&self, _in_path: &Path, priv_key_hex: &str) -> Result<String> {
+    fn run_report_open(&self, in_path: &Path, priv_key_hex: &str) -> Result<String> {
         self.report_open_keys
             .lock()
             .unwrap()
             .push(priv_key_hex.to_string());
+        if let Some(ok) = self.report_open_ok_key.lock().unwrap().clone() {
+            if ok != priv_key_hex {
+                return Err(BridgeError::SubprocessFailed {
+                    rc: 1,
+                    stderr: "open: this report was not sealed to this key\n".into(),
+                });
+            }
+        }
+        if *self.report_open_echo.lock().unwrap() {
+            // A "sealed" file of the field-test fakes: the magic, then
+            // the plaintext JSON.
+            let raw = std::fs::read(in_path).unwrap_or_default();
+            return match raw.strip_prefix(b"DSBR\x00\x01".as_slice()) {
+                Some(rest) => Ok(String::from_utf8_lossy(rest).into_owned()),
+                None => Err(BridgeError::SubprocessFailed {
+                    rc: 1,
+                    stderr: "not a sealed report (bad magic)\n".into(),
+                }),
+            };
+        }
         match self.report_open_result.lock().unwrap().clone() {
             Some(json) => Ok(json),
             None => Err(BridgeError::SubprocessFailed {

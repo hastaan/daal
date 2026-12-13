@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"daal/bundle-go/bundle"
 	"daal/bundle-go/envelope"
 	"daal/bundle-go/fieldreport"
 	"daal/core/engine"
@@ -507,5 +509,236 @@ func TestFieldProbe_OneResultKeptAndItsStatusHasThePlan(t *testing.T) {
 	}
 	if names, _ := plan["names"].([]any); len(names) == 0 {
 		t.Fatalf("plan without names: %v", plan)
+	}
+}
+
+// ---- test mode (specs/field-test-v1.md §2.2, §2.4, §2.5, §3.9) ----------
+
+// ftSeams stands in for the field-test seams (L2's fieldtest.go).
+type ftSeams struct {
+	mu       sync.Mutex
+	on       bool
+	quiesced int
+	done     []*fieldreport.Report
+	kinds    []string
+	lines    []string
+	members  map[string]bool
+}
+
+func useFTSeams(t *testing.T, on bool) *ftSeams {
+	t.Helper()
+	s := &ftSeams{on: on, members: map[string]bool{}}
+	prevOn, prevQ, prevM, prevD, prevL := fieldProbeFTOn, fieldProbeFTQuiesce, fieldProbeFTMembers, fieldProbeFTDone, fieldProbeFTLog
+	fieldProbeFTOn = func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.on }
+	fieldProbeFTQuiesce = func() { s.mu.Lock(); s.quiesced++; s.mu.Unlock() }
+	fieldProbeFTMembers = func() map[string]bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		out := map[string]bool{}
+		for k, v := range s.members {
+			out[k] = v
+		}
+		return out
+	}
+	fieldProbeFTDone = func(r *fieldreport.Report, kind string) {
+		s.mu.Lock()
+		s.done, s.kinds = append(s.done, r), append(s.kinds, kind)
+		s.mu.Unlock()
+	}
+	fieldProbeFTLog = func(line string) { s.mu.Lock(); s.lines = append(s.lines, line); s.mu.Unlock() }
+	t.Cleanup(func() {
+		fieldProbeFTOn, fieldProbeFTQuiesce, fieldProbeFTMembers, fieldProbeFTDone, fieldProbeFTLog = prevOn, prevQ, prevM, prevD, prevL
+	})
+	return s
+}
+
+func fpStoredReport(t *testing.T, c *Core) *fieldreport.Report {
+	t.Helper()
+	sr, ok := latestFieldProbeResult(c.store)
+	if !ok || sr.Report == nil {
+		t.Fatal("no kept result")
+	}
+	return sr.Report
+}
+
+func TestFieldProbe_TestModeRefusesASharedTestRelay(t *testing.T) {
+	r := newFieldProbeRig(t, true)
+	seams := useFTSeams(t, true)
+	key := bundle.FieldTestMemberStoreKey("fp-main")
+
+	// (a) the Test relay's route holds a tester member.
+	if err := r.c.store.PutSecret(key, []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fpStart(t, fpOK)["refused"]; got != "test_relay_shared" {
+		t.Fatalf("member on the Test relay: %v", got)
+	}
+	_ = r.c.store.DeleteSecret(key)
+	// …or the engine says one of its routes holds a member.
+	seams.mu.Lock()
+	seams.members["fp-alt"] = true
+	seams.mu.Unlock()
+	if got := fpStart(t, fpOK)["refused"]; got != "test_relay_shared" {
+		t.Fatalf("member on the Test relay's alt route: %v", got)
+	}
+	seams.mu.Lock()
+	seams.members = map[string]bool{}
+	seams.mu.Unlock()
+
+	// (c) the Test relay carries a gate.
+	row, err := r.c.store.GetRoute("fp-main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := row.FamilySpecificConfigJSON
+	row.FamilySpecificConfigJSON = `{"_report_to":"` + r.address + `","_field_test":{"v":1}}`
+	if err := r.c.store.UpsertRoute(row); err != nil {
+		t.Fatal(err)
+	}
+	if got := fpStart(t, fpOK)["refused"]; got != "test_relay_shared" {
+		t.Fatalf("gate on the Test relay: %v", got)
+	}
+	row.FamilySpecificConfigJSON = plain
+	if err := r.c.store.UpsertRoute(row); err != nil {
+		t.Fatal(err)
+	}
+
+	// (b) a route of the same pack holds a member (checked directly: a
+	// RelayPack row needs an endpoint commitment this rig does not make).
+	fpSeed(t, r.c, "daily-m", "vless-reality", fpVless("198.51.100.50", 443, true), `{}`, "")
+	drow, _ := r.c.store.GetRoute("daily-m")
+	drow.RelayPackID = "pack-1"
+	if err := r.c.store.UpsertRoute(drow); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.c.store.PutSecret(bundle.FieldTestMemberStoreKey("daily-m"), []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.c.fieldTestRelayShared(fieldprobe.RelayTarget{Main: "fp-main", PackID: "pack-1"}) {
+		t.Fatal("a Test relay sharing its pack with a member route was not refused")
+	}
+	if r.c.fieldTestRelayShared(fieldprobe.RelayTarget{Main: "fp-main", PackID: "pack-2"}) {
+		t.Fatal("a separate Test relay was refused")
+	}
+
+	// With test mode off the field-test state is not looked at.
+	_ = r.c.store.DeleteRoute("daily-m")
+	if err := r.c.store.PutSecret(key, []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	seams.mu.Lock()
+	seams.on = false
+	seams.mu.Unlock()
+	if m := fpStart(t, fpOK); m["started"] != true {
+		t.Fatalf("test mode off: %v", m)
+	}
+	fpWait(t)
+	if fpStoredReport(t, r.c).Test != nil {
+		t.Fatal("a test block with test mode off")
+	}
+	seams.mu.Lock()
+	defer seams.mu.Unlock()
+	if seams.quiesced != 0 || len(seams.done) != 0 || len(seams.lines) != 0 {
+		t.Fatalf("test-mode hooks ran with test mode off: %+v", seams)
+	}
+}
+
+func TestFieldProbe_TestModeRunKeepsTheBlockAndLogsNothingToTheEngineLog(t *testing.T) {
+	r := newFieldProbeRig(t, true)
+	seams := useFTSeams(t, true)
+	var mu sync.Mutex
+	var engineLines []string
+	restore := engine.SetLogTapForTest(func(_ int, line string) { mu.Lock(); engineLines = append(engineLines, line); mu.Unlock() })
+	defer restore()
+
+	if m := fpStart(t, fpOK); m["started"] != true {
+		t.Fatalf("start: %v", m)
+	}
+	st := fpWait(t)
+	if st["state"] != FieldProbeDone && st["state"] != FieldProbeAborted {
+		t.Fatalf("after the run: %v", st)
+	}
+	rep := fpStoredReport(t, r.c)
+	if rep.Test == nil || rep.Test.StageC != "ran" || rep.Test.RelayHellos == 0 {
+		t.Fatalf("test block %+v", rep.Test)
+	}
+	if strings.Join(rep.Test.Resolvers, ",") != "192.0.2.53" {
+		t.Fatalf("resolvers %v", rep.Test.Resolvers)
+	}
+	body, _ := json.Marshal(rep)
+	for _, f := range []string{fpRelayIP, fpCover, "fp-main", "fp-alt", "fp-hy2"} {
+		if strings.Contains(string(body), f) {
+			t.Errorf("the report carries %q", f)
+		}
+	}
+	if _, err := fieldreport.Parse(body); err != nil {
+		t.Fatal(err)
+	}
+	seams.mu.Lock()
+	if seams.quiesced != 1 || len(seams.done) != 1 || seams.done[0].Test == nil || seams.kinds[0] == "" {
+		seams.mu.Unlock()
+		t.Fatalf("quiesced=%d done=%d", seams.quiesced, len(seams.done))
+	}
+	if len(seams.lines) == 0 || len(seams.lines) != len(rep.Test.Log) {
+		seams.mu.Unlock()
+		t.Fatalf("%d ring lines, %d block lines", len(seams.lines), len(rep.Test.Log))
+	}
+	seams.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	for _, l := range engineLines {
+		if strings.Contains(l, "step=") {
+			t.Fatalf("a per-step line reached the engine log: %q", l)
+		}
+	}
+	if len(engineLines) == 0 {
+		t.Fatal("the tap saw nothing at all (start/end lines are expected)")
+	}
+}
+
+func TestFieldProbe_TestModeAllowanceIsRelaxedOnlyInTestMode(t *testing.T) {
+	r := newFieldProbeRig(t, true)
+	seams := useFTSeams(t, false)
+	// A run 40 minutes ago on this network.
+	h := fieldprobe.History{Runs: []fieldprobe.HistoryRun{{Net: activeNetworkID(), At: nowUTC().Add(-40 * time.Minute).Unix()}}}
+	saveFieldProbeJSON(r.c.store, fieldProbeHistoryKey, h)
+	if got := fpStart(t, fpOK)["refused"]; got != "rate_limited" {
+		t.Fatalf("test mode off, 40 min later: %v", got)
+	}
+	seams.mu.Lock()
+	seams.on = true
+	seams.mu.Unlock()
+	if m := fpStart(t, fpOK); m["started"] != true {
+		t.Fatalf("test mode on, 40 min later: %v", m)
+	}
+	fpWait(t)
+	var hc fieldprobe.History
+	if !loadFieldProbeJSON(r.c.store, fieldProbeHistoryCKey, &hc) || len(hc.Runs) != 1 {
+		t.Fatalf("the C history was not charged: %+v", hc)
+	}
+}
+
+func TestFieldProbe_TestModeStageCSkippedByTheCHistory(t *testing.T) {
+	r := newFieldProbeRig(t, true)
+	useFTSeams(t, true)
+	// Stage C ran on this network a minute ago; the run history is empty.
+	hc := fieldprobe.History{Runs: []fieldprobe.HistoryRun{{Net: activeNetworkID(), At: nowUTC().Add(-time.Minute).Unix()}}}
+	saveFieldProbeJSON(r.c.store, fieldProbeHistoryCKey, hc)
+	if m := fpStart(t, fpOK); m["started"] != true {
+		t.Fatalf("start: %v", m)
+	}
+	fpWait(t)
+	rep := fpStoredReport(t, r.c)
+	if rep.Test == nil || rep.Test.StageC != "skipped_rate" || rep.Test.RelayHellos != 0 {
+		t.Fatalf("test block %+v", rep.Test)
+	}
+	for _, p := range rep.Probes {
+		if p.ID[0] == 'C' && (p.Result != "skipped" || p.Variant != "rate") {
+			t.Fatalf("%s %s/%s", p.ID, p.Result, p.Variant)
+		}
+	}
+	close(r.cfgs)
+	for range r.cfgs {
+		t.Fatal("the Test relay was proved although Stage C was skipped")
 	}
 }

@@ -8,10 +8,15 @@
 //
 // A report is UNTRUSTED (anyone with the address can make one): only
 // closed fields are read (reportView.ts), the note is shown as text.
+//
+// Field test (specs/field-test-v1.md §10.3): a picked file may also be a
+// test phone's report (`daal-fieldtest-v1`); `FieldTestReport` shows it
+// whole (every section, fieldTestView.ts), and the reports inbox opens
+// its kept reports with the same component.
 
 import { useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Button, Sheet, StateIcon, useToast } from '../design/primitives';
+import { Badge, Button, Disclosure, Sheet, StateIcon, useToast } from '../design/primitives';
 import { Wizard } from './wizardCommands';
 import { PickedFile } from '../recipient/recipientCommands';
 import { abortKey } from '../lib/netTest';
@@ -30,7 +35,10 @@ import {
     stageOf,
 } from './reportView';
 import type { ReportView } from './reportView';
+import { fieldTestText, parseFieldTest } from './fieldTestView';
+import type { Block, FieldTestView } from './fieldTestView';
 import { writeClipboardText } from '../lib/clipboard';
+import { isAndroid } from '../lib/bridge';
 import { WhatIsThis } from './Disclosure';
 
 export interface ReportApi {
@@ -38,6 +46,32 @@ export interface ReportApi {
     pick(): Promise<string | null>;
     open(path: string): Promise<string>;
     copy(text: string): Promise<void>;
+    /** Save the report's JSON as a file (the browser's own download).
+     *  Absent where a download goes nowhere (Android's WebView drops a
+     *  blob link without a word): the button then copies the JSON. */
+    saveJson?(name: string, json: string): Promise<void>;
+}
+
+/** The webview's download, where there is one. */
+export function jsonSaver(): ReportApi['saveJson'] {
+    return isAndroid() ? undefined : saveJsonDownload;
+}
+
+/** Hand `json` to the webview as a download named `name`. */
+export async function saveJsonDownload(name: string, json: string): Promise<void> {
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 }
 
 export const reportApi: ReportApi = {
@@ -52,6 +86,7 @@ export const reportApi: ReportApi = {
     copy: async (text) => {
         await writeClipboardText(text);
     },
+    saveJson: jsonSaver(),
 };
 
 interface Props {
@@ -62,10 +97,19 @@ interface Props {
 
 const SUB: React.CSSProperties = { fontSize: 13, lineHeight: 1.55, color: 'var(--muted)', margin: 0 };
 const H3: React.CSSProperties = { margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--fg)' };
+const MONO_MUTED: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' };
+const MONO: React.CSSProperties = {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 12,
+    lineHeight: 1.5,
+    color: 'var(--fg)',
+    overflowWrap: 'anywhere',
+};
 
 export function ReportViewer({ t, onClose, api = reportApi }: Props) {
     const [busy, setBusy] = useState(false);
     const [report, setReport] = useState<ReportView | null>(null);
+    const [bundle, setBundle] = useState<{ view: FieldTestView; raw: string } | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
     const toast = useToast();
 
@@ -77,8 +121,10 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
             if (!path) return;
             const json = await api.open(path);
             const r = parseReport(json);
-            if (!r) setFailure(t('netTest.open.notReport'));
-            else setReport(r);
+            const ft = r ? null : parseFieldTest(json);
+            if (r) setReport(r);
+            else if (ft) setBundle({ view: ft, raw: json });
+            else setFailure(t('netTest.open.notReport'));
         } catch (e) {
             setFailure(t(openFailureKey(e)));
         } finally {
@@ -101,7 +147,25 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
     return (
         <Sheet title={t('pub.report.title')} width={560} onClose={() => !busy && onClose()}>
             <div style={{ display: 'grid', gap: 14 }} data-testid="report-viewer">
-                {!report && (
+                {bundle && (
+                    <>
+                        <FieldTestReport t={t} view={bundle.view} raw={bundle.raw} tester="" api={api} />
+                        <div>
+                            <Button
+                                variant="ghost"
+                                dataButton="report-another"
+                                onClick={() => {
+                                    setBundle(null);
+                                    setFailure(null);
+                                }}
+                            >
+                                {t('pub.report.another')}
+                            </Button>
+                        </div>
+                    </>
+                )}
+
+                {!report && !bundle && (
                     <>
                         {failure && (
                             <p role="alert" data-testid="report-failure" style={{ ...SUB, color: 'var(--red)' }}>
@@ -134,8 +198,11 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
 
                         {report.findings.length > 0 && (
                             <section style={{ display: 'grid', gap: 6 }} data-testid="report-findings">
-                                {report.findings.map((f) => (
-                                    <div key={f.question} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                                {report.findings.map((f, i) => (
+                                    <div
+                                        key={`${f.question}-${f.variant}-${i}`}
+                                        style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}
+                                    >
                                         <span style={{ paddingBlockStart: 2, flexShrink: 0 }}>
                                             <StateIcon
                                                 state={findingTone(f) === 'good' ? 'ok' : findingTone(f) === 'bad' ? 'bad' : 'none'}
@@ -144,6 +211,14 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                         </span>
                                         <span style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--fg)' }}>
                                             {t(findingLabelKey(f.question))}
+                                            {f.variant && (
+                                                <>
+                                                    {' '}
+                                                    <bdi dir="ltr" style={MONO_MUTED}>
+                                                        {f.variant}
+                                                    </bdi>
+                                                </>
+                                            )}
                                             <span style={{ color: 'var(--muted)' }}> · {t(findingAnswerKey(f))}</span>
                                         </span>
                                     </div>
@@ -220,6 +295,20 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                                             <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
                                                                 {t(resultKey(p.result))}
                                                             </span>
+                                                            {/* Every field, as codes: which target, the
+                                                                variant, phase and each signal (the v2
+                                                                losses, fixed). */}
+                                                            <bdi dir="ltr" style={MONO_MUTED} data-testid="report-probe-codes">
+                                                                {[
+                                                                    p.id,
+                                                                    p.role ? `@${p.role}` : '',
+                                                                    p.variant,
+                                                                    p.phase,
+                                                                    ...p.signals.map(([k, v]) => `${k}=${v}`),
+                                                                ]
+                                                                    .filter((x) => x !== '')
+                                                                    .join(' ')}
+                                                            </bdi>
                                                         </span>
                                                     </div>
                                                 );
@@ -227,6 +316,28 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
                                         </section>
                                     );
                                 })}
+                                {report.failures.length > 0 && (
+                                    <section style={{ display: 'grid', gap: 4 }} data-testid="report-failures">
+                                        <bdi dir="ltr" style={MONO_MUTED}>
+                                            {report.failures.map((f) => `${f.category}=${f.count}`).join(' ')}
+                                        </bdi>
+                                    </section>
+                                )}
+                                {report.relayRef && (
+                                    <bdi dir="ltr" style={MONO_MUTED}>
+                                        relay_ref {report.relayRef}
+                                    </bdi>
+                                )}
+                                {report.context.length > 0 && (
+                                    <section data-testid="report-context">
+                                        <Blocks blocks={[{ head: '', rows: report.context }]} />
+                                    </section>
+                                )}
+                                {report.test.length > 0 && (
+                                    <section data-testid="report-test">
+                                        <Blocks blocks={report.test} />
+                                    </section>
+                                )}
                             </div>
                         </WhatIsThis>
 
@@ -250,5 +361,138 @@ export function ReportViewer({ t, onClose, api = reportApi }: Props) {
             </div>
             {toast.node}
         </Sheet>
+    );
+}
+
+/** Rows of codes, as they are (left to right in both languages). */
+function Blocks({ blocks }: { blocks: Block[] }) {
+    return (
+        <div style={{ display: 'grid', gap: 8 }} dir="ltr">
+            {blocks.map((b, i) => (
+                <div
+                    key={i}
+                    data-block=""
+                    data-after-net-test={b.afterNetTest ? '1' : undefined}
+                    style={{ display: 'grid', gap: 1, borderBlockEnd: '1px solid var(--line-soft)', paddingBlockEnd: 6 }}
+                >
+                    {b.head && (
+                        <div style={{ ...MONO, fontWeight: 600 }}>
+                            {b.head}
+                            {b.afterNetTest && <span style={{ color: 'var(--gold-warm)' }}> · after_net_test</span>}
+                        </div>
+                    )}
+                    {b.rows.map((r, j) => (
+                        <div key={j} style={{ ...MONO, color: 'var(--muted)' }}>
+                            {r.k}: <span style={{ color: 'var(--fg)' }}>{r.v}</span>
+                        </div>
+                    ))}
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** A test phone's report, whole (specs/field-test-v1.md §10.3): who and
+ *  when, the badge that says the sender is not verified, then every
+ *  section folded, Copy as text and Save as JSON. The JSON is the one
+ *  the opener checked; the screen and the text keep the dot-free rule. */
+export function FieldTestReport({
+    t,
+    view,
+    raw,
+    tester,
+    api = reportApi,
+    actions,
+}: {
+    t: (k: string) => string;
+    view: FieldTestView;
+    raw: string;
+    /** The person's name from the tester list; '' when not known. */
+    tester: string;
+    api?: ReportApi;
+    /** More buttons beside Copy and Save (the inbox's Delete). */
+    actions?: React.ReactNode;
+}) {
+    const toast = useToast();
+    const copy = async () => {
+        try {
+            await api.copy(fieldTestText(t, view, tester));
+            toast.show('good', t('ui.copied'));
+        } catch {
+            toast.show('bad', t('netTest.report.copyFailed'));
+        }
+    };
+    const save = async () => {
+        try {
+            if (api.saveJson) {
+                await api.saveJson(`daal-report-${view.reportId}.json`, raw);
+            } else {
+                await api.copy(raw);
+                toast.show('good', t('ui.copied'));
+            }
+        } catch {
+            toast.show('bad', t('pub.fail.generic'));
+        }
+    };
+    const who = tester || view.slotRef;
+    return (
+        <div style={{ display: 'grid', gap: 12 }} data-testid="ft-report" data-kind={view.kind}>
+            <div style={{ display: 'grid', gap: 4 }} data-testid="ft-head">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {who && (
+                        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--fg)' }} dir="auto" data-testid="ft-tester">
+                            {who}
+                        </span>
+                    )}
+                    <Badge tone="warn" size="sm">
+                        {t('pub.ft.inbox.unverified')}
+                    </Badge>
+                </div>
+                <bdi dir="ltr" style={MONO_MUTED} data-testid="ft-when">
+                    {[view.trigger, view.madeAt, view.until ? `until ${view.until}` : '', view.short ? 'short' : '']
+                        .filter((x) => x)
+                        .join(' · ')}
+                </bdi>
+                {view.app && (
+                    <bdi dir="ltr" style={MONO_MUTED}>
+                        {view.app}
+                    </bdi>
+                )}
+                {view.device && (
+                    <bdi dir="ltr" style={MONO_MUTED}>
+                        {view.device}
+                    </bdi>
+                )}
+            </div>
+            {view.sections.map((sec) =>
+                sec.blocks.length === 0 ? null : (
+                    <div key={sec.id} data-section={sec.id}>
+                        <Disclosure
+                            summary={`${t(sec.titleKey)} (${sec.blocks.length})`}
+                            dataButton={`ft-section-${sec.id}`}
+                            defaultOpen={view.kind === 'report'}
+                        >
+                            <Blocks blocks={sec.blocks} />
+                        </Disclosure>
+                    </div>
+                ),
+            )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button leading="copy" dataButton="ft-copy" onClick={() => void copy()}>
+                    {t('netTest.report.copy')}
+                </Button>
+                <Button
+                    variant="secondary"
+                    leading={api.saveJson ? 'file' : 'copy'}
+                    dataButton="ft-save-json"
+                    data-mode={api.saveJson ? 'save' : 'copy'}
+                    onClick={() => void save()}
+                >
+                    {t(api.saveJson ? 'pub.ft.view.save_json' : 'pub.ft.view.copy_json')}
+                </Button>
+                {actions}
+            </div>
+            {toast.node}
+        </div>
     );
 }

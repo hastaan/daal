@@ -367,6 +367,11 @@ func (p *autoPass) mine() bool { return p.c.auto.gen == p.gen && !p.c.shuttingDo
 func (p *autoPass) record(cd autoCandidate, t AutoTried, o autoObs) {
 	t.RouteID, t.Family, t.Why, t.Relay, t.Variant = cd.routeID, cd.family, cd.why, p.relayOf(cd), cd.variant.suffix()
 	o.result, o.udp, o.host, o.port, o.name = t.Result, cd.udp, cd.relayHost, cd.relayPort, cd.name
+	if o.end.IsZero() {
+		// A raced probe brings its own end: it is recorded only once the
+		// race is over.
+		o.end = time.Now()
+	}
 	o.id, o.racedWith = cd.routeID, t.RacedWith
 	o.category = diagnostics.Category(t.Category)
 	p.tried = append(p.tried, t)
@@ -388,7 +393,7 @@ func (p *autoPass) abandon(cds ...autoCandidate) {
 	for _, cd := range cds {
 		engine.LogInfo(fmt.Sprintf("auto result route=%s result=%s category=", engine.LogID(cd.routeID), AutoResultCancelled))
 		p.tried = append(p.tried, AutoTried{RouteID: cd.routeID, Family: cd.family, Result: AutoResultCancelled, Why: cd.why, Relay: p.relayOf(cd), Variant: cd.variant.suffix()})
-		p.obs = append(p.obs, autoObs{result: AutoResultCancelled})
+		p.obs = append(p.obs, autoObs{result: AutoResultCancelled, end: time.Now()})
 	}
 	p.cancelled = true
 }
@@ -453,6 +458,8 @@ type sideDone struct {
 	res  engine.ProofResult
 	err  error
 	took time.Duration
+	// end: when this probe returned (its own end, not the race's).
+	end time.Time
 }
 
 // runRace runs the two probes and returns their results by index, and
@@ -466,7 +473,8 @@ func runRace(ctx context.Context, cancel context.CancelFunc, prober engine.SideP
 	probe := func(i int) {
 		t0 := time.Now()
 		res, err := prober.SideProbe(ctx, bodies[i], cfg)
-		ch <- sideDone{i: i, res: res, err: err, took: time.Since(t0)}
+		end := time.Now()
+		ch <- sideDone{i: i, res: res, err: err, took: end.Sub(t0), end: end}
 	}
 	go probe(0)
 	go func() {
@@ -623,7 +631,7 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 			// No instance could be built or started for it.
 			cat := diagnostics.Classify(d.err.Error())
 			p.sideFailed(cd, cat, d.err.Error(), lostRunning)
-			p.record(cd, AutoTried{Result: AutoResultStartFailed, Category: string(cat), RacedWith: other}, autoObs{second: i == 1, took: d.took})
+			p.record(cd, AutoTried{Result: AutoResultStartFailed, Category: string(cat), RacedWith: other}, autoObs{second: i == 1, took: d.took, end: d.end})
 			p.pending = append(p.pending, autoCharge{routeID: cd.routeID, family: cd.family, cat: cat})
 		case d.res.Cancelled:
 			stopped = append(stopped, cd)
@@ -639,7 +647,7 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 		default:
 			cat := d.res.Category()
 			p.sideFailed(cd, cat, proofFailureText(d.res), lostRunning)
-			p.record(cd, AutoTried{Result: AutoResultNotCarrying, Category: string(cat), RacedWith: other}, autoObs{obs: d.res.Observation, second: i == 1, took: d.took})
+			p.record(cd, AutoTried{Result: AutoResultNotCarrying, Category: string(cat), RacedWith: other}, autoObs{obs: d.res.Observation, second: i == 1, took: d.took, end: d.end})
 			p.pending = append(p.pending, autoCharge{routeID: cd.routeID, family: cd.family, cat: cat})
 		}
 	}

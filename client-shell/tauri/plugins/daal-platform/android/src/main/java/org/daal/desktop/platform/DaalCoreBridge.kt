@@ -32,6 +32,9 @@ package org.daal.desktop.platform
  *                                         (six fields of it)
  *   engine_field_probe_cancel(reason)  ← DaalCoreBridge.fieldProbeCancel
  *   engine_set_link_resolvers(json)    ← DaalCoreBridge.setLinkResolvers
+ *   engine_fieldtest_status()          ← DaalCoreBridge.fieldTestStatus
+ *   engine_fieldtest_event(json)       ← DaalCoreBridge.fieldTestEvent
+ *                                         (FieldTestFacts only)
  *   Engine::load + engine_init, once   ← DaalCoreBridge.ensureEngine
  *     per process (F17)
  *
@@ -241,6 +244,26 @@ object DaalCoreBridge {
    * needed on the main one).
    */
   external fun fieldProbeCancel(reason: String): Int
+
+  /**
+   * `engine_fieldtest_status` (specs/field-test-v1.md §11.1): the
+   * engine's `{"compiled": bool, "on": bool, ...}`, `{"compiled":false,
+   * "on":false}` from an engine library without the call, or null when
+   * the engine is not up (ask again later). Only [FieldTestFacts] calls
+   * it, off the main thread. An app library older than this class
+   * throws UnsatisfiedLinkError: the caller catches Throwable.
+   */
+  external fun fieldTestStatus(): String?
+
+  /**
+   * `engine_fieldtest_event`: one host event (§11.3), built by
+   * [FieldTestFacts] only. 0 = recorded, 1 = ignored (test mode off or
+   * not compiled), -1 = refused (malformed, unknown kind), the engine is
+   * not up, or it has no such call. The native side checks the closed
+   * shape first and logs nothing; the engine only enqueues, so it does
+   * not block. Never from the main thread all the same.
+   */
+  external fun fieldTestEvent(json: String): Int
 
   /**
    * How many publisher operations run in this process now (a relay

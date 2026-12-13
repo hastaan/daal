@@ -10,6 +10,10 @@
 //
 // A row whose value is unknown is not drawn. Nothing reads "not
 // measured yet", and no tile text can break inside a word.
+//
+// Test mode on a test phone (specs/field-test-v1.md §10): a marker beside
+// the title, the button copies a sealed report only the publisher can
+// read, and Details says how many reports wait. Off: nothing changes.
 
 import { sep } from '../lib/format';
 import { useEffect, useRef, useState } from 'react';
@@ -43,6 +47,7 @@ import {
     useToast,
 } from '../design/primitives';
 import { writeClipboardText } from '../lib/clipboard';
+import { copySealedReport, markerText, queueText, useFieldTestStatus } from '../lib/fieldTest';
 
 interface Props {
     t: (k: string) => string;
@@ -87,6 +92,10 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     const contract = useContract();
     const dev = useDeveloperMode();
     const toast = useToast();
+    // Test mode on a test phone (specs/field-test-v1.md §10): a marker in
+    // the header, a sealed report instead of the plain one, the queue in
+    // Details. Off: nothing here changes.
+    const ft = useFieldTestStatus(contract);
     const [payload, setPayload] = useState<StatusPagePayload | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [online, setOnline] = useState<boolean>(() => {
@@ -137,6 +146,12 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     const pct = (n: number) => (locale === 'fa' ? `${toFaDigits(String(n))}٪` : `${n}%`);
 
     const onReport = async () => {
+        if (ft.on) {
+            const r = await copySealedReport(contract, writeClipboardText);
+            if (r === 'done') toast.show('good', t('status.report.done'), 6000);
+            else toast.show('bad', t('status.report.failed'));
+            return;
+        }
         try {
             const json = await contract.exportDiagnostics();
             await writeClipboardText(json);
@@ -163,13 +178,23 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
         h.avg !== null ||
         typeof validDays === 'number' ||
         !!failure ||
-        (payload?.routeHealth.length ?? 0) > 0;
+        (payload?.routeHealth.length ?? 0) > 0 ||
+        ft.on;
 
     return (
         <div data-status-page style={{ width: '100%' }}>
             <PageHeader
                 title={t('page.status.title')}
                 back={onBack ? { label: t('settings.title'), onClick: onBack } : undefined}
+                badge={
+                    ft.on ? (
+                        <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0 }}>
+                            <Badge tone="info" size="sm" wrap>
+                                {markerText(t, locale, ft)}
+                            </Badge>
+                        </span>
+                    ) : undefined
+                }
             />
 
             {error && (
@@ -225,7 +250,7 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
 
             <div style={{ marginBlock: '16px' }}>
                 <Button variant="primary" dataButton="export" leading="copy" onClick={() => void onReport()}>
-                    {t('status.report')}
+                    {t(ft.on ? 'ft.report' : 'status.report')}
                 </Button>
             </div>
 
@@ -269,6 +294,11 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
                     )}
                     {failure && (
                         <InfoRow label={t('status.last_failure')} value={null} below={t(autoVerdictKey(failure.verdict))} />
+                    )}
+                    {ft.on && (
+                        <div data-fieldtest-queue style={{ paddingBlock: 8, borderBottom: '1px solid var(--line-soft)', fontSize: 14, color: 'var(--muted)' }}>
+                            {queueText(t, locale, ft)}
+                        </div>
                     )}
                     {(payload?.routeHealth.length ?? 0) > 0 && (
                         <div style={{ marginBlockStart: 12 }}>

@@ -32,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.daal.desktop.platform.DaalCoreBridge
+import org.daal.desktop.platform.FieldTestFacts
 import org.daal.desktop.platform.R
 import org.daal.desktop.vpn.StartSequence.Origin
 import org.daal.desktop.vpn.StartSequence.Outcome
@@ -343,6 +344,8 @@ class DaalVpnService : VpnService() {
     }
     val what = if (auto) "auto" else "route=$routeId"
     Log.i(TAG, "start requested gen=$gen $what origin=$origin ($why)" + if (reconnect) " retry=$attempt" else "")
+    // Field test (§11.3): returns at once; nothing without test mode.
+    FieldTestFacts.vpn(this, "start", gen, ftWhy(why), attempt) { FieldTestFacts.originOf(origin, reconnect) }
     if (finishedStartGen < previousStart) {
       // An older start is queued or running. This one is queued
       // BEHIND it on the control thread, and the older one may be
@@ -494,6 +497,9 @@ class DaalVpnService : VpnService() {
           -1
         }
         if (rc != 0) Log.w(TAG, "start gen=$gen engine boot=${StayOn.bootFromCode(rc)} rc=$rc")
+        // The engine is up in this process (perhaps only now): field test
+        // status and process_start (§11.3). Returns at once.
+        if (rc == 0) FieldTestFacts.processStart(applicationContext)
         return rc
       }
       override fun superseded() = generation.get() != gen
@@ -579,6 +585,29 @@ class DaalVpnService : VpnService() {
   }
 
   /**
+   * Field test (§11.3 `vpn`) from a start's own steps: the origin is the
+   * running start's. Returns at once; nothing without test mode.
+   */
+  private fun ftVpn(what: String, gen: Int, why: String) {
+    val origin = startOrigin
+    FieldTestFacts.vpn(this, what, gen, why, 0) { FieldTestFacts.originOf(origin, reconnect = false) }
+  }
+
+  /** The service's own reason, as a field-test word (never a route id). */
+  private fun ftWhy(why: String): String = when (why) {
+    "ACTION_START" -> "action_start"
+    "ACTION_START while holding" -> "join_hold"
+    "restore" -> "restore"
+    "system start" -> "system_start"
+    "retry" -> "retry"
+    "network is back" -> "network_back"
+    "ACTION_STOP" -> "action_stop"
+    "onRevoke" -> "on_revoke"
+    "onDestroy" -> "on_destroy"
+    else -> "other"
+  }
+
+  /**
    * Control thread. Builds the TUN and hands it to the engine. Returns
    * null on success, else how the start ends.
    */
@@ -612,6 +641,7 @@ class DaalVpnService : VpnService() {
       // loudly instead.
       Log.e(TAG, "start gen=$gen addDisallowedApplication(self) failed: ${e.message}")
       DaalCoreBridge.protectImpl = null
+      ftVpn("establish_failed", gen, "disallow_self")
       return Outcome.DOWN
     }
     // We hold the ParcelFileDescriptor until the engine has accepted
@@ -621,6 +651,7 @@ class DaalVpnService : VpnService() {
       ?: run {
         Log.w(TAG, "start gen=$gen VpnService.Builder.establish() returned null (VPN permission lost?)")
         DaalCoreBridge.protectImpl = null
+        ftVpn("establish_failed", gen, "establish_null")
         return Outcome.DOWN
       }
     if (superseded()) {
@@ -642,6 +673,7 @@ class DaalVpnService : VpnService() {
     if (setRc < 0) {
       try { pfd.close() } catch (_: Throwable) {}
       DaalCoreBridge.protectImpl = null
+      ftVpn("establish_failed", gen, "set_tun_fd")
       return Outcome.DOWN
     }
     // Engine accepted ownership; detach so close-on-pfd does not touch
@@ -651,6 +683,7 @@ class DaalVpnService : VpnService() {
     tunFd = pfd.detachFd()
     tunStamp = stamp
     tunUp = true
+    ftVpn("established", gen, "tun")
     return null
   }
 
@@ -786,16 +819,20 @@ class DaalVpnService : VpnService() {
 
       override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
         netEvent(netWatch.capabilities(network.networkHandle, capsOf(caps), netNow()))
+        // Field test (§11.3 `net`): returns at once; nothing without test mode.
+        FieldTestFacts.net(applicationContext, network)
       }
 
       override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
         netEvent(netWatch.link(network.networkHandle, linkOf(link), netNow()))
         LinkResolvers.link(LinkResolvers.SERVICE, network, link)
+        FieldTestFacts.net(applicationContext, network)
       }
 
       override fun onLost(network: Network) {
         Log.i(TAG, "network: event lost")
         netEvent(netWatch.lost(network.networkHandle, netNow()))
+        FieldTestFacts.net(applicationContext, null)
         // Not "[]" outright: the app reports too (LinkResolvers), and a
         // lost for a network that is no longer the current one must not
         // wipe the list just set (ResolverGate).
@@ -1267,6 +1304,9 @@ class DaalVpnService : VpnService() {
     // requestStop runs on the main thread, where the watch lives.
     stopNetworkWatch()
     val inFlight = finishedStartGen < pendingStart
+    FieldTestFacts.vpn(this, if (stop == StayOn.Stop.REVOKE) "revoke" else "stop", gen, ftWhy(why), 0) {
+      if (stop == StayOn.Stop.PERSON) "user" else "other"
+    }
     Log.i(
       TAG,
       "stop requested ($why) gen=$gen connected=$connected on=${activeRouteId ?: "-"}" +
@@ -1804,6 +1844,18 @@ class DaalVpnService : VpnService() {
       val s = live ?: return null
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
       return try { s.isAlwaysOn } catch (_: Throwable) { null }
+    }
+
+    /**
+     * Whether Always-on VPN blocks connections without it
+     * (VpnService.isLockdownEnabled, Android 10 and later), for the field
+     * test's power facts. Null below that and while the service is not
+     * running.
+     */
+    @JvmStatic fun lockdown(): Boolean? {
+      val s = live ?: return null
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+      return try { s.isLockdownEnabled } catch (_: Throwable) { null }
     }
 
     /**

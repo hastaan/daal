@@ -280,6 +280,11 @@ type RelayPackResult struct {
 	// DrillClass. Not marshalled here: the engine's answer carries it at
 	// its top level (core/abi engine_relaypack_refresh).
 	Drill map[string]DrillClass `json:"-"`
+	// GoogleConns: the walk's connections to Google's front (the Apps
+	// Script mirror and the ladder's Google class). Never in an ABI JSON
+	// (specs/field-test-v1.md §5.2: the recovery-window upload slot's
+	// budget is 2 minus this).
+	GoogleConns int `json:"-"`
 	// drill: what the ladder saw, for RefreshDrill to finish.
 	drill *drillTrace
 	// ladderRan: the ladder got past its entry checks, even when it
@@ -671,6 +676,17 @@ func (r *RelayPackRefresher) RefreshUser(ctx context.Context, relayPackID string
 // networkKey is the (hashed) network the walk runs on, for the ladder's
 // strikes; "" when the entry point does not know it.
 func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, kind refreshKind, networkKey string) (RelayPackResult, error) {
+	start := time.Now()
+	res, err := r.refreshWalk(ctx, relayPackID, kind, networkKey)
+	// The walk's end, for the field-test recorder (ladder.go
+	// SetLadderObserver): closed words and counts only.
+	observeLadder(LadderEvent{At: r.now(), RelayPackID: relayPackID, Kind: res.Kind, ViaTunnel: res.ViaTunnel,
+		Elapsed: time.Since(start), Classes: res.Ladder, GoogleConns: res.GoogleConns,
+		Applied: res.Applied, Standby: res.StandbyKeyAccepted, End: true})
+	return res, err
+}
+
+func (r *RelayPackRefresher) refreshWalk(ctx context.Context, relayPackID string, kind refreshKind, networkKey string) (RelayPackResult, error) {
 	now := r.now()
 	res := RelayPackResult{RelayPackID: relayPackID, Kind: kind.String()}
 	if r.Store == nil {
@@ -816,6 +832,7 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 	} else {
 		w, err = r.walkEndpoints(ctx, target, rec, dialer, now, allowGoogle)
 	}
+	res.GoogleConns = w.googleConns
 	// The update ladder (ladder.go): rungs 1 → 2 → 4 → 3 after today's
 	// mirrors found nothing that verified, on the direct unscheduled
 	// walks only. With an older file (no update secret or no carriers
@@ -830,6 +847,7 @@ func (r *RelayPackRefresher) refresh(ctx context.Context, relayPackID string, ki
 			mode = ladderDrill
 		}
 		lr := r.runLadder(ctx, target, rec, dialer, now, networkKey, w.googleConns, mode)
+		res.GoogleConns = lr.googleConns
 		res.Ladder = lr.classes
 		res.drill = lr.drill
 		res.ladderRan = lr.ran

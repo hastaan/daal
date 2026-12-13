@@ -17,8 +17,12 @@
 //
 // A relay's «More protection» switch opens the same sheets when the
 // account it needs is not connected yet.
+//
+//   Reports inbox — ReportsInbox: the field test's own Apps Script inbox
+//                on a Google account of its own (specs/field-test-v1.md
+//                §7); test phones send their reports there.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Card, GroupLabel, Icon, ListRow, PageHeader } from '../design/primitives';
 import type { IconName } from '../design/primitives/icons';
 import { useBack } from '../lib/useBack';
@@ -26,6 +30,8 @@ import { PageColumn } from './ui';
 import { CloudflareSheet, GithubSheet, GoogleSheet, HetznerSheet } from './addons/AccountSheets';
 import { useAccounts } from './addons/accounts';
 import type { ServiceId } from './addons/accounts';
+import { ReportsInbox, inboxApi } from './ReportsInbox';
+import type { InboxApi } from './ReportsInbox';
 
 
 const ICON: Record<ServiceId, IconName> = { hetzner: 'server', cloudflare: 'shield', google: 'refresh', github: 'key' };
@@ -34,14 +40,26 @@ export default function AccountsPage({
     t,
     onBack,
     backLabel,
+    inbox = inboxApi,
 }: {
     t: (k: string) => string;
     onBack: () => void;
     /** The page Back returns to ("Relays", the relay's name). */
     backLabel: string;
+    inbox?: InboxApi;
 }) {
     const { accounts, loaded, reload } = useAccounts();
-    const [open, setOpen] = useState<ServiceId | null>(null);
+    const [open, setOpen] = useState<ServiceId | 'inbox' | null>(null);
+    // The reports inbox (field test): connected or not. An older shell
+    // without the command leaves it "not connected".
+    const [inboxOn, setInboxOn] = useState<boolean | null>(null);
+    const reloadInbox = () => {
+        inbox
+            .status()
+            .then((s) => setInboxOn(s.connected))
+            .catch(() => setInboxOn(false));
+    };
+    useEffect(reloadInbox, [inbox]);
     useBack(true, onBack, 'page');
 
     const connected: Record<ServiceId, boolean> = {
@@ -129,7 +147,40 @@ export default function AccountsPage({
             <Card style={{ padding: '0 16px' }}>
                 {serviceRow({ id: 'cloudflare', label: labelOf.cloudflare }, false)}
                 {serviceRow({ id: 'google', label: labelOf.google }, false)}
-                {serviceRow({ id: 'github', label: labelOf.github }, true)}
+                {serviceRow({ id: 'github', label: labelOf.github }, false)}
+                <div data-account="inbox" data-connected={inboxOn === null ? 'unknown' : String(inboxOn)}>
+                    <ListRow
+                        leading={
+                            <span
+                                aria-hidden
+                                style={{
+                                    inlineSize: 36,
+                                    blockSize: 36,
+                                    borderRadius: '50%',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    background: 'var(--surface-3)',
+                                    color: inboxOn ? 'var(--green)' : 'var(--muted)',
+                                }}
+                            >
+                                <Icon name="download" size={18} />
+                            </span>
+                        }
+                        title={t('pub.ft.inbox.title')}
+                        subtitle={
+                            inboxOn ? (
+                                <span style={{ color: 'var(--green)' }} data-testid="account-inbox-state">
+                                    {t('pub.ft.inbox.connected')}
+                                </span>
+                            ) : undefined
+                        }
+                        chevron
+                        onClick={() => setOpen('inbox')}
+                        stack={false}
+                        dataButton="account-inbox"
+                        last
+                    />
+                </div>
             </Card>
 
             {open === 'hetzner' && (
@@ -176,6 +227,16 @@ export default function AccountsPage({
                     onDisconnected={() => {
                         setOpen(null);
                         reload();
+                    }}
+                />
+            )}
+            {open === 'inbox' && (
+                <ReportsInbox
+                    t={t}
+                    api={inbox}
+                    onClose={() => {
+                        setOpen(null);
+                        reloadInbox();
                     }}
                 />
             )}

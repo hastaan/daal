@@ -330,28 +330,54 @@ func frontAttempt(ctx context.Context, dialer Dialer, timeout time.Duration, sni
 // readBudget bytes of reading in all. Network-shaped failures are
 // frontNetErr. The caller closes with the returned func.
 func frontConnect(actx context.Context, dialer Dialer, sni string, opts FrontOptions, readBudget int) (*h2Client, func(), error) {
-	raw, err := dialFront(actx, dialer, sni, opts)
+	return frontConnectTraced(actx, actx, dialer, sni, opts, readBudget, nil)
+}
+
+// frontConnectTraced is frontConnect with the set-up bounded apart from
+// the connection's life: setupCtx bounds the dial and the hello,
+// sessCtx the connection (its end cuts every read and write). With
+// both the same context it is frontConnect. tr, when not nil, gets the
+// dial's and the hello's outcome words and durations (front_post.go).
+func frontConnectTraced(sessCtx, setupCtx context.Context, dialer Dialer, sni string, opts FrontOptions, readBudget int, tr *PostTrace) (*h2Client, func(), error) {
+	t0 := time.Now()
+	raw, err := dialFront(setupCtx, dialer, sni, opts)
+	if tr != nil {
+		tr.DialMs = msSince(t0)
+		tr.Dial = classifyDialErr(err)
+	}
 	if err != nil {
 		return nil, nil, &frontNetErr{fmt.Errorf("fetcher: dial: %w", err)}
 	}
-	stop := context.AfterFunc(actx, func() { _ = raw.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(sessCtx, func() { _ = raw.SetDeadline(time.Now()) })
 	closeConn := func() { stop(); _ = raw.Close() }
-	if dl, ok := actx.Deadline(); ok {
+	if dl, ok := setupCtx.Deadline(); ok {
 		_ = raw.SetDeadline(dl)
 	}
 
+	t1 := time.Now()
 	uc := utls.UClient(raw, &utls.Config{
 		ServerName: sni,
 		RootCAs:    opts.RootCAs,
 		MinVersion: utls.VersionTLS12,
 	}, utls.HelloChrome_Auto)
-	if err := uc.HandshakeContext(actx); err != nil {
+	if err := uc.HandshakeContext(setupCtx); err != nil {
+		if tr != nil {
+			tr.TLSMs = msSince(t1)
+			tr.TLS = classifyTLSErr(err)
+		}
 		closeConn()
 		return nil, nil, &frontNetErr{fmt.Errorf("fetcher: tls handshake: %w", err)}
+	}
+	if tr != nil {
+		tr.TLSMs = msSince(t1)
+		tr.TLS = "ok"
 	}
 	if alpn := uc.ConnectionState().NegotiatedProtocol; alpn != "h2" {
 		// Google's front always speaks h2 to a Chrome hello. Anything
 		// else is not the front (a middlebox, a captive portal).
+		if tr != nil {
+			tr.TLS = "alpn"
+		}
 		closeConn()
 		return nil, nil, &frontNetErr{fmt.Errorf("fetcher: the front did not speak HTTP/2 (%q)", alpn)}
 	}
@@ -359,6 +385,15 @@ func frontConnect(actx context.Context, dialer Dialer, sni string, opts FrontOpt
 	if err != nil {
 		closeConn()
 		return nil, nil, &frontNetErr{err}
+	}
+	if setupCtx != sessCtx {
+		// From here the session's own bound holds. A session that
+		// ended meanwhile stays cut.
+		dl, _ := sessCtx.Deadline()
+		_ = raw.SetDeadline(dl)
+		if sessCtx.Err() != nil {
+			_ = raw.SetDeadline(time.Now())
+		}
 	}
 	return c, closeConn, nil
 }

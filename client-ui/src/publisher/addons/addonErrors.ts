@@ -37,6 +37,8 @@ export const ADDON_ERROR_CODES = [
     'E_GOOGLE_BAD_ADDRESS',
     'E_GOOGLE_CHECK_FAILED',
     'E_GOOGLE_NO_ACCOUNT',
+    // The address is the reports inbox's script (field test §7.6).
+    'E_GOOGLE_IS_INBOX',
     // addon_notes.rs
     'E_GITHUB_NO_ACCOUNT',
     'E_GITTAG_REFUSED',

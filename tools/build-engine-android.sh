@@ -16,6 +16,12 @@
 #                      library is built here; see "naive" below.
 #   DAAL_NAIVE         1 (default) build with the naive/Cronet outbound,
 #                      0 leave it out.
+#   DAAL_FIELD_TEST    1 builds the FIELD-TEST engine (test mode compiled
+#                      in, specs/field-test-v1.md §9). Anything else, or
+#                      unset (the default), builds the release engine with
+#                      the `nofieldtest` tag: no recorder, no uploader.
+#                      Every library is checked for the field-test
+#                      sentinel after the link, both ways.
 #   DAAL_ANDROID_ABIS  which ABIs to build, separated by spaces or commas
 #                      (default: arm64-v8a armeabi-v7a x86_64).
 #                      tools/release/build-apk.sh builds only the ones its
@@ -85,6 +91,18 @@ CRONET_LIB_DIR="${CRONET_LIB_DIR:-$ROOT/vendor/cronet}"
 TAGS="cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api"
 if [ "$DAAL_NAIVE" != "0" ]; then
   TAGS="$TAGS,with_naive_outbound,with_purego"
+fi
+# Field test (specs/field-test-v1.md §9): `nofieldtest` is the default of
+# every shipped engine. Only DAAL_FIELD_TEST=1, said in so many words,
+# builds the field-test engine; tools/release/build-apk.sh passes it on
+# explicitly and stamps that APK `-ft`.
+FT_SENTINEL="daal-fieldtest-compiled-v1"
+if [ "${DAAL_FIELD_TEST:-}" = "1" ]; then
+  FIELD_TEST=1
+  echo "==> FIELD-TEST engine (DAAL_FIELD_TEST=1): test mode is compiled in. Never ship it as the release." >&2
+else
+  FIELD_TEST=0
+  TAGS="$TAGS,nofieldtest"
 fi
 
 HOST="linux-x86_64"
@@ -188,7 +206,27 @@ build_abi() {
   )
   ls -la "$out"
   require_16k "$out"
+  require_field_test_build "$out"
   stage_cronet "$abi"
+}
+
+# require_field_test_build fails the build when the library's field-test
+# sentinel does not say what was asked for: present only with
+# DAAL_FIELD_TEST=1, absent otherwise (specs/field-test-v1.md §9).
+require_field_test_build() {
+  local f="$1"
+  if grep -aqF "$FT_SENTINEL" "$f"; then
+    if [ "$FIELD_TEST" != "1" ]; then
+      echo "FATAL: $f carries the field-test sentinel, but this is a release build (no DAAL_FIELD_TEST=1)." >&2
+      echo "       The nofieldtest tag did not take effect: tags were '$TAGS'." >&2
+      rm -f "$f"
+      exit 1
+    fi
+  elif [ "$FIELD_TEST" = "1" ]; then
+    echo "FATAL: $f lacks the field-test sentinel, but DAAL_FIELD_TEST=1 asked for a field-test engine." >&2
+    rm -f "$f"
+    exit 1
+  fi
 }
 
 # Spaces or commas between ABI names.

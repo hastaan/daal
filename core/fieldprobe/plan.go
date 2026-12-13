@@ -131,13 +131,43 @@ type Env struct {
 	// run goes out — where the run allowance is charged, so a run that
 	// stops before sending anything costs nothing.
 	OnFirstSend func()
+
+	// TEST MODE (specs/field-test-v1.md §2.4, §3.9). All zero in
+	// production and on every phone whose test mode is off.
+	//
+	// Test: keep the exact measurements for the report's test block
+	// (BuildReport fills Report.Test): per-probe timings, the raw DNS
+	// answers for the list's fixed public names, the Cloudflare trace,
+	// the side probes' observations, and B6's byte curve (B6 then reads
+	// up to TestB6ReadLimit). Nothing of the Test relay's address, port
+	// or cover name is kept.
+	Test bool
+	// SkipC: the relay-facing allowance (the C history) says no: every
+	// Stage C step is recorded skipped with variant "rate" and nothing is
+	// sent to the Test relay.
+	SkipC bool
+	// OnFirstRelaySend is called once, just before the first packet to
+	// the Test relay — where the C history is charged.
+	OnFirstRelaySend func()
+	// Scrub cleans a side probe's error text for the test block
+	// (engine.Scrub). nil: the text is not kept.
+	Scrub func(string) string
 }
+
+// TestB6ReadLimit is how much B6 reads in test mode (64 KiB otherwise),
+// and TestCurveEvery how often its byte curve is sampled.
+const (
+	TestB6ReadLimit = 256 << 10
+	TestCurveEvery  = 250 * time.Millisecond
+)
 
 // ProbeRecord is one report entry plus what produced it (in memory only).
 type ProbeRecord struct {
 	fieldreport.Probe
 	tcp *tcpObs
 	udp bool
+	// test: the exact measurements, in test mode only (testblock.go).
+	test *probeTest
 }
 
 // Result is a finished (or stopped) run.
@@ -167,6 +197,12 @@ type Result struct {
 	RelayPackID     string
 	DesyncAvailable bool
 	ECHEncrypted    bool
+	// RelayHellos: connections actually opened to the Test relay (a
+	// proof the side instance ran, or a plain hello's dial).
+	RelayHellos int
+	// test: what test mode keeps for the report's test block (nil when
+	// Env.Test is false).
+	test *testRec
 }
 
 // DefaultGap is 2–5 s before steps A–B and 4–8 s before Stage C.
@@ -180,6 +216,9 @@ func DefaultGap(stage byte) time.Duration {
 type step struct {
 	id  string
 	run func(ctx context.Context)
+	// quiet: the step sends nothing (Stage C skipped by the allowance),
+	// so no gap is kept before it.
+	quiet bool
 }
 
 type runner struct {
@@ -195,6 +234,7 @@ type runner struct {
 	location                                  string
 	relay                                     RelayTarget
 	haveRelay                                 bool
+	chargedC                                  bool
 
 	// unlisted: the link resolver's A answers that were public but
 	// outside the role's blocks (dns_unlisted), by name, waiting for
@@ -271,6 +311,9 @@ func Run(parent context.Context, env Env) *Result {
 	ctx, cancel := context.WithTimeout(base, env.HardStop)
 	defer cancel()
 	start := time.Now()
+	if env.Test {
+		r.res.test = newTestRec(start, env)
+	}
 	steps := r.plan()
 	r.res.Of = len(steps)
 
@@ -289,6 +332,16 @@ func Run(parent context.Context, env Env) *Result {
 	r.res.Complete = r.res.AbortReason == ""
 	r.res.ShortCircuit = r.res.Blackout || r.res.TimeReserve
 	r.reclassify()
+	if r.res.test != nil {
+		switch {
+		case env.SkipC:
+			r.res.test.stageC = "skipped_rate"
+		case !r.haveRelay:
+			r.res.test.stageC = "skipped_no_relay"
+		default:
+			r.res.test.stageC = "ran"
+		}
+	}
 	switch len(r.fps) {
 	case 0:
 		r.res.HelloFP = "none"
@@ -347,7 +400,7 @@ func (r *runner) loop(ctx context.Context, steps []step, start time.Time) {
 			}
 		}
 		st := steps[i]
-		if i > 0 && prev != 0 {
+		if i > 0 && prev != 0 && !st.quiet {
 			if err := sleepCtx(ctx, env.Gap(st.id[0])); err != nil {
 				break
 			}
@@ -403,6 +456,18 @@ func (r *runner) charge() {
 	}
 }
 
+// chargeC: the first packet to the Test relay is about to go out (test
+// mode's C history).
+func (r *runner) chargeC() {
+	if r.chargedC {
+		return
+	}
+	r.chargedC = true
+	if r.env.OnFirstRelaySend != nil {
+		r.env.OnFirstRelaySend()
+	}
+}
+
 func abortReasonOf(cause error) string {
 	switch {
 	case errors.Is(cause, ErrBackgrounded):
@@ -425,18 +490,29 @@ func (r *runner) plan() []step {
 	// out — and a HEAD with the relay's address as Host is not a
 	// browser's request either.
 	s := []step{
-		{"A1", r.a1}, {"A2", r.a2}, {"A3", r.a3}, {"A4", r.a4}, {"A5", r.a5}, {"A6", r.a6},
-		{"B1", r.b1}, {"B2", r.b2}, {"B3", r.b3}, {"B4", r.b4}, {"B5", r.b5}, {"B6", r.b6},
-		{"B7", r.b7}, {"B8", r.b8}, {"B9", r.b9},
-		{"C2", r.c2}, {"C3", r.c3}, {"C4", r.c4}, {"C5", r.c5}, {"C6", r.c6},
+		{"A1", r.a1, false}, {"A2", r.a2, false}, {"A3", r.a3, false}, {"A4", r.a4, false}, {"A5", r.a5, false},
+		{"A6", r.a6, false}, {"B1", r.b1, false}, {"B2", r.b2, false}, {"B3", r.b3, false}, {"B4", r.b4, false},
+		{"B5", r.b5, false}, {"B6", r.b6, false}, {"B7", r.b7, false}, {"B8", r.b8, false}, {"B9", r.b9, false},
+		{"C2", r.c2, false}, {"C3", r.c3, false}, {"C4", r.c4, false}, {"C5", r.c5, false}, {"C6", r.c6, false},
 	}
 	if r.haveRelay && len(r.relay.Alt) > 0 {
-		s = append(s, step{"C7", r.c7})
+		s = append(s, step{"C7", r.c7, false})
 	}
 	if r.haveRelay && r.relay.QUIC != "" {
-		s = append(s, step{"C8", r.c8})
+		s = append(s, step{"C8", r.c8, false})
 	}
-	return append(s, step{"C9", r.c9})
+	s = append(s, step{"C9", r.c9, false})
+	if r.env.SkipC {
+		// Test mode's relay-facing allowance said no: Stage C is
+		// recorded, and nothing goes to the Test relay.
+		for i := range s {
+			if id := s[i].id; id[0] == 'C' {
+				s[i].run = func(context.Context) { r.skip(id, "relay", "rate") }
+				s[i].quiet = true
+			}
+		}
+	}
+	return s
 }
 
 // blackout: the international link looks cut. B1 (Google, the address
@@ -471,10 +547,18 @@ func (r *runner) blackout() bool {
 // ---- recording ------------------------------------------------------------
 
 func (r *runner) add(id, role, variant, result, phase string, sig fieldreport.Signals) {
-	r.res.Probes = append(r.res.Probes, ProbeRecord{Probe: fieldreport.Probe{
+	r.addT(id, role, variant, result, phase, sig, time.Time{}, nil)
+}
+
+// addT is add with what test mode keeps: began is when the operation
+// started (zero: now), fill sets the probe's own measurements.
+func (r *runner) addT(id, role, variant, result, phase string, sig fieldreport.Signals, began time.Time, fill func(*probeTest)) {
+	rec := ProbeRecord{Probe: fieldreport.Probe{
 		ID: id, Name: fieldreport.ProbeNames[id], TargetRole: role, Variant: variant,
 		Result: result, Phase: phase, Signals: sig,
-	}})
+	}}
+	r.noteTest(&rec, began, fill)
+	r.res.Probes = append(r.res.Probes, rec)
 }
 
 func (r *runner) skip(id, role, variant string) {
@@ -602,6 +686,7 @@ func (r *runner) ask(ctx context.Context, id, role, variant, name string, qtype 
 		r.skip(id, role, variant)
 		return "skipped", netip.Addr{}
 	}
+	began := time.Now()
 	ans, err, sent := r.query(ctx, srv, name, qtype)
 	if !sent {
 		r.skip(id, role, variant)
@@ -624,7 +709,7 @@ func (r *runner) ask(ctx context.Context, id, role, variant, name string, qtype 
 	if err == nil {
 		sig.DNSRcode = dnsRcode(ans.Rcode)
 	}
-	r.add(id, role, variant, res, "reach", sig)
+	r.addT(id, role, variant, res, "reach", sig, began, dnsFill(srv, ans, err))
 	if res == "dns_unlisted" {
 		r.unlisted[name] = &linkUnlisted{idx: len(r.res.Probes) - 1, role: role, addrs: unlisted}
 	}
@@ -684,6 +769,7 @@ func (r *runner) a5(ctx context.Context) {
 func (r *runner) a6(ctx context.Context) {
 	pub := r.t.resolver
 	one := func(variant, name, allowRole string, pick *addrPick) {
+		began := time.Now()
 		ans, err, sent := r.query(ctx, pub, name, dns.TypeA)
 		if !sent {
 			r.skip("A6", "public_resolver", variant)
@@ -709,7 +795,7 @@ func (r *runner) a6(ctx context.Context) {
 		if err == nil {
 			sig.DNSRcode = dnsRcode(ans.Rcode)
 		}
-		r.add("A6", "public_resolver", variant, res, "reach", sig)
+		r.addT("A6", "public_resolver", variant, res, "reach", sig, began, dnsFill(pub, ans, err))
 		if pick != nil && !pick.ok() && a.IsValid() {
 			*pick = addrPick{a, src}
 		}
@@ -747,10 +833,15 @@ func (r *runner) tcp(ctx context.Context, id, role, variant string, sp tcpSpec) 
 		return tcpObs{}, false
 	}
 	r.res.Conns++
+	if role == "relay" {
+		r.chargeC()
+		r.res.RelayHellos++
+	}
 	r.charge()
 	if sp.Verify {
 		sp.Roots = r.env.Roots
 	}
+	began := time.Now()
 	o := runTCP(ctx, r.env.Net, sp, r.env.Timeouts, r.env.AckWatch)
 	if o.FP != "" && o.HelloWritten {
 		r.fps[o.FP] = true
@@ -763,10 +854,15 @@ func (r *runner) tcp(ctx context.Context, id, role, variant string, sp tcpSpec) 
 		return o, false
 	}
 	res, phase := classifyTCP(o, nil)
-	r.res.Probes = append(r.res.Probes, ProbeRecord{Probe: fieldreport.Probe{
+	rec := ProbeRecord{Probe: fieldreport.Probe{
 		ID: id, Name: fieldreport.ProbeNames[id], TargetRole: role, Variant: variant,
 		Result: res, Phase: phase, Signals: tcpSignals(o),
-	}, tcp: &o})
+	}, tcp: &o}
+	r.noteTest(&rec, began, tcpFill(o))
+	r.res.Probes = append(r.res.Probes, rec)
+	if r.res.test != nil && sp.Curve {
+		r.res.test.curve = o.Curve
+	}
 	return o, true
 }
 
@@ -840,8 +936,13 @@ func (r *runner) b6(ctx context.Context) {
 		r.skip("B6", "cf_edge", "no_address")
 		return
 	}
-	r.tcp(ctx, "B6", "cf_edge", r.cfAddr.src, tcpSpec{To: ap(r.cfAddr.a, 443), SNI: r.t.CFNeutral, FP: FPChrome,
-		Verify: true, Request: true, Path: r.t.CFNeutralPath, ReadLimit: 64 * 1024, CarryExpected: true})
+	sp := tcpSpec{To: ap(r.cfAddr.a, 443), SNI: r.t.CFNeutral, FP: FPChrome,
+		Verify: true, Request: true, Path: r.t.CFNeutralPath, ReadLimit: 64 * 1024, CarryExpected: true}
+	if r.env.Test {
+		// Test mode: read further and keep the curve (§3.9 there).
+		sp.ReadLimit, sp.Curve = TestB6ReadLimit, true
+	}
+	r.tcp(ctx, "B6", "cf_edge", r.cfAddr.src, sp)
 }
 
 func (r *runner) b7(ctx context.Context) {
@@ -864,6 +965,7 @@ func (r *runner) b7(ctx context.Context) {
 	if o.HandshakeOK && o.CertValid && o.ECHAccepted && strings.Contains(string(o.Body), "sni=encrypted") {
 		r.res.ECHEncrypted = true
 	}
+	r.noteTrace("B7", o)
 }
 
 func (r *runner) b8(ctx context.Context) {
@@ -871,8 +973,9 @@ func (r *runner) b8(ctx context.Context) {
 		r.skip("B8", "cf_edge", "no_address")
 		return
 	}
-	r.tcp(ctx, "B8", "cf_edge", r.cfAddr.src, tcpSpec{To: ap(r.cfAddr.a, 443), SNI: r.t.CFECHInner, FP: FPGoStd,
+	o, _ := r.tcp(ctx, "B8", "cf_edge", r.cfAddr.src, tcpSpec{To: ap(r.cfAddr.a, 443), SNI: r.t.CFECHInner, FP: FPGoStd,
 		Verify: true, Request: true, Path: r.t.CFTracePath, ReadLimit: 4096})
+	r.noteTrace("B8", o)
 }
 
 func (r *runner) b9(ctx context.Context) {
@@ -887,6 +990,7 @@ func (r *runner) b9(ctx context.Context) {
 		}
 		r.res.QUICs++
 		r.charge()
+		began := time.Now()
 		ok, kind := r.env.QUIC.Handshake(ctx, ap(q.at.a, 443), q.sni)
 		if ctx.Err() != nil {
 			r.skip("B9", q.role, q.v)
@@ -911,8 +1015,10 @@ func (r *runner) b9(ctx context.Context) {
 		case res == "local_error" || res == "unreachable":
 			phase = "reach"
 		}
-		r.res.Probes = append(r.res.Probes, ProbeRecord{Probe: fieldreport.Probe{ID: "B9", Name: fieldreport.ProbeNames["B9"],
-			TargetRole: q.role, Variant: q.v, Result: res, Phase: phase}, udp: true})
+		rec := ProbeRecord{Probe: fieldreport.Probe{ID: "B9", Name: fieldreport.ProbeNames["B9"],
+			TargetRole: q.role, Variant: q.v, Result: res, Phase: phase}, udp: true}
+		r.noteTest(&rec, began, quicFill(ok, kind))
+		r.res.Probes = append(r.res.Probes, rec)
 	}
 }
 
@@ -943,13 +1049,18 @@ func (r *runner) prove(ctx context.Context, id, variant, handle, desync string) 
 		return "skipped"
 	}
 	r.res.Conns++
+	r.chargeC()
 	r.charge()
+	began := time.Now()
 	out := r.env.Relay.Prove(ctx, handle, desync)
 	if ctx.Err() != nil {
 		out.Cancelled = true
 	}
+	if !out.Unsupported {
+		r.res.RelayHellos++
+	}
 	res, phase := classifyRelay(out)
-	r.add(id, "relay", variant, res, phase, fieldreport.Signals{})
+	r.addT(id, "relay", variant, res, phase, fieldreport.Signals{}, began, r.relayFill(out))
 	return res
 }
 
@@ -1057,6 +1168,12 @@ func (r *runner) reclassify() {
 		default:
 			continue
 		}
+		was, wasPhase := p.Result, p.Phase
 		p.Result, p.Phase = classifyTCP(*p.tcp, &c)
+		if (p.Result != was || p.Phase != wasPhase) && r.env.Log != nil {
+			// The step's line said what the probe looked like alone; the
+			// log must agree with the result the report carries.
+			r.env.Log(fmt.Sprintf("fieldprobe step=%s variant=%s result=%s phase=%s revised", p.ID, p.Variant, p.Result, p.Phase))
+		}
 	}
 }

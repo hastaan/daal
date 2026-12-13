@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"daal/bundle-go/bundle"
 	"daal/bundle-go/fieldreport"
 	"daal/core/desync"
 	"daal/core/engine"
@@ -52,6 +53,22 @@ import (
 //	                 must be a separate address.
 //	rate_limited     one run per network per 6 h, three a day
 //
+// TEST MODE (specs/field-test-v1.md §2; fieldTestOn(), only in a
+// field-test build on a tester's phone). test_relay_shared also when the
+// Test relay's routes — its main, alt and QUIC routes and every route
+// of its pack — hold a tester member or carry a `_field_test` gate: the
+// test relay and the relay the tester connects through every day must
+// be two relays. The allowance is two histories: the run (A/B, 20 min
+// per network, 12 a day) and the relay-facing Stage C (history_c:
+// relaxed the same way only when the Test relay is separate; when it
+// says no, Stage C is skipped, variant "rate"). The report gets its
+// `test` block; the per-step lines (scrubbed) go to the block and to
+// the field-test log ring (fieldTestLogLine), never to the engine log;
+// an upload in flight is quiesced first, and the finished report is
+// handed to the field-test outbox (fieldTestNetTestDone). Result
+// storage is unchanged. None of it can stop or change a run's outcome
+// with test mode off.
+//
 // WHAT IS KEPT. The last result per network kind, in the route store's
 // age-encrypted secrets table (so inside the state directory, so gone
 // with engine_panic_wipe), with the report address it is to be sealed
@@ -66,13 +83,17 @@ import (
 // WHAT IS LOGGED (logcat on Android, stderr with DAAL_ENGINE_LOG
 // elsewhere; never in the diagnostics export): one start line, one end
 // line, refusals by code — closed words and counts. No per-step lines,
-// never a name, an address or the report.
+// never a name, an address or the report — in test mode too (the
+// per-step lines go to the test block and the field-test ring only).
 
 const (
 	fieldProbeConsentVersion = 1
 	fieldProbeResultPrefix   = "fieldprobe/result/"
 	fieldProbeHistoryKey     = "fieldprobe/history"
-	fieldProbeShutdownWait   = 5 * time.Second
+	// fieldProbeHistoryCKey: test mode's relay-facing history (§2.4 of
+	// specs/field-test-v1.md).
+	fieldProbeHistoryCKey  = "fieldprobe/history_c"
+	fieldProbeShutdownWait = 5 * time.Second
 )
 
 // Field-probe states.
@@ -400,9 +421,33 @@ func FieldProbeStart(optsJSON string) (string, error) {
 	if code != "" {
 		return fieldProbeRefuse(code, nil), nil
 	}
+	// Test mode (specs/field-test-v1.md §2.2): the Test relay must be a
+	// relay of its own, not the tester's daily one. Adds to the address
+	// check above; never relaxes it.
+	testMode := fieldProbeTestMode()
+	shared := testMode && c.fieldTestRelayShared(relay.target)
+	if shared {
+		return fieldProbeRefuse("test_relay_shared", nil), nil
+	}
 	netID := activeNetworkID()
-	if ok, wait := loadFieldProbeHistory(c.store).Allow(netID, nowUTC()); !ok {
+	runRule := fieldprobe.NormalAllowance
+	if testMode {
+		runRule = fieldprobe.TestAllowance
+	}
+	if ok, wait := loadFieldProbeHistory(c.store).AllowWith(netID, nowUTC(), runRule); !ok {
 		return fieldProbeRefuse("rate_limited", map[string]any{"retry_after_min": int(wait.Minutes()) + 1}), nil
+	}
+	// Stage C's own history (test mode only): relaxed only toward a
+	// separate Test relay; when it says no the run goes on without
+	// Stage C.
+	cRule, skipC := fieldprobe.NormalAllowance, false
+	if testMode {
+		if !shared {
+			cRule = fieldprobe.TestAllowance
+		}
+		if ok, _ := loadFieldProbeHistoryKey(c.store, fieldProbeHistoryCKey).AllowWith(netID, nowUTC(), cRule); !ok {
+			skipC = true
+		}
 	}
 
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -456,9 +501,31 @@ func FieldProbeStart(optsJSON string) (string, error) {
 		// nothing.
 		OnFirstSend: func() {
 			h := loadFieldProbeHistory(c.store)
-			h.Note(netID, nowUTC())
+			h.NoteWith(netID, nowUTC(), runRule)
 			saveFieldProbeJSON(c.store, fieldProbeHistoryKey, h)
 		},
+	}
+	// Test mode: the block, Stage C's history, and the per-step lines —
+	// scrubbed, kept for the block (§3.9) and handed to the field-test
+	// log ring; never engine.LogInfo, so never logcat.
+	var testLogMu sync.Mutex
+	var testLog []string
+	if testMode {
+		env.Test, env.SkipC, env.Scrub = true, skipC, engine.Scrub
+		env.OnFirstRelaySend = func() {
+			h := loadFieldProbeHistoryKey(c.store, fieldProbeHistoryCKey)
+			h.NoteWith(netID, nowUTC(), cRule)
+			saveFieldProbeJSON(c.store, fieldProbeHistoryCKey, h)
+		}
+		env.Log = func(line string) {
+			line = engine.Scrub(line)
+			testLogMu.Lock()
+			if len(testLog) < fieldreport.TestMaxLog {
+				testLog = append(testLog, line)
+			}
+			testLogMu.Unlock()
+			fieldProbeFTSafe(func() { fieldProbeFTLog(line) })
+		}
 	}
 	env.Progress = func(step, of int) {
 		fp.mu.Lock()
@@ -488,11 +555,23 @@ func FieldProbeStart(optsJSON string) (string, error) {
 	go func() {
 		defer close(done)
 		defer cancel(nil)
+		if testMode {
+			// No field-test upload on the wire while the test measures
+			// the network (returns within 2 s). The quiet time after it
+			// is counted from its end on EVERY way out — a report that
+			// could not be built included.
+			fieldProbeFTSafe(fieldProbeFTQuiesce)
+			defer fieldProbeFTSafe(fieldProbeFTEnded)
+		}
 		res := fieldprobe.Run(ctx, env)
+		testLogMu.Lock()
+		stepLines := append([]string(nil), testLog...)
+		testLogMu.Unlock()
 		r, err := fieldprobe.BuildReport(res, fieldprobe.Meta{
 			Platform: fieldProbePlatform(), NetKind: kind, Validated: facts.validated, Metered: facts.metered,
 			IPv6Global: o.IPv6Global, PrivateDNS: o.PrivateDNS, Resolvers: dnsStrings,
 			NetworkLabel: o.NetworkLabel, Build: fieldProbeBuild(), Targets: targets, Now: nowUTC(),
+			TestLog: stepLines,
 		})
 		dnsStrings = nil
 		if err != nil {
@@ -514,6 +593,11 @@ func FieldProbeStart(optsJSON string) (string, error) {
 			saveFieldProbeJSON(c.store, fieldProbeResultPrefix+kind, sr)
 			engine.LogInfo(fmt.Sprintf("fieldprobe end complete=%t abort=%s steps=%d conns=%d",
 				res.Complete, fieldProbeLogWord(res.AbortReason), res.StepsRun, res.Conns))
+			if testMode {
+				// Queued for the field-test outbox (§2.5): no Send tap
+				// needed. Returns at once; a failure there is test mode's.
+				fieldProbeFTSafe(func() { fieldProbeFTDone(r, kind) })
+			}
 		}
 		fp.mu.Lock()
 		fp.running = false
@@ -907,8 +991,12 @@ func latestFieldProbeResult(s *routestore.Store) (storedResult, bool) {
 }
 
 func loadFieldProbeHistory(s *routestore.Store) fieldprobe.History {
+	return loadFieldProbeHistoryKey(s, fieldProbeHistoryKey)
+}
+
+func loadFieldProbeHistoryKey(s *routestore.Store, key string) fieldprobe.History {
 	var h fieldprobe.History
-	_ = loadFieldProbeJSON(s, fieldProbeHistoryKey, &h)
+	_ = loadFieldProbeJSON(s, key, &h)
 	return h
 }
 
@@ -928,6 +1016,77 @@ func saveFieldProbeJSON(s *routestore.Store, key string, v any) {
 	if err := s.PutSecret(key, b); err != nil {
 		engine.LogInfo("fieldprobe store write failed: " + fieldProbeErrClass(err))
 	}
+}
+
+// ---- test mode (specs/field-test-v1.md) ------------------------------------
+
+// The field-test seams (fieldtest.go / fieldtest_off.go, L2), as
+// variables so a test can stand in for them.
+var (
+	fieldProbeFTOn      = fieldTestOn
+	fieldProbeFTQuiesce = fieldTestQuiesce
+	fieldProbeFTMembers = fieldTestMemberRoutes
+	fieldProbeFTDone    = fieldTestNetTestDone
+	fieldProbeFTLog     = fieldTestLogLine
+	fieldProbeFTEnded   = fieldTestNetTestEnded
+)
+
+// fieldProbeTestMode: is test mode on now? A panic in the seam is "off".
+func fieldProbeTestMode() (on bool) {
+	defer func() {
+		if recover() != nil {
+			on = false
+		}
+	}()
+	return fieldProbeFTOn()
+}
+
+// fieldProbeFTSafe runs a test-mode hook; a panic there never reaches
+// the network test (specs/field-test-v1.md §3.10).
+func fieldProbeFTSafe(f func()) {
+	defer func() { _ = recover() }()
+	f()
+}
+
+// fieldTestRelayShared is §2.2 of specs/field-test-v1.md: the Test
+// relay's routes (main, alt, QUIC) and every held route of its pack must
+// neither hold a tester member nor carry a `_field_test` gate. Fails
+// closed: a store that cannot be read says "shared".
+func (c *Core) fieldTestRelayShared(t fieldprobe.RelayTarget) bool {
+	rows, err := c.store.ListRoutes()
+	if err != nil {
+		return true
+	}
+	held := map[string]bool{}
+	keys, err := c.store.ListSecretKeys(bundle.FieldTestMemberStoreKey(""))
+	if err != nil {
+		return true
+	}
+	for _, k := range keys {
+		held[strings.TrimPrefix(k, bundle.FieldTestMemberStoreKey(""))] = true
+	}
+	var members map[string]bool
+	fieldProbeFTSafe(func() { members = fieldProbeFTMembers() })
+	for id := range members {
+		held[id] = true
+	}
+	test := map[string]bool{t.Main: true, t.QUIC: true}
+	for _, id := range t.Alt {
+		test[id] = true
+	}
+	delete(test, "")
+	for _, row := range rows {
+		if !test[row.RouteID] && (t.PackID == "" || row.RelayPackID != t.PackID) {
+			continue
+		}
+		if held[row.RouteID] {
+			return true
+		}
+		if _, err := bundle.FieldTestGateFromEngineConfig(row.FamilySpecificConfigJSON); !errors.Is(err, bundle.ErrNoFieldTestGate) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- the Test relay through the side instance ----------------------------

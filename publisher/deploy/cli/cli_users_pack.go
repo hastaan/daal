@@ -360,6 +360,15 @@ func runUsersPackSbp(_ context.Context, args []string, _ io.Reader, stdout, stde
 		fmt.Fprintf(stderr, "users-pack-sbp: %v\n", errEveryoneFileCarriers)
 		return 2
 	}
+	// Nor a tester member (cli_users_pack_fieldtest.go), well formed or
+	// not. The rewrite below drops one already in the input.
+	if ft, err := credsCarryFieldTest(*credsFile); err != nil {
+		fmt.Fprintf(stderr, "creds-file: %v\n", err)
+		return 2
+	} else if ft {
+		fmt.Fprintf(stderr, "users-pack-sbp: %v\n", errEveryoneFileFieldTest)
+		return 2
+	}
 	// Degrades per route and fails only when NOTHING renders. A route
 	// whose credential the relay did not report is dropped from the
 	// usable set and reported here; the tiers that do work still ship.
@@ -384,6 +393,8 @@ func runUsersPackSbp(_ context.Context, args []string, _ io.Reader, stdout, stde
 		"update_secret": secret != nil,
 		// The Everyone file never carries the carriers member.
 		"update_carriers": false,
+		// Nor a tester member.
+		"field_test": false,
 		// Always present (possibly empty) so a caller that reads it
 		// cannot mistake "no field" for "nothing was dropped".
 		"skipped_families": skippedFamilyNames(skipped),
@@ -449,7 +460,7 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 	// outbounds for this recipient before enveloping. Fails closed if a
 	// route can't be made connectable — a pack must not ship a dead route.
 	skippedFamilies := []string{}
-	hasSecret, hasCarriers := false, false
+	hasSecret, hasCarriers, hasFieldTest := false, false, false
 	if *credsFile != "" {
 		if *server == "" {
 			fmt.Fprintln(stderr, "--server is required with --creds-file")
@@ -485,8 +496,20 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 			return 2
 		}
 		hasCarriers = carriers != nil
+		// The tester member, sealed with the rest to this person
+		// (cli_users_pack_fieldtest.go).
+		member, err := fieldTestMemberFromCredsFile(*credsFile, packNow())
+		if err != nil {
+			fmt.Fprintf(stderr, "creds-file: %v\n", err)
+			return 2
+		}
+		if member != nil && !secret.Wraps() {
+			fmt.Fprintf(stderr, "users-pack-sbpx: %v\n", errFieldTestNeedsSecret)
+			return 2
+		}
+		hasFieldTest = member != nil
 		var skipped []relaypack.SkippedRoute
-		plaintext, skipped, err = relaypack.RewriteProfilesForRecipientWithMembers(plaintext, params, secret, carriers)
+		plaintext, skipped, err = relaypack.RewriteProfilesForRecipientWithFieldTest(plaintext, params, secret, carriers, member)
 		if err != nil {
 			fmt.Fprintf(stderr, "rewrite profiles: %v\n", err)
 			return 1
@@ -498,6 +521,9 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 		return 2
 	} else if archiveHasMember(plaintext, bundle.UpdateCarriersPath) {
 		fmt.Fprintf(stderr, "users-pack-sbpx: %v\n", errInputCarriesCarriers)
+		return 2
+	} else if archiveHasMember(plaintext, bundle.FieldTestMemberPath) {
+		fmt.Fprintf(stderr, "users-pack-sbpx: %v\n", errInputCarriesFieldTest)
 		return 2
 	}
 
@@ -529,6 +555,8 @@ func runUsersPackSbpx(_ context.Context, args []string, _ io.Reader, stdout, std
 		"update_secret": hasSecret,
 		// Whether it carries the carriers member; never its value.
 		"update_carriers": hasCarriers,
+		// Whether it carries a tester member; never its value.
+		"field_test": hasFieldTest,
 	}); err != nil {
 		fmt.Fprintf(stderr, "encode: %v\n", err)
 		return 1

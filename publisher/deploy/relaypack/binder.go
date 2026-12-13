@@ -145,6 +145,17 @@ type BindOpts struct {
 	// before.
 	ReportTo string
 
+	// FieldTestGate, when non-nil, is the signed field-test gate
+	// (specs/field-test-v1.md §1.3, §7.7): the field-test report
+	// address, the hash of the report inbox URL and exactly 16 slot
+	// hashes (the testers on this relay plus decoys). It is written into
+	// every route's signed family_specific_config as `_field_test`. It
+	// marks this relay as the testers' DAILY relay, so it never goes
+	// with ReportTo (the separate Test relay): BindAndSign refuses both.
+	// Its until may be at most the signing day + 60 days. It holds no
+	// address, key or secret. Nil = no gate, byte for byte as before.
+	FieldTestGate *bundle.FieldTestGate
+
 	// CDN, when non-nil, adds the way in through Cloudflare (add-on 2)
 	// as one more route: websocket-tls, exposure cdn_fronted, committed
 	// by `_cdn_endpoint` and never by `_endpoint` (specs/relaypack-v1.md,
@@ -192,6 +203,74 @@ const ReportToKey = "_report_to"
 // ErrBadReportTo is returned when BindOpts.ReportTo is not a valid
 // `daal1…` address.
 var ErrBadReportTo = errors.New("relaypack: ReportTo must be a daal1… report address")
+
+// ErrBadFieldTestGate is returned when BindOpts.FieldTestGate breaks a
+// rule of specs/field-test-v1.md §1.3 (shape, 16 distinct slot refs,
+// report address); the wrapped text names the rule, never a value.
+var ErrBadFieldTestGate = errors.New("relaypack: the field-test gate is malformed")
+
+// ErrFieldTestGateTooLong is returned when the gate's until is more
+// than bundle.FieldTestMaxDays after the signing day.
+var ErrFieldTestGateTooLong = errors.New("relaypack: the field-test gate ends more than 60 days after signing")
+
+// ErrFieldTestGateWithReportTo is returned when one bind carries both
+// the gate (the testers' daily relay) and ReportTo (the Test relay): one
+// relay cannot be both (specs/field-test-v1.md §1.4).
+var ErrFieldTestGateWithReportTo = errors.New("relaypack: a relay with field testers cannot be the Test relay (field-test gate and report-to together)")
+
+// CheckFieldTestGate applies the binder's gate rules for a pack signed
+// at signedAt: Validate (shape, 16 distinct 32-hex refs, a canonical
+// daal1 address), the reserved self-test slot's ref not listed, and
+// until ≤ the signing UTC day + 60 days. The CLI calls it before
+// signing, so a bad gate file is exit 2.
+func CheckFieldTestGate(g *bundle.FieldTestGate, signedAt time.Time) error {
+	if g == nil {
+		return fmt.Errorf("%w: nil", ErrBadFieldTestGate)
+	}
+	if err := g.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrBadFieldTestGate, err)
+	}
+	// The self-test slot (reports-pull --selftest) is never a tester's.
+	reserved := bundle.FieldTestSlotRef(bundle.FieldTestReservedSlot)
+	for _, ref := range g.Slots {
+		if ref == reserved {
+			return fmt.Errorf("%w: the reserved self-test slot is listed", ErrBadFieldTestGate)
+		}
+	}
+	until, err := time.Parse("2006-01-02", g.Until)
+	if err != nil {
+		return fmt.Errorf("%w: until", ErrBadFieldTestGate)
+	}
+	y, m, d := signedAt.UTC().Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if until.After(day.AddDate(0, 0, bundle.FieldTestMaxDays)) {
+		return ErrFieldTestGateTooLong
+	}
+	return nil
+}
+
+// setFieldTestGate writes the gate's canonical bytes (slots sorted) as
+// `_field_test` into every route's family_specific_config.
+func (r *renderedCandidates) setFieldTestGate(g *bundle.FieldTestGate) error {
+	gate, err := bundle.MarshalFieldTestGate(*g)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBadFieldTestGate, err)
+	}
+	for i := range r.routes {
+		fc := map[string]json.RawMessage{}
+		if err := json.Unmarshal(r.routes[i].FamilySpecificConfig, &fc); err != nil {
+			return fmt.Errorf("route %s: family_specific_config: %w", r.routes[i].ID, err)
+		}
+		fc[bundle.FieldTestGateKey] = json.RawMessage(gate)
+		b, err := json.Marshal(fc)
+		if err != nil {
+			return fmt.Errorf("route %s: marshal family_specific_config: %w", r.routes[i].ID, err)
+		}
+		r.routes[i].FamilySpecificConfig = b
+		r.profiles[r.routes[i].ConfigPath] = b
+	}
+	return nil
+}
 
 // ErrBadHelloName is returned when BindOpts.HelloName is not a hostname
 // (an IP literal, a bad label, too long).
@@ -338,6 +417,14 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 			return nil, ErrBadReportTo
 		}
 	}
+	if opts.FieldTestGate != nil {
+		if reportTo != "" {
+			return nil, ErrFieldTestGateWithReportTo
+		}
+		if err := CheckFieldTestGate(opts.FieldTestGate, opts.Now); err != nil {
+			return nil, err
+		}
+	}
 
 	now := opts.Now.UTC()
 	expiry := opts.Expiry
@@ -393,6 +480,11 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 	}
 	if reportTo != "" {
 		if err := rendered.setReportTo(reportTo); err != nil {
+			return nil, fmt.Errorf("relaypack: %w", err)
+		}
+	}
+	if opts.FieldTestGate != nil {
+		if err := rendered.setFieldTestGate(opts.FieldTestGate); err != nil {
 			return nil, fmt.Errorf("relaypack: %w", err)
 		}
 	}

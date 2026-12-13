@@ -13,6 +13,15 @@ describe('version line', () => {
         expect(cleanCommit('676b630-test-dirty')).toBe('');
         expect(cleanCommit('676b630-tests')).toBe('');
     });
+    it('shows a field-test build with its -ft mark', () => {
+        expect(versionWithCommit('0.3.0', '676b630-ft')).toBe('0.3.0 (676b630-ft)');
+        expect(cleanCommit('676b630-dirty-ft')).toBe('676b630-dirty-ft');
+        expect(cleanCommit('676b630-dirty-test-ft')).toBe('676b630-dirty-test-ft');
+        expect(cleanCommit('676b630-ft-dirty')).toBe('');
+        expect(cleanCommit('676b630-ft-test')).toBe('');
+        expect(cleanCommit('676b630-ftx')).toBe('');
+        expect(cleanCommit('676b630-ft-ft')).toBe('');
+    });
     it('shows the version alone when the build did not say', () => {
         expect(versionWithCommit('0.3.0', '')).toBe('0.3.0');
         expect(versionWithCommit('0.3.0', undefined)).toBe('0.3.0');

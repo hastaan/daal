@@ -11,7 +11,10 @@ import type { NetStatus, NetworkLabel } from '../lib/netTest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: () => Promise.reject('not mocked') }));
 const routes = [{ publisherId: 'pars-relays', publisherName: 'Pars Relays' }];
-vi.mock('../contract/ContractProvider', () => ({ useContract: () => ({ availableRoutes: async () => routes }) }));
+// One engine object for every render (as the provider gives). Test mode
+// (specs/field-test-v1.md §10.2) is off unless a test sets `fieldTest`.
+const contract: Record<string, unknown> = { availableRoutes: async () => routes };
+vi.mock('../contract/ContractProvider', () => ({ useContract: () => contract }));
 
 let rig: Rig;
 beforeAll(() => {
@@ -363,5 +366,57 @@ describe('network test page', () => {
         expect(m.container.textContent).toContain(t('netTest.result.stopped'));
         expect(byAttr(m.container, 'data-testid', 'nettest-abort')).toBeNull();
         expect(m.container.textContent).not.toContain('something_new');
+    });
+});
+
+describe('network test page in test mode (specs/field-test-v1.md §10.2)', () => {
+    const RESULT: NetStatus = {
+        kind: 'result',
+        complete: true,
+        abortReason: '',
+        summary: ['netTest.summary.privacy'],
+        netKind: 'wifi',
+        offered: true,
+        publisherId: 'pars-relays',
+        plan: PLAN,
+        reportJson: '{\n  "schema_version": 2\n}',
+    };
+    const resultApi = (s: NetStatus = RESULT): NetTestApi => ({
+        status: async () => s,
+        start: async () => ({ started: false, refused: 'busy' }),
+        cancel: async () => true,
+        share: async () => ({ sealed: true, fileName: 'net-ab12cd34.dat' }),
+        discard: async () => 1,
+    });
+    afterEach(() => {
+        delete contract.fieldTestStatus;
+    });
+
+    it('off: no line, and the result is what it was', async () => {
+        const m = await mount(resultApi());
+        expect(view(m.container)).toBe('result');
+        expect(byAttr(m.container, 'data-testid', 'nettest-ft-queued')).toBeNull();
+        expect(m.container.textContent).not.toContain(t('ft.nettest.queued'));
+    });
+
+    it('on: one line "Also queued for the publisher"; Send stays', async () => {
+        contract.fieldTestStatus = async () => ({ compiled: true, on: true, until: '2027-02-10', queued: 1, sent: 0, lastSent: '', lastTry: '' });
+        const m = await mount(resultApi());
+        expect(view(m.container)).toBe('result');
+        expect(byAttr(m.container, 'data-testid', 'nettest-ft-queued')?.textContent).toBe(t('ft.nettest.queued'));
+        expect(btn(m.container, 'nettest-send')).toBeTruthy();
+    });
+
+    it('on, but a result with no report (no step ran): no line', async () => {
+        contract.fieldTestStatus = async () => ({ compiled: true, on: true, until: '2027-02-10', queued: 0, sent: 0, lastSent: '', lastTry: '' });
+        const m = await mount(resultApi({ ...RESULT, reportJson: '' }));
+        expect(view(m.container)).toBe('result');
+        expect(byAttr(m.container, 'data-testid', 'nettest-ft-queued')).toBeNull();
+    });
+
+    it('a status call that fails is test mode off', async () => {
+        contract.fieldTestStatus = async () => Promise.reject(new Error('no engine'));
+        const m = await mount(resultApi());
+        expect(byAttr(m.container, 'data-testid', 'nettest-ft-queued')).toBeNull();
     });
 });

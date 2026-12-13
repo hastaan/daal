@@ -7,10 +7,15 @@
 //	    ._report_to on the Test relay's routes; the app seals every
 //	    network-test result to it.
 //
-//	daal-deploy report-open --in <net-xxxxxxxx.dat> [--key <key file>] [--findings]
+//	daal-deploy report-open --in <net-xxxxxxxx.dat> [--key <key file>] [--findings] [--armored]
 //	    decrypts one sealed report (the key from --key, or 64 hex on
-//	    stdin), validates it strictly against schema v2 and prints it as
-//	    JSON — or, with --findings, one line per finding.
+//	    stdin), validates it strictly and prints it as JSON — or, with
+//	    --findings, one line per finding. A network-test report (schema
+//	    v2) prints exactly as before; a field-test bundle
+//	    (specs/field-test-v1.md §3, "kind":"daal-fieldtest-v1") prints
+//	    as its canonical JSON. --armored: --in is pasted text (§8); its
+//	    chunks are dearmored first, and when it holds several complete
+//	    reports the first is opened and {"more":N} goes to stderr.
 //
 // A report is UNTRUSTED INPUT: age does not say who made it, anyone who
 // has the report address can make one that opens. The opener refuses
@@ -18,6 +23,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +35,7 @@ import (
 
 	"daal/bundle-go/envelope"
 	"daal/bundle-go/fieldreport"
+	"daal/bundle-go/fieldtestreport"
 )
 
 func runReportKeygen(_ context.Context, args []string, stdout, stderr io.Writer) int {
@@ -94,6 +101,7 @@ func runReportOpen(_ context.Context, args []string, stdin io.Reader, stdout, st
 	inPath := fs.String("in", "", "sealed report file (net-xxxxxxxx.dat)")
 	keyPath := fs.String("key", "", "report private key file (64 hex); stdin when empty")
 	findings := fs.Bool("findings", false, "print one line per finding instead of the JSON")
+	armored := fs.Bool("armored", false, "--in is pasted text holding an armored report (a tester's \"Copy a report\")")
 	if rc := parseFlags(fs, args); rc >= 0 {
 		return rc
 	}
@@ -130,19 +138,33 @@ func runReportOpen(_ context.Context, args []string, stdin io.Reader, stdout, st
 			priv[i] = 0
 		}
 	}()
-	sealed, err := os.ReadFile(*inPath)
+	sealed, err := readBoundedFile(*inPath, maxReportInput)
 	if err != nil {
 		fmt.Fprintf(stderr, "read report: %v\n", err)
 		return 1
 	}
+	if *armored {
+		found, err := fieldtestreport.Dearmor(string(sealed))
+		if err != nil {
+			fmt.Fprintf(stderr, "dearmor: %v\n", err)
+			return 1
+		}
+		sealed = found[0]
+		if len(found) > 1 {
+			_ = json.NewEncoder(stderr).Encode(map[string]int{"more": len(found) - 1})
+		}
+	}
 	if !envelope.SniffReportMagic(sealed) {
-		fmt.Fprintln(stderr, "not a sealed network-test report (bad magic)")
+		fmt.Fprintln(stderr, "not a sealed report (bad magic)")
 		return 1
 	}
-	r, err := fieldreport.Open(sealed, priv)
+	r, b, err := fieldtestreport.Open(sealed, priv)
 	if err != nil {
 		fmt.Fprintf(stderr, "open: %v\n", err)
 		return 1
+	}
+	if b != nil {
+		return printFieldTestBundle(b, *findings, stdout, stderr)
 	}
 	if *findings {
 		fmt.Fprintf(stdout, "report %s  %s  %s/%s  label=%s  complete=%t\n",
@@ -159,6 +181,63 @@ func runReportOpen(_ context.Context, args []string, stdin io.Reader, stdout, st
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(r); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// maxReportInput bounds what report-open reads: a sealed v2 report is
+// at most envelope.MaxReportBytes (1 MiB), a sealed bundle at most
+// fieldtestreport.MaxSealed, and pasted armored text (four chunks and
+// whatever a messenger put around them) far less.
+const maxReportInput = 4 << 20
+
+func readBoundedFile(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("larger than %d bytes", max)
+	}
+	return b, nil
+}
+
+// printFieldTestBundle prints an opened bundle: its canonical JSON
+// (indented), or with --findings one header line and the embedded
+// network test's findings. Every value in it came from an
+// unauthenticated sender; it is printed, never interpreted.
+func printFieldTestBundle(b *fieldtestreport.Bundle, findings bool, stdout, stderr io.Writer) int {
+	js, err := b.Marshal()
+	if err != nil {
+		fmt.Fprintf(stderr, "bundle: %v\n", err)
+		return 1
+	}
+	if findings {
+		fmt.Fprintf(stdout, "bundle %s  %s  %s  tester=%s  short=%t  passes=%d\n",
+			b.ReportID, b.Trigger, b.MadeAt, b.Tester.SlotRef, b.Short, len(b.Passes))
+		if b.Probe != nil {
+			for _, f := range b.Probe.Findings {
+				q := f.Question
+				if f.Variant != "" {
+					q += "[" + f.Variant + "]"
+				}
+				fmt.Fprintf(stdout, "  %-40s %-8s %s\n", q, f.Answer, strings.Join(f.Basis, ","))
+			}
+		}
+		return 0
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, js, "", "  "); err != nil {
+		return 1
+	}
+	out.WriteByte('\n')
+	if _, err := stdout.Write(out.Bytes()); err != nil {
 		return 1
 	}
 	return 0

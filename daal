@@ -21,8 +21,9 @@
 #                    default tags; then core/engine with -tags singbox).
 #                    Heavy: well over 10 minutes alone; the nightly CI
 #                    job runs it.
-#   release-check  — verify ABI=72 (EXPECTED_ABI), engine version unchanged, spec_version=4,
-#                    no forbidden imports, working tree clean. A wrong
+#   release-check  — verify ABI=75 (EXPECTED_ABI), engine version unchanged, spec_version=4,
+#                    no forbidden imports, working tree clean, no field-test
+#                    engine where a release engine belongs. A wrong
 #                    engine symbol count is a failure.
 #   manifest       — print the manifest JSON to stdout (no build).
 #   help           — print this list.
@@ -59,6 +60,12 @@
 #   DAAL_TAURI_BUNDLES=<list>      override desktop bundle target(s). Defaults
 #                                  to "deb" on Linux because AppImage needs a
 #                                  less restricted host filesystem.
+#   DAAL_FIELD_TEST=1              `build` makes the FIELD-TEST engine (test
+#                                  mode compiled in, specs/field-test-v1.md
+#                                  §9); without it every engine `build`
+#                                  makes carries the `nofieldtest` tag.
+#                                  release-check then reports a field-test
+#                                  engine instead of failing on it.
 #   DAAL_REQUIRE_RELAY_ARTIFACTS=1 make the real sing-box parser checks fail,
 #                                  not skip, when dist-release/ is missing.
 #                                  Set for you in CI and whenever
@@ -71,7 +78,10 @@ cd "$REPO_ROOT"
 
 # --- Engine line constants. These MUST match the source of truth.
 EXPECTED_ENGINE_VERSION="daal-core 0.9.0+v3-share"
-EXPECTED_ABI=72
+EXPECTED_ABI=75
+# The string a field-test engine carries (core/fieldtest.Sentinel,
+# specs/field-test-v1.md §9). A release engine must not.
+FIELD_TEST_SENTINEL="daal-fieldtest-compiled-v1"
 EXPECTED_SPEC_VERSION=4
 
 # --- Tools. Override with env vars if your install paths differ.
@@ -406,6 +416,9 @@ cmd_test() {
     # so the fix for "a damaged store crashes the app on every launch"
     # was tested by nothing. Build the engine from THIS tree and require
     # it (the test fails rather than skips under DAAL_REQUIRE_ENGINE_LIB).
+    # Built WITHOUT `nofieldtest` (specs/field-test-v1.md §9): the test
+    # engine carries the field-test code the source's own tests cover.
+    # It is never shipped; release-check exempts build/test/.
     local test_engine="$BUILD_DIR/test/libdaalcore.so"
     mkdir -p "$BUILD_DIR/test"
     log "building libdaalcore from this tree for the desktop-core tests"
@@ -566,10 +579,17 @@ cmd_build() {
     MINGW*|MSYS*|CYGWIN*) engine_out="$BUILD_DIR/libdaalcore.dll" ;;
     *)        engine_out="$BUILD_DIR/libdaalcore.so" ;;
   esac
+  # `nofieldtest` unless DAAL_FIELD_TEST=1 (specs/field-test-v1.md §9):
+  # this engine is copied into the desktop app's resources/.
+  local engine_tags="cshared,nofieldtest"
+  if [[ "${DAAL_FIELD_TEST:-}" == "1" ]]; then
+    engine_tags="cshared"
+    warn "DAAL_FIELD_TEST=1: building the FIELD-TEST engine (test mode compiled in). Never ship it."
+  fi
   ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" build \
-      -buildmode=c-shared -tags cshared \
+      -buildmode=c-shared -tags "$engine_tags" \
       -o "$engine_out" ./cmd/libdaalcore )
-  ok "engine: $engine_out"
+  ok "engine: $engine_out (tags $engine_tags)"
 
   # 2. Publisher CLIs.
   log "building daal-deploy"
@@ -781,7 +801,40 @@ cmd_release_check() {
     done
   fi
 
-  # 7. Working tree dirtiness.
+  # 7. No field-test engine where a release engine belongs
+  # (specs/field-test-v1.md §9). The engines `./daal build` makes, the one
+  # the desktop app packages, and every Android engine staged for an APK
+  # must be built with `nofieldtest`, the default. build/test/ is the
+  # source's test engine (built with the field test on purpose) and is
+  # exempt. DAAL_FIELD_TEST=1 says a field-test build is intended: then
+  # the engines are reported, not refused.
+  log "field-test sentinel (release engines)"
+  local ft_found=() lib
+  while IFS= read -r -d '' lib; do
+    if grep -aqF "$FIELD_TEST_SENTINEL" "$lib"; then
+      ft_found+=("${lib#$REPO_ROOT/}")
+    fi
+  done < <(
+    { for lib in "$BUILD_DIR/libdaalcore.so" "$BUILD_DIR/libdaalcore.dylib" "$BUILD_DIR/libdaalcore.dll" \
+                 "$REPO_ROOT/client-shell/tauri/src-tauri/resources/libdaalcore.so"; do
+        [[ -f "$lib" ]] && printf '%s\0' "$lib"
+      done
+      if [[ -d "$REPO_ROOT/client-shell/tauri/src-tauri/gen/android" ]]; then
+        find "$REPO_ROOT/client-shell/tauri/src-tauri/gen/android" -path '*/jniLibs/*' -name libdaalcore.so -type f -print0 2>/dev/null
+      fi
+    } )
+  if (( ${#ft_found[@]} == 0 )); then
+    ok "no release engine carries the field-test sentinel"
+  elif [[ "${DAAL_FIELD_TEST:-}" == "1" ]]; then
+    warn "DAAL_FIELD_TEST=1: these engines are FIELD-TEST builds (test mode compiled in):"
+    printf '    %s\n' "${ft_found[@]}"
+  else
+    err "a release engine carries the field-test sentinel ($FIELD_TEST_SENTINEL): rebuild it without DAAL_FIELD_TEST=1 (the nofieldtest default):"
+    printf '    %s\n' "${ft_found[@]}"
+    fail=1
+  fi
+
+  # 8. Working tree dirtiness.
   log "git status"
   if [[ "$(git_dirty)" == "false" ]]; then
     ok "working tree clean"
@@ -806,7 +859,7 @@ cmd_release_check() {
 }
 
 cmd_help() {
-  sed -n '2,59p' "$0"
+  sed -n '2,72p' "$0"
 }
 
 main() {

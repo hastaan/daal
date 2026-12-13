@@ -79,6 +79,12 @@ pub mod relay_identity;
 pub(crate) mod relay_lock;
 // Network test: the Test relay's report key, and opening reports.
 pub mod report_key;
+// Field test (specs/field-test-v1.md): the report inbox, and the
+// per-tester switch.
+pub mod fieldtest_testers;
+pub mod report_inbox;
+#[cfg(test)]
+mod report_inbox_tests;
 pub mod relay_rotation;
 pub mod renew;
 // "New files for everyone" after a removal: the standby code wraps again.

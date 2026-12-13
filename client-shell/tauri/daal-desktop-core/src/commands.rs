@@ -574,6 +574,28 @@ pub fn field_probe_discard(state: &AppState) -> Result<i32> {
         .ok_or_else(|| field_probe_missing("engine_field_probe_discard"))
 }
 
+// ---- field test (specs/field-test-v1.md §11.1, §11.4) ----------------
+
+/// Test mode on this phone: `{"compiled","on","until","queued","sent",
+/// "last_sent","last_try","build"}` (`{"compiled":false,"on":false}` from
+/// a release engine). The page shows its marker and queue line from it.
+pub fn fieldtest_status(state: &AppState) -> Result<String> {
+    state
+        .engine
+        .fieldtest_status()?
+        .ok_or_else(|| field_probe_missing("engine_fieldtest_status"))
+}
+
+/// "Copy a report" in test mode: build, seal and queue a report
+/// (trigger `person`) and answer its armored text, or a refusal word.
+/// One engine call (it queues); the caller runs it off the UI thread.
+pub fn fieldtest_report(state: &AppState) -> Result<String> {
+    state
+        .engine
+        .fieldtest_report()?
+        .ok_or_else(|| field_probe_missing("engine_fieldtest_report"))
+}
+
 
 pub fn set_route_budget(state: &AppState, route_id: &str, budget_tag: &str) -> Result<String> {
     state.engine.set_route_budget(route_id, budget_tag)
@@ -652,6 +674,22 @@ mod preview_tests {
         assert_eq!(p.fingerprint_fa, w.fa.join("-"));
         for word in ["alpha", "bravo", "charlie", "delta"] {
             assert!(!p.fingerprint_en.split('-').any(|x| x == word));
+        }
+    }
+}
+
+#[cfg(test)]
+mod fieldtest_missing_tests {
+    use super::field_probe_missing;
+
+    /// An engine library without the field-test exports answers a clear
+    /// error that names the call, not a bare return code.
+    #[test]
+    fn a_missing_symbol_names_the_call() {
+        for call in ["engine_fieldtest_status", "engine_fieldtest_report"] {
+            let e = field_probe_missing(call).to_string();
+            assert!(e.contains(call), "{e}");
+            assert!(e.contains("not in this engine library"), "{e}");
         }
     }
 }

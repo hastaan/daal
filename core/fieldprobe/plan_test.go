@@ -54,7 +54,10 @@ func newWorld(t *testing.T) *world {
 		case path == tg.WhitePath:
 			return reply{status: 200, body: 64 * 1024}
 		case path == tg.CFTracePath:
-			return reply{status: 200, text: "sni=plaintext\n"}
+			// The tester's own public address: only test mode's block may
+			// carry it (testblock_test.go); the privacy test below holds a
+			// report without it to "no dotted quad".
+			return reply{status: 200, text: "fl=1\nip=192.0.2.200\nts=1\nsni=plaintext\ncolo=FRA\nloc=IR\n"}
 		case sni == tg.WhiteName:
 			return reply{status: 200, body: 40 * 1024}
 		}

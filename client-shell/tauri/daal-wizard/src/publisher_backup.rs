@@ -1064,6 +1064,10 @@ fn account_aliases() -> Vec<String> {
     // The update root the people's secrets derive from (no relay of its
     // own). Without it a restore makes a new root and codes go plain.
     out.push(crate::addon_standby::UPDATE_ROOT_ALIAS.to_string());
+    // Field test (specs/field-test-v1.md §7.4): the inbox's drop key and
+    // address, the field-test report key (live, retired) and the test
+    // phone list. Publisher-wide, carried only when present.
+    out.extend(crate::fieldtest_testers::backup_aliases().iter().map(|a| a.to_string()));
     out
 }
 

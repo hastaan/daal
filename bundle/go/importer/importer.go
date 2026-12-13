@@ -129,6 +129,18 @@ type RouteInput struct {
 	// must not cost the phone where to look).
 	UpdateCarriers []byte
 
+	// FieldTestMember is the file's tester member (bundle.FieldTestMember,
+	// the archive member bundle.FieldTestMemberPath re-marshalled
+	// canonically; specs/field-test-v1.md §1.2), or nil when the file
+	// carries none or a malformed one. Set only on a route with a signed
+	// Endpoint, and only from a FILE: a verified refresh passes no
+	// members even when the fetched archive carries one. Not signed,
+	// per-recipient like UpdateCarriers; it holds the report inbox URL
+	// and its upload token, so the store keeps it in secrets_kv at
+	// bundle.FieldTestMemberStoreKey (core/trust saveFieldTestMember),
+	// NEVER on the route row. nil leaves what the store holds.
+	FieldTestMember []byte
+
 	// SignedAt is the signed manifest's bundle.created_at for the
 	// manifest Endpoint came from: when the publisher signed the
 	// endpoint this route is now held to. The store keeps it beside the
@@ -697,6 +709,9 @@ func applyWithRelayPackPhase(st State, parsed *bundle.Bundle, members fileMember
 			if len(members.carriers) > 0 {
 				ri.UpdateCarriers = append([]byte(nil), members.carriers...)
 			}
+			if len(members.fieldTest) > 0 {
+				ri.FieldTestMember = append([]byte(nil), members.fieldTest...)
+			}
 		}
 		if hasRP {
 			entry, err := bundle.ParseRelayPackEntry(r.FamilySpecificConfig)
@@ -854,13 +869,30 @@ func fileUpdateSecret(body []byte) []byte {
 // fileMembers are the per-recipient update members a file carries,
 // canonicalised; nil where absent or malformed.
 type fileMembers struct {
-	secret   []byte
-	carriers []byte
+	secret    []byte
+	carriers  []byte
+	fieldTest []byte
 }
 
-// readFileMembers reads both members of a file.
+// readFileMembers reads the per-recipient members of a file.
 func readFileMembers(body []byte) fileMembers {
-	return fileMembers{secret: fileUpdateSecret(body), carriers: fileUpdateCarriers(body)}
+	return fileMembers{secret: fileUpdateSecret(body), carriers: fileUpdateCarriers(body),
+		fieldTest: fileFieldTestMember(body)}
+}
+
+// fileFieldTestMember is the tester member a file carries, canonicalised,
+// or nil (absent or malformed: a malformed one is absent, never a
+// refusal; the phone is then simply not a tester).
+func fileFieldTestMember(body []byte) []byte {
+	m, err := bundle.ReadFieldTestMember(body)
+	if err != nil {
+		return nil
+	}
+	raw, err := bundle.MarshalFieldTestMember(*m)
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 // fileUpdateCarriers is the carriers member a file carries, canonicalised,

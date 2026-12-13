@@ -1,0 +1,456 @@
+// The reports inbox (specs/field-test-v1.md §7, §10.3), through the real
+// command wrappers (wizardCommands.ts) against a fake shell table:
+// connect (and its refusals), get new reports, one row per report with
+// "Sender not verified" on every row, the full viewer on a tap, Delete,
+// Paste a report; the Accounts row; the person's "Test phone" switch.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { all, byAttr } from '../test/miniDom';
+import type { FakeNode } from '../test/miniDom';
+import { createRig } from '../test/rig';
+import type { Rig } from '../test/rig';
+import type { ArtifactInfo, InboxItem, RecipientSummary, Tester } from './wizardCommands';
+import FULL from '../../../bundle/go/fieldtestreport/testdata/full.json?raw';
+
+type Handler = (a: Record<string, unknown> | undefined) => unknown;
+let table: Record<string, Handler> = {};
+const calls: { cmd: string; args: unknown }[] = [];
+vi.mock('@tauri-apps/api/core', () => ({
+    invoke: (cmd: string, args?: Record<string, unknown>) => {
+        calls.push({ cmd, args });
+        const h = table[cmd];
+        return h ? Promise.resolve().then(() => h(args)) : Promise.reject(`not mocked: ${cmd}`);
+    },
+}));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }));
+
+let rig: Rig;
+beforeAll(() => {
+    rig = createRig();
+});
+afterEach(async () => {
+    await rig.unmountAll();
+});
+
+const FULL_ID = JSON.parse(FULL).report_id as string;
+const SLOT_REF = JSON.parse(FULL).tester.slot_ref as string;
+
+const { translate } = await import('../lib/i18n');
+const { ReportsInbox, inboxApi } = await import('./ReportsInbox');
+const { PeopleSection, joinPeople } = await import('./PeopleSection');
+const t = (k: string) => translate('en', k);
+const btn = (root: FakeNode, id: string) => byAttr(root, 'data-button', id);
+const tid = (root: FakeNode, id: string) => byAttr(root, 'data-testid', id);
+const status = (connected: boolean, reports = 0) => ({ connected, script_made: true, reports, waiting: 0, lost: 0, last_fetch_unix: 0 });
+const item = (id: string, tester: string, over: Partial<InboxItem> = {}): InboxItem => ({
+    id,
+    kind: 'daal-fieldtest-v1',
+    tester,
+    slot_ref: SLOT_REF,
+    trigger: 'person',
+    made_at: '2026-12-13T10:14:05.123Z',
+    received_at_unix: 1_800_000_000,
+    source: 'inbox',
+    short: false,
+    ...over,
+});
+
+const copied: string[] = [];
+const saved: [string, string][] = [];
+const api = { ...inboxApi, copy: async (s: string) => void copied.push(s), saveJson: async (n: string, j: string) => void saved.push([n, j]) };
+
+beforeEach(() => {
+    calls.length = 0;
+    copied.length = 0;
+    saved.length = 0;
+    table = {};
+});
+
+describe('not connected', () => {
+    it('copy the script, paste the address, connect; each refusal is its own line', async () => {
+        let connected = false;
+        table.wizard_report_inbox_status = () => status(connected);
+        table.wizard_report_inbox_script = () => ({ script: 'var DROP_KEY_B64 = "k";', manifest: '{"webapp":{}}' });
+        table.wizard_report_inbox_list = () => [];
+        const refusals: [string, string][] = [
+            ['E_INBOX_IS_UPDATE_CHANNEL: x', 'pub.ft.inbox.err.update_channel'],
+            ['E_INBOX_NOT_DROP: x', 'pub.ft.inbox.err.not_drop'],
+            ['E_INBOX_UNREACHABLE: x', 'pub.ft.inbox.err.unreachable'],
+            ['E_INBOX_DRIVE: x', 'pub.ft.inbox.err.drive'],
+        ];
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        expect(tid(m.container, 'reports-inbox')?.getAttribute('data-connected')).toBe('false');
+        expect(m.container.textContent).toContain(t('pub.ft.inbox.account_note'));
+        await rig.click(btn(m.container, 'inbox-copy-script'));
+        expect(copied).toEqual(['var DROP_KEY_B64 = "k";']);
+        // appsscript.json is the second file pasted (Repair 1, UI-2).
+        await rig.click(btn(m.container, 'inbox-copy-manifest'));
+        expect(copied).toEqual(['var DROP_KEY_B64 = "k";', '{"webapp":{}}']);
+        expect(calls.some((c) => c.cmd === 'wizard_report_inbox_script')).toBe(true);
+        const field = all(m.container, (n) => n.nodeName === 'INPUT')[0];
+        expect(field?.getAttribute('placeholder')).toBe(t('pub.ft.inbox.paste_hint'));
+        await rig.type(field, ' https://script.google.com/macros/s/AKfycbx/exec ');
+        for (const [err, key] of refusals) {
+            table.wizard_report_inbox_connect = () => Promise.reject(err);
+            await rig.click(btn(m.container, 'inbox-connect'));
+            expect(tid(m.container, 'inbox-failure')?.textContent).toBe(t(key));
+            expect(tid(m.container, 'reports-inbox')?.getAttribute('data-connected')).toBe('false');
+        }
+        table.wizard_report_inbox_connect = () => {
+            connected = true;
+            return status(true);
+        };
+        await rig.click(btn(m.container, 'inbox-connect'));
+        expect(calls.filter((c) => c.cmd === 'wizard_report_inbox_connect').pop()?.args).toEqual({
+            url: 'https://script.google.com/macros/s/AKfycbx/exec',
+        });
+        expect(tid(m.container, 'reports-inbox')?.getAttribute('data-connected')).toBe('true');
+        expect(m.container.textContent).toContain(t('pub.ft.inbox.connected'));
+    });
+});
+
+describe('connected', () => {
+    function shell(items: InboxItem[], got = 2) {
+        let list = items;
+        let fetched = false;
+        table.wizard_report_inbox_status = () => status(true, list.length);
+        table.wizard_report_inbox_list = () => (fetched || got === 0 ? list : []);
+        table.wizard_report_inbox_fetch = () => {
+            fetched = true;
+            return { new_reports: got, waiting: 0, lost: 0, more: false };
+        };
+        table.wizard_report_inbox_get = (a) => (a?.id === FULL_ID ? FULL : Promise.reject('E_INBOX_NO_REPORT: gone'));
+        table.wizard_report_inbox_delete = (a) => {
+            list = list.filter((i) => i.id !== a?.id);
+        };
+    }
+
+    it('gets new reports: one row each, the name or the slot, unverified on every row', async () => {
+        shell([item(FULL_ID, 'Sara'), item('00000000000000ff', '', { trigger: 'pass_failed' })]);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        expect(tid(m.container, 'inbox-list')).toBeNull();
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        expect(tid(m.container, 'inbox-result')?.textContent).toBe(t('pub.ft.inbox.got').replace('{n}', '2'));
+        const rows = all(m.container, (n) => n.getAttribute?.('data-report') != null);
+        // The row's time is the report's own day, year and all (formatDate
+        // takes seconds: milliseconds made it a year in the far future).
+        expect(rows[0].textContent).toContain('2026');
+        expect(rows[0].textContent).toContain('Dec');
+        expect(rows).toHaveLength(2);
+        expect(rows[0].textContent).toContain('Sara');
+        expect(rows[1].textContent).toContain(SLOT_REF);
+        expect(rows[1].textContent).toContain('pass_failed');
+        for (const r of rows) expect(r.textContent).toContain(t('pub.ft.inbox.unverified'));
+    });
+
+    it('nothing new says so', async () => {
+        shell([], 0);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        expect(tid(m.container, 'inbox-result')?.textContent).toBe(t('pub.ft.inbox.none'));
+    });
+
+    it('a tap opens the full viewer: every section, copy as text, save as JSON, delete', async () => {
+        shell([item(FULL_ID, 'Sara')], 0);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, `inbox-row-${FULL_ID}`));
+        expect(calls.find((c) => c.cmd === 'wizard_report_inbox_get')?.args).toEqual({ id: FULL_ID });
+        const view = tid(m.container, 'ft-report');
+        expect(view).toBeTruthy();
+        expect(tid(m.container, 'ft-tester')?.textContent).toBe('Sara');
+        expect(tid(m.container, 'ft-head')?.textContent).toContain(t('pub.ft.inbox.unverified'));
+        for (const s of ['tries', 'networks', 'life', 'ladder', 'nettest', 'uploads', 'log']) {
+            expect(byAttr(m.container, 'data-section', s), s).toBeTruthy();
+        }
+        await rig.click(btn(m.container, 'ft-section-tries'));
+        expect(byAttr(m.container, 'data-after-net-test', '1')).toBeTruthy();
+        await rig.click(btn(m.container, 'ft-copy'));
+        expect(copied[0]).toContain('tester: Sara');
+        expect(copied[0]).toContain(t('pub.ft.inbox.unverified'));
+        await rig.click(btn(m.container, 'ft-save-json'));
+        expect(saved).toEqual([[`daal-report-${FULL_ID}.json`, FULL]]);
+        await rig.click(btn(m.container, 'inbox-delete'));
+        expect(calls.find((c) => c.cmd === 'wizard_report_inbox_delete')?.args).toEqual({ id: FULL_ID });
+        expect(tid(m.container, 'ft-report')).toBeNull();
+        expect(all(m.container, (n) => n.getAttribute?.('data-report') != null)).toHaveLength(0);
+    });
+
+    it('a pasted report opens with the same viewer; a bad paste is one line', async () => {
+        shell([], 0);
+        table.wizard_report_open_text = (a) =>
+            String(a?.text).startsWith('-----') ? FULL : Promise.reject('E_REPORT_NOT_A_REPORT: not armored');
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-paste'));
+        const area = all(m.container, (n) => n.nodeName === 'TEXTAREA')[0];
+        await rig.type(area, 'hello');
+        await rig.click(btn(m.container, 'inbox-paste-open'));
+        expect(tid(m.container, 'inbox-failure')?.textContent).toBe(t('netTest.open.notReport'));
+        await rig.type(area, '-----BEGIN DAAL REPORT-----');
+        await rig.click(btn(m.container, 'inbox-paste-open'));
+        expect(calls.filter((c) => c.cmd === 'wizard_report_open_text').pop()?.args).toEqual({ text: '-----BEGIN DAAL REPORT-----' });
+        expect(tid(m.container, 'ft-report')).toBeTruthy();
+    });
+
+    it('a pasted report is named from the list read after the paste', async () => {
+        let list: InboxItem[] = [];
+        table.wizard_report_inbox_status = () => status(true, list.length);
+        table.wizard_report_inbox_list = () => list;
+        table.wizard_report_open_text = () => {
+            list = [item(FULL_ID, 'Sara', { source: 'pasted' })];
+            return FULL;
+        };
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-paste'));
+        await rig.type(all(m.container, (n) => n.nodeName === 'TEXTAREA')[0], '-----BEGIN DAAL REPORT-----');
+        await rig.click(btn(m.container, 'inbox-paste-open'));
+        expect(tid(m.container, 'ft-tester')?.textContent).toBe('Sara');
+    });
+
+    it('where a download goes nowhere (no saveJson) the JSON button copies it', async () => {
+        shell([item(FULL_ID, 'Sara')], 0);
+        const noSave = { ...api, saveJson: undefined };
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={noSave} />);
+        await rig.click(btn(m.container, `inbox-row-${FULL_ID}`));
+        const b = btn(m.container, 'ft-save-json');
+        expect(b?.textContent).toContain(t('pub.ft.view.copy_json'));
+        await rig.click(b);
+        expect(copied).toEqual([FULL]);
+        expect(saved).toEqual([]);
+    });
+});
+
+describe('the Accounts row', () => {
+    it('shows the inbox, connected or not, and opens it', async () => {
+        table.wizard_report_inbox_status = () => status(true);
+        table.wizard_report_inbox_list = () => [];
+        const { default: AccountsPage } = await import('./AccountsPage');
+        const m = await rig.mount(<AccountsPage t={t} onBack={() => {}} backLabel="Relays" />);
+        expect(byAttr(m.container, 'data-account', 'inbox')?.getAttribute('data-connected')).toBe('true');
+        expect(tid(m.container, 'account-inbox-state')?.textContent).toBe(t('pub.ft.inbox.connected'));
+        await rig.click(btn(m.container, 'account-inbox'));
+        expect(tid(m.container, 'reports-inbox')).toBeTruthy();
+    });
+
+    it('an older shell: not connected, nothing breaks', async () => {
+        const { default: AccountsPage } = await import('./AccountsPage');
+        const m = await rig.mount(<AccountsPage t={t} onBack={() => {}} backLabel="Relays" />);
+        expect(byAttr(m.container, 'data-account', 'inbox')?.getAttribute('data-connected')).toBe('false');
+    });
+});
+
+describe("a person's Test phone switch", () => {
+    const FP = 'ab'.repeat(32);
+    const person = (over: Partial<RecipientSummary> = {}): RecipientSummary =>
+        ({
+            id: 3,
+            operator_id: 7,
+            name: 'r3',
+            display_name: 'Sara',
+            address_str: 'daal1qq',
+            fingerprint_hex: FP,
+            provisioned_at_unix: 1_763_500_000,
+            revoked_at_unix: 0,
+            sbpx_path: '/stage/3.sbpx',
+            ...over,
+        }) as RecipientSummary;
+    const file: ArtifactInfo = {
+        kind: 'sbpx',
+        path: '/stage/3.sbpx',
+        exists: true,
+        size_bytes: 900,
+        modified_at_unix: 1_763_500_000,
+        recipient_id: 3,
+        recipient_label: 'Sara',
+    } as ArtifactInfo;
+    const mount = (r = person()) =>
+        rig.mount(
+            <PeopleSection
+                t={t}
+                action={{ busy: null, outcome: null }}
+                loading={false}
+                people={joinPeople([r], [file])}
+                onAdd={() => {}}
+                onSend={() => {}}
+                onRemake={() => {}}
+                onReplace={() => {}}
+                onRemoveAccess={() => {}}
+                onRemoveFromList={() => {}}
+            />,
+        );
+    const shell = (o: { inbox: boolean; testRelay?: boolean; testers?: Tester[] }) => {
+        table.wizard_report_inbox_status = () => status(o.inbox);
+        table.wizard_test_relay_status = () => ({
+            operator_id: 7,
+            is_test_relay: o.testRelay === true,
+            has_key: false,
+            people_on_relay: 1,
+            everyone_file: false,
+        });
+        table.wizard_fieldtest_testers = () => o.testers ?? [];
+    };
+
+    it('without an inbox: nothing', async () => {
+        shell({ inbox: false });
+        const m = await mount();
+        expect(tid(m.container, 'tester-switch')).toBeNull();
+    });
+
+    it('on the Test relay: nothing', async () => {
+        shell({ inbox: true, testRelay: true });
+        const m = await mount();
+        expect(tid(m.container, 'tester-switch')).toBeNull();
+    });
+
+    it('an older shell (no relay id on the row): nothing', async () => {
+        shell({ inbox: true });
+        const m = await mount(person({ operator_id: undefined }));
+        expect(tid(m.container, 'tester-switch')).toBeNull();
+    });
+
+    it('turning it on: the until line, and the file needs a new one; off: back to ready', async () => {
+        shell({ inbox: true });
+        table.wizard_fieldtest_tester_set = (a) => ({
+            operator_id: 7,
+            recipient: FP,
+            on: a?.on === true,
+            until: a?.on === true ? '2027-02-11' : '',
+            needs_new_file: a?.on === true,
+            revoke_sent: a?.on !== true,
+            refresh_note_published: false,
+        });
+        const m = await mount();
+        const sw = tid(m.container, 'tester-switch');
+        expect(sw?.getAttribute('data-on')).toBe('0');
+        expect(sw?.textContent).toContain(t('pub.ft.tester.toggle'));
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(calls.find((c) => c.cmd === 'wizard_fieldtest_tester_set')?.args).toEqual({ operatorId: 7, recipient: FP, on: true });
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+        expect(tid(m.container, 'tester-until')?.textContent).toContain(t('pub.ft.tester.until').split('{date}')[0]);
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('behind');
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(calls.filter((c) => c.cmd === 'wizard_fieldtest_tester_set').pop()?.args).toEqual({ operatorId: 7, recipient: FP, on: false });
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('0');
+        expect(tid(m.container, 'tester-until')).toBeNull();
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
+    });
+
+    it('the until line names the real day and year', async () => {
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false }],
+        });
+        const m = await mount();
+        expect(tid(m.container, 'tester-until')?.textContent).toContain('2027');
+        expect(tid(m.container, 'tester-until')?.textContent).toContain('Feb');
+    });
+
+    it('a test that ended by its date says so, with the day', async () => {
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2026-11-01', on: false, ended: true }],
+        });
+        const m = await mount();
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('0');
+        const line = tid(m.container, 'tester-ended')?.textContent ?? '';
+        expect(line).toContain(t('pub.ft.tester.ended').split('{date}')[0]);
+        expect(line).toContain('2026');
+        expect(line).toContain('Nov');
+    });
+
+    it('off while the revoke did not go: not fully off, and Try again turns it off again', async () => {
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false }],
+        });
+        let sent = false;
+        table.wizard_fieldtest_tester_set = () => ({
+            operator_id: 7,
+            recipient: FP,
+            on: false,
+            until: '',
+            needs_new_file: false,
+            revoke_sent: sent,
+            refresh_note_published: false,
+            refresh_note_problem: '',
+        });
+        const m = await mount();
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('pending');
+        expect(tid(m.container, 'tester-off-pending')?.textContent).toBe(t('pub.ft.tester.off_unfinished'));
+        sent = true;
+        await rig.click(btn(m.container, 'tester-off-retry'));
+        expect(calls.filter((c) => c.cmd === 'wizard_fieldtest_tester_set').pop()?.args).toEqual({ operatorId: 7, recipient: FP, on: false });
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('0');
+        expect(tid(m.container, 'tester-off-pending')).toBeNull();
+        expect(btn(m.container, 'tester-off-retry')).toBeNull();
+    });
+
+    it('an off that did not finish still says so after a reload, with Try again', async () => {
+        shell({
+            inbox: true,
+            testers: [
+                {
+                    operator_id: 7,
+                    recipient: FP,
+                    name: 'Sara',
+                    slot_ref: 'a1b2c3d4',
+                    until: '2027-02-11',
+                    on: false,
+                    ended: false,
+                    off_pending: true,
+                },
+            ],
+        });
+        const m = await mount();
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('pending');
+        expect(tid(m.container, 'tester-off-pending')?.textContent).toBe(t('pub.ft.tester.off_unfinished'));
+        expect(btn(m.container, 'tester-off-retry')).not.toBeNull();
+    });
+
+    it('off while the refresh note did not reach its places: not fully off', async () => {
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false }],
+        });
+        table.wizard_fieldtest_tester_set = () => ({
+            operator_id: 7,
+            recipient: FP,
+            on: false,
+            until: '',
+            needs_new_file: false,
+            revoke_sent: true,
+            refresh_note_published: false,
+            refresh_note_problem: 'mirrors_short',
+        });
+        const m = await mount();
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('pending');
+    });
+
+    it('each refusal of the switch says what it is', async () => {
+        shell({ inbox: true });
+        const m = await mount();
+        for (const [err, text] of [
+            ['E_TESTER_LIMIT: a relay has at most 16 test phones', t('pub.ft.tester.err.limit')],
+            ['E_INBOX_NOT_CONNECTED: connect the reports inbox first', t('pub.ft.tester.err.no_inbox')],
+            ['E_CUSTODY_LOCKED: x', t('pub.fail.locked')],
+        ] as const) {
+            table.wizard_fieldtest_tester_set = () => Promise.reject(err);
+            await rig.click(btn(m.container, 'tester-toggle'));
+            expect(m.container.textContent, err).toContain(text);
+        }
+    });
+
+    it('a tester already on shows on with its date; a refusal changes nothing', async () => {
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false }],
+        });
+        table.wizard_fieldtest_tester_set = () => Promise.reject('E_INBOX_UNREACHABLE: no');
+        const m = await mount();
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+        expect(m.container.textContent).toContain(t('pub.ft.inbox.err.unreachable'));
+    });
+});

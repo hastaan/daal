@@ -112,6 +112,15 @@ func TestPublisherDeployHasNoTelemetry(t *testing.T) {
 		// also imports hcloud schema; attacker.go (TW-15c, wave 3)
 		// serves forged health answers with net/http and does not.
 		isFakeWorld := strings.Contains(filepath.ToSlash(path), "/deploy/e2e/fakeworld/")
+		// publisher/deploy/reportdrop/client.go is the publisher's
+		// client of its own report inbox (specs/field-test-v1.md §7.5):
+		// list, fetch, delete and revoke at the Apps Script web app the
+		// owner deployed on a Google account of their own. ONE file;
+		// every other file of the package (the script, tokens, op
+		// bodies) has no network at all. reportdroptest is the fake
+		// inbox for tests, on loopback, never imported by a program.
+		isReportDropClient := strings.HasSuffix(filepath.ToSlash(path), "/deploy/reportdrop/client.go")
+		isReportDropFake := strings.Contains(filepath.ToSlash(path), "/deploy/reportdrop/reportdroptest/")
 
 		for _, tok := range forbidden {
 			if !strings.Contains(stripped, tok) {
@@ -137,6 +146,12 @@ func TestPublisherDeployHasNoTelemetry(t *testing.T) {
 			}
 			if isFakeWorld {
 				continue // e2e/fakeworld is the loopback test world, never shipped
+			}
+			if isReportDropClient {
+				continue // reportdrop/client.go talks to the owner's own report inbox
+			}
+			if isReportDropFake {
+				continue // reportdrop/reportdroptest is the loopback fake inbox, never shipped
 			}
 			ok := false
 			for _, a := range allowlist {
@@ -214,4 +229,32 @@ func stripGoComments(src string) string {
 		prev = c
 	}
 	return b.String()
+}
+
+// TestReportDropFakeIsNotShipped: the fake inbox may use net/http only
+// because no program imports it. Every non-test file of the publisher
+// module is checked for its import path.
+func TestReportDropFakeIsNotShipped(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	root := filepath.Dir(filepath.Dir(file)) // .../publisher
+	const fake = `"daal/publisher/deploy/reportdrop/reportdroptest"`
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(stripGoComments(string(body)), fake) {
+			t.Errorf("%s: imports the fake report inbox", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

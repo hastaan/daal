@@ -118,6 +118,11 @@ pub const E_GOOGLE_CHECK_FAILED: &str = "E_GOOGLE_CHECK_FAILED";
 /// A relay's switch was turned on with no Google account connected.
 /// Nothing was changed; the UI opens Accounts → Google.
 pub const E_GOOGLE_NO_ACCOUNT: &str = "E_GOOGLE_NO_ACCOUNT";
+/// Field test (specs/field-test-v1.md §7.6): the address is the reports
+/// inbox's script. The update channel needs a script (and an account)
+/// of its own: the inbox's must never serve updates, and the update
+/// channel's must never fill with reports.
+pub const E_GOOGLE_IS_INBOX: &str = "E_GOOGLE_IS_INBOX";
 
 /// The account's write key (32 bytes), kept apart from any relay.
 pub const ACCOUNT_KEY_ALIAS: &str = "daal.google.account.write_key";
@@ -754,9 +759,87 @@ pub(crate) fn normalize_base(pasted: &str) -> std::result::Result<String, String
     Ok(format!("https://script.google.com/macros/s/{id}/exec"))
 }
 
-fn deployment_id_of(url: &str) -> Option<String> {
+pub(crate) fn deployment_id_of(url: &str) -> Option<String> {
     let rest = url.strip_prefix("https://script.google.com/macros/s/")?;
     Some(rest.split('/').next()?.to_string())
+}
+
+/// Every Apps Script deployment id named anywhere in `text`
+/// (`script.google.com/macros/s/<id>`, any case of the host).
+pub(crate) fn deployment_ids_in(text: &str) -> Vec<String> {
+    const MARK: &str = "script.google.com/macros/s/";
+    let lower = text.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(MARK) {
+        let start = from + at + MARK.len();
+        let id: String = text[start..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
+        }
+        from = start;
+    }
+    out
+}
+
+/// The deployment ids of the update channel through Google
+/// (specs/field-test-v1.md §7.6): the account's script, every Google
+/// add-on row of every relay, and every Apps Script address in any
+/// relay's refresh addresses (configured, in the signed pack, or
+/// removed but possibly still serving).
+pub(crate) fn update_channel_deployment_ids(ctx: &WizardCtx) -> Result<Vec<String>> {
+    let mut texts: Vec<String> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(u) = kept_string(ctx, ACCOUNT_URL_ALIAS)? {
+        texts.push(u);
+    }
+    for op in ctx.db.list()? {
+        for r in addons::list(ctx, op.id)? {
+            if r.kind == AddonKind::Google {
+                // The bare id a row keeps, and any address in it.
+                let d = detail_of(&r);
+                ids.push(d.deployment_id.clone());
+                if let Some(id) = r.provider_ids.get("deployment_id") {
+                    ids.push(id.clone());
+                }
+                texts.push(r.detail.to_string());
+                texts.extend(r.provider_ids.values().cloned());
+            }
+        }
+        texts.push(op.freshness_mirrors_in_pack.clone());
+        for e in ctx.db.list_freshness_endpoints(op.id)? {
+            texts.push(e.public_base_url);
+            texts.push(e.last_published_url);
+        }
+        if let Ok(removed) = ctx.db.removed_refresh_addresses(op.id) {
+            texts.extend(removed.into_iter().map(|r| r.removed_refresh));
+        }
+    }
+    ids.retain(|i| !i.is_empty());
+    for t in &texts {
+        for id in deployment_ids_in(t) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Refuse `base` when it is the reports inbox's script (§7.6, the
+/// converse of the inbox's own refusal).
+fn refuse_inbox(ctx: &WizardCtx, base: &str) -> Result<()> {
+    let Some(id) = deployment_id_of(base) else { return Ok(()) };
+    if crate::report_inbox::inbox_deployment_id(ctx)?.is_some_and(|i| i == id) {
+        return Err(coded(
+            E_GOOGLE_IS_INBOX,
+            "this is the reports inbox's script; the update channel needs a new Google account",
+        ));
+    }
+    Ok(())
 }
 
 /// The connect check: an update with a fresh nonce to the test slot,
@@ -768,6 +851,7 @@ fn connect_with(
     key: &[u8],
     on_progress: &mut dyn FnMut(AddonProgress),
 ) -> Result<GoogleAccount> {
+    refuse_inbox(ctx, base)?;
     let key_hex = Zeroizing::new(hex::encode(key));
     on_progress(progress(0, "checking", "running", ""));
     // The test slot's update is numbered by the helper's clock in
@@ -1074,6 +1158,7 @@ pub fn turn_on(
         }
     }
     let (base, key) = connected_account(ctx)?;
+    refuse_inbox(ctx, &base)?;
     on_progress(progress(op, "slot", "running", ""));
     let row = ensure_row(ctx, op, &base, &key)?;
     drop(key);

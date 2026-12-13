@@ -50,6 +50,17 @@ pub const E_REPORT_READ_FAILED: &str = "E_REPORT_READ_FAILED";
 /// test makes unusual connections to the relay's address, so it must be
 /// a relay of its own (specs/relaypack-v1.md, the separate-address rule).
 pub const E_TEST_RELAY_IN_USE: &str = "E_TEST_RELAY_IN_USE";
+/// Field test (specs/field-test-v1.md §1.4): "Use as test relay" on a
+/// relay with an active test phone. No override: the network test must
+/// probe a relay the testers do not connect through.
+pub const E_TEST_RELAY_HAS_TESTERS: &str = "E_TEST_RELAY_HAS_TESTERS";
+
+/// Field test (§2.3, §7.4): the publisher's ONE field-test report key.
+/// Every tester's bundle is sealed to its address. `.retired` keeps it
+/// openable after it is replaced (not done by this build; read by the
+/// key loop and carried by the backup when present).
+pub const FIELDTEST_KEY_ALIAS: &str = "daal.fieldtest.report.key";
+pub const FIELDTEST_RETIRED_ALIAS: &str = "daal.fieldtest.report.retired";
 
 /// `DSBR 0x00 0x01` (specs/sealed-report-v1.md): never a pack.
 const REPORT_MAGIC: &[u8] = b"DSBR\x00\x01";
@@ -83,7 +94,7 @@ fn address_of(key: &[u8]) -> Result<String> {
     Ok(daal_recipient_addr::encode(&public.to_bytes()))
 }
 
-fn custody_err(e: CustodyError) -> WizardError {
+pub(crate) fn custody_err(e: CustodyError) -> WizardError {
     match e {
         CustodyError::Locked => coded(E_CUSTODY_LOCKED, "unlock this device's key store to continue"),
         other => coded(E_CUSTODY_BACKEND, other),
@@ -91,7 +102,7 @@ fn custody_err(e: CustodyError) -> WizardError {
 }
 
 /// The key under `alias`, `None` when there is none.
-fn read(ctx: &WizardCtx, alias: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
+pub(crate) fn read(ctx: &WizardCtx, alias: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
     match ctx.custody.get(alias) {
         Ok(v) => Ok(Some(Zeroizing::new(v))),
         Err(CustodyError::NotFound(_)) => Ok(None),
@@ -190,13 +201,30 @@ fn map_keygen_err(e: BridgeError) -> WizardError {
 /// back, else a new one from the publisher library. Returns whether a
 /// new key was made.
 fn ensure_live_key(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
-    let live = key_alias(operator_id);
-    if read(ctx, &live)?.is_some() {
+    ensure_key_at(ctx, &key_alias(operator_id), &retired_alias(operator_id))
+}
+
+/// The field-test report key's address (`daal1…`), the key made first
+/// when this phone has none (§1.4: turning the first tester on).
+pub(crate) fn ensure_fieldtest_key(ctx: &WizardCtx) -> Result<String> {
+    ensure_key_at(ctx, FIELDTEST_KEY_ALIAS, FIELDTEST_RETIRED_ALIAS)?;
+    fieldtest_report_to(ctx)?.ok_or_else(|| coded(E_CUSTODY_BACKEND, "the field-test report key was not kept"))
+}
+
+/// The field-test report address, `None` when no key was made.
+pub(crate) fn fieldtest_report_to(ctx: &WizardCtx) -> Result<Option<String>> {
+    match read(ctx, FIELDTEST_KEY_ALIAS)? {
+        Some(k) => address_of(&k).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn ensure_key_at(ctx: &WizardCtx, live: &str, retired: &str) -> Result<bool> {
+    if read(ctx, live)?.is_some() {
         return Ok(false);
     }
-    let retired = retired_alias(operator_id);
-    if read(ctx, &retired)?.is_some() {
-        move_key(ctx, &retired, &live)?;
+    if read(ctx, retired)?.is_some() {
+        move_key(ctx, retired, live)?;
         return Ok(false);
     }
     let made = ctx.cli.run_report_keygen().map_err(map_keygen_err)?;
@@ -210,7 +238,7 @@ fn ensure_live_key(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
     if address_of(&raw[..])? != made.report_to.trim() {
         return Err(WizardError::Pricing("report-keygen printed an address that is not its key's".into()));
     }
-    ctx.custody.put(&live, &raw[..]).map_err(custody_err)?;
+    ctx.custody.put(live, &raw[..]).map_err(custody_err)?;
     Ok(true)
 }
 
@@ -242,6 +270,14 @@ pub fn set_test_relay(ctx: &WizardCtx, operator_id: i64, on: bool, confirm_in_us
     crate::publisher_backup::ensure_restore_finished(ctx)?;
     let before = ctx.db.get(operator_id).map_err(WizardError::Db)?;
     let (people, everyone) = in_use(ctx, operator_id)?;
+    // Field test: never the relay test phones connect through (no
+    // override; specs/field-test-v1.md §1.4).
+    if on && !crate::fieldtest_testers::active_on_relay(ctx, operator_id)?.is_empty() {
+        return Err(coded(
+            E_TEST_RELAY_HAS_TESTERS,
+            "this relay has test phones; use another relay for the network test",
+        ));
+    }
     if on && !confirm_in_use && (people > 0 || everyone) {
         return Err(coded(
             E_TEST_RELAY_IN_USE,
@@ -317,10 +353,22 @@ pub fn open_report(ctx: &WizardCtx, path: &std::path::Path) -> Result<String> {
     }
     drop(f);
 
+    open_sealed_with_all_keys(ctx, path)
+}
+
+/// Every report key on this phone: each relay's (live, retired), then
+/// the field-test key (live, retired). `E_REPORT_NO_KEY` when none.
+pub(crate) fn all_report_keys(ctx: &WizardCtx) -> Result<Vec<Zeroizing<Vec<u8>>>> {
     let mut keys: Vec<Zeroizing<Vec<u8>>> = Vec::new();
+    let mut aliases: Vec<String> = Vec::new();
     for op in ctx.db.list().map_err(WizardError::Db)? {
-        for alias in optional_aliases(op.id) {
-            if let Some(k) = read(ctx, &alias)? {
+        aliases.extend(optional_aliases(op.id));
+    }
+    aliases.push(FIELDTEST_KEY_ALIAS.to_string());
+    aliases.push(FIELDTEST_RETIRED_ALIAS.to_string());
+    for alias in aliases {
+        if let Some(k) = read(ctx, &alias)? {
+            if k.len() == 32 && !keys.iter().any(|h| h[..] == k[..]) {
                 keys.push(k);
             }
         }
@@ -328,6 +376,24 @@ pub fn open_report(ctx: &WizardCtx, path: &std::path::Path) -> Result<String> {
     if keys.is_empty() {
         return Err(coded(E_REPORT_NO_KEY, "this phone has no report key"));
     }
+    Ok(keys)
+}
+
+/// One JSON object, or `E_REPORT_NOT_A_REPORT`.
+fn one_object(json: &str) -> Result<String> {
+    let v: serde_json::Value = serde_json::from_str(json)
+        .map_err(|_| coded(E_REPORT_NOT_A_REPORT, "the opener printed something that is not a report"))?;
+    if !v.is_object() {
+        return Err(coded(E_REPORT_NOT_A_REPORT, "the opener printed something that is not a report"));
+    }
+    Ok(v.to_string())
+}
+
+/// Open a sealed file (a v2 report, or a field-test bundle joined from
+/// its parts) with every report key on this phone (the key loop of
+/// specs/field-test-v1.md §2.3).
+pub(crate) fn open_sealed_with_all_keys(ctx: &WizardCtx, path: &std::path::Path) -> Result<String> {
+    let keys = all_report_keys(ctx)?;
     let mut last = String::new();
     for k in &keys {
         if k.len() != 32 {
@@ -335,16 +401,9 @@ pub fn open_report(ctx: &WizardCtx, path: &std::path::Path) -> Result<String> {
         }
         let hex_key = Zeroizing::new(hex::encode(&k[..]));
         match ctx.cli.run_report_open(path, &hex_key) {
-            Ok(json) => {
-                // The opener validated it; a second, shallow look here so
-                // nothing that is not one JSON object reaches the page.
-                let v: serde_json::Value = serde_json::from_str(&json)
-                    .map_err(|_| coded(E_REPORT_NOT_A_REPORT, "the opener printed something that is not a report"))?;
-                if !v.is_object() {
-                    return Err(coded(E_REPORT_NOT_A_REPORT, "the opener printed something that is not a report"));
-                }
-                return Ok(v.to_string());
-            }
+            // The opener validated it; a second, shallow look here so
+            // nothing that is not one JSON object reaches the page.
+            Ok(json) => return one_object(&json),
             Err(e) if verb_unknown(&e) => {
                 return Err(coded(E_DEPLOY_TOO_OLD, "the setup helper bundled with this app cannot open reports"));
             }
@@ -352,6 +411,63 @@ pub fn open_report(ctx: &WizardCtx, path: &std::path::Path) -> Result<String> {
         }
     }
     Err(coded(E_REPORT_NOT_OURS, if last.is_empty() { "no key on this phone opens it".to_string() } else { last }))
+}
+
+/// The most pasted text taken: four chunks of 3,500 characters plus
+/// whatever a messenger wraps around them.
+const MAX_PASTE_BYTES: usize = 64 * 1024;
+
+/// `open_report_text`: a report pasted as armored text (field test §8,
+/// a tester's "Copy a report"): dearmored and opened by the publisher
+/// library (`report-open --armored`) with every report key on this
+/// phone. The opened bundle is also kept in the reports inbox's list
+/// (`report_inbox::keep_pasted`). UNTRUSTED like every report.
+pub fn open_report_text(ctx: &WizardCtx, text: &str) -> Result<String> {
+    if text.trim().is_empty() || text.len() > MAX_PASTE_BYTES {
+        return Err(coded(E_REPORT_NOT_A_REPORT, "the text is not a report"));
+    }
+    let keys = all_report_keys(ctx)?;
+    let tmp = tempfile::Builder::new()
+        .prefix("daal-paste-")
+        .suffix(".txt")
+        .tempfile_in(&ctx.staging_dir)
+        .or_else(|_| tempfile::Builder::new().prefix("daal-paste-").tempfile())
+        .map_err(|e| coded(E_REPORT_READ_FAILED, e))?;
+    std::fs::write(tmp.path(), text.as_bytes()).map_err(|e| coded(E_REPORT_READ_FAILED, e))?;
+    let in_path = tmp.path().to_string_lossy().to_string();
+    let mut last = String::new();
+    for k in &keys {
+        let stdin = Zeroizing::new(format!("{}\n", hex::encode(&k[..])));
+        let req = crate::cli_bridge::AddonCliRequest {
+            args: vec!["report-open".into(), "--in".into(), in_path.clone(), "--armored".into()],
+            secret_files: Vec::new(),
+            stdin: stdin.as_bytes(),
+            progress: false,
+        };
+        match ctx.cli.run_addon(req, &mut |_| {}) {
+            Ok(out) => {
+                let json = one_object(&String::from_utf8_lossy(&out))?;
+                crate::report_inbox::keep_pasted(ctx, &json);
+                return Ok(json);
+            }
+            Err(e) if verb_unknown(&e) => {
+                return Err(coded(E_DEPLOY_TOO_OLD, "the setup helper bundled with this app cannot open pasted reports"));
+            }
+            Err(crate::cli_bridge::BridgeError::SubprocessFailed { stderr, .. })
+                if stderr.contains("dearmor:") || stderr.contains("flag provided but not defined") =>
+            {
+                // Not armor (or a helper without --armored): no key
+                // changes that.
+                if stderr.contains("flag provided but not defined") {
+                    return Err(coded(E_DEPLOY_TOO_OLD, "the setup helper bundled with this app cannot open pasted reports"));
+                }
+                return Err(coded(E_REPORT_NOT_A_REPORT, "the text is not a whole report"));
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    let _ = last;
+    Err(coded(E_REPORT_NOT_OURS, "no key on this phone opens it"))
 }
 
 #[cfg(test)]

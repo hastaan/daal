@@ -70,6 +70,18 @@ kept: opt-in, manually started, reviewed before it leaves, **never opens a
 socket to send the report** — the report leaves only as a file the person
 shares.
 
+**Test-mode-only exception (2026-12-13, `specs/field-test-v1.md`).** In a
+field-test build (engine built WITHOUT the `nofieldtest` tag) on a phone
+whose test mode is on (a publisher-signed gate plus the tester's own
+encrypted member, §1 there), a finished run is also queued, sealed to the
+publisher's field-test report key, inside a `daal-fieldtest-v1` bundle,
+and the engine uploads it itself (§5 there); the run allowance changes
+as §2.4 there says, and the report carries a `test` block ("Test block"
+below). In every release build
+(`nofieldtest`, the default) the promise above holds unchanged. Do not
+"fix" the upload away in a field-test build; do not widen it to a release
+build.
+
 ## What it is
 
 A person who normally uses Daal turns every VPN off, starts the test
@@ -95,8 +107,8 @@ anyway:
 | `consent_required` | `consent_version` is not the engine's (1) |
 | `no_report_key` | no held route in a trusted state (`trusted`, `tofu`) carries a valid `_report_to` |
 | `no_test_relay` | no such route is a vless REALITY route on 443, at a public address, that the side instance can prove |
-| `test_relay_shared` | the Test relay's address is also the address of a held route without `_report_to` |
-| `rate_limited` | one run per network per 6 h, three a day (`retry_after_min` added); charged when the first packet goes out, not at start |
+| `test_relay_shared` | the Test relay's address is also the address of a held route without `_report_to`; in test mode also when a Test relay route (or a route of its pack) holds a tester member or carries a `_field_test` gate (field-test-v1 §2.2) |
+| `rate_limited` | one run per network per 6 h, three a day (`retry_after_min` added); charged when the first packet goes out, not at start. Test mode: 20 min / 12 a day (field-test-v1 §2.4) |
 
 **The Test relay must be a separate address.** The test sends three plain
 hellos with three different names (one of them `github.com`) to the relay
@@ -347,6 +359,67 @@ name, resolver, route id, pack id, path or minute.
 `country_hint` is `IR` only when the person picked MCI, Irancell or
 RighTel; otherwise `unknown`.
 
+### Test block (test mode only)
+
+`specs/field-test-v1.md` §3.9; Go: `bundle/go/fieldreport/test.go`
+(`Report.Test *TestBlock`, `json:"test,omitempty"`); sample
+`test-rigs/field-probe/sample-report-v2-test.json`. Made ONLY by a
+field-test build (no `nofieldtest` tag) on a phone whose test mode is on
+(`fieldTestOn()`); a report without it is byte-identical to the report
+above, and every release build makes reports without it. The privacy
+paragraph above holds for every member outside `test`.
+
+```
+test: {
+  "v": 1,
+  "started_at": "YYYY-MM-DDTHH:MM:SS.mmmZ", "elapsed_ms": int,
+  "stage_c": "ran" | "skipped_rate" | "skipped_no_relay",
+  "relay_hellos": int,                  // connections actually opened to the Test relay
+  "resolvers": []≤4 IP,                 // the link resolvers the run was given ([] under Private DNS strict)
+  "trace": null | {"ip": IP, "loc": "" | [A-Z]{2}, "colo": "" | [A-Z]{3,4}, "via": "B7" | "B8"},
+  "probes": []≤40 {                     // the report's probes, same order, the first 40
+     "id", "variant",                   // as the report's entry at the same index
+     "start_ms", "dur_ms",              // from the run's start; the operation's own length
+     "rtt_ms", "first_event_ms",        // TCP: connect RTT (kernel's when known), hello→first event
+     "rx_bytes", "http_status",         // raw bytes received (TLS included); status as read
+     "alpn": "" | "h2" | "http/1.1" | "h3",
+     "end": ok|rst|fin|timeout|tls_alert|refused|local_error|cancelled|"",
+     "dns_rcode": "" | noerror|nxdomain|servfail|refused|other,
+     "answers": []≤8 (IP | hostname ≤64), // Stage A only: the raw answer (A/AAAA addresses, CNAME targets)
+     "resolver": "" | "IP:port",          // Stage A only: the resolver asked (link or 1.1.1.1)
+     "obs": null | {"phase": reach|handshake|carry|"", "stop": timeout|reset|refused|closed|"",
+                    "progress", "dial_ms", "connect_ms", "fast_reset", "server_stop",
+                    "msg": ≤160}        // C2, C3, C7–C9 only (the side instance's observation)
+  },
+  "curve": null | []≤64 {"t_ms", "bytes"}, // B6 only: bytes received since the dial began, a sample per read at most every 250 ms, plus a last one
+  "log": []≤200 ≤200 chars                // the per-step lines (Env.Log), scrubbed
+}
+```
+
+Rules (all enforced by `Validate`/`Parse`; every object has an exact
+member set, unknown or missing members and `null` arrays are refused):
+
+- Addresses appear only in `resolvers[]`, `trace.ip`,
+  `probes[].answers[]` and `probes[].resolver`; `answers` and `resolver`
+  only on Stage A entries; `obs` only on C2, C3, C7–C9. A Stage C entry
+  never names the Test relay's address, port or cover name: the side
+  probe's message is cut of the relay's address and cover name by value,
+  then `engine.Scrub`bed, then capped.
+- The DNS questions are the list's fixed public names only (`plan.go`);
+  the trace is Cloudflare's `/cdn-cgi/trace` that B7/B8 already fetch,
+  kept only from a verified Cloudflare answer with status 200: it is the
+  tester's OWN public address (owner decision, 2026-12-13, test phones
+  only).
+- B6 reads up to 256 KiB in test mode (64 KiB otherwise); its result is
+  classified the same way.
+- `"=held"` and `"=withheld"` are valid in every free string of the
+  block (the field-test bundle builder's markers, field-test-v1 §3.5).
+- The per-step lines never go to the engine log (logcat): in test mode
+  `Env.Log` scrubs each line, keeps it for `log` and hands it to the
+  field-test log ring (`fieldTestLogLine`). When the controls change a
+  probe's result after its step (`reclassify`), a `… revised` line says
+  the result the report carries.
+
 ## Findings and summary
 
 Findings questions: `reality_443_works`, `split_hello_helps`,
@@ -381,7 +454,10 @@ privacy line always last.
 One result is kept — a new run deletes any other — in the route store's
 age-encrypted secrets table (`fieldprobe/result/<kind>`), with the report
 address it will be sealed to; the run history behind the allowance under
-`fieldprobe/history`. Both live in the state directory, so
+`fieldprobe/history` (and, in test mode only, Stage C's own history under
+`fieldprobe/history_c`, field-test-v1 §2.4: 20 min per network / 12 a
+day for both when the Test relay is separate, history times kept to 5
+minutes). Both live in the state directory, so
 `engine_panic_wipe` removes them. Results expire after 7 days (swept on
 every status/seal call). Times at rest are kept to the hour (history
 rounded up, results down). Sealed files written with `transient: true`

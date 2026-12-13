@@ -679,6 +679,32 @@ export interface WasmModule {
   loadedAt: string;
 }
 
+/** Test mode on a test phone (specs/field-test-v1.md §10, §11.1), as
+ *  lib/fieldTest.ts reads `engine_fieldtest_status`. `on` is false on
+ *  every phone the publisher did not mark, and in every build without the
+ *  field test. */
+export interface FieldTestStatus {
+  /** The engine was built with the field test. False: test mode can
+   *  never turn on in this process, so nobody needs to ask again. */
+  compiled: boolean;
+  on: boolean;
+  /** The last day of test mode, "YYYY-MM-DD"; '' when off. */
+  until: string;
+  /** Reports waiting to be sent. */
+  queued: number;
+  /** Reports delivered in the last 14 days. */
+  sent: number;
+  /** The hour a report was last delivered (RFC 3339); '' for none yet. */
+  lastSent: string;
+  lastTry: '' | 'ok' | 'failed' | 'skipped';
+}
+
+/** "Copy a report only the publisher can read" (§10.2): the sealed
+ *  report's armored text, or the engine's refusal. */
+export type FieldTestReport =
+  | { kind: 'armor'; armor: string; chunks: number; queued: boolean }
+  | { kind: 'refused'; reason: string };
+
 /** Adapter interface — every platform implements this. */
 export interface D2Contract {
   // ---- read-only summaries
@@ -724,6 +750,12 @@ export interface D2Contract {
   setMode(mode: ConnMode): Promise<void>;
   panicWipe(): Promise<void>;
   exportDiagnostics(): Promise<string>;
+  /** Test mode (specs/field-test-v1.md §10). Optional: a host without it
+   *  is a phone with test mode off. Never throws: off on any failure. */
+  fieldTestStatus?(): Promise<FieldTestStatus>;
+  /** Build, seal and queue a report (trigger `person`) and answer its
+   *  armored text. Only while `fieldTestStatus().on`. */
+  fieldTestReport?(): Promise<FieldTestReport>;
   applyCooldown(routeId: string, durationMs: number, reason: string): Promise<void>;
   setRouteBudget(routeId: string, budgetTag: string): Promise<string>;
 

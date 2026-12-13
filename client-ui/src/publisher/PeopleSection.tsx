@@ -11,9 +11,21 @@
 // The section's own ⋯ (beside "Add") holds "New files for everyone"
 // when the page offers it (refile/refile.ts), and the calm card the page
 // shows right after a removal sits under the header (`notice`).
+//
+// Field test (specs/field-test-v1.md §1.4, §10.3): once the reports
+// inbox is connected, each person on a relay that is not the Test relay
+// has a "Test phone" switch, with "Test until <date>" while on; turning
+// it on marks their file "Needs a new file" (the new file carries their
+// test slot). Without an inbox, or on the Test relay: nothing.
+// Turned off while the inbox did not take the revoke, or the refresh
+// note did not reach its places: "Not fully off yet." and Try again
+// (which turns it off again). A test whose date has passed: "Test ended
+// <date>" under the switch (off).
 
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { ArtifactInfo, RecipientSummary } from './wizardCommands';
+import { Wizard } from './wizardCommands';
+import type { ArtifactInfo, InboxStatus, RecipientSummary, Tester, TesterSet } from './wizardCommands';
 import {
     Avatar,
     Badge,
@@ -24,7 +36,13 @@ import {
     IconButton,
     ListRow,
     OverflowMenu,
+    Toggle,
+    useToast,
 } from '../design/primitives';
+import { formatDate } from '../lib/format';
+import { untilDay } from '../lib/fieldTest';
+import { inboxFailureKey } from './fieldTestView';
+import { explainFailure } from './failureText';
 import type { MenuItem } from '../design/primitives';
 import type { ActionState } from './useAction';
 import { num, useLocale } from './ui';
@@ -120,6 +138,92 @@ export function personState(t: (k: string) => string, p: PersonRow, waiting = fa
     return t('pub.people.state.has_file');
 }
 
+/** What the "Test phone" switch needs from the shell. */
+export interface TesterApi {
+    inboxStatus(): Promise<InboxStatus>;
+    isTestRelay(operatorId: number): Promise<boolean>;
+    testers(): Promise<Tester[]>;
+    set(operatorId: number, recipient: string, on: boolean): Promise<TesterSet>;
+}
+
+export const testerApi: TesterApi = {
+    inboxStatus: () => Wizard.reportInboxStatus(),
+    isTestRelay: (op) => Wizard.testRelayStatus(op).then((s) => s.is_test_relay),
+    testers: () => Wizard.fieldTestTesters(),
+    set: (op, recipient, on) => Wizard.fieldTestTesterSet(op, recipient, on),
+};
+
+interface TesterState {
+    /** Shown at all: the inbox is connected and this is not the Test relay. */
+    shown: boolean;
+    /** By recipient fingerprint: on, until (YYYY-MM-DD). */
+    on: Map<string, string>;
+    /** Turned on here: their file needs the new slot. */
+    behind: Set<string>;
+    /** By fingerprint: the test that ended by its date (until). */
+    ended: Map<string, string>;
+    /** Turned off here, and the revoke or the refresh note did not go:
+     *  not fully off (Try again turns it off again). */
+    offPending: Set<string>;
+    busy: string | null;
+}
+
+/** The switch's state for the relay these people are on. Every failure
+ *  to read leaves it hidden: test mode never stands in the way. */
+function useTesters(people: PersonRow[], api: TesterApi | null) {
+    const operatorId = people.find((p) => typeof p.recipient?.operator_id === 'number' && p.recipient.operator_id > 0)?.recipient
+        ?.operator_id;
+    const [st, setSt] = useState<TesterState>({
+        shown: false,
+        on: new Map(),
+        behind: new Set(),
+        ended: new Map(),
+        offPending: new Set(),
+        busy: null,
+    });
+    const load = useCallback(async () => {
+        if (!api || operatorId === undefined) return;
+        try {
+            const inbox = await api.inboxStatus();
+            if (!inbox.connected || (await api.isTestRelay(operatorId))) {
+                setSt((s) => ({ ...s, shown: false }));
+                return;
+            }
+            const list = await api.testers();
+            const on = new Map<string, string>();
+            const ended = new Map<string, string>();
+            // Turned off without finishing, as the shell kept it: still
+            // "not fully off" after a reload or a restart.
+            const offPending = new Set<string>();
+            for (const x of list) {
+                if (x.operator_id !== operatorId) continue;
+                const fp = x.recipient.toLowerCase();
+                if (x.on && !x.ended) on.set(fp, x.until);
+                // The latest test of theirs that ended by its date.
+                else if (x.ended && (ended.get(fp) ?? '') < x.until) ended.set(fp, x.until);
+                if (!x.on && x.off_pending === true) offPending.add(fp);
+            }
+            for (const fp of on.keys()) {
+                ended.delete(fp);
+                offPending.delete(fp);
+            }
+            setSt((s) => ({ ...s, shown: true, on, ended, offPending }));
+        } catch {
+            setSt((s) => ({ ...s, shown: false }));
+        }
+    }, [api, operatorId]);
+    useEffect(() => {
+        void load();
+    }, [load]);
+    return { st, setSt, operatorId };
+}
+
+/** `YYYY-MM-DD` as a day in the reader's language. */
+export function dayOf(locale: Parameters<typeof formatDate>[0], ymd: string): string {
+    const d = untilDay(ymd);
+    return d ? formatDate(locale, d) : ymd;
+}
+
 interface Props {
     t: (k: string) => string;
     action: ActionState;
@@ -155,6 +259,8 @@ interface Props {
     onRefile?: () => void;
     /** A calm card under the header (the offer after a removal). */
     notice?: ReactNode;
+    /** The field test's "Test phone" switch (null: never shown). */
+    testers?: TesterApi | null;
 }
 
 export function PeopleSection({
@@ -176,8 +282,45 @@ export function PeopleSection({
     onLinks,
     onRefile,
     notice,
+    testers = testerApi,
 }: Props) {
     const locale = useLocale();
+    const toast = useToast();
+    const { st, setSt, operatorId } = useTesters(people, testers);
+    const flip = async (r: RecipientSummary, on: boolean) => {
+        if (!testers || operatorId === undefined) return;
+        const fp = r.fingerprint_hex.toLowerCase();
+        setSt((s) => ({ ...s, busy: fp }));
+        try {
+            const res = await testers.set(operatorId, r.fingerprint_hex, on);
+            // Off, and the inbox did not take the revoke or the new pack
+            // did not reach its refresh places: the phone may still send.
+            const unfinished = !res.on && (!res.revoke_sent || (res.refresh_note_problem ?? '') !== '');
+            setSt((s) => {
+                const m = new Map(s.on);
+                const behind = new Set(s.behind);
+                const offPending = new Set(s.offPending);
+                const ended = new Map(s.ended);
+                if (res.on) {
+                    m.set(fp, res.until);
+                    ended.delete(fp);
+                    offPending.delete(fp);
+                    if (res.needs_new_file) behind.add(fp);
+                } else {
+                    m.delete(fp);
+                    behind.delete(fp);
+                    if (unfinished) offPending.add(fp);
+                    else offPending.delete(fp);
+                }
+                return { ...s, on: m, behind, ended, offPending, busy: null };
+            });
+            if (unfinished) toast.show('bad', t('pub.ft.tester.off_unfinished'));
+        } catch (e) {
+            setSt((s) => ({ ...s, busy: null }));
+            const k = inboxFailureKey(e);
+            toast.show('bad', k === 'pub.fail.generic' ? explainFailure(t, e).message : t(k));
+        }
+    };
     const busy = action.busy !== null;
     const isWaiting = (p: PersonRow) => !p.revoked && p.recipient != null && (waiting?.has(p.recipient.id) ?? false);
     const current = people.filter((p) => !p.revoked);
@@ -188,7 +331,13 @@ export function PeopleSection({
     const isLast = () => ++n === rows;
     const everyoneBehind = everyone?.behind === true && everyone.onReplace != null;
 
-    const personRow = (p: PersonRow) => {
+    const personRow = (p0: PersonRow) => {
+        const fp0 = p0.recipient?.fingerprint_hex?.toLowerCase() ?? '';
+        // Turned on here: the page's list has not been read again yet.
+        const p =
+            p0.recipient && st.behind.has(fp0) && st.on.has(fp0)
+                ? { ...p0, recipient: { ...p0.recipient, file_behind: true } }
+                : p0;
         const state = personStateOf(p, isWaiting(p));
         const r = p.recipient;
         const b = STATE_BADGE[state];
@@ -281,8 +430,52 @@ export function PeopleSection({
                     trailing={trailing}
                     stack={false}
                     onClick={busy ? undefined : tap}
-                    last={isLast()}
+                    last={isLast() && !(st.shown && r && state !== 'waiting')}
                 />
+                {st.shown && r && state !== 'waiting' && (
+                    <div
+                        data-testid="tester-switch"
+                        data-on={st.on.has(fp0) ? '1' : st.offPending.has(fp0) ? 'pending' : '0'}
+                        style={{ paddingInlineStart: 48, paddingBlock: 6, borderBlockEnd: '1px solid var(--line-soft)' }}
+                    >
+                        <Toggle
+                            checked={st.on.has(fp0)}
+                            disabled={busy || st.busy !== null}
+                            dataButton="tester-toggle"
+                            label={<span style={{ fontSize: 13 }}>{t('pub.ft.tester.toggle')}</span>}
+                            subtitle={
+                                st.on.has(fp0) ? (
+                                    <span data-testid="tester-until">
+                                        {t('pub.ft.tester.until').replace('{date}', dayOf(locale, st.on.get(fp0) ?? ''))}
+                                    </span>
+                                ) : st.offPending.has(fp0) ? (
+                                    <span data-testid="tester-off-pending" style={{ color: 'var(--amber)' }}>
+                                        {t('pub.ft.tester.off_unfinished')}
+                                    </span>
+                                ) : st.ended.has(fp0) ? (
+                                    <span data-testid="tester-ended">
+                                        {t('pub.ft.tester.ended').replace('{date}', dayOf(locale, st.ended.get(fp0) ?? ''))}
+                                    </span>
+                                ) : undefined
+                            }
+                            onChange={(next) => void flip(r, next)}
+                        />
+                        {st.offPending.has(fp0) && !st.on.has(fp0) && (
+                            <div style={{ paddingBlockStart: 6 }}>
+                                <Button
+                                    variant="secondary"
+                                    size="compact"
+                                    leading="refresh"
+                                    dataButton="tester-off-retry"
+                                    disabled={busy || st.busy !== null}
+                                    onClick={() => void flip(r, false)}
+                                >
+                                    {t('common.retry')}
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         );
     };
@@ -490,6 +683,7 @@ export function PeopleSection({
                     </Card>
                 </Disclosure>
             )}
+            {toast.node}
         </section>
     );
 }

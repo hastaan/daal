@@ -1163,6 +1163,33 @@ async fn field_probe_discard(app: tauri::AppHandle) -> Result<i32, String> {
     .await)
 }
 
+// ---- field test (specs/field-test-v1.md §11.1, §11.4) ----
+
+/// Test mode on this phone (`{"compiled","on","until","queued",...}`);
+/// the page's marker and queue line read it. On the blocking pool: it
+/// crosses into the engine.
+#[tauri::command]
+async fn fieldtest_status(app: tauri::AppHandle) -> Result<String, String> {
+    cmdlog::result("fieldtest_status", field_probe_blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        cmd::fieldtest_status(&state).map_err(|e| e.to_string())
+    })
+    .await)
+}
+
+/// "Copy a report only the publisher can read": build, seal and queue a
+/// report (trigger `person`) and answer its armored text. On the
+/// blocking pool, never the UI thread: sealing takes up to about a
+/// second on an old phone.
+#[tauri::command]
+async fn fieldtest_report(app: tauri::AppHandle) -> Result<String, String> {
+    cmdlog::result("fieldtest_report", field_probe_blocking(app, move |app| {
+        let state = app.state::<AppState>();
+        cmd::fieldtest_report(&state).map_err(|e| e.to_string())
+    })
+    .await)
+}
+
 #[tauri::command]
 fn set_mode(state: State<'_, AppState>, mode: String) -> Result<(), String> {
     cmdlog::logged("set_mode", || cmd::set_mode(&state, &mode).map_err(|e| e.to_string()))
@@ -4577,13 +4604,14 @@ pub fn run() {
     // is only as fresh as whoever last built it. A bare `.expect` turned
     // that into a black window and an unattributable panic, so name the
     // path and the missing symbol: the fix is always to rebuild the
-    // engine (`go build -buildmode=c-shared -tags cshared
-    // ./cmd/libdaalcore` from `core/`) into that directory.
+    // engine (`go build -buildmode=c-shared -tags cshared,nofieldtest
+    // ./cmd/libdaalcore` from `core/`; `nofieldtest` is the default of
+    // every shipped build, specs/field-test-v1.md §9) into that directory.
     let (engine, state_dir) = ensure_engine().unwrap_or_else(|e| {
         panic!(
             "{e}\n\
              the engine library is missing, out of date or corrupt — rebuild it into that path with:\n\
-             (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared -o <path> ./cmd/libdaalcore)"
+             (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared,nofieldtest -o <path> ./cmd/libdaalcore)"
         )
     });
     // The engine failing to start must not take the app with it. This
@@ -4827,6 +4855,9 @@ pub fn run() {
             field_probe_status,
             field_probe_cancel,
             field_probe_discard,
+            // Field test (specs/field-test-v1.md §11.4)
+            fieldtest_status,
+            fieldtest_report,
             // D-2.1 display-summary surface
             connect_auto,
             route_summary,
@@ -5184,6 +5215,8 @@ fn reattach_ui() {
 //   networkFacts(kind: String, id: String, validated: Int, metered: Int): Int
 //   fieldProbeCancel(reason: String): Int
 //   workInFlight(): Int
+//   fieldTestStatus(): String?
+//   fieldTestEvent(json: String): Int
 //
 // We implement each as `Java_org_daal_desktop_platform_DaalCoreBridge_<name>`
 // (Kotlin's class-mangling rule for object companions), reach the
@@ -5636,6 +5669,53 @@ mod jni_bridge {
                 );
                 -1
             }
+        }
+    }
+
+    /// `engine_fieldtest_status` for FieldTestFacts.kt (specs/field-test-v1.md
+    /// §11.3): does this engine record field-test events, and is test
+    /// mode on? Null when the engine is not up yet (the caller asks
+    /// again later); `{"compiled":false,"on":false}` from a library that
+    /// has no such call, so the phone sends nothing to it. Logs nothing.
+    #[no_mangle]
+    pub extern "system" fn Java_org_daal_desktop_platform_DaalCoreBridge_fieldTestStatus<'local>(
+        env: JNIEnv<'local>,
+        _class: JClass<'local>,
+    ) -> jstring {
+        let null = std::ptr::null_mut();
+        let Some(eng) = engine() else { return null };
+        let body = match eng.fieldtest_status() {
+            Ok(Some(b)) => b,
+            Ok(None) => r#"{"compiled":false,"on":false}"#.to_string(),
+            Err(_) => return null,
+        };
+        match env.new_string(body) {
+            Ok(s) => s.into_raw(),
+            Err(_) => null,
+        }
+    }
+
+    /// `engine_fieldtest_event` — one host event from FieldTestFacts.kt
+    /// (§11.3: process_start, vpn, watchdog, power, net). Checked against
+    /// the closed shapes first (`engine::fieldtest_event_check`); the
+    /// engine only enqueues it, so a callback thread may call this.
+    /// Returns 0 recorded, 1 ignored (test mode off, or not compiled),
+    /// -1 refused, not up, or no such call. Nothing is logged: the event
+    /// carries the tester's network facts.
+    #[no_mangle]
+    pub extern "system" fn Java_org_daal_desktop_platform_DaalCoreBridge_fieldTestEvent<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        json: JString<'local>,
+    ) -> jint {
+        let Some(eng) = engine() else { return -1 };
+        let body: String = match env.get_string(&json) {
+            Ok(s) => s.into(),
+            Err(_) => return -1,
+        };
+        match eng.fieldtest_event(&body) {
+            Ok(Some(rc)) => rc,
+            _ => -1,
         }
     }
 

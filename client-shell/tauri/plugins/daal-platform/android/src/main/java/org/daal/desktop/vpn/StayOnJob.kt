@@ -4,6 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.net.VpnService
 import android.util.Log
+import org.daal.desktop.platform.FieldTestFacts
 
 /**
  * The watchdog (F17 plan B): every 15 minutes, persisted across a
@@ -50,10 +51,24 @@ class StayOnJob : JobService() {
       StayOn.Act.NOTHING -> {}
     }
     Log.i(TAG, "watchdog: wanted=$wanted running=$running consent=$consent noted=$noted act=$act outcome=$outcome job=${params?.jobId}")
+    // Field test (§11.3): the decision, for a test phone's record. Returns
+    // at once; held until the engine is up (the restore starts it).
+    FieldTestFacts.watchdog(this, watchdogDecision(act, outcome, running), watchdogWhy(act, outcome))
     return false
   }
 
   override fun onStopJob(params: JobParameters?): Boolean = false
+
+  /** §11.3 `decision`: restart | skip | ok. */
+  private fun watchdogDecision(act: StayOn.Act, outcome: StayOn.Act, running: Boolean): String = when {
+    act == StayOn.Act.START && outcome == StayOn.Act.START -> "restart"
+    act == StayOn.Act.NOTHING && running -> "ok"
+    else -> "skip"
+  }
+
+  /** §11.3 `why`: the decision's own word, and what a refused start became. */
+  private fun watchdogWhy(act: StayOn.Act, outcome: StayOn.Act): String =
+    if (act == outcome) act.name.lowercase() else "start_refused_" + outcome.name.lowercase()
 
   private companion object {
     const val TAG = "StayOn"
