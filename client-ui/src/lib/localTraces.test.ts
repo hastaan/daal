@@ -6,6 +6,7 @@ import { getPinnedRoute, setPinnedRoute } from './autoConnect';
 import { importOriginOf, recordImportOrigin } from './importOrigin';
 import { clearLocalTraces, finishWipeAtStart, forgetPublisher, forgetRoute, WIPE_SETTLE_MS } from './localTraces';
 import { checkWordsSeen, markCheckWordsSeen } from './checkWordsSeen';
+import { clearDisguiseMaybeSent, disguiseMaybeSent, markDisguiseMaybeSent } from './disguiseMaybeSent';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -45,6 +46,19 @@ describe('local traces', () => {
         clearLocalTraces();
         expect(checkWordsSeen(3)).toBe(false);
         expect(everything()).not.toContain('check_words');
+    });
+    it('panic wipe forgets where a disguise press may have reached the relay', () => {
+        markDisguiseMaybeSent(3);
+        markDisguiseMaybeSent(3);
+        markDisguiseMaybeSent(8);
+        expect(disguiseMaybeSent(3)).toBe(true);
+        expect(disguiseMaybeSent(4)).toBe(false);
+        clearDisguiseMaybeSent(3);
+        expect(disguiseMaybeSent(3)).toBe(false);
+        expect(disguiseMaybeSent(8)).toBe(true);
+        clearLocalTraces();
+        expect(disguiseMaybeSent(8)).toBe(false);
+        expect(everything()).not.toContain('disguise');
     });
     it('removing a publisher forgets that publisher only', () => {
         recordImportOrigin('aabbcc', 'file');

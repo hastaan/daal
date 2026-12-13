@@ -344,24 +344,27 @@ function rotateAnswer(f: FakeShell, noteOn: boolean): Record<string, unknown> {
  *  address is not confirmed out (GitHub). `pack`: the relay's new file is
  *  not yet at the download address (packseen). `safe`: it is. `code`: a
  *  switch to a sealed standby every person's file carries (KEPT-CODE),
- *  shown with `?standby=promoted`. Each but `code` adds one spare address
- *  an undone move could not give back. */
+ *  shown with `?standby=promoted`. `everyone_made`: the same switch on a
+ *  relay with nobody on the list, the file for everyone already made on
+ *  the new address (wave 11 E3). Each but `code` and `everyone_made` adds
+ *  one spare address an undone move could not give back. */
 export function keptAddresses(f: FakeShell): KeptAddressSummary[] {
     const kept = f.params?.kept;
-    if (kept !== 'wait' && kept !== 'safe' && kept !== 'pack' && kept !== 'code') return [];
+    if (kept !== 'wait' && kept !== 'safe' && kept !== 'pack' && kept !== 'code' && kept !== 'everyone_made') return [];
+    const sw = kept === 'code' || kept === 'everyone_made';
     const at = NOW() - 2 * 3600;
     return [
         {
             ip: '203.0.113.24',
             fip_id: 'fip-4471',
-            kept: kept === 'code' ? 'standby_switch' : 'not_told',
+            kept: sw ? 'standby_switch' : 'not_told',
             at_unix: at,
             safe_to_release: kept === 'safe',
-            wait_on: kept === 'safe' ? 'none' : kept === 'pack' ? 'pack' : kept === 'code' ? 'code' : 'github',
+            wait_on: kept === 'safe' ? 'none' : kept === 'pack' ? 'pack' : kept === 'code' ? 'code' : kept === 'everyone_made' ? 'everyone_made' : 'github',
         },
-        // The `code` case is the switch alone (pair it with
-        // `?standby=promoted`, as pub-relay-kept-code does).
-        ...(kept === 'code'
+        // The `code` and `everyone_made` cases are the switch alone (pair
+        // them with `?standby=promoted`, as pub-relay-kept-code does).
+        ...(sw
             ? []
             : [{ ip: '203.0.113.77', fip_id: 'fip-9902', kept: 'leaked_new', at_unix: at, safe_to_release: true, wait_on: 'none' }]),
     ];
@@ -905,6 +908,10 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
         wizard_rotate_tls: async () => {
             await new Promise((r) => setTimeout(r, 400));
             if (f.params?.tls === 'fail') throw 'the relay closed the connection before it answered';
+            // A press that never reached the relay (the helper's locate
+            // phase, wave 11 E2): the sheet says the disguise was not changed.
+            if (f.params?.tls === 'unsent')
+                throw 'E_HELPER_IP_STALE: sent=none: daal-deploy failed: rc=1 stderr=rotate-tls: E_HELPER_IP_STALE: sent=none: the relay answers people but not on its management port';
             const everyone = f.params?.tls === 'everyone';
             if (f.params?.tls === 'sign_failed') {
                 return {

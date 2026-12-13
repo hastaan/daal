@@ -938,7 +938,7 @@ describe('D5 one person as QR or text', () => {
         expect(recipientArtifact(42)).toBe('recipient:42');
         expect(qrSource).toMatch(/Wizard\.qrRender\(\s*operatorId,\s*artifact,/);
         expect(qrSource).not.toMatch(/Wizard\.qrRender\(\s*operatorId,\s*'shared'/);
-        expect(pageSource).toContain('setQrSend({ artifact: recipientArtifact(id), name: p.label })');
+        expect(pageSource).toContain('setQrSend({ artifact: recipientArtifact(id), name: p.label, onShown: sent })');
         expect(pageSource).toContain('Wizard.copyPasteable(operatorId, recipientArtifact(id))');
     });
 

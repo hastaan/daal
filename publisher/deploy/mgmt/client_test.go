@@ -324,3 +324,60 @@ func splitURL(t *testing.T, urlStr string) (int, string) {
 
 // silence unused tls import warning across builds
 var _ = tls.VersionTLS13
+
+// Wave 11 E2: the transport counts a request whose headers were written
+// even when no answer came, and an answer as written too.
+func TestCountingTransport_CountsWritesAndAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		answer     bool
+		wantAnswer int32
+	}{{"hung up", false, 0}, {"answered", true, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, fp := startTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.answer {
+					w.WriteHeader(204)
+					return
+				}
+				hangUp(w, r)
+			}))
+			defer ts.Close()
+			rec := mkRec(t, fp, provider.MinMgmtPort)
+			cli, err := NewClient(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/x", strings.NewReader("{}"))
+			resp, err := cli.httpClient.Do(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if tc.answer != (err == nil) {
+				t.Fatalf("err = %v", err)
+			}
+			if got := cli.answered.Load(); got != tc.wantAnswer {
+				t.Fatalf("answered = %d, want %d", got, tc.wantAnswer)
+			}
+			if cli.wrote.Load() == 0 {
+				t.Fatal("a written request was not counted")
+			}
+		})
+	}
+	// A dial that fails writes nothing.
+	rec := mkRec(t, strings.Repeat("ab", 32), provider.MinMgmtPort)
+	cli, err := NewClient(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := l.Addr().String()
+	l.Close()
+	req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/x", strings.NewReader("{}"))
+	if resp, err := cli.httpClient.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("a closed port answered")
+	}
+	if cli.wrote.Load() != 0 || cli.answered.Load() != 0 {
+		t.Fatalf("wrote=%d answered=%d after a refused dial", cli.wrote.Load(), cli.answered.Load())
+	}
+}

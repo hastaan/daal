@@ -245,6 +245,24 @@ describe('ListRow', () => {
         expect(styled(w.container, 'textOverflow', 'ellipsis')).toEqual([]);
     });
 
+    it('a badge that does not fit drops under the title; the title never breaks inside a word (wave 11 E4)', async () => {
+        for (const [title, badge] of [
+            ['File for everyone', 'Needs a new file'],
+            ['فایل همگانی', 'فایل جدید لازم است'],
+        ]) {
+            const m = await mount(<P.ListRow title={title} badge={<P.Badge tone="warn">{badge}</P.Badge>} />);
+            const t = all(m.container, (n) => n.nodeType === 1 && n.textContent === title && n.childNodes.length === 1)[0];
+            expect(t.style.overflowWrap).toBe('break-word');
+            expect(t.style.overflowWrap).not.toBe('anywhere');
+            expect(t.style.minWidth).toBe('0');
+            expect(t.style.flex).toBe('0 1 auto');
+            const line = t.parentNode!;
+            expect(line.style.flexWrap).toBe('wrap');
+            expect(line.textContent).toBe(`${title}${badge}`);
+        }
+        expect(styled((await mount(<P.ListRow title="A" />)).container, 'overflowWrap', 'anywhere')).toEqual([]);
+    });
+
     it('danger puts the title in red; a row without onClick has no button', async () => {
         const m = await mount(<P.ListRow title="Erase Daal from this phone" danger />);
         expect(styled(m.container, 'color', 'var(--red)').length).toBe(1);

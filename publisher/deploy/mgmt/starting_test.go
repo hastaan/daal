@@ -129,6 +129,11 @@ func TestLocate_StartingRelayGivesUpWithItsOwnCode(t *testing.T) {
 			if !strings.HasPrefix(err.Error(), "E_RELAY_STARTING:") {
 				t.Fatalf("text %q", err.Error())
 			}
+			// Refused connects only, in locate or in the call: nothing
+			// was sent (wave 11 E2).
+			if !strings.HasPrefix(err.Error(), "E_RELAY_STARTING: sent=none: ") || !NothingSent(err) {
+				t.Fatalf("not marked as nothing sent: %q", err.Error())
+			}
 			for _, m := range []string{"firewall", "network's address"} {
 				if strings.Contains(err.Error(), m) {
 					t.Fatalf("text carries %q: %s", m, err)

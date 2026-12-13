@@ -11,10 +11,10 @@
 #     a relay pack .sbp via the system share sheet.
 #
 #   - (wave 10) a re-created activity reloads the Android plugins into
-#     its own PluginManager (reloadPlugins), and a system relaunch the
-#     manifest cannot declare marks the process's page broken
-#     (org.daal.desktop.vpn.PageGuard, in the daal-platform plugin, ends
-#     the process once no VPN and no publisher work would be lost).
+#     its own PluginManager (reloadPlugins). A system relaunch the
+#     manifest cannot declare re-attaches like any re-created activity
+#     (wave 11: wry is patched, client-shell/tauri/vendor/wry-0.54.4/
+#     PATCHES.md); it is only logged here.
 #
 # Without this patch the "Send relay pack" button throws
 # `NoSuchMethodError: MainActivity.shareFile`. Because
@@ -74,7 +74,6 @@ import android.util.Log
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
 import androidx.core.content.FileProvider
-import org.daal.desktop.vpn.PageGuard
 import java.io.File
 
 class MainActivity : TauriActivity() {
@@ -90,28 +89,12 @@ class MainActivity : TauriActivity() {
     // this onCreate returns, and PluginManager.onWebViewCreated then
     // calls load(webView) on each.
     if (uiStarted) reloadPlugins() else uiStarted = true
-    // Android relaunched the activity for a change the manifest cannot
-    // declare (Android 12+: a resource overlay change, such as a new
-    // wallpaper with the colour palette on). It runs the old onDestroy
-    // and this onCreate in ONE main-thread message, so this activity's
-    // wry main pipe is registered before the old activity's OnDestroy
-    // message is read: the new pipe reads it, unregisters itself, and
-    // every page of this process stays blank from then on (one message
-    // out of step). Nothing here can put that right (the message is
-    // wry's; tools/patch-android-manifest.sh avoids every relaunch it can
-    // declare). So the process is marked broken for good, and PageGuard
-    // ends it as soon as that loses nothing: no VPN service running
-    // (ending it would drop the tunnel and let traffic out directly) and
-    // no publisher work running (ending a relay build mid-run can leave a
-    // paid server behind). It decides again at every open (here), when
-    // the VPN service stops after a Disconnect, and every few seconds
-    // while only work keeps it.
-    if (relaunching) {
-      relaunching = false
-      PageGuard.markBroken()
-      Log.e("DaalMain", "activity relaunched by the system: the page cannot attach")
-    }
-    if (PageGuard.broken) PageGuard.endIfSafe(this, "open")
+    // A relaunch by the system (a change the manifest cannot declare,
+    // Android 12+: a resource overlay such as a new wallpaper with the
+    // colour palette on) runs the old onDestroy and this onCreate in ONE
+    // main-thread message. It re-attaches like any re-created activity:
+    // wry is patched so the old activity's OnDestroy no longer ends this
+    // activity's page (client-shell/tauri/vendor/wry-0.54.4/PATCHES.md).
   }
 
   /**
@@ -137,9 +120,9 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     if (instance === this) instance = null
-    // A relaunch: the next onCreate runs in this same message and marks
-    // the page broken (PageGuard).
-    if (isChangingConfigurations) relaunching = true
+    // A relaunch: the next onCreate runs in this same message. Logged so
+    // a phone walk can count relaunches.
+    if (isChangingConfigurations) Log.i("DaalMain", "activity relaunched by the system")
     super.onDestroy()
   }
 
@@ -160,11 +143,6 @@ class MainActivity : TauriActivity() {
     // only). The Rust side keeps the same fact (lib.rs, UI_STARTED):
     // both flip on the process's first activity.
     private var uiStarted = false
-
-    // Set by an onDestroy that Android will follow with a new onCreate
-    // in the same message (isChangingConfigurations); main thread only.
-    // The process's lasting mark is PageGuard.broken.
-    private var relaunching = false
 
     // Every Android plugin Tauri and the plugins register (name, class).
     // MUST match every register_android_plugin call: tauri

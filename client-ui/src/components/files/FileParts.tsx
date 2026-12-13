@@ -239,7 +239,7 @@ export function WayRow({
     // A way that needs a new file is refused until the file comes again:
     // nothing to pick.
     const usable =
-        state !== 'unsupported' && state !== 'resting' && state !== 'in_use' && state !== 'checking' && state !== 'needs_file';
+        state !== 'unsupported' && state !== 'resting' && state !== 'in_use' && state !== 'checking' && state !== 'lost' && state !== 'needs_file';
     // Only a name that tells the person something ("Rescue 03"): never
     // "r1", a date or a short code (lib/familyName.ts); for a pasted
     // link, the name in the link.

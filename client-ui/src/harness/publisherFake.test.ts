@@ -85,4 +85,18 @@ describe('publisherFake', () => {
         expect(h('wizard_destroy_server', {})).toBeUndefined();
         expect(Array.isArray(h('wizard_list_operators', {}))).toBe(true);
     });
+    it('can show the wave 11 publisher states: the kept "everyone_made" line and a press that sent nothing', async () => {
+        const m = await load(fakeWindow(''));
+        const { nothingSent } = await import('../publisher/failureText');
+        const kept = m.keptAddresses({ params: { kept: 'everyone_made' } } as never);
+        expect(kept.map((k) => [k.kept, k.wait_on, k.safe_to_release])).toEqual([['standby_switch', 'everyone_made', false]]);
+        const h = m.makeHandler({ relays: 'two', health: 'good', open: 'publisher', params: { tls: 'unsent' } } as never);
+        let err: unknown = null;
+        try {
+            await h('wizard_rotate_tls', { operatorId: 1 });
+        } catch (e) {
+            err = e;
+        }
+        expect(nothingSent(err)).toBe(true);
+    });
 });

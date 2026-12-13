@@ -1181,17 +1181,22 @@ pub(crate) fn file_is_behind(
 ///   `now_server` (a file made there re-minted `r0`, so the old copies
 ///   stopped working). Only when it can be replaced (no open standby on
 ///   the record). Whether or not anyone needs the code: after the replace
-///   the line is "code" or "made", both truer than "new files".
+///   the line is "code", "made" or "everyone_made", all truer than "new files".
 /// - `Some("code")` (KEPT-CODE, wave 9 C1): the last switch was to a
 ///   sealed standby, every live person's latest file has a note and names
 ///   `now_server` as its address or as its standby, at least one only as
 ///   its standby (someone needs the code), and nothing else blocks. Not a
 ///   safety claim: nobody confirms the code was received or entered;
-/// - `Some("made")`: every file known (each live person's, and the file
-///   for everyone when there is one) names `now_server`: nobody needs a
-///   new file or the code, but people may not have opened theirs yet
-///   (review repair-E5: "Give each person a new file first." was false
-///   there, with every person row Ready);
+/// - `Some("made")`: there are live people, and every file known (each
+///   live person's, and the file for everyone when there is one) names
+///   `now_server`: nobody needs a new file or the code, but people may not
+///   have opened theirs yet (review repair-E5: "Give each person a new
+///   file first." was false there, with every person row Ready);
+/// - `Some("everyone_made")` (wave 11 E3): no live person, and the file
+///   for everyone is out and names `now_server`. Its old copies stopped
+///   working with the re-mint of `r0`, so "people's apps may not have the
+///   new address yet" would be a hedge with nothing behind it. Not safe by
+///   itself: the give-back still asks "anyway";
 /// - `None`: not known (a person with no note, or a note naming another
 ///   address; the last switch not sealed; no file at all): the line keeps
 ///   asking for new files.
@@ -1235,7 +1240,15 @@ pub(crate) fn standby_kept_word(
     if needs_code {
         return Some("code");
     }
-    (any_file || everyone_out).then_some("made")
+    // `any_file` is true exactly when there are live people: a live
+    // person without a note already returned None.
+    if any_file {
+        Some("made")
+    } else if everyone_out {
+        Some("everyone_made")
+    } else {
+        None
+    }
 }
 
 /// Does the file for everyone need replacing (wave 10 E4)? The same rule

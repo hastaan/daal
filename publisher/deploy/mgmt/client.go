@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,21 +45,40 @@ type Client struct {
 	// at all sent nothing, so it may be run again (withFirewallWindowOpts,
 	// a relay still starting).
 	answered atomic.Int32
+	// wrote counts the requests whose headers reached the connection
+	// (httptrace WroteHeaders) or that got an answer. 0 means the relay
+	// was sent no request by this client, so it cannot have acted on
+	// one (reachError.unsent, wave 11 E2). Headers in the write buffer
+	// count as sent: it errs towards "may have been sent".
+	wrote atomic.Int32
 	// startBy: until when a relay that is still starting is waited for
 	// (withLocatedClient sets it once per window).
 	startBy time.Time
 }
 
-// countingTransport counts the round trips that got an answer.
+// countingTransport counts the round trips that got an answer (n) and
+// the requests that were written or answered (w).
 type countingTransport struct {
 	rt http.RoundTripper
 	n  *atomic.Int32
+	w  *atomic.Int32
 }
 
 func (t countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.w != nil {
+		w := t.w
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+			WroteHeaders: func() { w.Add(1) },
+		}))
+	}
 	resp, err := t.rt.RoundTrip(r)
 	if err == nil {
 		t.n.Add(1)
+		if t.w != nil {
+			// An answer proves a request went out, whatever the
+			// transport (a test's fake reports no writes).
+			t.w.Add(1)
+		}
 	}
 	return resp, err
 }
@@ -102,7 +122,7 @@ func NewClient(rec *provider.OperatorRecord) (*Client, error) {
 		now:        time.Now,
 		tlsConfig:  tlsConfig,
 	}
-	c.httpClient.Transport = countingTransport{rt: transport, n: &c.answered}
+	c.httpClient.Transport = countingTransport{rt: transport, n: &c.answered, w: &c.wrote}
 	return c, nil
 }
 
@@ -117,7 +137,7 @@ func (c *Client) SetClock(now func() time.Time) { c.now = now }
 
 // SetTransport overrides the HTTP transport (test injection).
 func (c *Client) SetTransport(t http.RoundTripper) {
-	c.httpClient.Transport = countingTransport{rt: t, n: &c.answered}
+	c.httpClient.Transport = countingTransport{rt: t, n: &c.answered, w: &c.wrote}
 }
 
 // boxURL builds https://<host>:<port><path> from the address locate

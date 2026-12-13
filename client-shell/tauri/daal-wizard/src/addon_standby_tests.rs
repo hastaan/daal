@@ -1186,14 +1186,19 @@ fn switch_left_address_names_the_file_for_everyone() {
 
 /// No people, a file for everyone out (review repair-E5): the line names
 /// that file before the replace, and after it no longer asks for new
-/// files: the one file there is names the address in use.
+/// files: the one file there is names the address in use. Its own word
+/// (wave 11 E3), not "made": with nobody on the list "people's apps may
+/// not have the new address yet" has nothing behind it. Still not safe:
+/// the give-back without "anyway" is refused.
 #[test]
 fn switch_left_address_with_only_the_file_for_everyone() {
     let s = switched(0);
     std::fs::write(s.f.ctx.staging_dir.join(format!("{}.shared.sbp", s.op)), b"x").unwrap();
     assert_eq!(card_word(&s), (false, "everyone".to_string()), "before the replace");
     made_everyone(&s, &s.now);
-    assert_eq!(card_word(&s), (false, "made".to_string()), "after the replace");
+    assert_eq!(card_word(&s), (false, "everyone_made".to_string()), "after the replace");
+    let e = crate::commands::release_kept_address(&s.f.ctx, s.op, &s.old, false).unwrap_err();
+    assert!(e.to_string().starts_with(crate::commands::E_ADDRESS_STILL_NEEDED), "{e}");
 }
 
 /// Every person's file names the address in use (nobody needs the code)

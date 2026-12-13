@@ -30,7 +30,8 @@ interface Props {
     chevron?: boolean;
     /** The title in red (a destructive row such as "Erase Daal"). */
     danger?: boolean;
-    /** Shown right after the title; it never wraps. */
+    /** Shown right after the title, or under it when both do not fit
+     *  (the title then wraps at spaces, never inside a word: wave 11 E4). */
     badge?: ReactNode;
     /**
      * Let the subtitle wrap onto more lines. By default it is one line
@@ -96,23 +97,31 @@ export function ListRow({
 
     const text = (
         <span style={{ display: 'block', flex: 1, minWidth: 0 }}>
+            {/* Title and badge on one line when they fit; otherwise the
+                badge drops under the title, so a narrow row (trailing
+                icons, a long badge) never squeezes the title narrower than
+                a word. `break-word` breaks inside a word only when that
+                word alone is wider than the whole column ("File for
+                everyo/ne", wave 11 E4). */}
             <span
                 style={{
                     display: 'flex',
+                    flexWrap: 'wrap',
                     alignItems: 'center',
-                    gap: 8,
+                    gap: '4px 8px',
                     minWidth: 0,
                 }}
             >
                 <span
                     style={{
                         display: 'block',
+                        flex: '0 1 auto',
                         minWidth: 0,
                         fontWeight: 600,
                         fontSize: isPhone ? 15 : 14,
                         color: danger ? 'var(--red)' : 'var(--fg)',
                         lineHeight: 1.3,
-                        overflowWrap: 'anywhere',
+                        overflowWrap: 'break-word',
                     }}
                 >
                     {title}

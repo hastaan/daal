@@ -70,7 +70,7 @@ type Stub struct {
 	side     sideSet
 	sideHook func(ctx context.Context, configJSON []byte, cfg ProofConfig) (ProofResult, error)
 	// stall: the stall signal (stall.go), made on first use.
-	stall chan struct{}
+	stall chan Stall
 }
 
 // SetStartHook installs f to be called, with the stub's lock released,

@@ -1984,8 +1984,6 @@
   "pub.refile.go": "Make new files",
   "pub.refile.working": "Making…",
   "pub.refile.all_sent": "Everyone has their new file.",
-  "pub.refile.share": "Share",
-  "pub.refile.qr": "Show QR code",
   "pub.refile.sent": "Sent",
   "pub.refile.retry": "Try again",
   "pub.refile.removal_failed": "{name} may still be able to connect.",
@@ -2102,6 +2100,7 @@
   "pub.danger.gone.kind.firewall": "Firewall",
   "pub.danger.rebuild.heading": "Everyone needs a new file",
   "pub.danger.rotate_tls.failed": "The disguise may have changed.",
+  "pub.danger.rotate_tls.unchanged": "The disguise was not changed.",
   "pub.danger.rotate_tls.done.title_same": "Disguise not changed",
   "pub.danger.rotate_tls.done.verdict.everyone.one": "1 person needs a new file to connect.",
   "pub.danger.rebuild.failed": "The old server may be deleted.",
@@ -2134,5 +2133,6 @@
   "pub.relays.destroy.report.not_deleted": "Server not deleted",
   "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update.",
   "pub.relays.kept.wait.code": "Send the standby code to everyone first.",
-  "pub.relays.kept.wait.everyone": "Replace the file for everyone first."
+  "pub.relays.kept.wait.everyone": "Replace the file for everyone first.",
+  "pub.relays.kept.wait.everyone_made": "The file for everyone has the new address."
 }

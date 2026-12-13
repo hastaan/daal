@@ -276,6 +276,26 @@ describe('the Details fold: every way once', () => {
             ['Naive', undefined, 'none', undefined, undefined],
         ]);
     });
+    // Wave 11 (stale way history): a way with no history here says so,
+    // with no bar; the way in use with no score yet has no bar either
+    // (never a bar at 0).
+    it('a way never tried here: "not tried here yet", no bar; the in-use way with no score: no bar', () => {
+        const rows = wayRows({
+            t,
+            locale: 'en',
+            routes: [
+                way('r1', { family: 'websocket-tls', measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0 } }),
+                way('r2', { family: 'naive', measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0 } }),
+            ],
+            activeId: 'r1',
+            nowMs: NOW,
+        });
+        expect(rows.map((r) => [r.state, r.status, r.scorePct, r.scoreTone])).toEqual([
+            ['ok', t('home.details.in_use'), undefined, undefined],
+            ['none', t('measure.grade.unknown'), undefined, undefined],
+        ]);
+        expect(rows.every((r) => !('scorePct' in r))).toBe(true);
+    });
     it('REUSED-IP-ALIVE: a way that worked here and whose latest check failed has no green dot', () => {
         const rows = wayRows({
             t,

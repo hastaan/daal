@@ -91,7 +91,8 @@ import { QrSendSheet } from './QrSendSheet';
 import { RefileOffer, useRefileOffer } from './refile/RefileOffer';
 import { RefileSheet, type RefileKept } from './refile/RefileSheet';
 import { ActionButton, ActionToast, actionExplain, useAction } from './useAction';
-import { explainFailure, failureBlock } from './failureText';
+import { explainFailure, failureBlock, nothingSent } from './failureText';
+import { beginDisguisePress, clearDisguiseMaybeSent, endDisguisePressFailed } from '../lib/disguiseMaybeSent';
 import type { Failure } from './failureText';
 import { PeopleSection, joinPeople, personLabel, personStateOf } from './PeopleSection';
 import type { PersonRow } from './PeopleSection';
@@ -399,7 +400,10 @@ export default function PublisherRecipientsPage({
      *  anyone already holding a shared pack — see onBuildShared. */
     const [confirmBuild, setConfirmBuild] = useState(false);
     /** Which file the QR sheet streams, and the line that says so. */
-    const [qrSend, setQrSend] = useState<{ artifact: PackArtifact; name?: string } | null>(null);
+    const [qrSend, setQrSend] = useState<{ artifact: PackArtifact; name?: string; onShown?: () => void } | null>(null);
+    /** Called when a way out of the send sheet worked (the refile list's
+     *  tick). An object, so React never takes it for an updater. */
+    const [sendSent, setSendSent] = useState<{ fn: () => void } | null>(null);
     /** "Links for other apps": the person whose links are open. */
     const [linksFor, setLinksFor] = useState<RecipientSummary | null>(null);
 
@@ -449,6 +453,9 @@ export default function PublisherRecipientsPage({
     // The code of a failed disguise press (null: it had none), for the
     // sheet's own first line (CALM-TEXT 2, L2, DR2-1).
     const [rotateTlsErrCode, setRotateTlsErrCode] = useState<string | null>(null);
+    // The failed press sent the relay nothing (failureText.nothingSent):
+    // the sheet says the disguise was not changed (wave 11 E2).
+    const [rotateTlsUnsent, setRotateTlsUnsent] = useState(false);
 
     // Nothing in the danger zone may start while another action runs.
     const dangerBusy = action.busy !== null;
@@ -841,12 +848,13 @@ export default function PublisherRecipientsPage({
     }, [action.run, operatorId, reloadArtifacts, t, viaMgmt]);
 
     const onResendSbpx = useCallback(
-        async (path: string, label: string) => {
-            await action.run(
+        async (path: string, label: string): Promise<boolean> => {
+            const r = await action.run(
                 `send:${path}`,
                 () => Wizard.shareInviteSbpx(path, label),
                 { ok: null, fail: t('pub.fb.send.fail') },
             );
+            return r.ok;
         },
         [action.run, t],
     );
@@ -856,8 +864,8 @@ export default function PublisherRecipientsPage({
     /** D5: one person's own file as text. Only their phone can open it,
      *  and the note says so. */
     const onCopyPerson = useCallback(
-        async (id: number) => {
-            await action.run(
+        async (id: number): Promise<boolean> => {
+            const r = await action.run(
                 `copy:${id}`,
                 async () => {
                     const text = await Wizard.copyPasteable(operatorId, recipientArtifact(id));
@@ -868,14 +876,15 @@ export default function PublisherRecipientsPage({
                     fail: t('pub.fb.copy.fail'),
                 },
             );
+            return r.ok;
         },
         [action.run, operatorId, t],
     );
 
     const onSaveSbpx = useCallback(
-        async (path: string, label: string) => {
+        async (path: string, label: string): Promise<boolean> => {
             const name = `${label}.sbpx`;
-            await action.run(
+            const r = await action.run(
                 `save:${path}`,
                 () => Wizard.saveSbpxToDownloads(path, name),
                 {
@@ -883,6 +892,7 @@ export default function PublisherRecipientsPage({
                     fail: t('pub.fb.save.fail'),
                 },
             );
+            return r.ok;
         },
         [action.run, t],
     );
@@ -1106,15 +1116,25 @@ export default function PublisherRecipientsPage({
             noteAnswer: cover ? tlsNoteAnswer(cover, liveRecipientCount) : null,
         });
         setRotateTlsErrCode(null);
+        setRotateTlsUnsent(false);
+        // A press may reach the relay and change the cover while its answer
+        // is lost (even the app killed mid-press): mark the relay BEFORE the
+        // press goes out. Until one succeeds, no later press says "not
+        // changed". Kept per relay beyond this page (lib/disguiseMaybeSent.ts).
+        const press = beginDisguisePress(operatorId);
         const ok = await runMgmt(
             async () => {
                 out.v = await Wizard.rotateTls(operatorId);
             },
             setRotateTlsError,
-            (e) => setRotateTlsErrCode(classifyPublisherError(e)),
+            (e) => {
+                setRotateTlsErrCode(classifyPublisherError(e));
+                setRotateTlsUnsent(endDisguisePressFailed(operatorId, press, nothingSent(e)));
+            },
             { autoRetry: false },
         );
         setRotateTlsBusy(false);
+        if (ok) clearDisguiseMaybeSent(operatorId);
         if (ok && out.v) {
             setConfirmRotateTls(false);
             setRotateTlsDone(out.v);
@@ -1358,7 +1378,10 @@ export default function PublisherRecipientsPage({
     // A failed disguise press, split as FailureWithDetails does.
     const tlsErrCut = rotateTlsError ? rotateTlsError.indexOf('\n\n') : -1;
     const tlsFailedFirst =
-        rotateTlsError !== null && (rotateTlsErrCode === null || rotateTlsErrCode === 'E_HELPER_IP_STALE');
+        rotateTlsError !== null && !rotateTlsUnsent && (rotateTlsErrCode === null || rotateTlsErrCode === 'E_HELPER_IP_STALE');
+    // The helper proved nothing was sent (one firewall window): the true
+    // line, then the code's own sentence (wave 11 E2).
+    const tlsUnchanged = rotateTlsError !== null && rotateTlsUnsent;
     const tlsErrHead =
         rotateTlsError && rotateTlsErrCode !== null
             ? tlsErrCut < 0
@@ -1404,6 +1427,7 @@ export default function PublisherRecipientsPage({
     const openRotateTls = () => {
         setRotateTlsError(null);
         setRotateTlsErrCode(null);
+        setRotateTlsUnsent(false);
         setConfirmRotateTls(true);
         // The GitHub switch can change on this page without a reload
         // (REV2-9): read the row again. Until it answers the sheet says
@@ -1446,26 +1470,31 @@ export default function PublisherRecipientsPage({
         }
     };
 
-    /** The ways out for one person's file (send sheet). */
-    const personWays = (p: PersonRow) => {
+    /** The ways out for one person's file (send sheet). `sent` is told
+     *  when a way worked: the share sheet opened, the code was shown and
+     *  closed, the text copied, the file saved. */
+    const personWays = (p: PersonRow, sent?: () => void) => {
         const id = p.recipient?.id ?? p.file?.recipient_id ?? null;
         const path = p.file?.path ?? '';
+        const tick = (ok: boolean) => {
+            if (ok) sent?.();
+        };
         return {
-            share: () => void onResendSbpx(path, p.label),
+            share: () => void onResendSbpx(path, p.label).then(tick),
             qr: () => {
-                if (id != null) setQrSend({ artifact: recipientArtifact(id), name: p.label });
+                if (id != null) setQrSend({ artifact: recipientArtifact(id), name: p.label, onShown: sent });
             },
             copy: () => {
-                if (id != null) void onCopyPerson(id);
+                if (id != null) void onCopyPerson(id).then(tick);
             },
-            save: () => void onSaveSbpx(path, p.label),
+            save: () => void onSaveSbpx(path, p.label).then(tick),
         };
     };
-    /** Daal's send sheet for one person's file just made (the New file
-     *  and renew sheets): the same choices as the row's send icon, never
-     *  the system share alone (wave 10 E3). It opens over the sheet that
-     *  asked for it. */
-    const openSendFile = (key: string, id: number, path: string, label: string) =>
+    /** Daal's send sheet for one person's file just made (the New file,
+     *  renew and refile sheets): the same choices as the row's send icon,
+     *  never the system share alone (wave 10 E3, wave 11 E1). It opens
+     *  over the sheet that asked for it; `onSent` hears a way that worked. */
+    const openSendFile = (key: string, id: number, path: string, label: string, onSent?: () => void) => {
         setSendFor({
             key,
             label,
@@ -1481,6 +1510,8 @@ export default function PublisherRecipientsPage({
             },
             revoked: false,
         });
+        setSendSent(onSent ? { fn: onSent } : null);
+    };
     const everyoneWays = {
         share: () => void onShareShared(),
         qr: () => setQrSend({ artifact: 'shared' as PackArtifact }),
@@ -1790,6 +1821,7 @@ export default function PublisherRecipientsPage({
                     people={people.filter((p) => !p.revoked && p.recipient).map((p) => p.label)}
                     mgmt={viaMgmt}
                     onChanged={() => void Promise.all([reloadRecipients(), reloadArtifacts()])}
+                    onSend={(r, sent) => openSendFile(`refile${r.id}`, r.id, r.path, r.label, sent)}
                     onClose={() => setRefileOpen(false)}
                 />
             )}
@@ -2563,8 +2595,14 @@ export default function PublisherRecipientsPage({
                         {/* A failed press (L2, DR2-1): the sheet's own line
                             when the error has no code, or when it is a relay
                             that stopped answering, which may come after the
-                            relay applied the change. "Change disguise" is
-                            the retry. */}
+                            relay applied the change. When the helper proved
+                            it sent nothing (sent=none, wave 11 E2), the true
+                            line instead. "Change disguise" is the retry. */}
+                        {rotateTlsError && tlsUnchanged && (
+                            <div data-testid="rotate-tls-unchanged" style={ERR_BLOCK}>
+                                {t('pub.danger.rotate_tls.unchanged')}
+                            </div>
+                        )}
                         {rotateTlsError && tlsFailedFirst && (
                             <div data-testid="rotate-tls-failed" style={ERR_BLOCK}>
                                 {t('pub.danger.rotate_tls.failed')}
@@ -2745,8 +2783,11 @@ export default function PublisherRecipientsPage({
                     name={sendFor === 'everyone' ? '' : sendFor.label}
                     everyone={sendFor === 'everyone'}
                     words={checkWords}
-                    ways={sendFor === 'everyone' ? everyoneWays : personWays(sendFor)}
-                    onClose={() => setSendFor(null)}
+                    ways={sendFor === 'everyone' ? everyoneWays : personWays(sendFor, sendSent?.fn)}
+                    onClose={() => {
+                        setSendFor(null);
+                        setSendSent(null);
+                    }}
                 />
             )}
 
@@ -2757,7 +2798,11 @@ export default function PublisherRecipientsPage({
                     relayName={title}
                     artifact={qrSend.artifact}
                     name={qrSend.name}
-                    onClose={() => setQrSend(null)}
+                    onClose={() => {
+                        // Closing the code after showing it is the hand-over.
+                        qrSend.onShown?.();
+                        setQrSend(null);
+                    }}
                 />
             )}
 

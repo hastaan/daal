@@ -157,7 +157,7 @@ gate() {
   printf '\033[31m  ✗ %s is missing or not executable: this gate did not run\033[0m\n' "$g"
   fail=1
 }
-for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh tools/check-tokens.sh tools/check-phase.sh tools/check-deploy-so-manifest.sh tools/check-engine-so-manifest.sh; do
+for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh tools/check-tokens.sh tools/check-phase.sh tools/check-deploy-so-manifest.sh tools/check-engine-so-manifest.sh tools/check-vendored-crates.sh; do
   gate "$g"
 done
 gate tools/check-plumbing.mjs

@@ -120,6 +120,25 @@ type reachError struct {
 	// starting: the addresses whose management port refused while their
 	// data port answered (ErrRelayStarting only).
 	starting []net.IP
+	// unsent: no request of the client that classified this reached the
+	// relay (Client.wrote == 0), so the relay cannot have acted on
+	// anything this window asked. Per client, so per firewall window: a
+	// verb that opens more than one window may have changed the relay in
+	// an earlier one. Its text carries sentNone after the code.
+	unsent bool
+}
+
+// sentNone follows the code in a reachError's text when nothing was
+// sent ("E_HELPER_IP_STALE: sent=none: ..."). The wizard reads it
+// (commands.rs SENT_NONE) and the app's disguise sheet says the
+// disguise was not changed.
+const sentNone = "sent=none"
+
+// NothingSent: err is a reach error from a window whose client sent the
+// relay no request. Only meaningful for a verb with one window.
+func NothingSent(err error) bool {
+	var re *reachError
+	return errors.As(err, &re) && re.unsent
 }
 
 // startingAddrs is the addresses an ErrRelayStarting names, or nil for
@@ -133,10 +152,14 @@ func startingAddrs(err error) []net.IP {
 }
 
 func (e *reachError) Error() string {
-	if e.cause != nil {
-		return fmt.Sprintf("%s: %s: %v", e.code.Error(), e.detail, e.cause)
+	code := e.code.Error()
+	if e.unsent {
+		code += ": " + sentNone
 	}
-	return fmt.Sprintf("%s: %s", e.code.Error(), e.detail)
+	if e.cause != nil {
+		return fmt.Sprintf("%s: %s: %v", code, e.detail, e.cause)
+	}
+	return fmt.Sprintf("%s: %s", code, e.detail)
 }
 
 func (e *reachError) Unwrap() []error {
@@ -799,6 +822,10 @@ func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, state
 			}
 		}
 	}
+	// Nothing this client asked reached the relay: locate makes only
+	// handshakes, and a call whose request was never written sent
+	// nothing.
+	unsent := c.wrote.Load() == 0 && c.answered.Load() == 0
 	if len(refusedIPs) > 0 && !dropped {
 		// The firewall let the call in (a refusal comes from the relay's
 		// own kernel); the management service is not up yet. Not this
@@ -806,15 +833,17 @@ func (c *Client) classifyUnreached(ctx context.Context, cands []candidate, state
 		return &reachError{code: ErrRelayStarting,
 			detail:   "the relay answers people but its management port refused the call; it may still be starting",
 			cause:    cause,
-			starting: refusedIPs}
+			starting: refusedIPs,
+			unsent:   unsent}
 	}
 	if alive {
 		return &reachError{code: ErrCallerNotAllowed,
 			detail: "the relay answers people but not on its management port; this network's address may not be the one the firewall was opened for",
-			cause:  cause}
+			cause:  cause,
+			unsent: unsent}
 	}
 	return &reachError{code: ErrRelayUnreachable,
-		detail: "no address of the relay answered", cause: cause}
+		detail: "no address of the relay answered", cause: cause, unsent: unsent}
 }
 
 // reachFailure turns a call's transport error into a typed one. Other

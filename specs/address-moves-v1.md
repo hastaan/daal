@@ -642,7 +642,8 @@ under the left addresses, one group per kept entry: the line
 (`pub.relays.kept.old`, `.spare` for `leaked_new`, `.failed_line` for
 `release_failed`), the state line once under the first old address
 (`pub.relays.kept.wait.<wait_on>`: `.pack`, `.github`, `.refresh`,
-`.code`, `.none`; a safe entry has no state line, its button says it), and the button: "Give it back"
+`.code`, `.everyone`, `.everyone_made`, `.none`; `made` maps to
+`pub.relays.kept.still_needed`; a safe entry has no state line, its button says it), and the button: "Give it back"
 when safe, else "Give it back anyway", which first opens a confirm sheet
 (`pub.relays.kept.anyway.title`, `.anyway.body`). (The safe line
 `pub.relays.kept.safe` and the "Details" text `pub.relays.kept.details`

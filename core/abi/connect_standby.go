@@ -31,9 +31,33 @@ package abi
 // the hourly allowance (unless it carried here before) but not held to
 // it, and never as another way.
 //
-// WHERE IN THE QUEUE. After every direct route of the pass and before
-// the first CDN-fronted one (ladderMerge): zero-fetch before fetch, and
-// a path no third party sees before the one Cloudflare sees.
+// A STANDBY THE PERSON JUST OPENED (wave 11, STANDBY-CODE-NO-KICK). A
+// code typed and accepted (standby.go StandbyKey) leaves a note of the
+// routes it opened; the next pass — the one the code starts at once
+// when the phone wants to be connected and is not carrying
+// (standbyKickLocked), a natural fall-over, or the person's Connect —
+// takes the note and tries ONE of those standbys before anything else,
+// alone, with no address-shaped stop needed (the person was sent the
+// code because the address moved). One attempt per note: the routes a
+// code opens share the one address, and if it is silent the others
+// would be too; they keep the ordinary ladder below. Like the pinned
+// connect it is counted against the hourly allowance (unless it carried
+// here before) but not held to it, nor to the per-pass limit: each one
+// needs a typed code.
+//
+// WHERE IN THE QUEUE. When the route's address did not answer (its TCP
+// connect timed out, or every hello to it went unanswered: relaySilent)
+// — and so for the fall-over's lost route, whose liveness check timed
+// out at the TCP connect — before the next direct route to that same
+// address, which would meet the same silence (wave 11,
+// STANDBY-AFTER-DIRECT: a pass spent 5 s on each of two other routes to
+// a given-back address before the standby carried in 310 ms). Routes to
+// other addresses that rank above it stay ahead. Otherwise (a stop
+// refined only as `address_blocked`, which is port-level evidence, or
+// no direct route to that address is left) after every direct route of
+// the pass and before the first CDN-fronted one (ladderMerge):
+// zero-fetch before fetch, and a path no third party sees before the
+// one Cloudflare sees. Never for a UDP or CDN-fronted route.
 //
 // HOW MUCH. One per route per pass; each counts against the ladder's
 // per-pass limit (ladderPerPass) and, unless it carried here before,
@@ -59,11 +83,13 @@ package abi
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"time"
 
 	"daal/core/diagnostics"
 	"daal/core/engine"
 	"daal/core/netmem"
+	"daal/core/routestore"
 )
 
 // variantStandbyWord is the standby variant's closed word (its netmem
@@ -166,7 +192,9 @@ func (p *autoPass) standbyAllowedLocked(routeID string) (ok, counted bool) {
 // failed in an address-shaped way, when it has a standby and the
 // budget allows. Counted at once.
 func (p *autoPass) ladderStandby(rl *routeLadder, o autoObs, addressBlocked bool) (autoCandidate, bool) {
-	if rl.standbyTried {
+	if rl.standbyTried || rl.base.udp || rl.base.cdn {
+		// One per route per pass; never for a UDP route or a
+		// CDN-fronted one (see the top of this file).
 		return autoCandidate{}, false
 	}
 	if !(o.synUnanswered() || addressBlocked || p.relaySilent(o)) {
@@ -198,6 +226,20 @@ func (p *autoPass) ladderStandby(rl *routeLadder, o autoObs, addressBlocked bool
 	return p.ladderCandidate(rl, v), true
 }
 
+// queueStandby files a standby attempt for ladderMerge. hostSilent: the
+// route's address did not answer (a TCP connect timeout, or relaySilent)
+// — the attempt goes before the next direct route to that same address
+// (standbyEarly); otherwise after the direct routes (standbyQ). See
+// WHERE IN THE QUEUE at the top of this file.
+func (p *autoPass) queueStandby(cd autoCandidate, hostSilent bool) {
+	l := p.ladderState()
+	if hostSilent && !cd.udp && !cd.cdn && cd.relayHost != "" {
+		l.standbyEarly = append(l.standbyEarly, cd)
+		return
+	}
+	l.standbyQ = append(l.standbyQ, cd)
+}
+
 // standbyLostShaped: the connected route's liveness failure is an
 // address-shaped one (its relay address stopped answering a connect).
 func standbyLostShaped(cat diagnostics.Category) bool {
@@ -207,7 +249,7 @@ func standbyLostShaped(cat diagnostics.Category) bool {
 // ladderLostStandbyWantedLocked: would a fall-over pass away from this
 // route have its standby to try? Reads only; spends nothing.
 func (c *Core) ladderLostStandbyWantedLocked(lost autoLost) bool {
-	if !standbyLostShaped(lost.cat) || c.variantInUse(lost.routeID).standby {
+	if !standbyLostShaped(lost.cat) || engine.IsUDPFamily(lost.family) || c.variantInUse(lost.routeID).standby {
 		return false
 	}
 	lr, ok := c.ladderRouteByID(lost.routeID)
@@ -241,20 +283,183 @@ func (p *autoPass) ladderLostStandby() {
 	rl := p.routeLadderOf(autoCandidate{routeID: cd.routeID})
 	rl.base = cd
 	if c, ok := p.ladderStandby(rl, autoObs{result: AutoResultNotCarrying, category: diagnostics.TCPConnectTimeout}, false); ok {
-		p.ladderState().standbyQ = append(p.ladderState().standbyQ, c)
+		// Its address stopped answering a connect (standbyLostShaped):
+		// before the other direct routes to it.
+		p.queueStandby(c, true)
 	}
 }
 
+// standbyOpenedOKLocked: may a pass try this route's just-opened
+// standby first? The pinned connect's rules (pinnedStandbyOKLocked: a
+// standby is held, not CDN-fronted or UDP, not blocked or unusable
+// here, lifeline-strict's "only what carried here", buildable) plus
+// what keeps a route out of any automatic pass. Reads only.
+func (c *Core) standbyOpenedOKLocked(id string) bool {
+	if c.auto.scope != nil && !c.auto.scope[id] {
+		return false
+	}
+	if c.variantInUse(id).standby || c.ladderModeRefusedLocked(id) {
+		return false
+	}
+	lr, ok := c.ladderRouteByID(id)
+	if !ok || lr.row.ManualOnly || lr.row.NeedsReimport || !routestore.IsSelectableFamily(lr.row.TransportFamily) {
+		return false
+	}
+	return c.pinnedStandbyOKLocked(lr)
+}
+
+// standbyOpenedAnyLocked: does the note hold a standby a pass may try
+// first? Reads only.
+func (c *Core) standbyOpenedAnyLocked() bool {
+	for id := range c.auto.standbyOpened {
+		if c.standbyOpenedOKLocked(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// standbyOpenedFront takes the note of the standbys the person's code
+// opened (autoState.standbyOpened) — the part within this pass's scope
+// is this pass's, whatever comes of it; a route outside the scope stays
+// noted — and returns the attempt that goes first, alone: the standby of
+// the route the pass is moving away from when the code opened it, else
+// the first opened route in the queue's order, else the first by id.
+// At most one per note (see the top of this file). nil when there is
+// nothing to try.
+func (p *autoPass) standbyOpenedFront(queue []autoCandidate) []autoCandidate {
+	c := p.c
+	if len(c.auto.standbyOpened) == 0 {
+		return nil
+	}
+	note := c.auto.standbyOpened
+	c.auto.standbyOpened = nil
+	// A route outside this pass's scope (the person connected another
+	// file) is not this pass's to take: its standby stays noted for the
+	// pass that may try it (a later fall-over of that file, or the next
+	// Connect of it).
+	for id := range note {
+		if c.auto.scope != nil && !c.auto.scope[id] {
+			if c.auto.standbyOpened == nil {
+				c.auto.standbyOpened = map[string]bool{}
+			}
+			c.auto.standbyOpened[id] = true
+			delete(note, id)
+		}
+	}
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if note[id] && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if p.lost != nil {
+		add(p.lost.routeID)
+	}
+	inQueue := map[string]autoCandidate{}
+	for _, qc := range queue {
+		if _, ok := inQueue[qc.routeID]; !ok {
+			inQueue[qc.routeID] = qc
+		}
+		add(qc.routeID)
+	}
+	var rest []string
+	for id := range note {
+		if !seen[id] {
+			rest = append(rest, id)
+		}
+	}
+	sort.Strings(rest)
+	for _, id := range rest {
+		add(id)
+	}
+	sb := routeVariant{standby: true}
+	l := p.ladderState()
+	for _, id := range ids {
+		if !c.standbyOpenedOKLocked(id) {
+			continue
+		}
+		rl, ok := l.routes[id]
+		if !ok {
+			qc, listed := inQueue[id]
+			if !listed {
+				base, ok := c.ladderBaseCandidateLocked(id)
+				if !ok {
+					continue
+				}
+				qc = base
+			}
+			rl = p.routeLadderOf(qc)
+			if !listed {
+				// The route is not in this pass's list (it was left out,
+				// or it is the one the pass is moving away from): its
+				// standby is all that is tried of it, never a plain
+				// retry.
+				rl.tried[routeVariant{}] = true
+			}
+		}
+		if rl.standbyTried || rl.tried[sb] {
+			continue
+		}
+		p.ladderBuild(rl, c.routeMemory(), nowUTC())
+		if rl.lr.standby == "" {
+			// Read before the code opened it (the route's earlier
+			// attempt in this pass).
+			if lr, ok := c.ladderRouteByID(id); ok {
+				rl.lr = lr
+			}
+		}
+		rl.standbyTried = true
+		rl.tried[sb] = true
+		known := standbyKnown(c.routeMemory()[netmem.VariantKey(id, variantStandbyWord)], nowUTC())
+		if !known {
+			// Counted, never refused: the person typed the code, and the
+			// address is the publisher's signed one.
+			c.ladderNoteLocked()
+		}
+		l.variants++
+		remembered := ""
+		if known {
+			remembered = " remembered=true"
+		}
+		engine.LogInfo(fmt.Sprintf("auto ladder route=%s next%s opened=true%s", engine.LogID(id), sb.logField(), remembered))
+		cd := p.ladderCandidate(rl, sb)
+		cd.alone = true
+		return []autoCandidate{cd}
+	}
+	return nil
+}
+
 // ladderMerge puts what the ladder decided into the queue: `front` at
-// the head (a hello variant goes at once, alone), and the standby
-// attempts waiting in standbyQ after the last direct route — before the
-// first CDN-fronted candidate, or at the end.
+// the head (a hello variant goes at once, alone); each standby attempt
+// waiting in standbyEarly right before the next direct route to its
+// route's (silent) address, never before `front`; and those waiting in
+// standbyQ — with any early one no direct route to its address is left
+// for — after the last direct route, before the first CDN-fronted
+// candidate, or at the end.
 func (p *autoPass) ladderMerge(front, queue []autoCandidate) []autoCandidate {
 	l := p.ladderState()
-	sb := l.standbyQ
-	l.standbyQ = nil
-	p.ladderEnqueued(len(front) + len(sb))
+	sb, early := l.standbyQ, l.standbyEarly
+	l.standbyQ, l.standbyEarly = nil, nil
+	p.ladderEnqueued(len(front) + len(sb) + len(early))
 	out := append(append([]autoCandidate(nil), front...), queue...)
+	for _, cd := range early {
+		at := -1
+		for i := len(front); i < len(out); i++ {
+			if !out[i].cdn && !out[i].variant.standby && out[i].relayHost == cd.relayHost {
+				at = i
+				break
+			}
+		}
+		if at < 0 {
+			sb = append(sb, cd)
+			continue
+		}
+		engine.LogInfo(fmt.Sprintf("auto ladder route=%s standby at=before_direct", engine.LogID(cd.routeID)))
+		out = append(out[:at], append([]autoCandidate{cd}, out[at:]...)...)
+	}
 	if len(sb) == 0 {
 		return out
 	}

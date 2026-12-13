@@ -520,11 +520,13 @@ export interface KeptAddressSummary {
     at_unix: number;
     /** Computed by the wizard at list time, and again at the call. */
     safe_to_release: boolean;
-    /** 'pack' | 'github' | 'refresh' | 'code' | 'everyone' | 'made' | 'none'.
+    /** 'pack' | 'github' | 'refresh' | 'code' | 'everyone' | 'made' |
+     *  'everyone_made' | 'none'.
      *  'everyone': every person's file follows the switch; the file for
-     *  everyone must be replaced first. 'made': every file known names
-     *  the address in use; people may not have opened theirs yet. Never
-     *  safe by itself. */
+     *  everyone must be replaced first. 'made': there are people and every
+     *  file known names the address in use; they may not have opened
+     *  theirs yet. 'everyone_made': nobody on the list; the file for
+     *  everyone names the address in use. Never safe by itself. */
     wait_on: string;
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */

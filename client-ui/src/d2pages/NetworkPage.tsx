@@ -82,6 +82,7 @@ import {
     type ConnectRefused,
 } from '../lib/routeCheck';
 import { runningRouteId, summaryExtras } from '../lib/activeRoute';
+import { CARRY_START, carryReload, type CarryWatch } from '../lib/carryReload';
 import { errorText } from '../lib/errorText';
 import {
     acceptPending,
@@ -211,6 +212,9 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // ('steady'), still proving it, or lost and being retried.
     const [verifying, setVerifying] = useState<RunningPhase>('steady');
     const lastSummaryRef = useRef<ConnectionSummary | null>(null);
+    // The way that was up at the last poll: a new one up means a connect
+    // carried, and the sheet's way history moved (lib/carryReload.ts).
+    const carryRef = useRef<CarryWatch>(CARRY_START);
     // The engine set a damaged store aside at start; said once.
     const [storeReset, setStoreReset] = useState(false);
     // Daal could not start its engine: nothing here can work, and the
@@ -291,6 +295,12 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // including the answer to a tap that is still waiting for one.
     const applySummary = (s: ConnectionSummary) => {
         lastSummaryRef.current = s;
+        // A connect carried (on Android, after the call that started it
+        // returned and the list was read): read the files and ways again,
+        // so the rows say what that try did.
+        const carry = carryReload(carryRef.current, s);
+        carryRef.current = carry.next;
+        if (carry.reload) void load();
         setSummaryNow(s);
         // "Active" is whatever the engine has RUNNING, not only
         // what it has finished proving: a route still being

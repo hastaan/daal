@@ -33,6 +33,17 @@ export function rawErrorText(e: unknown): string {
   }
 }
 
+/** The helper proved it sent the relay no request in that firewall
+ *  window: the wizard puts `sent=none:` right after the reach code
+ *  (`E_HELPER_IP_STALE: sent=none: …`, commands.rs SENT_NONE; wave 11
+ *  E2). Only true for a verb with ONE window (rotate-tls): a verb with
+ *  more (an address move, a rebuild) may have changed things in an
+ *  earlier one, so only the disguise sheet reads it. Never read it as
+ *  "nothing changed" anywhere else. */
+export function nothingSent(e: unknown): boolean {
+  return /^E_(HELPER_IP_STALE|RELAY_UNREACHABLE|RELAY_STARTING): sent=none:/.test(rawErrorText(e));
+}
+
 /** True when the round-trip died before it reached the relay. */
 export function looksUnreachable(msg: string): boolean {
   return /(context deadline exceeded|connection refused|i\/o timeout|no route to host|network is unreachable|timed out)/i.test(

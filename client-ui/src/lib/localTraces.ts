@@ -9,7 +9,9 @@
 // (lib/autoConnect.ts). Left behind, they are readable in clear text
 // after a wipe whose whole purpose is that nothing is. The list of
 // relays whose new check words were shown (lib/checkWordsSeen.ts) says
-// the phone runs relays, so it goes too. So do the answers to Home's
+// the phone runs relays, so it goes too, as does the list of relays
+// where a disguise press may have reached the relay (lib/disguiseMaybeSent.ts).
+// So do the answers to Home's
 // Always-on and battery lines (lib/alwaysOnNudge.ts: those are only
 // shown while connected, so they say Daal connected here, and a new
 // setup must be asked again) and the id of a store reset already read
@@ -20,6 +22,7 @@
 import { forgetNudges } from './alwaysOnNudge';
 import { forgetPinnedRoute, setPinnedRoute } from './autoConnect';
 import { clearCheckWordsSeen } from './checkWordsSeen';
+import { clearAllDisguiseMaybeSent } from './disguiseMaybeSent';
 import { clearImportOrigins, forgetImportOrigin } from './importOrigin';
 import { forgetStoreResetNotice } from './storeNotice';
 
@@ -29,6 +32,7 @@ export function clearLocalTraces(): void {
     setPinnedRoute(null);
     clearImportOrigins();
     clearCheckWordsSeen();
+    clearAllDisguiseMaybeSent();
     forgetNudges();
     forgetStoreResetNotice();
 }

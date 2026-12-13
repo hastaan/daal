@@ -350,7 +350,7 @@ Order the recipient engine follows when a route dies. Positions 1–2 and 5 exis
 
 1. The variant remembered as working on this network.
 2. Direct routes, with the existing connect ladder for hello-shaped stops (desync presets, signed cover names).
-3. **Open standby address** (add-on 1), for address-shaped stops only.
+3. **Open standby address** (add-on 1), for address-shaped stops only. Since wave 11 (STANDBY-AFTER-DIRECT), when the address did not answer at all, it goes before the other direct routes to that same address rather than after every direct route.
 4. **CDN route** (add-on 2): edge pick, ECH, then ECH with split hello.
 5. **C0 walk** with the tunnel down: mirrors in random order, the Google mirror (add-on 3) through the front. A result is applied (new endpoint merged, or standby key accepted) and the pass restarts at 1.
 6. Human: a 26-character standby key typed in, or an `.sbpx` file.
