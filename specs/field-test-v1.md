@@ -1367,7 +1367,12 @@ clipboard (it begins with base32, never `{`). `refused` → today's
 diagnostics copy).
 
 Status Details fold gains one line: `ft.queue` "{n} waiting, last sent
-{time}" or `ft.queue.none` "{n} waiting, none sent yet".
+{time}" or `ft.queue.none` "{n} waiting, none sent yet". `last_sent` is
+the start of the UTC hour the last report was delivered in (§11.1), so
+{time} is that hour as a window in local time, "13 Dec 2026, 10:00–11:00",
+never one clock time: a single time looked exact, did not move for later
+sends in the same hour, and at a half-hour offset was up to 59 minutes
+early.
 
 NetTestPage, after a run in test mode: one line `ft.nettest.queued`
 "Test mode also tries to send this to the publisher." Send stays.
