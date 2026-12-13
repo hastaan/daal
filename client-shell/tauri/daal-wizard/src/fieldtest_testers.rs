@@ -524,7 +524,7 @@ pub fn set(ctx: &WizardCtx, operator_id: i64, recipient: &str, on: bool) -> Resu
     let before = load(ctx)?;
     let mut list = before.clone();
     let mut until = String::new();
-    let mut needs_new_file = false;
+    let needs_new_file: bool;
     let mut to_revoke: Vec<String> = Vec::new();
     if on {
         let Some(person) = person.filter(|p| p.revoked_at_unix == 0) else {
