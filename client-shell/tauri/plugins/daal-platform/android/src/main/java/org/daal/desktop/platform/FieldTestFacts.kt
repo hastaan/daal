@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.daal.desktop.vpn.DaalVpnService
+import org.daal.desktop.vpn.LastExit
+import org.daal.desktop.vpn.NetResend
 import org.daal.desktop.vpn.StartSequence
 import org.daal.desktop.vpn.StayOnStore
 
@@ -44,8 +46,11 @@ import org.daal.desktop.vpn.StayOnStore
  *    off, once per process (the plugin's load, or the VPN service's
  *    engine start in a process no activity ran in);
  *  - `vpn`, `watchdog`, `power`, `net`: only while test mode is on (the
- *    engine's answer, cached for [STATUS_TTL_MS] and asked again at
- *    every VPN start).
+ *    engine's answer, cached for [STATUS_TTL_MS], asked again at every
+ *    VPN start and every [STATUS_TTL_MS] while a field-test engine runs).
+ *    `net` is sent again (for the network the VPN service watches) when
+ *    test mode comes on and at every engine start: the engine's session
+ *    may be new and hold no phone facts (NetResend).
  *
  * Every field is a closed word, a bounded number or a bounded label
  * (the native side checks the shape again before the engine sees it).
@@ -97,7 +102,11 @@ object FieldTestFacts {
   private var retryIdx = 0
   private var retry: ScheduledFuture<*>? = null
   private var netTask: ScheduledFuture<*>? = null
-  private var lastNet: String? = null
+  private val netSent = NetResend()
+  /** The network the VPN service's callback last named (null: lost, or none yet). */
+  private var watched: Network? = null
+  /** Asks the status again every STATUS_TTL_MS while a field-test engine runs. */
+  private var poll: ScheduledFuture<*>? = null
 
   // ---- entry points (any thread, return at once, never throw) --------
 
@@ -110,6 +119,10 @@ object FieldTestFacts {
     if (processStartBody == null) processStartBody = processStartJson(c)
     status(force = true)
     settle(c)
+    // Every engine start (the process's, or ensureEngine's at a VPN
+    // start): its session may be new and hold no phone facts. A repeat
+    // of the facts it has is dropped there.
+    resendNet(c)
   }
 
   /**
@@ -149,6 +162,7 @@ object FieldTestFacts {
    * lost. Settles for [NET_SETTLE_MS]; the same facts are sent once.
    */
   fun net(ctx: Context, network: Network?) = post(ctx) { c ->
+    watched = network
     netTask?.cancel(false)
     netTask = try {
       worker.schedule({ guarded { sendNet(c, network) } }, NET_SETTLE_MS, TimeUnit.MILLISECONDS)
@@ -217,7 +231,26 @@ object FieldTestFacts {
     }
     status = s
     statusAt = now
-    if (!s.compiled) stand()
+    if (!s.compiled) {
+      stand()
+      return s
+    }
+    if (netSent.status(s.on)) {
+      // Test mode came on in a running process: the new session has no
+      // phone facts. Not from here (a send asks the status itself).
+      try {
+        worker.execute { guarded { app?.let { sendNet(it, watched) } } }
+      } catch (_: Throwable) {}
+    }
+    if (poll == null) {
+      // Test mode can come on with no VPN event and no network change
+      // (a file import while connected): ask again now and then.
+      poll = try {
+        worker.scheduleWithFixedDelay({ guarded { status(force = true) } }, STATUS_TTL_MS, STATUS_TTL_MS, TimeUnit.MILLISECONDS)
+      } catch (_: Throwable) {
+        null
+      }
+    }
     return s
   }
 
@@ -228,6 +261,7 @@ object FieldTestFacts {
     processStartBody = null
     retry?.cancel(false)
     netTask?.cancel(false)
+    poll?.cancel(false)
     try {
       worker.shutdown()
     } catch (_: Throwable) {}
@@ -275,7 +309,7 @@ object FieldTestFacts {
         processStartBody = null
         if (s.on) {
           deliver(powerJson(c))
-          sendNet(c, null, settled = false)
+          sendNet(c, watched, settled = false)
         }
       }
     }
@@ -324,8 +358,14 @@ object FieldTestFacts {
     val s = if (settled) status(force = false) else status
     if (s == null || !s.compiled || !s.on) return
     val json = netJson(c, network) ?: return
-    if (json == lastNet) return
-    if (deliver(json) >= 0) lastNet = json
+    if (!netSent.wanted(json)) return
+    netSent.answered(json, deliver(json))
+  }
+
+  /** The facts of the watched network (or the best one), even if sent before. */
+  private fun resendNet(c: Context) {
+    netSent.forget()
+    sendNet(c, watched)
   }
 
   // ---- the events --------------------------------------------------------
@@ -335,9 +375,14 @@ object FieldTestFacts {
     val exit = JSONObject().put("reason", "unknown")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && am != null) {
       try {
-        val e = am.getHistoricalProcessExitReasons(c.packageName, 0, 1).firstOrNull()
+        // The app's own process only: WebView's sandboxed renderer dies
+        // just after it and would be the newest record (LastExit).
+        val records = am.getHistoricalProcessExitReasons(c.packageName, 0, LastExit.ASK).map {
+          LastExit.Record(it.processName, it.reason, it.status, it.timestamp)
+        }
+        val e = LastExit.of(records, c.packageName)
         if (e != null) {
-          exit.put("reason", exitReason(e.reason))
+          exit.put("reason", LastExit.word(e.reason))
           exit.put("status", e.status)
           exit.put("at", time(e.timestamp))
         }
@@ -354,27 +399,6 @@ object FieldTestFacts {
       put("model", label(Build.MODEL, 40))
       put("low_ram", try { am?.isLowRamDevice ?: JSONObject.NULL } catch (_: Throwable) { JSONObject.NULL })
     }.toString()
-  }
-
-  /** ApplicationExitInfo.REASON_* (by value: some are newer than API 30). */
-  private fun exitReason(r: Int): String = when (r) {
-    1 -> "exit_self"
-    2 -> "signaled"
-    3 -> "low_memory"
-    4 -> "crash"
-    5 -> "crash_native"
-    6 -> "anr"
-    7 -> "init_failure"
-    8 -> "permission_change"
-    9 -> "excessive_resource"
-    10 -> "user_requested"
-    11 -> "user_stopped"
-    12 -> "dependency_died"
-    13 -> "other"
-    14 -> "freezer"
-    15 -> "package_state_change"
-    16 -> "package_updated"
-    else -> "unknown"
   }
 
   private fun powerJson(c: Context): String? = try {

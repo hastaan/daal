@@ -1670,12 +1670,12 @@ Google's front, mirrors and ladder; never in an ABI JSON) for §5.2.
 Kotlin asks `fieldtest_status` once per process start (and after
 `ensureEngine`); when `compiled` is false it never sends. When `compiled`
 it sends `process_start` always and the others only while `on` (cached,
-refreshed every 10 min and on VPN start). Every field is a closed word, a
+asked again every 10 min while a field-test engine runs, and on VPN start). Every field is a closed word, a
 bounded number, or a bounded label; unknown kinds or words → -1.
 
 | kind | fields |
 |---|---|
-| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 1)` (API ≥ 30; else `{"reason":"unknown"}`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
+| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from the newest record whose `processName` is the package name among `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 16)` (API ≥ 30; else, or when no record is the app's own, `{"reason":"unknown"}`; WebView's sandboxed renderer dies just after the app and is never taken: `vpn/LastExit.kt`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
 | `vpn` | `what`: start\|established\|stop\|revoke\|establish_failed; `gen`: int; `origin`: user\|stay_on\|boot\|always_on\|watchdog\|reconnect\|other; `why`: word ≤ 32; `retry`: int |
 | `watchdog` | `decision`: restart\|skip\|ok; `why`: word ≤ 32 |
 | `power` | `power_save`, `idle`, `battery_exempt`: bool; `data_saver`: enabled\|whitelisted\|disabled; `always_on`, `lockdown`: bool? (VpnService, API ≥ 29); `charging`: bool?; `battery_pct`: int? |
@@ -1694,8 +1694,14 @@ through a second JNI call, `DaalCoreBridge.fieldTestStatus(): String?`
 (null = engine not up yet; `{"compiled":false,"on":false}` from a library
 without the export). The `net` hook sits in `DaalVpnService`'s network
 callback (the one that feeds `NetworkWatch`; `NetworkWatch` itself stays
-pure JVM), settled 2 s, the same facts sent once; transports other than
-wifi/cellular/ethernet are not reported. `power` goes with
+pure JVM), settled 2 s, the same facts sent once (once = the engine
+answered 0; an answer of 1 or -1 does not count); transports other than
+wifi/cellular/ethernet are not reported. The facts are sent again, for
+the network that callback last named (else the best one), when test mode
+comes on in a running process (seen at a status ask, including the
+10-min one) and at every engine start (`process_start`, `ensureEngine`):
+the engine's session may be new and hold none (`vpn/NetResend.kt`; the
+engine drops a repeat). `power` goes with
 `process_start` and with every `vpn` `start`, only while on. `vpn`
 `origin`: a service retry → `reconnect`, the person → `user`, a restore
 (boot/update receiver or watchdog job) → `stay_on`, a system start →
