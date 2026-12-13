@@ -22,6 +22,7 @@ import android.view.WindowManager
 import java.lang.ref.WeakReference
 import java.net.Inet4Address
 import java.net.Inet6Address
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import org.daal.desktop.vpn.DaalVpnService
@@ -157,18 +158,26 @@ object FieldProbeWatch {
     false
   }
 
-  /** Any thread. Idempotent: a second start keeps the first watch. */
-  fun start(activity: Activity) {
+  /**
+   * Any thread. Idempotent: a second start keeps the first watch.
+   *
+   * Returns a latch released once the first facts have reached the
+   * engine (null: nothing to wait for). The engine's network test reads
+   * the network's kind, flags and id once, at its start, so the caller
+   * waits on this (bounded, and not on this thread) before it starts one.
+   */
+  fun start(activity: Activity): CountDownLatch? {
     val context: Context = activity.applicationContext
+    var first: CountDownLatch? = null
     synchronized(lock) {
       if (thread != null) {
         handler?.removeCallbacks(expire)
         handler?.postDelayed(expire, MAX_WATCH_MS)
-        return
+        return null
       }
       val cm = manager(context) ?: run {
         Log.w(TAG, "watch: no ConnectivityManager; the engine is not told about the network")
-        return
+        return null
       }
       // The screen stays on, and leaving Daal stops the test, for as
       // long as the watch is on (undone by stopLocked, also when a
@@ -186,10 +195,10 @@ object FieldProbeWatch {
         if (active != null) {
           val caps = try { cm.getNetworkCapabilities(active)?.let { capsOf(it) } } catch (_: Throwable) { null }
           val link = try { cm.getLinkProperties(active)?.let { linkOf(it) } } catch (_: Throwable) { null }
-          watch.startDescribed(active.networkHandle, caps, link, now())?.let { send(it) }
+          watch.startDescribed(active.networkHandle, caps, link, now())?.let { first = send(it) }
         } else {
           watch.start(false, now())
-          watch.due(now())?.let { send(it) }
+          watch.due(now())?.let { first = send(it) }
         }
         later(watch.nextIn(now()))
 
@@ -251,8 +260,11 @@ object FieldProbeWatch {
         // on a VPN or a moved socket; it just learns later.
         Log.w(TAG, "watch: could not register: ${t.javaClass.simpleName}")
         stopLocked()
+        first?.countDown()
+        first = null
       }
     }
+    return first
   }
 
   /** Any thread. Idempotent. */
@@ -370,29 +382,43 @@ object FieldProbeWatch {
     later(watch.nextIn(now()))
   }
 
-  /** One engine call, off the callback thread (it writes the engine's store). */
-  private fun send(facts: NetworkWatch.Facts) {
-    val ex = synchronized(lock) { engineCalls } ?: return
+  /**
+   * One engine call, off the callback thread (it writes the engine's
+   * store). The latch is released when the call has run (null: not sent).
+   */
+  private fun send(facts: NetworkWatch.Facts): CountDownLatch? {
+    val ex = synchronized(lock) { engineCalls } ?: return null
+    val done = CountDownLatch(1)
     try {
       ex.execute {
-        val rc = try {
-          DaalCoreBridge.networkFacts(facts.kind, facts.id, facts.validated, facts.metered)
-        } catch (_: Throwable) {
-          -1
+        try {
+          deliver(facts)
+        } finally {
+          done.countDown()
         }
-        // The kind and the flags; of the id only whether there is one.
-        Log.i(
-          TAG,
-          "network: kind=${facts.kind} validated=${facts.validated} metered=${facts.metered} " +
-            "id=${if (facts.id.isEmpty()) "none" else "set"} engine_rc=$rc",
-        )
-        later(watch.delivered(facts, rc >= 0, now()))
-        // The engine's network moved; vpn_status's `network_same` reads it.
-        if (rc >= 0) DaalVpnService.noteEngineNetwork(facts)
       }
     } catch (_: Throwable) {
-      // Stopped meanwhile.
+      return null // Stopped meanwhile.
     }
+    return done
+  }
+
+  /** On [engineCalls]. */
+  private fun deliver(facts: NetworkWatch.Facts) {
+    val rc = try {
+      DaalCoreBridge.networkFacts(facts.kind, facts.id, facts.validated, facts.metered)
+    } catch (_: Throwable) {
+      -1
+    }
+    // The kind and the flags; of the id only whether there is one.
+    Log.i(
+      TAG,
+      "network: kind=${facts.kind} validated=${facts.validated} metered=${facts.metered} " +
+        "id=${if (facts.id.isEmpty()) "none" else "set"} engine_rc=$rc",
+    )
+    later(watch.delivered(facts, rc >= 0, now()))
+    // The engine's network moved; vpn_status's `network_same` reads it.
+    if (rc >= 0) DaalVpnService.noteEngineNetwork(facts)
   }
 
   // The two readings DaalVpnService makes (capsOf / linkOf there), so

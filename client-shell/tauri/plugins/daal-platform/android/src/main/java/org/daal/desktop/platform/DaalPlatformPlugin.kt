@@ -27,6 +27,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.concurrent.TimeUnit
 import org.daal.desktop.vpn.BACK_JS
 import org.daal.desktop.vpn.StayOn
 import org.daal.desktop.vpn.StayOnStore
@@ -346,20 +347,41 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     try {
       val args = invoke.parseArgs(FieldProbeWatchArgs::class.java)
       val ctx = activity.applicationContext
-      if (args.on) FieldProbeWatch.start(activity) else FieldProbeWatch.stop()
+      val first = if (args.on) {
+        FieldProbeWatch.start(activity)
+      } else {
+        FieldProbeWatch.stop()
+        null
+      }
       val f = FieldProbeWatch.hostFacts(ctx)
       val dns = app.tauri.plugin.JSArray()
       for (d in f.dnsServers) dns.put(d)
-      invoke.resolve(
-        JSObject().apply {
-          put("watching", args.on)
-          put("dns_servers", dns)
-          put("private_dns", f.privateDns)
-          put("vpn_active", f.vpnActive)
-          put("ipv6_global", f.ipv6Global)
-          put("blocked", f.blocked)
-        },
-      )
+      val reply = JSObject().apply {
+        put("watching", args.on)
+        put("dns_servers", dns)
+        put("private_dns", f.privateDns)
+        put("vpn_active", f.vpnActive)
+        put("ipv6_global", f.ipv6Global)
+        put("blocked", f.blocked)
+      }
+      if (first == null) {
+        invoke.resolve(reply)
+      } else {
+        // The engine's network test reads the network's kind, flags and
+        // id once, at its start: answer when the first facts are there
+        // (bounded), as DaalVpnService does before a connect. The wait
+        // is on a thread of its own.
+        Thread({
+          try {
+            if (!first.await(NetworkWatch.FIRST_FACTS_WAIT_MS, TimeUnit.MILLISECONDS)) {
+              Logger.warn("DaalPlatformPlugin.fieldProbeWatch: the first network facts are not in the engine yet")
+            }
+          } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+          }
+          invoke.resolve(reply)
+        }, "daal-fieldprobe-first-facts").start()
+      }
     } catch (t: Throwable) {
       Logger.error("DaalPlatformPlugin.fieldProbeWatch failed: ${t.javaClass.simpleName}")
       invoke.reject(t.message ?: "fieldProbeWatch failed")
