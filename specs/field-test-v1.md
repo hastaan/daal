@@ -236,7 +236,14 @@ testers their own daily relay.
   to every holder: rule 5 fails, test mode ends on the next evaluation)
   and sends the authenticated `revoke` op to the inbox (§7.3; best effort,
   a failure is shown and can be retried). One tester is revoked without
-  touching the others.
+  touching the others. When the person's file on the Publisher still
+  carries a slot of theirs that is not past its `until` (it was made
+  while they were on), the person is marked as needing a new file: that
+  file holds the member and a pack whose gate lists the slot, so
+  importing it again keeps test mode on, or brings it back after the
+  refresh, until the inbox's `revoked` reaches the phone (rule 7). A new
+  file, made from the pack signed without the slot and with no member,
+  ends test mode at its import (finding j, field-test walk 2026-12-13).
 - Expiry: at `until` the phone turns test mode off by itself (rule 6).
   The Publisher shows the tester as ended.
 - Turning a tester on AGAIN (after OFF or expiry) always makes a NEW

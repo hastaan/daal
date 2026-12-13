@@ -114,7 +114,8 @@ pub struct TesterSet {
     pub recipient: String,
     pub on: bool,
     pub until: String,
-    /// The person needs a new file (it carries the member).
+    /// The person needs a new file. On: the next one carries the member.
+    /// Off: the one on this phone still carries the slot (finding j).
     pub needs_new_file: bool,
     /// Off: the inbox took the revoke for every slot of theirs that
     /// could still send. False when it could not be reached (shown, and
@@ -255,6 +256,22 @@ pub(crate) fn active_slot(ctx: &WizardCtx, operator_id: i64, recipient: &str) ->
         .rev()
         .find(|e| e.recipient == recipient)
         .map(|e| e.slot)
+}
+
+/// Whether `slot` is one of the person's slots that is not past its
+/// `until`: a file carrying it could still turn test mode on (§1.4 OFF;
+/// finding j). An ended test's slot, or one this list does not know, is
+/// not.
+pub(crate) fn slot_can_send(ctx: &WizardCtx, operator_id: i64, recipient: &str, slot: &str) -> bool {
+    let today = today(ctx);
+    load(ctx).is_ok_and(|list| {
+        list.iter().any(|e| {
+            e.op == operator_id
+                && e.recipient.eq_ignore_ascii_case(recipient)
+                && e.slot == slot
+                && parse_ymd(&e.until).is_some_and(|u| u >= today)
+        })
+    })
 }
 
 /// Who a slot belongs to: the person's name, '' when not known. Any of
@@ -484,7 +501,9 @@ fn revoke_at_inbox(ctx: &WizardCtx, slot: &str) -> bool {
 ///
 /// OFF: signs again without their slot (the refresh brings the pack to
 /// every holder and test mode ends on the phone) and sends the inbox the
-/// `revoke` op for every slot of theirs that could still send. The
+/// `revoke` op for every slot of theirs that could still send. Their file
+/// on this phone, when it carries such a slot, needs replacing (the
+/// person's row says so): it still carries the old gate and member. The
 /// revoke is best effort: [`TesterSet::revoke_sent`] says whether it
 /// went, and turning it off again retries.
 ///
@@ -564,6 +583,14 @@ pub fn set(ctx: &WizardCtx, operator_id: i64, recipient: &str, on: bool) -> Resu
             }
             e.on = false;
         }
+        // The file on this phone, made while they were on, carries the
+        // member and a pack whose gate lists the slot: handed out again
+        // it keeps test mode on until the inbox's `revoked` reaches the
+        // phone (finding j). They need a new one.
+        needs_new_file = person
+            .as_ref()
+            .and_then(|p| crate::recipient_book::file_field_test_slot(ctx, operator_id, &p.name))
+            .is_some_and(|s| to_revoke.contains(&s));
     }
     save(ctx, &list)?;
 

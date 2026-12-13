@@ -334,6 +334,53 @@ describe("a person's Test phone switch", () => {
         expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
     });
 
+    it('off while the file here still carries the slot: "Needs a new file", ready once a new one is made', async () => {
+        // Finding j (FT walk 2026-12-13): the pre-off file stayed "ready",
+        // was sent again, and kept test mode on until the inbox revoked it.
+        shell({
+            inbox: true,
+            testers: [{ operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false }],
+        });
+        table.wizard_fieldtest_tester_set = () => ({
+            operator_id: 7,
+            recipient: FP,
+            on: false,
+            until: '',
+            needs_new_file: true,
+            revoke_sent: true,
+            refresh_note_published: true,
+        });
+        const React = await import('react');
+        let setFile: (f: ArtifactInfo) => void = () => {};
+        function Harness() {
+            const [f, set] = React.useState(file);
+            setFile = set;
+            return (
+                <PeopleSection
+                    t={t}
+                    action={{ busy: null, outcome: null }}
+                    loading={false}
+                    people={joinPeople([person()], [f])}
+                    onAdd={() => {}}
+                    onSend={() => {}}
+                    onRemake={() => {}}
+                    onReplace={() => {}}
+                    onRemoveAccess={() => {}}
+                    onRemoveFromList={() => {}}
+                />
+            );
+        }
+        const m = await rig.mount(<Harness />);
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('0');
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('behind');
+        await React.act(async () => setFile({ ...file, modified_at_unix: file.modified_at_unix + 300, size_bytes: 880 }));
+        await rig.settle();
+        expect(byAttr(m.container, 'data-person', 'Sara')?.getAttribute('data-person-state')).toBe('ready');
+    });
+
     it('turned on, then a new file made: the row is ready again, not "Needs a new file"', async () => {
         // FT walk 2026-12-13: the badge outlived the new file until a reload.
         shell({ inbox: true });

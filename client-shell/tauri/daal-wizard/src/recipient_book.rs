@@ -810,12 +810,22 @@ pub fn recipient_list(
                             crate::addon_notes::note_reaches_person(ctx, operator_id, &fp),
                         ),
                     };
-                    // Field test (§1.4): turned on as a test phone, and
-                    // the file does not carry their current slot.
-                    if let Some(slot) = crate::fieldtest_testers::active_slot(ctx, operator_id, &fp) {
-                        if file_field_test_slot(ctx, operator_id, &name).as_deref() != Some(slot.as_str()) {
-                            s.file_behind = true;
-                        }
+                    // Field test (§1.4): the file carries exactly the
+                    // person's current slot, or none. On: a file without
+                    // it needs a new one. Off: a file that still carries
+                    // a slot that could send has the old gate and member
+                    // in it; handed out again it keeps test mode on
+                    // until the inbox's `revoked` reaches the phone
+                    // (finding j). An ended test's slot cannot.
+                    let active = crate::fieldtest_testers::active_slot(ctx, operator_id, &fp);
+                    let carried = file_field_test_slot(ctx, operator_id, &name);
+                    if carried != active
+                        && (active.is_some()
+                            || carried.as_deref().is_some_and(|c| {
+                                crate::fieldtest_testers::slot_can_send(ctx, operator_id, &fp, c)
+                            }))
+                    {
+                        s.file_behind = true;
                     }
                 }
             }

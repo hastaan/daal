@@ -164,8 +164,9 @@ interface TesterState {
     shown: boolean;
     /** By recipient fingerprint: on, until (YYYY-MM-DD). */
     on: Map<string, string>;
-    /** Turned on here: their file needs the new slot. By fingerprint:
-     *  the stamp of the file they had when the switch went on (fileStamp).
+    /** Switched here and their file needs replacing: on, it lacks the
+     *  new slot; off, it still carries the old one. By fingerprint: the
+     *  stamp of the file they had when the switch moved (fileStamp).
      *  Once a new file is made the stamp differs and the overlay stops:
      *  "Needs a new file" must not outlive the new file (FT walk,
      *  2026-12-13). */
@@ -320,7 +321,11 @@ export function PeopleSection({
                     if (res.needs_new_file) behind.set(fp, stampOf(fp));
                 } else {
                     m.delete(fp);
-                    behind.delete(fp);
+                    // Off: the file here still carries the slot (the old
+                    // gate and member), so it is not handed out again
+                    // (finding j).
+                    if (res.needs_new_file) behind.set(fp, stampOf(fp));
+                    else behind.delete(fp);
                     if (unfinished) offPending.add(fp);
                     else offPending.delete(fp);
                 }
@@ -345,9 +350,10 @@ export function PeopleSection({
 
     const personRow = (p0: PersonRow) => {
         const fp0 = p0.recipient?.fingerprint_hex?.toLowerCase() ?? '';
-        // Turned on here: the page's list has not been read again yet.
+        // Switched here (on, or off with the file still carrying the
+        // slot): the page's list has not been read again yet.
         const p =
-            p0.recipient && st.behind.get(fp0) === fileStamp(p0.file) && st.on.has(fp0)
+            p0.recipient && st.behind.get(fp0) === fileStamp(p0.file)
                 ? { ...p0, recipient: { ...p0.recipient, file_behind: true } }
                 : p0;
         const state = personStateOf(p, isWaiting(p));
