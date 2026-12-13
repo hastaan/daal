@@ -103,7 +103,7 @@ object FieldTestFacts {
   private var retry: ScheduledFuture<*>? = null
   private var netTask: ScheduledFuture<*>? = null
   private val netSent = NetResend()
-  /** The network the VPN service's callback last named (null: lost, or none yet). */
+  /** The network the VPN service's callback last named (null: lost, not watching, or none yet). */
   private var watched: Network? = null
   /** Asks the status again every STATUS_TTL_MS while a field-test engine runs. */
   private var poll: ScheduledFuture<*>? = null
@@ -144,6 +144,17 @@ object FieldTestFacts {
     val start = what == "start"
     send(c, json, force = start)
     if (start && status?.let { it.compiled && it.on } == true) deliver(powerJson(c))
+  }
+
+  /**
+   * The VPN service no longer watches the network (it stopped): what its
+   * callback last named is no longer known to be the network in use, and
+   * a settle still due for it is dropped.
+   */
+  fun unwatched(ctx: Context) = post(ctx) { _ ->
+    watched = null
+    netTask?.cancel(false)
+    netTask = null
   }
 
   /** StayOnJob: [decision] restart | skip | ok, [why] a code word. */
@@ -350,8 +361,9 @@ object FieldTestFacts {
   }
 
   /**
-   * [network] as it is now (or, when null or gone, the best network that
-   * has internet and is not a VPN; "none" when there is no such).
+   * [network] as it is now (or, when null or gone, the default network
+   * when it is not a VPN, else the best network that has internet and is
+   * not a VPN: NetResend.pick; "none" when there is no such).
    * [settled]: called by the settle timer (status asked as usual).
    */
   private fun sendNet(c: Context, network: Network?, settled: Boolean = true) {
@@ -439,22 +451,17 @@ object FieldTestFacts {
     } catch (_: Throwable) {
       null
     }
-    var network = given
-    var caps = network?.let { usable(it) }
-    if (caps == null) {
-      network = null
-      // The best other one: validated first.
-      val all = try { cm.allNetworks.toList() } catch (_: Throwable) { emptyList() }
-      for (n in all) {
-        val nc = usable(n) ?: continue
-        if (caps == null || (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-            nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-        ) {
-          network = n
-          caps = nc
-        }
-      }
-    }
+    val seen = HashMap<Network, NetworkCapabilities?>()
+    fun capsOf(n: Network) = seen.getOrPut(n) { usable(n) }
+    val active = try { cm.activeNetwork } catch (_: Throwable) { null }
+    val network = NetResend.pick(
+      given,
+      active,
+      if (given != null && capsOf(given) != null) emptyList() else try { cm.allNetworks.toList() } catch (_: Throwable) { emptyList() },
+      { capsOf(it) != null },
+      { capsOf(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true },
+    )
+    val caps = network?.let { capsOf(it) }
     val link = network?.let { try { cm.getLinkProperties(it) } catch (_: Throwable) { null } }
     val o = JSONObject().put("kind", "net")
     if (caps == null) {

@@ -41,4 +41,26 @@ class NetResend {
   fun answered(json: String, rc: Int) {
     if (rc == 0) last = json
   }
+
+  companion object {
+    /**
+     * The network the event describes: [watched] (the VPN service's
+     * callback, cleared when the service stops watching) while it is
+     * still usable; else the system's default network [active] when it
+     * is usable (with the VPN off it is the one in use; with the VPN up
+     * it is the VPN and is not); else the first usable one of [all],
+     * validated first. Never just any network that is still up: with
+     * "Mobile data always active" mobile data stays up under Wi-Fi.
+     */
+    fun <N> pick(watched: N?, active: N?, all: List<N>, usable: (N) -> Boolean, validated: (N) -> Boolean): N? {
+      if (watched != null && usable(watched)) return watched
+      if (active != null && usable(active)) return active
+      var best: N? = null
+      for (n in all) {
+        if (!usable(n)) continue
+        if (best == null || (!validated(best) && validated(n))) best = n
+      }
+      return best
+    }
+  }
 }

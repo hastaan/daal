@@ -1,6 +1,8 @@
 package org.daal.desktop.vpn
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +55,28 @@ class NetResendTest {
     n.answered(wifi, 0)
     n.forget()
     assertTrue(n.wanted(wifi))
+  }
+
+  // pick: networks are names here; usable and validated are sets.
+  private fun pick(watched: String?, active: String?, all: List<String>, usable: Set<String>, validated: Set<String>) =
+    NetResend.pick(watched, active, all, { it in usable }, { it in validated })
+
+  @Test
+  fun theWatchedNetworkFirstWhileUsable() {
+    assertEquals("cell", pick("cell", "wifi", listOf("wifi", "cell"), setOf("wifi", "cell"), setOf("wifi", "cell")))
+  }
+
+  @Test
+  fun nothingWatchedTakesTheDefaultNotAnotherNetworkStillUp() {
+    // VPN off (nothing watched), on Wi-Fi, mobile data held up and
+    // listed first: the Wi-Fi is the one in use.
+    assertEquals("wifi", pick(null, "wifi", listOf("cell", "wifi"), setOf("cell", "wifi"), setOf("cell", "wifi")))
+  }
+
+  @Test
+  fun aWatchedNetworkThatIsGoneOrAVpnDefaultFallsBackToTheBestValidated() {
+    // "vpn" is the default while the tunnel is up: not usable.
+    assertEquals("wifi", pick("old", "vpn", listOf("cell", "wifi"), setOf("cell", "wifi"), setOf("wifi")))
+    assertNull(pick(null, null, listOf("x"), emptySet(), emptySet()))
   }
 }

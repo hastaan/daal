@@ -915,6 +915,8 @@ class DaalVpnService : VpnService() {
     val cb = netCallback ?: return
     netCallback = null
     reportingNetwork = false
+    // Field test: what the callback last named is no longer followed.
+    FieldTestFacts.unwatched(applicationContext)
     netWatch.stop()
     mainHandler.removeCallbacks(netFlush)
     factsIn?.countDown()
