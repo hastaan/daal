@@ -168,6 +168,11 @@ held key that matches the commitment; `routeStandbyAddress` in
   with `server` replaced by the standby — before any refresh fetch. A
   name-shaped stop (reset at the hello, `name_blocked`) does not trigger
   it; the cover-name ladder runs instead.
+- Order: when the address did not answer (TCP connect timeout, or no
+  answer at the hello on every TCP route to it), the variant goes before
+  the next direct route to that same address; otherwise (a stop refined
+  only `address_blocked`) after the direct routes and before a
+  CDN-fronted one. Never for a UDP or CDN-fronted route.
 - Sealed mode: no standby dial until a matching key is held.
 - A variant that carried is remembered per network; one that failed is
   marked blocked for 72 h, like any variant. It counts against the

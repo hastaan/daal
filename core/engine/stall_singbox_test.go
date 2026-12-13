@@ -10,14 +10,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/include"
 	boxoption "github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/buf"
 	singjson "github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 )
 
 // echoTarget answers every byte it is sent with the same byte.
@@ -137,7 +142,7 @@ func TestStallTracker_SwallowedRelayFires(t *testing.T) {
 			echo := echoTarget(t)
 			hop := startCensorHop(t, startRelayBox(t))
 			fired := make(chan struct{}, 4)
-			w := newStallWatch(300*time.Millisecond, time.Hour, func() {
+			w := newStallWatch(300*time.Millisecond, time.Hour, func(Stall) {
 				select {
 				case fired <- struct{}{}:
 				default:
@@ -177,5 +182,197 @@ func TestStallTracker_SwallowedRelayFires(t *testing.T) {
 				t.Fatal("no stall on a swallowed relay")
 			}
 		})
+	}
+}
+
+// fakeOutbound is an outbound that is only a tag.
+type fakeOutbound struct {
+	adapter.Outbound
+	tag string
+}
+
+func (o fakeOutbound) Tag() string { return o.tag }
+
+// fakePacketConn hands out one packet per ReadPacket and swallows writes.
+type fakePacketConn struct {
+	N.PacketConn
+}
+
+func (fakePacketConn) ReadPacket(b *buf.Buffer) (M.Socksaddr, error) {
+	_, err := b.Write([]byte("query"))
+	return M.ParseSocksaddr("1.1.1.1:53"), err
+}
+
+func (fakePacketConn) WritePacket(b *buf.Buffer, _ M.Socksaddr) error {
+	b.Release()
+	return nil
+}
+
+// D1: the apps' DNS to the active outbound is watched. Queries with no
+// answer make a fresh stall; an answer holds it off. Other UDP, and DNS
+// to any other outbound, is handed back untouched.
+func TestStallTracker_DNSCountsAndAnswers(t *testing.T) {
+	route := func(w *stallWatch, tag string, port uint16) (N.PacketConn, N.PacketConn) {
+		in := fakePacketConn{}
+		md := adapter.InboundContext{Destination: M.ParseSocksaddrHostPort("1.1.1.1", port)}
+		return in, stallTracker{w: w}.RoutedPacketConnection(context.Background(), in, md, nil, fakeOutbound{tag: tag})
+	}
+	read := func(c N.PacketConn) {
+		b := buf.NewPacket()
+		defer b.Release()
+		if _, err := c.ReadPacket(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(c N.PacketConn) {
+		b := buf.NewPacket()
+		_, _ = b.Write([]byte("answer"))
+		if err := c.WritePacket(b, M.ParseSocksaddr("1.1.1.1:53")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("unanswered", func(t *testing.T) {
+		w, n, fresh := recordingWatch(30*time.Millisecond, time.Hour)
+		defer w.close()
+		_, c := route(w, activeTag, 53)
+		read(c)
+		read(c)
+		if got := waitFires(n, 1, time.Second); got != 1 || !fresh.Load() {
+			t.Fatalf("fired %d (fresh=%v), want one fresh stall", got, fresh.Load())
+		}
+	})
+	t.Run("answered", func(t *testing.T) {
+		w, n, _ := recordingWatch(30*time.Millisecond, time.Hour)
+		defer w.close()
+		_, c := route(w, activeTag, 53)
+		read(c)
+		read(c)
+		write(c)
+		time.Sleep(80 * time.Millisecond)
+		if n.Load() != 0 {
+			t.Fatal("an answered query fired a stall")
+		}
+	})
+	t.Run("other UDP untouched", func(t *testing.T) {
+		w, n, _ := recordingWatch(10*time.Millisecond, time.Hour)
+		defer w.close()
+		for _, tc := range []struct {
+			tag  string
+			port uint16
+		}{{activeTag, 443}, {"direct", 53}} {
+			in, c := route(w, tc.tag, tc.port)
+			if c != in {
+				t.Fatalf("%s:%d: the conn was wrapped", tc.tag, tc.port)
+			}
+			read(c)
+			read(c)
+		}
+		time.Sleep(40 * time.Millisecond)
+		if n.Load() != 0 || w.hasTimer() {
+			t.Fatal("UDP that is not the apps' DNS through the tunnel was watched")
+		}
+	})
+}
+
+// DNS over TLS (Android's Private DNS, "Automatic") keeps one
+// connection to the resolver for many queries: each query there counts
+// as an open, so two unanswered ones on a kept connection make a fresh
+// stall, and an answer clears them. Other TCP keeps the plain rule (one
+// open per connection). Review finding engine-B-2.
+func TestStallTracker_KeptDNSConnectionCountsEachQuery(t *testing.T) {
+	// The tracked conn is the apps' side: what sing-box reads from it is
+	// what the app sent (a query); what it writes is the answer.
+	kept := func(w *stallWatch, port uint16) (tracked, app net.Conn) {
+		a, b := net.Pipe()
+		t.Cleanup(func() { a.Close(); b.Close() })
+		md := adapter.InboundContext{Destination: M.ParseSocksaddrHostPort("1.1.1.1", port)}
+		tracked = stallTracker{w: w}.RoutedConnection(context.Background(), a, md, nil, fakeOutbound{tag: activeTag})
+		// A kept connection that has had its answer: the open of the
+		// connection itself is answered for.
+		w.answered()
+		return tracked, b
+	}
+	send := func(tracked, app net.Conn, q string) {
+		go func() { _, _ = app.Write([]byte(q)) }()
+		b := make([]byte, 16)
+		if _, err := tracked.Read(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("853: two queries on a kept connection", func(t *testing.T) {
+		w, n, fresh := recordingWatch(30*time.Millisecond, time.Hour)
+		defer w.close()
+		c, app := kept(w, 853)
+		send(c, app, "q1")
+		send(c, app, "q2")
+		if got := waitFires(n, 1, time.Second); got != 1 || !fresh.Load() {
+			t.Fatalf("fired %d (fresh=%v), want one fresh stall", got, fresh.Load())
+		}
+	})
+	t.Run("853: answered queries fire nothing", func(t *testing.T) {
+		w, n, _ := recordingWatch(30*time.Millisecond, time.Hour)
+		defer w.close()
+		c, app := kept(w, 853)
+		send(c, app, "q1")
+		send(c, app, "q2")
+		go func() { _, _ = io.ReadFull(app, make([]byte, 6)) }()
+		if _, err := c.Write([]byte("answer")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(80 * time.Millisecond)
+		if n.Load() != 0 {
+			t.Fatal("answered queries fired a stall")
+		}
+	})
+	t.Run("443: two writes on a kept connection are not fresh", func(t *testing.T) {
+		w, n, fresh := recordingWatch(30*time.Millisecond, time.Hour)
+		defer w.close()
+		c, app := kept(w, 443)
+		send(c, app, "w1")
+		send(c, app, "w2")
+		if got := waitFires(n, 1, time.Second); got != 1 || fresh.Load() {
+			t.Fatalf("fired %d (fresh=%v), want one stall that is not fresh", got, fresh.Load())
+		}
+	})
+}
+
+// GIVEBACK-STALL-MISSED (wave 11): only a proof that passes vouches for
+// the silence the apps saw before it, and a multiplexed session that is
+// already open cannot fake that pass once the relay is swallowed (its
+// stream "dials" and the handshake through it never comes back). So the
+// opens before a passing proof are vouched for, and the opens before a
+// failing one are not: the stall after them is fresh.
+func TestSingBoxProve_OnlyAPassVouchesForTheSilence(t *testing.T) {
+	skipMuxUnderRace(t)
+	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer target.Close()
+	hop := startCensorHop(t, startRelayBox(t))
+	sub, cancel := startTestSubject(t, fmt.Sprintf(muxedTrojan, hop.port))
+	defer closeInstance(sub.inst, cancel)
+	w := newStallWatch(time.Hour, time.Hour, func(Stall) {})
+	defer w.close()
+	s := newSingBox()
+	s.instance, s.kind, s.twin, s.stall = sub.inst, sub.kind, sub.twin, w
+	cfg := quickProof(target.Listener.Addr().String())
+	cfg.AttemptTimeout = 600 * time.Millisecond
+
+	w.open()
+	w.open()
+	if res := s.Prove(context.Background(), cfg); !res.OK {
+		t.Fatalf("the route did not prove before the block: %v", res.Err)
+	}
+	if w.fresh() {
+		t.Fatal("opens before a passing proof are still fresh")
+	}
+
+	hop.block()
+	w.open()
+	w.open()
+	if res := s.Prove(context.Background(), cfg); res.OK {
+		t.Fatal("a swallowed route proved through its open mux session")
+	}
+	if !w.fresh() {
+		t.Fatal("a failing proof vouched for the silence")
 	}
 }

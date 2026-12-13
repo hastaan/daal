@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/d2/d2-extra.en.json';
 import fa from '../i18n/d2/d2-extra.fa.json';
-import { explainFailure, failureBlock, failureKey, failureParts, rotationFailureKeys } from './failureText';
+import { explainFailure, failureBlock, failureKey, failureParts, nothingSent, rotationFailureKeys } from './failureText';
 
 const EN = en as Record<string, string>;
 const FA = fa as Record<string, string>;
@@ -370,5 +370,25 @@ describe('a failed rotation, this build’s tails', () => {
         expect(f.message).toBe(EN['pub.fresh.pack_seen.network']);
         expect(f.message).not.toContain('look=');
         expect(f.detail).toContain('look=network');
+    });
+});
+
+describe('nothing sent (wave 11 E2)', () => {
+    it('only a reach code with sent=none right after it, at the start', () => {
+        for (const c of ['E_HELPER_IP_STALE', 'E_RELAY_STARTING', 'E_RELAY_UNREACHABLE']) {
+            expect(nothingSent(`${c}: sent=none: x`)).toBe(true);
+            expect(nothingSent(new Error(`${c}: sent=none: x`))).toBe(true);
+            expect(nothingSent(`${c}: x`)).toBe(false);
+        }
+        expect(nothingSent('E_ADDRESS_MOVE_UNDONE: E_HELPER_IP_STALE - -: x sent=none: y')).toBe(false);
+        expect(nothingSent('x E_HELPER_IP_STALE: sent=none: y')).toBe(false);
+        expect(nothingSent('E_RELAY_TOO_OLD: sent=none: y')).toBe(false);
+        expect(nothingSent(null)).toBe(false);
+    });
+
+    it('the mark does not change which sentence a code gets', () => {
+        expect(failureKey('E_HELPER_IP_STALE: sent=none: x')).toBe('pub.helper_ip.stale');
+        expect(failureKey('E_RELAY_STARTING: sent=none: x')).toBe('pub.fail.relay_starting');
+        expect(failureKey('E_RELAY_UNREACHABLE: sent=none: x')).toBe('pub.fail.unreachable');
     });
 });

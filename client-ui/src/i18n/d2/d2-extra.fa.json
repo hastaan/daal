@@ -1984,8 +1984,6 @@
   "pub.refile.go": "ساخت فایل‌های تازه",
   "pub.refile.working": "در حال ساخت…",
   "pub.refile.all_sent": "همه فایل تازه‌شان را دارند.",
-  "pub.refile.share": "اشتراک‌گذاری",
-  "pub.refile.qr": "نمایش کد QR",
   "pub.refile.sent": "فرستاده شد",
   "pub.refile.retry": "تلاش دوباره",
   "pub.refile.removal_failed": "{name} شاید هنوز بتواند وصل شود.",
@@ -2102,6 +2100,7 @@
   "pub.danger.gone.kind.firewall": "فایروال",
   "pub.danger.rebuild.heading": "همه فایل تازه لازم دارند",
   "pub.danger.rotate_tls.failed": "پوشش شاید عوض شده باشد.",
+  "pub.danger.rotate_tls.unchanged": "پوشش عوض نشد.",
   "pub.danger.rotate_tls.done.title_same": "پوشش عوض نشد",
   "pub.danger.rotate_tls.done.verdict.everyone.one": "یک نفر بدون فایل تازه وصل نمی‌شود.",
   "pub.danger.rebuild.failed": "سرور قدیمی شاید حذف شده باشد.",
@@ -2134,5 +2133,6 @@
   "pub.relays.destroy.report.not_deleted": "سرور حذف نشد",
   "pub.relays.kept.wait.pack": "فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید.",
   "pub.relays.kept.wait.code": "اول کد آدرس یدکی را برای همه بفرستید.",
-  "pub.relays.kept.wait.everyone": "اول فایل همگانی را عوض کنید."
+  "pub.relays.kept.wait.everyone": "اول فایل همگانی را عوض کنید.",
+  "pub.relays.kept.wait.everyone_made": "فایل همگانی آدرس جدید را دارد."
 }

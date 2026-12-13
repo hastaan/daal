@@ -262,6 +262,13 @@ type autoState struct {
 	scope        map[string]bool
 	pendingScope map[string]bool
 	pendingAt    time.Time
+	// standbyOpened: routes whose sealed standby the person's code just
+	// opened (StandbyKey), for the next pass to try first and alone. In
+	// memory only; taken by the first pass that runs with the route in
+	// its scope (standbyOpenedFront), whatever comes of it. Kept across a
+	// Disconnect: the person's next Connect starts there. Guarded by
+	// Core.mu.
+	standbyOpened map[string]bool
 
 	mu      sync.Mutex
 	state   string
@@ -790,6 +797,9 @@ type autoCandidate struct {
 	// slowStart: a tor route, whose attempt takes far longer than any
 	// other (connect_slow.go): tried after every other route.
 	slowStart bool
+	// alone: tried by itself, never raced — a standby the person's code
+	// just opened (standbyOpenedFront).
+	alone bool
 }
 
 // autoPassLocked is one pass over the candidates. Called with Core.mu
@@ -834,7 +844,11 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 	// to try (connect_ladder.go): that is something to try, also when no
 	// other route is.
 	lostLadder := fallOver && c.ladderLostWantedLocked(*lost, !explicit)
-	if fallOver && len(cands) == 0 && !lostLadder {
+	// A standby the person's code just opened (StandbyKey) is something
+	// to try too, also when nothing else is (connect_standby.go
+	// standbyOpenedFront).
+	opened := c.standbyOpenedAnyLocked()
+	if fallOver && len(cands) == 0 && !lostLadder && !opened {
 		// Nothing else to try (usually: everything else is cooling down
 		// after the last pass). The instance that is running is left
 		// alone. Said once, when the outage begins — and whenever the
@@ -896,7 +910,7 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 	c.cancelRecoverLocked()
 	gen := c.auto.gen
 	a := &c.auto
-	if len(cands) == 0 && !lostLadder {
+	if len(cands) == 0 && !lostLadder && !opened {
 		// Nothing can be tried. Nothing is started, nothing running is
 		// touched, and the engine is not in charge of anything.
 		verdict := verdictWithoutCandidates(routes, left)
@@ -941,12 +955,25 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 		// The route that stopped carrying, stopped at its hello: its
 		// next variant is tried first (connect_ladder.go). One whose
 		// address stopped answering: its standby, after the direct
-		// routes (connect_standby.go).
+		// routes (connect_standby.go) — unless the person's code just
+		// opened it, which goes first of all, alone (taken before
+		// ladderLostStandby, so it is not filed after the direct routes).
 		lostNext := p.ladderLost()
+		front := p.standbyOpenedFront(queue)
 		p.ladderLostStandby()
-		queue = p.ladderMerge(lostNext, queue)
+		queue = p.ladderMerge(append(front, lostNext...), queue)
 	}
-	for first := true; len(queue) > 0 && p.connected == "" && !p.cancelled; first = false {
+	for first := true; p.connected == "" && !p.cancelled; first = false {
+		// A standby the person's code opened goes next, alone: at the
+		// start of a pass that is not a fall-over (a Connect), and in a
+		// pass already in flight when the code came — also after what
+		// was its last attempt.
+		if f := p.standbyOpenedFront(queue); len(f) > 0 {
+			queue = p.ladderMerge(f, queue)
+		}
+		if len(queue) == 0 {
+			break
+		}
 		if queue[0].repick {
 			// A CDN-fronted route's fresh edge pick (connect_cdn.go):
 			// made now, with the lock released for its probes. Nothing
@@ -964,7 +991,7 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 		// The route that carried here last is tried ALONE: when it still
 		// works — the usual press — the network sees one connection, the
 		// one it saw yesterday. So is a fresh edge pick.
-		alone := (first && queue[0].why == AutoWhyCarriedHere && queue[0].grade != netmem.GradeFailing) || queue[0].repick
+		alone := (first && queue[0].why == AutoWhyCarriedHere && queue[0].grade != netmem.GradeFailing) || queue[0].repick || queue[0].alone
 		partner := -1
 		if !alone && !p.noRace {
 			partner = c.racePartnerLocked(queue, p.background)

@@ -47,7 +47,10 @@ import (
 //   - both;
 //   - the ADDRESS variant (`a:standby`, connect_standby.go): the route
 //     at its signed standby address, for address-shaped stops only, and
-//     queued after the direct routes rather than at once;
+//     queued after the direct routes rather than at once — except when
+//     the address did not answer at all: then before the next direct
+//     route to that same address (connect_standby.go, WHERE IN THE
+//     QUEUE);
 //   - for a CDN-fronted route only, its own hellos (`h:split`, then
 //     `h:plain` when signed; connect_cdn.go) and — not a variant — one
 //     fresh edge pick when its edge stops answering.
@@ -995,6 +998,13 @@ type passLadder struct {
 	// after the direct routes and before the first CDN-fronted one
 	// (ladderMerge; plan §4 position 3).
 	standbyQ []autoCandidate
+	// standbyEarly: the standby attempts of a route whose address did
+	// not answer (its TCP connect timed out, or every hello to it went
+	// unanswered: relaySilent). Each goes before the next direct route
+	// to that same address, which would meet the same silence (wave 11,
+	// STANDBY-AFTER-DIRECT); when no such route is left in the queue, it
+	// goes where standbyQ goes (ladderMerge).
+	standbyEarly []autoCandidate
 }
 
 type routeLadder struct {
@@ -1146,8 +1156,10 @@ func (p *autoPass) ladderNext(mark int) []autoCandidate {
 			continue
 		}
 		// The address moves (connect_standby.go, connect_cdn.go): an
-		// address-shaped stop gets the route's standby address, after
-		// every direct route of the pass; a CDN-fronted route whose edge
+		// address-shaped stop gets the route's standby address — before
+		// the next direct route to the same address when the address did
+		// not answer, else after every direct route of the pass
+		// (queueStandby); a CDN-fronted route whose edge
 		// stopped answering gets one fresh edge pick. Decided before the
 		// hello ladder's own stops below, which end that ladder only.
 		if t.Variant == variantStandbyWord {
@@ -1155,7 +1167,9 @@ func (p *autoPass) ladderNext(mark int) []autoCandidate {
 			continue
 		}
 		if cand, ok := p.ladderStandby(rl, o, addressBlocked[o.id]); ok {
-			l.standbyQ = append(l.standbyQ, cand)
+			// A stop refined only as address_blocked (port-level
+			// evidence) keeps the place after the direct routes.
+			p.queueStandby(cand, o.synUnanswered() || p.relaySilent(o))
 		}
 		if cand, ok := p.ladderRepick(rl, o, refined[i]); ok {
 			next = append(next, cand)
@@ -1706,6 +1720,14 @@ func variantUsable(lr ladderRoute, v routeVariant) (string, bool) {
 // read "Worked before"). Two failures since that carry, on one record
 // or on two, still read failing. Display only: connecting reads the
 // records themselves.
+//
+// The counts (carried, failed) are the route's tries here on ALL its
+// records — its own and every variant's — whichever record gives the
+// grade (wave 11: after forget=endpoint_changed dropped the variant
+// records, a way that then carried on its standby read "1 of 1 worked",
+// hiding the failure at the old address its own record keeps; it now
+// reads "1 of 2"). Grade, setup time, samples, last and last_failed are
+// the chosen record's, as above.
 func routeMeasured(mem map[string]netmem.RouteMemory, routeID string) netmem.Measured {
 	m := mem[routeID]
 	last := func(r netmem.RouteMemory) uint64 { return max(r.CarriedSeq, r.FailedSeq) }
@@ -1736,7 +1758,6 @@ func routeMeasured(mem map[string]netmem.RouteMemory, routeID string) netmem.Mea
 		}
 		if best.CarriedSeq > 0 && since < netmem.GradeFailStreak {
 			b := best.Measured()
-			b.Failed += meas.Failed
 			b.Last = max(b.Last, meas.Last)
 			b.LastFailed = true
 			meas = b
@@ -1748,6 +1769,14 @@ func routeMeasured(mem map[string]netmem.RouteMemory, routeID string) netmem.Mea
 	if s := mem[routeID].SilentSeq; s > m.CarriedSeq && s > m.FailedSeq {
 		meas.LastFailed = true
 	}
+	own := mem[routeID].Measured()
+	carried, failed := own.Carried, own.Failed
+	for _, vm := range vars {
+		vmm := vm.Measured()
+		carried += vmm.Carried
+		failed += vmm.Failed
+	}
+	meas.Carried, meas.Failed = carried, failed
 	return meas
 }
 

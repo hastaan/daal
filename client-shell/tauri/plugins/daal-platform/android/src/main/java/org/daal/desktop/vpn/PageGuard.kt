@@ -11,6 +11,14 @@ import java.io.File
 /**
  * A process whose page can no longer attach (wave 10, review repair-A1).
  *
+ * Since wave 11 nothing marks a page broken: wry is patched so the old
+ * activity's OnDestroy no longer ends the new page
+ * (client-shell/tauri/vendor/wry-0.54.4/PATCHES.md), and MainActivity
+ * (tools/patch-android-mainactivity.sh) no longer calls [markBroken].
+ * Remove this, StayOn.brokenPage and the DaalVpnService hook once the phone
+ * walk confirms a relaunch re-attaches its page. The text below describes
+ * the wave 10 state.
+ *
  * The process outlives its activity (the shell prevents the exit,
  * lib.rs), and a later activity re-attaches a page through wry's main
  * pipe. When Android relaunches the activity for a change the manifest

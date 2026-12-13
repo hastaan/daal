@@ -145,14 +145,19 @@ describe('the rows', () => {
     });
 });
 
-async function mountSheet(people: string[]) {
+type OnSend = (r: import('./refile').RefileRow, sent: () => void) => void;
+/** The page's send sheet, played: a way that worked calls `sent`. */
+const sendWorks: OnSend = (_r, sent) => sent();
+
+async function mountSheet(people: string[], onSend: OnSend = sendWorks) {
     const onChanged = vi.fn();
+    const send = vi.fn(onSend);
     const m = await rig.mount(
         <DensityProvider>
-            <RefileSheet t={t} operatorId={1} relayName="Pars" people={people} onClose={vi.fn()} onChanged={onChanged} />
+            <RefileSheet t={t} operatorId={1} relayName="Pars" people={people} onClose={vi.fn()} onChanged={onChanged} onSend={send} />
         </DensityProvider>,
     );
-    return { m, onChanged };
+    return { m, onChanged, send };
 }
 
 describe('the sheet', () => {
@@ -170,13 +175,14 @@ describe('the sheet', () => {
                         kept={kept}
                         onKeep={(k) => (kept = k)}
                         onClose={vi.fn()}
+                        onSend={sendWorks}
                     />
                 </DensityProvider>,
             );
         const m = await mountKept();
         await rig.click(btn(m.container, 'refile-go'));
         await drain();
-        await rig.click(btns(m.container, 'refile-share')[0]);
+        await rig.click(btns(m.container, 'refile-send')[0]);
         await drain();
         await m.unmount();
         const made = calls.filter((c) => c.cmd === 'wizard_refile_people').length;
@@ -197,7 +203,7 @@ describe('the sheet', () => {
     it('from an update switch, the reason is the new way to get updates', async () => {
         const m = await rig.mount(
             <DensityProvider>
-                <RefileSheet t={t} operatorId={1} relayName="Pars" people={['Person 2']} reason="updates" onClose={vi.fn()} />
+                <RefileSheet t={t} operatorId={1} relayName="Pars" people={['Person 2']} reason="updates" onClose={vi.fn()} onSend={sendWorks} />
             </DensityProvider>,
         );
         // The reason, by reason, under the one Details.
@@ -224,9 +230,9 @@ describe('the sheet', () => {
         expect(text).not.toMatch(/generation|wrap|secret|re-key/i);
     });
 
-    it('one person: made, shared, ticked, and the closing line says it is done', async () => {
+    it('one person: made, sent through Daal\'s send sheet, ticked, and the closing line says it is done', async () => {
         refileAnswer = report([item(2)]);
-        const { m, onChanged } = await mountSheet(['Person 2']);
+        const { m, onChanged, send } = await mountSheet(['Person 2']);
         await rig.click(btn(m.container, 'refile-go'));
         await drain();
         expect(calls.find((c) => c.cmd === 'wizard_refile_people')?.args).toEqual({ operatorId: 1 });
@@ -234,11 +240,17 @@ describe('the sheet', () => {
         expect(stageOf(m.container)).toBe('list');
         // No line over the rows: each row's buttons are the step.
         expect(m.container.textContent).not.toContain(en['pub.refile.all_sent']);
-        expect(btns(m.container, 'refile-qr')).toHaveLength(1);
+        // One "Send…" per row: Daal's own sheet, never the system share.
+        expect(btns(m.container, 'refile-send')).toHaveLength(1);
+        expect(btns(m.container, 'refile-share')).toHaveLength(0);
+        expect(btns(m.container, 'refile-qr')).toHaveLength(0);
+        expect(btn(m.container, 'refile-send')?.textContent).toBe(en['pub.send.open']);
         expect(byAttr(m.container, 'data-testid', 'refile-tick')).toBeNull();
-        await rig.click(btn(m.container, 'refile-share'));
+        await rig.click(btn(m.container, 'refile-send'));
         await drain();
-        expect(calls.find((c) => c.cmd === 'share_invite_sbpx')?.args).toMatchObject({ sbpxPath: '/stage/1.r2.sbpx' });
+        expect(send).toHaveBeenCalledOnce();
+        expect(send.mock.calls[0][0]).toMatchObject({ id: 2, path: '/stage/1.r2.sbpx', label: 'Person 2' });
+        expect(calls.filter((c) => c.cmd === 'share_invite_sbpx')).toHaveLength(0);
         expect(byAttr(m.container, 'data-testid', 'refile-tick')).not.toBeNull();
         expect(m.container.textContent).toContain(en['pub.refile.all_sent']);
     });
@@ -255,7 +267,7 @@ describe('the sheet', () => {
         expect(all(m.container, (n) => n.getAttribute('data-refile-person') !== null)).toHaveLength(10);
         for (let i = 0; i < 10; i++) {
             expect(m.container.textContent).not.toContain(en['pub.refile.all_sent']);
-            await rig.click(btns(m.container, 'refile-share')[i]);
+            await rig.click(btns(m.container, 'refile-send')[i]);
             await drain();
         }
         expect(all(m.container, (n) => n.getAttribute('data-testid') === 'refile-tick')).toHaveLength(10);
@@ -270,13 +282,38 @@ describe('the sheet', () => {
         const failed = byAttr(m.container, 'data-refile-person', 'Person 3');
         expect(failed?.getAttribute('data-refile-state')).toBe('failed');
         expect(failed?.textContent).toContain(en['pub.renew.reason.relay_full']);
-        expect(btns(m.container, 'refile-share')).toHaveLength(1);
+        expect(btns(m.container, 'refile-send')).toHaveLength(1);
         repackPath = '/stage/1.r3.sbpx';
         await rig.click(btn(m.container, 'refile-retry'));
         await drain();
         expect(calls.find((c) => c.cmd === 'wizard_recipient_repack_sbpx')?.args).toEqual({ operatorId: 1, recipientId: 3 });
         expect(byAttr(m.container, 'data-refile-person', 'Person 3')?.getAttribute('data-refile-state')).toBe('ready');
-        expect(btns(m.container, 'refile-share')).toHaveLength(2);
+        expect(btns(m.container, 'refile-send')).toHaveLength(2);
+    });
+
+    it('the send sheet closed with no way taken leaves the row unticked; a way that works later ticks it', async () => {
+        refileAnswer = report([item(2), item(3)]);
+        let later: (() => void) | null = null;
+        const { m, send } = await mountSheet(['Person 2', 'Person 3'], (_r, sent) => {
+            later = sent;
+        });
+        await rig.click(btn(m.container, 'refile-go'));
+        await drain();
+        await rig.click(btns(m.container, 'refile-send')[0]);
+        await drain();
+        expect(send).toHaveBeenCalledOnce();
+        expect(byAttr(m.container, 'data-testid', 'refile-tick')).toBeNull();
+        // Done still counts both.
+        await rig.click(btn(m.container, 'refile-done'));
+        expect(byAttr(m.container, 'data-testid', 'refile-unsent')?.textContent).toBe(
+            en['pub.refile.unsent'].replace('{n}', '2'),
+        );
+        // The way worked (the save answered): the row is ticked, Done counts one.
+        const React = await import('react');
+        await React.act(async () => (later as unknown as () => void)());
+        await drain();
+        expect(byAttr(m.container, 'data-refile-person', 'Person 2')?.getAttribute('data-refile-state')).toBe('sent');
+        expect(byAttr(m.container, 'data-testid', 'refile-unsent')?.textContent).toBe(en['pub.refile.unsent.one']);
     });
 
     it('a removal the relay could not make is said, and the relay failing keeps the question', async () => {

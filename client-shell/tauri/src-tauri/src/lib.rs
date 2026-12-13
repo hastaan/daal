@@ -5062,10 +5062,14 @@ fn reattach_ui() {
     };
     // The old activity's destroy reaches the event loop on its own
     // thread; its window must be gone before one with the same label
-    // can be built.
+    // can be built. Android may create this activity before it destroys
+    // a finishing old one, and that destroy can come as late as its
+    // idle timeout (about 10 s); the vendored tao still sends its
+    // Destroy (vendor/tao-0.34.8/PATCHES.md, D-T2), so wait past that.
+    // This runs on tao's thread for the new activity, never the UI thread.
     if !ui_life::wait_until(
         || app.get_webview_window("main").is_none(),
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         Duration::from_millis(50),
     ) {
         log::error!("activity re-created: the old window is still there");

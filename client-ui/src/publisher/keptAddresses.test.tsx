@@ -117,6 +117,23 @@ describe('the relay card lists kept addresses (S1)', () => {
         expect(calls).toEqual([]);
     });
 
+    it('wave 11 E3: nobody on the list, the file for everyone on the new address: its own true line, still behind "anyway"', async () => {
+        expect(keptWaitKey('everyone_made')).toBe('pub.relays.kept.wait.everyone_made');
+        // People exist: they may not have opened their files yet.
+        expect(keptWaitKey('made')).toBe('pub.relays.kept.still_needed');
+        expect(EN['pub.relays.kept.wait.everyone_made']).toBe('The file for everyone has the new address.');
+        expect(FA['pub.relays.kept.wait.everyone_made']).toBeTruthy();
+        expect(FA['pub.relays.kept.wait.everyone_made']).not.toBe(EN['pub.relays.kept.wait.everyone_made']);
+        const calls: [string, boolean][] = [];
+        await mountCard([entry({ kept: 'standby_switch', wait_on: 'everyone_made' })], calls);
+        expect(tid('kept-state')?.textContent).toBe(EN['pub.relays.kept.wait.everyone_made']);
+        expect(body().textContent).not.toContain(EN['pub.relays.kept.still_needed']);
+        expect(btn('kept-give-back')).toBeNull();
+        await rig.click(btn('kept-give-back-anyway'));
+        expect(calls).toEqual([]);
+        expect(body().textContent).toContain(en('pub.relays.kept.anyway.title'));
+    });
+
     it('KEPT-CODE: two entries on the code say it once', async () => {
         const { all } = await import('../test/miniDom');
         await mountCard(

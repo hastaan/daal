@@ -4,8 +4,8 @@
 //   ask      one line: how many people lose the connection and need a
 //            new file; why under Details; "Cancel" · "Make new files"
 //   working  one wait line while the relay re-keys them all at once
-//   list     one row per person: their name, Share and Show QR, and a
-//            tick once their file has been handed over. A person whose
+//   list     one row per person: their name, "Send…", and a tick once
+//            their file has been handed over. A person whose
 //            file could not be made gets the reason and "Try again",
 //            which makes just theirs (the per-person repack path). The
 //            same list works for one person and for ten.
@@ -15,17 +15,17 @@
 // with its ticks; making the files again sits behind the same question
 // («Make them again»). Done with people still unsent says so once.
 //
-// Share and Show QR are the ones the per-person send sheet uses
-// (Wizard.shareInviteSbpx, QrSendSheet). Nothing here holds or shows a
-// credential: the paths are files on this phone.
-import { useState } from 'react';
+// "Send…" opens the page's own send sheet (Share / Show QR code / Copy as
+// text / Save to phone), the one the person row's send icon uses
+// (`onSend`); the tick follows a way that worked (wave 11 E1). Nothing
+// here holds or shows a credential: the paths are files on this phone.
+import { useRef, useState } from 'react';
 import { Avatar, Button, Icon, Sheet, StateIcon } from '../../design/primitives';
 import { failureBlock } from '../failureText';
 import { WhatIsThis } from '../Disclosure';
 import { countKey } from '../backup';
-import { QrSendSheet } from '../QrSendSheet';
 import { num, useLocale } from '../ui';
-import { Wizard, recipientArtifact, type RefileReport } from '../wizardCommands';
+import { Wizard, type RefileReport } from '../wizardCommands';
 import { allHandled, refileRows, type RefileRow } from './refile';
 
 type T = (k: string) => string;
@@ -43,6 +43,7 @@ export interface RefileKept {
 interface Props {
     t: T;
     operatorId: number;
+    /** The relay's name (kept for callers; the send sheet names it). */
     relayName: string;
     /** Why new files: the standby code (default), or the update switches. */
     reason?: 'code' | 'updates';
@@ -56,6 +57,9 @@ interface Props {
     /** Files and credentials changed: the page reads its lists again. */
     onChanged?: () => void;
     mgmt?: Mgmt;
+    /** Opens Daal's send sheet (Share / QR / Copy / Save) for this
+     *  person's new file; `sent` ticks the row when a way worked. */
+    onSend: (row: RefileRow, sent: () => void) => void;
 }
 
 type Stage =
@@ -68,7 +72,6 @@ const direct: Mgmt = (fn) => fn;
 export function RefileSheet({
     t,
     operatorId,
-    relayName,
     reason = 'code',
     kept,
     onKeep,
@@ -76,6 +79,7 @@ export function RefileSheet({
     onClose,
     onChanged,
     mgmt = direct,
+    onSend,
 }: Props) {
     const locale = useLocale();
     const [stage, setStageRaw] = useState<Stage>(() =>
@@ -84,10 +88,14 @@ export function RefileSheet({
     const [handled, setHandledRaw] = useState<ReadonlySet<number>>(() => new Set(kept?.handled ?? []));
     const [busyRow, setBusyRow] = useState<number | null>(null);
     const [rowError, setRowError] = useState<Record<number, string>>({});
-    const [qr, setQr] = useState<RefileRow | null>(null);
     const [unsentShown, setUnsentShown] = useState(false);
     const [removalBusy, setRemovalBusy] = useState(false);
     const [removalError, setRemovalError] = useState('');
+
+    // The list as it is now, for a tick that lands after a re-render
+    // (the send sheet answers later).
+    const stageNow = useRef(stage);
+    stageNow.current = stage;
 
     // Every change of the list reaches the page, which keeps it.
     const keep = (st: Stage, h: ReadonlySet<number>) => {
@@ -100,7 +108,7 @@ export function RefileSheet({
     const mark = (id: number) =>
         setHandledRaw((prev) => {
             const next = new Set(prev).add(id);
-            keep(stage, next);
+            keep(stageNow.current, next);
             return next;
         });
 
@@ -144,19 +152,6 @@ export function RefileSheet({
         onClose();
     };
 
-    const share = async (r: RefileRow) => {
-        setBusyRow(r.id);
-        try {
-            await Wizard.shareInviteSbpx(r.path, r.label);
-            mark(r.id);
-            setRowError((p) => ({ ...p, [r.id]: '' }));
-        } catch {
-            setRowError((p) => ({ ...p, [r.id]: t('pub.fb.send.fail') }));
-        } finally {
-            setBusyRow(null);
-        }
-    };
-
     /** Just this person's file, again (the per-person repack). */
     const retry = async (r: RefileRow) => {
         if (stage.at !== 'list') return;
@@ -178,8 +173,7 @@ export function RefileSheet({
     const count = n === 1 ? t('pub.refile.count_one') : t('pub.refile.count').replace('{n}', num(locale, n));
 
     return (
-        <>
-            <Sheet title={t('pub.refile.title')} onClose={onClose} width={520}>
+        <Sheet title={t('pub.refile.title')} onClose={onClose} width={520}>
                 <div style={{ display: 'grid', gap: 14 }} data-testid="refile" data-refile-stage={stage.at}>
                     {stage.at === 'ask' && (
                         <>
@@ -232,8 +226,7 @@ export function RefileSheet({
                                         disabled={busyRow !== null}
                                         error={rowError[r.id]}
                                         last={i === stage.rows.length - 1}
-                                        onShare={() => void share(r)}
-                                        onQr={() => setQr(r)}
+                                        onSend={() => onSend(r, () => mark(r.id))}
                                         onRetry={() => void retry(r)}
                                     />
                                 ))}
@@ -280,22 +273,7 @@ export function RefileSheet({
                         </>
                     )}
                 </div>
-            </Sheet>
-            {qr && (
-                <QrSendSheet
-                    t={t}
-                    operatorId={operatorId}
-                    relayName={relayName}
-                    artifact={recipientArtifact(qr.id)}
-                    name={qr.label}
-                    onClose={() => {
-                        // Closing the code after showing it is the hand-over.
-                        mark(qr.id);
-                        setQr(null);
-                    }}
-                />
-            )}
-        </>
+        </Sheet>
     );
 }
 
@@ -307,8 +285,7 @@ function PersonLine({
     disabled,
     error,
     last,
-    onShare,
-    onQr,
+    onSend,
     onRetry,
 }: {
     t: T;
@@ -318,8 +295,7 @@ function PersonLine({
     disabled: boolean;
     error?: string;
     last: boolean;
-    onShare: () => void;
-    onQr: () => void;
+    onSend: () => void;
     onRetry: () => void;
 }) {
     return (
@@ -349,11 +325,8 @@ function PersonLine({
             </div>
             {row.state === 'ready' && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingInlineStart: 46 }}>
-                    <Button size="sm" variant={done ? 'secondary' : 'primary'} leading="share" disabled={disabled} onClick={onShare} dataButton="refile-share">
-                        {t('pub.refile.share')}
-                    </Button>
-                    <Button size="sm" variant="secondary" leading="qr" disabled={disabled} onClick={onQr} dataButton="refile-qr">
-                        {t('pub.refile.qr')}
+                    <Button size="sm" variant={done ? 'secondary' : 'primary'} leading="share" disabled={disabled} onClick={onSend} dataButton="refile-send">
+                        {t('pub.send.open')}
                     </Button>
                 </div>
             )}

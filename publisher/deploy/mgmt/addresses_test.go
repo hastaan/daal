@@ -224,6 +224,10 @@ func TestLocate_UnreachableWhenNothingAnswers(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), "E_RELAY_UNREACHABLE:") {
 		t.Fatalf("text %q", err.Error())
 	}
+	// Locate found nothing: no request was sent (wave 11 E2).
+	if !strings.HasPrefix(err.Error(), "E_RELAY_UNREACHABLE: sent=none: ") || !NothingSent(err) {
+		t.Fatalf("not marked as nothing sent: %q", err.Error())
+	}
 	for _, m := range []string{"i/o timeout", "connection refused", "dial tcp", "deadline exceeded"} {
 		if strings.Contains(err.Error(), m) {
 			t.Fatalf("text carries %q: %s", m, err)
@@ -249,6 +253,10 @@ func TestLocate_CallerNotAllowedWhenOnlyTheDataPortAnswers(t *testing.T) {
 	_, err := RotateCredentialsWithFW(context.Background(), &stubProvider{}, rec, priv, "1.2.3.4", "r2")
 	if !errors.Is(err, ErrCallerNotAllowed) || !strings.HasPrefix(err.Error(), "E_HELPER_IP_STALE:") {
 		t.Fatalf("err = %v", err)
+	}
+	// The locate phase: nothing was sent (wave 11 E2).
+	if !strings.HasPrefix(err.Error(), "E_HELPER_IP_STALE: sent=none: ") || !NothingSent(err) {
+		t.Fatalf("not marked as nothing sent: %q", err.Error())
 	}
 }
 
@@ -278,6 +286,10 @@ func TestLocate_SingleAddressUnreachableIsTyped(t *testing.T) {
 	_, err := RotateCredentialsWithFW(context.Background(), &stubProvider{}, rec, priv, "1.2.3.4", "r2")
 	if !errors.Is(err, ErrRelayUnreachable) {
 		t.Fatalf("err = %v", err)
+	}
+	// The call's own dial failed: no request was written (wave 11 E2).
+	if !NothingSent(err) || !strings.HasPrefix(err.Error(), "E_RELAY_UNREACHABLE: sent=none: ") {
+		t.Fatalf("not marked as nothing sent: %q", err.Error())
 	}
 }
 
@@ -432,6 +444,54 @@ func TestHealthWithFW_CanBindAddress(t *testing.T) {
 				t.Fatalf("CanBindAddress = %v, want unknown", *h.CanBindAddress)
 			case tc.want != nil && (h.CanBindAddress == nil || *h.CanBindAddress != *tc.want):
 				t.Fatalf("CanBindAddress = %v, want %v", h.CanBindAddress, *tc.want)
+			}
+			assertWindowBalanced(t, prov, 1)
+		})
+	}
+}
+
+// hangUp reads the request and then closes the connection without an
+// answer: the request reached the relay, which may have acted on it.
+func hangUp(w http.ResponseWriter, _ *http.Request) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		panic("no hijacker")
+	}
+	conn, _, err := hj.Hijack()
+	if err == nil {
+		_ = conn.Close()
+	}
+}
+
+// Wave 11 E2: a request that was written and never answered is never
+// "nothing sent", whether it was the first request of the window or one
+// after an answer.
+func TestReach_WrittenRequestIsNeverNothingSent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		health bool // /health answers; the rotation hangs up
+	}{{"the first request hangs up", false}, {"after an answer", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			quickLocate(t, noData)
+			pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+			port := freePort(t)
+			var h http.Handler = http.HandlerFunc(hangUp)
+			if tc.health {
+				mux, _ := capableBox(t, pub, map[string]http.HandlerFunc{"/rotate-credentials": hangUp})
+				h = mux
+			}
+			srv := startAddrBox(t, "127.0.0.1", port, h, nil)
+			rec := addrRec(testPin(t), port, "127.0.0.1", "")
+			prov := &stubProvider{}
+			_, err := RotateCredentialsWithFW(context.Background(), prov, rec, priv, "1.2.3.4", "r2")
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if srv.requests.Load() == 0 {
+				t.Fatal("the box saw no request")
+			}
+			if NothingSent(err) || strings.Contains(err.Error(), sentNone) {
+				t.Fatalf("a written request is marked as nothing sent: %v", err)
 			}
 			assertWindowBalanced(t, prov, 1)
 		})

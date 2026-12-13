@@ -98,7 +98,10 @@ const NEEDS_FILE_KEY = 'auto.verdict.all_need_new_file.do';
 
 /** What one way's row says, first match wins:
  *    in_use      the engine has it up and proved
- *    checking    the engine is proving it, or lost it and is retrying
+ *    checking    the engine is proving it
+ *    lost        the engine has it running and it stopped carrying:
+ *                "Reconnecting…", as Home says (wave 11: "Connecting…"
+ *                here while the engine only waited was not true)
  *    needs_file  refused until its file is imported again (needsNewFile)
  *    unsupported this build cannot dial the kind
  *    resting     in its cooldown now
@@ -108,6 +111,7 @@ const NEEDS_FILE_KEY = 'auto.verdict.all_need_new_file.do';
 export type WayState =
     | 'in_use'
     | 'checking'
+    | 'lost'
     | 'needs_file'
     | 'unsupported'
     | 'resting'
@@ -118,7 +122,8 @@ export type WayState =
 
 export function wayState(r: RouteDisplayRow, st: RowState, nowMs: number): WayState {
     if (st === 'connected') return 'in_use';
-    if (st === 'checking' || st === 'lost') return 'checking';
+    if (st === 'lost') return 'lost';
+    if (st === 'checking') return 'checking';
     if (r.needsNewFile === true) return 'needs_file';
     if (r.familyMaturity === 'unsupported') return 'unsupported';
     if (restingNow(r, nowMs)) return 'resting';
@@ -140,6 +145,7 @@ export function wayGlyph(s: WayState): Glyph {
         case 'ok':
             return 'ok';
         case 'checking':
+        case 'lost':
             return 'busy';
         case 'slow':
         case 'resting':
@@ -162,6 +168,8 @@ export function wayStateKey(s: WayState): string | undefined {
             return 'network.in_use';
         case 'checking':
             return 'conn.headline_connecting';
+        case 'lost':
+            return 'conn.headline_lost';
         case 'needs_file':
             return NEEDS_FILE_KEY;
         case 'unsupported':
@@ -223,6 +231,7 @@ export function maturityBadgeKey(r: Pick<RouteDisplayRow, 'familyMaturity'>): st
 export type FileState =
     | 'revoked'
     | 'checking'
+    | 'lost'
     | 'in_use'
     | 'works'
     | 'resting'
@@ -236,7 +245,8 @@ export type FileState =
 
 /** The one state of a file, as its card shows it:
  *    revoked      the sender took it back
- *    in_use       one of its ways is up (checking: being proved)
+ *    in_use       one of its ways is up (checking: being proved; lost:
+ *                 running and stopped carrying, "Reconnecting…")
  *    needs_file   no way is left once those refused until the file is
  *                 imported again (needsNewFile) are set aside, and there
  *                 is one such way: "Ask for a new file."
@@ -259,7 +269,7 @@ export function fileState(
     const mine = routes.find((r) => r.routeId === activeRouteId);
     if (mine) {
         const st = stateOf(mine.routeId);
-        return st === 'checking' || st === 'lost' ? 'checking' : 'in_use';
+        return st === 'lost' ? 'lost' : st === 'checking' ? 'checking' : 'in_use';
     }
     if (routes.length === 0) return 'none';
     const live = routes.filter((r) => r.needsNewFile !== true);
@@ -297,7 +307,7 @@ export function fileState(
 /** Where a file stands in the list: the one carrying traffic first,
  *  then the ones that work here, resting, untried, the rest. */
 export function fileOrder(s: FileState): number {
-    const order: FileState[] = ['in_use', 'checking', 'works', 'proven', 'resting', 'some_failed', 'untried', 'none', 'failing', 'needs_file', 'unsupported', 'revoked'];
+    const order: FileState[] = ['in_use', 'checking', 'lost', 'works', 'proven', 'resting', 'some_failed', 'untried', 'none', 'failing', 'needs_file', 'unsupported', 'revoked'];
     const i = order.indexOf(s);
     return i < 0 ? order.length : i;
 }
@@ -314,6 +324,7 @@ export function fileGlyph(s: FileState): Glyph {
         case 'works':
             return 'ok';
         case 'checking':
+        case 'lost':
             return 'busy';
         case 'resting':
         case 'some_failed':
@@ -338,6 +349,8 @@ export function fileBadge(s: FileState): { key: string; tone: Tone } | undefined
             return { key: 'files.state.revoked', tone: 'bad' };
         case 'checking':
             return { key: 'files.state.checking', tone: 'neutral' };
+        case 'lost':
+            return { key: 'conn.headline_lost', tone: 'warn' };
         case 'in_use':
             return { key: 'network.in_use', tone: 'good' };
         case 'works':

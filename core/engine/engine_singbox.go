@@ -288,7 +288,7 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	// The stall watch (stall.go) sees the instance's app connections.
 	// Appended BEFORE Start: the router reads its trackers without a
 	// lock once connections flow.
-	stall := newStallWatch(StallAfter, StallGap, s.Stub.SignalStall)
+	stall := newStallWatch(StallAfter, StallGap, s.Stub.SignalStallInfo)
 	inst.Router().AppendTracker(stallTracker{w: stall})
 	t0 := time.Now()
 	err = inst.Start()

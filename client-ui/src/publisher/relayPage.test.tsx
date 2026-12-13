@@ -14,6 +14,7 @@ import peopleSource from './PeopleSection.tsx?raw';
 import everyoneSource from './EveryoneFileSection.tsx?raw';
 import listSource from './RelayListPage.tsx?raw';
 import actionSource from './useAction.tsx?raw';
+import refileSource from './refile/RefileSheet.tsx?raw';
 import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { DensityProvider } from '../design/DensityProvider';
 import { PeopleSection, joinPeople, personState, personStateOf } from './PeopleSection';
@@ -358,6 +359,27 @@ describe('EveryoneFileSheet', () => {
         expect(done).not.toContain('onResendSbpx');
         expect(pageSource).toMatch(/onOpen: \(id, path, label\) => openSendFile\(/);
         expect(pageSource).toMatch(/const openSendFile = [\s\S]{0,120}setSendFor\(/);
+    });
+
+    it('the refile rows send through Daal\'s own sheet too, and tick only on a way that worked (wave 11 E1)', () => {
+        expect(pageSource).toMatch(/<RefileSheet[\s\S]{0,800}onSend=\{\(r, sent\) => openSendFile\(`refile\$\{r\.id\}`, r\.id, r\.path, r\.label, sent\)\}/);
+        expect(refileSource).not.toContain('shareInviteSbpx');
+        expect(refileSource).not.toContain('QrSendSheet');
+        // The send sheet hands its ways the tick, and forgets it on close.
+        expect(pageSource).toContain('personWays(sendFor, sendSent?.fn)');
+        expect(pageSource).toMatch(/setSendFor\(null\);\s*setSendSent\(null\);/);
+        // Each way ticks only when it worked; the code ticks when closed.
+        const ways = pageSource.slice(pageSource.indexOf('const personWays = '), pageSource.indexOf('const openSendFile = '));
+        expect(ways).toContain('void onResendSbpx(path, p.label).then(tick)');
+        expect(ways).toContain('void onCopyPerson(id).then(tick)');
+        expect(ways).toContain('void onSaveSbpx(path, p.label).then(tick)');
+        expect(ways).toContain('onShown: sent');
+        expect(ways).toMatch(/if \(ok\) sent\?\.\(\)/);
+        expect(pageSource).toMatch(/qrSend\.onShown\?\.\(\);\s*setQrSend\(null\);/);
+        for (const fn of ['onResendSbpx', 'onCopyPerson', 'onSaveSbpx']) {
+            const body = pageSource.slice(pageSource.indexOf(`const ${fn} = useCallback(`));
+            expect(body.slice(0, 900)).toContain('return r.ok;');
+        }
     });
 
     it('the address and rebuild sheets count the people listed now, not the row read before an add (wave 10 E2)', () => {

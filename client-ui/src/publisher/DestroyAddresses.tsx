@@ -192,7 +192,15 @@ export function keptWaitKey(waitOn: string): string {
     // (packseen). Not the `none` line: that names the costliest step.
     // `code`: everyone's file reaches the standby now in use; the switch code is the step (KEPT-CODE).
     // `everyone`: every person's file follows; the file for everyone must be replaced first (wave 10 E5).
-    if (waitOn === 'pack' || waitOn === 'github' || waitOn === 'refresh' || waitOn === 'code' || waitOn === 'everyone') {
+    // `everyone_made`: nobody on the list; the file for everyone already names the address in use (wave 11 E3).
+    if (
+        waitOn === 'pack' ||
+        waitOn === 'github' ||
+        waitOn === 'refresh' ||
+        waitOn === 'code' ||
+        waitOn === 'everyone' ||
+        waitOn === 'everyone_made'
+    ) {
         return `pub.relays.kept.wait.${waitOn}`;
     }
     // `made`: every file known already names the address in use; people

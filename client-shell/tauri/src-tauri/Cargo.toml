@@ -66,6 +66,21 @@ custom-protocol = ["tauri/custom-protocol"]
 # enabled in a non-debug build (see daal-wizard/src/keystore.rs).
 dev-no-keystore = ["daal-wizard/dev-no-keystore"]
 
+# Wave 11 (lane D): wry and tao patched for Android activity re-creation.
+# Each is an exact crates.io copy plus the hunks its PATCHES.md lists
+# (../vendor/<crate>/PATCHES.md); the changes are Android-only code.
+#   wry: an activity's OnDestroy ends only that activity's page (a relaunch
+#        Android 12+ cannot declare, such as a new wallpaper palette, left
+#        the page blank), and the UI thread never waits on a full channel.
+#   tao: stdout/stderr go to logcat once per process (each re-created
+#        activity leaked a thread and two fds).
+# The versions MUST match Cargo.lock. A tauri update that moves either one
+# makes cargo ignore the patch with only a "patch ... was not used"
+# warning, and both fixes are silently gone: re-vendor the new version.
+[patch.crates-io]
+wry = { path = "../vendor/wry-0.54.4" }
+tao = { path = "../vendor/tao-0.34.8" }
+
 # This crate is intentionally NOT in the workspace; building it pulls
 # in tauri-build / Vite / Node deps, which slow `cargo test -p bundle-rs`
 # significantly. Build it on its own with `cargo build --manifest-path

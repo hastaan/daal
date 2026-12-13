@@ -8,6 +8,7 @@ import {
     familyTags,
     fileBadge,
     fileGlyph,
+    fileOrder,
     fileState,
     healthTone,
     maturityBadgeKey,
@@ -93,7 +94,11 @@ describe('one way', () => {
         const r = route('a', 'naive', { measured: { grade: 'good', samples: 1, carried: 1, failed: 0 } });
         expect(wayState(r, 'connected', NOW)).toBe('in_use');
         expect(wayState(r, 'checking', NOW)).toBe('checking');
-        expect(wayState(r, 'lost', NOW)).toBe('checking');
+        // Running and stopped carrying: "Reconnecting…", as Home says,
+        // never "Connecting…" (wave 11, STANDBY-CODE-NO-KICK walk).
+        expect(wayState(r, 'lost', NOW)).toBe('lost');
+        expect(wayStateKey('lost')).toBe('conn.headline_lost');
+        expect(wayGlyph('lost')).toBe('busy');
         expect(wayState({ ...r, familyMaturity: 'unsupported' }, 'idle', NOW)).toBe('unsupported');
         expect(wayState({ ...r, inCooldown: true, cooldownUntilUnixMs: NOW + 1 }, 'idle', NOW)).toBe('resting');
         expect(wayState({ ...r, inCooldown: true, cooldownUntilUnixMs: NOW - 1 }, 'idle', NOW)).toBe('good');
@@ -110,7 +115,7 @@ describe('one way', () => {
         expect(wayGlyph('proven')).toBe('none');
     });
     it('every state has words in both languages', () => {
-        for (const s of ['in_use', 'checking', 'unsupported', 'resting', 'good', 'ok', 'slow', 'failing', 'untried', 'proven'] as const) {
+        for (const s of ['in_use', 'checking', 'lost', 'unsupported', 'resting', 'good', 'ok', 'slow', 'failing', 'untried', 'proven'] as const) {
             const k = wayStateKey(s)!;
             expect(EN[k], k).toBeTruthy();
             expect(FA[k], k).toBeTruthy();
@@ -149,6 +154,12 @@ describe('one file', () => {
     it('in use beats everything but a revoked file', () => {
         expect(fileState(file([good, fail]), 'f', idle, NOW)).toBe('in_use');
         expect(fileState(file([good]), 'g', () => 'checking', NOW)).toBe('checking');
+        // The way in use stopped carrying: the card says "Reconnecting…"
+        // (amber), as Home does, not "Connecting…".
+        expect(fileState(file([good]), 'g', () => 'lost', NOW)).toBe('lost');
+        expect(fileBadge('lost')).toEqual({ key: 'conn.headline_lost', tone: 'warn' });
+        expect(fileGlyph('lost')).toBe('busy');
+        expect(fileOrder('lost')).toBe(fileOrder('checking') + 1);
         expect(fileState(file([good], true), 'g', idle, NOW)).toBe('revoked');
     });
     it('works here only from a grade on this network', () => {
@@ -212,7 +223,7 @@ describe('one file', () => {
         expect(scoreTone(50, 'ok')).toBe('warn');
         expect(scoreTone(10, 'failing')).toBe('bad');
         // Green bars only beside a green dot (wave 9 review B-bars-1).
-        for (const s of ['needs_file', 'untried', 'none', 'unsupported', 'resting', 'slow', 'failing', 'checking'] as const) {
+        for (const s of ['needs_file', 'untried', 'none', 'unsupported', 'resting', 'slow', 'failing', 'checking', 'lost'] as const) {
             expect(scoreTone(100, s), s).toBe('neutral');
             expect(wayGlyph(s), s).not.toBe('ok');
         }
@@ -262,7 +273,7 @@ describe('one file', () => {
         for (const s of ['proven', 'untried', 'none'] as const) expect(fileGlyph(s)).toBe('none');
         expect(fileGlyph('failing')).toBe('bad');
         expect(fileBadge('none')).toBeUndefined();
-        for (const s of ['revoked', 'checking', 'in_use', 'works', 'resting', 'failing', 'some_failed', 'untried', 'unsupported', 'proven'] as const) {
+        for (const s of ['revoked', 'checking', 'lost', 'in_use', 'works', 'resting', 'failing', 'some_failed', 'untried', 'unsupported', 'proven'] as const) {
             const b = fileBadge(s)!;
             expect(EN[b.key], b.key).toBeTruthy();
             expect(FA[b.key], b.key).toBeTruthy();

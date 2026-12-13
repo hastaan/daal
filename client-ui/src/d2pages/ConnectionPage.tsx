@@ -41,6 +41,7 @@ import AutoFailure from '../components/connection/AutoFailure';
 import HandoffCard, { handoffShown } from '../components/connection/HandoffCard';
 import MeasuredDetails from '../components/connection/MeasuredDetails';
 import { anyMeasured, localDigits } from '../lib/measured';
+import { CARRY_START, carryReload, type CarryWatch } from '../lib/carryReload';
 import { checkAllRoutes, surveyLine, surveyRefusedKey, surveyRunning } from '../lib/routeSurvey';
 import type { SurveyReport } from '../lib/routeSurvey';
 import AddSheet from '../components/AddSheet';
@@ -152,6 +153,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // route list (and so its scores) again. `pressedSurvey` bridges a
     // press and the first poll that reports the check.
     const surveySeqRef = useRef<number | undefined>(undefined);
+    // The way that was up at the last poll: a new one up means a connect
+    // carried, and the way list's history moved (lib/carryReload.ts).
+    const carryRef = useRef<CarryWatch>(CARRY_START);
     const [pressedSurvey, setPressedSurvey] = useState<SurveyReport | null | 'pending'>(null);
     // The route the person chose by hand (null = Automatic, the
     // default). Remembered across launches (lib/autoConnect.ts).
@@ -208,7 +212,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 const surveyed = seq !== undefined && surveySeqRef.current !== undefined && seq !== surveySeqRef.current;
                 surveySeqRef.current = seq;
                 if (c.survey?.trigger === 'user') setPressedSurvey(null);
-                void readRoutes(c.routeCountHint, surveyed);
+                const carry = carryReload(carryRef.current, c);
+                carryRef.current = carry.next;
+                void readRoutes(c.routeCountHint, surveyed || carry.reload);
                 // Clear optimistic flag as soon as the polled state
                 // agrees with what the user asked for, so the UI
                 // converges to the truth.
@@ -245,8 +251,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // Reads the route list when there is a reason to: never read yet,
     // the engine's own count moved, it could not be read last time (not
     // more often than ROUTES_RETRY_MS), or `force` (a file was just
-    // added). Not on every poll: the list changes only when the person
-    // adds or removes something.
+    // added, a survey ended, or a connect carried: lib/carryReload.ts).
+    // Not on every poll: the list's rows change when the person adds or
+    // removes something, and their history when a try carries.
     const readRoutes = async (hint: number | undefined, force: boolean) => {
         const last = routesReadRef.current;
         const now = Date.now();

@@ -126,6 +126,10 @@ pub const E_SECRET_MISSING: &str = "E_SECRET_MISSING";
 pub const E_HELPER_IP_MISSING: &str = "E_HELPER_IP_MISSING";
 /// The box was unreachable in a way consistent with a stale
 /// firewall allowlist entry for the publisher's IP.
+///
+/// Like `E_RELAY_UNREACHABLE` and `E_RELAY_STARTING`, it may be followed
+/// by [`SENT_NONE`] (`E_HELPER_IP_STALE: sent=none: ...`) when the helper
+/// proved it sent the relay no request in that firewall window.
 pub const E_HELPER_IP_STALE: &str = "E_HELPER_IP_STALE";
 /// The relay answered, but its `daal-relay-mgmt` binary is older than
 /// the operation we asked for, so the operation was NOT performed.
@@ -291,6 +295,13 @@ pub const E_RELAY_USER_IN_LIST: &str = "E_RELAY_USER_IN_LIST";
 /// the relay (`r<n>`, n >= 1).
 pub const E_RELAY_USER_INVALID: &str = "E_RELAY_USER_INVALID";
 
+/// Follows a relay-reach code when the Go helper sent the relay no
+/// request in that firewall window (`mgmt.NothingSent`, wave 11 E2): the
+/// relay cannot have acted on anything the window asked. Only the
+/// disguise sheet reads it; a verb with more than one window (an address
+/// move, a rebuild) may have changed things in an earlier one.
+pub const SENT_NONE: &str = "sent=none";
+
 /// Build a [`WizardError::Coded`] from a code constant and a tail.
 pub(crate) fn coded(code: &str, tail: impl std::fmt::Display) -> WizardError {
     WizardError::Coded(format!("{code}: {tail}"))
@@ -411,6 +422,20 @@ pub(crate) fn relay_reach_code(stderr: &str) -> Option<&'static str> {
         .map(|(_, c)| c)
 }
 
+/// Did the helper mark the reach code [`relay_reach_code`] picked as
+/// "nothing sent"? True only when the FIRST `"{code}:"` in the text is
+/// followed, after optional spaces, by `"sent=none:"`. A marker after a
+/// different code, or later in the text, is not promoted.
+pub(crate) fn relay_reach_unsent(stderr: &str, code: &str) -> bool {
+    let head = format!("{code}:");
+    match stderr.find(&head) {
+        Some(i) => stderr[i + head.len()..]
+            .trim_start_matches(' ')
+            .starts_with(&format!("{SENT_NONE}:")),
+        None => false,
+    }
+}
+
 /// A timeout and nothing else to go on. Since F19 a timeout alone is
 /// never read as the operator's network address: a dead relay address
 /// times out exactly the same way.
@@ -431,6 +456,11 @@ pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
 pub(crate) fn map_deploy_err(e: crate::cli_bridge::BridgeError) -> WizardError {
     let text = e.to_string();
     if let Some(code) = relay_reach_code(&text) {
+        // The helper's "nothing sent" moves up next to the code, so the
+        // app reads it at the start (failureText.nothingSent).
+        if relay_reach_unsent(&text, code) {
+            return coded(code, format!("{SENT_NONE}: {text}"));
+        }
         return coded(code, text);
     }
     if looks_like_bare_timeout(&text) {
@@ -739,7 +769,9 @@ pub struct KeptAddressSummary {
     /// (`recipient_book::standby_kept_word`). Not safe either. `made`: the
     /// same, except that every known file already names the current
     /// address (nobody needs a new file or the code); people may not have
-    /// opened theirs yet. Not safe either.
+    /// opened theirs yet. Not safe either. `everyone_made` (wave 11 E3):
+    /// no live person, and the file for everyone is out and names the
+    /// current address (its old copies stopped working). Not safe either.
     pub wait_on: String,
     /// A give-back of this address was tried and failed (`kept` keeps
     /// its reason). The card shows the failed line for it.
@@ -2810,7 +2842,7 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
     let rec = now_read.as_ref().map(|n| n.row.operator_record_json.clone());
     // KEPT-CODE (wave 9 C1; wave 10 E5): read once per card, only when a
     // switch left an address. It changes the word only ("code",
-    // "everyone" or "made"), never `safe_to_release`.
+    // "everyone", "made" or "everyone_made"), never `safe_to_release`.
     let kept_word = if kept.iter().any(|k| k.kept == "standby_switch") {
         rec.as_deref().and_then(|r| {
             let server = crate::recipient_book::relay_now_for_files(r).server;
@@ -9163,6 +9195,42 @@ mod tests {
         assert!(e.contains(E_RELAY_STARTING) && !e.contains(E_HELPER_IP_STALE), "{e}");
         let e = code(map_deploy_err(fail(text)));
         assert!(e.contains(E_RELAY_STARTING) && !e.contains(E_HELPER_IP_STALE), "{e}");
+    }
+
+    /// Wave 11 E2: a reach code the helper marked "nothing sent" keeps
+    /// the mark right after the code, for every reach code, through the
+    /// rotation mapper too. Without the mark, or with it after another
+    /// code, nothing is promoted.
+    #[test]
+    fn relay_reach_sent_none_moves_up_next_to_the_code() {
+        let fail = |s: &str| crate::cli_bridge::BridgeError::SubprocessFailed { rc: 1, stderr: s.into() };
+        let text = |e: &WizardError| match e {
+            WizardError::Coded(s) => s.clone(),
+            other => panic!("not coded: {other:?}"),
+        };
+        for c in [E_HELPER_IP_STALE, E_RELAY_STARTING, E_RELAY_UNREACHABLE] {
+            let stderr = format!("rotate-tls: {c}: sent=none: the relay did not take the call");
+            let e = map_rotation_err(fail(&stderr));
+            let s = text(&e);
+            assert!(s.starts_with(&format!("{c}: sent=none: ")), "{s}");
+            assert_eq!(coded_word(&e).as_deref(), Some(c));
+            let e = map_deploy_err(fail(&stderr));
+            assert!(text(&e).starts_with(&format!("{c}: sent=none: ")), "{e:?}");
+            // Without the mark: no prefix.
+            let e = map_deploy_err(fail(&format!("rotate-tls: {c}: the relay did not take the call")));
+            let s = text(&e);
+            assert!(s.starts_with(&format!("{c}: ")) && !s.contains(SENT_NONE), "{s}");
+        }
+        // The mark after a different (later) code is not promoted.
+        let e = map_deploy_err(fail(
+            "x: E_HELPER_IP_STALE: a: E_RELAY_STARTING: sent=none: b",
+        ));
+        let s = text(&e);
+        assert!(s.starts_with("E_HELPER_IP_STALE: ") && !s.starts_with("E_HELPER_IP_STALE: sent=none"), "{s}");
+        // Nor a mark somewhere later after the same code.
+        assert!(!relay_reach_unsent("E_HELPER_IP_STALE: a sent=none: b", E_HELPER_IP_STALE));
+        assert!(relay_reach_unsent("E_HELPER_IP_STALE:  sent=none: b", E_HELPER_IP_STALE));
+        assert!(!relay_reach_unsent("nothing", E_HELPER_IP_STALE));
     }
 
     #[test]

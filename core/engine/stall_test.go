@@ -7,8 +7,25 @@ import (
 )
 
 func countingWatch(after, gap time.Duration) (*stallWatch, *atomic.Int32) {
+	w, n, _ := recordingWatch(after, gap)
+	return w, n
+}
+
+// recordingWatch counts the fires and keeps whether the latest one was
+// fresh.
+func recordingWatch(after, gap time.Duration) (*stallWatch, *atomic.Int32, *atomic.Bool) {
 	var n atomic.Int32
-	return newStallWatch(after, gap, func() { n.Add(1) }), &n
+	var fresh atomic.Bool
+	return newStallWatch(after, gap, func(st Stall) { fresh.Store(st.Fresh); n.Add(1) }), &n, &fresh
+}
+
+// waitFires waits up to d for at least want fires.
+func waitFires(n *atomic.Int32, want int32, d time.Duration) int32 {
+	deadline := time.Now().Add(d)
+	for n.Load() < want && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	return n.Load()
 }
 
 // An app that sent and got nothing back: one stall, after `after`.
@@ -109,7 +126,8 @@ func TestStallWatch_IdleHoldsNoTimer(t *testing.T) {
 	}
 }
 
-// The Stub's signal: never blocks, at most one waits, drained on demand.
+// The Stub's signal: never blocks, at most one waits (the latest),
+// drained on demand.
 func TestStub_StallSignal(t *testing.T) {
 	s := NewStub()
 	var sn StallNotifier = s
@@ -117,7 +135,10 @@ func TestStub_StallSignal(t *testing.T) {
 	s.SignalStall()
 	s.SignalStall() // does not block
 	select {
-	case <-ch:
+	case st := <-ch:
+		if st.Fresh {
+			t.Fatal("SignalStall sent a fresh stall")
+		}
 	default:
 		t.Fatal("no signal waiting")
 	}
@@ -126,12 +147,174 @@ func TestStub_StallSignal(t *testing.T) {
 		t.Fatal("two signals were queued; one says the same")
 	default:
 	}
+	// A newer signal replaces the one waiting.
+	s.SignalStall()
+	s.SignalStallInfo(Stall{Fresh: true})
+	select {
+	case st := <-ch:
+		if !st.Fresh {
+			t.Fatal("the waiting signal was not replaced by the newer fresh one")
+		}
+	default:
+		t.Fatal("no signal waiting")
+	}
+	select {
+	case <-ch:
+		t.Fatal("two signals were queued")
+	default:
+	}
 	s.SignalStall()
 	s.DrainStalls()
 	select {
 	case <-ch:
 		t.Fatal("DrainStalls left a signal")
 	default:
+	}
+}
+
+// Opens after the latest passing proof and after the latest answer,
+// none answered: the stall is fresh.
+func TestStallWatch_FreshAfterTheProof(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, time.Hour)
+	defer w.close()
+	w.provedUpTo(w.proofMark())
+	w.answered()
+	w.open()
+	w.open()
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("fired %d times, want 1", got)
+	}
+	if !fresh.Load() {
+		t.Fatal("a silence after the proof was not fresh")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := n.Load(); got != 1 {
+		t.Fatalf("fired %d times, want 1", got)
+	}
+}
+
+// A proof that started after the opens vouches for them; new opens
+// after it, unanswered, make the next stall fresh.
+func TestStallWatch_ProofDuringTheSilenceVouches(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, 30*time.Millisecond)
+	defer w.close()
+	w.open()
+	w.open()
+	w.provedUpTo(w.proofMark())
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("fired %d times, want 1", got)
+	}
+	if fresh.Load() {
+		t.Fatal("a silence a passing proof covered was fresh")
+	}
+	w.open()
+	w.open()
+	if got := waitFires(n, 2, time.Second); got != 2 {
+		t.Fatalf("fired %d times, want 2", got)
+	}
+	if !fresh.Load() {
+		t.Fatal("new opens after the proof, unanswered, were not fresh")
+	}
+}
+
+// What was opened while a proof ran is not vouched for by it: the mark
+// is taken when the proof starts.
+func TestStallWatch_OpensDuringTheProofAreNotVouched(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, time.Hour)
+	defer w.close()
+	mark := w.proofMark()
+	w.open()
+	w.open()
+	w.provedUpTo(mark)
+	w.provedUpTo(0) // never backwards
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("fired %d times, want 1", got)
+	}
+	if !fresh.Load() {
+		t.Fatal("opens made while the proof ran were counted as vouched for")
+	}
+}
+
+// Something came back between the opens: not fresh.
+func TestStallWatch_AnswerResetsTheOpens(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, time.Hour)
+	defer w.close()
+	w.open()
+	w.answered()
+	w.open()
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("fired %d times, want 1", got)
+	}
+	if fresh.Load() {
+		t.Fatal("one unanswered open after an answer was fresh")
+	}
+}
+
+// A false stall's gap does not delay a fresh one; a second fresh one
+// inside the gap waits.
+func TestStallWatch_FreshNotDelayedByAFalseStallsGap(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, 500*time.Millisecond)
+	defer w.close()
+	w.request()
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("first stall: fired %d", got)
+	}
+	if fresh.Load() {
+		t.Fatal("a request alone made a fresh stall")
+	}
+	start := time.Now()
+	w.open()
+	w.open()
+	if got := waitFires(n, 2, time.Second); got != 2 {
+		t.Fatalf("fired %d times, want 2", got)
+	}
+	if took := time.Since(start); took > 300*time.Millisecond {
+		t.Fatalf("the fresh stall waited %v: the false stall's gap delayed it", took)
+	}
+	if !fresh.Load() {
+		t.Fatal("the second stall was not fresh")
+	}
+	w.open()
+	w.open()
+	time.Sleep(150 * time.Millisecond)
+	if got := n.Load(); got != 2 {
+		t.Fatalf("a second fresh stall fired inside the gap (%d fires)", got)
+	}
+}
+
+// A silence that turns fresh while a false stall's gap runs fires when
+// it does, not at the gap's end.
+func TestStallWatch_TurnsFreshInsideTheGap(t *testing.T) {
+	w, n, fresh := recordingWatch(20*time.Millisecond, time.Hour)
+	defer w.close()
+	w.request()
+	if got := waitFires(n, 1, time.Second); got != 1 {
+		t.Fatalf("first stall: fired %d", got)
+	}
+	w.open() // one open: not yet fresh, and inside the gap
+	time.Sleep(50 * time.Millisecond)
+	if n.Load() != 1 {
+		t.Fatal("a stall that is not fresh fired inside the gap")
+	}
+	w.open()
+	if got := waitFires(n, 2, time.Second); got != 2 || !fresh.Load() {
+		t.Fatalf("fired %d (fresh=%v), want a second, fresh stall", got, fresh.Load())
+	}
+}
+
+// Answers and proofs alone: no timer, no fire.
+func TestStallWatch_IdleNeverFires(t *testing.T) {
+	w, n, _ := recordingWatch(10*time.Millisecond, time.Hour)
+	defer w.close()
+	w.answered()
+	w.provedUpTo(w.proofMark())
+	w.answered()
+	if w.hasTimer() {
+		t.Fatal("an idle watch holds a timer")
+	}
+	time.Sleep(40 * time.Millisecond)
+	if n.Load() != 0 {
+		t.Fatal("an idle watch fired")
 	}
 }
 

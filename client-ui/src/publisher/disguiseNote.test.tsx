@@ -2,7 +2,7 @@
 // opens (review REV2-9): the switch can be turned off on the same page,
 // and the sheet must not then say people pick the new disguise up from
 // the note. The relay page mounted against a mocked shell.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { all, byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
 import { createRig } from '../test/rig';
@@ -23,12 +23,25 @@ const tEn = (k: string) => EN[k] ?? `MISSING:${k}`;
 const noop = () => {};
 
 let rig: Rig;
+// The WebView's localStorage (lib/disguiseMaybeSent.ts keeps a mark per
+// relay there). Set directly, not with vi.stubGlobal: some tests below
+// unstub their fetch with vi.unstubAllGlobals.
+const stored = new Map<string, string>();
 beforeAll(() => {
     rig = createRig();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => void stored.set(k, v),
+        removeItem: (k: string) => void stored.delete(k),
+    };
+});
+afterAll(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
 });
 afterEach(async () => {
     await rig.unmountAll();
     answer.fn = () => new Promise(() => {});
+    stored.clear();
 });
 
 const OP = {
@@ -344,8 +357,8 @@ describe('the disguise result (CALM-TEXT)', () => {
 
 describe('the disguise sheets, second pass (CALM-TEXT 2)', () => {
     let nextId = 20;
-    async function press(rotate: () => Promise<unknown>, opts: { mirrors?: string[]; people?: unknown[] } = {}) {
-        const id = nextId++;
+    async function press(rotate: () => Promise<unknown>, opts: { mirrors?: string[]; people?: unknown[]; id?: number } = {}) {
+        const id = opts.id ?? nextId++;
         answer.fn = (cmd) => {
             switch (cmd) {
                 case 'wizard_list_operators':
@@ -399,6 +412,138 @@ describe('the disguise sheets, second pass (CALM-TEXT 2)', () => {
         const details = byAttr(c, 'data-button', 'rotate-tls-error-details')!.parentNode!;
         expect(details.textContent).toContain('the relay closed the connection: disk');
         expect(visible(c)).not.toContain('the relay closed the connection: disk');
+    });
+
+    // Wave 11 E2: the helper's "nothing sent" (a locate-phase reach
+    // error) is the truth, not the hedge. The IP lookup the repair card
+    // makes is answered "offline" here.
+    const STALE_UNSENT =
+        'E_HELPER_IP_STALE: sent=none: daal-deploy failed: rc=1 stderr=rotate-tls: E_HELPER_IP_STALE: sent=none: the relay answers people but not on its management port';
+    async function pressOffline(rotate: () => Promise<unknown>) {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            return await press(rotate);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    }
+
+    it('a failed press that sent nothing: "not changed", then the code\'s own sentence; never "may have changed" (wave 11 E2)', async () => {
+        const c = await pressOffline(() => Promise.reject(STALE_UNSENT));
+        expect(visible(byAttr(c, 'data-testid', 'rotate-tls-unchanged')!)).toBe(EN['pub.danger.rotate_tls.unchanged']);
+        expect(byAttr(c, 'data-testid', 'rotate-tls-failed')).toBeNull();
+        expect(visible(byAttr(c, 'data-testid', 'failure-line')!)).toBe(EN['pub.helper_ip.stale']);
+        expect(visible(c)).not.toContain(EN['pub.danger.rotate_tls.failed']);
+    });
+
+    it('a plain E_HELPER_IP_STALE (a request may have gone out) keeps the hedge (wave 11 E2)', async () => {
+        const c = await pressOffline(() =>
+            Promise.reject('E_HELPER_IP_STALE: daal-deploy failed: rc=1 stderr=rotate-tls: E_HELPER_IP_STALE: the relay answers people but not on its management port'),
+        );
+        expect(byAttr(c, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+        expect(visible(byAttr(c, 'data-testid', 'rotate-tls-failed')!)).toBe(EN['pub.danger.rotate_tls.failed']);
+    });
+
+    it('after a press that may have gone out, a later press that sent nothing does not say "not changed" (wave 11 E2)', async () => {
+        let n = 0;
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            const c = await press(() => Promise.reject(n++ === 0 ? 'the relay closed the connection' : STALE_UNSENT));
+            expect(byAttr(c, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+            await rig.click(byAttr(c, 'data-button', 'rotate-tls-go')!);
+            await rig.settle(8);
+            expect(n).toBe(2);
+            expect(byAttr(c, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+            expect(byAttr(c, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('the mark of a press that may have gone out outlives the page: after leaving and coming back, a press that sent nothing keeps the hedge (wave 11 repair)', async () => {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            const id = nextId++;
+            const first = await press(() => Promise.reject('the relay closed the connection'), { id });
+            expect(byAttr(first, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+            await rig.unmountAll();
+            const again = await press(() => Promise.reject(STALE_UNSENT), { id });
+            expect(byAttr(again, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+            expect(byAttr(again, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+            // Another relay is not affected by that mark.
+            await rig.unmountAll();
+            const other = await press(() => Promise.reject(STALE_UNSENT));
+            expect(byAttr(other, 'data-testid', 'rotate-tls-unchanged')).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('a press that worked clears the mark: a later press that sent nothing says "not changed" (wave 11 repair)', async () => {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            const id = nextId++;
+            await press(() => Promise.reject('the relay closed the connection'), { id });
+            await rig.unmountAll();
+            await press(() => Promise.resolve(DONE), { id });
+            await rig.unmountAll();
+            const c = await press(() => Promise.reject(STALE_UNSENT), { id });
+            expect(byAttr(c, 'data-testid', 'rotate-tls-unchanged')).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('a press whose answer never came (app gone mid-press) leaves the mark: the next press that sent nothing keeps the hedge (wave 11 repair 2)', async () => {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            const id = nextId++;
+            // The press goes out and nothing ever comes back; the page goes.
+            await press(() => new Promise(() => {}), { id });
+            await rig.unmountAll();
+            const c = await press(() => Promise.reject(STALE_UNSENT), { id });
+            expect(byAttr(c, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+            expect(byAttr(c, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('a press that sent nothing on an unmarked relay leaves it unmarked: the next one still says "not changed" (wave 11 repair 2)', async () => {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        try {
+            const id = nextId++;
+            const first = await press(() => Promise.reject(STALE_UNSENT), { id });
+            expect(byAttr(first, 'data-testid', 'rotate-tls-unchanged')).not.toBeNull();
+            await rig.unmountAll();
+            const again = await press(() => Promise.reject(STALE_UNSENT), { id });
+            expect(byAttr(again, 'data-testid', 'rotate-tls-unchanged')).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('storage that refuses the mark or cannot be parsed keeps the hedge (wave 11 repair 2)', async () => {
+        vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+        const ls = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+        const setItem = ls.setItem;
+        try {
+            ls.setItem = () => {
+                throw new Error('QuotaExceededError');
+            };
+            const refused = await press(() => Promise.reject(STALE_UNSENT));
+            expect(byAttr(refused, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+            expect(byAttr(refused, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+            ls.setItem = setItem;
+            await rig.unmountAll();
+            stored.set('daal.d2.pub.disguise_maybe_sent.v1', '{not json');
+            const corrupt = await press(() => Promise.reject(STALE_UNSENT));
+            expect(byAttr(corrupt, 'data-testid', 'rotate-tls-unchanged')).toBeNull();
+            expect(byAttr(corrupt, 'data-testid', 'rotate-tls-failed')).not.toBeNull();
+        } finally {
+            ls.setItem = setItem;
+            vi.unstubAllGlobals();
+        }
     });
 
     it('a failed press the relay refused: its own sentence alone (L2)', async () => {

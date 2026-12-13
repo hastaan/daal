@@ -130,11 +130,28 @@ const torAttemptTimeout = 90 * time.Second
 func (s *singBox) Prove(ctx context.Context, cfg ProofConfig) ProofResult {
 	s.mu.Lock()
 	sub := proofSubject{inst: s.instance, kind: s.kind, twin: s.twin}
+	stall := s.stall
 	s.mu.Unlock()
 	if sub.inst == nil {
 		return ProofResult{Err: ErrNotRunning, Observation: diagnostics.Observation{Message: ErrNotRunning.Error()}}
 	}
-	return sub.prove(ctx, cfg)
+	var mark uint64
+	if stall != nil {
+		mark = stall.proofMark()
+	}
+	res := sub.prove(ctx, cfg)
+	if res.OK && stall != nil {
+		// The relay answered after everything the apps had opened when
+		// this proof started: that silence is vouched for, and only a
+		// new one makes a fresh stall (stall.go, FRESH OR NOT). Only
+		// for the instance proved: a restart since made a new watch.
+		s.mu.Lock()
+		if s.instance == sub.inst && s.stall == stall {
+			stall.provedUpTo(mark)
+		}
+		s.mu.Unlock()
+	}
+	return res
 }
 
 // proofSubject is what a proof is made of: the instance, what its

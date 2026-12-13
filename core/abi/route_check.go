@@ -812,7 +812,9 @@ func autoFallsOverFor(cat diagnostics.Category) bool {
 // instance says the apps' traffic has stopped coming back
 // (engine.StallNotifier, engine/stall.go — a passive signal: nothing is
 // sent for it, and a route that is already failed keeps its own
-// RecheckInterval). When a check fails with a
+// RecheckInterval). Stalls after false ones are held back (stallHold),
+// except a fresh one: a silence no passing check has covered is checked
+// through the hold. When a check fails with a
 // category that autoFallsOverFor, and the automatic connect is in
 // charge, it checks once more after autoConfirmAfter; a second failure
 // in a row calls autoFallOver, which tries the other routes. After a
@@ -830,7 +832,7 @@ func (c *Core) startLivenessLocked() {
 	c.check.cancelLive, c.check.kick = cancel, kick
 	c.check.mu.Unlock()
 	cfg := c.proofCfg
-	var stall <-chan struct{}
+	var stall <-chan engine.Stall
 	if sn, ok := c.driver.(engine.StallNotifier); ok {
 		stall = sn.Stalls()
 	}
@@ -848,10 +850,12 @@ func (c *Core) startLivenessLocked() {
 		// failedInARow / slowInARow: consecutive failed, and consecutive
 		// slow, checks seen by THIS loop.
 		failedInARow, slowInARow := 0, 0
-		// hold: stalls are not acted on before this (stallHoldAfter).
+		// hold: when stalls are not acted on (stallHold).
 		var hold stallHold
 		for {
-			fromStall := false
+			// fromStall / fromFresh: this check was started by a stall,
+			// and by a fresh one (engine.Stall).
+			fromStall, fromFresh := false, false
 			wait := cfg.LivenessInterval
 			if st, cat := c.check.get(); st == RouteCheckFailed {
 				wait = cfg.RecheckInterval
@@ -869,18 +873,19 @@ func (c *Core) startLivenessLocked() {
 				case <-kick:
 					t.Stop()
 					break waiting
-				case <-stall:
+				case sig := <-stall:
 					if st, _ := c.check.get(); st != RouteCheckOK && st != RouteCheckDegraded {
 						// Failed (or not yet proved): the route's own
 						// cadence already applies.
 						continue
 					}
-					if !hold.ready(time.Now(), cfg.LivenessInterval) {
+					if !hold.ready(time.Now(), sig.Fresh, cfg.LivenessInterval) {
+						engine.LogInfo(fmt.Sprintf("liveness stall held fresh=%t", sig.Fresh))
 						continue
 					}
 					t.Stop()
-					fromStall = true
-					engine.LogInfo("liveness check now reason=stalled")
+					fromStall, fromFresh = true, sig.Fresh
+					engine.LogInfo(fmt.Sprintf("liveness check now reason=stalled fresh=%t", sig.Fresh))
 					break waiting
 				case <-t.C:
 					break waiting
@@ -894,9 +899,9 @@ func (c *Core) startLivenessLocked() {
 				continue
 			}
 			if fromStall {
-				hold.after(time.Now(), res.State != RouteCheckFailed, cfg.LivenessInterval, cfg.LivenessJitter)
+				hold.after(time.Now(), res.State != RouteCheckFailed, fromFresh, cfg.LivenessInterval, cfg.LivenessJitter)
 			} else {
-				hold.afterOther(time.Now(), res.State != RouteCheckFailed, cfg.LivenessJitter)
+				hold.afterOther(time.Now(), res.State != RouteCheckFailed, cfg.LivenessInterval, cfg.LivenessJitter)
 			}
 			if res.State != RouteCheckFailed {
 				failedInARow = 0
@@ -943,33 +948,70 @@ func (c *Core) startLivenessLocked() {
 // phone is on — three times the traffic LivenessInterval was set for,
 // at an even beat. So after each stall-started check that passes, the
 // stalls are held back for a jittered while that doubles from StallGap
-// up to LivenessInterval (and a passing check the timer started holds
-// them back for that while too: afterOther); a check that FAILS clears the
-// hold (the signal was right), and so do stalls that stopped for longer
-// than LivenessInterval (whatever caused them has gone). A new route
-// starts a new loop and a new hold. The relay that dies behind a false
-// stall is still noticed at the next stall past the hold — never later
-// than the timer would have noticed it.
+// up to LivenessInterval, and a passing check the timer started holds
+// them back for that while too (afterOther).
+//
+// A pass vouches only for the silence it ran in (wave 11,
+// GIVEBACK-STALL-MISSED: a hold renewed by every passing timer check
+// kept a relay whose address was given back unseen for 3 min 20 s):
+//   - A fresh stall (engine.Stall: connections or DNS queries opened
+//     after the latest passing proof started, none answered) is checked
+//     through the hold, at most once per stallFreshHold after a fresh
+//     check passed.
+//   - The timer's renewals end one LivenessInterval after the hold the
+//     last false stall set (stallUntil): false stalls that stopped
+//     clear the hold, as they always should have.
+//   - A check that FAILS clears everything (the signal was right).
+//
+// A new route starts a new loop and a new hold. A relay that dies
+// behind a stall that is not fresh is still noticed at the next stall
+// past the hold — never later than the timer would have noticed it.
 type stallHold struct {
-	until   time.Time
-	backoff time.Duration
+	// until: stalls that are not fresh wait for this.
+	until time.Time
+	// stallUntil: the end of the hold the latest false (not fresh)
+	// stall set; the timer's renewals stop one interval after it.
+	stallUntil time.Time
+	// freshUntil: fresh stalls wait for this.
+	freshUntil time.Time
+	backoff    time.Duration
+}
+
+// stallFreshHold: how long a fresh stall waits after a fresh stall's
+// check passed (±jitter). An idle phone with an app retrying a host the
+// relay cannot reach costs at most one check per this long.
+const stallFreshHold = 2 * engine.StallGap
+
+// expire clears the hold of false stalls that stopped: the latest one's
+// hold ended more than an interval ago.
+func (h *stallHold) expire(now time.Time, interval time.Duration) {
+	if !h.stallUntil.IsZero() && interval > 0 && now.Sub(h.stallUntil) > interval {
+		h.until, h.stallUntil, h.backoff = time.Time{}, time.Time{}, 0
+	}
 }
 
 // ready: may a stall that arrives now start a check?
-func (h *stallHold) ready(now time.Time, interval time.Duration) bool {
-	if now.Before(h.until) {
-		return false
+func (h *stallHold) ready(now time.Time, fresh bool, interval time.Duration) bool {
+	h.expire(now, interval)
+	if fresh {
+		return !now.Before(h.freshUntil)
 	}
-	if !h.until.IsZero() && now.Sub(h.until) > interval {
-		*h = stallHold{}
-	}
-	return true
+	return !now.Before(h.until)
 }
 
 // after records how a stall-started check went.
-func (h *stallHold) after(now time.Time, passed bool, interval time.Duration, jitter float64) {
+func (h *stallHold) after(now time.Time, passed, fresh bool, interval time.Duration, jitter float64) {
 	if !passed {
 		*h = stallHold{}
+		return
+	}
+	if fresh {
+		// A fresh stall that was false: the next fresh one waits a
+		// while. The back-off of the false stalls is not grown by it
+		// (it is not the same app's repeat), but a running one holds
+		// from now like a timer check's.
+		h.freshUntil = now.Add(jittered(stallFreshHold, jitter))
+		h.afterOther(now, true, interval, jitter)
 		return
 	}
 	h.backoff = max(2*h.backoff, engine.StallGap)
@@ -977,6 +1019,7 @@ func (h *stallHold) after(now time.Time, passed bool, interval time.Duration, ji
 		h.backoff = min(h.backoff, interval)
 	}
 	h.until = now.Add(jittered(h.backoff, jitter))
+	h.stallUntil = h.until
 }
 
 // afterOther records a check the timer or a kick started. Once false
@@ -985,12 +1028,14 @@ func (h *stallHold) after(now time.Time, passed bool, interval time.Duration, ji
 // timer's own check is the one a false stall would repeat moments later
 // (review repair-D1, about 1.4x the interval's traffic otherwise). With
 // no back-off yet nothing changes, so the first stall after a passing
-// timer check still checks at once. A failing check clears the hold.
-func (h *stallHold) afterOther(now time.Time, passed bool, jitter float64) {
+// timer check still checks at once. The renewals end once the false
+// stalls have stopped (expire). A failing check clears the hold.
+func (h *stallHold) afterOther(now time.Time, passed bool, interval time.Duration, jitter float64) {
 	if !passed {
 		*h = stallHold{}
 		return
 	}
+	h.expire(now, interval)
 	if h.backoff <= 0 {
 		return
 	}

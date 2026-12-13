@@ -751,6 +751,15 @@ A route is connected only once it has carried one real round trip
       2 s, 30 s by default); the liveness check also runs at once when
       the tunnel's instance sees the apps' traffic stop coming back
       (`liveness check now reason=stalled`; no probing of its own).
+      (Wave 11.) The apps' DNS queries through the tunnel (UDP port 53
+      to the active outbound) count as traffic too. A stall is `fresh`
+      when connections or queries opened after the latest passing check
+      started got nothing back; a fresh stall is checked through the
+      hold that earlier false stalls set, at most once per ~2 min after
+      a fresh one passed, and the timer's checks stop renewing that hold
+      one liveness interval after the last false stall. Logs:
+      `liveness check now reason=stalled fresh=true|false`,
+      `liveness stall held fresh=true|false`.
   - **Measurement** (added 2026-11-19; `core/netmem/measure.go`). Per
     (network, route), inside `route_memory`: `setup_ms` (smoothed: each
     sample moves it three tenths of the way; rounded to 10 ms),
@@ -1652,7 +1661,7 @@ Added after that pass (append-only, no existing signature changed):
 | `engine_field_probe_seal` | `(const char *opts_json, void *out, int out_len) -> int` | JSON body via `copyOut`; writes the sealed file; refusals are JSON |
 | `engine_field_probe_discard` | `(void) -> int` | results deleted (>= 0), -1 on error |
 | `engine_survey_routes` | `(int start, void *out, int out_len) -> int` | JSON body via `copyOut`; recorded here 2026-11-20, the comment above its export in `core/abi/survey_export.go` is its contract |
-| `engine_standby_key` | `(const char *relay_pack_id, const char *key, void *out, int out_len) -> int` | JSON `{"outcome":"accepted\|no_match\|malformed\|no_standby\|no_match_or_no_standby","routes":<n>}` via `copyOut` (`no_match_or_no_standby`: the key opens no sealed standby held AND some held file has no standby, so the engine cannot tell a mistyped code from one meant for that file); `relay_pack_id` `""` = every held file; keeps the 16 key bytes on each route whose sealed `_standby` it opens; never echoes the key or the address; -1 when the engine is not initialised or the store cannot be written. Optional for the desktop core (`Engine::standby_key`). `specs/optional-addons-v1.md` §3.4 |
+| `engine_standby_key` | `(const char *relay_pack_id, const char *key, void *out, int out_len) -> int` | JSON `{"outcome":"accepted\|no_match\|malformed\|no_standby\|no_match_or_no_standby","routes":<n>}` via `copyOut` (`no_match_or_no_standby`: the key opens no sealed standby held AND some held file has no standby, so the engine cannot tell a mistyped code from one meant for that file); `relay_pack_id` `""` = every held file; keeps the 16 key bytes on each route whose sealed `_standby` it opens; never echoes the key or the address; -1 when the engine is not initialised or the store cannot be written. Since wave 11 an `accepted` key also leaves an in-memory note: the next automatic pass tries one opened standby first and alone (counted against the hourly side-probe allowance, not held to it). When the automatic connect is in charge and not carrying (a lost route held on the outage back-off, a dead route paused for the address walk, or a TUN held with nothing behind it) the engine starts that pass at once, asynchronously, after the call has returned; it ends the back-off. A route that carries is never torn down for it (the next fall-over takes the note), nothing starts after a Disconnect or a way chosen by hand (the next Connect takes it), and a pass in flight is not cancelled (it takes the note at its next try). Log: `standby key kick=pass\|in_pass\|carrying\|held\|off\|no_network\|none`. The return body is unchanged. Optional for the desktop core (`Engine::standby_key`). `specs/optional-addons-v1.md` §3.4 |
 | `engine_set_auto_scope` | `(const char *route_ids_json) -> int` | arms the route ids of one file for the next `engine_connect_auto` (2 min); `"[]"` disarms; returns how many ids the store holds, -1 when not initialised or the input is not a JSON list of strings; the ids are never stored or logged. Optional for the hosts; see "One file's routes" under "Automatic connect" above and the comment in `core/abi/connect_auto_scope_export.go` |
 | `engine_set_link_resolvers` | `(const char *servers_json) -> int` | the DNS servers of the network under any VPN, a JSON list of `"addr"` / `"addr:port"`, `"[]"` when that network is lost; once the host has spoken its list is final (no fallback to resolv.conf). 1 when the update ladder's DNS reader has a resolver to ask, 0 none, -1 input that is not a JSON list of strings; never stored or logged. Optional for the hosts (`Engine::set_link_resolvers`); comment above its export in `core/abi/link_resolvers_export.go` |
 

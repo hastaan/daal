@@ -1608,6 +1608,13 @@ export const SCENARIOS: Scenario[] = [
             id: 'pub-relay-kept-code',
             title: 'Relay list · the address a standby switch left, waiting on the standby code',
         }, { params: { kept: 'code', standby: 'promoted' } }),
+    // Wave 11 E3: the same switch with nobody on the list, the file for
+    // everyone already made on the new address.
+    ...pub(
+        {
+            id: 'pub-relay-kept-everyone-made',
+            title: 'Relay list · the address a standby switch left, the file for everyone already on the new one',
+        }, { params: { kept: 'everyone_made', standby: 'promoted' } }),
     ...pub(
         {
             id: 'pub-relay-list-empty',
@@ -2208,6 +2215,15 @@ export const SCENARIOS: Scenario[] = [
         params: { tls: 'fail' },
         steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-failed"]' }],
     }),
+    // Wave 11 E2: a press that never reached the relay says so.
+    ...pub(
+        {
+            id: 'pub-disguise-unsent',
+            title: 'Change disguise · a press that never reached the relay',
+        }, {
+        params: { tls: 'unsent' },
+        steps: [...OPEN_RELAY, { click: 'btn:danger-zone' }, { click: 'btn:rotate-tls' }, { waitFor: 'btn:rotate-tls-go' }, { sleep: 300 }, { click: 'btn:rotate-tls-go' }, { waitFor: 'css:[data-testid="rotate-tls-unchanged"]' }],
+    }),
     ...pub(
         {
             id: 'pub-disguise-confirm-note',
@@ -2441,7 +2457,7 @@ export const SCENARIOS: Scenario[] = [
         {
             id: 'pub-refile-list',
             title: 'People · "New files for everyone", send one by one',
-        }, { params: { refile: '1' }, steps: [...OPEN_RELAY, { click: 'btn:people-more' }, { click: 'btn:refile' }, { click: 'btn:refile-go' }, { waitFor: 'css:[data-refile-stage="list"]' }, { click: 'btn:refile-share', nth: 0 }, { waitFor: 'css:[data-testid="refile-tick"]' }] }),
+        }, { params: { refile: '1' }, steps: [...OPEN_RELAY, { click: 'btn:people-more' }, { click: 'btn:refile' }, { click: 'btn:refile-go' }, { waitFor: 'css:[data-refile-stage="list"]' }, { click: 'btn:refile-send', nth: 0 }, { click: 'btn:share' }, { waitFor: 'css:[data-testid="refile-tick"]' }] }),
     ...pub(
         {
             id: 'pub-person-sent',
