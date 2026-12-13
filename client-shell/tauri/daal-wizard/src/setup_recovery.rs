@@ -155,9 +155,14 @@ impl StagedRecords {
         let dir = ctx.staging_dir.join("audit");
         std::fs::create_dir_all(&dir)
             .map_err(|e| WizardError::Pricing(format!("mkdir audit staging: {e}")))?;
+        // Names of this call's own: two reads at once (the Servers page
+        // and the reminder) must not delete each other's files.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
         let mut paths = Vec::with_capacity(bodies.len());
         for (i, b) in bodies.iter().enumerate() {
-            let p = dir.join(format!("{tag}.{i}.record.json"));
+            let p = dir.join(format!("{tag}.{pid}-{n}.{i}.record.json"));
             std::fs::write(&p, b.as_bytes())
                 .map_err(|e| WizardError::Pricing(format!("stage record: {e}")))?;
             paths.push(p);
@@ -466,6 +471,14 @@ pub fn setup_remove_server(ctx: &WizardCtx, operator_id: i64) -> Result<DestroyR
         ));
     }
     let cloud = destroy_cloud_resources(ctx, operator_id, &row, true, false)?;
+    // The server runs another relay now: nothing was deleted, nothing
+    // changes here.
+    if let Some(sid) = &cloud.server_reused {
+        return Err(coded(
+            crate::commands::E_SERVER_REUSED,
+            format!("{sid} now runs another relay"),
+        ));
+    }
     // PA-3: another Daal server with this relay's name is still there;
     // nothing was deleted, the journal and the row stay.
     if let Some(rep) = crate::commands::named_server_report(cloud.clone()) {

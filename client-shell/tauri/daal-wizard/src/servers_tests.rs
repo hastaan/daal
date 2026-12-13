@@ -162,7 +162,13 @@ fn rules_6_and_7_a_relay_label_claim() {
         ..srv(id, "")
     };
     let out = classify(
-        &report(vec![claimed("60", 0), claimed("70", 1), claimed("80", 2), claimed("90", 7)]),
+        &report(vec![
+            claimed("60", 0),
+            claimed("70", 1),
+            claimed("80", 2),
+            claimed("90", 7),
+            srv("222", ""),
+        ]),
         &c,
         &[1, 2, 3],
         &rows,
@@ -176,6 +182,27 @@ fn rules_6_and_7_a_relay_label_claim() {
     assert_eq!(one(&out, "80").place, PLACE_HERE_SETUP);
     // A claim by a record no live row stands behind is no claim.
     assert_eq!(one(&out, "90").place, PLACE_DAAL_ELSEWHERE);
+}
+
+/// Rule 7 needs the record's own server on the account. When it is gone
+/// (a same-place rebuild on another device, a server replaced at the
+/// hosting company), the server under the relay's name is most likely
+/// its ONLY server: the relay's, never deletable, and Start fresh is
+/// not offered (open the relay first).
+#[test]
+fn rule_7_a_relay_whose_recorded_server_is_gone_is_here_not_spare() {
+    let c = LocalClaims::default();
+    let rows: RowsById = [(2, facts("provisioned", "222"))].into();
+    let s2 = ListedServerRow {
+        claim: Some(ServerClaimRow { by: "relay".into(), record_index: 0 }),
+        daal_marked: true,
+        ..srv("70", "")
+    };
+    let out = classify(&report(vec![s2]), &c, &[2], &rows, None, false);
+    let r = one(&out, "70");
+    assert_eq!((r.place.as_str(), r.relay_id, r.match_by.as_str()), (PLACE_HERE, Some(2), "relay"));
+    assert!(!r.can_delete, "the relay's only server is never deletable here: {r:?}");
+    assert_eq!(r.fresh_blocked, "address", "Start fresh not offered: {r:?}");
 }
 
 #[test]
@@ -389,8 +416,67 @@ fn the_signature_names_only_servers_not_here_and_only_when_every_account_is_whol
     assert_eq!(not_here_sig(&[a.clone(), err]), "");
     let mut old = b;
     old.servers_listed = false;
-    assert_eq!(not_here_sig(&[a, old]), "");
+    assert_eq!(not_here_sig(&[a.clone(), old]), "");
     assert_eq!(not_here_sig(&[]), "");
+    // A company Daal cannot list (a DigitalOcean key) is a fixed state,
+    // not a partial read: it neither feeds nor blocks the reminder.
+    let mut cannot = account("digitalocean", false, &[]);
+    cannot.error_code = "cannot_list".into();
+    assert_eq!(not_here_sig(&[a.clone(), cannot.clone()]), not_here_sig(&[a]));
+    assert_eq!(not_here_sig(&[cannot]), "", "nothing read: nothing to say");
+}
+
+/// Two keys for one project with no server and no floating IP, but an
+/// unassigned primary IPv4 and a volume: one account, each leftover
+/// once (their ids are as global as server ids).
+#[test]
+fn two_keys_that_see_the_same_leftovers_are_one_account() {
+    let left = |kind: &str, id: &str| LeftoverRow { kind: kind.into(), id: id.into(), ..Default::default() };
+    let mut a = account("hetzner", true, &[]);
+    a.source = SOURCE_ACCOUNTS_PAGE.into();
+    a.leftovers = vec![left("primary-ip", "71"), left("volume", "81")];
+    let mut b = account("hetzner", true, &[]);
+    b.account_key = "hetzner:r4".into();
+    b.source = "relay".into();
+    b.relay_ids = vec![4];
+    b.leftovers = vec![left("primary-ip", "71"), left("volume", "81")];
+    let m = merge_accounts(vec![a, b]);
+    assert_eq!(m.len(), 1, "{m:#?}");
+    assert_eq!(m[0].leftovers.len(), 2, "each leftover once");
+    assert_eq!(m[0].account_key, "hetzner:acct");
+    // The same id under another kind is not the same thing.
+    let mut c = account("hetzner", true, &[]);
+    c.leftovers = vec![left("volume", "71")];
+    let mut d = account("hetzner", true, &[]);
+    d.account_key = "hetzner:r5".into();
+    d.leftovers = vec![left("primary-ip", "71")];
+    assert_eq!(merge_accounts(vec![c, d]).len(), 2);
+}
+
+/// Every call stages its own files: the Servers page and the reminder
+/// reading at once never delete each other's records.
+#[test]
+fn staged_records_of_two_reads_at_once_do_not_collide() {
+    let f = fx();
+    let bodies = vec!["{}".to_string()];
+    let a = crate::setup_recovery::StagedRecords::stage(&f.ctx, "servers-hetzner-acct", &bodies).unwrap();
+    let b = crate::setup_recovery::StagedRecords::stage(&f.ctx, "servers-hetzner-acct", &bodies).unwrap();
+    assert_ne!(a.paths, b.paths);
+    let kept = b.paths.clone();
+    drop(a);
+    assert!(kept.iter().all(|p| p.exists()), "one read's cleanup removed the other's files");
+    drop(b);
+    assert!(kept.iter().all(|p| !p.exists()));
+}
+
+/// The helper's name for a relay's server (`derivedServerName`).
+#[test]
+fn derived_server_name_matches_the_helper() {
+    use base64::Engine as _;
+    let key = base64::engine::general_purpose::STANDARD.encode([b'A'; 32]);
+    let rec = serde_json::json!({"region":"fsn1","publisher_pub_key": key});
+    assert_eq!(derived_server_name(&rec), "daal-fsn1-4141414141414141");
+    assert_eq!(derived_server_name(&serde_json::json!({"region":"fsn1"})), "");
 }
 
 // ---- reading the accounts -------------------------------------------
@@ -738,6 +824,63 @@ fn provision_run_refuses_a_server_at_another_relays_address() {
     assert_eq!(f.mock.provision_existing_ids.lock().unwrap().len(), before);
 }
 
+/// Rule 6 at Build: a server under an unfinished setup's derived name is
+/// that setup's, even when its journal lost the id. A build on it is
+/// refused before anything runs.
+#[test]
+fn provision_run_refuses_a_server_under_an_unfinished_setups_name() {
+    let f = fx();
+    let d = draft(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    let rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(d).unwrap().operator_record_json).unwrap();
+    let name = derived_server_name(&rec);
+    assert!(!name.is_empty());
+    let mut s = es("321", "198.51.100.77");
+    s.name = name;
+    listed(&f, vec![s]);
+    let before = provisions(&f);
+    let e = provision_run(&f.ctx, b, "321", &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_SERVER_IN_USE_HERE", "{e}");
+    assert_eq!(provisions(&f), before, "nothing ran");
+}
+
+/// A relay whose recorded server is gone from the account: the server
+/// under its name is most likely its only server now. Refused too.
+#[test]
+fn provision_run_refuses_the_only_server_of_a_relay_whose_record_is_stale() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN); // record: server 123
+    let b = draft(&f, ACCOUNT_TOKEN);
+    let rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(a).unwrap().operator_record_json).unwrap();
+    let mut s = es("124", "198.51.100.78");
+    s.name = derived_server_name(&rec);
+    listed(&f, vec![s.clone()]);
+    let before = provisions(&f);
+    let e = provision_run(&f.ctx, b, "124", &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_SERVER_IN_USE_HERE", "{e}");
+    // With the recorded server still on the account it is the relay's
+    // second server, which may be built on (rule 7, "elsewhere").
+    listed(&f, vec![s, es("123", "203.0.113.7")]);
+    provision_run(&f.ctx, b, "124", &mut |_| {}).unwrap();
+    assert_eq!(provisions(&f), before + 1);
+}
+
+/// A build on a server the person owns never runs beside a delete from
+/// the Servers page.
+#[test]
+fn provision_run_on_an_owned_server_waits_for_a_server_delete() {
+    let f = fx();
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![]);
+    let gate = delete_gate(&f.ctx).expect("gate");
+    let before = provisions(&f);
+    let e = provision_run(&f.ctx, b, "555", &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_BUSY", "{e}");
+    assert_eq!(provisions(&f), before);
+    drop(gate);
+    provision_run(&f.ctx, b, "555", &mut |_| {}).unwrap();
+}
+
 #[test]
 fn a_take_over_naming_a_relay_that_does_not_use_the_server_is_stale() {
     let f = fx();
@@ -777,6 +920,7 @@ fn the_wizard_list_labels_every_server_for_the_draft() {
     canned(&f, report(vec![srv("123", "203.0.113.7"), srv("777", ""), srv("555", "")]));
     let es = list_existing_servers(&f.ctx, b).unwrap();
     assert!(es.reuse_supported && es.complete);
+    assert_eq!(es.currency, "EUR", "the rows say which currency their prices are in");
     assert_eq!(es.servers.len(), 3, "every server, none hidden");
     assert_eq!(one(&es.servers, "123").relay_id, Some(a));
     assert_eq!(one(&es.servers, "777").place, PLACE_THIS_SETUP);
@@ -967,7 +1111,7 @@ fn take_over_writes_the_draft_claim_before_forgetting_x() {
     let s = one(&o.accounts[0].servers, "123");
     assert_eq!((s.place.as_str(), s.relay_id), (PLACE_HERE_SETUP, Some(b)));
     assert!(!s.can_delete);
-    let e = server_delete(&f.ctx, "hetzner:acct", "123", "srv-123", unix_of("2026-11-19T10:02:11Z"), "203.0.113.7")
+    let e = server_delete(&f.ctx, "hetzner:acct", &kid(&f, "hetzner:acct"), "123", "srv-123", unix_of("2026-11-19T10:02:11Z"), "203.0.113.7")
         .unwrap_err();
     assert_eq!(code_of(&e), "E_ON_THIS_PHONE", "{e}");
     assert!(f.mock.account_delete_server_calls.lock().unwrap().is_empty());
@@ -984,8 +1128,18 @@ fn take_over_writes_the_draft_claim_before_forgetting_x() {
 
 const CREATED: &str = "2026-11-19T10:02:11Z";
 
+/// The key tag the Servers page would send for `key` (as the overview
+/// reports it).
+fn kid(f: &Fx, key: &str) -> String {
+    gather_accounts(&f.ctx)
+        .ok()
+        .and_then(|a| a.into_iter().find(|a| a.account_key == key))
+        .map(|a| key_id(a.token.as_str()))
+        .unwrap_or_default()
+}
+
 fn del(f: &Fx, key: &str, id: &str, ip: &str) -> crate::commands::Result<ServerDeleteReport> {
-    server_delete(&f.ctx, key, id, &format!("srv-{id}"), unix_of(CREATED), ip)
+    server_delete(&f.ctx, key, &kid(f, key), id, &format!("srv-{id}"), unix_of(CREATED), ip)
 }
 
 fn delete_calls(f: &Fx) -> usize {
@@ -1006,6 +1160,19 @@ fn server_delete_passes_the_fingerprint_and_every_claim() {
 "#,
     )
     .unwrap();
+    // An address this phone keeps for a relay: never swept with a server.
+    f.ctx
+        .db
+        .set_kept_addresses(
+            _a,
+            &[crate::operator_db::KeptAddress {
+                kept: "user".into(),
+                ip: "198.51.100.200".into(),
+                fip_id: "fip-9".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
     let rep = del(&f, "hetzner:acct", "555", "198.51.100.50").unwrap();
     assert_eq!(rep.code, "deleted");
     let calls = f.mock.account_delete_server_calls.lock().unwrap().clone();
@@ -1015,7 +1182,10 @@ fn server_delete_passes_the_fingerprint_and_every_claim() {
     assert_eq!((c.server_id.as_str(), c.expect_name.as_str(), c.expect_created.as_str()), ("555", "srv-555", CREATED));
     assert_eq!(c.expect_ipv4.as_deref(), Some("198.51.100.50"));
     assert_eq!(c.claim_server_ids, vec!["123".to_string(), "456".to_string()]);
-    assert_eq!(c.claim_ips, vec!["203.0.113.7".to_string(), "203.0.113.9".to_string()]);
+    assert_eq!(
+        c.claim_ips,
+        vec!["198.51.100.200".to_string(), "203.0.113.7".to_string(), "203.0.113.9".to_string()]
+    );
     assert_eq!(c.records.len(), 2, "every record on the provider protects what it names");
     // No address: the helper is not asked to compare one.
     del(&f, "hetzner:acct", "556", "").unwrap();
@@ -1048,10 +1218,28 @@ fn server_delete_refuses_a_stale_account_an_unsupported_company_and_bad_input() 
     crate::hosting_account::connect(&f.ctx, "digitalocean", "dop_v1_do_not_leak").unwrap();
     assert_eq!(code_of(&del(&f, "hetzner:r42", "555", "").unwrap_err()), "E_STALE");
     assert_eq!(code_of(&del(&f, "digitalocean:acct", "555", "").unwrap_err()), "E_UNSUPPORTED");
-    let e = server_delete(&f.ctx, "hetzner:acct", "555", " ", unix_of(CREATED), "").unwrap_err();
+    let e = server_delete(&f.ctx, "hetzner:acct", "k", "555", " ", unix_of(CREATED), "").unwrap_err();
     assert_eq!(code_of(&e), "E_INVALID");
-    let e = server_delete(&f.ctx, "hetzner:acct", "555", "srv-555", 0, "").unwrap_err();
+    let e = server_delete(&f.ctx, "hetzner:acct", "k", "555", "srv-555", 0, "").unwrap_err();
     assert_eq!(code_of(&e), "E_INVALID");
+    assert_eq!(delete_calls(&f), 0);
+}
+
+/// The key that read the page is not the key that opens the account now
+/// (an Accounts-page key replaced while the page was open): E_STALE, and
+/// the helper never runs. Ids are global, so another project's key would
+/// call a running server "already gone".
+#[test]
+fn server_delete_refuses_a_replaced_key() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let old = kid(&f, "hetzner:acct");
+    crate::hosting_account::connect(&f.ctx, "hetzner", "hcloud-another-project").unwrap();
+    assert_ne!(kid(&f, "hetzner:acct"), old);
+    let e = server_delete(&f.ctx, "hetzner:acct", &old, "555", "srv-555", unix_of(CREATED), "").unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
+    let e = server_delete(&f.ctx, "hetzner:acct", "", "555", "srv-555", unix_of(CREATED), "").unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
     assert_eq!(delete_calls(&f), 0);
 }
 
@@ -1342,7 +1530,11 @@ fn an_incomplete_read_never_shows_the_reminder() {
     let mut r = report(vec![srv("555", "198.51.100.50")]);
     r.server_list_complete = false;
     canned(&f, r);
-    assert!(!servers_reminder(&f.ctx, true).unwrap().show);
+    let rem = servers_reminder(&f.ctx, true).unwrap();
+    assert!(!rem.show);
+    // S5: no count and no total from a read that was not whole (the
+    // Accounts page draws its line from these).
+    assert_eq!((rem.count, rem.totals.len(), rem.sig.as_str()), (0, 0, ""), "{rem:?}");
     // A helper too old to list servers with prices.
     let mut r = report(vec![srv("555", "198.51.100.50")]);
     r.servers_listed = false;
@@ -1419,4 +1611,30 @@ fn the_check_is_forgotten_when_the_servers_or_keys_change() {
     fresh(&f);
     crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
     assert_eq!(checked_at(&f), Some(0));
+}
+
+/// A DigitalOcean key beside a Hetzner key does not switch the reminder
+/// off for good: DigitalOcean cannot be listed (a fixed state), and the
+/// Hetzner servers not on this phone are still counted.
+#[test]
+fn an_account_daal_cannot_list_does_not_hide_the_reminder() {
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    crate::hosting_account::connect(&f.ctx, "digitalocean", "dop_v1_do_not_leak").unwrap();
+    two_not_here(&f);
+    let r = servers_reminder(&f.ctx, true).unwrap();
+    assert!(r.show && r.count == 2, "{r:?}");
+}
+
+/// A hosting key stored for a new relay may open another account: the
+/// reminder reads the accounts again.
+#[test]
+fn a_new_hosting_key_forgets_the_check() {
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&f);
+    servers_reminder(&f.ctx, true).unwrap();
+    assert_eq!(checked_at(&f), Some(1_800_000_000));
+    let _ = draft(&f, RELAY_TOKEN);
+    assert_ne!(checked_at(&f), Some(1_800_000_000));
 }

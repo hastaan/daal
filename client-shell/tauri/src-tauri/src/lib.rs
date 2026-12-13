@@ -1796,6 +1796,7 @@ async fn wizard_account_cleanup(
 async fn wizard_server_delete(
     wstate: State<'_, WizardStateMgr>,
     account_key: String,
+    key_id: String,
     server_id: String,
     expect_name: String,
     expect_created_unix: i64,
@@ -1807,6 +1808,7 @@ async fn wizard_server_delete(
             daal_wizard::servers::server_delete(
                 ctx,
                 &account_key,
+                &key_id,
                 &server_id,
                 &expect_name,
                 expect_created_unix,

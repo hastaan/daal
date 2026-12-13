@@ -20,6 +20,7 @@
 //! bridge's 0600 tempfile. Nothing returned here contains one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -86,6 +87,11 @@ pub struct ServersOverview {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ServersAccount {
     pub account_key: String,
+    /// Which key read this account (a short one-way tag of the token).
+    /// A delete sends it back: a key replaced since the page was read
+    /// is `E_STALE`, never a server another project does not see called
+    /// "already gone".
+    pub key_id: String,
     pub provider: String,
     /// `accounts_page` | `relay`.
     pub source: String,
@@ -192,6 +198,8 @@ pub struct ExistingServers {
     /// The hosting company can build a relay on a server it already has.
     pub reuse_supported: bool,
     pub complete: bool,
+    /// The currency of the prices (`EUR` | `USD`).
+    pub currency: String,
     pub servers: Vec<ServerRow>,
 }
 
@@ -307,6 +315,14 @@ pub fn gather_accounts(ctx: &WizardCtx) -> Result<Vec<AccountToken>> {
         .collect();
     out.sort_by(|a, b| a.account_key.cmp(&b.account_key));
     Ok(out)
+}
+
+/// A short one-way tag of a hosting key: which key read an account.
+pub(crate) fn key_id(token: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"daal-servers-key\0");
+    h.update(token.trim().as_bytes());
+    hex::encode(h.finalize())[..16].to_string()
 }
 
 /// An account key made safe for a staging file name.
@@ -527,6 +543,7 @@ pub fn classify(
     let vultr = report.provider.eq_ignore_ascii_case("vultr");
     let status = |r: i64| rows.get(&r).map(|f| f.status.as_str()).unwrap_or("");
     let pre = |r: i64| status(r) == "pre-provision";
+    let on_account: HashSet<&str> = report.servers.iter().map(|s| s.id.trim()).collect();
     report
         .servers
         .iter()
@@ -558,8 +575,19 @@ pub fn classify(
                         // earlier run of this setup the journal lost.
                         (PLACE_THIS_SETUP, Some(r), "relay")
                     } else if by == "relay" {
-                        let empty = rows.get(&r).map_or(true, |f| f.record_server_id.is_empty());
-                        (if pre(r) || empty { PLACE_HERE_SETUP } else { PLACE_SPARE }, Some(r), "relay")
+                        let rec_sid = rows.get(&r).map_or("", |f| f.record_server_id.trim());
+                        if pre(r) || rec_sid.is_empty() {
+                            (PLACE_HERE_SETUP, Some(r), "relay")
+                        } else if !on_account.contains(rec_sid) {
+                            // The record's own server is gone from the
+                            // account: this one is most likely the
+                            // relay's only server now (built again on
+                            // another device, or replaced at the
+                            // hosting company). Never a "second server".
+                            (PLACE_HERE, Some(r), "relay")
+                        } else {
+                            (PLACE_SPARE, Some(r), "relay")
+                        }
                     } else {
                         // A claim by id or address the local maps did not
                         // make (they read the same records): blocks.
@@ -590,7 +618,8 @@ pub fn classify(
             }
             let fresh_blocked = if place != PLACE_HERE {
                 ""
-            } else if match_by == "address" {
+            } else if match_by == "address" || match_by == "relay" {
+                // Not provably the record's server: open the relay first.
                 "address"
             } else if relay.map(status) != Some("provisioned") {
                 "status"
@@ -698,12 +727,20 @@ pub fn totals(currency: &str, servers: &[ServerRow], leftovers: &[LeftoverRow]) 
     t
 }
 
+/// A hosting company Daal cannot list servers for (`cannot_list`) is a
+/// fixed state, not a partial read: it neither feeds nor blocks the
+/// reminder, as it adds nothing to the totals.
+fn counts_for_reminder(a: &ServersAccount) -> bool {
+    a.error_code != "cannot_list"
+}
+
 /// sha256 hex of the sorted `"{provider}:{id}"` of every server not on
 /// this phone, or "" when any account is incomplete, errored or has an
 /// old helper, or there is no account.
 pub fn not_here_sig(accounts: &[ServersAccount]) -> String {
-    if accounts.is_empty()
-        || accounts
+    let counted: Vec<&ServersAccount> = accounts.iter().filter(|a| counts_for_reminder(a)).collect();
+    if counted.is_empty()
+        || counted
             .iter()
             .any(|a| !(a.complete && a.servers_listed && a.error_code.is_empty()))
     {
@@ -757,6 +794,7 @@ fn read_account(ctx: &WizardCtx, rows: &[OperatorRow], acc: &AccountToken) -> Re
     let provider = acc.provider.as_str();
     let mut out = ServersAccount {
         account_key: acc.account_key.clone(),
+        key_id: key_id(acc.token.as_str()),
         provider: provider.into(),
         source: acc.source.clone(),
         relay_ids: acc.relay_ids.clone(),
@@ -848,7 +886,7 @@ fn read_account(ctx: &WizardCtx, rows: &[OperatorRow], acc: &AccountToken) -> Re
 
 /// Accounts of one provider that are one account opened by two keys:
 /// their server ids intersect (Hetzner and Vultr ids are global), or,
-/// when neither has a server, their floating-IP ids do.
+/// when neither has a server, the ids of their leftovers do.
 fn same_account(a: &ServersAccount, b: &ServersAccount) -> bool {
     if a.provider != b.provider || !a.error_code.is_empty() || !b.error_code.is_empty() {
         return false;
@@ -857,10 +895,16 @@ fn same_account(a: &ServersAccount, b: &ServersAccount) -> bool {
     if !a.servers.is_empty() || !b.servers.is_empty() {
         return !ids(a).is_disjoint(&ids(b));
     }
-    let fips = |x: &ServersAccount| -> HashSet<String> {
-        x.leftovers.iter().filter(|l| l.kind == "floating-ip").map(|l| l.id.clone()).collect()
+    // Floating IPs, primary IPs, volumes and reserved IPs have global
+    // ids too.
+    let left = |x: &ServersAccount| -> HashSet<String> {
+        x.leftovers
+            .iter()
+            .filter(|l| !l.id.trim().is_empty())
+            .map(|l| format!("{}:{}", l.kind, l.id.trim()))
+            .collect()
     };
-    !fips(a).is_disjoint(&fips(b))
+    !left(a).is_disjoint(&left(b))
 }
 
 fn min_relay(a: &ServersAccount) -> i64 {
@@ -995,18 +1039,45 @@ pub fn list_existing_servers(ctx: &WizardCtx, operator_id: i64) -> Result<Existi
             .collect();
     }
     let servers = classify(&report, &claims, &index_to_row, &facts, Some(operator_id), busy);
+    let currency = if report.currency.is_empty() {
+        default_currency(&provider).to_string()
+    } else {
+        report.currency.clone()
+    };
     Ok(ExistingServers {
         reuse_supported: provider == "hetzner",
         complete: report.server_list_complete,
+        currency,
         servers,
     })
 }
 
+/// The Hetzner name a relay's server is created under
+/// (`derivedServerName` in the helper): `daal-<region>-<first 8 bytes of
+/// the publisher key, hex>`. "" when the record lacks either.
+pub(crate) fn derived_server_name(record: &serde_json::Value) -> String {
+    use base64::Engine as _;
+    let region = str_at(record, &["region"]);
+    let key = str_at(record, &["publisher_pub_key"]);
+    if region.is_empty() || key.is_empty() {
+        return String::new();
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(key.as_bytes()) else {
+        return String::new();
+    };
+    if bytes.is_empty() {
+        return String::new();
+    }
+    format!("daal-{region}-{}", hex::encode(&bytes[..bytes.len().min(8)]))
+}
+
 /// The relay on this phone that uses server `server_id`, if any: by its
-/// record, its setup journal, or (when a record names an address) the
-/// address the hosting company lists for that server. The draft itself
-/// is never "another relay". A failed address lookup is an error: this
-/// guards a wipe.
+/// record, its setup journal, the address the hosting company lists for
+/// that server, or its name: a server under a relay's derived name is
+/// that relay's when the relay has no server of its own on the account
+/// (an unfinished setup, a record with no server id, or a record whose
+/// server is gone from the account). The draft itself is never "another
+/// relay". A failed list is an error: this guards a wipe.
 pub(crate) fn server_used_here(
     ctx: &WizardCtx,
     draft_op: i64,
@@ -1022,19 +1093,38 @@ pub(crate) fn server_used_here(
     {
         return Ok(Some(r));
     }
-    if claims.by_ip.is_empty() {
-        return Ok(None);
-    }
     let list = ctx
         .cli
         .run_list_servers(provider, token)
         .map_err(|e| WizardError::Pricing(e.to_string()))?;
-    Ok(list
-        .iter()
-        .find(|s| s.id.trim() == server_id)
-        .map(|s| s.public_ip.trim())
-        .filter(|ip| !ip.is_empty())
-        .and_then(|ip| claims.by_ip.get(ip).copied()))
+    let Some(srv) = list.iter().find(|s| s.id.trim() == server_id) else {
+        return Ok(None);
+    };
+    let ip = srv.public_ip.trim();
+    if let Some(&r) = (!ip.is_empty()).then(|| claims.by_ip.get(ip)).flatten() {
+        return Ok(Some(r));
+    }
+    if !provider.eq_ignore_ascii_case("hetzner") || srv.name.trim().is_empty() {
+        return Ok(None);
+    }
+    let on_account: HashSet<&str> = list.iter().map(|s| s.id.trim()).collect();
+    let mut rows = ctx.db.list()?;
+    rows.sort_by_key(|r| r.id);
+    for row in rows {
+        if row.id == draft_op || row.status == "decommissioned" || !claims.row_ids.contains(&row.id) {
+            continue;
+        }
+        let rec: serde_json::Value =
+            serde_json::from_str(&row.operator_record_json).unwrap_or(serde_json::Value::Null);
+        if derived_server_name(&rec) != srv.name.trim() {
+            continue;
+        }
+        let own = str_at(&rec, &["server_id"]);
+        if row.status == "pre-provision" || own.is_empty() || !on_account.contains(own) {
+            return Ok(Some(row.id));
+        }
+    }
+    Ok(None)
 }
 
 // --------------------------------------------------------------------
@@ -1067,8 +1157,9 @@ const DELETE_CODES: &[&str] = &[
     "delete_failed",
 ];
 
-/// One server delete at a time per app (S4). Keyed like the relay lock,
-/// by the database the context opens: one app has one.
+/// One server delete at a time per app (S4), and never beside a build on
+/// a server the person already has. Keyed like the relay lock, by the
+/// database the context opens: one app has one.
 static DELETING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
 /// Held while a server delete runs; let go on drop.
@@ -1102,14 +1193,33 @@ pub(crate) fn rfc3339_of(unix: i64) -> String {
         .unwrap_or_default()
 }
 
+/// Addresses this phone still tracks on `provider` that no record names
+/// as its own: kept addresses and ones a delete could not give back,
+/// on every row (a deleted relay's too, while it still lists them).
+/// Passed to a server delete as claims, so its sweep never gives one
+/// back.
+fn held_addresses(ctx: &WizardCtx, rows: &[OperatorRow], provider: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for row in rows {
+        if !row_provider(row).eq_ignore_ascii_case(provider) {
+            continue;
+        }
+        out.extend(ctx.db.unreleased_addresses(row.id)?);
+        out.extend(ctx.db.kept_addresses(row.id)?.into_iter().map(|k| k.ip));
+    }
+    out.retain(|a| std::net::IpAddr::from_str(a.trim()).is_ok());
+    Ok(out.into_iter().map(|a| a.trim().to_string()).collect())
+}
+
 /// `wizard_server_delete`: delete ONE server on a hosting account, one
 /// a relay on this phone does not use. DESTRUCTIVE.
 ///
 /// Nothing the Servers page showed is trusted (S1). At press time:
 /// 1. one delete at a time (`E_BUSY`);
 /// 2. the account is read again from this phone's keys (`E_STALE` when
-///    no key opens it any more; `E_UNSUPPORTED` for a company that has
-///    no server delete);
+///    no key opens it any more, or the key is not the one that read the
+///    page, `expect_key_id`; `E_UNSUPPORTED` for a company that has no
+///    server delete);
 /// 3. no setup and no relay change is running on that company
 ///    (`E_SETUP_RUNNING`, `E_BUSY`);
 /// 4. this phone's records, setup journals and addresses are read again:
@@ -1123,6 +1233,7 @@ pub(crate) fn rfc3339_of(unix: i64) -> String {
 pub fn server_delete(
     ctx: &WizardCtx,
     account_key: &str,
+    expect_key_id: &str,
     server_id: &str,
     expect_name: &str,
     expect_created_unix: i64,
@@ -1137,10 +1248,12 @@ pub fn server_delete(
             "a server delete needs the id, name and created time it was shown with",
         ));
     }
+    // Held to the end: no other delete, and no build on a server the
+    // person already has (`provision_run`), runs meanwhile.
     let Some(_gate) = delete_gate(ctx) else {
         return Err(coded(
             E_BUSY,
-            "another server is being deleted; nothing was run",
+            "another server is being deleted, or a relay is being built on a server you own; nothing was run",
         ));
     };
     let Some(acc) = gather_accounts(ctx)?
@@ -1152,6 +1265,15 @@ pub fn server_delete(
             "that hosting account is no longer on this phone; check again",
         ));
     };
+    // The same key that read the page. Ids are global: another key (a
+    // key replaced since, another project) would not see the server and
+    // call it "already gone" while it still bills.
+    if expect_key_id.trim().is_empty() || key_id(acc.token.as_str()) != expect_key_id.trim() {
+        return Err(coded(
+            E_STALE,
+            "the hosting key for that account changed since the list was read; check again",
+        ));
+    }
     let provider = acc.provider.as_str();
     if !can_list(provider) {
         return Err(coded(
@@ -1186,15 +1308,16 @@ pub fn server_delete(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let rows = ctx.db.list()?;
     let claim_ips: Vec<String> = claims
         .by_ip
         .keys()
         .cloned()
         .chain(claims.journal_ips.iter().cloned())
+        .chain(held_addresses(ctx, &rows, provider)?)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let rows = ctx.db.list()?;
     let (bodies, _) = records_for_provider(ctx, &rows, provider);
     let staged = StagedRecords::stage(
         ctx,
@@ -1360,11 +1483,12 @@ pub struct ServersReminder {
 
 /// The cache's summary of one overview.
 pub fn summarize_overview(o: &ServersOverview) -> CheckSummary {
-    let ok = !o.accounts.is_empty()
+    let ok = o.accounts.iter().any(counts_for_reminder)
         && !o.not_here_sig.is_empty()
         && o
             .accounts
             .iter()
+            .filter(|a| counts_for_reminder(a))
             .all(|a| a.complete && a.servers_listed && a.error_code.is_empty());
     let mut totals: BTreeMap<String, i64> = BTreeMap::new();
     let mut count = 0;
@@ -1409,7 +1533,11 @@ fn reminder_from_cache(ctx: &WizardCtx) -> Result<ServersReminder> {
     let Some((checked_at, json, seen)) = ctx.db.servers_check()? else {
         return Ok(ServersReminder::default());
     };
-    let sum: CheckSummary = serde_json::from_str(&json).unwrap_or_default();
+    let mut sum: CheckSummary = serde_json::from_str(&json).unwrap_or_default();
+    if !sum.ok {
+        // S5: a read that was not whole never gives a count or a total.
+        sum = CheckSummary::default();
+    }
     Ok(ServersReminder {
         show: sum.ok && sum.count > 0 && !sum.sig.is_empty() && sum.sig != seen,
         count: sum.count,

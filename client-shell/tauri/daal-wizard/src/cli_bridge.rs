@@ -52,7 +52,14 @@ pub enum BridgeError {
     /// marked `daal-uses` for ANOTHER relay (taken over with "use a
     /// server I already own"). Nothing was deleted; the record is stale.
     #[error("server_reused: {server_id} now runs another relay")]
-    ServerReused { server_id: String },
+    ServerReused {
+        server_id: String,
+        /// `decommission --release-addresses`: what became of the
+        /// relay's own addresses (the helper gives back the ones on no
+        /// server). `None` when the helper did not look at them (an
+        /// older helper, `reprovision`, or no `--release-addresses`).
+        addresses: Option<Vec<AddressOutcome>>,
+    },
 }
 
 /// Exit code of `decommission` / `reprovision` for a server another
@@ -72,10 +79,22 @@ fn server_reused_id(stderr: &str) -> String {
 
 pub type Result<T> = std::result::Result<T, BridgeError>;
 
+/// The `addresses` of a `decommission` report printed with exit 8, when
+/// the helper looked at them (an array, possibly empty). `None` when it
+/// did not (no array: an older helper), or the report is unreadable.
+fn reused_addresses(stdout: &[u8]) -> Option<Vec<AddressOutcome>> {
+    let v: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let a = v.get("addresses")?;
+    if !a.is_array() {
+        return None;
+    }
+    serde_json::from_value(a.clone()).ok()
+}
+
 /// A mock helper exit, mapped as the real runner maps it.
 fn mock_exit(rc: i32, stderr: String) -> BridgeError {
     if rc == EXIT_SERVER_REUSED {
-        BridgeError::ServerReused { server_id: server_reused_id(&stderr) }
+        BridgeError::ServerReused { server_id: server_reused_id(&stderr), addresses: None }
     } else {
         BridgeError::SubprocessFailed { rc, stderr }
     }
@@ -2366,6 +2385,15 @@ pub struct DecommissionResult {
     /// id. Nothing was deleted (exit 7).
     #[serde(default)]
     pub named_server: Option<NamedServer>,
+    /// Exit 8 (set by the app, never by the helper's JSON): the record's
+    /// server runs ANOTHER relay now (`daal-uses`); nothing was deleted.
+    /// The id, as the helper names it.
+    #[serde(skip)]
+    pub server_reused: Option<String>,
+    /// With `server_reused`: the helper looked at the relay's addresses
+    /// (`addresses` is what it did). False for an older helper.
+    #[serde(skip)]
+    pub reused_addresses_known: bool,
 }
 
 /// A server found by the relay's derived name (PA-3).
@@ -3611,6 +3639,7 @@ impl CliRunner for SubprocessRunner {
                 // Nothing was deleted: the server runs another relay.
                 return Err(BridgeError::ServerReused {
                     server_id: server_reused_id(&stderr),
+                    addresses: None,
                 });
             }
             return Err(BridgeError::SubprocessFailed {
@@ -3761,6 +3790,7 @@ impl CliRunner for SubprocessRunner {
         if out.status.code() == Some(EXIT_SERVER_REUSED) {
             return Err(BridgeError::ServerReused {
                 server_id: server_reused_id(&String::from_utf8_lossy(&out.stderr)),
+                addresses: if release { reused_addresses(&out.stdout) } else { None },
             });
         }
         if !out.status.success() && !exit6 && !exit7 {
@@ -4853,6 +4883,9 @@ pub struct MockRunner {
     /// `decommission` / `reprovision` exit with (code, stderr), as the
     /// real runner maps them: exit 8 is `ServerReused`.
     pub decommission_fail: Mutex<Option<(i32, String)>>,
+    /// With `decommission_fail` exit 8: the addresses the helper's
+    /// report lists (`None`: no list, as an older helper).
+    pub decommission_reused_addresses: Mutex<Option<Vec<AddressOutcome>>>,
     pub reprovision_fail: Mutex<Option<(i32, String)>>,
     /// The rebuild legs in the order they ran: `reprovision <server_id>`
     /// (the old server is deleted) and `provision <region>` (a server is
@@ -5196,6 +5229,7 @@ impl MockRunner {
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
             decommission_fail: Mutex::new(None),
+            decommission_reused_addresses: Mutex::new(None),
             reprovision_fail: Mutex::new(None),
             rebuild_steps: Mutex::new(Vec::new()),
             decommission_result: Mutex::new(None),
@@ -6220,7 +6254,13 @@ impl CliRunner for MockRunner {
             return Err(BridgeError::SubprocessFailed { rc: 1, stderr });
         }
         if let Some((rc, stderr)) = self.decommission_fail.lock().unwrap().clone() {
-            return Err(mock_exit(rc, stderr));
+            return Err(match mock_exit(rc, stderr) {
+                BridgeError::ServerReused { server_id, .. } => BridgeError::ServerReused {
+                    server_id,
+                    addresses: self.decommission_reused_addresses.lock().unwrap().clone(),
+                },
+                e => e,
+            });
         }
         if let Some(res) = self.decommission_result.lock().unwrap().clone() {
             return Ok(res);
@@ -8136,7 +8176,10 @@ exit 8"#;
             .run_decommission(DecommissionArgs { record_path: &rec, token: "tok", release_addresses: true })
             .unwrap_err();
         match &e {
-            BridgeError::ServerReused { server_id } => assert_eq!(server_id, "58123401"),
+            BridgeError::ServerReused { server_id, addresses } => {
+                assert_eq!(server_id, "58123401");
+                assert_eq!(*addresses, None, "no addresses array: the helper did not look");
+            }
             other => panic!("{other:?}"),
         }
         let w = crate::commands::map_deploy_err(e);
@@ -8156,8 +8199,28 @@ exit 8"#;
                 new_toolbox_profile: None,
             })
             .unwrap_err();
-        assert!(matches!(&e, BridgeError::ServerReused { server_id } if server_id == "777"), "{e:?}");
+        assert!(matches!(&e, BridgeError::ServerReused { server_id, .. } if server_id == "777"), "{e:?}");
         // The record was left as it was.
         assert_eq!(std::fs::read_to_string(&rec).unwrap(), "{}");
+    }
+
+    /// Exit 8 with `--release-addresses`: the helper gave back the
+    /// relay's free addresses, and the bridge carries what it did.
+    #[cfg(unix)]
+    #[test]
+    fn exit_8_carries_the_address_outcomes() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = dir.path().join("rec.json");
+        std::fs::write(&rec, "{}").unwrap();
+        let script = r#"echo '{"server_deleted":false,"addresses":[{"id":"fip-1","ip":"203.0.113.9","released":true,"code":"released"},{"id":"fip-2","ip":"203.0.113.10","released":false,"code":"release_failed","error":"503"}]}'
+echo 'server_reused: 58123401 now runs another relay' >&2
+exit 8"#;
+        let bin = fake_deploy(dir.path(), script);
+        let e = SubprocessRunner::new(Some(bin))
+            .run_decommission(DecommissionArgs { record_path: &rec, token: "tok", release_addresses: true })
+            .unwrap_err();
+        let BridgeError::ServerReused { addresses: Some(a), .. } = &e else { panic!("{e:?}") };
+        assert_eq!(a.len(), 2);
+        assert!(a[0].released && a[1].code == "release_failed", "{a:?}");
     }
 }

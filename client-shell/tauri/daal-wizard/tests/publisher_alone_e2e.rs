@@ -655,6 +655,7 @@ fn d1_the_servers_page_finds_and_deletes_a_server_another_phone_stranded() {
     let rep = daal_wizard::servers::server_delete(
         &b,
         &acc.account_key,
+        &acc.key_id,
         &srv.id,
         &srv.name,
         srv.created_unix,
@@ -1003,7 +1004,7 @@ fn pa3_a_stale_server_id_is_caught_by_the_relays_name_and_deleted_once_picked() 
     let srv = acc.servers.iter().find(|s| s.id == nid.to_string()).expect("the server is listed").clone();
     assert_eq!((srv.place.as_str(), srv.relay_id, srv.match_by.as_str()), ("here", Some(op), "address"), "{srv:?}");
     assert!(!srv.can_delete, "{srv:?}");
-    let e = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
+    let e = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &acc.key_id, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
         .unwrap_err();
     assert!(e.to_string().starts_with("E_ON_THIS_PHONE"), "{e}");
     assert_eq!(server_of(&w.state())["id"].as_i64().unwrap(), nid, "nothing was deleted");
@@ -1020,7 +1021,7 @@ fn pa3_a_stale_server_id_is_caught_by_the_relays_name_and_deleted_once_picked() 
     let srv = acc.servers.iter().find(|s| s.id == nid.to_string()).expect("the server is listed");
     assert_eq!(srv.place, "daal_elsewhere", "{srv:?}");
     assert!(srv.can_delete, "{srv:?}");
-    let out = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
+    let out = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &acc.key_id, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
         .expect("delete");
     assert_eq!(out.code, "deleted", "{out:#?}");
     let st = w.state();
