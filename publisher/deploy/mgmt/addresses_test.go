@@ -53,13 +53,20 @@ func listenOn(t *testing.T, ip string, port int) net.Listener {
 // makes a box that is not this relay.
 func startAddrBox(t *testing.T, ip string, port int, h http.Handler, cert *tls.Certificate) *addrBox {
 	t.Helper()
+	return startAddrBoxOn(t, listenOn(t, ip, port), h, cert)
+}
+
+// startAddrBoxOn is startAddrBox on a listener the caller opened (safe
+// from a goroutine other than the test's).
+func startAddrBoxOn(t *testing.T, l net.Listener, h http.Handler, cert *tls.Certificate) *addrBox {
+	t.Helper()
 	b := &addrBox{}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.requests.Add(1)
 		h.ServeHTTP(w, r)
 	}))
 	ts.Listener.Close()
-	ts.Listener = listenOn(t, ip, port)
+	ts.Listener = l
 	ts.Config.ConnState = func(_ net.Conn, s http.ConnState) {
 		if s == http.StateNew {
 			b.conns.Add(1)
@@ -227,6 +234,9 @@ func TestLocate_UnreachableWhenNothingAnswers(t *testing.T) {
 // Nothing on the management port, but the data port answers: the
 // firewall does not know this caller (E_HELPER_IP_STALE).
 func TestLocate_CallerNotAllowedWhenOnlyTheDataPortAnswers(t *testing.T) {
+	// Loopback refuses; a cloud firewall that does not know the caller
+	// drops. Model the drop.
+	neverRefused(t)
 	quickLocate(t, func(ip net.IP) error {
 		if ip.Equal(net.ParseIP("127.0.0.1")) {
 			return nil
@@ -325,6 +335,7 @@ func TestHealthWithFW_FallbackNamesTheDeadAddress(t *testing.T) {
 
 // Health: nothing on management, data answers → caller_suspect.
 func TestHealthWithFW_CallerNotAllowedSetsCallerSuspect(t *testing.T) {
+	neverRefused(t) // a dropping cloud firewall (loopback refuses)
 	quickLocate(t, func(net.IP) error { return nil })
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	port := freePort(t)

@@ -306,6 +306,32 @@ class NetworkWatch {
     return waitFrom(nowMs)
   }
 
+  /**
+   * The engine has just been loaded and started (DaalCoreBridge.ensureEngine,
+   * F17). Facts whose call failed because it was not are due NOW, not
+   * after [RETRY_MS]: the search about to begin reads this network's
+   * memory by them (wave 10, RESTORE-BEFORE-NETWORK). Also facts the
+   * watch had given up on, when they still describe the network. Null
+   * when nothing failed or the watch is not running. The caller sends
+   * what is returned and reports it with [delivered], as for [due].
+   */
+  @Synchronized
+  fun engineReady(nowMs: Long): Facts? {
+    if (!running) return null
+    val g = gaveUp
+    if (pending == null && g != null && current(nowMs) == g) {
+      pending = g
+      gaveUp = null
+      retries = 0
+    } else if (pending == null || retries == 0) {
+      // Nothing failed: what is pending (a change settling) goes on its
+      // own timer.
+      return null
+    }
+    dueAt = nowMs
+    return due(nowMs)
+  }
+
   /** What the events so far add up to; null = not describable yet. */
   private fun current(nowMs: Long): Facts? {
     val s = seen ?: return NONE
@@ -392,6 +418,14 @@ class NetworkWatch {
      * anyway. The call itself takes milliseconds.
      */
     const val FIRST_FACTS_WAIT_MS = 1_000L
+
+    /**
+     * How long a search waits for the engine to have this network's
+     * facts, once the engine is up (DaalVpnService.factsBeforeSearch).
+     * Past [DESCRIBE_WAIT_MS] the watch reports even an undescribed
+     * network (kind "other"), so waiting longer gains nothing.
+     */
+    const val SEARCH_FACTS_WAIT_MS = DESCRIBE_WAIT_MS + 500L
     const val MAX_RETRIES = 3
 
     /**

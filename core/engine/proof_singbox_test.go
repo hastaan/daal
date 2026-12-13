@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"github.com/sagernet/sing-box/include"
 	boxoption "github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 // startTestBox builds and starts the linked sing-box from the config the
@@ -352,5 +354,69 @@ func TestKindOfActive(t *testing.T) {
 		if k.Type == "" || k.UDP != c.udp || k.TLS != c.tls || k.Lazy != c.lazy {
 			t.Errorf("%s → %+v, want udp=%v tls=%v lazy=%v", c.profile, k, c.udp, c.tls, c.lazy)
 		}
+	}
+}
+
+// stuckDialer is an outbound whose dial ignores its context and returns
+// only when release delivers a connection: a multiplexed outbound whose
+// session dial is queued behind app connections on a mutex (sing-mux
+// Client.offer).
+type stuckDialer struct {
+	release chan net.Conn
+}
+
+func (d *stuckDialer) DialContext(_ context.Context, _ string, _ M.Socksaddr) (net.Conn, error) {
+	return <-d.release, nil
+}
+
+func (d *stuckDialer) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error) {
+	return nil, errors.New("no packets here")
+}
+
+// closeSpy is a connection that only records Close.
+type closeSpy struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *closeSpy) Close() error { c.closed.Store(true); return nil }
+
+// ONE-WAY-NO-END: a dial that ignores its context still ends the attempt
+// at its deadline, and a connection it hands over later is closed.
+func TestDialBounded_ADialThatIgnoresItsContextEndsAtTheDeadline(t *testing.T) {
+	d := &stuckDialer{release: make(chan net.Conn)}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	c, err := dialBounded(ctx, d, M.ParseSocksaddrHostPort("192.0.2.1", 443))
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("dialBounded took %v; want the 150 ms deadline", took)
+	}
+	if c != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("dialBounded = %v, %v; want nil, context.DeadlineExceeded", c, err)
+	}
+	spy := &closeSpy{}
+	d.release <- spy
+	deadline := time.Now().Add(time.Second)
+	for !spy.closed.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("the late connection of an abandoned dial was not closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// The same through proveOnce: a timeout, never read as the carry
+	// phase (the reach check settles which half of the dial it was).
+	d2 := &stuckDialer{release: make(chan net.Conn, 1)}
+	t.Cleanup(func() { d2.release <- &closeSpy{} })
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel2()
+	start = time.Now()
+	obs, _, err := proveOnce(ctx2, d2, outboundKind{Type: "vless", TLS: true}, "192.0.2.1", 443, time.Second)
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("proveOnce took %v; want the 150 ms deadline", took)
+	}
+	if err == nil || !obs.Timeout || obs.Phase == diagnostics.PhaseCarry {
+		t.Fatalf("proveOnce = %+v, %v; want a timeout outside the carry phase", obs, err)
 	}
 }

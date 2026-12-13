@@ -93,7 +93,9 @@ import (
 // network's hourly side-probe allowance (sideProbesPerHour,
 // connect_race.go) and none tried once it is spent. A route's
 // remembered first attempt (ladderPreferredLocked) is the route's own attempt,
-// not an extra, and is not counted there. Cover names: at most
+// not an extra, and is not counted there; nor is a standby that carried
+// on this network, which the allowance neither counts nor refuses
+// (connect_standby.go, HOW MUCH). Cover names: at most
 // ladderNamesPerRelay distinct names per (network, relay address) ever —
 // counted in the network's snapshot (netmem CoverNamesShown, hashes
 // only), which forgetting or re-minting a route does not reset — none
@@ -113,8 +115,9 @@ import (
 // own key (netmem variant.go: routeID#d:<preset>, #n:<id> with the
 // entry's signed id, both). A variant that carried with confidence ≥
 // ladderPreferConfidence is the route's FIRST attempt next time on the
-// same network — and only there. Confidence halves per 24 h without a
-// fresh success. Only what says something about the first flight is
+// same network — and only there; a person's connect of that one way
+// (engine_set_route, connect_pinned.go) starts at it too. Confidence
+// halves per 24 h without a fresh success. Only what says something about the first flight is
 // written: a variant's reset/close at the hello marks it; a silent
 // failure, a server-side stop or a failure further on writes nothing; a
 // variant that cannot start is set aside in memory for this run. When a
@@ -772,7 +775,7 @@ func (c *Core) prepareAttemptLocked(routeID string, o *connectOpts) (routestore.
 		o.variant = &v
 		return row, body, err
 	}
-	return c.prepareRouteVariant(routeID, o.record, o.ladder, o.variant)
+	return c.prepareRouteVariant(routeID, o.record, o.ladder || (o.pastCooldown && !o.variant.zero()), o.variant)
 }
 
 // attemptMemKey is the network-memory key of an attempt: the route's, or
@@ -829,8 +832,13 @@ func (c *Core) attemptProofFailedLocked(routeID, family string, cat diagnostics.
 	v := *o.variant
 	reason = variantReason(v, reason)
 	c.variantDownLocked(routeID, family, cat, reason, true, v)
+	ob := autoObs{result: AutoResultNotCarrying, category: cat, obs: res.Observation, udp: engine.IsUDPFamily(family)}
+	if v.standby && (ob.synUnanswered() || (ob.stoppedAtHello() && ob.obs.Timeout && !ob.obs.Reset && !ob.obs.Closed)) {
+		// The standby went unanswered: whatever it carried here before
+		// no longer exempts it from the hourly allowance (standbyKnown).
+		c.standbySilentLocked(routeID, cat)
+	}
 	if !o.auto {
-		ob := autoObs{result: AutoResultNotCarrying, category: cat, obs: res.Observation, udp: engine.IsUDPFamily(family)}
 		if helloStopOf(ob, "") == stopReset {
 			c.rememberOutcome(netmem.VariantKey(routeID, v.suffix()), netmem.RouteOutcome{Category: string(cat)})
 			c.setVariantInUse(routeID, routeVariant{})
@@ -1046,7 +1054,7 @@ func (p *autoPass) routeLadderOf(cd autoCandidate) *routeLadder {
 	rl, ok := l.routes[cd.routeID]
 	if !ok {
 		base := cd
-		base.variant, base.ladder, base.proved = routeVariant{}, false, false
+		base.variant, base.ladder, base.proved, base.pastCooldown = routeVariant{}, false, false, false
 		if !cd.variant.zero() {
 			// The first attempt carried a variant's name: the plain
 			// route's is its own.
@@ -1054,7 +1062,10 @@ func (p *autoPass) routeLadderOf(cd autoCandidate) *routeLadder {
 				base.name = b.name
 			}
 		}
-		rl = &routeLadder{base: base, tried: map[routeVariant]bool{cd.variant: true}}
+		// A first attempt at the remembered standby IS the route's one
+		// standby attempt of the pass (ladderStandby does not queue it
+		// again after the plain route fails).
+		rl = &routeLadder{base: base, tried: map[routeVariant]bool{cd.variant: true}, standbyTried: cd.variant.standby}
 		if !cd.variant.zero() {
 			rl.extras = 1
 		}
@@ -1269,13 +1280,75 @@ func (c *Core) ladderLostWantedLocked(lost autoLost, background bool) bool {
 	return false
 }
 
-// ladderEnqueued accounts n added attempts in the pass's `total`.
+// ladderReserveLocked is the most attempts the ladder can add to a pass
+// over cands (and, in a fall-over, the route that stopped carrying), as
+// the pass begins. It goes into the pass's `total` at once (wave 10,
+// R16: a person's Connect over a dead relay counted "2 of 7" and made
+// 11 tries, because each added try grew the total as it was added).
+// The total is an upper bound from then on: a pass may end at "5 of
+// 8", and never shows fewer than the tries it makes.
+//
+// Per route: up to ladderPerRoute hello variants (the route's list), its
+// one standby and, for a CDN-fronted one, its one fresh edge pick; all
+// routes together at most ladderPerPass, and of those spending the
+// hourly allowance, no more than it has left (a standby that carried on
+// this network spends none). Plus, uncounted by either limit, the route
+// as it is after its remembered variant fails (ladderNext, ladderLost).
+// Reads only; spends nothing. Called with Core.mu held.
+func (c *Core) ladderReserveLocked(cands []autoCandidate, lost *autoLost) int {
+	mem, now := c.routeMemory(), nowUTC()
+	seen := map[string]bool{}
+	counted, known, plain := 0, 0, 0
+	add := func(routeID string) {
+		if routeID == "" || seen[routeID] {
+			return
+		}
+		seen[routeID] = true
+		lr, ok := c.ladderRouteByID(routeID)
+		if !ok {
+			return
+		}
+		counted += min(ladderPerRoute, len(ladderList(lr)))
+		if lr.cdn != nil {
+			counted++
+		}
+		if lr.standby != "" {
+			if standbyKnown(mem[netmem.VariantKey(routeID, variantStandbyWord)], now) {
+				known++
+			} else {
+				counted++
+			}
+		}
+	}
+	for _, cd := range cands {
+		add(cd.routeID)
+		if !cd.variant.zero() {
+			plain++
+		}
+	}
+	if lost != nil {
+		add(lost.routeID)
+		if !c.variantInUse(lost.routeID).zero() {
+			plain++
+		}
+	}
+	left := max(0, sideProbesPerHour-len(c.sideSpentLocked(activeNetworkID(), now)))
+	return plain + min(ladderPerPass, min(left, counted)+known)
+}
+
+// ladderEnqueued accounts n added attempts in the pass's `total`: they
+// come out of the reserve counted at the pass's start
+// (ladderReserveLocked), and the total grows only past it.
 func (p *autoPass) ladderEnqueued(n int) {
 	if n == 0 {
 		return
 	}
 	p.ladderState().extra += n
-	p.total += n
+	if n > 0 {
+		take := min(n, p.reserve)
+		p.reserve -= take
+	}
+	p.total = p.base + p.ladderState().extra + p.reserve
 	a := &p.c.auto
 	if p.mine() {
 		a.mu.Lock()
@@ -1621,15 +1694,54 @@ func variantUsable(lr ladderRoute, v routeVariant) (string, bool) {
 // network: the record of the route or of its variant, whichever was
 // written last — a route that carries here only with its hello cut has
 // carried here.
+//
+// "Carried here" is judged per route, not per record: when the record
+// written last never carried here and has failed once, but another
+// record of the route (its standby address, a cut hello) carried here,
+// the listing reports the record that carried last with last_failed set.
+// One failure does not make a route that carried here "failing"
+// (netmem GradeFailStreak), whichever of its records it carried on
+// (wave 10, F2: a way that carried only on its standby read "Did not
+// work here last time" after one dead pass, a way that carried directly
+// read "Worked before"). Two failures since that carry, on one record
+// or on two, still read failing. Display only: connecting reads the
+// records themselves.
 func routeMeasured(mem map[string]netmem.RouteMemory, routeID string) netmem.Measured {
 	m := mem[routeID]
 	last := func(r netmem.RouteMemory) uint64 { return max(r.CarriedSeq, r.FailedSeq) }
-	for _, vm := range netmem.VariantsOf(mem, routeID) {
+	vars := netmem.VariantsOf(mem, routeID)
+	for _, vm := range vars {
 		if last(vm) > last(m) {
 			m = vm
 		}
 	}
 	meas := m.Measured()
+	if meas.Grade == netmem.GradeFailing && meas.Carried == 0 && m.FailStreak < netmem.GradeFailStreak {
+		best := mem[routeID]
+		for _, vm := range vars {
+			if vm.CarriedSeq > best.CarriedSeq {
+				best = vm
+			}
+		}
+		// Failures since the route last carried, at least one per record
+		// that failed after that carry (the record shown is one of them).
+		since := 0
+		if mem[routeID].FailedSeq > best.CarriedSeq {
+			since++
+		}
+		for _, vm := range vars {
+			if vm.FailedSeq > best.CarriedSeq {
+				since++
+			}
+		}
+		if best.CarriedSeq > 0 && since < netmem.GradeFailStreak {
+			b := best.Measured()
+			b.Failed += meas.Failed
+			b.Last = max(b.Last, meas.Last)
+			b.LastFailed = true
+			meas = b
+		}
+	}
 	// A silent, forgiven try is marked on the route's own record
 	// (autoSettleLocked), even when a variant's record is the one shown:
 	// newer than whatever that record says, the latest try did not carry.

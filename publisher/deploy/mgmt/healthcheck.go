@@ -110,7 +110,10 @@ func HealthWithFWOpts(ctx context.Context, prov provider.Provider, rec *provider
 	case located && lerr != nil:
 		// No address answered on the management port (F19). Whether
 		// something answers people decides between a dead relay and a
-		// firewall that does not know this caller.
+		// firewall that does not know this caller. A management port
+		// that refused while people are served is a relay still starting
+		// (ErrRelayStarting): not caller_suspect, and health does not
+		// wait for it.
 		out.State, out.Error = MgmtNoAnswer, lerr.Error()
 		out.CallerSuspect = errors.Is(lerr, ErrCallerNotAllowed)
 	case werr != nil:

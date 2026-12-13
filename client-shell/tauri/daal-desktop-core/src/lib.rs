@@ -13,6 +13,9 @@
 //! * `engine_boot` — the engine loaded and started once per process
 //!   (`BootCell`), shared by the app's start and Android's VPN service.
 //! * `cmdlog` — the one log line every failing command writes.
+//! * `ui_life` — on Android the app outlives its screen: an activity
+//!   that goes away does not end the process (the VPN service and the
+//!   engine live in it), and a new one re-attaches a page.
 //! * `state` — `AppState` with a mutex-protected handle to the engine.
 //!
 //! Everything in this crate compiles without Node, Tauri, or any GUI
@@ -29,6 +32,7 @@ pub mod singbox;
 pub mod wipe;
 pub mod state;
 pub mod tun_helper;
+pub mod ui_life;
 
 pub use crate::errors::DesktopError;
 pub use crate::state::AppState;

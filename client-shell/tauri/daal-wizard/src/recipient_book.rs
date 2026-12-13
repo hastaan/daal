@@ -594,6 +594,9 @@ pub(crate) fn rewrite_shared_sbp(
     let creds_path = ctx.staging_dir.join(format!("{operator_id}.shared.creds.json"));
     std::fs::write(&creds_path, creds_json.as_bytes())
         .map_err(|e| WizardError::Pricing(format!("stage creds: {e}")))?;
+    // The note of the earlier file goes first, as for a person's file: a
+    // file that lands and a note that does not must read "no claim".
+    let _ = std::fs::remove_file(file_made_path(ctx, operator_id, SHARED_USER_NAME));
     let res = ctx.cli.run_users_pack_sbp(crate::cli_bridge::UsersPackSbpArgs {
         in_sbp_path: &in_sbp_path,
         creds_file_path: &creds_path,
@@ -603,6 +606,9 @@ pub(crate) fn rewrite_shared_sbp(
     });
     let _ = std::fs::remove_file(&creds_path);
     res.map_err(map_bridge_err)?;
+    // What the file for everyone names (E4/E5, wave 10). No GitHub note
+    // ever reaches its holders: they are not known.
+    note_file_made(ctx, operator_id, SHARED_USER_NAME, record_json, false);
 
     Ok(SharedSbpSummary {
         sbp_path: out_path.to_string_lossy().to_string(),
@@ -1168,36 +1174,46 @@ pub(crate) fn file_is_behind(
     true
 }
 
-/// KEPT-CODE (wave 9 C1): the address a standby switch left can wait on the
-/// switch code instead of new files. True only when no Everyone file is out
-/// (its holders are unknown), the last switch was to a sealed standby, every
-/// live person's latest file has a note and names `now_server` as its address
-/// or as its standby, and at least one names it only as its standby (someone
-/// needs the code). A person with no note, or a note naming another address:
-/// false (not known, so the line keeps asking for new files). This is not a
-/// safety claim: nobody confirms the code was received or entered.
-pub(crate) fn standby_code_carries_everyone(
+/// What the address a standby switch left waits on, when it is not "new
+/// files for people" (wave 10 E5):
+/// - `Some("everyone")`: every live person's file follows, and the file
+///   for everyone is out, its holders are unknown, and it was not made on
+///   `now_server` (a file made there re-minted `r0`, so the old copies
+///   stopped working). Only when it can be replaced (no open standby on
+///   the record). Whether or not anyone needs the code: after the replace
+///   the line is "code" or "made", both truer than "new files".
+/// - `Some("code")` (KEPT-CODE, wave 9 C1): the last switch was to a
+///   sealed standby, every live person's latest file has a note and names
+///   `now_server` as its address or as its standby, at least one only as
+///   its standby (someone needs the code), and nothing else blocks. Not a
+///   safety claim: nobody confirms the code was received or entered;
+/// - `Some("made")`: every file known (each live person's, and the file
+///   for everyone when there is one) names `now_server`: nobody needs a
+///   new file or the code, but people may not have opened theirs yet
+///   (review repair-E5: "Give each person a new file first." was false
+///   there, with every person row Ready);
+/// - `None`: not known (a person with no note, or a note naming another
+///   address; the last switch not sealed; no file at all): the line keeps
+///   asking for new files.
+///
+/// Never a safety claim: `safe_to_release` is decided elsewhere.
+pub(crate) fn standby_kept_word(
     ctx: &WizardCtx,
     operator_id: i64,
     now_server: &str,
-) -> bool {
+) -> Option<&'static str> {
     let now_server = now_server.trim();
-    if now_server.is_empty()
-        || crate::addon_standby::everyone_file(ctx, operator_id)
-        || !crate::addon_standby::last_switch_sealed(ctx, operator_id)
-    {
-        return false;
+    if now_server.is_empty() || !crate::addon_standby::last_switch_sealed(ctx, operator_id) {
+        return None;
     }
-    let Ok(rows) = ctx.db.list_recipients(operator_id) else {
-        return false;
-    };
+    let rows = ctx.db.list_recipients(operator_id).ok()?;
     let mut needs_code = false;
+    let mut any_file = false;
     for r in rows.iter().filter(|r| r.revoked_at_unix == 0) {
-        let Some(m) = read_file_made(ctx, operator_id, &r.name) else {
-            return false;
-        };
+        let m = read_file_made(ctx, operator_id, &r.name)?;
         let server = m.server.trim();
         let standby = m.standby.trim();
+        any_file = true;
         if server == now_server {
             continue;
         }
@@ -1205,9 +1221,47 @@ pub(crate) fn standby_code_carries_everyone(
             needs_code = true;
             continue;
         }
-        return false;
+        return None;
     }
-    needs_code
+    let everyone_out = crate::addon_standby::everyone_file(ctx, operator_id);
+    let everyone_on_now = read_file_made(ctx, operator_id, SHARED_USER_NAME)
+        .is_some_and(|m| m.server.trim() == now_server);
+    if everyone_out && !everyone_on_now {
+        let record_json = ctx.db.get(operator_id).ok()?.operator_record_json;
+        return refuse_everyone_with_open_standby(&record_json)
+            .is_ok()
+            .then_some("everyone");
+    }
+    if needs_code {
+        return Some("code");
+    }
+    (any_file || everyone_out).then_some("made")
+}
+
+/// Does the file for everyone need replacing (wave 10 E4)? The same rule
+/// as a person's file ([`file_is_behind`]), with two differences: no
+/// GitHub note reaches its holders, and a standby the file carries is not
+/// followed (the holders are unknown, so nobody can give them the code).
+/// A file with no note (made before wave 10) falls back to
+/// [`file_behind_without_note`] with its modification time.
+pub(crate) fn shared_file_behind(ctx: &WizardCtx, operator_id: i64, made_at_unix: i64) -> bool {
+    let Ok(row) = ctx.db.get(operator_id) else {
+        return false;
+    };
+    match read_file_made(ctx, operator_id, SHARED_USER_NAME) {
+        Some(made) => {
+            let now = relay_now_for_files(&row.operator_record_json);
+            let mut m = made;
+            m.standby.clear();
+            file_is_behind(Some(&m), &now, false)
+        }
+        None => file_behind_without_note(
+            made_at_unix,
+            last_address_change(ctx, operator_id),
+            !crate::commands::pack_mirror_urls(&row.freshness_mirrors_in_pack).is_empty(),
+            false,
+        ),
+    }
 }
 
 /// A file with no note (made by a build before the notes, restored from a
@@ -2041,6 +2095,75 @@ mod tests {
                 &crate::operator_db::PriorPackFate::StillServes,
             )
             .unwrap();
+    }
+
+    fn shared_behind(ctx: &WizardCtx, op: i64) -> bool {
+        crate::commands::list_artifacts(ctx, op)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.kind == "shared_sbp")
+            .map(|a| a.file_behind)
+            .unwrap()
+    }
+
+    /// EVERYONE-ROW-NO-MARK (wave 10 E4): the file for everyone gets a
+    /// note when it is made, and its row says it needs replacing after
+    /// an address change it cannot follow, until a new one is made.
+    #[test]
+    fn the_file_for_everyone_is_behind_after_a_move_until_a_new_one() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        assert!(!shared_behind(&ctx, op), "no file: no claim");
+        let creds = crate::cli_bridge::UserCredsResult::default();
+        let rec = ctx.db.get(op).unwrap().operator_record_json;
+        rewrite_shared_sbp(&ctx, op, &creds, &rec).unwrap();
+        let note = read_file_made(&ctx, op, SHARED_USER_NAME).expect("the r0 note");
+        assert_eq!(note.server, "1.2.3.4");
+        assert!(!shared_behind(&ctx, op));
+
+        move_record(&ctx, op, "198.51.100.9");
+        assert!(shared_behind(&ctx, op), "moved, no refresh addresses");
+        // The note carries a standby: the holders are unknown, so it
+        // never follows a switch to it.
+        let mut m = note.clone();
+        m.standby = "198.51.100.9".into();
+        std::fs::write(file_made_path(&ctx, op, SHARED_USER_NAME), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(shared_behind(&ctx, op), "a standby the file carries is not followed");
+        // Made again on the new address: current.
+        let rec = ctx.db.get(op).unwrap().operator_record_json;
+        rewrite_shared_sbp(&ctx, op, &creds, &rec).unwrap();
+        assert!(!shared_behind(&ctx, op));
+
+        // Refresh addresses in the pack: it finds the new address.
+        ctx.db
+            .set_freshness_mirrors_in_pack(op, r#"["r2=https://r2.example.com/f.json"]"#)
+            .unwrap();
+        let rec = ctx.db.get(op).unwrap().operator_record_json;
+        rewrite_shared_sbp(&ctx, op, &creds, &rec).unwrap();
+        move_record(&ctx, op, "198.51.100.10");
+        assert!(!shared_behind(&ctx, op), "refresh addresses follow");
+    }
+
+    /// A file for everyone from before wave 10 (no note): behind when an
+    /// address change was recorded after it was made, and no refresh
+    /// addresses.
+    #[test]
+    fn a_file_for_everyone_without_a_note_uses_its_time() {
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.shared.sbp")), b"x").unwrap();
+        assert!(!shared_behind(&ctx, op), "no address change recorded");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        record_l3(&ctx, op, now - 3600);
+        assert!(!shared_behind(&ctx, op), "the change came before the file");
+        record_l3(&ctx, op, now + 3600);
+        assert!(shared_behind(&ctx, op), "the change came after the file");
+        ctx.db
+            .set_freshness_mirrors_in_pack(op, r#"["r2=https://r2.example.com/f.json"]"#)
+            .unwrap();
+        assert!(!shared_behind(&ctx, op), "refresh addresses follow");
     }
 
     /// Review C-tests-rules-2: the re-walk upgrades the APK over a phone

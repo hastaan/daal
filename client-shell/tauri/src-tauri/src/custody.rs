@@ -261,7 +261,8 @@ impl AndroidKeystoreDwk {
     /// half-raised exception to the WebView with the opaque
     /// "Java exception was raised during method invocation" toast.
     fn jni_get_or_create_dwk(&self) -> Result<[u8; DWK_LEN], CustodyError> {
-        let ctx = ndk_context::android_context();
+        let ctx = crate::live_android_context()
+            .ok_or_else(|| CustodyError::Backend("no Android activity right now".into()))?;
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| CustodyError::Backend(format!("attach JavaVM: {e}")))?;
         let mut env = vm
@@ -300,7 +301,8 @@ impl AndroidKeystoreDwk {
     /// Any pending JVM exception is cleared before return.
     fn jni_is_hardware_backed(&self) -> bool {
         let run = || -> Result<bool, CustodyError> {
-            let ctx = ndk_context::android_context();
+            let ctx = crate::live_android_context()
+                .ok_or_else(|| CustodyError::Backend("no Android activity right now".into()))?;
             let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
                 .map_err(|e| CustodyError::Backend(format!("attach JavaVM: {e}")))?;
             let mut env = vm

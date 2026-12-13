@@ -78,7 +78,8 @@ const (
 	// speed check together — and the variants the connect ladder adds
 	// to a pass (connect_ladder.go), each of which counts as one. A
 	// route's remembered first variant is the route's own attempt and is
-	// not counted. Kept in the network's record too (netmem
+	// not counted, and a standby that carried on this network is neither
+	// counted nor refused (connect_standby.go, HOW MUCH). Kept in the network's record too (netmem
 	// SideProbeHours, hour buckets), so a restart does not hand the
 	// network a fresh allowance (MP-34). The survey
 	// the PERSON starts (engine_survey_routes) counts against it but is
@@ -319,12 +320,15 @@ func (c *Core) routeRunningLocked(routeID string) bool {
 // autoPass is the state of one automatic pass (autoPassLocked). Every
 // method is called with Core.mu held.
 type autoPass struct {
-	c          *Core
-	gen        uint64
-	lost       *autoLost
-	total      int
-	background bool
-	relayNo    map[string]int
+	c    *Core
+	gen  uint64
+	lost *autoLost
+	// total: the pass's published count of tries — base (the candidates
+	// it began with) + the ladder's added tries + what is left of its
+	// reserve (connect_ladder.go ladderReserveLocked).
+	total, base, reserve int
+	background           bool
+	relayNo              map[string]int
 
 	obs     []autoObs
 	tried   []AutoTried
@@ -367,8 +371,8 @@ func (p *autoPass) record(cd autoCandidate, t AutoTried, o autoObs) {
 	o.category = diagnostics.Category(t.Category)
 	p.tried = append(p.tried, t)
 	p.obs = append(p.obs, o)
-	engine.LogInfo(fmt.Sprintf("auto result route=%s result=%s category=%s setup_ms=%d%s",
-		engine.LogID(cd.routeID), t.Result, engine.LogID(t.Category), logMs(t.SetupMs), cd.variant.logField()))
+	engine.LogInfo(fmt.Sprintf("auto result route=%s result=%s category=%s setup_ms=%d took_ms=%d%s",
+		engine.LogID(cd.routeID), t.Result, engine.LogID(t.Category), logMs(t.SetupMs), logMs(int(o.took.Milliseconds())), cd.variant.logField()))
 	if !p.mine() {
 		return
 	}
@@ -391,12 +395,14 @@ func (p *autoPass) abandon(cds ...autoCandidate) {
 
 // outcome files what one attempt through the tunnel's own instance came
 // to (seq, and the hand-over of a race's winner).
-func (p *autoPass) outcome(cd autoCandidate, out connectOutcome, racedWith string, setupMs int) {
+//
+// took: the whole try, start to result (the log's took_ms).
+func (p *autoPass) outcome(cd autoCandidate, out connectOutcome, racedWith string, setupMs int, took time.Duration) {
 	t := AutoTried{Result: out.result, Category: string(out.category), Refused: out.refused, RacedWith: racedWith}
 	if out.result == AutoResultCarried {
 		t.SetupMs = setupMs
 	}
-	p.record(cd, t, autoObs{obs: out.obs})
+	p.record(cd, t, autoObs{obs: out.obs, took: took})
 	switch out.result {
 	case AutoResultCarried:
 		p.connected, p.connectedFamily, p.answered = cd.routeID, cd.family, true
@@ -430,13 +436,15 @@ func (p *autoPass) seq(cd autoCandidate, index int) {
 	// The variant is always explicit here (the zero one: the plain
 	// route), so what is tried is what the pass ordered.
 	v := cd.variant
-	out := c.connectRouteLocked(cd.routeID, connectOpts{auto: true, noMemory: cd.proved, variant: &v, ladder: cd.ladder})
+	t0 := time.Now()
+	out := c.connectRouteLocked(cd.routeID, connectOpts{auto: true, noMemory: cd.proved, variant: &v, ladder: cd.ladder, pastCooldown: cd.pastCooldown})
+	took := time.Since(t0)
 
 	if c.auto.gen != p.gen || out.result == AutoResultCancelled {
 		p.abandon(cd)
 		return
 	}
-	p.outcome(cd, out, "", out.setupMs)
+	p.outcome(cd, out, "", out.setupMs, took)
 }
 
 // sideDone is one probe of a race.
@@ -559,6 +567,7 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 		engine.LogID(a.routeID), engine.LogID(b.routeID), index, p.total))
 	cfg := c.proofCfg
 	cfg.StopAtUnreachedRelay = true
+	cfg.Ceiling = engine.AutoCeiling(cfg)
 	delay := raceDelay()
 	c.mu.Unlock()
 
@@ -614,7 +623,7 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 			// No instance could be built or started for it.
 			cat := diagnostics.Classify(d.err.Error())
 			p.sideFailed(cd, cat, d.err.Error(), lostRunning)
-			p.record(cd, AutoTried{Result: AutoResultStartFailed, Category: string(cat), RacedWith: other}, autoObs{second: i == 1})
+			p.record(cd, AutoTried{Result: AutoResultStartFailed, Category: string(cat), RacedWith: other}, autoObs{second: i == 1, took: d.took})
 			p.pending = append(p.pending, autoCharge{routeID: cd.routeID, family: cd.family, cat: cat})
 		case d.res.Cancelled:
 			stopped = append(stopped, cd)
@@ -630,7 +639,7 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 		default:
 			cat := d.res.Category()
 			p.sideFailed(cd, cat, proofFailureText(d.res), lostRunning)
-			p.record(cd, AutoTried{Result: AutoResultNotCarrying, Category: string(cat), RacedWith: other}, autoObs{obs: d.res.Observation, second: i == 1})
+			p.record(cd, AutoTried{Result: AutoResultNotCarrying, Category: string(cat), RacedWith: other}, autoObs{obs: d.res.Observation, second: i == 1, took: d.took})
 			p.pending = append(p.pending, autoCharge{routeID: cd.routeID, family: cd.family, cat: cat})
 		}
 	}
@@ -646,12 +655,14 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 	// The hand-over: the same attempt every connect makes, on the route
 	// that just proved. Its measurement is already kept.
 	wv := w.variant
+	t0 := time.Now()
 	out := c.connectRouteLocked(w.routeID, connectOpts{auto: true, noMemory: true, variant: &wv})
+	took := res[winner].took + time.Since(t0)
 	if c.auto.gen != p.gen || out.result == AutoResultCancelled {
 		p.abandon(w)
 		return nil
 	}
-	p.outcome(w, out, other.routeID, ms)
+	p.outcome(w, out, other.routeID, ms, took)
 	if out.result == AutoResultCarried {
 		// The running route's latest proof is the race's: a side
 		// instance, timed the way the survey times the others — the

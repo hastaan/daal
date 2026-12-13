@@ -209,6 +209,7 @@ export type PublisherErrorCode =
     | 'E_SERVER_EXISTS'
     | 'E_NOT_SUPPORTED'
     | 'E_RELAY_UNREACHABLE'
+    | 'E_RELAY_STARTING'
     | 'E_FILE_MISSING'
     | 'E_DEPLOY_TOO_OLD'
     // Backup and restore wave. See `Backup` below.
@@ -280,6 +281,10 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     'E_NOT_SUPPORTED',
     // The relay's management did not answer, so nothing was changed.
     'E_RELAY_UNREACHABLE',
+    // The relay answers people but its management port refused: it is
+    // still starting (just powered on). Nothing was sent; not this
+    // network's address, so the helper IP is never re-detected for it.
+    'E_RELAY_STARTING',
     // The requested file does not exist on this phone.
     'E_FILE_MISSING',
     // The app's bundled setup helper is older than this screen and lacks
@@ -515,7 +520,11 @@ export interface KeptAddressSummary {
     at_unix: number;
     /** Computed by the wizard at list time, and again at the call. */
     safe_to_release: boolean;
-    /** 'pack' | 'github' | 'refresh' | 'code' | 'none'. */
+    /** 'pack' | 'github' | 'refresh' | 'code' | 'everyone' | 'made' | 'none'.
+     *  'everyone': every person's file follows the switch; the file for
+     *  everyone must be replaced first. 'made': every file known names
+     *  the address in use; people may not have opened theirs yet. Never
+     *  safe by itself. */
     wait_on: string;
     /** A give-back was tried and failed; `kept` keeps its reason.
      *  Absent from an older app (which wrote 'release_failed'). */
@@ -730,6 +739,10 @@ export interface ArtifactInfo {
     recipient_id: number | null;
     /** Display name, falling back to the on-box name; "" otherwise. */
     recipient_label: string;
+    /** Only for kind === 'shared_sbp': the file names an address or
+     *  disguise the relay has left and cannot follow by itself (its row
+     *  shows "Needs a new file"). Absent from an older wizard. */
+    file_behind?: boolean;
 }
 
 export interface Fingerprint {

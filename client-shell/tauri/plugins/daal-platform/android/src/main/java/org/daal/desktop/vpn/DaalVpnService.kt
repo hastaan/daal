@@ -177,6 +177,13 @@ import org.daal.desktop.vpn.StartSequence.Outcome
  * asks DaalCoreBridge.ensureEngine, which loads and starts it once per
  * process. The decisions are StayOn (pure, unit tested).
  *
+ * The process OUTLIVES THE ACTIVITY (wave 10): a Recents swipe, "Don't
+ * keep activities" or a reclaim destroys the activity, and the shell
+ * prevents the exit Tauri would make then (lib.rs, `.run(...)`), so this
+ * service and its tunnel stay; a new activity re-attaches a page. The
+ * one-off soon check (onTaskRemoved, the plugin's onDestroy) is only a
+ * safety net for a process that dies anyway.
+ *
  * LOGGING. Every start, stop, supersede and teardown writes Log.i lines
  * with the generation, the route id and the return code of each engine
  * call (tag DaalVpnService). Route ids and closed codes only: nothing
@@ -199,6 +206,13 @@ class DaalVpnService : VpnService() {
   /** Decides what the engine is told about the network, and when. */
   private val netWatch = NetworkWatch()
 
+  /**
+   * Open once facts have reached the engine since the watch started
+   * (sendNetwork, engine_rc >= 0); null while the watch is not running.
+   * See factsBeforeSearch.
+   */
+  @Volatile private var factsIn: CountDownLatch? = null
+
   /** Main thread. Asks [netWatch] what is due and sends it. */
   private val netFlush = Runnable { flushNetwork() }
 
@@ -212,8 +226,21 @@ class DaalVpnService : VpnService() {
       ACTION_START -> {
         // No route id = connect automatically: the engine picks.
         val routeId = intent.getStringExtra(EXTRA_ROUTE_ID)?.trim().orEmpty()
+        // While the service holds an unattended reconnect, a person's
+        // Connect / "Try again" joins it (StayOn.personJoinsHold): it
+        // searches at once and, when nothing carries, the hold goes on —
+        // the TUN stays closed and the wish stays. As a first connect it
+        // tore the hold down and turned stay-on off (wave 9).
+        val joins = StayOn.personJoinsHold(routeId.isEmpty(), inHold, isHolding())
         stayOnAfterStart(Origin.PERSON)
-        beginStart(routeId.ifEmpty { null }, reconnect = false, attempt = 0, why = "ACTION_START", origin = Origin.PERSON)
+        beginStart(
+          routeId.ifEmpty { null },
+          reconnect = joins,
+          attempt = 0,
+          why = if (joins) "ACTION_START while holding" else "ACTION_START",
+          // The hold keeps its own origin: it is the hold's search.
+          origin = if (joins) startOrigin else Origin.PERSON,
+        )
         return START_STICKY
       }
       ACTION_STOP -> {
@@ -352,6 +379,8 @@ class DaalVpnService : VpnService() {
         synchronized(cancelLock) { finishedStartGen = gen }
       }
       Log.i(TAG, "start end gen=$gen $what outcome=$outcome connected=$connected on=${activeRouteId ?: "-"}")
+      // A hold is entered in hold(); a route up or everything released ends it.
+      if (outcome == Outcome.UP || outcome == Outcome.DOWN) inHold = false
       if (generation.get() == gen) stayOnAfterOutcome(outcome, origin, downVerdict)
       if (outcome == Outcome.DOWN && generation.get() == gen) {
         // Nothing is connected and nothing replaced this request:
@@ -418,10 +447,33 @@ class DaalVpnService : VpnService() {
     super.onRevoke()
   }
 
+  /**
+   * The person swiped Daal away in Recents. The process stays (the shell
+   * prevents its exit, wave 10) and so does the tunnel; the soon check
+   * is only a safety net in case the process dies anyway.
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    val soon = StayOn.soonCheckAfterUiGone(StayOnStore.wanted(this))
+    if (soon) StayOnStore.scheduleSoon(this)
+    Log.i(TAG, "task removed; soon check=$soon")
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onDestroy() {
     requestStop("onDestroy", StayOn.Stop.DESTROY)
     if (live === this) live = null
     super.onDestroy()
+    // A process whose page can no longer attach was kept only for the
+    // tunnel (PageGuard): once the person no longer wants it, end the
+    // process a moment later (the service gone from the list, its
+    // teardown done), so the next open starts clean. Not while the wish
+    // stays: a restore may be on its way.
+    if (PageGuard.broken && !StayOnStore.wanted(this)) {
+      val app = applicationContext
+      Handler(Looper.getMainLooper()).postDelayed({
+        if (live == null && !StayOnStore.wanted(app)) PageGuard.endIfSafe(app, "VPN stopped")
+      }, PAGE_CHECK_AFTER_STOP_MS)
+    }
   }
 
   /**
@@ -432,6 +484,7 @@ class DaalVpnService : VpnService() {
    */
   private fun start(routeId: String?, gen: Int, reconnect: Boolean, origin: Origin, down: (String?) -> Unit): Outcome {
     val host = object : StartSequence.Host {
+      override fun networkReady() = factsBeforeSearch(gen)
       override fun ensureEngine(): Int {
         val rc = try {
           DaalCoreBridge.ensureEngine(filesDir.absolutePath, cacheDir.absolutePath)
@@ -681,6 +734,7 @@ class DaalVpnService : VpnService() {
       } else {
         connected = false
         activeRouteId = null
+        inHold = true
         false
       }
     }
@@ -749,6 +803,9 @@ class DaalVpnService : VpnService() {
       }
     }
     try {
+      // Opened when facts first reach the engine (sendNetwork); a search
+      // waits on it, bounded (factsBeforeSearch).
+      factsIn = CountDownLatch(1)
       // Android calls nothing back when there is no network at all, so
       // whether one exists is asked once, before listening.
       val active = cm.activeNetwork
@@ -809,6 +866,8 @@ class DaalVpnService : VpnService() {
       // manifest; RuntimeException past the system's callback limit.
       netWatch.stop()
       mainHandler.removeCallbacks(netFlush)
+      factsIn?.countDown()
+      factsIn = null
       Log.w(TAG, "network: could not watch: ${t.javaClass.simpleName}; the engine is not told about the network")
       return null
     }
@@ -821,6 +880,8 @@ class DaalVpnService : VpnService() {
     reportingNetwork = false
     netWatch.stop()
     mainHandler.removeCallbacks(netFlush)
+    factsIn?.countDown()
+    factsIn = null
     lastNetFacts = null
     LinkResolvers.detach(LinkResolvers.SERVICE)
     try {
@@ -830,6 +891,34 @@ class DaalVpnService : VpnService() {
   }
 
   private fun netNow() = SystemClock.elapsedRealtime()
+
+  /**
+   * Control thread, once the engine is up and before it chooses (F17).
+   * In a process no activity ran in, the watch's first report reached
+   * an engine that was not loaded yet (engine_rc=-1) and was only
+   * repeated after NetworkWatch.RETRY_MS, so the search began on no
+   * network, without what this phone learned here (wave 9 home session:
+   * a restore and a boot dialled given-back addresses before the
+   * standby that had carried on this Wi-Fi, and the late report then
+   * dropped the pass's connections as a network change). The report is
+   * sent again now, and the search waits for the engine to have one,
+   * bounded by NetworkWatch.SEARCH_FACTS_WAIT_MS. No wait when the
+   * watch could not start, or once facts have reached the engine.
+   */
+  private fun factsBeforeSearch(gen: Int) {
+    netWatch.engineReady(netNow())?.let { f ->
+      Log.i(TAG, "network: the engine is up; telling it again (start gen=$gen)")
+      network.execute { sendNetwork(f) }
+    }
+    val latch = factsIn ?: return
+    try {
+      if (!latch.await(NetworkWatch.SEARCH_FACTS_WAIT_MS, TimeUnit.MILLISECONDS)) {
+        Log.w(TAG, "network: the engine had no report when start gen=$gen began its search")
+      }
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+    }
+  }
 
   /** Any thread. [delayMs] is what a [NetworkWatch] call answered. */
   private fun netEvent(delayMs: Long?) {
@@ -864,6 +953,7 @@ class DaalVpnService : VpnService() {
     )
     netEvent(netWatch.delivered(facts, rc >= 0, netNow()))
     if (rc < 0) return
+    factsIn?.countDown()
     val before = lastNetFacts
     lastNetFacts = facts
     engineNetFacts = facts
@@ -1170,6 +1260,7 @@ class DaalVpnService : VpnService() {
       // The person (or the system) is taking the connection down: the
       // engine's automatic connect is no longer followed or retried.
       autoMode = false
+      inHold = false
       // Before the dialer is retracted (in teardownEngine), as always.
       stopSchedulerPump()
     }
@@ -1535,6 +1626,9 @@ class DaalVpnService : VpnService() {
     // flight, and for how long at most (longer than any connection
     // check the engine makes on a route that is not tor).
     private const val CANCEL_POLL_MS = 100L
+
+    /** After a stop, how long before a broken-page process may end (PageGuard). */
+    private const val PAGE_CHECK_AFTER_STOP_MS = 1_500L
     private const val CANCEL_MAX_MS = 60_000L
 
     // How often, and for how long at most, vpnStop waits for the stop's
@@ -1587,6 +1681,15 @@ class DaalVpnService : VpnService() {
      * hand. Written under lifecycleLock.
      */
     @Volatile private var autoMode: Boolean = false
+
+    /**
+     * True from the moment the service starts holding an unattended
+     * reconnect (hold(): TUN kept closed, nothing connected, a retry on
+     * a timer) until a start ends with a route up or everything
+     * released, or a stop. A person's Connect then joins the hold
+     * (StayOn.personJoinsHold).
+     */
+    @Volatile private var inHold: Boolean = false
 
     /** The service instance alive in this process, for [pokeFollow]. */
     @Volatile private var live: DaalVpnService? = null

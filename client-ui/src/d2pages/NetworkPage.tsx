@@ -143,7 +143,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // own sentence, and the raw error text when there is one.
     // `routeId` is set when the sentence is about one route's connect, so
     // it can be taken down the moment that route is reported connected.
-    const [failure, setFailure] = useState<{ key: string; detail?: string; routeId?: string } | null>(null);
+    const [failure, setFailure] = useState<ConnectFailure | null>(null);
     // The add sheet, and where it opens (null = closed).
     const [addStep, setAddStep] = useState<AddStep | null>(null);
     const [addrOpen, setAddrOpen] = useState(false);
@@ -305,17 +305,19 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         // A "could not connect" sentence about a route the engine now
         // reports connected is no longer true (the permission dialog
         // can outlast the page's patience, and the connect then goes
-        // through): take it down.
+        // through): take it down. That holds for "Connect with this file"
+        // too: a pass that carried one of the file's ways after the page
+        // gave up waiting ends its sentence.
         if (s.state === 'connected' && s.activeRoute?.routeId) {
             const up = s.activeRoute.routeId;
-            setFailure((f) => (f && f.routeId === up ? null : f));
+            setFailure((f) => (f && (f.routeId === up || (f.routeIds ?? []).includes(up)) ? null : f));
         }
         setNoDataPlane(s.dataPlane === 'none');
         setStoreReset(storeResetNoticeDue(summaryExtras(s).storeRecovered, s.storeRecoveredId));
         const fc = fileConnectRef.current;
         if (fc) {
             const end = resolveFileConnect(fc, s, Date.now());
-            if (end.outcome !== 'waiting') endFileConnect(end);
+            if (end.outcome !== 'waiting') endFileConnect(end, fc.routeIds);
             else if (end.next !== fc) setFileConnect(end.next);
         }
         const p = pendingRef.current;
@@ -486,7 +488,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // CONNECTED is a way chosen by hand before let go (as "Back to
     // automatic" does): a failed, cancelled or refused connect leaves the
     // person's pin as it was. Never ends in silence.
-    const endFileConnect = (end: FileConnectEnd) => {
+    const endFileConnect = (end: FileConnectEnd, routeIds: readonly string[]) => {
         setFileConnect(null);
         if (end.outcome === 'connected') {
             setPinnedRoute(null);
@@ -494,7 +496,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
             return;
         }
         if (end.outcome === 'cancelled' || cancelledRef.current) return;
-        setFailure({ key: autoVerdictKey(end.outcome === 'failed' ? end.verdict : '') });
+        setFailure({ key: autoVerdictKey(end.outcome === 'failed' ? end.verdict : ''), routeIds: [...routeIds] });
     };
 
     // "Connect with this file": Daal chooses automatically among THIS
@@ -518,7 +520,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                 // Desktop hands the engine's answer back; on Android the
                 // poll reads it from the `auto` block (applySummary).
                 const end = fileConnectFromResult(res);
-                if (end) endFileConnect(end);
+                if (end) endFileConnect(end, routeIds);
                 else {
                     setFileConnect(acceptFileConnect(mine, Date.now()));
                     try {
@@ -532,7 +534,9 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         } catch (e) {
             const mine = fileConnectRef.current;
             setFileConnect(null);
-            if (mine && !cancelledRef.current) setFailure({ key: 'network.action_failed', detail: errorText(e) });
+            if (mine && !cancelledRef.current) {
+                setFailure({ key: 'network.action_failed', detail: errorText(e), routeIds: [...routeIds] });
+            }
         }
     };
 
@@ -875,6 +879,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                     onConnectRoute={onConnectRoute}
                     onConnectFile={onConnectFile}
                     connectingFile={connectingOpenFile(openFile)}
+                    failure={failure}
                     backupRoutes={backupRoutesOf(openFile)}
                     canCheck={canOfferCheck(openFile, summaryNow, activeRouteId, pendingId) && fileConnect === null}
                     onCheck={() => void onCheckBackup(openFile)}
@@ -953,6 +958,17 @@ function keptSheet(k: KeptCheck, retryAfterS = 0): BackupCheckState {
     };
 }
 
+/** A connect from this page that did not work: its sentence (an i18n
+ *  key), the host's text for Details, and what it was about — one way
+ *  (`routeId`, a row's Connect or "Use only this way") or a file's ways
+ *  (`routeIds`, "Connect with this file"). */
+export interface ConnectFailure {
+    key: string;
+    detail?: string;
+    routeId?: string;
+    routeIds?: string[];
+}
+
 export interface FileSheetProps {
     t: (k: string) => string;
     p: PublisherTreeRow;
@@ -973,6 +989,10 @@ export interface FileSheetProps {
     onConnectFile: (routeIds: string[]) => void | Promise<void>;
     /** That connect is on its way. */
     connectingFile: boolean;
+    /** The last connect from this page that did not work. Shown inside
+     *  the sheet when it was about this file's ways: on a phone the sheet
+     *  covers the page's own notice. */
+    failure?: ConnectFailure | null;
     /** The backup update routes the file holds (the muted line). */
     backupRoutes: readonly BackupRoute[];
     /** "Check the backup update routes" is offered (the file has them,
@@ -1009,6 +1029,7 @@ export function FileSheet({
     onConnectRoute,
     onConnectFile,
     connectingFile,
+    failure,
     backupRoutes,
     canCheck,
     onCheck,
@@ -1045,6 +1066,13 @@ export function FileSheet({
     const inUse = fileInUse(p, activeRouteId);
     const best = bestRouteOf(p, activeRouteId, nowMs);
     const pendingHere = pendingId !== null && routes.some((r) => r.routeId === pendingId);
+    // How the last connect of one of these ways ended, when it did not
+    // work: said where the person is looking, never left in silence.
+    const failureHere =
+        !!failure &&
+        !pendingHere &&
+        !connectingFile &&
+        routes.some((r) => r.routeId === failure.routeId || (failure.routeIds ?? []).includes(r.routeId));
     // The one action, through the same rules as the old per-route button:
     // Connect, Cancel while it is being checked, Disconnect when in use.
     const action = best
@@ -1175,6 +1203,7 @@ export function FileSheet({
                     {(pendingHere || (connectingFile && !inUse)) && (
                         <div style={{ fontSize: 13, color: 'var(--muted)' }}>{t('conn.headline_connecting')}</div>
                     )}
+                    {failureHere && failure && <FailureBox t={t} text={t(failure.key)} detail={failure.detail} />}
                     <div>
                         <div
                             style={{

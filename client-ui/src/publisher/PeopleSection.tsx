@@ -143,8 +143,12 @@ interface Props {
      *  has no row for (added on the other phone after the backup). */
     relayOnly?: string[];
     onRemoveRelayOnly?: (relayUser: string) => void;
-    /** The file for everyone, when this relay has one: one more row. */
-    everyone?: { onSend: () => void; onAbout: () => void } | null;
+    /** The file for everyone, when this relay has one: one more row.
+     *  behind: it names an address or disguise the relay has left and
+     *  cannot follow (ArtifactInfo.file_behind); the row then shows
+     *  "Needs a new file" and its tap and icon replace it (onReplace),
+     *  as a person's row does (wave 10 E4). */
+    everyone?: { onSend: () => void; onAbout: () => void; behind?: boolean; onReplace?: () => void } | null;
     /** "Links for other apps" for this person (their ⋯ menu). */
     onLinks?: (r: RecipientSummary) => void;
     /** "New files for everyone" (the section's ⋯), when offered. */
@@ -182,6 +186,7 @@ export function PeopleSection({
     const rows = current.length + relayOnly.length + (everyone ? 1 : 0);
     let n = 0;
     const isLast = () => ++n === rows;
+    const everyoneBehind = everyone?.behind === true && everyone.onReplace != null;
 
     const personRow = (p: PersonRow) => {
         const state = personStateOf(p, isWaiting(p));
@@ -372,7 +377,7 @@ export function PeopleSection({
                         </div>
                     )}
                     {everyone && (
-                        <div data-testid="everyone-row">
+                        <div data-testid="everyone-row" data-everyone-state={everyoneBehind ? 'behind' : 'ready'}>
                             <ListRow
                                 leading={
                                     <span
@@ -392,19 +397,38 @@ export function PeopleSection({
                                     </span>
                                 }
                                 title={t('pub.everyone.row')}
+                                badge={
+                                    everyoneBehind ? (
+                                        <Badge tone={STATE_BADGE.behind.tone} size="sm">
+                                            {t(STATE_BADGE.behind.key)}
+                                        </Badge>
+                                    ) : undefined
+                                }
                                 stack={false}
-                                onClick={busy ? undefined : everyone.onSend}
+                                onClick={busy ? undefined : everyoneBehind ? everyone.onReplace : everyone.onSend}
                                 trailing={
                                     <>
-                                        <IconButton
-                                            label={t('pub.send.title.everyone')}
-                                            dataButton="everyone-send"
-                                            disabled={busy}
-                                            onClick={everyone.onSend}
-                                            style={{ color: 'var(--gold-warm)' }}
-                                        >
-                                            <Icon name="share" size={20} />
-                                        </IconButton>
+                                        {everyoneBehind && everyone.onReplace ? (
+                                            <IconButton
+                                                label={t('pub.everyone.replace')}
+                                                dataButton="everyone-replace"
+                                                disabled={busy}
+                                                onClick={everyone.onReplace}
+                                                style={{ color: 'var(--gold-warm)' }}
+                                            >
+                                                <Icon name="refresh" size={20} />
+                                            </IconButton>
+                                        ) : (
+                                            <IconButton
+                                                label={t('pub.send.title.everyone')}
+                                                dataButton="everyone-send"
+                                                disabled={busy}
+                                                onClick={everyone.onSend}
+                                                style={{ color: 'var(--gold-warm)' }}
+                                            >
+                                                <Icon name="share" size={20} />
+                                            </IconButton>
+                                        )}
                                         <OverflowMenu
                                             label={t('ui.more')}
                                             title={t('pub.everyone.row')}

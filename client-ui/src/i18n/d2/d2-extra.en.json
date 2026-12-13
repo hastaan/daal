@@ -592,6 +592,7 @@
   "pub.fb.recovery.fail": "The recovery key was not saved.",
   "pub.fb.retry_ok": "It worked this time.",
   "pub.fail.unreachable": "Daal could not reach the relay.",
+  "pub.fail.relay_starting": "The relay may still be starting. Try again in a minute.",
   "pub.fail.locked": "Daal is locked. Close it and open it again.",
   "pub.fail.generic": "Something went wrong.",
   "pub.people.title": "People",
@@ -2132,5 +2133,6 @@
   "pub.relays.kept.still_needed": "People's apps may not have the new address yet.",
   "pub.relays.destroy.report.not_deleted": "Server not deleted",
   "pub.relays.kept.wait.pack": "Put the relay's file at your download address, then send the update.",
-  "pub.relays.kept.wait.code": "Send the standby code to everyone first."
+  "pub.relays.kept.wait.code": "Send the standby code to everyone first.",
+  "pub.relays.kept.wait.everyone": "Replace the file for everyone first."
 }

@@ -172,6 +172,12 @@ pub const E_SERVER_EXISTS: &str = "E_SERVER_EXISTS";
 pub const E_NOT_SUPPORTED: &str = "E_NOT_SUPPORTED";
 /// The relay's management did not answer, so nothing was changed.
 pub const E_RELAY_UNREACHABLE: &str = "E_RELAY_UNREACHABLE";
+/// The relay answers people but its management port refused the call:
+/// it is most likely still starting (just powered on; R33). The helper
+/// waited a bounded time first. Nothing was sent, and it is not this
+/// network's address, so the UI never re-detects the helper IP for it;
+/// it says to try again later.
+pub const E_RELAY_STARTING: &str = "E_RELAY_STARTING";
 /// The requested file does not exist on this phone.
 pub const E_FILE_MISSING: &str = "E_FILE_MISSING";
 /// The setup helper bundled with this app lacks the verb asked for.
@@ -389,21 +395,20 @@ pub(crate) fn looks_like_stale_allowlist(stderr: &str) -> bool {
 
 /// The relay-reach code the Go helper put in its stderr (F19), if any.
 ///
-/// `daal-deploy` decides between the two after trying every address
-/// the relay has: `E_HELPER_IP_STALE:` when something answers people on
-/// 443 but nothing answers on the management port (a firewall rule for
-/// an address that is no longer this phone's), `E_RELAY_UNREACHABLE:`
-/// when nothing answers at all. The code may follow a verb prefix on
-/// the line, so it is looked for anywhere; the first one wins.
+/// `daal-deploy` decides after trying every address the relay has:
+/// `E_HELPER_IP_STALE:` when something answers people on 443 but the
+/// management port is silent (a firewall rule for an address that is no
+/// longer this phone's), `E_RELAY_STARTING:` when something answers
+/// people and the management port refused (nothing listens yet: a relay
+/// just powered on, R33), `E_RELAY_UNREACHABLE:` when nothing answers at
+/// all. The code may follow a verb prefix on the line, so it is looked
+/// for anywhere; the first one wins.
 pub(crate) fn relay_reach_code(stderr: &str) -> Option<&'static str> {
-    let u = stderr.find("E_RELAY_UNREACHABLE:");
-    let s = stderr.find("E_HELPER_IP_STALE:");
-    match (u, s) {
-        (Some(a), Some(b)) => Some(if a < b { E_RELAY_UNREACHABLE } else { E_HELPER_IP_STALE }),
-        (Some(_), None) => Some(E_RELAY_UNREACHABLE),
-        (None, Some(_)) => Some(E_HELPER_IP_STALE),
-        (None, None) => None,
-    }
+    [E_RELAY_UNREACHABLE, E_HELPER_IP_STALE, E_RELAY_STARTING]
+        .into_iter()
+        .filter_map(|c| stderr.find(&format!("{c}:")).map(|i| (i, c)))
+        .min_by_key(|(i, _)| *i)
+        .map(|(_, c)| c)
 }
 
 /// A timeout and nothing else to go on. Since F19 a timeout alone is
@@ -419,7 +424,7 @@ pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
 /// Map a `daal-deploy` subprocess failure onto the error contract.
 ///
 /// Code first (F19): the helper's own `E_RELAY_UNREACHABLE` /
-/// `E_HELPER_IP_STALE` decides. Without a code, a bare timeout is
+/// `E_HELPER_IP_STALE` / `E_RELAY_STARTING` decides. Without a code, a bare timeout is
 /// `E_RELAY_UNREACHABLE`; the other transport-shaped failures still
 /// become `E_HELPER_IP_STALE`, so the UI can re-detect the publisher's
 /// IP and retry once instead of showing a dead end.
@@ -727,8 +732,14 @@ pub struct KeptAddressSummary {
     /// `none` (the first step to take; see `carriers_verdict`). `code`: a
     /// `standby_switch` entry with no carrier that can confirm, where every
     /// live person's file reaches the current address directly or through
-    /// the sealed standby (`recipient_book::standby_code_carries_everyone`);
-    /// the person sends the switch code. Not safe.
+    /// the sealed standby (`recipient_book::standby_kept_word`);
+    /// the person sends the switch code. Not safe. `everyone`: the same,
+    /// except that the file for everyone is out and was not made on the
+    /// current address, so it must be replaced first
+    /// (`recipient_book::standby_kept_word`). Not safe either. `made`: the
+    /// same, except that every known file already names the current
+    /// address (nobody needs a new file or the code); people may not have
+    /// opened theirs yet. Not safe either.
     pub wait_on: String,
     /// A give-back of this address was tried and failed (`kept` keeps
     /// its reason). The card shows the failed line for it.
@@ -2797,13 +2808,17 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
     // without the relay lock (H3-RACE); the give-back drops such an
     // entry under the lock. Unfiltered when the row could not be read.
     let rec = now_read.as_ref().map(|n| n.row.operator_record_json.clone());
-    // KEPT-CODE (wave 9 C1): read once per card, only when a switch left
-    // an address. It changes the word only, never `safe_to_release`.
-    let code_carries = kept.iter().any(|k| k.kept == "standby_switch")
-        && rec.as_deref().is_some_and(|r| {
+    // KEPT-CODE (wave 9 C1; wave 10 E5): read once per card, only when a
+    // switch left an address. It changes the word only ("code",
+    // "everyone" or "made"), never `safe_to_release`.
+    let kept_word = if kept.iter().any(|k| k.kept == "standby_switch") {
+        rec.as_deref().and_then(|r| {
             let server = crate::recipient_book::relay_now_for_files(r).server;
-            crate::recipient_book::standby_code_carries_everyone(ctx, operator_id, &server)
-        });
+            crate::recipient_book::standby_kept_word(ctx, operator_id, &server)
+        })
+    } else {
+        None
+    };
     Ok(kept
         .into_iter()
         .filter(|k| !rec.as_deref().is_some_and(|r| pair_is_relays_own(r, &k.fip_id, &k.ip)))
@@ -2811,8 +2826,10 @@ pub(crate) fn kept_address_summaries(ctx: &WizardCtx, operator_id: i64) -> Resul
             let (confirmed, wait, _) = kept_verdict_of(ctx, operator_id, now_read.as_ref(), &k);
             let safe = kept_is_safe(&k.kept, confirmed);
             let mut wait_on = kept_wait_on(&k.kept, wait);
-            if !safe && wait_on == "none" && k.kept == "standby_switch" && !k.failed && !k.mismatch && code_carries {
-                wait_on = "code";
+            if !safe && wait_on == "none" && k.kept == "standby_switch" && !k.failed && !k.mismatch {
+                if let Some(w) = kept_word {
+                    wait_on = w;
+                }
             }
             KeptAddressSummary {
                 safe_to_release: safe,
@@ -7633,6 +7650,12 @@ pub struct ArtifactInfo {
     pub recipient_id: Option<i64>,
     /// Display name (falling back to the on-box name); "" otherwise.
     pub recipient_label: String,
+    /// Only for `kind == "shared_sbp"`: the file for everyone names an
+    /// address or disguise the relay has left and cannot follow by
+    /// itself (`recipient_book::shared_file_behind`; wave 10 E4). The
+    /// row shows "Needs a new file", as a person's row does.
+    #[serde(default)]
+    pub file_behind: bool,
 }
 
 /// Enumerate a relay's artifacts: the shared `.sbp`, the raw signed
@@ -7669,15 +7692,21 @@ pub fn list_artifacts(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<ArtifactI
             modified_at_unix,
             recipient_id,
             recipient_label,
+            file_behind: false,
         }
     };
 
-    out.push(describe(
+    let mut shared = describe(
         "shared_sbp",
         ctx.staging_dir.join(format!("{operator_id}.shared.sbp")),
         None,
         String::new(),
-    ));
+    );
+    if shared.exists {
+        shared.file_behind =
+            crate::recipient_book::shared_file_behind(ctx, operator_id, shared.modified_at_unix);
+    }
+    out.push(shared);
     out.push(describe(
         "raw_sbp",
         ctx.staging_dir.join(format!("{operator_id}.sbp")),
@@ -9107,6 +9136,33 @@ mod tests {
         let e = code(map_deploy_err(fail("mgmt returned status 403")));
         assert!(e.contains(E_HELPER_IP_STALE), "{e}");
         assert_eq!(relay_reach_code("nothing here"), None);
+    }
+
+    /// R33: a relay still starting (people answered, the management
+    /// port refused) keeps its own code; it is never this network's
+    /// address, not even through the rotation mapper.
+    #[test]
+    fn relay_starting_is_its_own_code() {
+        let fail = |s: &str| crate::cli_bridge::BridgeError::SubprocessFailed { rc: 1, stderr: s.into() };
+        let code = |e: WizardError| format!("{e:?}");
+        assert_eq!(relay_reach_code("x E_RELAY_STARTING: y"), Some(E_RELAY_STARTING));
+        assert_eq!(
+            relay_reach_code("E_RELAY_STARTING: a E_HELPER_IP_STALE: b E_RELAY_UNREACHABLE: c"),
+            Some(E_RELAY_STARTING)
+        );
+        assert_eq!(
+            relay_reach_code("E_HELPER_IP_STALE: a E_RELAY_STARTING: b"),
+            Some(E_HELPER_IP_STALE)
+        );
+        assert_eq!(
+            relay_reach_code("E_RELAY_UNREACHABLE: a E_RELAY_STARTING: b"),
+            Some(E_RELAY_UNREACHABLE)
+        );
+        let text = "daal-deploy failed: rc=1 stderr=rotate-tls: E_RELAY_STARTING: the relay answers people but its management port refused the call; it may still be starting: dial tcp 203.0.113.7:17847: connect: connection refused";
+        let e = code(map_rotation_err(fail(text)));
+        assert!(e.contains(E_RELAY_STARTING) && !e.contains(E_HELPER_IP_STALE), "{e}");
+        let e = code(map_deploy_err(fail(text)));
+        assert!(e.contains(E_RELAY_STARTING) && !e.contains(E_HELPER_IP_STALE), "{e}");
     }
 
     #[test]

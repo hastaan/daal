@@ -64,6 +64,8 @@ describe('helperIpCode', () => {
         expect(helperIpCode('E_HELPER_IP_STALE: x')).toBe('E_HELPER_IP_STALE');
         expect(helperIpCode('E_HELPER_IP_MISSING: x')).toBe('E_HELPER_IP_MISSING');
         expect(helperIpCode('E_RELAY_UNREACHABLE: x')).toBeNull();
+        // R33: a relay still starting never re-detects this network's address.
+        expect(helperIpCode('E_RELAY_STARTING: x')).toBeNull();
     });
 
     it('reads the inner code of an undone address move (cause word or detail)', () => {

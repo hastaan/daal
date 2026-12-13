@@ -735,6 +735,7 @@ func (c *Core) surveyNext(ctx context.Context, r *surveyRun) (batch []surveyItem
 	}
 	cfg = c.proofCfg
 	cfg.StopAtUnreachedRelay = true
+	cfg.Ceiling = engine.AutoCeiling(cfg)
 	// The survey may prove a naive route beside the tunnel; a race may
 	// not (engine/side.go, cronetSideTypes).
 	cfg.SideCronet = true

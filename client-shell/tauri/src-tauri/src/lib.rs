@@ -36,6 +36,7 @@ use daal_desktop_core::{
     commands::{self as cmd, AddSubscriptionRequest, ConnectRequest, PreviewedBundle, VersionInfo},
     engine::Engine,
     state::AppState,
+    ui_life,
 };
 use daal_wizard::cli_bridge::{
     BindResult as WizardBindResult, FountainFrame, ProgressEvent,
@@ -1650,9 +1651,14 @@ where
     F: FnOnce(&wcmd::WizardCtx) -> Result<T, String> + Send + 'static,
 {
     let ctx = wstate.0.clone();
-    tauri::async_runtime::spawn_blocking(move || f(&ctx))
-        .await
-        .map_err(|e| format!("join: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        // Counted while it runs: the activity must not end the process
+        // under it (ui_life::work, DaalCoreBridge.workInFlight).
+        let _work = ui_life::work();
+        f(&ctx)
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
 }
 
 /// D1, read-only: what happened to a setup that did not finish.
@@ -2086,6 +2092,7 @@ async fn wizard_provision_run(
     // if it was never detected.
     eprintln!("[provision] start op={} esid={:?}", operator_id, esid);
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _work = ui_life::work();
         eprintln!("[provision] spawn_blocking entered");
         let ctx = wcmd::WizardCtx { db, keystore, staging_dir, journal_dir, cli, clock, custody };
         let mut event_count = 0u32;
@@ -2159,6 +2166,7 @@ async fn wizard_sign_relaypack(
     let custody = wstate.0.custody.clone();
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = ui_life::work();
         let ctx = wcmd::WizardCtx {
             db,
             keystore,
@@ -2370,6 +2378,7 @@ where
 {
     let ctx = wstate.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = ui_life::work();
         let mut emit = |ev: daal_wizard::addons::AddonProgress| {
             let _ = app.emit(daal_wizard::addons::PROGRESS_EVENT, &ev);
         };
@@ -3827,7 +3836,7 @@ fn stage_picked_file(
         let dest = picked_dir.join(format!("{}.bin", hex::encode(tag)));
         let dest_str = dest.to_string_lossy().to_string();
 
-        let ctx = ndk_context::android_context();
+        let ctx = live_android_context().ok_or_else(|| "no Android activity right now".to_string())?;
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("attach JavaVM: {e}"))?;
         let mut env = vm
@@ -4205,7 +4214,7 @@ fn share_path(path: &str, mime: &str, chooser_title: &str) -> Result<String, Str
     #[cfg(target_os = "android")]
     {
         use jni::objects::JValue;
-        let ctx = ndk_context::android_context();
+        let ctx = live_android_context().ok_or_else(|| "no Android activity right now".to_string())?;
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("attach JavaVM: {e}"))?;
         let mut env = vm
@@ -4270,7 +4279,7 @@ fn save_path_to_downloads(src: &str, display_name: &str) -> Result<String, Strin
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JString, JValue};
-        let ctx = ndk_context::android_context();
+        let ctx = live_android_context().ok_or_else(|| "no Android activity right now".to_string())?;
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("attach JavaVM: {e}"))?;
         let mut env = vm
@@ -4424,7 +4433,7 @@ fn share_invite_sbpx(
     #[cfg(target_os = "android")]
     {
         use jni::objects::JValue;
-        let ctx = ndk_context::android_context();
+        let ctx = live_android_context().ok_or_else(|| "no Android activity right now".to_string())?;
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
             .map_err(|e| format!("attach JavaVM: {e}"))?;
         let mut env = vm
@@ -4536,6 +4545,16 @@ pub fn run() {
             android_logger::Config::default().with_max_level(log::LevelFilter::Info),
         );
     }
+    // Wave 10 (ACTIVITY-EXIT-KILLS-VPN): tao calls `run()` again, on a
+    // new thread, every time an activity is created. The app built by
+    // the first call keeps running when its activity is destroyed (the
+    // exit is prevented below, in `.run(...)`), so a later call only
+    // attaches a new page to it. See daal_desktop_core::ui_life.
+    #[cfg(target_os = "android")]
+    if matches!(ui_life::claim(&UI_STARTED), ui_life::UiStart::Again) {
+        reattach_ui();
+        return;
+    }
     // The activity's directories, so a later ensureEngine from the VPN
     // service (which passes its own) agrees with this start.
     #[cfg(target_os = "android")]
@@ -4545,10 +4564,12 @@ pub fn run() {
         }
     }
     // F17 / PA-26: the engine is loaded and started once per process.
-    // Tauri runs `run()` again every time the activity is created, and
-    // the VPN service may have started the engine already
-    // (DaalCoreBridge.ensureEngine); a second create reuses that engine
-    // and its Core, the one carrying the tunnel. See `ensure_engine`.
+    // Only the first `run()` of a process gets here (a later activity
+    // only re-attaches a page, above), but the VPN service may have
+    // started the engine already (DaalCoreBridge.ensureEngine, a process
+    // started by Always-on, the boot receiver or the StayOn job); this
+    // start then reuses that engine and its Core, the one carrying the
+    // tunnel. See `ensure_engine`.
     //
     // `Engine::load` resolves ~50 symbols up front, so the usual way it
     // fails is not "no library" but "library older than this shell" —
@@ -4841,6 +4862,10 @@ pub fn run() {
             opened::share_text,
         ])
         .setup(|app| {
+            // A later activity re-attaches its page to this app
+            // (reattach_ui); it finds the app here.
+            let _ = UI_APP.set(app.handle().clone());
+
             // "Open with Daal": remember the handle for the
             // daal://opened-file event and clear files an earlier run
             // staged for a page that is gone.
@@ -4983,8 +5008,83 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Wave 10 (ACTIVITY-EXIT-KILLS-VPN). On Android the window is
+            // the activity: when the activity is destroyed (Recents swipe,
+            // "Don't keep activities", a low-RAM reclaim, Back on the root
+            // activity) Tauri asks to exit with no code, and tao would
+            // then call std::process::exit(0), taking the VPN service,
+            // the engine and the tunnel with it. The process stays; a new
+            // activity re-attaches a page (reattach_ui). An explicit exit
+            // (a code) still exits; off Android nothing changes.
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                if ui_life::keep_running(cfg!(target_os = "android"), *code) {
+                    api.prevent_exit();
+                    // A passphrase custody session used to end with the
+                    // process; it still ends with the screen. A no-op for
+                    // the os_keystore and hardware levels.
+                    if let Some(w) = app.try_state::<WizardStateMgr>() {
+                        w.0.custody.lock();
+                    }
+                    log::info!("activity gone: the app keeps running (VPN service, engine)");
+                }
+            }
+        });
+}
+
+/// Set by the first `run()` of the process (Android: tao calls `run()`
+/// once per activity created; see `ui_life::claim`).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static UI_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The running app, kept by its setup for a later activity's page.
+static UI_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// A later activity on Android (wave 10): the app built by the first
+/// `run()` is still running, with the engine, the VPN service, the
+/// scheduler thread and the opened-file handle it set up. Nothing of
+/// that is started again; only the page is: the same `main` window
+/// Tauri's own setup builds from the config, once the old one is gone.
+///
+/// Runs on the thread tao started for the new activity, and returns.
+/// The new activity's Android plugins were loaded by MainActivity
+/// (tools/patch-android-mainactivity.sh, reloadPlugins) before this
+/// window's web view exists, so they receive it. A failure leaves a
+/// blank page and logs why; it never touches the tunnel.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn reattach_ui() {
+    use std::time::Duration;
+    let Some(app) = ui_life::wait_for(&UI_APP, Duration::from_secs(20), Duration::from_millis(50)) else {
+        log::error!("activity re-created: the app never finished starting");
+        return;
+    };
+    // The old activity's destroy reaches the event loop on its own
+    // thread; its window must be gone before one with the same label
+    // can be built.
+    if !ui_life::wait_until(
+        || app.get_webview_window("main").is_none(),
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+    ) {
+        log::error!("activity re-created: the old window is still there");
+        return;
+    }
+    let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+        log::error!("activity re-created: no main window in the config");
+        return;
+    };
+    let h = app.clone();
+    let sent = app.run_on_main_thread(move || {
+        match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
+            Ok(_) => log::info!("activity re-created: page attached to the running app"),
+            Err(e) => log::error!("activity re-created: window failed: {e}"),
+        }
+    });
+    if let Err(e) = sent {
+        log::error!("activity re-created: could not reach the event loop: {e}");
+    }
 }
 
 // ----------------------------------------------------------------------
@@ -5007,6 +5107,7 @@ pub fn run() {
 //   connectAuto(): String?
 //   networkFacts(kind: String, id: String, validated: Int, metered: Int): Int
 //   fieldProbeCancel(reason: String): Int
+//   workInFlight(): Int
 //
 // We implement each as `Java_org_daal_desktop_platform_DaalCoreBridge_<name>`
 // (Kotlin's class-mangling rule for object companions), reach the
@@ -5188,6 +5289,19 @@ mod jni_bridge {
                 -1
             }
         }
+    }
+
+    /// `workInFlight()`: how many publisher operations run now (a relay
+    /// build, a move, a give-back...; `daal_desktop_core::ui_life::work`).
+    /// MainActivity's PageGuard reads it before it ends a process whose
+    /// page can no longer attach: ending one mid-run can leave a paid
+    /// server behind. Never fails; no engine needed.
+    #[no_mangle]
+    pub extern "system" fn Java_org_daal_desktop_platform_DaalCoreBridge_workInFlight<'local>(
+        _env: JNIEnv<'local>,
+        _class: JClass<'local>,
+    ) -> jint {
+        jint::try_from(daal_desktop_core::ui_life::work_in_flight()).unwrap_or(jint::MAX)
     }
 
     #[no_mangle]

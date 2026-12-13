@@ -399,7 +399,12 @@ records; it goes with the snapshot (the 30-day sweep, `Forget`). At most
 
 The route listing's `measured` reports whichever record of the route or
 of its variants was written last (a route that carries here only with its
-hello cut has carried here).
+hello cut has carried here). When that record never carried here and
+has failed only once, but another record of the route carried here, the
+listing reports the record that carried last, with `last_failed` set: one
+failure does not make a route that carried here `failing`. Two failures
+since that carry, on one record or one each on two, still report
+`failing`.
 
 An older engine reading a snapshot with variant keys sees routes it does
 not hold and ignores them (every reader looks records up by route id),

@@ -543,6 +543,11 @@ func VersionString() string { return Version }
 //
 // A SetRoute that gets past its refusals is the person choosing a route
 // by hand: it ends the automatic connect (`auto.mode` false).
+//
+// The way is tried as remembered on this network (the variant that
+// carried here), then as it is, then at its signed standby address when
+// its own address did not answer a connect (connect_pinned.go) — and
+// never as another way.
 func SetRoute(routeID string) error {
 	c := mustCore()
 	// Fail closed before anything else. On a build with no data plane
@@ -562,7 +567,7 @@ func SetRoute(routeID string) error {
 	st, _, running := c.check.snapshot()
 	prevCarrying := prev != "" && prev != routeID && running && (st == RouteCheckOK || st == RouteCheckDegraded)
 
-	out := c.connectRouteLocked(routeID, connectOpts{manual: true, record: true})
+	out := c.connectPinnedLocked(routeID)
 	if (out.result == AutoResultNotCarrying || out.result == AutoResultStartFailed) && prevCarrying {
 		// The end-to-end rig's finding SW-1: the person was connected,
 		// switched, and the new route carries nothing. The switch has
@@ -624,6 +629,16 @@ type connectOpts struct {
 	// alone (never the route's, the relay's or the family's).
 	variant *routeVariant
 	ladder  bool
+	// pastCooldown: a pass's remembered variant — the route's cooldown is
+	// not checked (autoCandidatesLocked); a failure is the variant's
+	// alone, as for any variant.
+	pastCooldown bool
+	// pinMore: a person's connect of one way (connect_pinned.go) that
+	// will try the same way at its standby address if this attempt's
+	// address does not answer. The check stops at an unreached relay
+	// (ProofConfig.StopAtUnreachedRelay), and the blob keeps reading
+	// "verifying" between the two attempts (routeCheck.pinNext).
+	pinMore bool
 }
 
 // connectOutcome is what one attempt at one route came to. result is
@@ -718,15 +733,22 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 	refresh.SetTunnelRequired(true)
 	c.setActiveLocked(routeID, family)
 	c.pm.Verifying()
-	c.check.set(RouteCheckVerifying, "")
+	c.check.setVerifying(o.pinMore)
 	pctx, cancel := context.WithCancel(context.Background())
 	c.check.mu.Lock()
 	c.check.cancelProof = cancel
 	c.check.mu.Unlock()
 	proofCfg := c.proofCfg
-	if o.auto {
+	if o.auto || o.pinMore {
+		// A candidate with other attempts to get to: a silent relay
+		// address costs one attempt budget, not two.
 		proofCfg.StopAtUnreachedRelay = true
+	}
+	if o.auto {
 		proofCfg.TimeHelloStop = true // the connect ladder reads it
+		// One candidate never holds the tunnel — and every other app on
+		// the phone — past what the check was designed to take.
+		proofCfg.Ceiling = engine.AutoCeiling(proofCfg)
 	}
 	c.mu.Unlock()
 
@@ -1105,7 +1127,7 @@ func ExportDiagnostics() (string, error) {
 	c := mustCore()
 	routes, _ := c.store.ListRoutes()
 	c.expireFailedConnect()
-	routeCheckState, routeCheckCat, routeRunning := c.check.snapshot()
+	routeCheckState, routeCheckCat, routeRunning := c.check.reported()
 	connectRefused, connectRefusedRoute := c.check.refusal()
 	activeRoute, activeFamily := c.activeRouteFromMemory()
 	// A damaged store was set aside and the person has imported again:

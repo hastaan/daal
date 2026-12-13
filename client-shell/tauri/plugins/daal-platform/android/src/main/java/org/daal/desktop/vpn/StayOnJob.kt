@@ -17,6 +17,12 @@ import android.util.Log
  * refused a foreground-service start unless Daal is left out of battery
  * optimisation, and then one quiet notification says Daal is off.
  *
+ * The same job also runs once, 5 to 60 s after the screen or the task
+ * went away while the person wants to be connected (id
+ * StayOnStore.SOON_JOB_ID, wave 10): the process normally outlives its
+ * activity, so it finds the service running and does nothing; if the
+ * process died anyway it starts it again in seconds.
+ *
  * Runs on the main thread and returns at once: the service does the
  * work.
  */
@@ -43,7 +49,7 @@ class StayOnJob : JobService() {
       }
       StayOn.Act.NOTHING -> {}
     }
-    Log.i(TAG, "watchdog: wanted=$wanted running=$running consent=$consent noted=$noted act=$act outcome=$outcome")
+    Log.i(TAG, "watchdog: wanted=$wanted running=$running consent=$consent noted=$noted act=$act outcome=$outcome job=${params?.jobId}")
     return false
   }
 

@@ -339,6 +339,10 @@ export interface AutoStatus {
   verdict: string;
   /** The route that is up ('' when none). */
   routeId: string;
+  /** The engine is between routes because the connected one stopped
+   *  carrying (a fall-over pass, or the walk for its new address): the
+   *  page says "Reconnecting…", not "Connecting…". Absent = false. */
+  reconnecting?: boolean;
 }
 
 /** What `connectAuto()` resolved with, when the host hands the engine's

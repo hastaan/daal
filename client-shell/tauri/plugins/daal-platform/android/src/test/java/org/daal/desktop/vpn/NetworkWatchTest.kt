@@ -306,6 +306,67 @@ class NetworkWatchTest {
     assertNull(w.due(600_000))
   }
 
+  // ---- the engine comes up after the first report (F17, wave 10) ----
+
+  @Test
+  fun engineReadyResendsFactsTheEngineDidNotHave() {
+    // A start by the system or a restore: the watch's first report
+    // reached an engine that was not loaded yet (rc -1).
+    val w = NetworkWatch()
+    val f = w.startDescribed(1, homeWifi, homeLink, 0)!!
+    assertEquals(NetworkWatch.RETRY_MS, w.delivered(f, ok = false, nowMs = 0))
+    // The engine is up 10 ms later: the facts go now, not after RETRY_MS.
+    assertEquals(f, w.engineReady(10))
+    assertNull("handed out twice", w.due(10))
+    assertNull(w.delivered(f, ok = true, nowMs = 12))
+    assertNull(w.due(NetworkWatch.RETRY_MS))
+    assertNull(w.engineReady(20))
+  }
+
+  @Test
+  fun engineReadyIsNullWhenNothingFailed() {
+    assertNull(onHomeWifi().engineReady(10))
+    // A first report still waiting for Android's description is not a
+    // failure: it goes on its own timer.
+    val w = NetworkWatch()
+    w.start(hasNetwork = true, nowMs = 0)
+    w.available(1, 0)
+    assertNull(w.engineReady(5))
+  }
+
+  @Test
+  fun engineReadyAfterGivingUp() {
+    val w = NetworkWatch()
+    val first = w.startDescribed(1, homeWifi, homeLink, 0)!!
+    var now = 0L
+    var f: Facts? = first
+    while (f != null) {
+      val again = w.delivered(f, ok = false, nowMs = now) ?: break
+      now += again
+      f = w.due(now)
+    }
+    assertNull("given up", w.due(now + 600_000))
+    assertEquals(first, w.engineReady(now + 600_000))
+    assertNull(w.delivered(first, ok = true, nowMs = now + 600_001))
+    assertNull(w.engineReady(now + 600_002))
+  }
+
+  @Test
+  fun engineReadyWhenNotRunning() {
+    val w = NetworkWatch()
+    assertNull(w.engineReady(0))
+    val f = w.startDescribed(1, homeWifi, homeLink, 0)!!
+    w.delivered(f, ok = false, nowMs = 0)
+    w.stop()
+    assertNull(w.engineReady(10))
+  }
+
+  @Test
+  fun aSearchWaitsNoLongerThanAnUndescribedNetworkTakes() {
+    assertTrue(NetworkWatch.SEARCH_FACTS_WAIT_MS > NetworkWatch.DESCRIBE_WAIT_MS)
+    assertTrue(NetworkWatch.SEARCH_FACTS_WAIT_MS < NetworkWatch.RETRY_MS)
+  }
+
   // ---- stop ----
 
   @Test

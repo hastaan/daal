@@ -29,6 +29,9 @@ import org.daal.desktop.vpn.StartSequence.Origin
  *    other start by the system or a restore keeps the phone closed and
  *    keeps trying, as an in-session reconnect does whatever the verdict
  *    (owner decision, 2026-12-11).
+ *  - A person's Connect while the service holds an unattended
+ *    reconnect joins it ([personJoinsHold]): it ends like the hold, not
+ *    like a first connect that failed, so it does not clear the flag.
  *  - When Android refuses to let the job start the service in the
  *    background (Android 12 and later), one quiet notification says
  *    Daal is off; its tap starts the service. When a tap could not
@@ -118,6 +121,64 @@ object StayOn {
     !consent -> if (noted) Act.NOTHING else Act.NOTIFY
     else -> Act.START
   }
+
+  /**
+   * Whether to schedule the one-off check a few seconds after the screen
+   * or the task went away (StayOnStore.scheduleSoon). The process now
+   * outlives its activity (the shell prevents the exit, wave 10), so the
+   * check normally finds the service running and does nothing; it is a
+   * safety net for a process that dies anyway, which would otherwise
+   * wait for the 15-minute job. Only while the person wants to be
+   * connected: after a Disconnect nothing may connect again.
+   */
+  fun soonCheckAfterUiGone(wanted: Boolean): Boolean = wanted
+
+  /** What to do with a process whose page can no longer attach. */
+  enum class PageAct {
+    /** End the process: nothing is lost, and the next open starts clean. */
+    END,
+    /** Keep it: ending it would drop the tunnel and let every app's traffic out directly. */
+    KEEP_FOR_VPN,
+    /** Keep it: a publisher operation runs (a relay build, a move...); ending it mid-run can leave a paid server behind. */
+    KEEP_FOR_WORK,
+  }
+
+  /**
+   * A process whose page can no longer attach (Android relaunched the
+   * activity for a change the manifest cannot declare: wry's main pipe is
+   * then one message out of step, and every later page of this process
+   * stays blank; tools/patch-android-mainactivity.sh, PageGuard). It ends
+   * only when that loses nothing; otherwise it is kept and decided again
+   * at the next chance (an open, the VPN service stopping, the work
+   * ending). The VPN wins over the work: both keep the process.
+   *
+   * @param vpnRunning Daal's VPN service runs in this process
+   * @param workRunning a publisher operation runs (counted by the shell, or a deploy helper process); true when unsure
+   */
+  fun brokenPage(vpnRunning: Boolean, workRunning: Boolean): PageAct = when {
+    vpnRunning -> PageAct.KEEP_FOR_VPN
+    workRunning -> PageAct.KEEP_FOR_WORK
+    else -> PageAct.END
+  }
+
+  /**
+   * Whether a person's Connect or "Try again" JOINS the reconnect the
+   * service is holding, instead of starting over as a first connect.
+   * Holding: an automatic connect in charge, the TUN up and closed,
+   * nothing behind it, a search on a timer. Joining searches at once,
+   * and when nothing carries the hold goes on: the TUN stays closed, the
+   * wish to be connected stays, the next retry is set. Only Disconnect
+   * ends a hold (wave 9 home session: one tap during a cool-down tore
+   * the hold down, opened the phone and turned stay-on off).
+   *
+   * @param auto the tap names no route (a route picked by hand keeps its own rules)
+   * @param inHold the last start that ended was a hold, and nothing ended it since
+   * @param holding the service holds now (DaalVpnService.isHolding)
+   *
+   * A first connect still in flight is "holding" for a moment (TUN up,
+   * nothing connected) but is not a hold: [inHold] is false then.
+   */
+  fun personJoinsHold(auto: Boolean, inHold: Boolean, holding: Boolean): Boolean = auto && inHold && holding
 
   /** Android refused the start (background limits): tell once. */
   fun afterStartRefused(noted: Boolean): Act = if (noted) Act.NOTHING else Act.NOTIFY

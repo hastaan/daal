@@ -108,6 +108,13 @@ type routeCheck struct {
 	// (SetRoute). Cleared by the next SetRoute that gets past its
 	// refusals, by an automatic connect and by a disconnect.
 	switchBack SwitchBack
+	// pinNext: the attempt being checked belongs to a person's connect
+	// of one way (connect_pinned.go) that has another attempt of the
+	// same way to make if this one fails. Until that one starts, the
+	// blob reads "verifying" rather than this attempt's "failed"
+	// (reported): the connect has not ended. Set by setVerifying,
+	// cleared by every set() and when the pinned connect returns.
+	pinNext bool
 }
 
 // SwitchBack is `switch_back` in the diagnostics blob: what became of
@@ -428,7 +435,37 @@ func (rc *routeCheck) set(state string, cat diagnostics.Category) {
 	rc.mu.Lock()
 	rc.state, rc.category = state, cat
 	rc.running = state == RouteCheckVerifying || state == RouteCheckOK || state == RouteCheckDegraded
+	rc.pinNext = false
 	rc.mu.Unlock()
+}
+
+// setVerifying is set(RouteCheckVerifying) for a connect attempt;
+// pinNext: a failure of this attempt is not the connect's end (see
+// routeCheck.pinNext).
+func (rc *routeCheck) setVerifying(pinNext bool) {
+	rc.mu.Lock()
+	rc.state, rc.category, rc.running, rc.pinNext = RouteCheckVerifying, "", true, pinNext
+	rc.mu.Unlock()
+}
+
+// clearPinNext: the pinned connect has made its last attempt.
+func (rc *routeCheck) clearPinNext() {
+	rc.mu.Lock()
+	rc.pinNext = false
+	rc.mu.Unlock()
+}
+
+// reported is snapshot as the diagnostics blob says it: a failed attempt
+// of a pinned connect that has another attempt of the same way to make
+// reads "verifying" (with nothing running), never "failed" — a host
+// that saw "failed" would end the person's wait before the connect has.
+func (rc *routeCheck) reported() (string, diagnostics.Category, bool) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.pinNext && rc.state == RouteCheckFailed && !rc.running {
+		return RouteCheckVerifying, "", false
+	}
+	return rc.state, rc.category, rc.running
 }
 
 // setFailed records a failed check. running says whether the instance
@@ -770,8 +807,12 @@ func autoFallsOverFor(cat diagnostics.Category) bool {
 // route. Called with Core.mu held, after a successful connect.
 //
 // WHAT MOVES THE AUTOMATIC CONNECT. This loop, and nothing else: no host
-// call. It checks the route every LivenessInterval (and at once on
-// engine_network_changed: kickLiveness). When a check fails with a
+// call. It checks the route every LivenessInterval, at once on
+// engine_network_changed (kickLiveness), and at once when the tunnel's
+// instance says the apps' traffic has stopped coming back
+// (engine.StallNotifier, engine/stall.go — a passive signal: nothing is
+// sent for it, and a route that is already failed keeps its own
+// RecheckInterval). When a check fails with a
 // category that autoFallsOverFor, and the automatic connect is in
 // charge, it checks once more after autoConfirmAfter; a second failure
 // in a row calls autoFallOver, which tries the other routes. After a
@@ -789,15 +830,28 @@ func (c *Core) startLivenessLocked() {
 	c.check.cancelLive, c.check.kick = cancel, kick
 	c.check.mu.Unlock()
 	cfg := c.proofCfg
+	var stall <-chan struct{}
+	if sn, ok := c.driver.(engine.StallNotifier); ok {
+		stall = sn.Stalls()
+	}
 	// Connected: the other routes of the file are checked beside the
 	// tunnel, one at a time, on this loop's context — it ends with the
 	// tunnel (survey.go).
 	c.startSurveyLocked(ctx, false)
 	go func() {
+		// A stall reported before this loop began was about an earlier
+		// instance, or about the moments before this one was proved.
+		select {
+		case <-stall:
+		default:
+		}
 		// failedInARow / slowInARow: consecutive failed, and consecutive
 		// slow, checks seen by THIS loop.
 		failedInARow, slowInARow := 0, 0
+		// hold: stalls are not acted on before this (stallHoldAfter).
+		var hold stallHold
 		for {
+			fromStall := false
 			wait := cfg.LivenessInterval
 			if st, cat := c.check.get(); st == RouteCheckFailed {
 				wait = cfg.RecheckInterval
@@ -806,13 +860,31 @@ func (c *Core) startLivenessLocked() {
 				}
 			}
 			t := time.NewTimer(jittered(wait, cfg.LivenessJitter))
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-kick:
-				t.Stop()
-			case <-t.C:
+		waiting:
+			for {
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-kick:
+					t.Stop()
+					break waiting
+				case <-stall:
+					if st, _ := c.check.get(); st != RouteCheckOK && st != RouteCheckDegraded {
+						// Failed (or not yet proved): the route's own
+						// cadence already applies.
+						continue
+					}
+					if !hold.ready(time.Now(), cfg.LivenessInterval) {
+						continue
+					}
+					t.Stop()
+					fromStall = true
+					engine.LogInfo("liveness check now reason=stalled")
+					break waiting
+				case <-t.C:
+					break waiting
+				}
 			}
 			res := c.checkActiveRoute(ctx)
 			if ctx.Err() != nil {
@@ -820,6 +892,11 @@ func (c *Core) startLivenessLocked() {
 			}
 			if !res.Checked {
 				continue
+			}
+			if fromStall {
+				hold.after(time.Now(), res.State != RouteCheckFailed, cfg.LivenessInterval, cfg.LivenessJitter)
+			} else {
+				hold.afterOther(time.Now(), res.State != RouteCheckFailed, cfg.LivenessJitter)
 			}
 			if res.State != RouteCheckFailed {
 				failedInARow = 0
@@ -856,6 +933,70 @@ func (c *Core) startLivenessLocked() {
 			}
 		}
 	}()
+}
+
+// stallHold keeps the stall signal from becoming a cadence of its own.
+// A stall the check then finds carrying was a false one (an app waiting
+// on a long poll, retrying an endpoint that never answers, a preconnect
+// that never writes); such an app goes on doing it, and every stall
+// after it would check the route once per StallGap, for as long as the
+// phone is on — three times the traffic LivenessInterval was set for,
+// at an even beat. So after each stall-started check that passes, the
+// stalls are held back for a jittered while that doubles from StallGap
+// up to LivenessInterval (and a passing check the timer started holds
+// them back for that while too: afterOther); a check that FAILS clears the
+// hold (the signal was right), and so do stalls that stopped for longer
+// than LivenessInterval (whatever caused them has gone). A new route
+// starts a new loop and a new hold. The relay that dies behind a false
+// stall is still noticed at the next stall past the hold — never later
+// than the timer would have noticed it.
+type stallHold struct {
+	until   time.Time
+	backoff time.Duration
+}
+
+// ready: may a stall that arrives now start a check?
+func (h *stallHold) ready(now time.Time, interval time.Duration) bool {
+	if now.Before(h.until) {
+		return false
+	}
+	if !h.until.IsZero() && now.Sub(h.until) > interval {
+		*h = stallHold{}
+	}
+	return true
+}
+
+// after records how a stall-started check went.
+func (h *stallHold) after(now time.Time, passed bool, interval time.Duration, jitter float64) {
+	if !passed {
+		*h = stallHold{}
+		return
+	}
+	h.backoff = max(2*h.backoff, engine.StallGap)
+	if interval > 0 {
+		h.backoff = min(h.backoff, interval)
+	}
+	h.until = now.Add(jittered(h.backoff, jitter))
+}
+
+// afterOther records a check the timer or a kick started. Once false
+// stalls have been seen (a back-off is running), a passing check holds
+// the stalls back from now for the current back-off as well: the
+// timer's own check is the one a false stall would repeat moments later
+// (review repair-D1, about 1.4x the interval's traffic otherwise). With
+// no back-off yet nothing changes, so the first stall after a passing
+// timer check still checks at once. A failing check clears the hold.
+func (h *stallHold) afterOther(now time.Time, passed bool, jitter float64) {
+	if !passed {
+		*h = stallHold{}
+		return
+	}
+	if h.backoff <= 0 {
+		return
+	}
+	if u := now.Add(jittered(h.backoff, jitter)); u.After(h.until) {
+		h.until = u
+	}
 }
 
 // jittered spreads d by ±frac so the check is not a metronome an

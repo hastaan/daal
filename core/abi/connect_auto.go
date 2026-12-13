@@ -279,6 +279,9 @@ type autoState struct {
 	// scoped: the automatic connect is limited to one file's routes
 	// (scope != nil), for the diagnostics blob.
 	scoped bool
+	// reconnecting mirrors lost.routeID != "" (setAutoLostLocked) for
+	// the blob, which reads under mu only.
+	reconnecting bool
 }
 
 func (a *autoState) block() map[string]any {
@@ -317,7 +320,24 @@ func (a *autoState) block() map[string]any {
 		// scoped: the automatic connect is limited to the routes of one
 		// file ("Connect with this file", engine_set_auto_scope).
 		"scoped": a.scoped,
+		// reconnecting: the engine is between routes because the
+		// connected one stopped carrying — a fall-over pass, or the
+		// walk for its new address. The page says "Reconnecting…", not
+		// "Connecting…", whatever it remembers itself.
+		"reconnecting": a.reconnecting,
 	}
+}
+
+// setAutoLostLocked sets the route a fall-over pass (or the walk for a
+// new address) is moving away from, and what the blob says of it. Every
+// write of auto.lost goes through here, so `reconnecting` never outlives
+// the pass. Called with Core.mu held.
+func (c *Core) setAutoLostLocked(l autoLost) {
+	c.auto.lost = l
+	a := &c.auto
+	a.mu.Lock()
+	a.reconnecting = l.routeID != ""
+	a.mu.Unlock()
 }
 
 // autoFallNetsMax bounds autoState.fallNets.
@@ -368,6 +388,7 @@ func (a *autoState) clearLocked() {
 	a.state, a.mode = AutoStateIdle, false
 	a.trying, a.index, a.total, a.racing = "", 0, 0, nil
 	a.tried, a.verdict, a.routeID, a.family, a.variant = nil, "", "", "", ""
+	a.reconnecting = false
 }
 
 // expireFailed drops the verdict of a failed pass whose routes may be
@@ -406,7 +427,7 @@ func (c *Core) autoStopLocked(keepFailedVerdict bool) (wasTrying bool) {
 	c.cancelRaceLocked()
 	c.cancelRecoverLocked()
 	c.auto.resetFallLocked()
-	c.auto.lost = autoLost{}
+	c.setAutoLostLocked(autoLost{})
 	a := &c.auto
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -755,6 +776,12 @@ type autoCandidate struct {
 	// swaps one.
 	variant routeVariant
 	ladder  bool
+	// pastCooldown: the route's remembered variant (ladderPreferredLocked:
+	// it carried here, more recently than the route as it is). The
+	// route's cooldown was earned by another first flight or address and
+	// does not hold it back; its failure is the variant's alone, as for
+	// any variant.
+	pastCooldown bool
 	// cdn: a CDN-fronted route (connect_cdn.go): tried after every
 	// other route. repick: this attempt is the ladder's fresh edge pick
 	// for it — the pick is made, with the lock released, just before
@@ -884,20 +911,24 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 		engine.LogInfo(fmt.Sprintf("auto done connected=false route=- verdict=%s", verdict))
 		return AutoResult{Tried: left, Verdict: verdict}
 	}
+	// What the ladder may add is counted now, so the total never reads
+	// fewer than the tries made (ladderReserveLocked).
+	reserve := c.ladderReserveLocked(cands, lost)
 	a.mu.Lock()
 	a.state, a.mode = AutoStateTrying, true
-	a.trying, a.index, a.total, a.racing = "", 0, len(cands), nil
+	a.trying, a.index, a.total, a.racing = "", 0, len(cands)+reserve, nil
 	a.tried, a.verdict, a.routeID, a.family = nil, "", "", ""
 	a.mu.Unlock()
 	c.check.setSwitchBack(SwitchBack{})
 	if fallOver {
-		c.auto.lost = *lost
+		c.setAutoLostLocked(*lost)
 	} else {
-		c.auto.lost = autoLost{}
+		c.setAutoLostLocked(autoLost{})
 	}
-	engine.LogInfo(fmt.Sprintf("auto start candidates=%d", len(cands)))
+	engine.LogInfo(fmt.Sprintf("auto start candidates=%d reserve=%d", len(cands), reserve))
 
-	p := &autoPass{c: c, gen: gen, lost: lost, total: len(cands), background: !explicit, relayNo: map[string]int{}}
+	p := &autoPass{c: c, gen: gen, lost: lost, total: len(cands) + reserve, base: len(cands), reserve: reserve,
+		background: !explicit, relayNo: map[string]int{}}
 	if fallOver {
 		// The route that stopped carrying is the first observation of
 		// this pass.
@@ -967,7 +998,7 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 	connected, connectedFamily := p.connected, p.connectedFamily
 	forgiven := c.autoSettleLocked(p.pending, connected != "" || p.answered, lost, true)
 	c.ladderSettleLocked(p, forgiven)
-	c.auto.lost = autoLost{}
+	c.setAutoLostLocked(autoLost{})
 	if connected != "" {
 		c.auto.resetFallLocked()
 	} else if fallOver {
@@ -1150,6 +1181,15 @@ func (c *Core) resumeCarryingRouteLocked(routeID string, slow bool) bool {
 //     failed here within autoFailureMemory and have not carried since go
 //     last. Both keep the ranking's order among themselves where the
 //     memory does not decide.
+//
+// A route whose remembered variant goes in (ladderPreferredLocked: it
+// carried here, more recently than the route as it is) is listed even
+// while the route or its family cools down (pastCooldown): the cooldown
+// was earned by another first flight or address, and a variant's
+// failure is never charged to the route (variantDownLocked). Wave 10,
+// RESTORE-NO-STANDBY: a restore pass that dialled the given-back
+// addresses cooled every route, and the next passes had nothing to try
+// (`all_cooling_down`), the standby that last carried here included.
 func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left []AutoTried, routes int, err error) {
 	rows, err := c.store.ListRoutes()
 	if err != nil {
@@ -1227,9 +1267,10 @@ func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left
 		// the side prober is asked about is the one the pass would try,
 		// and the listing reads the variant in use without changing it.
 		v := cd.variant
-		_, body, err := c.prepareRouteVariant(row.RouteID, false, false, &v)
+		cd.pastCooldown = !v.zero()
+		_, body, err := c.prepareRouteVariant(row.RouteID, false, cd.pastCooldown, &v)
 		if err != nil && !v.zero() {
-			cd.variant, v = routeVariant{}, routeVariant{}
+			cd.variant, v, cd.pastCooldown = routeVariant{}, routeVariant{}, false
 			_, cd.name = c.routeOwnNameLocked(row.RouteID)
 			_, body, err = c.prepareRouteVariant(row.RouteID, false, false, &v)
 		}

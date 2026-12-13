@@ -10,6 +10,12 @@
 #   - a static `shareFile(path, mime, title)` invoked over JNI to export
 #     a relay pack .sbp via the system share sheet.
 #
+#   - (wave 10) a re-created activity reloads the Android plugins into
+#     its own PluginManager (reloadPlugins), and a system relaunch the
+#     manifest cannot declare marks the process's page broken
+#     (org.daal.desktop.vpn.PageGuard, in the daal-platform plugin, ends
+#     the process once no VPN and no publisher work would be lost).
+#
 # Without this patch the "Send relay pack" button throws
 # `NoSuchMethodError: MainActivity.shareFile`. Because
 # src-tauri/gen/android is gitignored and regenerated between sessions,
@@ -23,6 +29,27 @@
 #   tools/patch-android-signing.sh   (release signingConfig)
 #
 # Idempotent: rewrites the files to the canonical content every run.
+
+# THE APP OUTLIVES ITS ACTIVITY (wave 10, ACTIVITY-EXIT-KILLS-VPN). The
+# shell prevents the process exit when the activity is destroyed (lib.rs,
+# `.run(...)`), so the VPN service and the engine keep running, and a
+# later activity re-attaches a page to the running app (lib.rs,
+# reattach_ui). Tauri loads every Android plugin into the FIRST
+# activity's PluginManager only (tauri plugin/mobile.rs,
+# register_android_plugin); a new activity's manager would answer
+# "Plugin X not initialized". So MainActivity.reloadPlugins loads them
+# again into every later activity. ITS LIST (PLUGINS below) MUST NAME
+# EVERY register_android_plugin that Tauri and the plugins make:
+#   "path"          app.tauri.PathPlugin           tauri src/path/plugin.rs
+#   "app"           app.tauri.AppPlugin            tauri src/app/plugin.rs
+#   "dialog"        app.tauri.dialog.DialogPlugin  tauri-plugin-dialog src/mobile.rs
+#   "opener"        app.tauri.opener.OpenerPlugin  tauri-plugin-opener src/lib.rs
+#   "daal-platform" org.daal.desktop.platform.DaalPlatformPlugin
+#                                                  plugins/daal-platform/src/mobile.rs
+# Adding an Android plugin (tauri-plugin-fs, say) means adding it here, or
+# it fails with "Plugin X not initialized", and only after a re-created
+# activity. `grep -rn register_android_plugin` over the vendored crates
+# in Cargo.lock finds them.
 
 set -euo pipefail
 
@@ -43,9 +70,11 @@ package org.daal.desktop
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
 import androidx.core.content.FileProvider
+import org.daal.desktop.vpn.PageGuard
 import java.io.File
 
 class MainActivity : TauriActivity() {
@@ -53,10 +82,64 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     instance = this
+    // The first activity of the process gets its plugins from Tauri.
+    // A later one (the app kept running after the last activity was
+    // destroyed: Recents swipe, "Don't keep activities", a reclaim) gets
+    // them here, before its web view exists: the page is attached by
+    // the Rust side (reattach_ui) through the UI looper, so only after
+    // this onCreate returns, and PluginManager.onWebViewCreated then
+    // calls load(webView) on each.
+    if (uiStarted) reloadPlugins() else uiStarted = true
+    // Android relaunched the activity for a change the manifest cannot
+    // declare (Android 12+: a resource overlay change, such as a new
+    // wallpaper with the colour palette on). It runs the old onDestroy
+    // and this onCreate in ONE main-thread message, so this activity's
+    // wry main pipe is registered before the old activity's OnDestroy
+    // message is read: the new pipe reads it, unregisters itself, and
+    // every page of this process stays blank from then on (one message
+    // out of step). Nothing here can put that right (the message is
+    // wry's; tools/patch-android-manifest.sh avoids every relaunch it can
+    // declare). So the process is marked broken for good, and PageGuard
+    // ends it as soon as that loses nothing: no VPN service running
+    // (ending it would drop the tunnel and let traffic out directly) and
+    // no publisher work running (ending a relay build mid-run can leave a
+    // paid server behind). It decides again at every open (here), when
+    // the VPN service stops after a Disconnect, and every few seconds
+    // while only work keeps it.
+    if (relaunching) {
+      relaunching = false
+      PageGuard.markBroken()
+      Log.e("DaalMain", "activity relaunched by the system: the page cannot attach")
+    }
+    if (PageGuard.broken) PageGuard.endIfSafe(this, "open")
+  }
+
+  /**
+   * Load every Android plugin into this activity's PluginManager, as
+   * Tauri's register_android_plugin does for the first activity (an
+   * (Activity) constructor, config "null": tauri.conf.json sets no
+   * plugin config). By reflection, so this file needs no compile-time
+   * dependency on the dialog and opener modules; R8 keeps the
+   * constructors (tauri's proguard rules keep every @TauriPlugin class).
+   */
+  private fun reloadPlugins() {
+    for ((name, cls) in PLUGINS) {
+      try {
+        val p = Class.forName(cls).getConstructor(android.app.Activity::class.java)
+          .newInstance(this) as app.tauri.plugin.Plugin
+        pluginManager.load(null, name, p, "null")
+      } catch (t: Throwable) {
+        Log.w("DaalMain", "plugin $name not reloaded: ${t.javaClass.simpleName}")
+      }
+    }
+    Log.i("DaalMain", "activity re-created: plugins reloaded")
   }
 
   override fun onDestroy() {
     if (instance === this) instance = null
+    // A relaunch: the next onCreate runs in this same message and marks
+    // the page broken (PageGuard).
+    if (isChangingConfigurations) relaunching = true
     super.onDestroy()
   }
 
@@ -73,6 +156,30 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
+    // True once an activity of this process was created (main thread
+    // only). The Rust side keeps the same fact (lib.rs, UI_STARTED):
+    // both flip on the process's first activity.
+    private var uiStarted = false
+
+    // Set by an onDestroy that Android will follow with a new onCreate
+    // in the same message (isChangingConfigurations); main thread only.
+    // The process's lasting mark is PageGuard.broken.
+    private var relaunching = false
+
+    // Every Android plugin Tauri and the plugins register (name, class).
+    // MUST match every register_android_plugin call: tauri
+    // src/path/plugin.rs and src/app/plugin.rs, tauri-plugin-dialog
+    // src/mobile.rs, tauri-plugin-opener src/lib.rs, and
+    // plugins/daal-platform/src/mobile.rs. Add a plugin here when one is
+    // added to the app (see tools/patch-android-mainactivity.sh).
+    private val PLUGINS = listOf(
+      "path" to "app.tauri.PathPlugin",
+      "app" to "app.tauri.AppPlugin",
+      "dialog" to "app.tauri.dialog.DialogPlugin",
+      "opener" to "app.tauri.opener.OpenerPlugin",
+      "daal-platform" to "org.daal.desktop.platform.DaalPlatformPlugin",
+    )
+
     // Set on create so the JNI-invoked static shareFile() below can
     // reach a live Context to start the share chooser from. The Rust
     // side (client-shell/tauri/src-tauri/src/lib.rs) calls this static

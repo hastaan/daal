@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"daal/publisher/deploy/provider"
@@ -38,6 +39,28 @@ type Client struct {
 	// rec.PublicIP. states is the per-address picture it left.
 	route  net.IP
 	states []AddressState
+	// answered counts the HTTP answers this client received (any
+	// status). A call whose connect was refused and that got no answer
+	// at all sent nothing, so it may be run again (withFirewallWindowOpts,
+	// a relay still starting).
+	answered atomic.Int32
+	// startBy: until when a relay that is still starting is waited for
+	// (withLocatedClient sets it once per window).
+	startBy time.Time
+}
+
+// countingTransport counts the round trips that got an answer.
+type countingTransport struct {
+	rt http.RoundTripper
+	n  *atomic.Int32
+}
+
+func (t countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.rt.RoundTrip(r)
+	if err == nil {
+		t.n.Add(1)
+	}
+	return resp, err
 }
 
 // NewClient returns a Client bound to the supplied OperatorRecord.
@@ -74,11 +97,13 @@ func NewClient(rec *provider.OperatorRecord) (*Client, error) {
 		},
 	}
 	transport := &http.Transport{TLSClientConfig: tlsConfig}
-	return &Client{
-		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: transport},
+	c := &Client{
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 		now:        time.Now,
 		tlsConfig:  tlsConfig,
-	}, nil
+	}
+	c.httpClient.Transport = countingTransport{rt: transport, n: &c.answered}
+	return c, nil
 }
 
 // ErrFingerprintMismatch is returned by Client when the box
@@ -92,7 +117,7 @@ func (c *Client) SetClock(now func() time.Time) { c.now = now }
 
 // SetTransport overrides the HTTP transport (test injection).
 func (c *Client) SetTransport(t http.RoundTripper) {
-	c.httpClient.Transport = t
+	c.httpClient.Transport = countingTransport{rt: t, n: &c.answered}
 }
 
 // boxURL builds https://<host>:<port><path> from the address locate

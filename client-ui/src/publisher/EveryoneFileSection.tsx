@@ -34,26 +34,44 @@ interface Props {
 export function EveryoneFileSheet({ t, action, file, onSend, onMake, onReplace, onClose }: Props) {
     const locale = useLocale();
     const exists = file?.exists === true;
+    // The row in People says "Needs a new file" (wave 10 E4); the sheet
+    // says the same and puts Replace first, as a person's row does:
+    // a file the relay has moved away from is not one to send.
+    const behind = exists && file?.file_behind === true;
     const busy = action.busy !== null;
     return (
         <Sheet title={t('pub.everyone.title')} width={480} onClose={onClose}>
             <div style={{ display: 'grid', gap: 14 }} data-testid="everyone-sheet">
                 {exists ? (
                     <>
-                        {file!.modified_at_unix > 0 && (
+                        {behind ? (
                             <div>
-                                <Badge tone="neutral" icon="check">
-                                    {t('pub.everyone.made').replace('{date}', formatDate(locale, file!.modified_at_unix))}
-                                </Badge>
+                                <Badge tone="warn">{t('pub.people.badge.needs_new_file')}</Badge>
                             </div>
+                        ) : (
+                            file!.modified_at_unix > 0 && (
+                                <div>
+                                    <Badge tone="neutral" icon="check">
+                                        {t('pub.everyone.made').replace('{date}', formatDate(locale, file!.modified_at_unix))}
+                                    </Badge>
+                                </div>
+                            )
                         )}
                         <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
-                            <Button leading="share" disabled={busy} onClick={onSend} dataButton="everyone-send">
-                                {t('pub.everyone.send_open')}
-                            </Button>
-                            <Button variant="link" disabled={busy} onClick={onReplace} dataButton="everyone-replace">
-                                {t('pub.everyone.replace')}
-                            </Button>
+                            {behind ? (
+                                <Button leading="refresh" disabled={busy} onClick={onReplace} dataButton="everyone-replace">
+                                    {t('pub.everyone.replace')}
+                                </Button>
+                            ) : (
+                                <>
+                                    <Button leading="share" disabled={busy} onClick={onSend} dataButton="everyone-send">
+                                        {t('pub.everyone.send_open')}
+                                    </Button>
+                                    <Button variant="link" disabled={busy} onClick={onReplace} dataButton="everyone-replace">
+                                        {t('pub.everyone.replace')}
+                                    </Button>
+                                </>
+                            )}
                         </div>
                     </>
                 ) : (
@@ -74,9 +92,10 @@ export function EveryoneFileSheet({ t, action, file, onSend, onMake, onReplace, 
     );
 }
 
-/** "Replace the file for everyone?" Its button shares the new file
- *  straight away, so the cost of a shared file is said here too: this
- *  path never passes the send sheet (CR-4, MUST KEEP 9). */
+/** "Replace the file for everyone?" Its button makes the new file and
+ *  then opens Daal's send sheet for it (wave 10 E3), which says the cost
+ *  of a shared file (CR-4, MUST KEEP 9), so this sheet does not repeat
+ *  it. */
 export function ReplaceEveryoneSheet({
     t,
     action,
@@ -118,9 +137,6 @@ export function ReplaceEveryoneSheet({
             <div style={{ display: 'grid', gap: 6 }} data-testid="everyone-replace-sheet">
                 <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.55 }}>
                     {t('pub.artifacts.rotate.body')}
-                </div>
-                <div style={{ fontSize: 14, color: 'var(--fg)', lineHeight: 1.55 }}>
-                    {t('pub.send.everyone_line')}
                 </div>
             </div>
         </Sheet>

@@ -19,10 +19,9 @@ pub fn app_class<'l>(env: &mut JNIEnv<'l>, slashed: &str) -> Result<JClass<'l>, 
         return Ok(c);
     }
     let _ = env.exception_clear();
-    let ctx = ndk_context::android_context();
-    if ctx.context().is_null() {
+    let Some(ctx) = crate::live_android_context() else {
         return Err(format!("class {slashed}: no Android context"));
-    }
+    };
     let context = unsafe { JObject::from_raw(ctx.context().cast()) };
     let run = |env: &mut JNIEnv<'l>| -> jni::errors::Result<JObject<'l>> {
         let loader = env

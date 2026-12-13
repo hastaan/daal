@@ -100,6 +100,7 @@ export function parseAuto(v: unknown): AutoStatus | undefined {
         tried: parseTried(a.tried),
         verdict: str(a.verdict),
         routeId: str(a.route_id),
+        reconnecting: a.reconnecting === true,
     };
 }
 

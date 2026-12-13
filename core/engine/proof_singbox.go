@@ -166,6 +166,11 @@ func (p proofSubject) prove(ctx context.Context, cfg ProofConfig) ProofResult {
 	if kind.SlowStart && cfg.AttemptTimeout < torAttemptTimeout {
 		cfg.AttemptTimeout = torAttemptTimeout
 	}
+	if kind.SlowStart {
+		// tor builds its circuits inside the first attempt: a ceiling
+		// made from the ordinary budgets would cut that short.
+		cfg.Ceiling = 0
+	}
 	if norm, err := cfg.Normalised(); err == nil {
 		cfg = norm
 	}
@@ -344,6 +349,38 @@ func (c *countingConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// dialBounded is ob.DialContext that returns when ctx ends even if the
+// outbound does not. A multiplexed outbound (sing-mux Client.offer, the
+// vless routes a relay mints) holds a plain mutex across its session
+// dial, and every app connection the TUN hands the instance queues on
+// it: against an address that drops SYNs each holds it for up to the
+// mux's own 5 s connect timeout, so the proof's dial waited its turn
+// far past its deadline (ONE-WAY-NO-END: 85 s of "Connecting…"; R16's
+// 45 s Reality try). The abandoned dial's connection, if one ever
+// comes, is closed.
+func dialBounded(ctx context.Context, ob N.Dialer, dst M.Socksaddr) (net.Conn, error) {
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		c, err := ob.DialContext(ctx, N.NetworkTCP, dst)
+		ch <- result{c, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.c != nil {
+				_ = r.c.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
 // proveOnce is one round trip: open a connection through the outbound,
 // complete a TLS handshake with the far side, send nothing, close.
 //
@@ -359,7 +396,7 @@ func proveOnce(ctx context.Context, ob N.Dialer, kind outboundKind, host string,
 	// For a TIMEOUT that reading is not trustworthy — see
 	// timeoutPhaseIsUnknown — and the reach check settles it.
 	dialStart := time.Now()
-	raw, err := ob.DialContext(ctx, N.NetworkTCP, M.ParseSocksaddrHostPort(host, port))
+	raw, err := dialBounded(ctx, ob, M.ParseSocksaddrHostPort(host, port))
 	if err != nil {
 		obs := diagnostics.Observe(err, diagnostics.PhaseHandshake, kind.UDP, kind.TLS)
 		obs.DialMs = int(time.Since(dialStart) / time.Millisecond)

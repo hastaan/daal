@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"daal/bundle-go/bundle"
+	"daal/core/diagnostics"
 	"daal/core/engine"
 	"daal/core/netmem"
 	"daal/core/trust"
@@ -376,5 +378,309 @@ func TestStandbyKey_ACodeBesideAFileWithoutAStandby(t *testing.T) {
 	putStandby(t, c, "r3", sbOpen)
 	if got := standbyKeyCall(t, "", other.Text()); got.Outcome != StandbyKeyNoMatch {
 		t.Fatalf("beside a file with an open standby: %+v", got)
+	}
+}
+
+// ---- wave 10: what the phone already learned on this network ----------
+
+// spendSideAllowance uses up this network's hourly side-probe allowance,
+// as a busy test day did (wave 9 home session), and returns how many
+// probes it now holds.
+func spendSideAllowance(c *Core) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := 0; i < sideProbesPerHour; i++ {
+		c.ladderNoteLocked()
+	}
+	return len(c.side.perNet[activeNetworkID()])
+}
+
+func sideSpent(c *Core) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.side.perNet[activeNetworkID()])
+}
+
+// standbyCarriedHere: a first pass on "home" where the route's address is
+// dead and its standby carries, so r1#a:standby is remembered here.
+func standbyCarriedHere(t *testing.T) *standbyRig {
+	t.Helper()
+	rig := newStandbyRig(t, [][3]string{
+		{"r1", "vless-reality", sbPrimaryREALITY},
+		{"r2", "vless-reality", sbOtherREALITY},
+	})
+	for _, id := range []string{"r1", "r2"} {
+		packRoute(t, rig.c, id, "p1")
+	}
+	putStandby(t, rig.c, "r1", sbOpen)
+	onNetwork(t, "home")
+	rig.mu.Lock()
+	rig.alive[sbAddr] = true
+	rig.mu.Unlock()
+	res := rig.connectAuto()
+	if !res.Connected || res.RouteID != "r1" || res.Variant != variantStandbyWord {
+		t.Fatalf("premise: the standby carries here: %+v", res)
+	}
+	if !netmemStore().LookupRouteMemory(activeNetworkID())["r1#a:standby"].CarriedLast() {
+		t.Fatal("premise: the standby is remembered here")
+	}
+	if err := ClearRoute(); err != nil {
+		t.Fatal(err)
+	}
+	return rig
+}
+
+// RESTORE-NO-STANDBY (wave 9 home session): the network's hourly
+// allowance was spent by the day's tests, and the standby that last
+// carried on this Wi-Fi was refused as a side probe ("standby
+// stop=hourly"). The allowance is for addresses this network has not
+// seen work: a remembered standby is neither refused nor counted.
+func TestStandby_RememberedStandbyIsNotHeldToTheHourlyAllowance(t *testing.T) {
+	rig := standbyCarriedHere(t)
+	// Three days on: still remembered here, but no longer the route's
+	// first attempt (confidence 1/8), so it comes as the ladder's standby.
+	setClock(t, time.Now().Add(72*time.Hour))
+	clearCooldowns(rig.c)
+	n := spendSideAllowance(rig.c)
+	logs := logTap(t)
+	res := rig.connectAuto()
+	if !res.Connected || res.RouteID != "r1" || res.Variant != variantStandbyWord {
+		t.Fatalf("got %+v (tried %v)", res, variants(res.Tried))
+	}
+	got := variants(res.Tried)
+	if got[len(got)-1] != "r1/a:standby/carried" {
+		t.Fatalf("tried %v", got)
+	}
+	if sideSpent(rig.c) != n {
+		t.Fatalf("the remembered standby spent the allowance: %d -> %d", n, sideSpent(rig.c))
+	}
+	if l := logs(); strings.Contains(l, "stop=hourly") || !strings.Contains(l, "remembered=true") {
+		t.Fatalf("log:\n%s", l)
+	}
+}
+
+// The rule the allowance exists for is unchanged: a standby that never
+// carried here waits for the allowance.
+func TestStandby_UnknownStandbyStillWaitsForTheAllowance(t *testing.T) {
+	rig := newStandbyRig(t, [][3]string{
+		{"r1", "vless-reality", sbPrimaryREALITY},
+		{"r2", "vless-reality", sbOtherREALITY},
+	})
+	for _, id := range []string{"r1", "r2"} {
+		packRoute(t, rig.c, id, "p1")
+	}
+	putStandby(t, rig.c, "r1", sbOpen)
+	onNetwork(t, "home")
+	rig.mu.Lock()
+	rig.alive[sbAddr] = true
+	rig.mu.Unlock()
+	spendSideAllowance(rig.c)
+	logs := logTap(t)
+	res := rig.connectAuto()
+	for _, tr := range res.Tried {
+		if tr.Variant == variantStandbyWord {
+			t.Fatalf("an unknown standby was tried with the allowance spent: %v", variants(res.Tried))
+		}
+	}
+	if !strings.Contains(logs(), "standby stop=hourly") {
+		t.Fatalf("log:\n%s", logs())
+	}
+}
+
+// The other half of RESTORE-NO-STANDBY: a pass that dialled the given-back
+// addresses cooled every route, and every later pass (a person's "Try
+// again" included) was `all_cooling_down` with nothing to try. The
+// route's remembered variant is not held back by the route's cooldown:
+// it goes first, and its failure charges the route nothing.
+func TestStandby_RememberedStandbyGoesFirstPastTheRouteCooldown(t *testing.T) {
+	rig := standbyCarriedHere(t)
+	cool := func() {
+		rig.c.mu.Lock()
+		rig.c.pm.Failed("r1", "vless-reality", diagnostics.TCPConnectTimeout)
+		rig.c.pm.Failed("r2", "vless-reality", diagnostics.TCPConnectTimeout)
+		rig.c.mu.Unlock()
+	}
+	cool()
+	if canAttempt(rig.c, "r1", "vless-reality") {
+		t.Fatal("premise: r1 cools down")
+	}
+	res := rig.connectAuto()
+	if !res.Connected || res.RouteID != "r1" || res.Variant != variantStandbyWord || res.Verdict == AutoVerdictAllCoolingDown {
+		t.Fatalf("got %+v (tried %v)", res, variants(res.Tried))
+	}
+	var first *AutoTried
+	sawR2 := false
+	for i := range res.Tried {
+		tr := res.Tried[i]
+		if tr.Result == AutoResultRefused {
+			if tr.RouteID == "r2" && tr.Refused == ConnectRefusedCooldown {
+				sawR2 = true
+			}
+			continue
+		}
+		if first == nil {
+			first = &res.Tried[i]
+		}
+	}
+	if first == nil || first.RouteID != "r1" || first.Variant != variantStandbyWord || first.Result != AutoResultCarried || first.Why != AutoWhyCarriedHere {
+		t.Fatalf("first attempt: %+v (tried %v)", first, variants(res.Tried))
+	}
+	if !sawR2 {
+		t.Fatalf("r2 is not left out for its cooldown: %+v", res.Tried)
+	}
+	if !canAttempt(rig.c, "r1", "vless-reality") {
+		t.Fatal("r1 still cools down after it carried at its standby")
+	}
+
+	// The standby is dead too: it is tried, fails as the variant alone,
+	// and the route's cooldown is what it was.
+	if err := ClearRoute(); err != nil {
+		t.Fatal(err)
+	}
+	cool()
+	before := pmCooldownUntil(rig.c, "r1")
+	rowBefore, _ := rig.c.store.GetRoute("r1")
+	rig.mu.Lock()
+	rig.alive = map[string]bool{}
+	rig.mu.Unlock()
+	res = rig.connectAuto()
+	if res.Connected || res.Verdict == AutoVerdictAllCoolingDown {
+		t.Fatalf("got %+v (tried %v)", res, variants(res.Tried))
+	}
+	found := false
+	for _, s := range variants(res.Tried) {
+		if s == "r1/a:standby/not_carrying" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the remembered standby was not tried: %v", variants(res.Tried))
+	}
+	if after := pmCooldownUntil(rig.c, "r1"); !after.Equal(before) {
+		t.Fatalf("the variant's failure moved the route's cooldown: %v -> %v", before, after)
+	}
+	rowAfter, _ := rig.c.store.GetRoute("r1")
+	if rowAfter.LastFailureCategory != rowBefore.LastFailureCategory || rowAfter.LastFailureBucket != rowBefore.LastFailureBucket || rowAfter.ConsecutiveFailures != rowBefore.ConsecutiveFailures {
+		t.Fatalf("the variant's failure was filed on the route: %+v -> %+v", rowBefore, rowAfter)
+	}
+}
+
+// The fall-over's standby (ladderLostStandby) follows the same rule.
+func TestStandby_LostStandbyWantedWithTheAllowanceSpent(t *testing.T) {
+	rig := newAutoRig(t, [][3]string{{"r1", "vless-reality", sbPrimaryREALITY}})
+	c := rig.c
+	packRoute(t, c, "r1", "p1")
+	putStandby(t, c, "r1", sbOpen)
+	onNetwork(t, "home")
+	spendSideAllowance(c)
+	lost := autoLost{routeID: "r1", family: "vless-reality", cat: diagnostics.TCPConnectTimeout}
+	wanted := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.ladderLostStandbyWantedLocked(lost)
+	}
+	if wanted() {
+		t.Fatal("an unknown standby was wanted with the allowance spent")
+	}
+	c.rememberOutcome(netmem.VariantKey("r1", variantStandbyWord), netmem.RouteOutcome{Carried: true, HasSetup: true, SetupMs: 300})
+	if !wanted() {
+		t.Fatal("the standby that carried here was refused for the allowance")
+	}
+	// It went dark since: a try that got no answer ends the exemption.
+	c.mu.Lock()
+	c.standbySilentLocked("r1", diagnostics.TCPConnectTimeout)
+	c.mu.Unlock()
+	if wanted() {
+		t.Fatal("a standby that went unanswered after its carry is still exempt from the allowance")
+	}
+	// Carried again: exempt again.
+	c.rememberOutcome(netmem.VariantKey("r1", variantStandbyWord), netmem.RouteOutcome{Carried: true, HasSetup: true, SetupMs: 300})
+	if !wanted() {
+		t.Fatal("a standby that carried again is held to the allowance")
+	}
+}
+
+// engine-B-1: the exemption is for a standby that carried here and has
+// not gone unanswered since — not for good. Once remembered, the old
+// success never ages to zero (Confidence halves to a floor), so without
+// this a standby that went dark was dialled every pass, past the
+// allowance, for as long as the record lived.
+func TestStandby_ADarkRememberedStandbyIsHeldToTheAllowanceAgain(t *testing.T) {
+	rig := standbyCarriedHere(t)
+	setClock(t, time.Now().Add(72*time.Hour)) // remembered, no longer first
+	rig.mu.Lock()
+	rig.alive[sbAddr] = false
+	rig.mu.Unlock()
+	spendSideAllowance(rig.c)
+	clearCooldowns(rig.c)
+	logs := logTap(t)
+	res := rig.connectAuto()
+	tried := 0
+	for _, tr := range res.Tried {
+		if tr.Variant == variantStandbyWord {
+			tried++
+		}
+	}
+	if tried != 1 || !strings.Contains(logs(), "remembered=true") {
+		t.Fatalf("first dark pass: standby tried %d times (want 1, remembered): %v\n%s", tried, variants(res.Tried), logs())
+	}
+	if m := rig.c.routeMemory()["r1#a:standby"]; m.SilentSeq < m.CarriedSeq {
+		t.Fatalf("the unanswered standby left no mark: %+v", m)
+	}
+	clearCooldowns(rig.c)
+	logs2 := logTap(t)
+	res = rig.connectAuto()
+	for _, tr := range res.Tried {
+		if tr.Variant == variantStandbyWord {
+			t.Fatalf("a dark standby was tried again past the spent allowance: %v", variants(res.Tried))
+		}
+	}
+	if !strings.Contains(logs2(), "standby stop=hourly") {
+		t.Fatalf("log:\n%s", logs2())
+	}
+}
+
+// engine-B-2: a pass whose first attempt for a route is its remembered
+// standby does not queue that standby again after the plain route also
+// fails: one standby attempt per route per pass.
+func TestStandby_RememberedStandbyFirstIsTheOneStandbyAttempt(t *testing.T) {
+	rig := standbyCarriedHere(t)
+	rig.mu.Lock()
+	rig.alive[sbAddr] = false
+	rig.mu.Unlock()
+	clearCooldowns(rig.c)
+	res := rig.connectAuto()
+	got := variants(res.Tried)
+	if len(got) == 0 || got[0] != "r1/a:standby/not_carrying" {
+		t.Fatalf("first attempt is not the remembered standby: %v", got)
+	}
+	n := 0
+	for _, tr := range res.Tried {
+		if tr.RouteID == "r1" && tr.Variant == variantStandbyWord {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the standby was tried %d times in one pass: %v", n, got)
+	}
+}
+
+// Why the host must name the network before the engine chooses
+// (RESTORE-BEFORE-NETWORK): what the phone learned is kept per named
+// network. An engine that has not been told one — a fresh process, the
+// first report not yet in — reads the shared "no network" bucket, where
+// the standby that carried at home is not; told, it is.
+func TestStandby_MemoryIsTheNamedNetworks(t *testing.T) {
+	standbyCarriedHere(t)
+	resetNetmemForShutdown() // as a new process starts
+	if activeNetworkID() != netmem.SentinelUnset {
+		t.Fatal("premise: no network named")
+	}
+	if _, ok := mustCore().routeMemory()["r1#a:standby"]; ok {
+		t.Fatal("the unnamed network holds home's memory")
+	}
+	onNetwork(t, "home")
+	if !mustCore().routeMemory()["r1#a:standby"].CarriedLast() {
+		t.Fatal("home's memory is not back once home is named")
 	}
 }

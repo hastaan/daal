@@ -17,6 +17,7 @@ import {
     whyFact,
 } from './homeFacts';
 import { familyLabel } from './familyName';
+import { fileNames } from '../components/connection/WayChooser';
 import legacyEn from '../i18n/en.json';
 import en from '../i18n/d2/d2-extra.en.json';
 import fa from '../i18n/d2/d2-extra.fa.json';
@@ -311,6 +312,43 @@ describe('the Details fold: every way once', () => {
             ['bad', 'This network seems to stop this kind'],
             ['none', 'Left out: it failed a short while ago'],
         ]);
+    });    it('HOME-WORKED-BEFORE-GREEN: green bars only beside a green disc', () => {
+        const rows = wayRows({
+            t,
+            locale: 'en',
+            routes: [
+                way('r1', { healthPct: 96 }),
+                way('r2', { family: 'websocket-tls', measured: { grade: 'good', samples: 3, carried: 2, failed: 1, lastFailed: true }, healthPct: 100 }),
+                way('r3', { family: 'naive', measured: { grade: 'unknown', samples: 0, carried: 0, failed: 0 }, healthPct: 90 }),
+                way('r4', { family: 'hysteria2', measured: { grade: 'failing', samples: 2, carried: 0, failed: 2 }, healthPct: 30 }),
+                way('r5', { family: 'tuic', measured: { grade: 'good', samples: 2, carried: 2, failed: 0 }, healthPct: 100 }),
+                way('r6', { family: 'naive' }),
+            ],
+            activeId: 'r1',
+            nowMs: NOW,
+        });
+        expect(rows.map((r) => [r.routeId, r.state, r.scoreTone])).toEqual([
+            ['r1', 'ok', 'good'],
+            ['r2', 'none', 'neutral'],
+            ['r3', 'none', 'neutral'],
+            ['r4', 'bad', 'bad'],
+            ['r5', 'ok', 'good'],
+            ['r6', 'none', undefined],
+        ]);
+        expect(rows[1].status).toBe(t('files.state.proven'));
+    });
+    it('rows name their file only when given one', () => {
+        const routes = [
+            way('a1', { family: 'websocket-tls', relayPackId: 'p8', publisherName: 'RT-W8' }),
+            way('b1', { family: 'websocket-tls', relayPackId: 'p9', publisherName: 'RT-W9' }),
+        ];
+        const named = wayRows({ t, locale: 'en', routes, activeId: undefined, fileOf: fileNames(t, routes), nowMs: NOW });
+        expect(named.map((r) => r.file)).toEqual(['RT-W8', 'RT-W9']);
+        const bare = wayRows({ t, locale: 'en', routes, activeId: undefined, nowMs: NOW });
+        expect(bare.map((r) => r.file)).toEqual([undefined, undefined]);
+        const twins = [way('a1', { relayPackId: 'p1' }), way('b1', { relayPackId: 'p2' })];
+        const same = wayRows({ t, locale: 'en', routes: twins, activeId: undefined, fileOf: fileNames(t, twins), nowMs: NOW });
+        expect(same.map((r) => r.file)).toEqual(['Pars', 'Pars · 2']);
     });
 });
 

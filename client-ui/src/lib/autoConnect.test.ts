@@ -84,7 +84,14 @@ describe('parseAuto: the `auto` block of export_diagnostics', () => {
             tried: [{ routeId: 'r1', family: 'vless-reality', result: 'not_carrying', category: 'no_reply' }],
             verdict: '',
             routeId: '',
+            // An engine that does not say: not a lost connection.
+            reconnecting: false,
         });
+    });
+    it('reads `reconnecting`: only a literal true', () => {
+        expect(parseAuto({ state: 'trying', reconnecting: true })?.reconnecting).toBe(true);
+        expect(parseAuto({ state: 'trying', reconnecting: 'true' })?.reconnecting).toBe(false);
+        expect(parseAuto({ state: 'trying' })?.reconnecting).toBe(false);
     });
     it('is undefined for an engine that sends no block, or a state this app does not know', () => {
         expect(parseAuto(undefined)).toBeUndefined();
@@ -94,7 +101,9 @@ describe('parseAuto: the `auto` block of export_diagnostics', () => {
     });
     it('tolerates missing and malformed fields without inventing any', () => {
         const a = parseAuto({ state: 'failed', tried: [null, { family: 'x' }, { route_id: 'r9' }], index: -3, total: 'four' });
-        expect(a).toEqual(auto({ state: 'failed', racing: [], tried: [{ routeId: 'r9', family: '', result: '', category: '' }] }));
+        expect(a).toEqual(
+            auto({ state: 'failed', racing: [], reconnecting: false, tried: [{ routeId: 'r9', family: '', result: '', category: '' }] }),
+        );
     });
 });
 

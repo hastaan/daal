@@ -612,6 +612,11 @@ export default function PublisherRecipientsPage({
         () => recipients.filter((r) => r.revoked_at_unix === 0).length,
         [recipients],
     );
+    /** The people count the address / rebuild sheets show (wave 10 E2).
+     *  The operator row's count is read before a person is added on this
+     *  page; the list is what add and remove reload. The row's count only
+     *  until the list has been read. */
+    const peopleNow = recipientsRead ? liveRecipientCount : (operator?.live_recipient_count ?? 0);
 
     const commitRename = useCallback(async () => {
         const r = await action.run(
@@ -819,28 +824,21 @@ export default function PublisherRecipientsPage({
      *  everyone file already distributed. Behind a confirm for exactly
      *  that reason.
      *
-     *  Two steps, reported separately: a share window that fails to
-     *  open after the file WAS replaced must not be reported as "the
-     *  file was not replaced" — every copy out there is already dead. */
+     *  The toast says the file was replaced; then Daal's own send sheet
+     *  opens (Share / QR / Copy / Save), the same one the row's send
+     *  icon opens (wave 10 E3: QR and Save matter to a family). */
     const onRotateShared = useCallback(async () => {
         const made = await action.run(
             'everyone:replace',
             viaMgmt(() => Wizard.produceSharedSbp(operatorId)),
-            { ok: null, fail: t('pub.fb.everyone_replaced.fail') },
+            { ok: t('pub.fb.everyone_replaced'), fail: t('pub.fb.everyone_replaced.fail') },
         );
         if (!made.ran) return;
         setConfirmRotate(false);
         if (!made.ok) return;
         await reloadArtifacts();
-        await action.run(
-            'everyone:replace',
-            () => Wizard.shareInvite(operatorId, friendlyName),
-            {
-                ok: t('pub.fb.everyone_replaced'),
-                fail: t('pub.fb.everyone_replaced.send_fail'),
-            },
-        );
-    }, [action.run, friendlyName, operatorId, reloadArtifacts, t, viaMgmt]);
+        setSendFor('everyone');
+    }, [action.run, operatorId, reloadArtifacts, t, viaMgmt]);
 
     const onResendSbpx = useCallback(
         async (path: string, label: string) => {
@@ -1463,6 +1461,26 @@ export default function PublisherRecipientsPage({
             save: () => void onSaveSbpx(path, p.label),
         };
     };
+    /** Daal's send sheet for one person's file just made (the New file
+     *  and renew sheets): the same choices as the row's send icon, never
+     *  the system share alone (wave 10 E3). It opens over the sheet that
+     *  asked for it. */
+    const openSendFile = (key: string, id: number, path: string, label: string) =>
+        setSendFor({
+            key,
+            label,
+            recipient: recipients.find((x) => x.id === id) ?? null,
+            file: {
+                kind: 'sbpx',
+                path,
+                exists: true,
+                size_bytes: 0,
+                modified_at_unix: 0,
+                recipient_id: id,
+                recipient_label: label,
+            },
+            revoked: false,
+        });
     const everyoneWays = {
         share: () => void onShareShared(),
         qr: () => setQrSend({ artifact: 'shared' as PackArtifact }),
@@ -1732,7 +1750,13 @@ export default function PublisherRecipientsPage({
                 }}
                 everyone={
                     everyoneExists
-                        ? { onSend: () => setSendFor('everyone'), onAbout: () => setEveryoneOpen(true) }
+                        ? {
+                              onSend: () => setSendFor('everyone'),
+                              onAbout: () => setEveryoneOpen(true),
+                              // E4: it names an address the relay left.
+                              behind: sharedArtifact?.file_behind === true,
+                              onReplace: () => setConfirmRotate(true),
+                          }
                         : null
                 }
                 // "Links for other apps" on the person's ⋯.
@@ -1964,7 +1988,7 @@ export default function PublisherRecipientsPage({
                         canReserve={operator?.can_reserve_address ?? false}
                         canBindAddress={health?.can_bind_address ?? null}
                         mirrorsInPack={mirrorsInPack}
-                        liveRecipients={operator?.live_recipient_count ?? 0}
+                        liveRecipients={peopleNow}
                         everyoneFile={sharedArtifact?.exists === true}
                         googleOnly={googleOnly}
                         locale={locale}
@@ -1994,7 +2018,7 @@ export default function PublisherRecipientsPage({
                         currentProfile={operator?.toolbox_profile ?? ''}
                         servedFamilies={operator?.served_families ?? []}
                         mirrorsInPack={mirrorsInPack}
-                        liveRecipients={operator?.live_recipient_count ?? 0}
+                        liveRecipients={peopleNow}
                         everyoneFile={sharedArtifact?.exists === true}
                         googleOnly={googleOnly}
                         disabled={dangerBusy || rotateTlsBusy}
@@ -2419,21 +2443,20 @@ export default function PublisherRecipientsPage({
                                 other half is getting the file into their
                                 hands, and nothing does that for them. */}
                             {rotateCredsDone.sbpx_path && (
-                                <ActionButton
-                                    action={action}
-                                    k={`send:${rotateCredsDone.sbpx_path}`}
-                                    busyLabel={t('pub.fb.opening')}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        void onResendSbpx(
+                                <Button
+                                    leading="share"
+                                    dataButton="rotate-creds-send"
+                                    onClick={() =>
+                                        openSendFile(
+                                            `rotated${rotateCredsDone.recipient_id}`,
+                                            rotateCredsDone.recipient_id,
                                             rotateCredsDone.sbpx_path,
-                                            rotateCredsDone.display_name ||
-                                                rotateCredsDone.name,
-                                        );
-                                    }}
+                                            rotateCredsDone.display_name || rotateCredsDone.name,
+                                        )
+                                    }
                                 >
                                     {t('pub.recipients.rotate.done.send')}
-                                </ActionButton>
+                                </Button>
                             )}
                         </span>
                     }
@@ -2700,22 +2723,7 @@ export default function PublisherRecipientsPage({
                     hasEveryoneFile={sharedArtifact?.exists === true}
                     renew={viaMgmt(() => Wizard.renewEveryone(operatorId))}
                     send={{
-                        onOpen: (id, path, label) =>
-                            setSendFor({
-                                key: `renew${id}`,
-                                label,
-                                recipient: recipients.find((x) => x.id === id) ?? null,
-                                file: {
-                                    kind: 'sbpx',
-                                    path,
-                                    exists: true,
-                                    size_bytes: 0,
-                                    modified_at_unix: 0,
-                                    recipient_id: id,
-                                    recipient_label: label,
-                                },
-                                revoked: false,
-                            }),
+                        onOpen: (id, path, label) => openSendFile(`renew${id}`, id, path, label),
                     }}
                     onClose={(changed) => {
                         setRenewOpen(false);

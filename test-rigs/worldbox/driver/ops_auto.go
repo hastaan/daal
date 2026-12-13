@@ -469,7 +469,11 @@ func (x *autoAnswer) sawProgress(n, total int) (bool, string) {
 		if m["state"] != "trying" || idx == 0 {
 			continue
 		}
-		if int(tot) != total {
+		// Since wave 10 the total is an upper bound: it counts the address
+		// variants a route may still be tried on (standby, remembered), so
+		// it can exceed the routes. It must never be below the routes, nor
+		// below the try it is showing (the R16 "2 of 7" while 11 ran).
+		if int(tot) < total || idx > tot {
 			return false, fmt.Sprintf("while trying route %d the diagnostics said total=%d; the call says %d candidates", int(idx), int(tot), total)
 		}
 		if m["mode"] != true {

@@ -28,6 +28,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.daal.desktop.vpn.BACK_JS
+import org.daal.desktop.vpn.StayOn
 import org.daal.desktop.vpn.StayOnStore
 import org.daal.desktop.vpn.DaalVpnService
 import org.daal.desktop.vpn.LinkResolvers
@@ -80,6 +81,10 @@ class ClipboardWriteArgs {
  *                       not currently expose a "connected" boolean,
  *                       so we mirror the in-Kotlin lifecycle flag
  *                       on DaalCoreBridge.
+ *
+ * One instance per activity: Tauri loads it into the first activity, and
+ * MainActivity.reloadPlugins into every later one (wave 10: the process
+ * outlives its activity, see the onDestroy below).
  *
  * The plugin does NOT itself touch libdaalcore.so — that goes through
  * DaalCoreBridge, which is the only JNI surface in this module so the
@@ -161,9 +166,17 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     LinkResolvers.retryPending()
   }
 
-  /** Stop listening; the engine keeps the list it holds. */
+  /**
+   * Stop listening; the engine keeps the list it holds. The activity
+   * going away no longer ends the process (wave 10: the shell prevents
+   * the exit, and the VPN service and engine stay); while the person
+   * wants to be connected a one-off check a few seconds later is the
+   * safety net in case it dies anyway.
+   */
   override fun onDestroy() {
-    LinkResolvers.stopAppScope(activity.applicationContext)
+    val ctx = activity.applicationContext
+    LinkResolvers.stopAppScope(ctx)
+    if (StayOn.soonCheckAfterUiGone(StayOnStore.wanted(ctx))) StayOnStore.scheduleSoon(ctx)
     super.onDestroy()
   }
 

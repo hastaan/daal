@@ -1,6 +1,10 @@
 package abi
 
-import "daal/core/diagnostics"
+import (
+	"time"
+
+	"daal/core/diagnostics"
+)
 
 // What an automatic pass can SAY — `verdict` for the pass, `refined`
 // for a route — derived from the set of its results.
@@ -124,6 +128,9 @@ type autoObs struct {
 	// after the route the tunnel was started on. It is an observation
 	// (the address answered) and never "the pass connected".
 	sideOnly bool
+	// took: how long the try took, start to result (the log's took_ms;
+	// memory only). 0 when nothing was timed.
+	took time.Duration
 }
 
 func (a autoObs) failed() bool {

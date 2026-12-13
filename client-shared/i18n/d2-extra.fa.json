@@ -592,6 +592,7 @@
   "pub.fb.recovery.fail": "کلید بازیابی ذخیره نشد.",
   "pub.fb.retry_ok": "این بار شد.",
   "pub.fail.unreachable": "دال به رله وصل نشد.",
+  "pub.fail.relay_starting": "رله شاید هنوز دارد روشن می‌شود. یک دقیقهٔ دیگر دوباره امتحان کنید.",
   "pub.fail.locked": "دال قفل است. ببندید و دوباره بازش کنید.",
   "pub.fail.generic": "مشکلی پیش آمد.",
   "pub.people.title": "افراد",
@@ -2132,5 +2133,6 @@
   "pub.relays.kept.still_needed": "برنامهٔ افراد شاید هنوز آدرس جدید را نداشته باشد.",
   "pub.relays.destroy.report.not_deleted": "سرور حذف نشد",
   "pub.relays.kept.wait.pack": "فایل رله را روی آدرس دانلودتان بگذارید، بعد به‌روزرسانی را بفرستید.",
-  "pub.relays.kept.wait.code": "اول کد آدرس یدکی را برای همه بفرستید."
+  "pub.relays.kept.wait.code": "اول کد آدرس یدکی را برای همه بفرستید.",
+  "pub.relays.kept.wait.everyone": "اول فایل همگانی را عوض کنید."
 }
