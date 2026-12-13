@@ -152,6 +152,11 @@ interface Props {
     /** Open with the "Add a person" sheet showing (the wizard's
      *  "Add the first person"). */
     openAdd?: boolean;
+    /** `'same'`: open the Danger zone with the "Same place" rebuild's
+     *  sheet showing (the wizard's "Rebuild <relay>"). */
+    rebuild?: 'same';
+    /** That sheet was closed: the view drops the flag. */
+    onRebuildShown?: () => void;
 }
 
 export { normalizeDaalAddress };
@@ -275,6 +280,8 @@ export default function PublisherRecipientsPage({
     onAccounts,
     backup = backupApi(),
     openAdd = false,
+    rebuild,
+    onRebuildShown,
 }: Props) {
     const locale = useLocale();
     const confirm = useConfirm();
@@ -1942,6 +1949,7 @@ export default function PublisherRecipientsPage({
                 icon="shieldAlert"
                 summary={t('pub.danger.title')}
                 dataButton="danger-zone"
+                defaultOpen={rebuild === 'same'}
             >
                 <div>
                     {/* The rotation recommender: above the rungs, because it
@@ -2056,6 +2064,10 @@ export default function PublisherRecipientsPage({
                         }}
                         onRenew={() => setRenewOpen(true)}
                         locale={locale}
+                        // The wizard's "Rebuild <relay>": the sheet opens
+                        // on "Same place" once the relay is read.
+                        startMode={rebuild === 'same' && operator ? 'L2' : undefined}
+                        onStartClosed={onRebuildShown}
                     />
                     <ListRow
                         title={t('pub.danger.decommission.title')}

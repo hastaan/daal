@@ -54,6 +54,10 @@ import {
 } from './setupRecovery';
 import type { RecoveryButton } from './setupRecovery';
 import { explainFailure } from './failureText';
+import { ServerPickSheet } from './ServerPickSheet';
+import type { PickChoice } from './ServerPickSheet';
+import { placeLine, priceLine, relayLabel, sortServers } from './serversView';
+import { isolate } from '../lib/format';
 import { appendEvent, cancelOutcome as readCancelOutcome, clock, healthWait, lineTime, upButNotAnswering, visibleLines } from './buildLog';
 import type { CancelOutcome } from './buildLog';
 import { RelayDestroySheet } from './RelayListPage';
@@ -128,6 +132,9 @@ interface Props {
     onRestore?: () => void;
     /** The done screen's "Make a backup" (SD-3): opens the backup page. */
     onBackup?: () => void;
+    /** "Rebuild <relay>" on a server a relay here runs on: open that
+     *  relay with its "Same place" rebuild (server visibility, §6.4). */
+    onRebuildRelay?: (relayId: number) => void;
 }
 
 /** What the system Back does in the wizard. */
@@ -201,6 +208,7 @@ const NO_MARKS: Record<StepId, boolean> = {
 /** The build screen's index (the extras step comes before it). */
 const BUILD_IDX = STEPS.findIndex((s) => s.id === 'build');
 const EXTRAS_IDX = STEPS.findIndex((s) => s.id === 'extras');
+const PLAN_IDX = STEPS.findIndex((s) => s.id === 'plan');
 
 /** Rust derives `wizard_step` from DB state and still speaks the old
  *  seven-step vocabulary ("provider" | "pricing" | "keys" | "provision"
@@ -403,6 +411,7 @@ export default function PublisherWizard({
     rootBack,
     onRestore,
     onBackup,
+    onRebuildRelay,
 }: Props) {
     const { density, isRTL } = useDensity();
     const locale = useLocale();
@@ -489,8 +498,23 @@ export default function PublisherWizard({
     // cheapest (the one marked best value) is chosen.
     const serverTypeChosen = useRef(false);
     const [serverOptions, setServerOptions] = useState<ServerTypeOption[]>([]);
+    // Every server on the account this setup's key opens, each with its
+    // place (server visibility §6.4). `existingError`: the list could not
+    // be read, which is said, never shown as "no servers".
     const [existingServers, setExistingServers] = useState<ServerRow[]>([]);
+    const [existingError, setExistingError] = useState(false);
+    // The hosting company can build on a server it has (Hetzner only).
+    const [reuseSupported, setReuseSupported] = useState(true);
     const [useExisting, setUseExisting] = useState<string | null>(null);
+    // "Start fresh" on a relay's server: the relay the build takes it
+    // from. React state only, like `useExisting`; after a kill the draft's
+    // journal names the server and the list shows it as this setup's.
+    const [takeOver, setTakeOver] = useState<{ relayId: number; serverId: string; relay: string } | null>(null);
+    // The "Use <relay>'s server?" sheet, open on this row.
+    const [pickRow, setPickRow] = useState<ServerRow | null>(null);
+    // One line over the list after a Build the shell refused before it
+    // ran anything (the server changed, a change is running, …).
+    const [pickNote, setPickNote] = useState<string | null>(null);
     const [loadingOptions, setLoadingOptions] = useState(false);
     // Toolbox profile name MUST match a profile shipped with
     // daal-deploy. At V1.5 only "iran-default" exists; passing a wrong
@@ -730,6 +754,27 @@ export default function PublisherWizard({
      *  raw error, and — when the failure was an address problem that
      *  survived the automatic retry — opens the repair card with a
      *  freshly detected IP prefilled. */
+    /** The plan screen's line for a Build the shell refused before it
+     *  ran anything, or null for any other failure. E_SETUP_RUNNING is
+     *  one only on a take-over (the other relay's setup is running); for
+     *  this setup's own journal it is the recovery card's (D1). */
+    const pickRefusalLine = (code: string | null): string | null => {
+        switch (code) {
+            case 'E_SERVER_IN_USE_HERE':
+                return dt('pub.fail.server_in_use');
+            case 'E_STALE':
+                return t('pub.servers.result.changed');
+            case 'E_HAS_EXTRAS':
+                return t('wiz.pick.fresh.extras').replace('{relay}', isolate(takeOver?.relay ?? ''));
+            case 'E_BUSY':
+                return t('pub.servers.result.busy');
+            case 'E_SETUP_RUNNING':
+                return takeOver ? t('pub.servers.result.busy') : null;
+            default:
+                return null;
+        }
+    };
+
     const stageRun = async <T,>(
         s: BuildStage,
         fn: () => Promise<T>,
@@ -746,6 +791,28 @@ export default function PublisherWizard({
                 return STAGE_FAILED;
             }
             const code = classifyPublisherError(e);
+            // Server visibility §6.4: the shell refused the server picked
+            // under "Your existing servers" before it ran anything (a
+            // relay here uses it, it changed, the relay it is taken from
+            // holds more than it, or a change is running). Back to the
+            // plan with one line; the list is read again there.
+            const refusal = pickRefusalLine(code);
+            if (s === 'provision' && refusal !== null) {
+                setPickNote(refusal);
+                if (code !== 'E_BUSY' && code !== 'E_SETUP_RUNNING') {
+                    setTakeOver(null);
+                    setUseExisting(null);
+                }
+                setError(null);
+                setFailedAt(null);
+                setStage('idle');
+                setStepIdx(PLAN_IDX);
+                return STAGE_FAILED;
+            }
+            // Any other failure of a take-over build may have come after
+            // the relay was forgotten here: never name it again. The
+            // server stays chosen; the setup's journal names it now.
+            if (s === 'provision' && takeOver) setTakeOver(null);
             // D1: provision found a server for this relay already there,
             // or another setup still holds the journal. Neither is a
             // failure to retry — ask what exists and show the card that
@@ -1059,23 +1126,45 @@ export default function PublisherWizard({
 
     // ---- Screen 2: load sizes + existing servers on entry ----
 
+    /** Every server on the account, each with its place. A failure is
+     *  said (`existingError`) and never read as "none": a server the list
+     *  did not show may still be billing, or be a relay's. The sizes stay
+     *  usable either way. Outside the app (the harness) the list comes
+     *  from the fake shell when it answers, and is empty otherwise. */
+    async function loadExisting(opId: number): Promise<void> {
+        try {
+            const r = await Wizard.listExistingServers(opId);
+            const rows = sortServers(r.servers ?? []);
+            setExistingServers(rows);
+            setReuseSupported(r.reuse_supported !== false);
+            setExistingError(false);
+            // A pick the new list no longer offers is dropped, never
+            // carried into the build.
+            setUseExisting((cur) => (cur && rows.some((x) => x.id === cur && x.can_pick) ? cur : null));
+            setTakeOver((cur) =>
+                cur && rows.some((x) => x.id === cur.serverId && x.place === 'here' && x.relay_id === cur.relayId) ? cur : null,
+            );
+        } catch {
+            setExistingServers([]);
+            if (live) {
+                setExistingError(true);
+                setUseExisting(null);
+                setTakeOver(null);
+            }
+        }
+    }
+
     useEffect(() => {
         if (STEPS[stepIdx]?.id !== 'plan') return;
         if (!operatorId) return;
         setLoadingOptions(true);
         (async () => {
             try {
+                if (!live) await loadExisting(operatorId);
                 if (live) {
-                    const [types, existing] = await Promise.all([
+                    const [types] = await Promise.all([
                         Wizard.listServerTypes(operatorId, autoRegion),
-                        // Until the labelled list (U3): only what can be
-                        // picked without a choice sheet. The shell still
-                        // refuses a server a relay here uses at Build.
-                        Wizard.listExistingServers(operatorId)
-                            .then((r) =>
-                                r.servers.filter((x) => x.can_pick && x.place !== 'here'),
-                            )
-                            .catch(() => [] as ServerRow[]),
+                        loadExisting(operatorId),
                     ]);
                     const filtered = hideDominated(
                         types
@@ -1091,7 +1180,6 @@ export default function PublisherWizard({
                             .sort((a, b) => a.monthly_eur - b.monthly_eur),
                     );
                     setServerOptions(filtered);
-                    setExistingServers(existing);
                     // A stale or hardcoded default must never survive a
                     // successful fetch — that is exactly how the retired
                     // `cx22` kept reaching the provisioner. Nor may the
@@ -1126,6 +1214,70 @@ export default function PublisherWizard({
             }
         })();
     }, [stepIdx, operatorId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    /** A tap on a server under "Your existing servers". `useExisting`
+     *  is set only here and in onPickChoice, never straight from a row:
+     *  a server that may be in use, or that Daal did not make, is wiped
+     *  only after a confirm that says so. */
+    async function onPickServer(srv: ServerRow) {
+        setPickNote(null);
+        if (!srv.can_pick) return;
+        if (useExisting === srv.id) {
+            setUseExisting(null);
+            setTakeOver(null);
+            return;
+        }
+        if (srv.place === 'this_setup') {
+            // This setup's own server (its journal names it): today's
+            // silent pick.
+            setTakeOver(null);
+            setUseExisting(srv.id);
+            return;
+        }
+        if (srv.place === 'here') {
+            setPickRow(srv);
+            return;
+        }
+        const yes = await confirm.ask({
+            title: t('wiz.pick.title'),
+            body:
+                srv.place === 'not_daal'
+                    ? t('pub.servers.warn.not_daal')
+                    : [t('pub.servers.warn.elsewhere'), t('wiz.pick.wipe')].join('\n'),
+            confirmLabel: t('wiz.pick.use'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+        });
+        if (!yes) return;
+        setTakeOver(null);
+        setUseExisting(srv.id);
+    }
+
+    /** The choice on "Use <relay>'s server?". */
+    async function onPickChoice(row: ServerRow, c: PickChoice) {
+        setPickRow(null);
+        if (row.relay_id == null) return;
+        if (c === 'fresh') {
+            // Only where the sheet offered it; the shell checks again at
+            // Build, under the relay's lock.
+            if (row.fresh_blocked !== '') return;
+            setTakeOver({ relayId: row.relay_id, serverId: row.id, relay: relayLabel(row) });
+            setUseExisting(row.id);
+            return;
+        }
+        // Rebuild <relay>: nothing is built here. The draft goes only if
+        // it holds nothing (the shell decides); otherwise it stays in the
+        // list as unfinished.
+        if (!onRebuildRelay) return;
+        if (operatorId) {
+            try {
+                await Wizard.discardEmptyDraft(operatorId);
+            } catch {
+                // Kept: it stays resumable from the list.
+            }
+        }
+        onRebuildRelay(row.relay_id);
+    }
 
     // ---- Screen 3: the build chain ----
 
@@ -1193,7 +1345,14 @@ export default function PublisherWizard({
                 const p = await stageRun('provision', () =>
                     live
                         ? withHelperIp(opId, () =>
-                              Wizard.provisionRun(opId, existingId),
+                              Wizard.provisionRun(
+                                  opId,
+                                  existingId,
+                                  // "Start fresh": the relay whose server
+                                  // this is. The shell takes it over only
+                                  // if it still is, under its lock.
+                                  takeOver && takeOver.serverId === existingId ? takeOver.relayId : null,
+                              ),
                           )
                         : harnessBuildPreview()
                           ? fakeHealthWait(harnessBuildPreview()!)
@@ -1521,6 +1680,8 @@ export default function PublisherWizard({
                                 serverTypeChosen.current = false;
                                 setServerOptions([]);
                                 setUseExisting(null);
+                                setTakeOver(null);
+                                setExistingServers([]);
                             }}
                             onCancel={onCancel}
                             onContinue={() => {
@@ -1762,10 +1923,53 @@ export default function PublisherWizard({
                                 </div>
                             )}
 
-                            {/* Servers already on the account */}
-                            {!loadingOptions && existingServers.length > 0 && (
+                            {/* Servers already on the account: every one,
+                                each with where it stands (server visibility
+                                §6.4). A row the shell will not let this
+                                setup use is shown, dimmed, and does
+                                nothing. A list that could not be read says
+                                so, with Try again; the sizes stay usable. */}
+                            {!loadingOptions &&
+                                reuseSupported &&
+                                (existingServers.length > 0 || existingError || pickNote !== null) && (
                                 <>
                                     <SubHead>{t('wiz.plan.existing.title')}</SubHead>
+                                    {pickNote !== null && (
+                                        <div
+                                            data-testid="existing-note"
+                                            style={{ fontSize: 13, color: 'var(--red)', lineHeight: 1.5, marginBottom: 8 }}
+                                        >
+                                            {pickNote}
+                                        </div>
+                                    )}
+                                    {existingError && (
+                                        <div
+                                            data-testid="existing-failed"
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 10,
+                                                flexWrap: 'wrap',
+                                                fontSize: 13,
+                                                color: 'var(--muted)',
+                                                marginBottom: 10,
+                                            }}
+                                        >
+                                            <span>{t('wiz.plan.existing.failed')}</span>
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                dataButton="existing-retry"
+                                                onClick={() => {
+                                                    if (!operatorId) return;
+                                                    setPickNote(null);
+                                                    void loadExisting(operatorId);
+                                                }}
+                                            >
+                                                {t('common.retry')}
+                                            </Button>
+                                        </div>
+                                    )}
                                     <div
                                         style={{
                                             display: 'flex',
@@ -1779,36 +1983,31 @@ export default function PublisherWizard({
                                             return (
                                                 <button
                                                     key={srv.id}
-                                                    onClick={() =>
-                                                        setUseExisting(
-                                                            sel ? null : srv.id,
-                                                        )
-                                                    }
-                                                    style={optionStyle(
+                                                    type="button"
+                                                    data-button="existing-server"
+                                                    data-server={srv.id}
+                                                    data-place={srv.place}
+                                                    aria-disabled={!srv.can_pick || undefined}
+                                                    aria-pressed={sel}
+                                                    onClick={() => void onPickServer(srv)}
+                                                    style={{
+                                                        ...optionStyle(
                                                             sel,
                                                             '#4caf50',
                                                             'rgba(76,175,80,0.10)',
-                                                        )}
+                                                        ),
+                                                        ...(srv.can_pick ? null : { opacity: 0.55, cursor: 'default' }),
+                                                    }}
                                                 >
-                                                    <div style={{ flex: 1 }}>
+                                                    <div style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
+                                                        <div style={{ fontSize: 14, fontWeight: 600 }}>
+                                                            <bdi dir="ltr">{srv.name || srv.id}</bdi>
+                                                        </div>
                                                         <div
-                                                            style={{
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                gap: 6,
-                                                            }}
+                                                            data-testid="existing-place"
+                                                            style={{ fontSize: 12, color: 'var(--fg)', marginTop: 2 }}
                                                         >
-                                                            <span
-                                                                style={{
-                                                                    fontSize: 14,
-                                                                    fontWeight: 600,
-                                                                }}
-                                                            >
-                                                                {srv.name}
-                                                            </span>
-                                                            <Badge tone={srv.status === 'running' ? 'good' : 'neutral'} size="sm" icon={false}>
-                                                                <span dir="ltr">{srv.status}</span>
-                                                            </Badge>
+                                                            {placeLine(dt, srv)}
                                                         </div>
                                                         <div
                                                             style={{
@@ -1817,9 +2016,11 @@ export default function PublisherWizard({
                                                                 marginTop: 2,
                                                             }}
                                                         >
-                                                            {srv.server_type.toUpperCase()}{' '}
-                                                            · {srv.location} ·{' '}
-                                                            {srv.public_ip}
+                                                            <bdi dir="ltr">
+                                                                {srv.server_type.toUpperCase()} · {srv.location}
+                                                            </bdi>
+                                                            {' · '}
+                                                            {priceLine(t, srv.monthly_cents, 'EUR')}
                                                         </div>
                                                     </div>
                                                 </button>
@@ -1837,7 +2038,7 @@ export default function PublisherWizard({
                                 serverOptions.length > 0 &&
                                 !useExisting && (
                                     <>
-                                        {existingServers.length > 0 && (
+                                        {reuseSupported && (existingServers.length > 0 || existingError) && (
                                             <SubHead>
                                                 {t('wiz.plan.new.title')}
                                             </SubHead>
@@ -1857,6 +2058,7 @@ export default function PublisherWizard({
                                                         key={opt.id}
                                                         onClick={() => {
                                                             setUseExisting(null);
+                                                            setTakeOver(null);
                                                             setServerType(opt.id);
                                                             serverTypeChosen.current = true;
                                                         }}
@@ -1982,7 +2184,13 @@ export default function PublisherWizard({
                                         lineHeight: 1.5,
                                     }}
                                 >
-                                    {t('wiz.plan.footnote.existing')}
+                                    {takeOver && takeOver.serverId === useExisting ? (
+                                        <span data-testid="existing-fresh-line">
+                                            {t('wiz.plan.existing.fresh.line').replace('{relay}', isolate(takeOver.relay))}
+                                        </span>
+                                    ) : (
+                                        t('wiz.plan.footnote.existing')
+                                    )}
                                 </div>
                             )}
 
@@ -2488,6 +2696,14 @@ export default function PublisherWizard({
                     </div>
                 )}
                 {confirm.node}
+                {pickRow && (
+                    <ServerPickSheet
+                        t={t}
+                        row={pickRow}
+                        onCancel={() => setPickRow(null)}
+                        onChoose={(c) => void onPickChoice(pickRow, c)}
+                    />
+                )}
                 {cancelRec && (
                     <CancelSetupSheet
                         t={t}

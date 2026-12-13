@@ -15,6 +15,7 @@ import everyoneSource from './EveryoneFileSection.tsx?raw';
 import listSource from './RelayListPage.tsx?raw';
 import actionSource from './useAction.tsx?raw';
 import refileSource from './refile/RefileSheet.tsx?raw';
+import publisherPageSource from '../d2pages/PublisherPage.tsx?raw';
 import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { DensityProvider } from '../design/DensityProvider';
 import { NEEDS_FABLE } from '../test/needsFable';
@@ -389,6 +390,15 @@ describe('EveryoneFileSheet', () => {
         expect(pageSource).toMatch(/<AddressSwap[\s\S]{0,800}liveRecipients=\{peopleNow\}/);
         expect(pageSource).toMatch(/<RelayRebuild[\s\S]{0,800}liveRecipients=\{peopleNow\}/);
         expect(pageSource).toContain('const peopleNow = recipientsRead ? liveRecipientCount');
+    });
+
+    it("the wizard's \"Rebuild <relay>\" opens the Danger zone on \"Same place\" (server visibility §6.5)", () => {
+        expect(pageSource).toMatch(/dataButton="danger-zone"\s*defaultOpen=\{rebuild === 'same'\}/);
+        expect(pageSource).toMatch(/<RelayRebuild[\s\S]{0,2000}startMode=\{rebuild === 'same' && operator \? 'L2' : undefined\}/);
+        expect(pageSource).toMatch(/onStartClosed=\{onRebuildShown\}/);
+        const pp = publisherPageSource;
+        expect(pp).toMatch(/onRebuildRelay=\{\(relayId\) => \{[\s\S]{0,200}k: 'relay', operatorId: relayId, rebuild: 'same'/);
+        expect(pp).toMatch(/rebuild=\{view\.rebuild\}/);
     });
 
     it('"Give a new file": the result says the file exists when it was made, and the old title when not (PV-18)', () => {

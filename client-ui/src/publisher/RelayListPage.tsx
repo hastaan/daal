@@ -317,8 +317,10 @@ const OPTION_BODY: React.CSSProperties = {
 /** One of the two outcomes. A real radio (not a checkbox in prose) so
  *  the user has to state which one they mean before anything is armed.
  *  One line each (MUST KEEP 2) and nothing else (CALM-TEXT pattern
- *  §1.8: the long paragraphs went, they were not folded). */
-function DestroyOption({
+ *  §1.8: the long paragraphs went, they were not folded). Exported for
+ *  the wizard's server pick sheet (ServerPickSheet), which is the same
+ *  kind of choice. */
+export function DestroyOption({
     selected,
     heavy,
     title,

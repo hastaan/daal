@@ -46,8 +46,10 @@ export type View =
      *  step returns there. Absent: the wizard is the root view (no
      *  relays yet), and Back at the first step leaves the app. */
     | { k: 'wizard'; operatorId?: number; from?: 'list' }
-    /** `addPerson`: open with "Add a person" showing (from the wizard). */
-    | { k: 'relay'; operatorId: number; addPerson?: boolean }
+    /** `addPerson`: open with "Add a person" showing (from the wizard).
+     *  `rebuild: 'same'`: open the Danger zone on the "Same place"
+     *  rebuild (the wizard's "Rebuild <relay>", server visibility §6.4). */
+    | { k: 'relay'; operatorId: number; addPerson?: boolean; rebuild?: 'same' }
     | { k: 'backup' }
     | { k: 'restore'; from: 'list' | 'wizard' }
     /** «حساب‌ها»: from the list, or from a relay page (Back returns there).
@@ -304,6 +306,12 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
                             rootBack={view.from === 'list' ? toList : undefined}
                             onRestore={() => setView({ k: 'restore', from: 'wizard' })}
                             onBackup={() => setView({ k: 'backup' })}
+                            // "Rebuild <relay>" on a server a relay here
+                            // runs on: that relay, on its same-place rebuild.
+                            onRebuildRelay={(relayId) => {
+                                void refreshOperators();
+                                setView({ k: 'relay', operatorId: relayId, rebuild: 'same' });
+                            }}
                         />
                     )}
 
@@ -329,6 +337,10 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
                             t={t}
                             operatorId={view.operatorId}
                             openAdd={view.addPerson}
+                            rebuild={view.rebuild}
+                            onRebuildShown={() =>
+                                setView((v) => (v.k === 'relay' && v.rebuild ? { k: 'relay', operatorId: v.operatorId } : v))
+                            }
                             onBackup={() => setView({ k: 'backup' })}
                             onAccounts={() => setView({ k: 'accounts', from: view.operatorId })}
                             onBack={() => {
