@@ -18,7 +18,7 @@
 import type { MeasuredGrade, PublisherTreeRow, RouteDisplayRow } from '../contract/D2Contract';
 import type { RowState } from './networkRows';
 import { restingNow } from './networkRows';
-import { lapsedHere, worksHere } from './measured';
+import { lapsedHere, silentHere, worksHere } from './measured';
 import { familyName, meaningfulNickname, type KindOf } from './familyName';
 
 // Shared with Home and the way chooser: one name per kind everywhere.
@@ -117,6 +117,7 @@ export type WayState =
     | 'resting'
     | MeasuredGrade
     | 'untried'
+    | 'no_answer'
     | 'proven'
     | 'none';
 
@@ -130,6 +131,9 @@ export function wayState(r: RouteDisplayRow, st: RowState, nowMs: number): WaySt
     // Worked here, and the latest check here failed: "worked before",
     // not its old grade (REUSED-IP-ALIVE).
     if (lapsedHere(r.measured)) return 'proven';
+    // Tried here in a pass where nothing answered, never carried here:
+    // not "not tried", and not a failure either (wave 11 walk).
+    if (silentHere(r.measured)) return 'no_answer';
     const g = r.measured?.grade;
     if (g === 'unknown') return 'untried';
     if (g) return g;
@@ -183,6 +187,8 @@ export function wayStateKey(s: WayState): string | undefined {
             return `measure.grade.${s}`;
         case 'untried':
             return 'measure.grade.unknown';
+        case 'no_answer':
+            return 'measure.grade.no_answer';
         case 'proven':
             return 'files.state.proven';
         default:
@@ -237,6 +243,7 @@ export type FileState =
     | 'resting'
     | 'failing'
     | 'some_failed'
+    | 'no_answer'
     | 'untried'
     | 'needs_file'
     | 'unsupported'
@@ -254,6 +261,8 @@ export type FileState =
  *    resting      every way it could use is resting
  *    failing      every way tried here failed, and none is left untried
  *    some_failed  some failed here, none worked, others not tried yet
+ *    no_answer    none worked or failed here; some got no answer here in a
+ *                 pass where nothing answered (forgiven, not a failure)
  *    untried      the engine knows this network and tried none of them
  *    unsupported  this build can dial none of its ways
  *    proven       no word about this network, but a way carried before
@@ -288,7 +297,8 @@ export function fileState(
         const failed = withBlock.filter((r) => r.measured!.grade === 'failing').length;
         const lapsed = withBlock.filter((r) => lapsedHere(r.measured)).length;
         const bad = failed + lapsed;
-        const untried = usable.length - bad;
+        const silent = withBlock.filter((r) => silentHere(r.measured)).length;
+        const untried = usable.length - bad - silent;
         // A way that worked here and has just failed reads "Worked before"
         // on its row, so the card does not call it failed: "Some failed
         // here" only when a way's grade here is failing and others are
@@ -296,9 +306,11 @@ export function fileState(
         // "Some failed here" above rows of "Worked before" and "Not tried
         // here yet").
         if (bad > 0) {
-            if (failed > 0 && untried > 0) return 'some_failed';
+            // A way with no answer here is no failure: it keeps "some".
+            if (failed > 0 && untried + silent > 0) return 'some_failed';
             return lapsed > 0 ? 'proven' : 'failing';
         }
+        if (silent > 0) return 'no_answer';
         return 'untried';
     }
     return usable.some((r) => r.proven) ? 'proven' : 'none';
@@ -307,7 +319,7 @@ export function fileState(
 /** Where a file stands in the list: the one carrying traffic first,
  *  then the ones that work here, resting, untried, the rest. */
 export function fileOrder(s: FileState): number {
-    const order: FileState[] = ['in_use', 'checking', 'lost', 'works', 'proven', 'resting', 'some_failed', 'untried', 'none', 'failing', 'needs_file', 'unsupported', 'revoked'];
+    const order: FileState[] = ['in_use', 'checking', 'lost', 'works', 'proven', 'resting', 'some_failed', 'no_answer', 'untried', 'none', 'failing', 'needs_file', 'unsupported', 'revoked'];
     const i = order.indexOf(s);
     return i < 0 ? order.length : i;
 }
@@ -361,6 +373,8 @@ export function fileBadge(s: FileState): { key: string; tone: Tone } | undefined
             return { key: 'files.state.failing', tone: 'bad' };
         case 'some_failed':
             return { key: 'files.state.some_failed', tone: 'warn' };
+        case 'no_answer':
+            return { key: 'measure.grade.no_answer', tone: 'neutral' };
         case 'untried':
             return { key: 'measure.grade.unknown', tone: 'neutral' };
         case 'needs_file':

@@ -136,8 +136,8 @@ func TestConnectAuto_ASilentPassWithNoNetworkMarksNothing(t *testing.T) {
 	}
 }
 
-// A route that never carried here is not marked (there is no "works
-// here" to take back), so an all-silent first pass still writes nothing.
+// On a network with no memory, an all-silent first pass still writes
+// nothing (wave 9): nothing is marked, not even the routes it tried.
 func TestConnectAuto_ASilentPassDoesNotMarkARouteThatNeverCarriedHere(t *testing.T) {
 	rig := newAutoRig(t, autoFourRoutes[:2])
 	rig.fail("r1", deadSYN())
@@ -145,6 +145,70 @@ func TestConnectAuto_ASilentPassDoesNotMarkARouteThatNeverCarriedHere(t *testing
 	_ = rig.connectAuto()
 	if mem := rig.c.routeMemory(); len(mem) != 0 {
 		t.Fatalf("routes that never carried here were marked: %+v", mem)
+	}
+}
+
+// Wave 11 walk: on a network that remembers something, a route that was
+// tried in a silent pass and never carried here is marked too, so it
+// reads "no answer here last time" rather than "not tried here yet". The
+// mark is still no failure: no grade, count, hour, cooldown or durable
+// row moves.
+func TestConnectAuto_ASilentPassMarksATriedRouteThatNeverCarriedHere(t *testing.T) {
+	rig := newAutoRig(t, autoFourRoutes[:2])
+	if res := rig.connectAuto(); !res.Connected {
+		t.Fatalf("premise: first press %+v", res)
+	}
+	before := routeMeasured(rig.c.routeMemory(), "r1")
+	if before.Carried == 0 || before.LastFailed {
+		t.Fatalf("premise: r1 carried here: %+v", before)
+	}
+	if got := routeMeasured(rig.c.routeMemory(), "r2"); got != (netmem.Measured{Grade: netmem.GradeUnknown}) {
+		t.Fatalf("premise: r2 untried here: %+v", got)
+	}
+	if err := ClearRoute(); err != nil {
+		t.Fatal(err)
+	}
+	tried := len(rig.provedRoutes())
+	rig.fail("r1", deadSYN())
+	rig.fail("r2", deadSYN())
+	if res := rig.connectAuto(); res.Connected {
+		t.Fatalf("premise: a dead pass connected: %+v", res)
+	}
+	triedR2 := false
+	for _, id := range rig.provedRoutes()[tried:] {
+		triedR2 = triedR2 || id == "r2"
+	}
+	if !triedR2 {
+		t.Fatalf("premise: the dead pass did not try r2: %v", rig.provedRoutes())
+	}
+	mem := rig.c.routeMemory()
+	want := netmem.Measured{Grade: netmem.GradeUnknown, LastFailed: true}
+	if got := routeMeasured(mem, "r2"); got != want {
+		t.Fatalf("r2, tried here in a silent pass: got %+v, want %+v", got, want)
+	}
+	if mem["r2"].FailedSeq != 0 || mem["r2"].Failed != 0 || mem["r2"].FailedHour != 0 || mem["r2"].CarriedSeq != 0 {
+		t.Fatalf("the silent mark on r2 wrote a failure or a carry: %+v", mem["r2"])
+	}
+	row, err := rig.c.store.GetRoute("r2")
+	if err == nil && (row.ConsecutiveFailures != 0 || row.CooldownUntil != "") {
+		t.Fatalf("the forgiven pass wrote a durable failure for r2: %+v", row)
+	}
+	if ok, why := rig.c.pm.CanAttempt("r2", "websocket-tls"); !ok {
+		t.Fatalf("the forgiven pass put r2 in cooldown: %s", why)
+	}
+	r1 := routeMeasured(mem, "r1")
+	if !r1.LastFailed || r1.Grade != before.Grade || r1.Carried != before.Carried || r1.Failed != 0 {
+		t.Fatalf("r1 (worked before): before %+v after %+v", before, r1)
+	}
+}
+
+// A silent mark alone (no carry, no failure on record) reads as tried
+// and not carried, with no grade.
+func TestRouteMeasured_ASilentMarkAloneIsTriedNotGraded(t *testing.T) {
+	mem := map[string]netmem.RouteMemory{"r1": {SilentSeq: 3}}
+	got := routeMeasured(mem, "r1")
+	if got != (netmem.Measured{Grade: netmem.GradeUnknown, LastFailed: true}) {
+		t.Fatalf("a silent mark alone: %+v", got)
 	}
 }
 

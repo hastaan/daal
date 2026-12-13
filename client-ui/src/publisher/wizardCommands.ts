@@ -236,6 +236,10 @@ export type PublisherErrorCode =
     | 'E_RESTORE_ALREADY_ANSWERED'
     | 'E_RELAY_USER_INVALID'
     | 'E_RELAY_USER_IN_LIST'
+    // Wave 12: a person's address that does not decode; a health check
+    // a relay change ran through.
+    | 'E_DAAL_ADDRESS_INVALID'
+    | 'E_RELAY_CHANGING'
     // Optional add-ons. See `Addons` below.
     | 'E_NOT_BUILT'
     // A failed rotation (`wizard_rotate_execute`, shapes.md §1d).
@@ -325,6 +329,13 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     'E_RESTORE_ALREADY_ANSWERED',
     'E_RELAY_USER_INVALID',
     'E_RELAY_USER_IN_LIST',
+    // A person's Daal address that does not decode (length, prefix,
+    // alphabet, checksum). Refused before the relay is touched.
+    'E_DAAL_ADDRESS_INVALID',
+    // A change to the relay (address move, standby switch, rebuild) ran
+    // during the health check: what it saw is not a verdict, and nothing
+    // was cached. Check again once the change is over.
+    'E_RELAY_CHANGING',
     // An optional add-on (standby address, Cloudflare, Google channel)
     // whose code has not landed in this build. Nothing was changed; not
     // retryable. The card says "in development", never a raw error.

@@ -14,6 +14,15 @@
 //! activity it sees created). The decisions are here, with no Tauri in
 //! them, so they are unit-tested on any host; the shell's `run()` and
 //! `reattach_ui()` act on them.
+//!
+//! Wave 12 (REOPEN-BLANK): about 1 reopen in 5 was a blank page because
+//! the page build `reattach_ui()` posts to the event loop waited for a
+//! later wake (tao's Android loop lost a wake that arrived together with
+//! a lifecycle event; fixed in vendor/tao-0.34.8, D-T3). It then ran at
+//! the next activity's create and attached to that one, whose own build
+//! failed. Defence in depth: a posted build that belongs to an older
+//! activity builds nothing ([`page_build`]), and `reattach_ui()` checks
+//! that its build ran, waking the loop once more if not ([`await_page`]).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -76,6 +85,63 @@ pub fn wait_until(f: impl Fn() -> bool, timeout: Duration, step: Duration) -> bo
             return false;
         }
         std::thread::sleep(step);
+    }
+}
+
+/// What a posted page build does when it finally runs on the event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageBuild {
+    /// Build the `main` window for the current activity.
+    Build,
+    /// Posted for an older activity: a newer one posts its own build.
+    Stale,
+    /// A `main` window is already there: nothing to build.
+    Present,
+}
+
+/// `posted`: the activity generation the build was posted for;
+/// `current`: the newest activity's; `main_exists`: a `main` window is
+/// there now. A build posted for an older generation never builds,
+/// whatever the window state.
+pub fn page_build(posted: u64, current: u64, main_exists: bool) -> PageBuild {
+    if posted != current {
+        PageBuild::Stale
+    } else if main_exists {
+        PageBuild::Present
+    } else {
+        PageBuild::Build
+    }
+}
+
+/// How waiting for a posted page build ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageWait {
+    /// It ran within the first wait.
+    Ran,
+    /// It ran only after one more wake of the event loop.
+    RanAfterRewake,
+    /// It did not run within both waits.
+    NeverRan,
+}
+
+/// Wait for a posted build to run: `ran_within(t)` waits up to `t` and
+/// says whether it ran. If it has not run within `first`, call `rewake`
+/// once (an empty task: one more wake of the event loop) and wait up to
+/// `second` more.
+pub fn await_page(
+    mut ran_within: impl FnMut(Duration) -> bool,
+    rewake: impl FnOnce(),
+    first: Duration,
+    second: Duration,
+) -> PageWait {
+    if ran_within(first) {
+        return PageWait::Ran;
+    }
+    rewake();
+    if ran_within(second) {
+        PageWait::RanAfterRewake
+    } else {
+        PageWait::NeverRan
     }
 }
 
@@ -217,6 +283,99 @@ mod tests {
         assert_eq!(work_in_flight(), base + 1);
         drop(g);
         assert_eq!(work_in_flight(), base);
+    }
+
+    #[test]
+    fn a_page_build_for_the_current_activity_builds_only_when_no_page_is_there() {
+        assert_eq!(page_build(1, 1, false), PageBuild::Build);
+        assert_eq!(page_build(2, 2, true), PageBuild::Present);
+    }
+
+    #[test]
+    fn a_page_build_for_an_older_activity_never_builds() {
+        assert_eq!(page_build(1, 2, false), PageBuild::Stale);
+        // Stale wins over present.
+        assert_eq!(page_build(1, 2, true), PageBuild::Stale);
+        for posted in 0..5u64 {
+            for current in 0..5u64 {
+                for main in [false, true] {
+                    if posted != current {
+                        assert_eq!(page_build(posted, current, main), PageBuild::Stale);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_build_that_ran_at_once_is_never_rewoken() {
+        let wakes = std::cell::Cell::new(0);
+        let r = await_page(
+            |_| true,
+            || wakes.set(wakes.get() + 1),
+            Duration::from_secs(2),
+            Duration::from_secs(8),
+        );
+        assert_eq!(r, PageWait::Ran);
+        assert_eq!(wakes.get(), 0);
+    }
+
+    #[test]
+    fn a_late_build_is_rewoken_once_and_the_waits_come_in_order() {
+        let wakes = std::cell::Cell::new(0);
+        let mut waits = Vec::new();
+        let r = await_page(
+            |t| {
+                waits.push(t);
+                waits.len() == 2
+            },
+            || wakes.set(wakes.get() + 1),
+            Duration::from_secs(2),
+            Duration::from_secs(8),
+        );
+        assert_eq!(r, PageWait::RanAfterRewake);
+        assert_eq!(wakes.get(), 1);
+        assert_eq!(waits, vec![Duration::from_secs(2), Duration::from_secs(8)]);
+    }
+
+    #[test]
+    fn a_build_that_never_runs_is_reported_after_one_rewake() {
+        let wakes = std::cell::Cell::new(0);
+        let mut calls = 0;
+        let r = await_page(
+            |_| {
+                calls += 1;
+                false
+            },
+            || wakes.set(wakes.get() + 1),
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+        );
+        assert_eq!(r, PageWait::NeverRan);
+        assert_eq!(wakes.get(), 1);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn a_build_released_by_the_rewake_is_seen_through_a_real_channel() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<PageBuild>(1);
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel::<()>();
+        // Stands in for the event loop: it runs the build only once woken.
+        let lp = std::thread::spawn(move || {
+            if wake_rx.recv().is_ok() {
+                let _ = tx.try_send(PageBuild::Build);
+            }
+        });
+        let r = await_page(
+            |t| rx.recv_timeout(t).is_ok(),
+            move || {
+                let _ = wake_tx.send(());
+            },
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        );
+        assert_eq!(r, PageWait::RanAfterRewake);
+        lp.join().unwrap();
     }
 
     #[test]

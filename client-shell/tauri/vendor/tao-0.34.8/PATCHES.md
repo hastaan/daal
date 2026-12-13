@@ -1,16 +1,17 @@
 # tao 0.34.8, as patched by Daal
 
 This directory is an exact copy of the crates.io package `tao` 0.34.8
-(Apache-2.0, see LICENSE and LICENSE.spdx) with the change listed below
+(Apache-2.0, see LICENSE and LICENSE.spdx) with the changes listed below
 and nothing else. It is used through `[patch.crates-io]` in
 `client-shell/tauri/src-tauri/Cargo.toml`.
 
 - Source: crates.io, `tao-0.34.8.crate`, sha256
   `9103edf55f2da3c82aea4c7fab7c4241032bfeea0e71fa557d98e00e7ce7cc20`
   (the checksum Cargo.lock held before the patch).
-- The change is in `src/platform_impl/android/ndk_glue.rs`, which compiles
-  only for Android. Desktop builds compile the same code as upstream.
-- The changed file says so under its licence lines ("Modified by Daal").
+- The changes are in `src/platform_impl/android/ndk_glue.rs` and
+  `src/platform_impl/android/mod.rs`, which compile only for Android.
+  Desktop builds compile the same code as upstream.
+- Each changed file says so under its licence lines ("Modified by Daal").
 
 ## Why (Daal wave 11, lane D, leftover A2)
 
@@ -38,6 +39,33 @@ removes the app's old `main` window, and Daal's `reattach_ui`
 window is gone. Swallowing it (the first repair) left the new activity a
 blank page for good (re-review finding repair-D-T2-blank-page).
 
+## Why (Daal wave 12, REOPEN-BLANK)
+
+About 2 in 11 reopens after a Recents swipe showed a blank white page.
+The page build that `reattach_ui` posts with `run_on_main_thread` (a
+user event: `EventLoopProxy::send_event` queues it, then
+`ALooper_wake`s the event-loop thread) ran only when the next activity's
+create woke the loop again; it then attached to that newer activity, and
+the newer activity's own build failed with "a webview with label `main`
+already exists".
+
+The wake was lost. `run_return` waits with `ALooper_pollAll` and drained
+the user channel only when the poll returned `ALOOPER_POLL_WAKE`. The
+lifecycle events (start, resume, focus, destroy) write to the event pipe,
+registered on the same looper with ident 0. When the pipe is readable and
+the wake arrives in the same poll, the looper reads the wake's eventfd
+but returns the pipe's ident first and drops the wake result, so the
+queued task waited for some later wake. A reattach posts its build in
+the same few milliseconds as the new activity's start, resume and focus
+bytes, hence the intermittent blank page. The NDK's `android/looper.h`
+documents it: "ALooper_pollAll will not wake in response to ALooper_wake
+calls if it also handles another event at the same time", and its fix is
+to "treat all return values as if they also indicate ALOOPER_POLL_WAKE".
+
+(The page-less activity's destroy also logged no "activity gone": its
+`Destroyed` event was processed, but tauri-runtime-wry sends
+`ExitRequested` only when it removes a window, and there was none.)
+
 ## Changes
 
 - D-T1, stdout/stderr redirect once per process
@@ -60,6 +88,14 @@ blank page for good (re-review finding repair-D-T2-blank-page).
   destroy: context replaced", "destroy of an older activity: its window
   ends, the current one kept" and "destroy with no current activity:
   ignored".
+- D-T3, user events drained on every pass
+  (`src/platform_impl/android/mod.rs`, `run_return`): the
+  `while let Ok(event) = self.receiver.try_recv()` loop moved out of the
+  `Some(EventSource::User)` arm to right after the event-source `match`,
+  so it runs after every poll, whatever it returned (pipe event, input,
+  wake or timeout). FIFO order is kept, and delivery is never later than
+  upstream. `send_event` queues before it wakes, so a wake that was read
+  always finds its event in the queue.
 
 ## How to check this copy
 
@@ -78,6 +114,53 @@ and `PATCHES.md` (here), and exactly the hunks below.
 ## The full diff (registry copy -> this copy, PATCHES.md left out)
 
 ```diff
+diff -ru -x PATCHES.md -x .cargo-ok registry/src/platform_impl/android/mod.rs vendored/src/platform_impl/android/mod.rs
+--- registry/src/platform_impl/android/mod.rs
++++ vendored/src/platform_impl/android/mod.rs
+@@ -1,6 +1,7 @@
+ // Copyright 2014-2021 The winit contributors
+ // Copyright 2021-2023 Tauri Programme within The Commons Conservancy
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by Daal: see PATCHES.md at this crate's root.
+ 
+ #![cfg(target_os = "android")]
+ use crate::{
+@@ -292,17 +293,24 @@
+             }
+           }
+         }
+-        Some(EventSource::User) => {
+-          while let Ok(event) = self.receiver.try_recv() {
+-            call_event_handler!(
+-              event_handler,
+-              self.window_target(),
+-              control_flow,
+-              event::Event::UserEvent(event)
+-            );
+-          }
+-        }
+-        None => {}
++        // User events: drained below, on every pass (Daal patch D-T3).
++        Some(EventSource::User) | None => {}
++      }
++
++      // Daal patch D-T3: drain user events on every pass, not only when
++      // the looper reports a wake. ALooper_pollAll returns the event
++      // pipe's ident ahead of ALOOPER_POLL_WAKE when both are ready in one
++      // poll, and the wake (its eventfd already read) is gone: a user
++      // event (a run_on_main_thread task) then waited for the next wake.
++      // The NDK's looper.h documents this; its fix is to treat every
++      // return as a wake.
++      while let Ok(event) = self.receiver.try_recv() {
++        call_event_handler!(
++          event_handler,
++          self.window_target(),
++          control_flow,
++          event::Event::UserEvent(event)
++        );
+       }
+ 
+       call_event_handler!(
 diff -ru -x PATCHES.md -x .cargo-ok registry/src/platform_impl/android/ndk_glue.rs vendored/src/platform_impl/android/ndk_glue.rs
 --- registry/src/platform_impl/android/ndk_glue.rs
 +++ vendored/src/platform_impl/android/ndk_glue.rs

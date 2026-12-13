@@ -93,13 +93,15 @@ pub fn recipient_provision(
     // Before the record is read (review REV4-1): the person's file takes
     // its server from the record. Read before a move commits, it names
     // the old address, and giving that address back cuts them off.
+    // A mistyped address is refused first: no wait on a change to the
+    // relay, no helper check, nothing sent.
+    let pub_key = decode_recipient_address(address)?;
     let _relay = crate::relay_lock::hold(ctx, operator_id);
     // Fail on a missing helper IP before doing any work: without it
     // the firewall rule can't be punched and the subprocess would
     // burn 30 s to report "connection refused".
     let helper_ip = crate::commands::require_helper_ip(ctx, operator_id)?;
 
-    let pub_key = decode_recipient_address(address)?;
     let fp_hex = recipaddr::fingerprint(&pub_key);
     let address_canonical = recipaddr::encode(&pub_key);
     let pub_hex = hex::encode(pub_key);
@@ -926,15 +928,22 @@ const MAX_RECIPIENTS_PER_SERVER: i64 = 128;
 /// Accepts a `daal1…` bech32m string OR a `daal://daal1…` URI.
 fn decode_recipient_address(s: &str) -> Result<[u8; 32], WizardError> {
     let trimmed = s.trim();
+    let bad = |e: recipaddr::AddressError| {
+        crate::commands::coded(
+            crate::commands::E_DAAL_ADDRESS_INVALID,
+            format!("recipient address: {e}"),
+        )
+    };
     if trimmed.is_empty() {
-        return Err(WizardError::Pricing("empty recipient address".into()));
+        return Err(crate::commands::coded(
+            crate::commands::E_DAAL_ADDRESS_INVALID,
+            "empty recipient address",
+        ));
     }
     if let Some(stripped) = trimmed.strip_prefix("daal://") {
-        return recipaddr::decode(stripped)
-            .map_err(|e| WizardError::Pricing(format!("recipient address: {e}")));
+        return recipaddr::decode(stripped).map_err(bad);
     }
-    recipaddr::decode(trimmed)
-        .map_err(|e| WizardError::Pricing(format!("recipient address: {e}")))
+    recipaddr::decode(trimmed).map_err(bad)
 }
 
 /// Merge one box credentials document with the relay's box-wide
@@ -1558,6 +1567,56 @@ mod tests {
             .unwrap_err();
         let msg = format!("{err:?}");
         assert!(msg.contains("recipient address"), "got: {msg}");
+        assert!(
+            err.to_string().starts_with(crate::commands::E_DAAL_ADDRESS_INVALID),
+            "got: {err}"
+        );
+        // One character dropped (the wave 11 walk): the same code, not
+        // a pricing failure.
+        let addr = sample_address();
+        let short = format!("{}{}", &addr[..20], &addr[21..]);
+        let err = recipient_provision(&ctx, op_id, &short, "Alice").unwrap_err();
+        assert!(
+            err.to_string().starts_with(crate::commands::E_DAAL_ADDRESS_INVALID),
+            "got: {err}"
+        );
+        let err = recipient_provision(&ctx, op_id, "  ", "Alice").unwrap_err();
+        assert!(
+            err.to_string().starts_with(crate::commands::E_DAAL_ADDRESS_INVALID),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_bad_address_is_refused_before_the_relay_is_looked_at() {
+        let (ctx, mock, _op_id) = mk_ctx();
+        // A relay with no helper IP: anything that reached the relay
+        // check would fail with E_HELPER_IP_MISSING instead.
+        let bare = ctx
+            .db
+            .insert_pre_provision(
+                r#"{"region":"fsn1","server_type":"cpx12","public_ip":"5.6.7.8","mgmt_port":42424}"#,
+                "cd",
+                "pub.priv",
+                "hetzner",
+                "cloud.tok",
+                1_700_000_000,
+            )
+            .unwrap();
+        let addr = sample_address();
+        let short = &addr[..62];
+        let err = recipient_provision(&ctx, bare, short, "Alice").unwrap_err();
+        assert!(
+            err.to_string().starts_with(crate::commands::E_DAAL_ADDRESS_INVALID),
+            "got: {err}"
+        );
+        // ...while a good address on that relay still meets the helper check.
+        let err = recipient_provision(&ctx, bare, &addr, "Alice").unwrap_err();
+        assert!(
+            err.to_string().starts_with(crate::commands::E_HELPER_IP_MISSING),
+            "got: {err}"
+        );
+        assert!(mock.users_revoke_calls.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -88,6 +88,13 @@ export function lapsedHere(m: Measured | undefined): boolean {
     return !!m && m.lastFailed === true && (m.grade === 'good' || m.grade === 'ok' || m.grade === 'slow');
 }
 
+/** Tried here, no answer, never carried here: a forgiven silence (the
+ *  engine's silent mark), not a failure. "No answer here last time",
+ *  grey, never "Not tried here yet" and never red (wave 11 walk). */
+export function silentHere(m: Measured | undefined): boolean {
+    return !!m && m.lastFailed === true && m.grade === 'unknown';
+}
+
 /** The dot beside a way's grade line (Home's way list, the way picker):
  *  green only while it works here now. A way that carried here and has
  *  just failed reads "Worked before" with no colour, as on the Files tab
@@ -104,6 +111,7 @@ export function gradeState(m: Measured | undefined): 'ok' | 'warn' | 'bad' | 'no
  *  `undefined` when the engine said nothing about it. */
 export function gradeKey(m: Measured | undefined): string | undefined {
     if (lapsedHere(m)) return 'files.state.proven';
+    if (silentHere(m)) return 'measure.grade.no_answer';
     return m ? `measure.grade.${m.grade}` : undefined;
 }
 
@@ -187,9 +195,9 @@ export function familyHere(
     let tried = 0;
     for (const r of withBlock) {
         const g = r.measured!.grade;
-        if (g === 'unknown') continue;
+        if (g === 'unknown' && r.measured!.lastFailed !== true) continue;
         tried++;
-        if (g !== 'failing') worked++;
+        if (g !== 'failing' && !silentHere(r.measured)) worked++;
     }
     return { worked, tried };
 }

@@ -17,6 +17,12 @@
 //!
 //! [`hold`] waits. [`try_hold`] does not: the app-open pass skips a relay
 //! whose lock is held and comes back on the next open.
+//!
+//! A reader that must not judge a relay in the middle of a change (the
+//! health check, wave 12) takes no lock: it waits with [`wait_free`]
+//! until no other thread holds the relay, and asks [`held_by_other`]
+//! afterwards whether a change started while it looked. It never holds
+//! anything back, so the app-open pass is never skipped because of it.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
@@ -102,6 +108,32 @@ pub(crate) fn try_hold(ctx: &WizardCtx, operator_id: i64) -> Option<RelayGuard> 
         key,
         _not_send: std::marker::PhantomData,
     })
+}
+
+/// Wait until no other thread holds the relay. Takes nothing: a change
+/// that starts the moment this returns is not held back (the caller asks
+/// [`held_by_other`] after its work). Returns at once when the relay is
+/// free or held by this thread. `true` when it had to wait behind
+/// another holder; that holder need not have changed anything (the
+/// app-open notes pass holds every relay in turn), so a caller that
+/// wants to know whether the relay changed compares what it reads.
+pub(crate) fn wait_free(ctx: &WizardCtx, operator_id: i64) -> bool {
+    let key = key_of(ctx, operator_id);
+    let me = std::thread::current().id();
+    let mut list = held();
+    let mut waited = false;
+    while list.iter().any(|h| h.0 == key && h.1 != me) {
+        waited = true;
+        list = FREED.wait(list).unwrap_or_else(|p| p.into_inner());
+    }
+    waited
+}
+
+/// Another thread holds the relay now (a change is running).
+pub(crate) fn held_by_other(ctx: &WizardCtx, operator_id: i64) -> bool {
+    let key = key_of(ctx, operator_id);
+    let me = std::thread::current().id();
+    held().iter().any(|h| h.0 == key && h.1 != me)
 }
 
 /// For tests: stop a command right after its first record read, while
@@ -300,6 +332,86 @@ mod tests {
         t.join().unwrap();
     }
 
+    /// wait_free returns at once when the relay is free or held by this
+    /// thread; while another thread holds it, it waits for the drop, and
+    /// it never holds anything itself (try_hold from a third thread still
+    /// gets the relay while it waits). held_by_other says which.
+    #[test]
+    fn wait_free_waits_for_another_holder_and_holds_nothing() {
+        let (_d, c) = ctx();
+        assert!(!wait_free(&c, 9), "a free relay is no wait");
+        assert!(!held_by_other(&c, 9));
+        {
+            let _mine = hold(&c, 9);
+            assert!(!wait_free(&c, 9), "this thread's own hold is no wait");
+            assert!(!held_by_other(&c, 9), "this thread's own hold is no other");
+        }
+
+        let (held_tx, held_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let c_holder = c.clone();
+        let holder = std::thread::spawn(move || {
+            let g = hold(&c_holder, 9);
+            held_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            drop(g);
+        });
+        held_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(held_by_other(&c, 9));
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let c_waiter = c.clone();
+        let waiter = std::thread::spawn(move || {
+            let waited = wait_free(&c_waiter, 9);
+            done_tx.send(waited).unwrap();
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "wait_free returned while another thread held the relay"
+        );
+        // The waiter pushed nothing: once the holder lets go, a third
+        // thread can take the relay with try_hold even if the waiter
+        // has not run yet.
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(10)).expect("wait_free returned after the drop"),
+            "a wait for another holder says it waited"
+        );
+        waiter.join().unwrap();
+        assert!(!held_by_other(&c, 9));
+        let c3 = c.clone();
+        std::thread::spawn(move || assert!(try_hold(&c3, 9).is_some()))
+            .join()
+            .unwrap();
+        assert!(held().iter().all(|h| h.0 != key_of(&c, 9)), "nothing left held");
+    }
+
+    /// While a thread waits in wait_free, try_hold from another thread
+    /// (the app-open notes pass) is refused only because of the holder,
+    /// never because of the waiter.
+    #[test]
+    fn a_waiter_in_wait_free_never_makes_try_hold_skip() {
+        let (_d, c) = ctx();
+        let g = hold(&c, 11);
+        let c_waiter = c.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            wait_free(&c_waiter, 11);
+            done_tx.send(()).unwrap();
+        });
+        assert!(done_rx.recv_timeout(Duration::from_millis(200)).is_err());
+        // Only the holder is on the list.
+        assert_eq!(held().iter().filter(|h| h.0 == key_of(&c, 11)).count(), 1);
+        drop(g);
+        done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        waiter.join().unwrap();
+        let c2 = c.clone();
+        std::thread::spawn(move || assert!(try_hold(&c2, 11).is_some()))
+            .join()
+            .unwrap();
+    }
+
     /// Another relay, or the same relay id in another database, is free.
     #[test]
     fn other_relays_and_other_databases_do_not_wait() {
@@ -417,7 +529,9 @@ mod tests {
                 let _ = crate::relay_rotation::rotate_credentials(c, 1, "r1");
             })),
             ("adding a person", Box::new(|c| {
-                let _ = crate::recipient_book::recipient_provision(c, 1, "daal1x", "A");
+                // A valid address: a bad one is refused before the lock.
+                let addr = daal_recipient_addr::encode(&[0x11u8; 32]);
+                let _ = crate::recipient_book::recipient_provision(c, 1, &addr, "A");
             })),
             ("a person's file made again", Box::new(|c| {
                 let _ = crate::recipient_book::recipient_repack_sbpx(c, 1, 1);

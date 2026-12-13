@@ -916,6 +916,190 @@ fn the_health_check_runs_at_most_every_ten_minutes_unless_asked() {
     assert_eq!(f.mock.relay_health_calls.lock().unwrap().clone(), vec![true, true, true]);
 }
 
+/// A change to the relay that holds it, commits a new address and lets
+/// go, as an address move does, run on a thread of its own.
+fn commit_a_move(ctx: &WizardCtx, id: i64, ip: &str) {
+    let c = ctx.clone();
+    let ip = ip.to_string();
+    std::thread::spawn(move || {
+        let _move = crate::relay_lock::hold(&c, id);
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&c.db.get(id).unwrap().operator_record_json).unwrap();
+        rec["public_ip"] = ip.into();
+        c.db.update_record_json(id, &rec.to_string()).unwrap();
+    })
+    .join()
+    .unwrap();
+}
+
+/// Wave 11 walk: a check asked for while a change holds the relay waits
+/// for it, and only then looks (no "Partly working" from mid-change).
+#[test]
+fn a_health_check_during_a_change_waits_for_it() {
+    use std::time::Duration;
+    let f = fx();
+    let op = provisioned(&f);
+    let the_move = crate::relay_lock::hold(&f.ctx, op);
+    let c = f.ctx.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let r = crate::relay_health::relay_health(&c, op, true);
+        tx.send(()).unwrap();
+        r
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the check did not wait");
+    assert!(
+        f.mock.relay_health_calls.lock().unwrap().is_empty(),
+        "the relay was probed while the change ran"
+    );
+    drop(the_move);
+    rx.recv_timeout(Duration::from_secs(10)).expect("the check ran after the change");
+    let h = t.join().unwrap().expect("health after the change");
+    assert!(!h.from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+}
+
+/// Review B3-CACHE-AFTER-WAIT: a check that is not forced (the relay
+/// list) and waits for a change never answers from the cache, which holds
+/// a verdict on the relay from before the change.
+#[test]
+fn a_check_that_waited_for_a_change_never_answers_from_the_old_cache() {
+    use std::time::Duration;
+    let f = fx();
+    let op = provisioned(&f);
+    let before = crate::relay_health::relay_health(&f.ctx, op, true).expect("a verdict before the change");
+    assert!(!before.from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+    // The cache is fresh: a plain check right now answers from it.
+    assert!(crate::relay_health::relay_health(&f.ctx, op, false).unwrap().from_cache);
+
+    let the_move = crate::relay_lock::hold(&f.ctx, op);
+    let c = f.ctx.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let r = crate::relay_health::relay_health(&c, op, false);
+        tx.send(()).unwrap();
+        r
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the check did not wait");
+    let mut rec: serde_json::Value =
+        serde_json::from_str(&f.ctx.db.get(op).unwrap().operator_record_json).unwrap();
+    rec["public_ip"] = "198.51.100.99".into();
+    f.ctx.db.update_record_json(op, &rec.to_string()).unwrap();
+    drop(the_move);
+    rx.recv_timeout(Duration::from_secs(10)).expect("the check ran after the change");
+    let h = t.join().unwrap().expect("health after the change");
+    assert!(!h.from_cache, "the pre-change cache was served after the change");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2, "looked at the relay as it now is");
+}
+
+/// Review repair-B3-WAITED-ANY-HOLDER: a wait behind a holder that changed
+/// nothing (the app-open notes pass holds every relay in turn) keeps the
+/// cached verdict: the relay it was about is still the relay.
+#[test]
+fn a_check_that_waited_behind_a_holder_that_changed_nothing_keeps_the_cache() {
+    use std::time::Duration;
+    let f = fx();
+    let op = provisioned(&f);
+    let before = crate::relay_health::relay_health(&f.ctx, op, true).expect("a verdict");
+    assert!(!before.from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+
+    let the_notes_pass = crate::relay_lock::hold(&f.ctx, op);
+    let c = f.ctx.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let r = crate::relay_health::relay_health(&c, op, false);
+        tx.send(()).unwrap();
+        r
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the check did not wait");
+    drop(the_notes_pass);
+    rx.recv_timeout(Duration::from_secs(10)).expect("the check ran after the hold");
+    let h = t.join().unwrap().expect("health after the hold");
+    assert!(h.from_cache, "a hold that changed nothing threw the cache away");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1, "no second probe");
+}
+
+/// A change that starts and commits while the relay is being probed: the
+/// first look is thrown away (nothing cached), and the relay is checked
+/// again as it now is.
+#[test]
+fn a_change_during_the_probe_is_not_a_verdict_and_the_check_runs_again() {
+    let f = fx();
+    let op = provisioned(&f);
+    let c = f.ctx.clone();
+    *f.mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+        commit_a_move(&c, op, "198.51.100.77");
+    }));
+    let h = crate::relay_health::relay_health(&f.ctx, op, true).expect("the second look");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2, "looked twice");
+    let (json, at) = f.ctx.db.last_health(op).unwrap();
+    assert!(at > 0);
+    assert_eq!(json, serde_json::to_string(&h).unwrap(), "the cache holds the second look");
+}
+
+/// A change still holding the relay when the probe ends: the check waits
+/// for it to finish, then looks again.
+#[test]
+fn a_change_still_running_after_the_probe_is_waited_for() {
+    use std::time::Duration;
+    let f = fx();
+    let op = provisioned(&f);
+    let c = f.ctx.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let holder_slot = holder.clone();
+    *f.mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+        let t = std::thread::spawn(move || {
+            let _move = crate::relay_lock::hold(&c, op);
+            held_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        });
+        held_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        *holder_slot.lock().unwrap() = Some(t);
+    }));
+    let c2 = f.ctx.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let r = crate::relay_health::relay_health(&c2, op, true);
+        done_tx.send(()).unwrap();
+        r
+    });
+    assert!(done_rx.recv_timeout(Duration::from_millis(300)).is_err(), "no verdict mid-change");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+    assert_eq!(f.ctx.db.last_health(op).unwrap().1, 0, "nothing cached from mid-change");
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    t.join().unwrap().expect("health after the change");
+    holder.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+}
+
+/// Changes overlap both looks: no verdict, a coded line, nothing cached.
+#[test]
+fn a_check_that_changes_overlap_twice_says_so_and_caches_nothing() {
+    let f = fx();
+    let op = provisioned(&f);
+    let c = f.ctx.clone();
+    let mock = f.mock.clone();
+    *f.mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+        commit_a_move(&c, op, "198.51.100.77");
+        let c2 = c.clone();
+        *mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+            commit_a_move(&c2, op, "198.51.100.88");
+        }));
+    }));
+    let e = crate::relay_health::relay_health(&f.ctx, op, true).unwrap_err();
+    assert!(
+        e.to_string().starts_with(crate::commands::E_RELAY_CHANGING),
+        "got: {e}"
+    );
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+    assert_eq!(f.ctx.db.last_health(op).unwrap().1, 0, "nothing cached");
+}
+
 #[test]
 fn health_verdicts() {
     use crate::cli_bridge::{

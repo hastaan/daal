@@ -294,6 +294,13 @@ pub const E_RELAY_USER_IN_LIST: &str = "E_RELAY_USER_IN_LIST";
 /// A relay-only remove named something that is not a person's name on
 /// the relay (`r<n>`, n >= 1).
 pub const E_RELAY_USER_INVALID: &str = "E_RELAY_USER_INVALID";
+/// The person's Daal address does not decode (length, prefix, alphabet,
+/// checksum); nothing was sent and the relay was not touched.
+pub const E_DAAL_ADDRESS_INVALID: &str = "E_DAAL_ADDRESS_INVALID";
+/// A change to this relay (address move, standby switch, rebuild) ran
+/// during a health check twice in a row: what the check saw was not
+/// the relay as it is, so nothing was concluded or cached.
+pub const E_RELAY_CHANGING: &str = "E_RELAY_CHANGING";
 
 /// Follows a relay-reach code when the Go helper sent the relay no
 /// request in that firewall window (`mgmt.NothingSent`, wave 11 E2): the

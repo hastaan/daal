@@ -138,6 +138,7 @@ import { gittagRow, noteCover, notePeopleCount } from './noteCover';
 import type { NoteCover } from './noteCover';
 import { ShareLinksSheet } from './links/ShareLinksSheet';
 import { readClipboardText, writeClipboardText } from '../lib/clipboard';
+import { isDaalAddress, normalizeDaalAddress } from './daalAddress';
 
 interface Props {
     t: (k: string) => string;
@@ -153,22 +154,12 @@ interface Props {
     openAdd?: boolean;
 }
 
-/** An address as pasted from a chat: spaces, line breaks and capitals
- *  gone (D-13). The address is shown grouped ("daal1 qm3n 8v2k …"), so a
- *  copy of what the person sees has spaces in it. */
-export function normalizeDaalAddress(s: string): string {
-    return s.replace(/\s+/g, '').toLowerCase();
-}
+export { normalizeDaalAddress };
 
-// daal1… bech32 lower bound; we don't decode the bech32 here (the
-// Rust side does), but we sanity-check the HRP and length so paste
-// errors fail fast rather than going to a 30 s mgmt round-trip.
+/** The same check as the Rust codec, so a mistyped address never
+ *  reaches the relay. */
 export function looksLikeDaalAddress(s: string): boolean {
-    const trimmed = normalizeDaalAddress(s);
-    if (!trimmed.startsWith('daal1')) return false;
-    if (trimmed.length < 20) return false;
-    // bech32 character set
-    return /^[a-z0-9]+$/.test(trimmed);
+    return isDaalAddress(s);
 }
 
 function baseName(path: string): string {

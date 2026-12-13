@@ -26,6 +26,12 @@ describe('failureKey', () => {
         // R33: a relay still starting is not this network's address,
         // even though its tail names a refused connect.
         ['E_RELAY_STARTING: the relay answers people but its management port refused the call: dial tcp 203.0.113.7:17847: connect: connection refused', 'pub.fail.relay_starting'],
+        // Wave 12: a mistyped Daal address says so, under the field's words;
+        // the old uncoded wrap stays generic.
+        ['E_DAAL_ADDRESS_INVALID: recipient address: daal address: invalid length', 'pub.recipients.add.bad_address'],
+        ['pricing: recipient address: daal address: invalid length', 'pub.fail.generic'],
+        // Wave 12: a health check a relay change ran through is no verdict.
+        ['E_RELAY_CHANGING: a change to this relay ran during the check; nothing was concluded', 'pub.health.changing'],
         ['some error nobody classified', 'pub.fail.generic'],
         ['', 'pub.fail.generic'],
     ])('%s → %s', (raw, key) => {
@@ -42,6 +48,8 @@ describe('failureKey', () => {
             'pub.helper_ip.stale',
             'pub.rotate.too_old',
             'pub.relay_keys_changed',
+            'pub.recipients.add.bad_address',
+            'pub.health.changing',
         ]) {
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();

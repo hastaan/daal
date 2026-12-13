@@ -5042,6 +5042,11 @@ static UI_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// The running app, kept by its setup for a later activity's page.
 static UI_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
+/// Bumped by each later activity's reattach_ui (wave 12, REOPEN-BLANK):
+/// a page build posted for an older activity builds nothing.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static PAGE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A later activity on Android (wave 10): the app built by the first
 /// `run()` is still running, with the engine, the VPN service, the
 /// scheduler thread and the opened-file handle it set up. Nothing of
@@ -5053,9 +5058,37 @@ static UI_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 /// (tools/patch-android-mainactivity.sh, reloadPlugins) before this
 /// window's web view exists, so they receive it. A failure leaves a
 /// blank page and logs why; it never touches the tunnel.
+///
+/// Wave 12 (REOPEN-BLANK): the posted build is checked, when it runs,
+/// against the newest activity (`PAGE_GEN`): one posted for an older
+/// activity builds nothing, so it can no longer take the label `main`
+/// from the newer activity's own build. After posting, this thread waits
+/// up to 2 s for the build to run, wakes the event loop once more if it
+/// has not, and waits up to 8 s more, logging the outcome. That holds
+/// tao's per-activity thread (never the UI thread or the event loop) for
+/// at most 10 s more; it then ends. A `main` window left by a destroyed
+/// activity is never closed from here: any web view call against a dead
+/// activity goes through wry's main pipe, which unwraps a timed-out
+/// reply, and a panic on the event loop would take the tunnel with it.
+///
+/// That can happen. `PAGE_GEN` counts activities created, not destroyed:
+/// if this activity is itself destroyed while this thread waits for the
+/// old window (Back on the root activity, a quick reopen, then Home with
+/// "Don't keep activities"), its destroy is what ends the old window, and
+/// the build then runs for an activity that is gone. wry keeps the web
+/// view's creation until the next activity registers its pipe, so the
+/// page shows there, but that activity's reattach_ui waits 30 s for a
+/// window that never goes and logs "the old window is still there".
+///
+/// The two waits measure the event loop, not only a lost wake: a
+/// non-async command runs on the event loop, so a slow one (a probe, a
+/// refresh) also keeps the build waiting. The lines say "busy or a lost
+/// wake"; a lost wake alone is what tao's D-T3 fixed.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn reattach_ui() {
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
+    let gen = PAGE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let Some(app) = ui_life::wait_for(&UI_APP, Duration::from_secs(20), Duration::from_millis(50)) else {
         log::error!("activity re-created: the app never finished starting");
         return;
@@ -5079,15 +5112,54 @@ fn reattach_ui() {
         log::error!("activity re-created: no main window in the config");
         return;
     };
+    if PAGE_GEN.load(Ordering::SeqCst) != gen {
+        log::info!("activity re-created: a newer activity attaches the page");
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel::<ui_life::PageBuild>(1);
     let h = app.clone();
     let sent = app.run_on_main_thread(move || {
-        match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
-            Ok(_) => log::info!("activity re-created: page attached to the running app"),
-            Err(e) => log::error!("activity re-created: window failed: {e}"),
+        let step = ui_life::page_build(
+            gen,
+            PAGE_GEN.load(Ordering::SeqCst),
+            h.get_webview_window("main").is_some(),
+        );
+        match step {
+            ui_life::PageBuild::Build => {
+                match tauri::WebviewWindowBuilder::from_config(&h, &cfg).and_then(|b| b.build()) {
+                    Ok(_) => log::info!("activity re-created: page attached to the running app"),
+                    Err(e) => log::error!("activity re-created: window failed: {e}"),
+                }
+            }
+            ui_life::PageBuild::Stale => {
+                log::info!("activity re-created: an older activity's page build skipped")
+            }
+            ui_life::PageBuild::Present => {
+                log::info!("activity re-created: the page is already attached")
+            }
         }
+        // Never blocks the event loop; ignored once reattach_ui stopped waiting.
+        let _ = tx.try_send(step);
     });
     if let Err(e) = sent {
         log::error!("activity re-created: could not reach the event loop: {e}");
+        return;
+    }
+    match ui_life::await_page(
+        |t| rx.recv_timeout(t).is_ok(),
+        || {
+            let _ = app.run_on_main_thread(|| {});
+        },
+        Duration::from_secs(2),
+        Duration::from_secs(8),
+    ) {
+        ui_life::PageWait::Ran => {}
+        ui_life::PageWait::RanAfterRewake => {
+            log::warn!("activity re-created: the event loop ran the page build only after 2 s and a second wake (busy, or a lost wake)")
+        }
+        ui_life::PageWait::NeverRan => {
+            log::error!("activity re-created: the event loop did not run the page build within 10 s (busy, or a lost wake)")
+        }
     }
 }
 

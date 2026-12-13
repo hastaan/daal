@@ -13,7 +13,7 @@
 // route (lib/measured.ts anyMeasured): no empty box for an engine that
 // measures nothing.
 import type { RouteDisplayRow } from '../../contract/D2Contract';
-import { gradeText, measuredCode, measuredWords } from '../../lib/measured';
+import { gradeText, measuredCode, measuredWords, silentHere } from '../../lib/measured';
 import { routeLabel } from './WayChooser';
 
 interface Props {
@@ -27,7 +27,7 @@ interface Props {
 
 export default function MeasuredDetails({ t, locale, routes, onOpen }: Props) {
     const rows = routes.filter((r) => r.measured !== undefined);
-    const tried = rows.some((r) => r.measured!.grade !== 'unknown');
+    const tried = rows.some((r) => r.measured!.grade !== 'unknown' || silentHere(r.measured));
     return (
         <details
             onToggle={(e) => {

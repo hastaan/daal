@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli_bridge::{verb_unknown, RelayHealthArgs, RelayHealthReport};
 use crate::commands::{
     coded, custody_get, custody_get_string, looks_like_stale_allowlist, record_served_families,
-    require_helper_ip, Result, WizardCtx, WizardError, E_DEPLOY_TOO_OLD,
+    require_helper_ip, Result, WizardCtx, WizardError, E_DEPLOY_TOO_OLD, E_RELAY_CHANGING,
 };
 use crate::relay_identity::ReplyMaterial;
 use crate::staging::PreProvisionRecord;
@@ -363,6 +363,22 @@ pub fn relay_health(ctx: &WizardCtx, operator_id: i64, force: bool) -> Result<Re
 /// It is never derived from `force`: re-checks after a re-detected
 /// address, a key replace, a revoke or a rebuild are forced but are not
 /// a press of "Check now". A press is always fresh.
+///
+/// Never a verdict on a relay in the middle of a change (wave 11 walk: a
+/// check during an address change read "Partly working · VLESS Reality:
+/// no answer"). A check asked for while a change holds the relay (an
+/// address move, a standby switch, a rebuild) waits for it to end, then
+/// looks at the relay as it now is: a check that waited while the
+/// relay's record changed never answers from the cache, which holds a
+/// verdict on the relay from before the change (review
+/// B3-CACHE-AFTER-WAIT). A wait behind a holder that changed no record
+/// (the app-open notes pass, for one) keeps the cache: the relay the
+/// verdict was about is still the relay (review
+/// repair-B3-WAITED-ANY-HOLDER). One that a change overlaps is thrown
+/// away, nothing cached or settled from it, and run once more; if a
+/// change overlaps that one too, the answer is `E_RELAY_CHANGING`. The
+/// check takes no lock itself, so it never holds a change or the
+/// app-open pass back.
 pub fn relay_health_with(
     ctx: &WizardCtx,
     operator_id: i64,
@@ -370,6 +386,34 @@ pub fn relay_health_with(
     probe_standby: bool,
 ) -> Result<RelayHealth> {
     let force = force || probe_standby;
+    for round in 0..2 {
+        let before = ctx.db.get(operator_id)?.operator_record_json;
+        let waited = crate::relay_lock::wait_free(ctx, operator_id);
+        let changed = waited
+            && ctx
+                .db
+                .get(operator_id)
+                .map(|r| r.operator_record_json != before)
+                .unwrap_or(true);
+        let fresh = force || changed || round > 0;
+        if let Some(health) = check_once(ctx, operator_id, fresh, probe_standby)? {
+            return Ok(health);
+        }
+    }
+    Err(coded(
+        E_RELAY_CHANGING,
+        "a change to this relay ran during the check; nothing was concluded",
+    ))
+}
+
+/// One check. `None` when a change to the relay started while it looked:
+/// what it saw is not a verdict.
+fn check_once(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    force: bool,
+    probe_standby: bool,
+) -> Result<Option<RelayHealth>> {
     let row = ctx.db.get(operator_id)?;
     if row.status != "provisioned" {
         return Err(WizardError::Validation(
@@ -382,7 +426,7 @@ pub fn relay_health_with(
         if at > 0 && now - at < HEALTH_CACHE_SECS {
             if let Ok(mut cached) = serde_json::from_str::<RelayHealth>(&json) {
                 cached.from_cache = true;
-                return Ok(cached);
+                return Ok(Some(cached));
             }
         }
     }
@@ -413,6 +457,20 @@ pub fn relay_health_with(
         priv_buf.as_slice(),
     );
     let _ = std::fs::remove_file(&record_path);
+    // A change started during the check (it holds the relay now, or it
+    // already committed another record): what the check saw is not a
+    // verdict on the relay (nor is a failure to reach it), and nothing is
+    // cached or settled from it.
+    let moved = crate::relay_lock::held_by_other(ctx, operator_id)
+        || ctx
+            .db
+            .get(operator_id)
+            .map(|r| r.operator_record_json != row.operator_record_json)
+            .unwrap_or(true);
+    if moved {
+        return Ok(None);
+    }
+
     let report = match res {
         Ok(r) => r,
         Err(e) if verb_unknown(&e) => {
@@ -483,5 +541,5 @@ pub fn relay_health_with(
     health.people_needing_answer = crate::restore_settle::count_needing_answer(ctx, operator_id)?;
     let json = serde_json::to_string(&health).unwrap_or_default();
     ctx.db.set_last_health(operator_id, &json, now)?;
-    Ok(health)
+    Ok(Some(health))
 }

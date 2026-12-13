@@ -1,6 +1,7 @@
 // Copyright 2014-2021 The winit contributors
 // Copyright 2021-2023 Tauri Programme within The Commons Conservancy
 // SPDX-License-Identifier: Apache-2.0
+// Modified by Daal: see PATCHES.md at this crate's root.
 
 #![cfg(target_os = "android")]
 use crate::{
@@ -292,17 +293,24 @@ impl<T: 'static> EventLoop<T> {
             }
           }
         }
-        Some(EventSource::User) => {
-          while let Ok(event) = self.receiver.try_recv() {
-            call_event_handler!(
-              event_handler,
-              self.window_target(),
-              control_flow,
-              event::Event::UserEvent(event)
-            );
-          }
-        }
-        None => {}
+        // User events: drained below, on every pass (Daal patch D-T3).
+        Some(EventSource::User) | None => {}
+      }
+
+      // Daal patch D-T3: drain user events on every pass, not only when
+      // the looper reports a wake. ALooper_pollAll returns the event
+      // pipe's ident ahead of ALOOPER_POLL_WAKE when both are ready in one
+      // poll, and the wake (its eventfd already read) is gone: a user
+      // event (a run_on_main_thread task) then waited for the next wake.
+      // The NDK's looper.h documents this; its fix is to treat every
+      // return as a wake.
+      while let Ok(event) = self.receiver.try_recv() {
+        call_event_handler!(
+          event_handler,
+          self.window_target(),
+          control_flow,
+          event::Event::UserEvent(event)
+        );
       }
 
       call_event_handler!(
