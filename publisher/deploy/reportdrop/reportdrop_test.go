@@ -212,7 +212,7 @@ func TestScript_KeyFilledNoPlaceholder(t *testing.T) {
 	if m.Webapp.ExecuteAs != "USER_DEPLOYING" || m.Webapp.Access != "ANYONE_ANONYMOUS" || m.Runtime != "V8" {
 		t.Errorf("manifest webapp %+v runtime %s", m.Webapp, m.Runtime)
 	}
-	want := []string{"https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/script.scriptapp"}
+	want := []string{"https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/script.scriptapp"}
 	if strings.Join(m.OAuthScopes, ",") != strings.Join(want, ",") {
 		t.Errorf("scopes %v", m.OAuthScopes)
 	}

@@ -1030,10 +1030,15 @@ editor (it asks for authorization), Deploy as Web app (Execute as Me,
 access Anyone), paste the `/exec` URL into the Publisher's Reports inbox.
 
 `appsscript.json`: `"webapp": {"executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS"}`,
-`"oauthScopes": ["https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/script.scriptapp"]`.
-No UrlFetchApp, no Gmail, no full Drive scope.
+`"oauthScopes": ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/script.scriptapp"]`.
+No UrlFetchApp, no Gmail.
 
-**Gate FT-G3 (owner, at paste):** `DriveApp` file creation works under
+**Gate FT-G3 (owner, at paste):** FAILED 2026-12-13: `DriveApp.createFolder`
+refuses to run under `drive.file` ("Specified permissions are not
+sufficient ... auth/drive"). Owner decision the same day: the full Drive
+scope, on the non-personal Daal account, for the field test. Later, the
+cleaner fix: the Drive advanced service (Drive API), which accepts
+`drive.file` for files the script made. Original gate: file creation works under
 `drive.file` for files the script made. The connect step (§7.6) writes
 and reads back a test part; failure is `E_INBOX_DRIVE`. A fallback to the
 full Drive scope needs an owner decision.
