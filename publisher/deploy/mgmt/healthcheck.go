@@ -84,6 +84,17 @@ func HealthWithFWOpts(ctx context.Context, prov provider.Provider, rec *provider
 		cli.httpClient.Timeout = timeout
 		id, idErr := cli.Identity(ctx, rec, privKey)
 		users, uErr := cli.ListUsers(ctx, rec, privKey)
+		if isNetError(idErr) && isNetError(uErr) {
+			// Both read-only calls lost on the link (the only case that
+			// reads no_answer): ask once more, Identity first, and the
+			// list only if the relay answered it, so a silent relay
+			// costs one more timeout, not two. Each request is signed
+			// afresh.
+			if id2, e2 := cli.Identity(ctx, rec, privKey); !isNetError(e2) {
+				id, idErr = id2, e2
+				users, uErr = cli.ListUsers(ctx, rec, privKey)
+			}
+		}
 		if idErr == nil {
 			out.Identity = id
 		}

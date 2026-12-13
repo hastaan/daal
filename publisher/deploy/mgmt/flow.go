@@ -154,6 +154,14 @@ func withLocatedClient(
 		if ips := startingAddrs(lerr); len(ips) > 0 && cli.waitForMgmt(ctx, rec.MgmtPort, ips, cli.startBy) {
 			lerr = cli.locate(ctx, prov, rec, o)
 		}
+	} else if errors.Is(lerr, ErrCallerNotAllowed) {
+		// Health: people answer, management is silent. The provider's
+		// apply is not waited on and health's reach window is its own
+		// short timeout, so the same rule gets one more reach window
+		// (and its data probes) before the caller is called stale.
+		// Handshakes only; nothing is sent. A dead relay
+		// (ErrRelayUnreachable) and one still starting do not pay.
+		lerr = cli.locate(ctx, prov, rec, o)
 	}
 	if o.onLocate != nil {
 		o.onLocate(cli, lerr)
