@@ -9,6 +9,11 @@
 //     exports are listed in the allowlist below)
 //   - #[tauri::command] not registered in generate_handler!
 //   - #[tauri::command] not invoked from any client-ui invoke() call
+//   - a client-ui invoke('x') with no command `x` in generate_handler!
+//     (the field-test inbox and tester commands shipped this way: the
+//     library and the UI were built and tested on both sides, and the
+//     app answered "Something went wrong." because the shell never
+//     registered them; plugin:... calls are not checked here)
 //     (recipient/wizard commands count when invoke() is in client-ui)
 //   - a `pub fn` in daal-desktop-core/src/commands.rs not reached by any
 //     #[tauri::command] in src-tauri/src/lib.rs
@@ -279,6 +284,22 @@ for (const f of kotlinFiles(PLUGIN_KOTLIN_DIR)) {
 }
 const pluginCallsWithoutKotlin = [...new Set(mobilePluginCalls)].filter((c) => !kotlinCommands.has(c)).sort();
 
+// generate_handler! may name a command by path (opened::share_text): its
+// last segment is the name invoke() uses.
+const registeredNames = new Set(
+    (() => {
+        const src = readFileSync(LIB_RS, 'utf8');
+        const m = src.match(/generate_handler!\[([\s\S]*?)\]/);
+        if (!m) return [];
+        return m[1]
+            .replace(/\/\/[^\n]*/g, '')
+            .split(',')
+            .map((x) => x.trim().split('::').pop())
+            .filter((x) => x && /^[A-Za-z_]\w*$/.test(x));
+    })(),
+);
+const invokedNotRegistered = [...invoked].filter((i) => !registeredNames.has(i)).sort();
+
 const registeredNotInvoked = [...registered]
     .filter((r) => !invoked.has(r) && !UNINVOKED_ALLOWLIST.has(r))
     .sort();
@@ -294,6 +315,7 @@ const report = {
     tauriRegistered: registered.size,
     declaredNotRegistered,
     registeredNotInvoked,
+    invokedNotRegistered,
     invokeTargetCount: invoked.size,
     coreWrappers: coreWrappers.length,
     coreWrappersUnreached,
@@ -324,6 +346,10 @@ if (wantJson) {
     if (registeredNotInvoked.length) {
         console.log('Tauri commands registered but NOT invoked from client-ui:');
         for (const c of registeredNotInvoked) console.log(`  - ${c}`);
+    }
+    if (invokedNotRegistered.length) {
+        console.log('client-ui invoke() targets with NO command in generate_handler!:');
+        for (const c of invokedNotRegistered) console.log(`  - ${c}`);
     }
     if (coreWrappersUnreached.length) {
         console.log('commands.rs wrappers NOT reached by any #[tauri::command]:');
@@ -356,6 +382,7 @@ const fail =
     missingFromEngineRs.length +
     declaredNotRegistered.length +
     registeredNotInvoked.length +
+    invokedNotRegistered.length +
     coreWrappersUnreached.length +
     coreWrapperAllowlistStale.length +
     pluginCallsWithoutKotlin.length;
