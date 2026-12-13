@@ -94,7 +94,7 @@ list of files and their ways to connect.
 | R16 (P5) | Switch the server OFF in the console. Tap Connect | "Connecting…" with the way being tried, then a red "Couldn't connect" with a reason in words ("If other apps work, ask for a new file."). No freeze. Not a bare "Connect" with no reason. Today this takes about 90 s (every way, then the standby); the try counter must not count past its own total. | 2026-12-12 (W9 home): no freeze, honest end, but 92 s and the counter said "of 7" for 11 tries |
 | R17 (P6) | Right away, from "Files", "Connect with this file" | A new pass over the file's ways starts (the old per-way "failed a moment ago" refusal is gone); it ends the same way as R16. After an all-ways failure with a cool-down: "Try again in about 3 min." | 2026-12-12 (W9 home): new pass, as described |
 | R18 (P7) | Connect, and tap the button again while it says "Connecting…" | The button reads "Cancel"; the check stops at once, no freeze, no error left behind. | 2026-12-12 (W9 home): stopped in 0.4 s, tunnel released |
-| R19 (P8) | Server ON, wait a minute, connect. Then switch the server OFF while connected | Within about a minute "Reconnecting…" ("Connection lost"). "Disconnect" stops the retrying. | 2026-12-12 (W9 home): FAIL, noticed only at the 3-min liveness check, and the screen said "Connecting… · 4 of 5", not "Reconnecting…" (DEAD-RELAY-3MIN, FALLOVER-SAYS-CONNECTING); Cancel stopped the retrying |
+| R19 (P8) | Server ON, wait a minute, connect. Then switch the server OFF while connected | Within about a minute "Reconnecting…" ("Connection lost"). "Disconnect" stops the retrying. | 2026-12-12 (W9 home): FAIL, noticed only at the 3-min liveness check, and the screen said "Connecting… · 4 of 5", not "Reconnecting…" (DEAD-RELAY-3MIN, FALLOVER-SAYS-CONNECTING); Cancel stopped the retrying. 2026-12-12 (W10, 0.3.0-afb4c3e): PASS, stall check ~20 s after the first stalled flow, "Reconnecting…", fall-over tries end in 5 s each |
 | R20 (P18) | Whenever a connect ends with "The network is too slow right now." or "The server has no internet. Tell whoever sent your file." | The main button tries the SAME way again. Cannot be forced; tick it if it happens. | not recorded |
 | R21 (P17) | Import the same person's file made BEFORE a disguise change (R33), or a file missing some ways | Either "File added" with the list "Some ways to connect are not in this file", each line in plain words, or a plain refusal. Never raw text from inside the file, never a code. Write down what you saw. | not recorded |
 | R22 (P19) | The whole session | No freeze; Android never offered "Close app / Wait". | |
@@ -1652,3 +1652,32 @@ W9-4. The kept card after a switch to standby (KEPT-CODE).
    code to everyone first." / red "Give it back anyway".
 3. With one person whose file predates the standby: "Give each person a new
    file first."
+
+## Wave 10 walk (2026-12-12/13, APK 0.3.0-afb4c3e, relay RT-W10)
+
+Results are in `docs/backlog-post-45.md` section 26, "Wave 10 walk".
+Rows for the next build:
+
+W10-1. The standby code mid-outage (STANDBY-CODE-NO-KICK).
+1. Person's phone connected through the moved-to address; on the
+   publisher phone Switch to standby, then Give it back anyway.
+2. When the person's phone says "Reconnecting…", Files, +, I was sent a
+   code, type the code, Use the code.
+3. Pass: within a few seconds a pass starts and connects on the standby
+   (`auto try … variant=a:standby` first), not 5 minutes later.
+
+W10-2. Give-back under a connected phone (GIVEBACK-STALL-MISSED).
+1. Before step 1 of W10-1: `adb logcat -G 16M`, Chrome open on the
+   person's phone.
+2. Give it back anyway; load two pages.
+3. Pass: "liveness check now reason=stalled" within a minute of the first
+   hung page. If not, keep the log from the give-back on (survey,
+   "auto best stay", any check result) for the bug.
+
+W10-3. Remembered standby on an unattended pass (wave 10 lane B, not run).
+1. Owner turns on Always-on for Daal; person's phone connected on
+   `a:standby` (W10-1).
+2. Reboot; unlock.
+3. Pass: "engine is up; telling it again" before "auto start", and the
+   first try is `variant=a:standby`. Owner turns Always-on off again.
+

@@ -4727,3 +4727,68 @@ W8-C2 step 4 (would write to the owner's GitHub/Cloudflare), W8-C5 step 1
   running session keeps showing "In use" until Disconnect.
 - The first "Hold to erase" right after typing did nothing; the second
   worked.
+
+### Wave 10 walk (2026-12-12/13, APK 0.3.0-afb4c3e, relay RT-W10)
+
+Throwaway relay RT-W10 (relay-v1.7.1, fsn1, standby on) rented from the
+publisher phone; the Sony as the person's phone, both on the wave 10 APK
+(the publisher phone kept its data and accounts). The owner allowed power
+off/on and address removal on RT-W10 through the Hetzner API. Relay deleted
+from the app afterwards ("Delete the server too", standby given back);
+Hetzner read back empty in every resource type.
+
+**Passed**
+- ACTIVITY-EXIT-KILLS-VPN (critical): swiping Daal away in Recents while
+  connected keeps the process and the VPN; the StayOn soon check runs and
+  finds it up. Reopening attaches the page to the running app (Connected,
+  same way) and Disconnect from it works. (With no VPN Android itself
+  kills the cached process: expected.)
+- DEAD-RELAY-3MIN (R19): relay powered off under a connected phone; the
+  stall check fired ~20 s after the first stalled flow (was 3 min).
+  FALLOVER-SAYS-CONNECTING: the screen says "Reconnecting…".
+  REALITY-45S: a Reality try to the dead address ends in 5 s.
+- MGMT-LATE-AFTER-BOOT: Change the disguise 60 s after power-on worked
+  first time, no stray firewall rule left.
+- STALE-PEOPLE-COUNT: disguise and address sheets say "1 person" right
+  after the person was added. EVERYONE-ROW-NO-MARK: the file-for-everyone
+  row shows "Needs a new file" after an address change.
+- SEND-NEW-FILE-SKIPS-CHOICES: "Send their file" and "Send the new file"
+  open Daal's sheet (Share / QR / Copy / Save to phone).
+- Kept line after a switch: "Old address … still answers and costs
+  money." / "Replace the file for everyone first." / Give it back anyway.
+  The give-back unassigned and deleted the address (Hetzner read back).
+- The standby code on the Sony: "Code accepted."; the next pass reached
+  r1 on the standby (310 ms). A person's Connect then tries the standby
+  first and alone (280 ms).
+- PINNED-WAY-NO-STANDBY / ONE-WAY-NO-END: "Use only this way" on a way
+  that carried on the standby goes there at once (0.4 s); on a way that
+  never did, 5 s on the dead address, then the standby (5.4 s in all).
+- Home and file sheet: a way that is not green has grey bars.
+
+**Not run**: the forced StayOnJob / boot pass with a remembered standby
+(needs a wanted-but-down VPN: Always-on and a reboot, the owner's
+toggles), "Don't keep activities", Material You palette relaunch (A1).
+
+**Bugs and gaps, for wave 11** (most severe first)
+- STANDBY-CODE-NO-KICK: entering the switch code during an outage starts
+  nothing. The card says "Connecting…" and the engine waits out its 5-min
+  fall-over back-off (code 00:06:59, pass 00:10:36). The code is the
+  person's act and the fix for exactly this outage: it should start a
+  pass at once, standby first.
+- GIVEBACK-STALL-MISSED (D2): after the moved-to address was given back
+  under a connected phone, stalls were not acted on; the loss was found
+  by the 3-min timer (3m20s), while R19 got a stall check in 20 s. A
+  survey and "auto best stay route=r1 … latest_ms=100" ran in between,
+  which suggests a check passed and set the stall hold. The first 50 s of
+  logs were lost to the 256 KB log buffer; repeat with a large buffer.
+- STANDBY-AFTER-DIRECT: when every direct way shares the dead address,
+  the pass still tries them all before the standby (10 s here).
+- Way history after an import: the WebSocket row read "Tries 0 of 1"
+  with no score bar on Home even after it carried on the standby.
+- "File for everyone" wraps mid-word in the people list.
+- Wave 10 leftovers still open: A1 (blank page after an undeclared
+  relaunch while the VPN runs; patched wry), A2 (thread and fds per
+  re-created activity), D1 (app DNS not seen by the stall tracker),
+  RefileSheet per-row Send still opens the system share, the locate-time
+  E_HELPER_IP_STALE text, the 'made' word reusing
+  `pub.relays.kept.still_needed`.
