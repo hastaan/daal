@@ -1711,7 +1711,9 @@ callback (the one that feeds `NetworkWatch`; `NetworkWatch` itself stays
 pure JVM), settled 2 s, the same facts sent once (once = the engine
 answered 0; an answer of 1 or -1 does not count); transports other than
 wifi/cellular/ethernet are not reported. The facts are sent again, for
-the network that callback last named (else the best one), when test mode
+the network that callback last named while the service still watches
+(cleared when it stops; else the default network when it is not a VPN,
+else the best usable one, validated first: `NetResend.pick`), when test mode
 comes on in a running process (seen at a status ask, including the
 10-min one) and at every engine start (`process_start`, `ensureEngine`):
 the engine's session may be new and hold none (`vpn/NetResend.kt`; the
