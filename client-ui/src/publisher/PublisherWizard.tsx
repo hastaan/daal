@@ -1821,16 +1821,6 @@ export default function PublisherWizard({
                                             );
                                         })}
                                     </div>
-                                    <div
-                                        style={{
-                                            fontSize: 13,
-                                            color: 'var(--muted)',
-                                            marginBottom: 14,
-                                            lineHeight: 1.5,
-                                        }}
-                                    >
-                                        {t('wiz.plan.existing.note')}
-                                    </div>
                                 </>
                             )}
 
