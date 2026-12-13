@@ -5454,15 +5454,46 @@ mod jni_bridge {
     static JVM: std::sync::OnceLock<jni::JavaVM> = std::sync::OnceLock::new();
 
     /// Keep the JavaVM and the DaalCoreBridge class from a Java thread.
-    fn remember_java(env: &JNIEnv, class: &JClass) {
+    ///
+    /// `receiver` is what JNI passed as the second argument. DaalCoreBridge
+    /// is a Kotlin `object` whose `external fun`s are not `@JvmStatic`, so
+    /// that is the singleton INSTANCE, not the class, even though the
+    /// signatures below name it `JClass`. Caching the instance and calling
+    /// GetStaticMethodID on it made ART read an object as a Class and abort
+    /// the process (2026-12-13, the network test on the Sony: "Primitive
+    /// char conversion on invalid type"). So resolve the receiver to its
+    /// class here, and keep a class as it is should a method ever become
+    /// `@JvmStatic`. Never leave an exception pending.
+    fn remember_java(env: &mut JNIEnv, receiver: &JClass) {
         if JVM.get().is_none() {
             if let Ok(vm) = env.get_java_vm() {
                 let _ = JVM.set(vm);
             }
         }
-        if BRIDGE_CLASS.get().is_none() {
-            if let Ok(g) = env.new_global_ref(class) {
+        if BRIDGE_CLASS.get().is_some() {
+            return;
+        }
+        let is_class = match env.is_instance_of(receiver, "java/lang/Class") {
+            Ok(b) => b,
+            Err(_) => {
+                let _ = env.exception_clear();
+                return;
+            }
+        };
+        let g = if is_class {
+            env.new_global_ref(receiver)
+        } else {
+            match env.get_object_class(receiver) {
+                Ok(c) => env.new_global_ref(&c),
+                Err(e) => Err(e),
+            }
+        };
+        match g {
+            Ok(g) => {
                 let _ = BRIDGE_CLASS.set(g);
+            }
+            Err(_) => {
+                let _ = env.exception_clear();
             }
         }
     }
@@ -5514,7 +5545,7 @@ mod jni_bridge {
         files_dir: JString<'local>,
         cache_dir: JString<'local>,
     ) -> jint {
-        remember_java(&env, &class);
+        remember_java(&mut env, &class);
         android_logger::init_once(
             android_logger::Config::default().with_max_level(log::LevelFilter::Info),
         );
@@ -5579,13 +5610,13 @@ mod jni_bridge {
 
     #[no_mangle]
     pub extern "system" fn Java_org_daal_desktop_platform_DaalCoreBridge_registerProtectCallback<'local>(
-        env: JNIEnv<'local>,
+        mut env: JNIEnv<'local>,
         class: JClass<'local>,
     ) -> jint {
         // Called from a Java thread, where the class is resolvable: keep a
         // global reference and the JavaVM for protect_trampoline's
         // engine-made threads.
-        remember_java(&env, &class);
+        remember_java(&mut env, &class);
         let Some(eng) = engine() else { return -1 };
         let ptr = protect_trampoline as *const () as usize;
         match eng.register_protect_callback(ptr) {
