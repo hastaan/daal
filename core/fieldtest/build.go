@@ -85,16 +85,37 @@ func (s *Session) denySet(engineDeny []string) []string {
 	return out
 }
 
-// app is the bundle's app section.
+// Stamped by the field-test engine build (-ldflags -X in
+// tools/build-engine-android.sh): the repository VERSION and the Settings
+// commit id (DAAL_BUILD_COMMIT, e.g. "06e0620-ft"). Empty in go test and
+// hand builds, which keep the engine_version / vcs fallback.
+var (
+	buildAppVersion string
+	buildAppCommit  string
+)
+
+// appSection is the bundle's app section.
 func appSection(engineVersion string) ftr.App {
+	return appSectionFrom(engineVersion, buildAppVersion, buildAppCommit)
+}
+
+// appSectionFrom builds the app section from the engine version and the
+// build stamps. A stamp that does not pass its rule is ignored and the
+// fallback (the number inside engine_version, the vcs revision) is used,
+// so a bad stamp can never get a report refused at seal time.
+func appSectionFrom(engineVersion, stampVersion, stampCommit string) ftr.App {
 	a := ftr.App{Version: "0", Commit: "0", Engine: ftr.Cap(engineVersion, 64), Build: "fieldtest"}
-	if v := versionOf(engineVersion); v != "" {
+	if v := strings.TrimSpace(stampVersion); reStampVersion.MatchString(v) {
+		a.Version = v
+	} else if v := versionOf(engineVersion); v != "" {
 		a.Version = v
 	}
 	if a.Engine == "" {
 		a.Engine = "unknown"
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
+	if c := strings.TrimSuffix(strings.TrimSpace(stampCommit), "-ft"); reStampCommit.MatchString(c) {
+		a.Commit = c
+	} else if bi, ok := debug.ReadBuildInfo(); ok {
 		rev, dirty := "", false
 		for _, kv := range bi.Settings {
 			switch kv.Key {
@@ -121,6 +142,11 @@ func appSection(engineVersion string) ftr.App {
 var (
 	reHexRev   = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 	reVersionN = regexp.MustCompile(`[0-9]+(\.[0-9]+){1,3}`)
+	// Same rule as ftr's app.version.
+	reStampVersion = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,24}$`)
+	// {7,10}: with -dirty-test and the -ft added in appSectionFrom the
+	// longest is 24 characters, the validator's cap on app.commit.
+	reStampCommit = regexp.MustCompile(`^[0-9a-f]{7,10}(-dirty)?(-test)?$`)
 )
 
 // versionOf is the numeric version inside engine_version ("daal-core

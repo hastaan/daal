@@ -1800,6 +1800,7 @@ PY
   expect ok   "only DAAL_FIELD_TEST=1 asks for a field-test build" bash -c "$(declare -f field_test_wanted); for v in '' 0 yes true ' 1' 11 on; do [ \"\$(field_test_wanted \"\$v\")\" = 0 ] || exit 1; done; [ \"\$(field_test_wanted 1)\" = 1 ]"
   expect ok   "the engine step is handed DAAL_FIELD_TEST explicitly" grep -qF 'DAAL_FIELD_TEST="$FIELD_TEST" bash "$ROOT/tools/build-engine-android.sh"' "$SELF"
   expect ok   "the engine build defaults to nofieldtest" grep -qF 'TAGS="$TAGS,nofieldtest"' "$ROOT/tools/build-engine-android.sh"
+  expect ok   "the field-test engine is stamped with the app version and commit" grep -qF 'fieldtest.buildAppCommit=$ft_commit' "$ROOT/tools/build-engine-android.sh"
 
   echo "-- targets"
   expect ok "arm64 -> arm64-v8a, flavor arm64, file arm64" bash -c "$(declare -f die target_abi target_flavor target_label); [ \"\$(target_abi aarch64) \$(target_flavor aarch64) \$(target_label aarch64)\" = 'arm64-v8a arm64 arm64' ]"

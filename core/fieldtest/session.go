@@ -203,11 +203,17 @@ type Session struct {
 	up *Uploader
 
 	// mu guards everything below. Never held across a Host call.
-	mu        sync.Mutex
-	rs        *rings
-	s         *state
-	cur       ftr.Net // the merged host facts
-	curSet    bool
+	mu     sync.Mutex
+	rs     *rings
+	s      *state
+	cur    ftr.Net // the merged host facts
+	curSet bool
+	// seed: the newest host row kept from before this session (Start).
+	// A session made by a hand-over, a resume or an engine re-init has
+	// no phone facts yet, and the phone does not resend them for an
+	// unchanged network; HostFacts takes them from here, only for the
+	// same network (same net_ref).
+	seed      *ftr.Net
 	walkStash map[string]map[string]string // pack → ladder classes of a walk not ended yet
 	standby   int                          // standby keys accepted, for the next walk's record
 	partCache struct {
@@ -265,6 +271,13 @@ func Start(cfg Config) (*Session, error) {
 		var err error
 		if s.s, had, err = loadState(s.st); err != nil {
 			return nil, err
+		}
+	}
+	for i := len(s.rs.net.items) - 1; i >= 0; i-- {
+		if n := s.rs.net.items[i]; n.Src == "host" {
+			n.DNSServers = append([]string(nil), n.DNSServers...)
+			s.seed = &n
+			break
 		}
 	}
 	t := s.now()
@@ -578,6 +591,12 @@ func (s *Session) HostFacts(kind string, validated, metered *bool, netID string)
 		n := s.cur
 		if !s.curSet {
 			n = ftr.Net{Src: "host", PrivateDNS: "unknown", DNSServers: []string{}}
+			// Same network as the last kept row (same hashed id): its
+			// phone facts still hold. Never across networks.
+			if s.seed != nil && s.seed.NetRef == NetRef(netID) {
+				n = *s.seed
+				n.DNSServers = append([]string(nil), s.seed.DNSServers...)
+			}
 		}
 		n.Kind, n.Validated, n.Metered, n.NetRef = kind, validated, metered, NetRef(netID)
 		s.addNetLocked(n, at)

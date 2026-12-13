@@ -104,6 +104,24 @@ else
   FIELD_TEST=0
   TAGS="$TAGS,nofieldtest"
 fi
+# Field-test engines carry the app's VERSION and the Settings commit id
+# (DAAL_BUILD_COMMIT, exported by tools/release/build-apk.sh, e.g.
+# "06e0620-ft") so a report's app section names the build Settings names
+# (specs/field-test-v1.md §3.1). Both are checked here: go splits -ldflags
+# on spaces, so an unchecked value could add linker flags. Release
+# engines get nothing (FT_LDX stays empty).
+FT_LDX=""
+if [ "$FIELD_TEST" = 1 ]; then
+  ft_commit="${DAAL_BUILD_COMMIT:-}"
+  case "$ft_commit" in
+    *[!0-9a-z-]*) echo "FATAL: DAAL_BUILD_COMMIT '$ft_commit' is not a commit id" >&2; exit 1 ;;
+  esac
+  ft_version="$(tr -d ' \n\r\t' < "$ROOT/VERSION")"
+  case "$ft_version" in
+    ""|*[!0-9A-Za-z.+-]*) echo "FATAL: VERSION '$ft_version' is not a version" >&2; exit 1 ;;
+  esac
+  FT_LDX="-X daal/core/fieldtest.buildAppVersion=$ft_version -X daal/core/fieldtest.buildAppCommit=$ft_commit"
+fi
 
 HOST="linux-x86_64"
 case "$(uname -s)" in
@@ -200,7 +218,7 @@ build_abi() {
     GOOS=android \
     GOARCH="$goarch" \
     go build -buildmode=c-shared -tags "$TAGS" -trimpath -buildvcs=false \
-      -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+      -ldflags "-s -w $FT_LDX -extldflags=-Wl,-z,max-page-size=16384" \
       -o "$out" \
       ./cmd/libdaalcore
   )

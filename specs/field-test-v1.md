@@ -445,6 +445,11 @@ most N; `word` = closed vocabulary from the named Go enum, `[a-z0-9_:#.-]`
 `{"at": time, "src": host|trace, "kind": wifi|cellular|ethernet|vpn|none|unknown, "validated": bool?, "metered": bool?, "net_ref": ref8 (first 8 hex of SHA-256 of the engine's hashed network id), "sim_mccmnc": "" or [0-9]{5,6}, "sim_operator": ≤32 label, "net_operator": ≤32 label, "roaming": bool?, "dns_servers": []≤4 IP, "private_dns": off|opportunistic|strict|unknown, "private_dns_name": "" or hostname ≤64, "ipv6": bool?, "captive": bool?, "public_ip": "" or IP, "colo": "" or [A-Z]{3,4}, "loc": "" or [A-Z]{2}}`.
 `public_ip`/`colo`/`loc` are set only on `src: trace` rows, from the
 Cloudflare trace the network test's B7/B8 already fetch (§3.9).
+A host row keeps the phone's facts (the `net` event, §11.3: operators,
+roaming, DNS, private DNS, IPv6, captive) of the row before it. A new
+session (a hand-over, a resume, an engine start) begins with none; its
+first host row takes them from the newest kept host row only when the
+`net_ref` is the same, so they never carry over to another network.
 
 **Pass** (one connect pass; recorded at pass END, including a pass with
 no candidate — the `connect_auto.go` path that sets `a.tried = left`
@@ -494,10 +499,17 @@ platform gave none) plus engine-made kinds: `engine_init {}`, `engine_shutdown {
 **LogLine**: `{"t": time, "e": bool (error level), "m": ≤300}` — the line
 as `engine.emitLog` already scrubbed it, passed through `Scrub` again.
 
-As built (L2): the engine has no host-supplied app version, so `app.version`
-is the numeric part of `engine_version` (`0.9.0`) and `app.commit` is the
-first 7 hex of the Go build's `vcs.revision` (`-dirty` when modified),
-`0` when the build carries none, always with `-ft`. A route whose row has
+As built (L2): the Android field-test engine build
+(`tools/build-engine-android.sh`) stamps the repository `VERSION` and the
+Settings commit id (`DAAL_BUILD_COMMIT`, e.g. `06e0620-ft`) into the
+engine, so `app.version` and `app.commit` name the build Settings names
+(`0.3.0`, `06e0620-ft`). A stamp is used only when it matches
+`[0-9A-Za-z.+-]{1,24}` (version) or `[0-9a-f]{7,10}(-dirty)?(-test)?`
+before its `-ft` (commit); otherwise, and in builds with no stamp, the
+fallbacks apply: `app.version` is the numeric part of `engine_version`
+(`0.9.0`) and `app.commit` is the first 7 hex of the Go build's
+`vcs.revision` (`-dirty` when modified), `0` when the build carries none,
+always with `-ft`. A route whose row has
 no relay pack id keeps `pack_ref` `00000000`. A standby code the person
 typed is recorded as a Walk with `trigger: standby`, `pack_ref` of the
 empty id and its count; a standby the walk opened is counted in that
