@@ -17,7 +17,11 @@ import (
 // firewall group if it now protects nothing, the relay's one-shot keys if
 // no instance of that relay is left, and every reserved IP marked for
 // the relay that no record names. Mirrors the Hetzner adapter.
-func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResource, claims recordClaims, rep *provider.ReclaimReport) {
+//
+// pick is set by account-delete-server: the fresh read must then also
+// still be the instance the person saw (label, created time, address).
+// nil for account-reclaim.
+func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResource, claims recordClaims, rep *provider.ReclaimReport, pick *provider.ServerDeletePick) {
 	out := provider.ReclaimOutcome{Kind: provider.KindServer, ID: res.ID, Name: res.Name}
 	if res.Verdict != provider.VerdictUnclaimed {
 		out.Code = provider.KeptCode(res)
@@ -48,6 +52,13 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		out.Reason = "refused: it does not carry Daal's ownership tags matching its own label, so it is not provably Daal's"
 		rep.Add(out)
 		return
+	}
+	if pick != nil {
+		if why := pick.Mismatch(inst.Label, inst.Created, ipv4String(inst.MainIP)); why != "" {
+			out.Code, out.Reason = provider.ReclaimKeptChanged, why
+			rep.Add(out)
+			return
+		}
 	}
 	if err := p.c.InstanceDelete(ctx, inst.ID); err != nil {
 		out.Code = provider.ReclaimDeleteFailed

@@ -27,7 +27,11 @@ import (
 // keys (only if no server of that relay is left), and every reserved
 // address labelled for the relay that no record names (unbind skipped,
 // the server is gone).
-func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResource, claims recordClaims, rep *provider.ReclaimReport) {
+//
+// pick is set by account-delete-server: the fresh read must then also
+// still be the server the person saw (name, created time, address) and
+// must not be delete-protected. nil for account-reclaim.
+func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResource, claims recordClaims, rep *provider.ReclaimReport, pick *provider.ServerDeletePick) {
 	out := provider.ReclaimOutcome{Kind: provider.KindServer, ID: res.ID, Name: res.Name}
 	if res.Verdict != provider.VerdictUnclaimed {
 		out.Code = provider.KeptCode(res)
@@ -65,6 +69,18 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		rep.Add(out)
 		return
 	}
+	if pick != nil {
+		if why := pick.Mismatch(srv.Name, srv.Created, ipv4String(srv.PublicIP)); why != "" {
+			out.Code, out.Reason = provider.ReclaimKeptChanged, why
+			rep.Add(out)
+			return
+		}
+		if srv.DeleteProtected {
+			out.Code, out.Reason = provider.ReclaimKeptProtected, "refused: delete protection is on for this server"
+			rep.Add(out)
+			return
+		}
+	}
 	if err := p.c.ServerDelete(ctx, srv.ID); err != nil {
 		out.Code = provider.ReclaimDeleteFailed
 		out.Reason = fmt.Sprintf("refused: delete failed (%v) — it is still running and still billing", err)
@@ -81,18 +97,7 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay string, claims recordClaims, rep *provider.ReclaimReport) {
 	// The firewall named for that server, only when no other server sits
 	// behind it.
-	if fw, err := p.c.FirewallDeleteForServer(ctx, serverID); err != nil {
-		rep.Add(provider.ReclaimOutcome{Kind: provider.KindFirewall, Name: firewallNameForServer(serverID),
-			Code: provider.ReclaimDeleteFailed, Reason: fmt.Sprintf("refused: delete failed (%v)", err)})
-	} else if fw.Found {
-		o := provider.ReclaimOutcome{Kind: provider.KindFirewall, ID: fw.FirewallID, Name: firewallNameForServer(serverID)}
-		if len(fw.SharedWith) > 0 {
-			o.Code, o.Reason = provider.ReclaimKeptInUse, "refused: still applied to another server"
-		} else {
-			o.Deleted, o.Code, o.Reason = true, provider.ReclaimDeleted, "deleted; nothing was behind it"
-		}
-		rep.Add(o)
-	}
+	p.sweepServerFirewall(ctx, serverID, rep)
 
 	// One-shot keys: only when no server of that relay is left.
 	if other, err := p.c.ServerByName(ctx, relay); err == nil && other != nil {
@@ -149,4 +154,27 @@ func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay 
 func hasKey(m map[string]string, k string) bool {
 	_, ok := m[k]
 	return ok
+}
+
+// sweepServerFirewall deletes the daal-relay-<serverID> firewall a
+// deleted server leaves, through FirewallDeleteForServer, which keeps a
+// firewall any other server still sits behind. No outcome when there
+// was no such firewall.
+func (p *Provider) sweepServerFirewall(ctx context.Context, serverID string, rep *provider.ReclaimReport) {
+	fw, err := p.c.FirewallDeleteForServer(ctx, serverID)
+	if err != nil {
+		rep.Add(provider.ReclaimOutcome{Kind: provider.KindFirewall, Name: firewallNameForServer(serverID),
+			Code: provider.ReclaimDeleteFailed, Reason: fmt.Sprintf("refused: delete failed (%v)", err)})
+		return
+	}
+	if !fw.Found {
+		return
+	}
+	o := provider.ReclaimOutcome{Kind: provider.KindFirewall, ID: fw.FirewallID, Name: firewallNameForServer(serverID)}
+	if len(fw.SharedWith) > 0 {
+		o.Code, o.Reason = provider.ReclaimKeptInUse, "refused: still applied to another server"
+	} else {
+		o.Deleted, o.Code, o.Reason = true, provider.ReclaimDeleted, "deleted; nothing was behind it"
+	}
+	rep.Add(o)
 }

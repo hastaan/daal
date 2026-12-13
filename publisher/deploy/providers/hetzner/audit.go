@@ -29,12 +29,15 @@ package hetzner
 //
 // # WHAT IT WILL NOT DO
 //
-// It will never delete a server. Rule 2 disqualifies everything a
-// server backs, and a server backs itself. There is no label that can
-// distinguish "the abandoned box from the L4 that died" from "the box
-// every pack in the field dials" — only the operator knows, so an
-// unclaimed server is reported with its id, region, address and the
-// exact decommission command, and the decision stays theirs.
+// The audit never makes a server reclaimable. Rule 2 disqualifies
+// everything a server backs, and a server backs itself. There is no
+// label that can distinguish "the abandoned box from the L4 that died"
+// from "the box every pack in the field dials" — only the operator
+// knows, so an unclaimed server is reported with its id, region,
+// address and the exact decommission command, and the decision stays
+// theirs. A server is deleted only when the person names it:
+// reclaimServer (reclaim_server.go) and account-delete-server
+// (delete_server.go), each re-checking at the moment of the delete.
 //
 // # THE PROOFS, AND THEIR LIMITS, PER KIND
 //
@@ -262,6 +265,22 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 // whole server list (audit_servers.go). Both read the SAME ServerList
 // answer, so a server cannot be in one and missing from the other.
 func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
+	audit, _, err := p.auditAccountSnap(ctx, records, withServers)
+	return audit, err
+}
+
+// auditSnapshot is what one audit run read from the account, for a
+// caller that must act on the same answer the audit judged
+// (account-delete-server) rather than on a second read.
+type auditSnapshot struct {
+	servers []*ServerInfo
+	fips    []*FloatingIPInfo
+	fipErr  error
+	claims  recordClaims
+}
+
+// auditAccountSnap is auditAccount that also returns its reads.
+func (p *Provider) auditAccountSnap(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, auditSnapshot, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -276,7 +295,7 @@ func (p *Provider) auditAccount(ctx context.Context, records []*provider.Operato
 		// a total or offers a delete (S5). The error text is the
 		// provider's, unchanged, so the caller can still tell a
 		// revoked token from a network failure.
-		return nil, serverErr
+		return nil, auditSnapshot{}, serverErr
 	}
 	byName := map[string]*ServerInfo{}
 	byID := map[string]*ServerInfo{}
@@ -326,7 +345,7 @@ func (p *Provider) auditAccount(ctx context.Context, records []*provider.Operato
 	if withServers {
 		p.listServers(ctx, audit, servers, fips, fipErr, claims)
 	}
-	return audit, nil
+	return audit, auditSnapshot{servers: servers, fips: fips, fipErr: fipErr, claims: claims}, nil
 }
 
 // aliveRelays maps a relay name to a running server that stands behind
@@ -663,7 +682,7 @@ func (p *Provider) ReclaimOrphansWithOpts(ctx context.Context, records []*provid
 		}
 		seen[ref] = true
 		if res.Kind == provider.KindServer && opts.IncludeUnclaimedServers && want[ref] {
-			p.reclaimServer(ctx, res, claimsFrom(records), rep)
+			p.reclaimServer(ctx, res, claimsFrom(records), rep, nil)
 			continue
 		}
 		if !res.Reclaimable {

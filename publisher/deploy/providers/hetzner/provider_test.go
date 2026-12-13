@@ -90,6 +90,15 @@ type fakeClient struct {
 	failPrimaryIPList error
 	failVolumeList    error
 	failPricing       error
+
+	// account-delete-server: how many of each destructive call ran,
+	// and a hook that makes ServerByID answer differently from the
+	// list (the server changed between the snapshot and the re-read).
+	serverDeleteCalls     int
+	fwDeleteForSrvCalls   int
+	sshKeyDeleteCalls     int
+	floatingIPDeleteCalls int
+	serverByIDHook        func(id string) (*ServerInfo, error)
 }
 
 // fakeSSHKey mirrors what Hetzner stores for an SSH key. Name is
@@ -160,6 +169,9 @@ func (f *fakeClient) ServerCreate(ctx context.Context, opts ServerCreateOpts) (*
 func (f *fakeClient) ServerByID(ctx context.Context, id string) (*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.serverByIDHook != nil {
+		return f.serverByIDHook(id)
+	}
 	if s, ok := f.servers[id]; ok {
 		return s, nil
 	}
@@ -209,6 +221,7 @@ func (f *fakeClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 func (f *fakeClient) ServerDelete(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverDeleteCalls++
 	if f.failServerDelete != nil {
 		return f.failServerDelete
 	}
@@ -244,6 +257,7 @@ func (f *fakeClient) SSHKeyCreate(ctx context.Context, name string, publicKey []
 func (f *fakeClient) SSHKeyDelete(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sshKeyDeleteCalls++
 	if f.failSSHKeyDelete != nil {
 		return f.failSSHKeyDelete
 	}
@@ -337,6 +351,7 @@ func (f *fakeClient) FloatingIPCreate(_ context.Context, opts FloatingIPCreateOp
 func (f *fakeClient) FloatingIPDelete(_ context.Context, fipID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.floatingIPDeleteCalls++
 	if f.failFloatingIPDelete != nil {
 		return f.failFloatingIPDelete
 	}
@@ -439,6 +454,7 @@ func (f *fakeClient) FirewallEnsureForServer(_ context.Context, serverID string,
 func (f *fakeClient) FirewallDeleteForServer(_ context.Context, serverID string) (FirewallTeardownResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.fwDeleteForSrvCalls++
 	var res FirewallTeardownResult
 	if f.failFirewallDelete != nil {
 		return res, f.failFirewallDelete

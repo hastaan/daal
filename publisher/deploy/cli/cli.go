@@ -142,6 +142,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runAccountAudit(ctx, rest, stdout, stderr)
 	case "account-reclaim":
 		return runAccountReclaim(ctx, rest, stdout, stderr)
+	case "account-delete-server":
+		return runAccountDeleteServer(ctx, rest, stdout, stderr)
 	case "users-provision":
 		return runUsersProvision(ctx, rest, os.Stdin, stdout, stderr)
 	case "users-revoke":
@@ -272,6 +274,17 @@ Subcommands:
                 it and it is provably Daal's and unclaimed; never touches a
                 resource a --record-file names, and refuses everything if the
                 account's server list cannot be read.
+  account-delete-server  Delete ONE server you picked, Daal's or not:
+                --server-id with --expect-name, --expect-created (RFC3339)
+                and optionally --expect-ipv4, exactly as you saw it; --yes is
+                required. Refused (exit 0, an outcome in the report) when the
+                server list cannot be read, the server changed, a
+                --record-file, --claim-server-id or --claim-ip (REPEATABLE)
+                claims it, or delete protection is on. A provably-Daal server
+                goes with its firewall, one-shot keys and unrecorded
+                addresses; any other server goes alone with only its own
+                daal-relay-<id> firewall. Exit 1 when the token or a record
+                cannot be read; 2 for flag errors.
   verify        Validate OperatorRecord JSON.
   bind-and-sign Bind OperatorRecord -> signed RelayPack .sbp (FRP-4b).
                 --freshness-mirror provider=url (REPEAT, min 2, distinct

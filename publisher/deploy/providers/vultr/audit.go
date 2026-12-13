@@ -202,6 +202,22 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 // whole server list (audit_servers.go). Both read the SAME instance
 // list answer.
 func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
+	audit, _, err := p.auditAccountSnap(ctx, records, withServers)
+	return audit, err
+}
+
+// auditSnapshot is what one audit run read from the account, for a
+// caller that must act on the same answer the audit judged
+// (account-delete-server) rather than on a second read.
+type auditSnapshot struct {
+	instances []*InstanceInfo
+	rips      []*ReservedIPInfo
+	ripErr    error
+	claims    recordClaims
+}
+
+// auditAccountSnap is auditAccount that also returns its reads.
+func (p *Provider) auditAccountSnap(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, auditSnapshot, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -215,7 +231,7 @@ func (p *Provider) auditAccount(ctx context.Context, records []*provider.Operato
 		// A partial instance list must never reach a page that adds
 		// up a total or offers a delete. The provider's error text
 		// goes up unchanged.
-		return nil, instErr
+		return nil, auditSnapshot{}, instErr
 	}
 	byRelay := map[string]*InstanceInfo{}
 	byID := map[string]*InstanceInfo{}
@@ -266,7 +282,7 @@ func (p *Provider) auditAccount(ctx context.Context, records []*provider.Operato
 	if withServers {
 		p.listServers(ctx, audit, instances, rips, ripErr, claims)
 	}
-	return audit, nil
+	return audit, auditSnapshot{instances: instances, rips: rips, ripErr: ripErr, claims: claims}, nil
 }
 
 func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*InstanceInfo, claims recordClaims) {
@@ -475,7 +491,7 @@ func (p *Provider) ReclaimOrphansWithOpts(ctx context.Context, records []*provid
 		}
 		seen[ref] = true
 		if res.Kind == provider.KindServer && opts.IncludeUnclaimedServers && want[ref] {
-			p.reclaimServer(ctx, res, claimsFrom(records), rep)
+			p.reclaimServer(ctx, res, claimsFrom(records), rep, nil)
 			continue
 		}
 		if !res.Reclaimable {
