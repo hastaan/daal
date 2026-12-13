@@ -14,6 +14,11 @@
 // note. There is no field a host name, an address, an SSID or a carrier
 // id could go in: `variant` is restricted to [a-z0-9_+-] (no dot, no
 // colon), so even a bug cannot put "1.2.3.4" or "example.com" there.
+//
+// The one exception is the optional `test` block (test.go), made only on
+// a field-test phone whose test mode is on (specs/field-test-v1.md
+// §3.9): it names addresses in four named fields, and never the Test
+// relay's.
 package fieldreport
 
 import (
@@ -56,6 +61,10 @@ type Report struct {
 	Findings []Finding `json:"findings"`
 	Failures []Failure `json:"failures"`
 	Notes    string    `json:"notes,omitempty"`
+	// Test is the test-mode block (test.go; specs/field-test-v1.md §3.9):
+	// nil — and absent from the JSON — on every report a release build
+	// or a phone without test mode makes.
+	Test *TestBlock `json:"test,omitempty"`
 }
 
 // Net is what the device knew about the network, coarsely.
@@ -267,6 +276,11 @@ func (r *Report) Validate() error {
 	for i, f := range r.Failures {
 		if !FailureCategories[f.Category] || f.CountBucket < 0 || f.CountBucket > 10000 {
 			return bad("failures[%d]", i)
+		}
+	}
+	if r.Test != nil {
+		if err := r.Test.validate(); err != nil {
+			return bad("test.%v", err)
 		}
 	}
 	return nil

@@ -33,6 +33,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,16 +43,23 @@ import (
 	"daal/core/engine"
 )
 
-var out = json.NewEncoder(os.Stdout)
+var (
+	out   = json.NewEncoder(os.Stdout)
+	outMu sync.Mutex
+)
 
 // emit writes one event line. The driver reads these; nothing else is
-// printed on stdout.
+// printed on stdout. Lines come from more than one goroutine (the test
+// mode commands of fieldtest.go answer beside a connect), so one line
+// is written at a time.
 func emit(event string, kv map[string]any) {
 	if kv == nil {
 		kv = map[string]any{}
 	}
 	kv["event"] = event
 	kv["t"] = time.Now().UTC().Format(time.RFC3339Nano)
+	outMu.Lock()
+	defer outMu.Unlock()
 	_ = out.Encode(kv)
 }
 
@@ -87,7 +95,7 @@ func main() {
 	importOnly := flag.Bool("import-only", false, "import, list routes, exit")
 	idle := flag.Bool("idle", false, "after import, do NOT connect: wait for commands on stdin (tick | routes | connect <family> | stop). A phone that holds a pack and is not connected")
 	proofTargets := flag.String("proof-targets", "", "comma list of host:port: what the engine's connection check reaches through the tunnel. Written to the engine's own configuration file (engine-config.json, connection_check.targets) before engine_init, as an operator would; empty leaves the engine on its production default")
-	auto := flag.Bool("auto", false, "after import, wait for commands on stdin and connect the way the main screen's one button does: `auto` is engine_connect_auto, no route named (auto.go)")
+	auto := flag.Bool("auto", false, "after import, wait for commands on stdin and connect the way the main screen's one button does: `auto` is engine_connect_auto, no route named (auto.go); the test mode commands ft-status, ft-report and ft-event are answered beside them (fieldtest.go)")
 	livenessS := flag.Int("liveness-s", 0, "connection_check.liveness_interval_s in the engine's configuration file: how often the engine re-checks the connected route. 0 leaves the production default (180 s)")
 	recheckS := flag.Int("recheck-s", 0, "connection_check.recheck_interval_s in the engine's configuration file. 0 leaves the production default (30 s)")
 	desyncJSON := flag.String("desync", "", "a core/desync strategy (JSON, e.g. {\"preset\":\"sni-cut\"}) turned on for the route before it connects — what the selection ladder does for a network (engine.SetRouteDesync). Empty: off")
@@ -195,7 +203,7 @@ func main() {
 		if _, err := abi.RegisterProtectCallback(uintptr(C.wb_protect_ptr())); err != nil {
 			fatal("protect", err)
 		}
-		autoLoop(stdin, *stateDir, *tunName, func() int { return int(C.wb_protect_count()) })
+		autoLoop(ftFilter(stdin), *stateDir, *tunName, func() int { return int(C.wb_protect_count()) })
 		return
 	}
 

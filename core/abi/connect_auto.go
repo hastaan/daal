@@ -595,6 +595,7 @@ func (c *Core) autoFallOver(ctx context.Context) {
 // with Core.mu held.
 func (c *Core) autoScopedElsewhereLocked(slow bool) AutoResult {
 	prev := c.activeRoute
+	c.ftOrigin = "scope"
 	res := c.autoPassLocked(nil, true)
 	if res.Connected || res.Verdict == AutoVerdictCancelled || c.shuttingDown {
 		return res
@@ -805,7 +806,26 @@ type autoCandidate struct {
 // changes nothing, and one in which nothing else carries puts its
 // instance back, so the tunnel has something behind it that heals by
 // itself when the path returns and is re-checked every RecheckInterval.
-func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
+func (c *Core) autoPassLocked(lost *autoLost, explicit bool) (res AutoResult) {
+	// Test mode (specs/field-test-v1.md §3.3, §3.10): the pass is recorded
+	// at its end — every return below, the no-candidate ones included —
+	// by a hook that copies what it needs and returns at once.
+	origin := c.ftOrigin
+	c.ftOrigin = ""
+	if origin == "" {
+		switch {
+		case explicit:
+			origin = "person"
+		case lost != nil:
+			origin = "fall"
+		default:
+			origin = "auto"
+		}
+	}
+	var ftObs []autoObs
+	c.ftDerived = ""
+	ftMark := c.fieldTestPassBegin(origin)
+	defer func() { c.fieldTestPassEnd(ftMark, res, ftObs) }()
 	fallOver := lost != nil
 	current, currentFamily := "", ""
 	var currentCat diagnostics.Category
@@ -872,6 +892,7 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 				a.tried = tried
 				a.mu.Unlock()
 			}
+			c.ftDerived = verdict
 			engine.LogInfo(fmt.Sprintf("auto done connected=false route=- verdict=%s", AutoVerdictLookingForAddress))
 			return AutoResult{Tried: tried, Verdict: AutoVerdictLookingForAddress}
 		}
@@ -1010,9 +1031,11 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 		// theirs.
 		engine.LogInfo(fmt.Sprintf("auto done connected=false route=- verdict=%s", AutoVerdictCancelled))
 		c.ladderSettleLocked(p, c.autoSettleLocked(p.pending, p.answered, lost, false))
+		ftObs = p.obs
 		return AutoResult{Tried: p.tried, Verdict: AutoVerdictCancelled, Candidates: len(cands)}
 	}
 	obs, tried := p.obs, p.tried
+	ftObs = obs
 	connected, connectedFamily := p.connected, p.connectedFamily
 	forgiven := c.autoSettleLocked(p.pending, connected != "" || p.answered, lost, true)
 	c.ladderSettleLocked(p, forgiven)
@@ -1070,6 +1093,7 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) AutoResult {
 		// where the relay is now. A host that took "failed" here for
 		// "out of routes" would tear the TUN down under the walk. The
 		// pass's own verdict comes back if the walk finds nothing.
+		c.ftDerived = verdict
 		verdict = AutoVerdictLookingForAddress
 	}
 	if connected == "" && !recovering {

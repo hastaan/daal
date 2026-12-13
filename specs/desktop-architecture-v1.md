@@ -120,6 +120,11 @@ restart Daal."* and disables Connect.
 
 ## Privacy invariants (CC.6)
 
+Test-mode-only exception (2026-12-13, `specs/field-test-v1.md`): a
+field-test engine (built without `nofieldtest`, never a release build)
+uploads sealed field-test reports from the ENGINE; the GUI and the Rust
+supervisor still upload nothing and import no SDK.
+
 - The GUI emits no analytics. The frontend imports zero third-party
   SDKs that could phone home. CI tests this by name-grep against
   `client-shell/tauri/` (see `core/opsec_test.go::TestNoTelemetryInDesktop`).

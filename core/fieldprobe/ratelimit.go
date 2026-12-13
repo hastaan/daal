@@ -27,8 +27,33 @@ type HistoryRun struct {
 	At  int64  `json:"at"`
 }
 
-// Allow says whether a run may start now on net, and if not, when.
+// Allowance is one rule of the run allowance.
+type Allowance struct {
+	PerNetwork time.Duration
+	PerDay     int
+	// Round: a run's time is kept rounded UP to this (an hour normally:
+	// no finer time sits beside a network id, even encrypted).
+	Round time.Duration
+}
+
+// NormalAllowance is the rule of every phone whose test mode is off.
+var NormalAllowance = Allowance{PerNetwork: PerNetworkGap, PerDay: PerDay, Round: time.Hour}
+
+// TestAllowance is test mode's relaxed rule (specs/field-test-v1.md §2.4):
+// for the A/B history always, for the C history only when the Test relay
+// is separate. Times are kept to 5 minutes, so a 20-minute gap means 20
+// to 25 minutes.
+var TestAllowance = Allowance{PerNetwork: 20 * time.Minute, PerDay: 12, Round: 5 * time.Minute}
+
+// Allow says whether a run may start now on net, and if not, when
+// (NormalAllowance).
 func (h History) Allow(net string, now time.Time) (bool, time.Duration) {
+	return h.AllowWith(net, now, NormalAllowance)
+}
+
+// AllowWith is Allow under the given rule.
+func (h History) AllowWith(net string, now time.Time, al Allowance) (bool, time.Duration) {
+	perDay, gap := al.PerDay, al.PerNetwork
 	var day int
 	var wait time.Duration
 	for _, r := range h.Runs {
@@ -39,31 +64,34 @@ func (h History) Allow(net string, now time.Time) (bool, time.Duration) {
 		}
 		if age < 24*time.Hour {
 			day++
-			if w := 24*time.Hour - age; day >= PerDay && (wait == 0 || w < wait) {
+			if w := 24*time.Hour - age; day >= perDay && (wait == 0 || w < wait) {
 				wait = w
 			}
 		}
-		if r.Net == net && age < PerNetworkGap {
-			if w := PerNetworkGap - age; w > wait {
+		if r.Net == net && age < gap {
+			if w := gap - age; w > wait {
 				wait = w
 			}
 		}
 	}
-	if day >= PerDay || wait > 0 {
+	if day >= perDay || wait > 0 {
 		return false, wait
 	}
 	return true, 0
 }
 
 // Note records a run and forgets those older than a day.
-func (h *History) Note(net string, now time.Time) {
+func (h *History) Note(net string, now time.Time) { h.NoteWith(net, now, NormalAllowance) }
+
+// NoteWith is Note with the rule's rounding.
+func (h *History) NoteWith(net string, now time.Time, al Allowance) {
 	kept := h.Runs[:0]
 	for _, r := range h.Runs {
 		if now.Sub(time.Unix(r.At, 0)) < 24*time.Hour {
 			kept = append(kept, r)
 		}
 	}
-	h.Runs = append(kept, HistoryRun{Net: net, At: CeilHour(now).Unix()})
+	h.Runs = append(kept, HistoryRun{Net: net, At: ceilTo(now, al.Round).Unix()})
 }
 
 // CeilHour rounds t up to the next whole hour (t itself if it is one).
@@ -73,4 +101,16 @@ func CeilHour(t time.Time) time.Time {
 		return f
 	}
 	return f.Add(time.Hour)
+}
+
+// ceilTo rounds t up to a multiple of d (an hour when d is not set).
+func ceilTo(t time.Time, d time.Duration) time.Time {
+	if d <= 0 {
+		d = time.Hour
+	}
+	f := t.Truncate(d)
+	if f.Equal(t) {
+		return f
+	}
+	return f.Add(d)
 }

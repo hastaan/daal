@@ -153,6 +153,30 @@ jobs:
       - name: UI dependencies
         run: npm ci
         working-directory: client-ui
+      # The field-test build flag (specs/field-test-v1.md §9). Every
+      # shipped engine is built with `nofieldtest`; only an explicit
+      # DAAL_FIELD_TEST=1 builds test mode in. Both builds must compile
+      # and vet, both must export the same calls, and the sentinel string
+      # must be absent from the first and present in the second: a
+      # release engine that records and uploads would be the worst bug
+      # this repository could ship.
+      - name: Engine field-test flag (both builds)
+        working-directory: core
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go vet -tags nofieldtest ./...
+          CGO_ENABLED=1 go vet -tags cshared,nofieldtest ./...
+          out="$RUNNER_TEMP/ft-flag"; mkdir -p "$out"
+          CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared,nofieldtest -o "$out/release.so" ./cmd/libdaalcore
+          CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared -o "$out/fieldtest.so" ./cmd/libdaalcore
+          s=daal-fieldtest-compiled-v1
+          if grep -aqF "$s" "$out/release.so"; then echo "::error::the nofieldtest engine carries the field-test sentinel"; exit 1; fi
+          if ! grep -aqF "$s" "$out/fieldtest.so"; then echo "::error::the field-test engine lacks the sentinel"; exit 1; fi
+          r="$(nm -D --defined-only "$out/release.so" | grep -c ' T engine_')"
+          f="$(nm -D --defined-only "$out/fieldtest.so" | grep -c ' T engine_')"
+          if [[ "$r" != "$f" ]]; then echo "::error::the two builds export different calls ($r vs $f)"; exit 1; fi
+          echo "both builds: $r engine_* exports; sentinel absent from the release, present in the field test"
       # The release tools (REL-CLOBBER) and the landing page's download
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate

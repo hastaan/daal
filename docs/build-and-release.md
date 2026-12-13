@@ -18,7 +18,7 @@ is retired (owner's decision 6, finish plan wave 2).
 ./daal test            # run all Go + Rust test suites
 ./daal build           # build engine + CLIs + Tauri desktop (slow)
 ./daal package         # collect artifacts under build/release/
-./daal release-check   # verify ABI=72, engine version, no bad imports
+./daal release-check   # verify ABI=75, engine version, no bad imports, no field-test engine
 ./daal manifest        # print build/release/manifest.json
 ```
 
@@ -51,6 +51,51 @@ Desktop packaging defaults to a Linux `.deb` bundle because AppImage packaging n
 ```bash
 DAAL_TAURI_BUNDLES="deb,appimage" ./daal build
 ```
+
+## The field-test build (`nofieldtest`)
+
+Test mode (`specs/field-test-v1.md`) records what happens on a TEST phone
+and sends sealed report bundles to the owner's report inbox. It must
+never reach a family phone, so it is a compile-time choice:
+
+- **Every shipped engine is built with the Go tag `nofieldtest`, the
+  default.** `tools/build-engine-android.sh`, `tools/build-engine-ios.sh`
+  and `./daal build` add it unless `DAAL_FIELD_TEST=1` is set in so many
+  words. Under it `core/fieldtest` is a stub (`Compiled = false`) and the
+  three `engine_fieldtest_*` exports answer "not compiled".
+- **A field-test engine carries the sentinel string
+  `daal-fieldtest-compiled-v1`** (in its status JSON, so the linker keeps
+  it). A release engine never does.
+- **The field-test APK:** `DAAL_FIELD_TEST=1 tools/release/build-apk.sh`.
+  The script reads the variable once, before it cleans its environment,
+  and hands it to the engine step explicitly. Settings shows the commit
+  with `-ft` (e.g. `0.3.0 (676b630-ft)`), the files are named
+  `daal-<version>-<commit>-ft-<arm64|arm32>.apk` in a folder ending in
+  `-ft`, and every `libdaalcore.so` in the APK must carry the sentinel.
+  Without the variable the script refuses an APK whose engine carries it.
+  `--self-test` covers both directions on fixture APKs.
+- **`./daal release-check`** fails when the sentinel is in
+  `build/libdaalcore.so`, `client-shell/tauri/src-tauri/resources/libdaalcore.so`
+  or any `gen/android/**/jniLibs/**/libdaalcore.so`. `build/test/` is
+  exempt: `./daal test` builds its engine WITHOUT `nofieldtest` on
+  purpose, as every `go test` and the rig's lab client do, so the source's
+  own tests cover the field-test code. With `DAAL_FIELD_TEST=1` the
+  check lists the field-test engines instead of failing.
+- **CI** (`.github/workflows/gate.yml`, step "Engine field-test flag")
+  vets `core` with and without `nofieldtest`, builds the c-shared engine
+  both ways, and checks that the sentinel is absent from the first,
+  present in the second, and that both export the same calls. The
+  pre-push hook vets `-tags nofieldtest` and `-tags cshared,nofieldtest`
+  too.
+- **The redaction gate** `tools/check-fieldtest-redaction.sh` (pre-push)
+  builds every kind of bundle a test-mode engine makes, from a store
+  holding every secret and relay address a phone can hold, and fails if
+  any of them, or any address but the tester's own, comes out.
+
+Removing test mode for the release is the default: build without the
+opt-in and stop marking testers. Deleting the code later means deleting
+`core/fieldtest`, the `fieldtest*.go` files in `core/abi` and the hooks
+`specs/field-test-v1.md` §13 L2 names.
 
 ## Versioning layers
 
@@ -97,7 +142,8 @@ person's decision, made when a release is ready.
 - **Locked invariant 52.** No `daal/publisher/directory` references anywhere (FRP-13 closure).
 - **Locked invariant 47.** No `CellAdminScreen` / `ModifierAdminScreen` / `publisherAdmin` references anywhere in the tree. This was Android-specific when written; since the Compose tree was removed (`daal:405-407`) it greps every `.kt` / `.java` / `.ts` / `.tsx` / `.rs` source file.
 - **`spec_version=4`** pinned in specs / bundle.
-- **ABI symbol count.** `nm -D --defined-only` must show 72 `engine_*` exported symbols in each engine `.so` it counts — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. It never reads the tracked copy under `client-shell/tauri/src-tauri/resources/`. In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only `build/test/libdaalcore.so`, the engine `./daal test` just built, and fails when that engine is missing. Run by hand, it counts every engine present (`build/libdaalcore.so` and `build/test/libdaalcore.so`), and with none it warns, which is not a pass (`DAAL_RELEASE_STRICT=1` makes that a failure). A missing `nm` with an engine present always fails.
+- **ABI symbol count.** `nm -D --defined-only` must show 75 `engine_*` exported symbols (the same in both builds: the three `engine_fieldtest_*` exports exist under `nofieldtest` too) in each engine `.so` it counts — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. It never reads the tracked copy under `client-shell/tauri/src-tauri/resources/`. In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only `build/test/libdaalcore.so`, the engine `./daal test` just built, and fails when that engine is missing. Run by hand, it counts every engine present (`build/libdaalcore.so` and `build/test/libdaalcore.so`), and with none it warns, which is not a pass (`DAAL_RELEASE_STRICT=1` makes that a failure). A missing `nm` with an engine present always fails.
+- **No field-test engine where a release engine belongs.** The sentinel `daal-fieldtest-compiled-v1` must not be in `build/libdaalcore.so`, the desktop `resources/libdaalcore.so` or any Android `jniLibs` engine; `build/test/` is exempt; `DAAL_FIELD_TEST=1` turns the failure into a list (see "The field-test build").
 - **Working tree clean.** A dirty tree is a warn, not a fail — but a dirty tree on a release tag is a problem you should fix.
 
 Set `DAAL_RELEASE_STRICT=1` for release cuts. Strict mode turns a dirty tree or missing built engine binary into a hard failure.

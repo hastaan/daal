@@ -43,6 +43,9 @@
 #         hold, per-network memory, network_down on the host's word); and the
 #         pinned artefacts × all 7 families (FINDINGS F-002, kept visible);
 #         and a relay provisioned with two opt-in families only (FAM-4);
+#         test mode's report delivery to the lab's report inbox
+#         (report-drop: through the tunnel, direct, the recovery slot,
+#         and the guards on direct dials);
 #         the previous release's box managed by this tree's helper, with
 #         and without a site name (previous.*, previous.oldtemplate.*);
 #         and the add-on worlds below.
@@ -176,6 +179,7 @@ else
   plan+=("clean.switch"$'\t'"--mgmt=tree --ops switch,switch-all clean")   # one phone, many routes: every ordered pair of families (FINDINGS SW-0, SW-1, SW-2)
   plan+=("clean.auto"$'\t'"--mgmt=tree --ops auto clean")   # the one button: pick, try, move on, remember, explain, fall over
   plan+=("blocked-while-connected"$'\t'"--mgmt=tree --ops blocked-while-connected clean vless-reality hysteria2")   # blackout plan C0: the relay's address is null-routed UNDER a connected phone; the engine finds the publisher's new address by itself (one direct walk with the instance stopped) and reconnects; a phone that cannot see the mirrors says so
+  plan+=("report-drop"$'\t'"--mgmt=tree --ops report-drop,report-drop-blackout,report-drop-guard clean vless-reality")   # test mode's report delivery (specs/field-test-v1.md §5-§7): a tester's phone uploads through the tunnel while connected, direct through the Google front with no route, and in the recovery window's one slot when failed-but-running; the publisher pulls, joins, opens and acks from the lab's report inbox (Drop.gs); no direct dial to Google while a route is active and not carrying, none at all in lifeline-strict
   plan+=("auto-deep"$'\t'"--mgmt=tree --ops auto-deep clean vless-reality hysteria2")   # …and what it does on its own clock or at the cost of a whole failed pass: grade a slow route, move off one for speed and hold, stay put on a metered network, keep each network's memory apart, say network_down when the host says so, leave nothing of a side instance behind
   for s in "${scenarios[@]}"; do
     if [[ "$s" == udp-blackhole ]]; then

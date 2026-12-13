@@ -22,7 +22,13 @@ import (
 // may sit on the unencrypted row.
 const ReportToKey = "_report_to"
 
-var EngineFamilyConfigKeys = []string{"_desync", CoverNamesKey, ReportToKey}
+// FieldTestGateKey (fieldtest.go, specs/field-test-v1.md §1.3) is the
+// signed field-test gate: a public daal1… report address, the hash of the
+// report inbox URL and 16 slot hashes. No address, key or secret (the
+// inbox URL and the upload token travel only in the encrypted tester
+// member, never here), so it may sit on the row; the engine reads it
+// back with FieldTestGateFromEngineConfig.
+var EngineFamilyConfigKeys = []string{"_desync", CoverNamesKey, ReportToKey, FieldTestGateKey}
 
 // EngineFamilyConfig returns the part of a route's signed
 // family_specific_config the engine reads (EngineFamilyConfigKeys), as a

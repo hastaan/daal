@@ -129,6 +129,10 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     // or not: the update ladder's DNS reader needs them, and the check
     // of the backup update routes runs with no VPN service.
     LinkResolvers.startAppScope(activity.applicationContext)
+    // Field test (specs/field-test-v1.md §11.3): why the last process
+    // ended, and the power state, for a test phone's record. Returns at
+    // once; does nothing at all with a release engine.
+    FieldTestFacts.processStart(activity.applicationContext)
     // A page that loads has asked for nothing yet (PB-20).
     applySecureFlag(synchronized(secure) { secure.atLoad() })
     val host = activity as? ComponentActivity ?: return

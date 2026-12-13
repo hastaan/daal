@@ -93,6 +93,17 @@
 #   DAAL_APK_ALLOW_DIRTY=1           allow a release from a tree with
 #                                    uncommitted changes (the commit id then
 #                                    ends in -dirty)
+#   DAAL_FIELD_TEST=1                a FIELD-TEST build (specs/field-test-v1.md
+#                                    §9): the engine has test mode compiled in,
+#                                    the Settings line and the file names end
+#                                    in "-ft", and every engine in the APK must
+#                                    carry the field-test sentinel. Without it
+#                                    (the default) the engine is built with
+#                                    `nofieldtest` and an APK whose engine
+#                                    carries the sentinel is refused. Read
+#                                    once, before the environment is cleaned;
+#                                    nothing else turns it on. For test phones
+#                                    only, never for a family.
 #   DAAL_HEAVY_WAIT                  seconds to wait for the heavy lock per
 #                                    step (default 3600)
 #   DAAL_GOOGLE_DESKTOP_CLIENT_ID, DAAL_GOOGLE_DESKTOP_CLIENT_SECRET
@@ -110,7 +121,7 @@
 #
 # The build exports DAAL_BUILD_COMMIT (short commit id, "-dirty" when the
 # tree has changes, "-test" on a test build from candidate check-word
-# lists) for the Settings version line.
+# lists, "-ft" on a field-test build) for the Settings version line.
 #
 # Exit status: 0 good; 1 a check or step failed; 2 usage; 75 the heavy
 # lock stayed busy and nothing more ran.
@@ -126,7 +137,15 @@ export LC_ALL=C
 # CRONET_LIB_DIR, ANDROID_API_LEVEL and DAAL_ENGINE_RES_DIR: DAAL_NAIVE=0
 # left in a shell built an engine without the naive route and every
 # check passed (APK-ENV-LEAK). None of them is an option of this script.
-unset OUT_DIR MANIFEST APP_GRADLE FILE_PATHS APP_DIR MAIN_ACTIVITY DAAL_KEYSTORE PROGUARD_KEEP DAAL_NAIVE CRONET_LIB_DIR ANDROID_API_LEVEL DAAL_ENGINE_RES_DIR
+#
+# DAAL_FIELD_TEST is read here, before it goes: a field-test engine is
+# asked for in so many words, by this script's caller, and then passed
+# to the engine step explicitly. Left in the environment it would reach
+# every step (specs/field-test-v1.md §9).
+# field_test_wanted <value of DAAL_FIELD_TEST>: 1 only for exactly "1".
+field_test_wanted() { if [ "${1:-}" = "1" ]; then echo 1; else echo 0; fi; }
+FIELD_TEST="$(field_test_wanted "${DAAL_FIELD_TEST:-}")"
+unset OUT_DIR MANIFEST APP_GRADLE FILE_PATHS APP_DIR MAIN_ACTIVITY DAAL_KEYSTORE PROGUARD_KEEP DAAL_NAIVE CRONET_LIB_DIR ANDROID_API_LEVEL DAAL_ENGINE_RES_DIR DAAL_FIELD_TEST
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SELF="$ROOT/tools/release/build-apk.sh"
@@ -719,6 +738,49 @@ lib_names_builder() {
   return 1
 }
 
+# The string a field-test engine carries (core/fieldtest.Sentinel).
+FT_SENTINEL="daal-fieldtest-compiled-v1"
+
+# check_field_test_sentinel <apk> <field test: 1|0> — every libdaalcore.so
+# in the APK carries the field-test sentinel (a field-test build), or none
+# does (every other build). Prints why on failure. specs/field-test-v1.md §9.
+check_field_test_sentinel() {
+  local apk="$1" want="$2" tmp entries e n=0 bad=""
+  tmp="$(mktemp -d "${SCRATCH:-${TMPDIR:-/tmp}}/ft.XXXXXX")"
+  entries="$(unzip -Z1 "$apk" 2>/dev/null | grep -E '(^|/)libdaalcore\.so$' || true)"
+  if [ -z "$entries" ]; then
+    echo "no libdaalcore.so in $(basename "$apk")"
+    rm -rf "$tmp"; return 1
+  fi
+  while IFS= read -r e; do
+    n=$((n + 1))
+    unzip -p "$apk" "$e" >"$tmp/lib.so" 2>/dev/null || { echo "cannot read $e"; rm -rf "$tmp"; return 1; }
+    if grep -aqF "$FT_SENTINEL" "$tmp/lib.so"; then
+      [ "$want" = 1 ] || bad="$bad $e"
+    else
+      [ "$want" != 1 ] || bad="$bad $e"
+    fi
+  done <<<"$entries"
+  rm -rf "$tmp"
+  if [ -n "$bad" ]; then
+    if [ "$want" = 1 ]; then
+      echo "a field-test build, but these engines lack the field-test sentinel:$bad"
+    else
+      echo "not a field-test build, but these engines carry the field-test sentinel (test mode compiled in):$bad"
+    fi
+    return 1
+  fi
+  echo "$n engine(s) checked: field test $( [ "$want" = 1 ] && echo compiled in || echo absent)"
+}
+
+# apk_file_name <version> <commit> <words test: 1|0> <field test: 1|0> <label>
+apk_file_name() {
+  local name="daal-$1-$2"
+  [ "$3" = 1 ] && name="$name-test"
+  [ "$4" = 1 ] && name="$name-ft"
+  printf '%s-%s.apk\n' "$name" "$5"
+}
+
 # check_apk <apk> <abi> <expected cert sha256>
 check_apk() {
   local apk="$1" abi="$2" want="$3" tmp out abis lib staged packaged
@@ -785,6 +847,11 @@ check_apk() {
   # Tauri copies bundle.resources (the desktop engine for Linux, about
   # 12 MB packed, and a README) into the assets; no phone can use them
   # (tools/patch-android-signing.sh keeps them out).
+  # Field test (specs/field-test-v1.md §9): the engines say what was asked.
+  if ! out="$(check_field_test_sentinel "$apk" "$FIELD_TEST")"; then
+    die "$(basename "$apk"): $out"
+  fi
+  say "  $(basename "$apk"): $out"
   if [ -n "$(unzip -Z1 "$apk" 'assets/resources/*' 2>/dev/null | head -1)" ]; then
     die "$(basename "$apk") carries the desktop files under assets/resources/ ($(unzip -Z1 "$apk" 'assets/resources/*' 2>/dev/null | xargs)): dead weight on a slow line. tools/patch-android-signing.sh should keep them out."
   fi
@@ -943,6 +1010,11 @@ run_dry() {
   dry_step "key store" check_keystore dry-run
   dry_step "version and tree" check_version_and_tree dry-run
   dry_step "check-word lists" check_wordlists dry-run
+  if [ "$FIELD_TEST" = 1 ]; then
+    say "FIELD-TEST build asked for (DAAL_FIELD_TEST=1): the engine would have test mode compiled in, and the files would end in -ft. Test phones only."
+  else
+    say "release engine (nofieldtest); DAAL_FIELD_TEST=1 would make a field-test build"
+  fi
   dry_step "gen/android" check_gen
   warn_old_apks
   if [ -f "$GEN/app/build.gradle.kts" ] && [ -f "$GEN/app/src/main/AndroidManifest.xml" ]; then
@@ -1034,6 +1106,12 @@ run_build() {
     export DAAL_BUILD_COMMIT="$BUILD_COMMIT-test"
     say "the version line in Settings will end in $DAAL_BUILD_COMMIT"
   fi
+  if [ "$FIELD_TEST" = 1 ]; then
+    # Settings shows e.g. "0.3.0 (676b630-ft)": a tester and the owner
+    # see at a glance that this phone runs the field-test engine.
+    export DAAL_BUILD_COMMIT="$DAAL_BUILD_COMMIT-ft"
+    say "FIELD-TEST build (DAAL_FIELD_TEST=1): test mode is compiled into the engine; Settings will show $DAAL_BUILD_COMMIT. Test phones only."
+  fi
   check_gen
   warn_old_apks
   if [ -n "${DAAL_GOOGLE_DESKTOP_CLIENT_ID:-}" ]; then
@@ -1050,7 +1128,7 @@ run_build() {
   BUILD_STARTED=1
 
   say "== 1/5 engine library for $abis"
-  heavy env DAAL_ANDROID_ABIS="$abis" bash "$ROOT/tools/build-engine-android.sh" \
+  heavy env DAAL_ANDROID_ABIS="$abis" DAAL_FIELD_TEST="$FIELD_TEST" bash "$ROOT/tools/build-engine-android.sh" \
     || die "tools/build-engine-android.sh failed"
   say "== 2/5 publisher helper for $abis"
   heavy env DAAL_ANDROID_ABIS="$abis" bash "$ROOT/tools/build-deploy-android.sh" \
@@ -1129,6 +1207,7 @@ run_build() {
   fi
 
   local out_dir="${OUT_DIR_APK:-$ROOT/dist-release/apk}/$APP_VERSION-$BUILD_COMMIT"
+  [ "$FIELD_TEST" = 1 ] && out_dir="$out_dir-ft"
   mkdir -p "$out_dir"
   : > "$out_dir/SHA256SUMS"
   say "== the files ($out_dir)"
@@ -1136,10 +1215,8 @@ run_build() {
     flavor="$(target_flavor "$t")"
     label="$(target_label "$t")"
     apk="$SCRATCH/apks/app-$flavor-release.apk"
-    local dest="$out_dir/daal-$APP_VERSION-$BUILD_COMMIT-$label.apk"
-    if [ "$WORDS_TEST" = 1 ]; then
-      dest="$out_dir/daal-$APP_VERSION-$BUILD_COMMIT-test-$label.apk"
-    fi
+    local dest
+    dest="$out_dir/$(apk_file_name "$APP_VERSION" "$BUILD_COMMIT" "$WORDS_TEST" "$FIELD_TEST" "$label")"
     # The checked copy itself, not Gradle's file (see step 5).
     mv -f "$apk" "$dest"
     local sum size
@@ -1149,7 +1226,9 @@ run_build() {
     printf '%s   %s\n%s     size %s bytes (%s MB)\n%s     SHA-256 %s\n' \
       "$TAG" "$(basename "$dest")" "$TAG" "$size" "$((size / 1048576))" "$TAG" "$sum"
   done
-  if [ "$WORDS_TEST" = 1 ]; then
+  if [ "$FIELD_TEST" = 1 ]; then
+    say "FIELD-TEST BUILD: test mode is compiled in. For the test phones only; never send these files to a family."
+  elif [ "$WORDS_TEST" = 1 ]; then
     say "TEST BUILD: candidate check-word lists. Do not send these files to a family."
   else
     say "Send the arm64 file. The arm32 file is only for an older phone that refuses the arm64 one."
@@ -1683,6 +1762,44 @@ site_name'
       && [ ! -e '$R/target/aarch64-linux-android/release/old.so' ] && [ -e '$R/target/armv7-linux-androideabi/release/kept.so' ] \
       && [ -f '$R/target/aarch64-linux-android/release/$REMAP_STAMP' ] && [ -f '$R/target/x86_64-linux-android/release/$REMAP_STAMP' ]"
   expect ok   "triples of the two targets" bash -c "$(declare -f die target_triple); [ \"\$(target_triple aarch64) \$(target_triple armv7)\" = 'aarch64-linux-android armv7-linux-androideabi' ]"
+
+  echo "-- field-test sentinel (specs/field-test-v1.md §9)"
+  local F="$tmp/ft"
+  mkdir -p "$F"
+  # mkapk <apk> <entry>=<content> ...: a zip standing in for an APK.
+  mkapk() {
+    python3 - "$@" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for a in sys.argv[2:]:
+        name, _, body = a.partition("=")
+        z.writestr(name, body)
+PY
+  }
+  local S="daal-fieldtest-compiled-v1" FTF
+  FTF="$(declare -f check_field_test_sentinel); FT_SENTINEL='$S'; SCRATCH='$F'"
+  mkapk "$F/ft-ok.apk" "lib/arm64-v8a/libdaalcore.so=x${S}y" "lib/arm64-v8a/libdaal_deploy.so=z"
+  mkapk "$F/ft-half.apk" "lib/arm64-v8a/libdaalcore.so=x${S}y" "assets/resources/libdaalcore.so=release"
+  mkapk "$F/rel-ok.apk" "lib/arm64-v8a/libdaalcore.so=release engine" "lib/arm64-v8a/libdaal_deploy.so=${S}"
+  mkapk "$F/rel-ft.apk" "lib/arm64-v8a/libdaalcore.so=x${S}y"
+  mkapk "$F/rel-ft-asset.apk" "lib/arm64-v8a/libdaalcore.so=release" "assets/resources/libdaalcore.so=${S}"
+  mkapk "$F/none.apk" "lib/arm64-v8a/libdaal_deploy.so=z"
+  expect ok   "a field-test APK whose every engine carries the sentinel passes" bash -c "$FTF; check_field_test_sentinel '$F/ft-ok.apk' 1"
+  expect fail "a field-test APK with one engine without the sentinel is refused" bash -c "$FTF; check_field_test_sentinel '$F/ft-half.apk' 1"
+  expect ok   "  ... and it names that engine" grep -q "assets/resources/libdaalcore.so" "$tmp/out.txt"
+  expect fail "a field-test APK built from release engines is refused" bash -c "$FTF; check_field_test_sentinel '$F/rel-ok.apk' 1"
+  expect ok   "a release APK without the sentinel passes (another library's copy does not count)" bash -c "$FTF; check_field_test_sentinel '$F/rel-ok.apk' 0"
+  expect fail "a release APK whose engine carries the sentinel is refused" bash -c "$FTF; check_field_test_sentinel '$F/rel-ft.apk' 0"
+  expect ok   "  ... and it says the field test is compiled in" grep -q "test mode compiled in" "$tmp/out.txt"
+  expect fail "a release APK with the sentinel in any engine copy is refused" bash -c "$FTF; check_field_test_sentinel '$F/rel-ft-asset.apk' 0"
+  expect fail "an APK with no engine at all is refused (release)" bash -c "$FTF; check_field_test_sentinel '$F/none.apk' 0"
+  expect fail "an APK with no engine at all is refused (field test)" bash -c "$FTF; check_field_test_sentinel '$F/none.apk' 1"
+  expect ok   "file name: a field-test build ends in -ft-<label>" bash -c "$(declare -f apk_file_name); [ \"\$(apk_file_name 0.3.0 676b630 0 1 arm64)\" = daal-0.3.0-676b630-ft-arm64.apk ]"
+  expect ok   "file name: a release build has no -ft" bash -c "$(declare -f apk_file_name); [ \"\$(apk_file_name 0.3.0 676b630-dirty 1 0 arm32)\" = daal-0.3.0-676b630-dirty-test-arm32.apk ]"
+  expect ok   "DAAL_FIELD_TEST is read once and not left in the environment of the steps" bash -c "[ -z \"\${DAAL_FIELD_TEST+x}\" ]"
+  expect ok   "only DAAL_FIELD_TEST=1 asks for a field-test build" bash -c "$(declare -f field_test_wanted); for v in '' 0 yes true ' 1' 11 on; do [ \"\$(field_test_wanted \"\$v\")\" = 0 ] || exit 1; done; [ \"\$(field_test_wanted 1)\" = 1 ]"
+  expect ok   "the engine step is handed DAAL_FIELD_TEST explicitly" grep -qF 'DAAL_FIELD_TEST="$FIELD_TEST" bash "$ROOT/tools/build-engine-android.sh"' "$SELF"
+  expect ok   "the engine build defaults to nofieldtest" grep -qF 'TAGS="$TAGS,nofieldtest"' "$ROOT/tools/build-engine-android.sh"
 
   echo "-- targets"
   expect ok "arm64 -> arm64-v8a, flavor arm64, file arm64" bash -c "$(declare -f die target_abi target_flavor target_label); [ \"\$(target_abi aarch64) \$(target_flavor aarch64) \$(target_label aarch64)\" = 'arm64-v8a arm64 arm64' ]"

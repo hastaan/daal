@@ -82,3 +82,58 @@ client-ui/src/i18n/d2 by tools/sync-i18n.mjs). One line per key.
 - pub.recipients.add.bad_address «این آدرس درست نیست. دوباره نگاهش کنید.» (client-shared/i18n/d2-extra.fa.json): new value, draft, needs Fable review (lane B, B1: English "This address is not right. Check it."; the line under the address field of "Add a person" when the pasted Daal address does not decode (a character dropped, added or changed). Was «این شبیه آدرس daal1… نیست.», which is false for a dropped character)
 - measure.grade.no_answer «دفعهٔ قبل اینجا جوابی نیامد» (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane B, B2: English "No answer here last time"; a way's grey grade line on Home and the Files tab when it was tried on this network in a pass where nothing answered and never worked here; not a failure. Same shape as «دفعهٔ قبل اینجا کار نکرد» of measure.grade.failing, beside «هنوز اینجا امتحان نشده» of measure.grade.unknown)
 - pub.health.changing «تغییری در حال انجام است. بعد از آن دوباره بررسی کنید.» (client-shared/i18n/d2-extra.fa.json): draft, needs Fable review (lane B, B3: English "A change is running. Check again after it."; the relay health card's line when a change to the relay (address, standby switch, rebuild) ran through the check, instead of a verdict; «بررسی» of pub.health.check_now)
+
+## Field test
+
+Wave 13, field-test report system (specs/field-test-v1.md §10.4). Every
+value below is a stand-in draft and needs Fable review. Tester strings
+live in client-ui/src/i18n/fa.json (L6); publisher strings in
+client-shared/i18n/d2-extra.fa.json, mirrored into client-ui/src/i18n/d2/
+(L8). «تست» follows «تست شبکه» of the glossary; «ناشر» is the glossary's
+publisher.
+
+Tester (seen only on a phone the publisher marked as a test phone):
+
+- ft.marker «حالت تست تا {date}» (client-ui/src/i18n/fa.json): draft, needs Fable review (English "Test mode until {date}"; a small badge on Home's top line and in the Status header; {date} is a Persian-calendar date with Persian digits)
+- ft.report «کپی گزارشی که فقط ناشر می‌تواند بخواند» (client-ui/src/i18n/fa.json): draft, needs Fable review (English "Copy a report only the publisher can read"; the Status button and the "Try something else" sheet item in test mode, in place of «کپی گزارش برای کمک گرفتن»; copies sealed text)
+- ft.queue «{n} گزارش در صف، آخرین ارسال {time}» (client-ui/src/i18n/fa.json): draft, needs Fable review (English "{n} waiting, last sent {time}"; a line in Status → Details; {time} is a date and hour)
+- ft.queue.none «{n} گزارش در صف، هنوز چیزی ارسال نشده» (client-ui/src/i18n/fa.json): draft, needs Fable review (English "{n} waiting, none sent yet"; the same line before any report was delivered)
+- ft.nettest.queued «حالت تست هم سعی می‌کند این را برای ناشر بفرستد.» (client-ui/src/i18n/fa.json): draft, needs Fable review (English "Test mode also tries to send this to the publisher."; one line on the network test's result, beside Send; Repair 1 changed it from "Also queued for the publisher", which the screen could not know)
+
+Publisher (client-shared/i18n/d2-extra.fa.json):
+
+- pub.ft.inbox.title «صندوق گزارش‌ها»: draft, needs Fable review (English "Reports inbox"; a row on the Accounts page)
+- pub.ft.inbox.account_note «از حساب گوگلی که برای دال ساختید استفاده کنید، نه حساب شخصی.»: draft, needs Fable review (English "Use the Google account made for Daal, not a personal one.")
+- pub.ft.inbox.copy_script «کپی اسکریپت»: draft, needs Fable review (English "Copy the script"; button)
+- pub.ft.inbox.url «آدرس صندوق»: draft, needs Fable review (English "Inbox address"; field label)
+- pub.ft.inbox.paste_hint «آدرس وب‌اپ را اینجا بگذارید»: draft, needs Fable review (English "Paste the web app address"; field hint)
+- pub.ft.inbox.connect «وصل کردن»: draft, needs Fable review (English "Connect"; button)
+- pub.ft.inbox.connected «صندوق وصل است»: draft, needs Fable review (English "Inbox connected")
+- pub.ft.inbox.fetch «گرفتن گزارش‌های تازه»: draft, needs Fable review (English "Get new reports"; button)
+- pub.ft.inbox.fetching «در حال گرفتن گزارش‌ها…»: draft, needs Fable review (English "Getting reports…")
+- pub.ft.inbox.got «{n} گزارش تازه»: draft, needs Fable review (English "{n} new reports")
+- pub.ft.inbox.none «گزارش تازه‌ای نیست.»: draft, needs Fable review (English "No new reports.")
+- pub.ft.inbox.unverified «فرستنده تأیید نشده»: draft, needs Fable review (English "Sender not verified"; a badge on every report row)
+- pub.ft.inbox.paste «چسباندن گزارش»: draft, needs Fable review (English "Paste a report"; button)
+- pub.ft.inbox.err.update_channel «این اسکریپتِ کانال به‌روزرسانی است. صندوق را یک پروژهٔ جدا بسازید.»: draft, needs Fable review (English "This is the update channel's script. Add the inbox as a new project.")
+- pub.ft.inbox.err.not_drop «این آدرس مال اسکریپت صندوق نیست.»: draft, needs Fable review (English "This address is not the inbox script.")
+- pub.ft.inbox.err.unreachable «به صندوق وصل نشد.»: draft, needs Fable review (English "Could not reach the inbox.")
+- pub.ft.inbox.err.drive «اسکریپت نتوانست فایلی ذخیره کند.»: draft, needs Fable review (English "The script could not save a file.")
+- pub.ft.err.has_testers «این رله گوشی تست دارد. رلهٔ دیگری انتخاب کنید.»: draft, needs Fable review (English "This relay has test phones. Use another relay."; the Test relay sheet)
+- pub.ft.tester.toggle «گوشی تست»: draft, needs Fable review (English "Test phone"; a switch on a person's row)
+- pub.ft.tester.until «تست تا {date}»: draft, needs Fable review (English "Test until {date}"; the switch's state line)
+- pub.ft.view.tries «تلاش‌ها»: draft, needs Fable review (English "Tries"; report viewer section)
+- pub.ft.view.networks «شبکه‌ها»: draft, needs Fable review (English "Networks"; viewer section)
+- pub.ft.view.life «برنامه و گوشی»: draft, needs Fable review (English "App and phone"; viewer section)
+- pub.ft.view.ladder «به‌روزرسانی‌ها»: draft, needs Fable review (English "Updates"; viewer section)
+- pub.ft.view.nettest «تست شبکه»: draft, needs Fable review (English "Network test"; viewer section, the glossary's term)
+- pub.ft.view.uploads «ارسال»: draft, needs Fable review (English "Sending"; viewer section)
+- pub.ft.view.log «لاگ»: draft, needs Fable review (English "Log"; viewer section)
+- pub.ft.view.save_json «ذخیره به‌صورت JSON»: draft, needs Fable review (English "Save as JSON"; viewer button)
+- pub.ft.view.copy_json «کپی به‌صورت JSON»: draft, needs Fable review (English "Copy as JSON"; the same button on Android, where a download goes nowhere; copies the report's JSON)
+- pub.ft.inbox.copy_manifest «کپی appsscript.json»: draft, needs Fable review (English "Copy appsscript.json"; button beside "Copy the script"; the file name stays Latin)
+- pub.ft.tester.ended «تست {date} تمام شد»: draft, needs Fable review (English "Test ended {date}"; the switch's line after the test's date passed)
+- pub.ft.tester.off_unfinished «هنوز کامل خاموش نشده.»: draft, needs Fable review (English "Not fully off yet."; the switch's line, with Try again, when the inbox or the update did not take the change)
+- pub.ft.tester.err.limit «هر رله حداکثر ۱۶ گوشی تست می‌تواند داشته باشد.»: draft, needs Fable review (English "A relay can have at most 16 test phones.")
+- pub.ft.tester.err.no_inbox «اول صندوق گزارش‌ها را وصل کنید.»: draft, needs Fable review (English "Connect the reports inbox first.")
+- pub.addons.err.E_GOOGLE_IS_INBOX «این اسکریپتِ صندوق گزارش‌هاست، نه کانال به‌روزرسانی.»: draft, needs Fable review (English "This is the reports inbox's script, not the update channel's."; the update channel's Google card, when the address pasted is the inbox's)

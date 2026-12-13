@@ -131,6 +131,9 @@ type autoObs struct {
 	// took: how long the try took, start to result (the log's took_ms;
 	// memory only). 0 when nothing was timed.
 	took time.Duration
+	// end: when the result was recorded (memory only), for the field-test
+	// record's offset in the pass (specs/field-test-v1.md §3.3 Try).
+	end time.Time
 }
 
 func (a autoObs) failed() bool {

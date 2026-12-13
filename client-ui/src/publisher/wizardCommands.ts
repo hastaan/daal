@@ -80,6 +80,8 @@ export interface ShareLinksResult {
 
 export interface RecipientSummary {
     id: number;
+    /** The relay this person is on. Absent from an older shell. */
+    operator_id?: number;
     name: string;
     display_name: string;
     address_str: string;
@@ -399,6 +401,73 @@ export interface TestRelayStatus {
     people_on_relay: number;
     /** An everyone file was made for this relay. */
     everyone_file: boolean;
+}
+
+/** daal_wizard::report_inbox::InboxStatus */
+export interface InboxStatus {
+    connected: boolean;
+    script_made: boolean;
+    reports: number;
+    waiting: number;
+    lost: number;
+    last_fetch_unix: number;
+}
+
+/** daal_wizard::report_inbox::InboxScript: the script carries the
+ *  inbox's key; it goes to the clipboard and nowhere else. */
+export interface InboxScript {
+    script: string;
+    manifest: string;
+}
+
+/** daal_wizard::report_inbox::FetchResult */
+export interface FetchResult {
+    new_reports: number;
+    waiting: number;
+    lost: number;
+    more: boolean;
+}
+
+/** daal_wizard::report_inbox::InboxItem */
+export interface InboxItem {
+    id: string;
+    kind: string;
+    /** The person the slot belongs to; '' when not known. */
+    tester: string;
+    slot_ref: string;
+    trigger: string;
+    made_at: string;
+    received_at_unix: number;
+    source: 'inbox' | 'paste' | string;
+    short: boolean;
+}
+
+/** daal_wizard::fieldtest_testers::Tester */
+export interface Tester {
+    operator_id: number;
+    recipient: string;
+    name: string;
+    slot_ref: string;
+    until: string;
+    on: boolean;
+    ended: boolean;
+    /** Turned off, and that did not finish (the revoke or the refresh
+     *  note did not go). Kept across restarts. Older shells: absent. */
+    off_pending?: boolean;
+}
+
+/** daal_wizard::fieldtest_testers::TesterSet */
+export interface TesterSet {
+    operator_id: number;
+    recipient: string;
+    on: boolean;
+    until: string;
+    needs_new_file: boolean;
+    revoke_sent: boolean;
+    refresh_note_published: boolean;
+    /** The refresh note did not reach its places ('' when it went, or
+     *  when the relay has none). Older shells: absent. */
+    refresh_note_problem?: string;
 }
 
 /** daal_wizard::report_key::TestRelaySet */
@@ -2161,6 +2230,38 @@ export const Wizard = {
      *  path `PickedFile.stage` returned) with a report key on this
      *  phone. Answers the report JSON, validated; UNTRUSTED. */
     reportOpen: (path: string) => invoke<string>('wizard_report_open', { path }),
+
+    // ---- Field test (specs/field-test-v1.md §7, §1.4, §11.4) ---------
+
+    /** The reports inbox: connected or not, and what is kept here. Local. */
+    reportInboxStatus: () => invoke<InboxStatus>('wizard_report_inbox_status', {}),
+    /** The inbox script to paste (Drop.gs with its key, and its
+     *  manifest). Makes the key the first time; the same script after. */
+    reportInboxScript: () => invoke<InboxScript>('wizard_report_inbox_script', {}),
+    /** Connect the pasted address: refused when it is an update-channel
+     *  script (E_INBOX_IS_UPDATE_CHANNEL), not the inbox
+     *  (E_INBOX_NOT_DROP), not reachable (E_INBOX_UNREACHABLE), or the
+     *  script cannot keep a file (E_INBOX_DRIVE). Reaches Google. */
+    reportInboxConnect: (url: string) => invoke<InboxStatus>('wizard_report_inbox_connect', { url }),
+    /** Forget the inbox address (refused while a test phone is on). */
+    reportInboxDisconnect: () => invoke<void>('wizard_report_inbox_disconnect', {}),
+    /** Get new reports: pull, join, open, keep, then delete at the inbox. */
+    reportInboxFetch: () => invoke<FetchResult>('wizard_report_inbox_fetch', {}),
+    /** The reports kept on this phone, newest first. Local. */
+    reportInboxList: () => invoke<InboxItem[]>('wizard_report_inbox_list', {}),
+    /** One kept report's JSON (UNTRUSTED). Local. */
+    reportInboxGet: (id: string) => invoke<string>('wizard_report_inbox_get', { id }),
+    /** Delete one kept report from this phone. */
+    reportInboxDelete: (id: string) => invoke<void>('wizard_report_inbox_delete', { id }),
+    /** Open a report pasted as text (a tester's "Copy a report"). */
+    reportOpenText: (text: string) => invoke<string>('wizard_report_open_text', { text }),
+    /** Each person's test-phone state (newest entry per relay and person). */
+    fieldTestTesters: () => invoke<Tester[]>('wizard_fieldtest_testers', {}),
+    /** A person's "Test phone" switch: signs the relay again with (or
+     *  without) their slot; off also revokes it at the inbox. Reaches the
+     *  relay. */
+    fieldTestTesterSet: (operator_id: number, recipient: string, on: boolean) =>
+        invoke<TesterSet>('wizard_fieldtest_tester_set', { operatorId: operator_id, recipient, on }),
     /** NAME-HELLO. Turn the site name in the hello on or off and sign
      *  the relay's pack again; people get it with their next update. The
      *  switch goes back when the signature fails. Reaches the relay. */

@@ -458,6 +458,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			}
 			a.saveUpdateSecret(r.RouteID, r.UpdateSecret)
 			a.saveUpdateCarriers(r.RouteID, r.UpdateCarriers)
+			a.saveFieldTestMember(r.RouteID, r.FieldTestMember, r.EngineConfig)
 		} else {
 			// No commitment: no standby either. Removed before the
 			// commitment, for the same reason as above.
@@ -468,6 +469,7 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(RouteEndpointSignedAtKey(r.RouteID))
 			_ = a.S.DeleteSecret(bundle.UpdateSecretStoreKey(r.RouteID))
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
+			_ = a.S.DeleteSecret(bundle.FieldTestMemberStoreKey(r.RouteID))
 		}
 	}
 	a.replaceCard(p)
@@ -634,6 +636,45 @@ func (a *StoreAdapter) saveUpdateCarriers(routeID string, raw []byte) {
 		return
 	}
 	_ = a.S.PutSecret(bundle.UpdateCarriersStoreKey(routeID), canon)
+}
+
+// saveFieldTestMember keeps the tester member of the file a route came
+// in (bundle.FieldTestMemberStoreKey; specs/field-test-v1.md §1.2) in
+// secrets_kv beside its commitment. It holds the report inbox URL and
+// the upload token: never on the route row, never logged, never copied
+// by a share, delegate or export path.
+//
+// THE RULES. A valid member replaces what is held when what is held is
+// absent or unusable, fails the gate on the row being saved
+// (engineConfig, bundle.FieldTestGateFromEngineConfig; §1.1 rule 5), or
+// has an `until` on or before the new one's (so re-importing an OLD
+// tester file cannot swap a current member for a revoked slot). A save
+// without one (a refresh carries only the signed skeleton; an older
+// file or the Everyone file has none; a malformed one is absent) keeps
+// what is held. A failure here does NOT fail the import.
+func (a *StoreAdapter) saveFieldTestMember(routeID string, raw []byte, engineConfig string) {
+	if len(raw) == 0 {
+		return
+	}
+	m, err := bundle.ParseFieldTestMemberJSON(raw)
+	if err != nil {
+		return
+	}
+	canon, err := bundle.MarshalFieldTestMember(*m)
+	if err != nil {
+		return
+	}
+	key := bundle.FieldTestMemberStoreKey(routeID)
+	if heldRaw, err := a.S.GetSecret(key); err == nil && len(heldRaw) > 0 {
+		if held, err := bundle.ParseFieldTestMemberJSON(heldRaw); err == nil {
+			gate, _ := bundle.FieldTestGateFromEngineConfig(engineConfig)
+			// Dates are canonical YYYY-MM-DD, so they order as strings.
+			if held.Matches(gate) && held.Until > m.Until {
+				return
+			}
+		}
+	}
+	_ = a.S.PutSecret(key, canon)
 }
 
 // forgetStandby removes the route's stored `_standby`

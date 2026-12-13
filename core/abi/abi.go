@@ -218,6 +218,14 @@ type Core struct {
 	// connected route has gone dead (relaypack_recover.go). Its control
 	// fields are guarded by mu; its own lock for the readers.
 	recover recoverState
+	// ftOrigin: the origin word (specs/field-test-v1.md §3.3 Pass) the
+	// next autoPassLocked records, set by its caller just before the
+	// call ("" = derived from the call's arguments). Guarded by mu.
+	ftOrigin string
+	// ftDerived: the verdict the pass in flight came to when it returns
+	// looking_for_address instead (field-test Pass.derived), read and
+	// cleared by its end hook. Guarded by mu.
+	ftDerived string
 	// shuttingDown: Shutdown has taken this core. Nothing starts an
 	// engine instance after it is set. Guarded by mu.
 	shuttingDown bool
@@ -398,6 +406,7 @@ func Init(stateDir, logLevel string) error {
 	// Atomic publish. Every other engine function reads loadedCore();
 	// before this point they observe nil (clean Java Exception via
 	// mustCore), after this point they see a fully populated Core.
+	modeLifelineStrict.Store(core.mode == "lifeline-strict")
 	globalCorePtr.Store(core)
 
 	// Phase 2A-Polish: bump the budget engine's session epoch. This
@@ -438,6 +447,9 @@ func Init(stateDir, logLevel string) error {
 	// writing — disconnected, or seized — keeps its last 72 hours
 	// forever. See routestore.PruneLocalHistory.
 	_ = s.PruneLocalHistory(nowUTC())
+	// Test mode (specs/field-test-v1.md §1.5): evaluated now; a release
+	// build (nofieldtest) deletes what a field-test build left instead.
+	core.fieldTestInit()
 	return nil
 }
 
@@ -452,6 +464,9 @@ func Shutdown() error {
 	// A proof in flight and the liveness loop both hold the driver;
 	// let go of them before it is stopped.
 	c.check.abandon()
+	// Test mode first (specs/field-test-v1.md §5.1): the uploader is
+	// stopped and the rings flushed while the store is still open.
+	c.fieldTestShutdown()
 	// Under the lock, so a connect that holds it between two candidates
 	// of an automatic pass (or on its way back to a route) has either
 	// not begun its next instance — and will not: shuttingDown — or has
@@ -567,7 +582,14 @@ func SetRoute(routeID string) error {
 	st, _, running := c.check.snapshot()
 	prevCarrying := prev != "" && prev != routeID && running && (st == RouteCheckOK || st == RouteCheckDegraded)
 
-	out := c.connectPinnedLocked(routeID)
+	// Test mode (specs/field-test-v1.md §3.3): a route picked by hand is
+	// recorded as a pass of origin `route`, by a hook that copies what
+	// it needs and returns at once.
+	ftMark := c.fieldTestPassBegin("route")
+	var out connectOutcome
+	var back *connectOutcome
+	defer func() { c.fieldTestRouteSet(ftMark, routeID, out, prev, back) }()
+	out = c.connectPinnedLocked(routeID)
 	if (out.result == AutoResultNotCarrying || out.result == AutoResultStartFailed) && prevCarrying {
 		// The end-to-end rig's finding SW-1: the person was connected,
 		// switched, and the new route carries nothing. The switch has
@@ -576,8 +598,9 @@ func SetRoute(routeID string) error {
 		// moment ago is started and checked again rather than leaving
 		// them with nothing. `switch_back` in the diagnostics says so.
 		sb := SwitchBack{FailedRoute: routeID, FailedFamily: out.family, Category: string(out.category), RestoredRoute: prev}
-		back := c.connectRouteLocked(prev, connectOpts{restore: true})
-		switch back.result {
+		b := c.connectRouteLocked(prev, connectOpts{restore: true})
+		back = &b
+		switch b.result {
 		case AutoResultCancelled:
 			// Somebody else took the engine meanwhile; the state is
 			// theirs.
@@ -904,6 +927,7 @@ func setMode(mode string, userTriggered bool) error {
 	c := mustCore()
 	c.mu.Lock()
 	c.mode = mode
+	modeLifelineStrict.Store(mode == "lifeline-strict")
 	if mode == "lifeline-strict" && c.lifelineStrictSince.IsZero() {
 		c.lifelineStrictSince = nowUTC().Truncate(time.Hour)
 	}
@@ -940,6 +964,11 @@ func setMode(mode string, userTriggered bool) error {
 	}
 	return nil
 }
+
+// modeLifelineStrict mirrors c.mode == "lifeline-strict" for readers
+// that must not wait for Core.mu (the field-test uploader's dialer rule,
+// specs/field-test-v1.md §5.2).
+var modeLifelineStrict atomic.Bool
 
 // Mode returns the current mode (helper for tests/CLI).
 func Mode() string {
@@ -980,6 +1009,9 @@ func ImportSBP(path string) (string, error) {
 // restart), or the file of a pack held by another card, for "Replace"
 // (pendingReplace). Every lane that imports a file's bytes calls it.
 func (c *Core) notePending(v importer.Verdict, body []byte) {
+	// Every import may bring or drop a tester member or a gate
+	// (specs/field-test-v1.md §1.5).
+	c.fieldTestReevaluate("import")
 	switch {
 	case v.Kind == importer.VerdictTrustPromptNeeded:
 		c.mu.Lock()
@@ -1059,6 +1091,7 @@ func ResolveTrustPrompt(fingerprint string, decision int) (string, error) {
 	v, err := importer.AcceptTrustPrompt(dec, pending.body, c.adapter,
 		publisher.DefaultWordlists(), nowUTC())
 	_ = c.deletePendingPrompt(fingerprint)
+	c.fieldTestReevaluate("trust")
 	out, _ := json.Marshal(v)
 	return string(out), err
 }
@@ -1196,6 +1229,10 @@ func ExportDiagnostics() (string, error) {
 		// {state, trigger, packs, outcome, bucket}. From memory only;
 		// always present. See relaypack_recover.go.
 		"relay_recovery": c.recover.block(),
+		// `field_test`: test mode (specs/field-test-v1.md §11.1) —
+		// {compiled, on, until, queued}. A release build says
+		// compiled false, on false.
+		"field_test": fieldTestDiagnosticsBlock(),
 		// `survey`: the check of the other routes beside the tunnel
 		// (survey.go) — {state, trigger, checking, total, done, seq,
 		// stop_reason, results}. state is "idle", "waiting", "checking",

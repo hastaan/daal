@@ -56,6 +56,7 @@ import (
 	"syscall"
 	"time"
 
+	"daal/bundle-go/bundle"
 	"daal/bundle-go/fountain"
 	"daal/bundle-go/phase"
 	"daal/bundle-go/relaypackvalidate"
@@ -165,6 +166,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runReportKeygen(ctx, rest, stdout, stderr)
 	case "report-open":
 		return runReportOpen(ctx, rest, os.Stdin, stdout, stderr)
+	// The report inbox (specs/field-test-v1.md §7.5, cli_reportdrop.go).
+	case "report-drop-keygen":
+		return runReportDropKeygen(ctx, rest, stdout, stderr)
+	case "report-drop-script":
+		return runReportDropScript(ctx, rest, stdout, stderr)
+	case "report-drop-slot":
+		return runReportDropSlot(ctx, rest, stdout, stderr)
+	case "reports-pull":
+		return runReportsPull(ctx, rest, stdout, stderr)
 	// Optional add-ons (cli_addons.go): registered once here, each in
 	// its own file. Exit 8 = not built yet.
 	case "standby":
@@ -372,8 +382,15 @@ Subcommands:
                 --out (64 hex, 0600), the daal1 report address to stdout
                 (--out - prints the key in the JSON instead, for the app).
                 Sign the Test relay's pack with bind-and-sign --report-to.
-  report-open   Decrypt and validate one sealed network-test report (--in,
-                key from --key or stdin); JSON to stdout, --findings for lines.
+  report-open   Decrypt and validate one sealed report (--in, key from --key or
+                stdin): a network-test report or a field-test bundle; JSON to
+                stdout, --findings for lines. --armored: --in is pasted text.
+  report-drop-keygen  The report inbox's drop key (--out - prints it).
+  report-drop-script  The inbox script (Drop.gs) with the drop key, to paste.
+  report-drop-slot    A tester's slot and upload token; --revoke/--unrevoke a
+                      slot at the inbox (--url).
+  reports-pull  The inbox (--url, --drop-key-file): --ping, --selftest, fetch
+                the stored parts (--out-dir), delete them (--ack-ids-file).
   pack-look     Fetch a download address once, as a phone does, and print the
                 SHA-256 and size of the file there, or why there is none.
                 The address is never printed. Exit 0 whenever it was judged.
@@ -2980,6 +2997,9 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	progressJSON := fs.Bool("progress-json", false, "emit one JSON line per step on stderr")
 	reportTo := fs.String("report-to", "",
 		"network-test report address (daal1…, from report-keygen): marks this relay as the Test relay; written into every route as _report_to")
+	// specs/field-test-v1.md §1.3, §7.7: the testers' DAILY relay.
+	fieldTestGateFile := fs.String("field-test-gate-file", "",
+		"the field-test gate (a 0600 JSON file: until, report_to, drop_ref, 16 slots); written into every route as _field_test. Never with --report-to")
 	// Add-on 2, the way in through Cloudflare: one more route, committed
 	// by _cdn_endpoint. Needs --phase V1.6 or later.
 	cdnFront := fs.String("cdn-front", "", "the FrontRecord JSON cdn-provision printed; adds the way in through Cloudflare as one more route (needs --phase V1.6+)")
@@ -3001,6 +3021,19 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		"--output":          *outFile,
 	}); err != nil {
 		return 2
+	}
+	var fieldTestGate *bundle.FieldTestGate
+	if *fieldTestGateFile != "" {
+		if strings.TrimSpace(*reportTo) != "" {
+			fmt.Fprintf(stderr, "bind-and-sign: %v\n", relaypack.ErrFieldTestGateWithReportTo)
+			return 2
+		}
+		g, err := readFieldTestGateFile(*fieldTestGateFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "bind-and-sign: --field-test-gate-file: %v\n", err)
+			return 2
+		}
+		fieldTestGate = g
 	}
 	if *freshnessURLRetired != "" {
 		fmt.Fprintln(stderr, "bind-and-sign: --freshness-url is retired.")
@@ -3066,6 +3099,12 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	now := time.Now().UTC()
 	if *nowUnix > 0 {
 		now = time.Unix(*nowUnix, 0).UTC()
+	}
+	if fieldTestGate != nil {
+		if err := relaypack.CheckFieldTestGate(fieldTestGate, now); err != nil {
+			fmt.Fprintf(stderr, "bind-and-sign: --field-test-gate-file: %v\n", err)
+			return 2
+		}
 	}
 
 	var endpoint *relaypack.EndpointMaterial
@@ -3183,6 +3222,7 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		RevocationURL:        *revocationURL,
 		RevocationPubHex:     *revocationPubHex,
 		ReportTo:             *reportTo,
+		FieldTestGate:        fieldTestGate,
 		HelloName:            helloName,
 	})
 	if err != nil {
@@ -3237,6 +3277,9 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		// identity and the record disagreed (the relay's word was
 		// signed).
 		"identity_warnings": identityWarnings,
+		// Whether every route carries the field-test gate; never its
+		// slots.
+		"field_test_gate": fieldTestGate != nil,
 	}
 	body, err := json.MarshalIndent(summary, "", "  ")
 	if err != nil {

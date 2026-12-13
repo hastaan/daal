@@ -3825,6 +3825,19 @@ pub fn sign_relaypack_with(
     // Network test: a relay with a live report key is the Test relay,
     // and every route of its pack carries the address (`_report_to`).
     let report_to = crate::report_key::report_to_for_signing(ctx, operator_id)?;
+    // Field test (specs/field-test-v1.md §1.3, §1.4): a relay with an
+    // active test phone carries the gate on EVERY signature, whatever
+    // caused it — a signature without it would turn every tester off.
+    // A 0600 temp file, removed when `field_test_gate` drops.
+    let field_test_gate = match crate::fieldtest_testers::gate_for_signing(ctx, operator_id) {
+        Ok(g) => g,
+        Err(e) => {
+            if let Some(p) = identity_path.as_ref() {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e);
+        }
+    };
 
     let active_subkey = ctx.db.active_subkey(operator_id)?;
     let subkey_cert_path = active_subkey
@@ -3881,10 +3894,12 @@ pub fn sign_relaypack_with(
                 relay_identity_path: identity_path.as_deref(),
                 report_to: report_to.as_deref(),
                 hello_name: hello_name.as_deref(),
+                field_test_gate_path: field_test_gate.as_ref().map(|g| g.path()),
             },
             priv_buf.as_slice(),
             on_progress,
         );
+    drop(field_test_gate);
     // Wipe priv-buf and the staged files immediately — on the failure
     // path too.
     priv_buf.zeroize();
@@ -3899,6 +3914,14 @@ pub fn sign_relaypack_with(
             return coded(
                 E_DEPLOY_TOO_OLD,
                 "the setup helper bundled with this app cannot sign a test relay",
+            );
+        }
+        // A helper from before the field test cannot carry the gate;
+        // signing without it would turn the relay's test phones off.
+        if crate::cli_bridge::flag_not_defined(&e, "field-test-gate-file") {
+            return coded(
+                E_DEPLOY_TOO_OLD,
+                "the setup helper bundled with this app cannot sign a relay with test phones",
             );
         }
         // Likewise a helper from before the hello switch. Signing the

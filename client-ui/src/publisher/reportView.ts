@@ -8,6 +8,8 @@
 // whitelist, and treats the one free-text field (`notes`) as text.
 
 import { abortKey } from '../lib/netTest';
+import { flatten, shownValue, testBlocks } from './fieldTestView';
+import type { Block, Row } from './fieldTestView';
 
 export interface ReportProbe {
     id: string;
@@ -16,12 +18,21 @@ export interface ReportProbe {
     variant: string;
     result: string;
     phase: string;
+    /** Every signal behind the result (`name`, value), dot-free. */
+    signals: [string, string][];
 }
 
 export interface ReportFinding {
     question: string;
+    /** Which variant of the question (one row each); '' for none. */
+    variant: string;
     answer: 'yes' | 'no' | 'unclear';
     basis: string[];
+}
+
+export interface ReportFailure {
+    category: string;
+    count: number;
 }
 
 export interface ReportView {
@@ -37,6 +48,18 @@ export interface ReportView {
     shortCircuit: boolean;
     probes: ReportProbe[];
     findings: ReportFinding[];
+    /** The v1 failure tally. */
+    failures: ReportFailure[];
+    /** First 8 hex of the relay pack id the test ran against. */
+    relayRef: string;
+    /** The field-test block (§3.9), when the report carries one. */
+    test: Block[];
+    /** Every other closed field of the report, as rows under the
+     *  dot-free rule: `net.*` (validated, metered, ipv6_global,
+     *  private_dns, resolver_class), `app.*`, `run.*`, `country_hint`,
+     *  `carrier_class`, `platform` (Repair 1, UI-4: nothing of the
+     *  report is left out). */
+    context: Row[];
     notes: string;
 }
 
@@ -151,13 +174,20 @@ export function parseReport(raw: string): ReportView | null {
         if (!q) continue;
         const id = tok(q.id);
         if (!/^[ABC]\d{1,2}$/.test(id)) continue;
+        const sig = obj(q.signals) ?? {};
+        const signals: [string, string][] = [];
+        for (const [k, x] of Object.entries(sig)) {
+            if (!CODE.test(k)) continue;
+            signals.push([k, shownValue(`probe.probes[].signals.${k}`, x)]);
+        }
         probes.push({
             id,
             name: tok(q.name),
-            role: tok(q.target_role),
+            role: code(q.target_role),
             variant: code(q.variant),
             result: tok(q.result),
             phase: code(q.phase),
+            signals,
         });
     }
     const findings: ReportFinding[] = [];
@@ -168,7 +198,14 @@ export function parseReport(raw: string): ReportView | null {
         const answer = q.answer === 'yes' || q.answer === 'no' ? q.answer : 'unclear';
         if (!QUESTION_SET.has(question)) continue;
         const basis = Array.isArray(q.basis) ? (q.basis as unknown[]).map(tok).filter((b) => b !== '') : [];
-        findings.push({ question, answer, basis });
+        findings.push({ question, variant: code(q.variant), answer, basis });
+    }
+    const failures: ReportFailure[] = [];
+    for (const f of Array.isArray(o.failures) ? (o.failures as unknown[]) : []) {
+        const q = obj(f);
+        const category = q ? code(q.category) : '';
+        if (!q || category === '') continue;
+        failures.push({ category, count: typeof q.count_bucket === 'number' ? q.count_bucket : 0 });
     }
     const label = tok(o.network_label);
     const kind = tok(net.kind);
@@ -188,6 +225,17 @@ export function parseReport(raw: string): ReportView | null {
         shortCircuit: run.short_circuit === true,
         probes,
         findings,
+        failures,
+        relayRef: typeof o.relay_ref === 'string' && /^[0-9a-f]{8}$/.test(o.relay_ref) ? o.relay_ref : '',
+        test: testBlocks(o.test),
+        context: [
+            ...['platform', 'country_hint', 'carrier_class', 'network_label']
+                .filter((k) => o[k] !== undefined)
+                .map((k) => ({ k, v: shownValue(`probe.${k}`, o[k]) })),
+            ...(obj(o.net) ? flatten(o.net, 'probe.net', 'net') : []),
+            ...(obj(o.app) ? flatten(o.app, 'probe.app', 'app') : []),
+            ...(obj(o.run) ? flatten(o.run, 'probe.run', 'run') : []),
+        ],
         notes: typeof o.notes === 'string' ? o.notes.slice(0, 500) : '',
     };
 }
@@ -228,7 +276,7 @@ const BAD_WHEN_YES = new Set([
 
 /** good / bad / none for a finding: "yes" is good news except for the
  *  questions that ask about interference. */
-export function findingTone(f: ReportFinding): 'good' | 'bad' | 'none' {
+export function findingTone(f: Pick<ReportFinding, 'question' | 'answer'> & Partial<ReportFinding>): 'good' | 'bad' | 'none' {
     if (f.answer === 'unclear') return 'none';
     const yesIsGood = !BAD_WHEN_YES.has(f.question);
     return (f.answer === 'yes') === yesIsGood ? 'good' : 'bad';
@@ -278,6 +326,7 @@ export function reportText(t: (k: string) => string, r: ReportView): string {
         .filter((x) => x !== '')
         .join(' · ');
     lines.push(`${t('netTest.report.network')}: ${where}`);
+    if (r.relayRef) lines.push(`relay_ref: ${r.relayRef}`);
     if (r.hour) lines.push(`${t('netTest.report.when')}: ${r.hour.replace('T', ' ').replace(':00Z', ':00 UTC')}`);
     const why = abortKey(r.abortReason, r.complete);
     lines.push(
@@ -288,8 +337,13 @@ export function reportText(t: (k: string) => string, r: ReportView): string {
         lines.push('');
         lines.push(t('netTest.report.findings'));
         for (const f of r.findings) {
-            lines.push(`- ${t(questionKey(f.question))}: ${t(answerKey(f.answer))} [${f.question}=${f.answer}; ${f.basis.join(',')}]`);
+            const v = f.variant ? ` (${f.variant})` : '';
+            lines.push(`- ${t(questionKey(f.question))}${v}: ${t(answerKey(f.answer))} [${f.question}${v}=${f.answer}; ${f.basis.join(',')}]`);
         }
+    }
+    if (r.failures.length > 0) {
+        lines.push('');
+        lines.push(`failures: ${r.failures.map((f) => `${f.category}=${f.count}`).join(', ')}`);
     }
     for (const st of STAGES) {
         const ps = r.probes.filter((p) => stageOf(p) === st);
@@ -298,7 +352,20 @@ export function reportText(t: (k: string) => string, r: ReportView): string {
         lines.push(t(`netTest.stage.${st}`));
         for (const p of ps) {
             const v = p.variant ? ` (${p.variant})` : '';
-            lines.push(`- ${p.id} ${t(probeKey(p.name))}${v}: ${t(resultKey(p.result))} [${p.name}=${p.result}${p.phase ? `/${p.phase}` : ''}]`);
+            const role = p.role ? ` @${p.role}` : '';
+            const sig = p.signals.length ? ` {${p.signals.map(([k, x]) => `${k}=${x}`).join(', ')}}` : '';
+            lines.push(`- ${p.id} ${t(probeKey(p.name))}${v}: ${t(resultKey(p.result))} [${p.name}=${p.result}${p.phase ? `/${p.phase}` : ''}]${role}${sig}`);
+        }
+    }
+    if (r.context.length > 0) {
+        lines.push('');
+        for (const row of r.context) lines.push(`${row.k}: ${row.v}`);
+    }
+    if (r.test.length > 0) {
+        lines.push('');
+        for (const b of r.test) {
+            lines.push(b.head);
+            for (const row of b.rows) lines.push(`  ${row.k}: ${row.v}`);
         }
     }
     if (r.notes.trim() !== '') {

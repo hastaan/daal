@@ -98,6 +98,11 @@ vet_all() {
   # libdaalcore.so). Until 2026-12 no gate vetted it, and a test file that
   # did not compile under it hid every other finding there.
   (cd core && CGO_ENABLED=1 go vet -tags cshared ./... ) || rc=1
+  # `nofieldtest` is the tag every SHIPPED engine is built with
+  # (specs/field-test-v1.md §9): the field-test code and the tests that
+  # use it drop out, and the release build must still compile and vet.
+  (cd core && go vet -tags nofieldtest ./... ) || rc=1
+  (cd core && CGO_ENABLED=1 go vet -tags cshared,nofieldtest ./... ) || rc=1
   return $rc
 }
 step "go vet (all modules)" vet_all
@@ -157,7 +162,12 @@ gate() {
   printf '\033[31m  ✗ %s is missing or not executable: this gate did not run\033[0m\n' "$g"
   fail=1
 }
-for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh tools/check-tokens.sh tools/check-phase.sh tools/check-deploy-so-manifest.sh tools/check-engine-so-manifest.sh tools/check-vendored-crates.sh; do
+#
+# check-fieldtest-redaction builds every field-test report bundle a real
+# engine in test mode makes (specs/field-test-v1.md §13 L9), from a store
+# holding every secret and relay address a phone can hold, and fails if
+# any of them, or any address but the tester's own, comes out.
+for g in tools/check-hardcoded-strings.sh tools/check-diagnostics-redaction.sh tools/check-fieldtest-redaction.sh tools/check-tokens.sh tools/check-phase.sh tools/check-deploy-so-manifest.sh tools/check-engine-so-manifest.sh tools/check-vendored-crates.sh; do
   gate "$g"
 done
 gate tools/check-plumbing.mjs

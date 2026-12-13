@@ -11,16 +11,18 @@
 // `__APP_VERSION__` and `__APP_COMMIT__`. The commit is the
 // `DAAL_BUILD_COMMIT` the APK script exports (with "-dirty" when the
 // tree had changes, then "-test" when it was built from candidate word
-// lists), else `git rev-parse --short=7 HEAD`, else empty.
+// lists), then "-ft" for a field-test build (specs/field-test-v1.md §9),
+// else `git rev-parse --short=7 HEAD`, else empty.
 // A build whose config does not define it shows the version alone.
 
 /** The commit id, or '' when the build did not say. Only short hex,
  *  optionally with "-dirty", then optionally "-test" (a build from
- *  candidate word lists): anything else is not shown. */
+ *  candidate word lists), then optionally "-ft" (a field-test build):
+ *  anything else is not shown. */
 export function cleanCommit(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     const v = raw.trim();
-    return /^[0-9a-f]{7,12}(-dirty)?(-test)?$/.test(v) ? v : '';
+    return /^[0-9a-f]{7,12}(-dirty)?(-test)?(-ft)?$/.test(v) ? v : '';
 }
 
 /** "0.3.0 (676b630)", or "0.3.0" when no commit is known. */

@@ -328,6 +328,49 @@ The report is sealed to the `_report_to` of the route the test proves
 (the REALITY/443 route), and the test's alt-port and UDP routes come only
 from that route's pack.
 
+### `_field_test` key (additive, no `spec_version` bump)
+
+Added 2026-12-13 (wave 13; `specs/field-test-v1.md` §1.3). A route's
+`family_specific_config` MAY carry the signed **field-test gate**:
+
+```jsonc
+"_field_test": {"v": 1, "until": "2027-02-10", "report_to": "daal1…",
+                "drop_ref": "<32 hex>", "slots": ["<32 hex>", … 16 entries]}
+```
+
+- `until`: `YYYY-MM-DD`, at most 60 days after the manifest's
+  `created_at` date (the binder refuses beyond; the engine refuses a gate
+  past `date(signed_at) + 60 days`).
+- `report_to`: the publisher's FIELD-TEST report address (a `daal1…`
+  address in canonical lowercase form).
+- `drop_ref`: `hex(SHA-256("daal-fieldtest-drop\n" + inbox_url))[0:32]`.
+- `slots`: EXACTLY 16 distinct lowercase 32-hex entries, sorted: the
+  `hex(SHA-256("daal-fieldtest-slot\n" + slot))[0:32]` of every active
+  tester on this relay, the rest random decoys, so the skeleton does not
+  say how many testers there are.
+- Strict: exactly these five members, `v` = 1. Parser
+  `bundle.ParseFieldTestGateJSON`; from a row,
+  `bundle.FieldTestGateFromEngineConfig`. A malformed gate is treated as
+  absent (test mode stays off).
+
+It holds no address, key or secret: a public report address and hashes.
+The inbox URL, the slot and its upload token travel only in the
+per-recipient tester member (`fieldtest/member.json` inside a person's
+`.sbpx`; `bundle.FieldTestMemberPath`), never in the manifest. So the gate
+is in `bundle.EngineFamilyConfigKeys` and sits on the route's row; the
+member is kept in `secrets_kv` (`fieldtest-member:<route id>`) and removed
+with the route (`routestore.PerRouteSecretKeys`). Test mode needs both,
+and a field-test build (`specs/field-test-v1.md` §1.1, §9).
+
+The gate is on the testers' DAILY relay; `_report_to` is on the separate
+Test relay. The binder refuses `--field-test-gate-file` together with
+`--report-to` on one bind.
+
+**Compatibility.** As for every sibling member: builds that predate it
+ignore it; the frozen old rules keep their own allowlist and import a
+gated pack exactly as an ungated one
+(`bundle/go/importer/fieldtest_member_test.go`).
+
 ### `_cover_names` key (additive, no `spec_version` bump)
 
 A route's `family_specific_config` MAY carry the signed list of OTHER

@@ -8,15 +8,17 @@ Surface MAY grow (new functions); existing function signatures and
 semantics MAY NOT change. Per V0.4 / V1.1, ABI stability is a
 contract.
 
-Current surface count: **72 release symbols** (61 verified 2026-11-19
+Current surface count: **75 release symbols** (61 verified 2026-11-19
 with `nm` against a library built from the tree; `engine_network_facts`
 added the same day, `engine_relaypack_refresh`, the five
 `engine_field_probe_*`, `engine_survey_routes` and `engine_standby_key`
 on 2026-11-20, `engine_set_link_resolvers` on 2026-11-22, `engine_set_auto_scope`
-on 2026-11-23 (72 verified with `nm` the same day) — see
+on 2026-11-23 (72 verified with `nm` the same day), the three
+`engine_fieldtest_*` on 2026-12-13 (75 verified with `nm` against a
+`nofieldtest` library the same day) — see
 the ABI ledger at the end of this document, which is the authoritative
 count). The source
-tree carries **75** `//export engine_*` declarations; the extra three
+tree carries **78** `//export engine_*` declarations; the extra three
 are `//go:build cshared && soak` and are never present in a release
 build.
 
@@ -1561,6 +1563,15 @@ addition — the release ABI count remains at **37**.
 
 ## Privacy invariants (CC.6)
 
+**Test-mode-only exception (2026-12-13, `specs/field-test-v1.md`).** An
+engine built WITHOUT the `nofieldtest` tag (explicit opt-in,
+`DAAL_FIELD_TEST=1`; never a release build) on a phone whose test mode is
+on uploads sealed field-test reports to the publisher's Apps Script
+report inbox (through the tunnel, or directly only where
+`refresh.TunnelRequired()` is false or inside the C0 recovery window) and
+keeps millisecond times inside its encrypted rings. Its ABI outputs stay
+hour-bucketed. Release builds keep every invariant below as written.
+
 - No function in this surface initiates an outbound network call to a project-controlled endpoint.
   - **Phase 1D exception:** `engine_bootstrap_refresh` is the first ABI function that DOES open an outbound TCP+TLS connection. The endpoints it may contact are exhaustively enumerated by the embedded, project-root-signed pointer set. There is no telemetry beam, no User-Agent, no cookies, no referrer; only the directory body is read.
   - 2026-12-05, wave 1: the pointer layer is retired. engine_bootstrap_refresh dials nothing and answers {"reason":"retired"}.
@@ -1584,6 +1595,27 @@ Engine version bumps to `daal-core 0.9.0+v3-share`. ABI is append-only; the exis
 
 ---
 
+## Field-test surface (2026-12-13 — 3 added functions, release 72→75)
+
+Test mode on a TEST phone (`specs/field-test-v1.md`, the contract; §11.1
+there is authoritative for the shapes). The three exports live in
+`core/abi/fieldtest_export.go` (plain `cshared`) and exist in BOTH
+builds; a release build (`nofieldtest`, the default) carries no recorder,
+no uploader and no `fieldtest` code, and its answers are fixed.
+
+| symbol | signature | answer |
+|---|---|---|
+| `engine_fieldtest_status` | `int (void *out, int out_len)` | `{"compiled","on","until","queued","sent","last_sent","last_try","build"}` (`build` = the field-test sentinel); release: `{"compiled":false,"on":false}`. `copyOut`; -1 not initialised. |
+| `engine_fieldtest_event` | `int (const char *json)` | one host event (≤ 4 KiB): 0 recorded, 1 ignored (test mode off / not compiled), -1 malformed, unknown kind or not initialised. Parses, hands over, returns: never waits on the store or the network. |
+| `engine_fieldtest_report` | `int (const char *trigger, void *out, int out_len)` | trigger `"person"` only: `{"queued","armor","chunks"}` or `{"refused":"off"\|"busy"\|"too_large"\|"error"}`. Never truncates: -2 (nothing written) when `len ≥ out_len` or `out` is null; the armor stays cached 2 minutes, so the retry returns the same armor without queuing again. -1 not initialised or another trigger. |
+
+`engine_export_diagnostics` gains (JSON-additive) `"field_test":
+{"compiled": bool, "on": bool, "until": "YYYY-MM-DD"|"", "queued": int}`,
+present in both builds. `secretHandlingCalls` gains
+`engine_standby_key`, `engine_fieldtest_event` and
+`engine_fieldtest_report`: their error text is never kept.
+`engine_version` is unchanged; hosts look the symbols up lazily.
+
 ## ABI ledger — reconciliation pass, 2026-08-17
 
 This section exists because six documents in this repo carried six
@@ -1597,7 +1629,12 @@ nm -D --defined-only build/libdaalcore.so | awk '{print $3}' | grep -c '^engine_
 grep -rh '^//export engine_' core/ | wc -l
 ```
 
-**Release surface: 72.  Source surface: 75.** (2026-11-23:
+**Release surface: 75.  Source surface: 78.** (2026-12-13:
+`engine_fieldtest_status`, `engine_fieldtest_event` and
+`engine_fieldtest_report` added (the field-test report system,
+`specs/field-test-v1.md` §11.1; present in BOTH builds, inert under
+`nofieldtest`), 72 / 75 → 75 / 78, the release count verified with `nm`
+against a `cshared,nofieldtest` library built from the tree. 2026-11-23:
 `engine_set_auto_scope` added ("Connect with this file" chooses
 automatically among one file's routes), 71 / 74 → 72 / 75, the release
 count verified with `nm` against a library built from the tree.
@@ -1690,7 +1727,8 @@ of 2026-11-19; `engine_connect_auto` made it 61 and
 `engine_network_facts` 62 the same day, and only
 `daal` `EXPECTED_ABI` and this document were updated with them; the last three are dated history and keep the number
 they were written with). On 2026-11-20 (70, after `engine_standby_key`), on 2026-11-22 (71, after
-`engine_set_link_resolvers`) and on 2026-11-23 (72, after `engine_set_auto_scope`) the live
+`engine_set_link_resolvers`), on 2026-11-23 (72, after `engine_set_auto_scope`) and on
+2026-12-13 (75, after the three `engine_fieldtest_*`; `EXPECTED_ABI` is L9's) the live
 ones were brought up together: `daal` `EXPECTED_ABI`, `specs/frp-track-v1.md`,
 `development-phases/README.md`, `docs/build-and-release.md` and the unreleased
 section of `CHANGELOG.md`:

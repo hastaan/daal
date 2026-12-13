@@ -98,6 +98,10 @@ export function TestRelaySheet({ t, operatorId, onClose, onOpenReport, onChanged
                 // People came onto the relay since the sheet looked.
                 setConfirming(true);
                 void api.status(operatorId).then(setStatus).catch(() => undefined);
+            } else if (errText(e).startsWith('E_TEST_RELAY_HAS_TESTERS')) {
+                // Field test: this relay carries test phones; the test
+                // relay must be another one (specs/field-test-v1.md §1.4).
+                setFailure({ message: t('pub.ft.err.has_testers'), detail: errText(e) });
             } else {
                 setFailure(explainFailure(t, e));
             }

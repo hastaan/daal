@@ -117,6 +117,20 @@ func RewriteProfilesForRecipientWithSecret(sbp []byte, params ClientConnParams, 
 // seals the archive to the person. carriers nil: no member. Either way
 // any member of that name already in the INPUT is dropped.
 func RewriteProfilesForRecipientWithMembers(sbp []byte, params ClientConnParams, secret *bundle.UpdateSecret, carriers *bundle.UpdateCarriers) ([]byte, []SkippedRoute, error) {
+	return RewriteProfilesForRecipientWithFieldTest(sbp, params, secret, carriers, nil)
+}
+
+// RewriteProfilesForRecipientWithFieldTest is RewriteProfilesForRecipientWithMembers
+// that also writes a tester member (specs/field-test-v1.md §1.2, §7.7)
+// as bundle.FieldTestMemberPath: the field-test report address, the
+// inbox URL, the tester's slot and its upload token. Like the secret it
+// sits outside the signed manifest, in the per-recipient half, and only
+// a PERSON's file carries one (the caller seals the archive to them;
+// users-pack-sbp refuses it for the Everyone file). member nil: no
+// member. Either way any member of that name already in the INPUT is
+// dropped first, so a member never rides from one file into another —
+// through every wrapper above, the Everyone file's included.
+func RewriteProfilesForRecipientWithFieldTest(sbp []byte, params ClientConnParams, secret *bundle.UpdateSecret, carriers *bundle.UpdateCarriers, member *bundle.FieldTestMember) ([]byte, []SkippedRoute, error) {
 	b, err := bundle.ParseSBP(bytes.NewReader(sbp), int64(len(sbp)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("rewrite: parse sbp: %w", err)
@@ -131,6 +145,15 @@ func RewriteProfilesForRecipientWithMembers(sbp []byte, params ClientConnParams,
 		return nil, nil, fmt.Errorf("rewrite: read archive: %w", err)
 	}
 	delete(files, "manifest.json")
+	delete(files, bundle.FieldTestMemberPath)
+	if member != nil {
+		m, err := bundle.MarshalFieldTestMember(*member)
+		if err != nil {
+			// The error names the rule, never a value.
+			return nil, nil, fmt.Errorf("rewrite: field-test member: %w", err)
+		}
+		files[bundle.FieldTestMemberPath] = m
+	}
 	delete(files, bundle.UpdateSecretPath)
 	if secret != nil {
 		member, err := bundle.MarshalUpdateSecret(*secret)

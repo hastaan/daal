@@ -176,6 +176,11 @@ func NetworkFacts(kind, id string, validated, metered int) (string, error) {
 	kick := kind != NetKindNone && (netChanged || !prev.seen || prev.kind == NetKindNone || (prev.validated != 1 && next.validated == 1))
 	changed := netChanged || prev != next
 	if changed {
+		// Test mode: one Net row per change of the host facts (a
+		// non-blocking hand-off; the hashed id only).
+		fieldTestFactsChanged(kind, next.validated, next.metered, activeNetworkID())
+	}
+	if changed {
 		engine.LogInfo(fmt.Sprintf("network facts kind=%s validated=%d metered=%d network_changed=%t check_now=%t",
 			kind, next.validated, next.metered, netChanged, kick))
 	}

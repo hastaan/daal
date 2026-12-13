@@ -39,6 +39,23 @@ func SetLogTapForTest(f func(level int, line string)) (restore func()) {
 	return func() { logTap.Store(prev) }
 }
 
+// logSink, when set, receives every line after scrubbing, in
+// production (specs/field-test-v1.md §3.7): only core/fieldtest sets it,
+// only while test mode is ON, and clears it at OFF. Under the
+// nofieldtest build tag nothing sets it. Distinct from logTap (tests).
+// The sink must return at once (a non-blocking hand-off).
+var logSink atomic.Pointer[func(level int, line string)]
+
+// SetLogSink installs the production log sink f (nil removes it) and
+// returns a restore function.
+func SetLogSink(f func(level int, line string)) (restore func()) {
+	prev := logSink.Swap(nil)
+	if f != nil {
+		logSink.Store(&f)
+	}
+	return func() { logSink.Store(prev) }
+}
+
 // LogInfo writes one scrubbed line at Info.
 func LogInfo(msg string) { emitLog(logLevelInfo, msg) }
 
@@ -49,6 +66,9 @@ func emitLog(level int, msg string) {
 	line := Scrub(msg)
 	if tap := logTap.Load(); tap != nil {
 		(*tap)(level, line)
+	}
+	if sink := logSink.Load(); sink != nil {
+		(*sink)(level, line)
 	}
 	platformLog(level, line)
 }

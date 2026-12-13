@@ -108,6 +108,8 @@ func StandbyKey(relayPackID, key string) (string, error) {
 			// next pass, and that pass starts now when the phone wants to
 			// be connected and is not carrying.
 			c.standbyOpenedNote(res.opened)
+			// Test mode: a count only, never the key or the code.
+			fieldTestStandbyAccepted(res.Routes, false)
 		}
 	}
 	body, _ := json.Marshal(res)
@@ -189,6 +191,7 @@ func (c *Core) standbyKickLocked(decided func(string)) string {
 	pass := func(lost *autoLost) string {
 		say(standbyKickPass)
 		c.auto.resetFallLocked()
+		c.ftOrigin = "standby"
 		c.autoPassLocked(lost, true)
 		return standbyKickPass
 	}
@@ -269,6 +272,10 @@ var _ refresh.StandbyKeySink = StandbyKeySink{}
 // AcceptStandbyKey implements the refresh walk's standby-key hook.
 func (StandbyKeySink) AcceptStandbyKey(relayPackID string, key []byte) (accepted int, err error) {
 	res, err := AcceptStandbyKeyBytes(relayPackID, key)
+	if res.Routes > 0 {
+		// Test mode: a count only, never the key (the walk's record).
+		fieldTestStandbyAccepted(res.Routes, true)
+	}
 	return res.Routes, err
 }
 

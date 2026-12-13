@@ -77,6 +77,7 @@ import { isolate } from '../lib/format';
 import { useOpenedFileSheet, useReleaseOpenedFile } from '../recipient/openedFile';
 import type { SectionId } from '../shell/Sidebar';
 import { writeClipboardText } from '../lib/clipboard';
+import { copySealedReport, markerText, useFieldTestStatus, withReportLabel } from '../lib/fieldTest';
 
 interface Props {
     t: (k: string) => string;
@@ -112,6 +113,10 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     useReleaseOpenedFile(openedPath);
     const dev = useDeveloperMode();
     const toast = useToast();
+    // Test mode on a test phone (specs/field-test-v1.md §10): a marker in
+    // the top line, and "Copy a report" copies a sealed report. Off:
+    // nothing on this page changes.
+    const ft = useFieldTestStatus(contract);
     const [busy, setBusy] = useState(false);
     // A connect this page asked for and has not heard back from. On
     // desktop the call returns only when the engine has finished
@@ -501,6 +506,12 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // write a file. Rather than show a save dialog that silently does
     // nothing, copy the JSON to the clipboard and say so plainly.
     const onExport = async () => {
+        if (ft.on) {
+            const r = await copySealedReport(contract, writeClipboardText);
+            if (r === 'done') toast.show('good', t('conn.export_copied'), 6000);
+            else toast.show('bad', t('status.report.failed'));
+            return;
+        }
         try {
             const json = await contract.exportDiagnostics();
             try {
@@ -1009,6 +1020,13 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
             }}
         >
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', minHeight: 48 }}>
+                {ft.on && (
+                    <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0, marginInlineEnd: 'auto' }}>
+                        <Badge tone="info" size="sm" wrap>
+                            {markerText(t, locale, ft)}
+                        </Badge>
+                    </span>
+                )}
                 <OverflowMenu label={t('ui.more')} items={moreItems} dataButton="home-more" />
             </div>
             <div
@@ -1085,7 +1103,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
 
             {showRecovery && (
                 <RecoverySheet
-                    t={t}
+                    t={withReportLabel(t, ft.on, 'conn.recovery.report')}
                     onClose={() => setShowRecovery(false)}
                     onAuto={onLetDaalChoose}
                     // F9: the way the person picked, once more.

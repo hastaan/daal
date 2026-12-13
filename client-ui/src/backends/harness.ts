@@ -19,6 +19,8 @@ import type {
     ConnectionSummary,
     D2Contract,
     DiagnosticsBlob,
+    FieldTestReport,
+    FieldTestStatus,
     LifecycleToken,
     PointerRotationSummary,
     PreviewedBundle,
@@ -42,6 +44,25 @@ import { buildPublisherTree, deriveBurnpressureVerdict } from '../contract/deriv
 import { activeScenario, type Scenario } from '../harness/scenarios';
 import { lastBucketText } from '../lib/measured';
 import { parseDrill, type DrillAnswer } from '../lib/backupCheck';
+import { FIELD_TEST_OFF } from '../lib/fieldTest';
+
+/** The harness's fixed armored report (specs/field-test-v1.md §8 shape:
+ *  lowercase base32 in lines of 64, no word that names the app). Made up:
+ *  it opens with no key. */
+export const HARNESS_FIELD_TEST_ARMOR = [
+    'kq3mz7wbt2xhr5nvjc6pe4uyg2sl7fiaw3ok5qhxbz6rtnmv2ecj4yp7usgw5lhk',
+    'b2tzx6qrmv3hn7pw4jc5ueyk2sga7lof3wi6qhrbz5tnxm4vcepj2y7ksuw6gl3h',
+    'zr5mq2xp7wkt',
+].join('\n');
+
+/** Test mode on in the harness: `?fieldtest=1` in the URL. */
+function fieldTestFromUrl(): boolean {
+    try {
+        return new URLSearchParams(window.location.search).get('fieldtest') === '1';
+    } catch {
+        return false;
+    }
+}
 
 const AUTO_IDLE: AutoStatus = {
     state: 'idle',
@@ -143,7 +164,7 @@ export class HarnessContract implements D2Contract {
      *  a few ms; the browser default is long enough to read "Trying way
      *  2 of 4…". `scenario`: a fixed scenario instead of the one named
      *  in the URL (tests). */
-    constructor(private readonly opts: { stepMs?: number; scenario?: Scenario } = {}) {}
+    constructor(private readonly opts: { stepMs?: number; scenario?: Scenario; fieldTest?: boolean } = {}) {}
 
     private get s(): Scenario {
         return this.opts.scenario ?? activeScenario();
@@ -427,6 +448,22 @@ export class HarnessContract implements D2Contract {
 
     async exportDiagnostics(): Promise<string> {
         return this.s.rawDiagnosticsJson ?? '{"harness":true}';
+    }
+
+    // Test mode (specs/field-test-v1.md §10): off unless the constructor
+    // or the URL (`?fieldtest=1`) turns it on.
+    private get fieldTestOn(): boolean {
+        return this.opts.fieldTest ?? fieldTestFromUrl();
+    }
+
+    async fieldTestStatus(): Promise<FieldTestStatus> {
+        if (!this.fieldTestOn) return FIELD_TEST_OFF;
+        return { compiled: true, on: true, until: '2027-02-10', queued: 2, sent: 5, lastSent: '2026-12-13T09:00:00Z', lastTry: 'ok' };
+    }
+
+    async fieldTestReport(): Promise<FieldTestReport> {
+        if (!this.fieldTestOn) return { kind: 'refused', reason: 'off' };
+        return { kind: 'armor', armor: HARNESS_FIELD_TEST_ARMOR, chunks: 1, queued: true };
     }
 
     async diagnostics(): Promise<DiagnosticsBlob> {

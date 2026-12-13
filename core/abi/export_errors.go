@@ -94,6 +94,11 @@ var secretHandlingCalls = map[string]bool{
 	"engine_fountain_next_frame":  true,
 	"engine_set_tunnel_socks":     true,
 	"engine_subscription_add":     true,
+	// A standby code; a host event (test mode); the person's report
+	// (whose answer is the sealed armor).
+	"engine_standby_key":      true,
+	"engine_fieldtest_event":  true,
+	"engine_fieldtest_report": true,
 }
 
 // errClass is the Go type of the innermost error in err's chain.

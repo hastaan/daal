@@ -26,6 +26,7 @@ import { MissingRoutes } from '../lib/missingRoutes';
 import { parseMeasured, rowForThisNetwork } from '../lib/measured';
 import { parseSurvey } from '../lib/routeSurvey';
 import { drillRequest, parseDrill, type DrillAnswer } from '../lib/backupCheck';
+import { FIELD_TEST_OFF, parseFieldTestReport, parseFieldTestStatus } from '../lib/fieldTest';
 import { gradesAreForThisNetwork, parseHostNetwork, webviewMayReportNetwork } from '../lib/networkFacts';
 import { invoke } from '@tauri-apps/api/core';
 import type {
@@ -39,6 +40,8 @@ import type {
     BackupRoute,
     D2Contract,
     DiagnosticsBlob,
+    FieldTestReport,
+    FieldTestStatus,
     LifecycleToken,
     FamilyMaturity,
     PointerRotationSummary,
@@ -802,6 +805,26 @@ export class TauriContract implements D2Contract {
 
     async exportDiagnostics(): Promise<string> {
         return bridgeExportDiag();
+    }
+
+    // Test mode (specs/field-test-v1.md §10, §11.4). Both commands run on
+    // the shell's blocking pool. An engine without the export, one not
+    // started yet, or any other failure is test mode off: nothing on the
+    // screens changes and nothing about connecting does.
+    async fieldTestStatus(): Promise<FieldTestStatus> {
+        try {
+            return parseFieldTestStatus(await invoke<string>('fieldtest_status'));
+        } catch {
+            return FIELD_TEST_OFF;
+        }
+    }
+
+    async fieldTestReport(): Promise<FieldTestReport> {
+        try {
+            return parseFieldTestReport(await invoke<string>('fieldtest_report'));
+        } catch {
+            return { kind: 'refused', reason: 'error' };
+        }
     }
 
     async diagnostics(): Promise<DiagnosticsBlob> {

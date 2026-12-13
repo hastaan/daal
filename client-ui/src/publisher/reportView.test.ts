@@ -38,6 +38,20 @@ describe('reading a report', () => {
         expect(r.probes).toHaveLength(SAMPLE_REPORT.probes.length);
         expect(r.findings.map((f) => f.question)).toContain('reset_looks_injected');
         expect(r.probes.map(stageOf)).toEqual(expect.arrayContaining(['A', 'B', 'C']));
+        // Nothing of the report is dropped (Repair 1, UI-4): the network's
+        // own answers, the app block, the country and carrier class.
+        const ctx = Object.fromEntries(r.context.map((x) => [x.k, x.v]));
+        const net = (SAMPLE_REPORT as unknown as { net: Record<string, unknown> }).net;
+        for (const k of ['validated', 'metered', 'ipv6_global', 'private_dns', 'resolver_class']) {
+            expect(ctx[`net.${k}`], k).toBeDefined();
+            if (k in net) expect(ctx[`net.${k}`], k).not.toBe('-');
+        }
+        expect(ctx['app.build']).toBe('daal-core-0.9.0');
+        expect(ctx['app.targets_list_version']).toBe('2026-11-20.2');
+        expect(ctx['app.hello_fp']).toBe('mixed');
+        expect(ctx.country_hint).toBeDefined();
+        expect(ctx.carrier_class).toBeDefined();
+        expect(reportText(t, r)).toContain('net.resolver_class: ');
     });
 
     it('refuses what is not a v2 report, and drops what is not a closed token', () => {
@@ -55,7 +69,7 @@ describe('reading a report', () => {
         const r = parseReport(JSON.stringify(odd))!;
         expect(r.networkLabel).toBe('not_said');
         expect(r.probes).toEqual([
-            { id: 'C2', name: 'relay_reality', role: 'relay', variant: '', result: 'reset', phase: 'handshake' },
+            { id: 'C2', name: 'relay_reality', role: 'relay', variant: '', result: 'reset', phase: 'handshake', signals: [] },
         ]);
         expect(r.findings).toEqual([]);
     });

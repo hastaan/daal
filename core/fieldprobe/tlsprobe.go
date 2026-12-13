@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"daal/bundle-go/fieldreport"
+
 	utls "github.com/metacubex/utls"
 )
 
@@ -57,6 +59,8 @@ type tcpSpec struct {
 	ReadLimit int64
 	// CarryExpected: the classifier should judge how many bytes came.
 	CarryExpected bool
+	// Curve: sample the bytes received (test mode, B6 only).
+	Curve bool
 }
 
 func (sp tcpSpec) fp() string {
@@ -100,9 +104,12 @@ type tcpObs struct {
 	ECHRetry      []byte
 	Body          []byte // the first 2 KiB only, for /cdn-cgi/trace
 	FP            string
-	ALPN          string // in memory only (tests): what the server picked
+	ALPN          string // in memory only (tests, test mode): what the server picked
 	CarryExpected bool
 	Cancelled     bool
+	// Curve: bytes received so far, every TestCurveEvery at most, from
+	// the start of the dial (tcpSpec.Curve only).
+	Curve []fieldreport.CurvePoint
 }
 
 // recConn counts what comes back and notes the first event after the
@@ -115,6 +122,32 @@ type recConn struct {
 	firstAfter time.Duration
 	rx         int64
 	onWrite    func()
+	// curve sampling (tcpSpec.Curve): t0 is the dial's start.
+	sample bool
+	t0     time.Time
+	lastAt time.Time
+	curve  []fieldreport.CurvePoint
+}
+
+// noteCurve appends a sample when one is due (or force), keeping the last
+// slot for the final one. Called with mu held.
+func (c *recConn) noteCurve(now time.Time, force bool) {
+	if !c.sample {
+		return
+	}
+	n := len(c.curve)
+	switch {
+	case n >= fieldreport.TestMaxCurve:
+		return
+	case force:
+		if n > 0 && c.curve[n-1].Bytes == c.rx && c.lastAt.Equal(now) {
+			return
+		}
+	case n >= fieldreport.TestMaxCurve-1, n > 0 && now.Sub(c.lastAt) < TestCurveEvery:
+		return
+	}
+	c.lastAt = now
+	c.curve = append(c.curve, fieldreport.CurvePoint{TMs: now.Sub(c.t0).Milliseconds(), Bytes: c.rx})
 }
 
 func (c *recConn) Write(b []byte) (int, error) {
@@ -135,6 +168,9 @@ func (c *recConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	c.mu.Lock()
 	c.rx += int64(n)
+	if n > 0 {
+		c.noteCurve(time.Now(), false)
+	}
 	if c.first == "" && !c.wroteAt.IsZero() && (n > 0 || err != nil) {
 		if n > 0 {
 			c.first = "bytes"
@@ -175,8 +211,8 @@ func connectKind(err error) string {
 }
 
 // runTCP performs one TCP probe through n.
-func runTCP(ctx context.Context, n Net, sp tcpSpec, to Timeouts, ackWatch func(net.Conn, time.Duration) func() (bool, bool)) tcpObs {
-	o := tcpObs{CarryExpected: sp.CarryExpected, FP: sp.fp()}
+func runTCP(ctx context.Context, n Net, sp tcpSpec, to Timeouts, ackWatch func(net.Conn, time.Duration) func() (bool, bool)) (o tcpObs) {
+	o = tcpObs{CarryExpected: sp.CarryExpected, FP: sp.fp()}
 	cctx, cancel := context.WithTimeout(ctx, to.Connect)
 	t0 := time.Now()
 	raw, err := n.DialTCP(cctx, sp.To)
@@ -199,7 +235,15 @@ func runTCP(ctx context.Context, n Net, sp tcpSpec, to Timeouts, ackWatch func(n
 	if ackWatch == nil {
 		ackWatch = watchHelloAck
 	}
-	rc := &recConn{Conn: raw}
+	rc := &recConn{Conn: raw, sample: sp.Curve, t0: t0}
+	defer func() {
+		if sp.Curve {
+			rc.mu.Lock()
+			rc.noteCurve(time.Now(), true)
+			o.Curve = rc.curve
+			rc.mu.Unlock()
+		}
+	}()
 	var verdict func() (bool, bool)
 	rc.onWrite = func() { verdict = ackWatch(raw, to.Handshake) }
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })

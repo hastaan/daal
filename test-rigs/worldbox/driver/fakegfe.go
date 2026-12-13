@@ -40,7 +40,12 @@ import (
 //     MAC over slot, seq and blob checked, seq monotonic per slot,
 //     stored), run in Go with the write key read out of the source that
 //     was actually uploaded through the API or "pasted" by hand;
-//   - the Apps Script API and OAuth (fakegas_api.go).
+//   - the Apps Script API and OAuth (fakegas_api.go);
+//   - the report inbox (specs/field-test-v1.md §7, fakedrop.go): a
+//     pasted Drop.gs, deployed the same way, whose doPost takes a test
+//     phone's report parts and the publisher's signed ops. A pasted
+//     source is the update script or the inbox by what it is, never by
+//     a name: the deployment id says nothing.
 //
 // Path B (by hand) is the publisher pasting the script into the editor
 // and deploying it; here, a file google-paste/<deployment id>.gs that
@@ -50,7 +55,8 @@ import (
 // "Apps Script API has not been used" answer), fail_stage (one API call
 // fails), serve_previous (the web app answers, for every slot, with the
 // container that slot held BEFORE its last update: a rollback), sign_in_wall (web apps answer
-// with a sign-in page: access not "Anyone").
+// with a sign-in page: access not "Anyone"), drop_busy and drop_drive
+// (the report inbox answers "busy", or Drive refuses the write: "drive").
 //
 // Every request is a line in google-requests.jsonl: which address it
 // reached, the SNI, the authority, method, path (never the query: the
@@ -70,6 +76,8 @@ type GoogleKnobs struct {
 	FailStage     string `json:"fail_stage,omitempty"` // create | content | version | deployment
 	ServePrevious bool   `json:"serve_previous,omitempty"`
 	SignInWall    bool   `json:"sign_in_wall,omitempty"`
+	DropBusy      bool   `json:"drop_busy,omitempty"`
+	DropDrive     bool   `json:"drop_drive,omitempty"`
 }
 
 // GoogleRequest is one line of google-requests.jsonl.
@@ -122,6 +130,7 @@ type googleFake struct {
 	logf     *os.File
 	projects map[string]*gProject
 	apps     map[string]*gWebApp
+	drops    map[string]*dropInbox
 	echo     map[string]string
 	revoked  map[string]bool
 	stageHit map[string]bool
@@ -131,7 +140,7 @@ func cmdFakeGoogle(args []string) int {
 	fs := flag.NewFlagSet("fakegoogle", flag.ExitOnError)
 	run := fs.String("run-dir", "", "")
 	_ = fs.Parse(args)
-	g := &googleFake{run: *run, projects: map[string]*gProject{}, apps: map[string]*gWebApp{}, echo: map[string]string{},
+	g := &googleFake{run: *run, projects: map[string]*gProject{}, apps: map[string]*gWebApp{}, drops: map[string]*dropInbox{}, echo: map[string]string{},
 		revoked: map[string]bool{}, stageHit: map[string]bool{}}
 	var err error
 	if g.logf, err = os.OpenFile(filepath.Join(*run, googleReqFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err != nil {
@@ -291,12 +300,48 @@ func randKey(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// drop is the report inbox pasted under deployment id, or nil.
+func (g *googleFake) drop(id string) *dropInbox {
+	if g.drops == nil {
+		g.drops = map[string]*dropInbox{}
+	}
+	if d, ok := g.drops[id]; ok {
+		return d
+	}
+	if _, ok := g.apps[id]; ok {
+		return nil
+	}
+	src, err := os.ReadFile(filepath.Join(g.run, googlePasteDir, id+".gs"))
+	if err != nil {
+		return nil
+	}
+	key, err := parseDropScript(string(src))
+	if err != nil {
+		return nil
+	}
+	d := newDropInbox(key)
+	g.drops[id] = d
+	return d
+}
+
+// redirect answers with Apps Script's 302 to the output.
+func (g *googleFake) redirect(w http.ResponseWriter, id, out string) {
+	k := randKey(24)
+	g.echo[k] = out
+	w.Header().Set("Location", "https://script.googleusercontent.com/macros/echo?user_content_key="+k+"&lib="+id)
+	w.WriteHeader(http.StatusFound)
+}
+
 // webApp is one /exec request: run the script, answer with Apps
 // Script's redirect to the output.
 func (g *googleFake) webApp(w http.ResponseWriter, r *http.Request, body []byte, q *GoogleRequest) {
 	m := reExec.FindStringSubmatch(r.URL.Path)
 	var a *gWebApp
 	if m != nil {
+		if d := g.drop(m[1]); d != nil {
+			g.dropApp(w, r, body, q, m[1], d)
+			return
+		}
 		a = g.app(m[1])
 	}
 	if a == nil {
@@ -324,10 +369,30 @@ func (g *googleFake) webApp(w http.ResponseWriter, r *http.Request, body []byte,
 		http.Error(w, "Method Not Allowed", 405)
 		return
 	}
-	k := randKey(24)
-	g.echo[k] = out
-	w.Header().Set("Location", "https://script.googleusercontent.com/macros/echo?user_content_key="+k+"&lib="+a.id)
-	w.WriteHeader(http.StatusFound)
+	g.redirect(w, a.id, out)
+}
+
+// dropApp is one /exec request to the report inbox (fakedrop.go). The
+// log gets the request's kind and the answer word, never the body.
+func (g *googleFake) dropApp(w http.ResponseWriter, r *http.Request, body []byte, q *GoogleRequest, id string, d *dropInbox) {
+	kn := g.knobs()
+	if kn.SignInWall {
+		q.Detail = "sign-in wall"
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><title>Google Accounts</title><body>Sign in to continue to Google Drive</body></html>")
+		return
+	}
+	var out string
+	switch r.Method {
+	case "GET":
+		out, q.Detail = d.doGet(), "drop:get"
+	case "POST":
+		out, q.Detail = d.doPost(string(body), time.Now(), dropKnobs{Busy: kn.DropBusy, Drive: kn.DropDrive})
+	default:
+		http.Error(w, "Method Not Allowed", 405)
+		return
+	}
+	g.redirect(w, id, out)
 }
 
 // readToken is Code.gs readToken_: the first 16 bytes of

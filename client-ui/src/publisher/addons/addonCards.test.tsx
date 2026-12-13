@@ -85,6 +85,8 @@ describe('what a failure says', () => {
         expect(errs.classifyAddonError('E_DEPLOY_TOO_OLD: x')).toBe('E_DEPLOY_TOO_OLD');
         expect(errs.classifyAddonError('E_HELPER_IP_STALE: x')).toBe('E_HELPER_IP_MISSING');
         expect(errs.classifyAddonError('boom')).toBeNull();
+        // The update channel pointed at the reports inbox: its own line.
+        expect(errs.addonErrorText(en, 'E_GOOGLE_IS_INBOX: this is the reports inbox').line).toBe(en('pub.addons.err.E_GOOGLE_IS_INBOX'));
         const e = errs.addonErrorText(en, 'E_STANDBY_LIMIT: resource_limit_exceeded');
         expect(e.line).toBe(en('pub.addons.err.E_STANDBY_LIMIT'));
         expect(e.detail).toContain('resource_limit_exceeded');

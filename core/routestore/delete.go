@@ -33,6 +33,10 @@ import (
 //   - the update carriers of those files (bundle.UpdateCarriersStoreKey,
 //     written by core/trust SaveImport: they name the publisher's
 //     repository and note zone);
+//   - the field-test tester member of those files
+//     (bundle.FieldTestMemberStoreKey, written by core/trust SaveImport;
+//     specs/field-test-v1.md §1.2): it holds the report inbox URL and the
+//     upload token;
 //   - the engine's own meta of a pasted route (RouteMetaKey: its
 //     manual-only bit and the link's name).
 func PerRouteSecretKeys(routeID string) []string {
@@ -48,6 +52,7 @@ func PerRouteSecretKeys(routeID string) []string {
 		"standby-key:" + routeID,
 		"update-secret:" + routeID,
 		"update-carriers:" + routeID,
+		"fieldtest-member:" + routeID,
 		RouteMetaKey(routeID),
 	}
 }

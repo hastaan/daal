@@ -585,8 +585,12 @@ func (c *Core) advancePosture(event pathmanager.PostureEvent, to pathmanager.Pos
 // engine concludes a route works. `proven` and `health_pct` are
 // downstream of the RecordSuccess / RecordDegraded here.
 func (c *Core) routeUpLocked(routeID, family string, res engine.ProofResult) {
+	prevState, _ := c.check.get()
+	// Test mode: a route carrying again outside a pass ends the outage
+	// (specs/field-test-v1.md §4.1 `reconnected`). Returns at once.
+	defer c.fieldTestRouteUp(prevState)
 	// One line per CHANGE of state, not one per liveness check.
-	if prev, _ := c.check.get(); (prev != RouteCheckOK && !res.Slow) || (prev != RouteCheckDegraded && res.Slow) {
+	if prev := prevState; (prev != RouteCheckOK && !res.Slow) || (prev != RouteCheckDegraded && res.Slow) {
 		result := RouteCheckOK
 		if res.Slow {
 			result = RouteCheckDegraded
@@ -736,7 +740,11 @@ func (c *Core) checkActiveRoute(ctx context.Context) CheckResult {
 		return CheckResult{}
 	}
 
+	// Test mode: an upload through the tunnel yields to the check
+	// (specs/field-test-v1.md §5.2). Returns at once.
+	fieldTestCheckBegin()
 	res := c.driver.Prove(ctx, cfg)
+	fieldTestCheckEnd()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -770,6 +778,9 @@ func (c *Core) checkActiveRoute(ctx context.Context) CheckResult {
 		// was only slow (or whose relay had no way out, or whose device
 		// had no network) and now gets no answer at all is a different
 		// outage, and the one the automatic connect moves away from.
+		// Test mode keeps how it failed for the next fall-over pass
+		// (specs/field-test-v1.md §3.3). Returns at once.
+		fieldTestRouteDown(routeID, res)
 		if !c.liveVariantDownLocked(routeID, family, res.Category(), proofFailureText(res)) {
 			c.routeDownLocked(routeID, family, res.Category(), proofFailureText(res), false)
 			c.rememberRoute(routeID, false, res.Category())

@@ -44,6 +44,10 @@ use crate::operator_db::{DbError, NewRecipientRow, RecipientRow};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecipientSummary {
     pub id: i64,
+    /// The relay this person is on (field test: the "Test phone" switch
+    /// of their row names it).
+    #[serde(default)]
+    pub operator_id: i64,
     pub name: String,
     pub display_name: String,
     pub address_str: String,
@@ -68,6 +72,7 @@ impl From<RecipientRow> for RecipientSummary {
     fn from(r: RecipientRow) -> Self {
         Self {
             id: r.id,
+            operator_id: r.operator_id,
             name: r.name,
             display_name: r.display_name,
             address_str: r.address_str,
@@ -273,6 +278,10 @@ pub fn recipient_provision(
         if let Some(g) = &grant {
             g.add_to_creds(&mut creds_val);
         }
+        // Field test: a person marked as a test phone gets the tester
+        // member in their sealed file (it needs their update secret
+        // beside it). Any doubt: no member.
+        let field_test_slot = add_field_test_member(ctx, operator_id, &fp_hex, grant.is_some(), &mut creds_val);
         let creds_json = zeroize::Zeroizing::new(serde_json::to_string(&creds_val).unwrap_or_default());
         let out_path = ctx
             .staging_dir
@@ -302,12 +311,13 @@ pub fn recipient_provision(
             },
         ) {
             summary.sbpx_path = out_path.to_string_lossy().to_string();
-            note_file_made(
+            note_file_made_with(
                 ctx,
                 operator_id,
                 &summary.name,
                 &row_record_json,
                 grant.is_some() && res.update_secret,
+                field_test_slot.as_deref().filter(|_| res.field_test),
             );
             // Recorded only once the helper says the file carries it.
             if let (Some(g), true) = (&grant, res.update_secret) {
@@ -800,6 +810,13 @@ pub fn recipient_list(
                             crate::addon_notes::note_reaches_person(ctx, operator_id, &fp),
                         ),
                     };
+                    // Field test (§1.4): turned on as a test phone, and
+                    // the file does not carry their current slot.
+                    if let Some(slot) = crate::fieldtest_testers::active_slot(ctx, operator_id, &fp) {
+                        if file_field_test_slot(ctx, operator_id, &name).as_deref() != Some(slot.as_str()) {
+                            s.file_behind = true;
+                        }
+                    }
                 }
             }
             s
@@ -1003,6 +1020,11 @@ pub(crate) fn merge_and_pack_sbpx<C: Serialize>(
     if let Some(g) = &grant {
         g.add_to_creds(&mut creds_val);
     }
+    // Field test: the tester member, as in `recipient_provision`.
+    let field_test_slot = match fp_hex.as_deref() {
+        Some(fp) => add_field_test_member(ctx, operator_id, fp, grant.is_some(), &mut creds_val),
+        None => None,
+    };
     let creds_json = zeroize::Zeroizing::new(serde_json::to_string(&creds_val).unwrap_or_default());
     let record_cover_sni = field("cover_sni");
     // No site name is passed (NAME-HELLO): the helper copies the one
@@ -1027,7 +1049,14 @@ pub(crate) fn merge_and_pack_sbpx<C: Serialize>(
     });
     let _ = std::fs::remove_file(&creds_path);
     let res = res.map_err(map_bridge_err)?;
-    note_file_made(ctx, operator_id, name, record_json, grant.is_some() && res.update_secret);
+    note_file_made_with(
+        ctx,
+        operator_id,
+        name,
+        record_json,
+        grant.is_some() && res.update_secret,
+        field_test_slot.as_deref().filter(|_| res.field_test),
+    );
     if let (Some(g), Some(fp), true) = (&grant, fp_hex.as_deref(), res.update_secret) {
         let _ = crate::addon_standby::record_holder(ctx, operator_id, fp, g.gen);
     }
@@ -1068,6 +1097,12 @@ pub(crate) struct FileMade {
     /// (review C-safety-4): not a file to replace.
     #[serde(default)]
     pub standby: String,
+    /// Field test: the tester slot the file's member carries ('' for
+    /// none). Not a secret (the token is not kept). A person turned on
+    /// as a test phone whose file does not carry their current slot
+    /// needs a new file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub field_test_slot: String,
 }
 
 /// The relay as it is now, for [`file_is_behind`].
@@ -1120,6 +1155,45 @@ pub(crate) fn note_file_made(
     record_json: &str,
     update_secret: bool,
 ) {
+    note_file_made_with(ctx, operator_id, name, record_json, update_secret, None)
+}
+
+/// Put the field-test tester member (specs/field-test-v1.md §1.2) into a
+/// person's creds JSON when they are an active test phone and the file
+/// carries their update secret (the helper refuses the member without
+/// it). Returns the slot it carries, `None` when no member was added.
+fn add_field_test_member(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    fp_hex: &str,
+    has_update_secret: bool,
+    creds_val: &mut serde_json::Value,
+) -> Option<String> {
+    if !has_update_secret {
+        return None;
+    }
+    let member = crate::fieldtest_testers::member_for_file(ctx, operator_id, fp_hex)?;
+    let slot = member.get("slot")?.as_str()?.to_string();
+    creds_val.as_object_mut()?.insert("field_test".into(), member);
+    Some(slot)
+}
+
+/// The tester slot the person's current file carries, from its note
+/// (`None`: no member, or not known).
+pub(crate) fn file_field_test_slot(ctx: &WizardCtx, operator_id: i64, name: &str) -> Option<String> {
+    read_file_made(ctx, operator_id, name)
+        .map(|m| m.field_test_slot)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn note_file_made_with(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    name: &str,
+    record_json: &str,
+    update_secret: bool,
+    field_test_slot: Option<&str>,
+) {
     let now = relay_now_for_files(record_json);
     let mirrors = ctx
         .db
@@ -1141,6 +1215,7 @@ pub(crate) fn note_file_made(
         mirrors,
         update_secret,
         standby,
+        field_test_slot: field_test_slot.unwrap_or_default().to_string(),
     };
     if let Ok(body) = serde_json::to_vec(&made) {
         let _ = std::fs::write(file_made_path(ctx, operator_id, name), body);
@@ -2061,6 +2136,7 @@ mod tests {
             mirrors,
             update_secret: secret,
             standby: String::new(),
+            field_test_slot: String::new(),
         }
     }
 

@@ -23,6 +23,9 @@ type Meta struct {
 	Targets      *Targets
 	Now          time.Time
 	Notes        string
+	// TestLog: the run's per-step lines, for the test block (test mode
+	// only: a run made without Env.Test has no block, whatever this is).
+	TestLog []string
 }
 
 func tri(v int) string {
@@ -110,6 +113,9 @@ func BuildReport(res *Result, m Meta) (*fieldreport.Report, error) {
 		Findings: fs,
 		Failures: Failures(res),
 		Notes:    m.Notes,
+	}
+	if res.test != nil {
+		r.Test = buildTestBlock(res, m.TestLog)
 	}
 	if err := r.Validate(); err != nil {
 		return nil, err
