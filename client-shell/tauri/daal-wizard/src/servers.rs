@@ -26,17 +26,19 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::cli_bridge::{
-    AccountAuditReport, BridgeError, ExistingServer, ListedLeftoverRow, ListedServerRow,
-    PricePartsRow,
+    verb_unknown, AccountAuditReport, AccountDeleteServerArgs, BridgeError, ExistingServer,
+    ListedLeftoverRow, ListedServerRow, PricePartsRow,
 };
 use crate::commands::{
-    custody_get_string, Result, WizardCtx, WizardError, E_LEGACY_PIN_REQUIRED, E_SECRET_MISSING,
+    coded, custody_get_string, Result, WizardCtx, WizardError, E_BUSY, E_DEPLOY_TOO_OLD,
+    E_INVALID, E_LEGACY_PIN_REQUIRED, E_ON_THIS_PHONE, E_SECRET_MISSING, E_SETUP_RUNNING,
+    E_STALE, E_UNSUPPORTED,
 };
-use crate::operator_db::OperatorRow;
+use crate::operator_db::{DbError, OperatorRow};
 use crate::provision_journal;
 use crate::setup_recovery::{
     account_items, classify_failure, mark_addon_items, records_for_provider, AccountItem,
-    StagedRecords,
+    CleanupOutcome, StagedRecords,
 };
 
 /// The account key came from the Accounts page.
@@ -1029,6 +1031,274 @@ pub(crate) fn server_used_here(
         .map(|s| s.public_ip.trim())
         .filter(|ip| !ip.is_empty())
         .and_then(|ip| claims.by_ip.get(ip).copied()))
+}
+
+// --------------------------------------------------------------------
+// Deleting one server (§5.5)
+// --------------------------------------------------------------------
+
+/// What one server delete did (`wizard_server_delete`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ServerDeleteReport {
+    /// `deleted` | `already_gone` | `kept_changed` | `kept_claimed` |
+    /// `kept_protected` | `kept_list_unreadable` | `delete_failed`.
+    pub code: String,
+    /// What went with it (its firewall, one-shot keys, a Daal relay's
+    /// floating IPs), for Details.
+    pub swept: Vec<CleanupOutcome>,
+    /// The server's primary IPv4, left on the account and billing.
+    pub primary_ip_left: Option<String>,
+    /// Raw notes, for Details only.
+    pub warnings: Vec<String>,
+}
+
+/// The server codes a delete reports as they are.
+const DELETE_CODES: &[&str] = &[
+    "deleted",
+    "already_gone",
+    "kept_changed",
+    "kept_claimed",
+    "kept_protected",
+    "kept_list_unreadable",
+    "delete_failed",
+];
+
+/// One server delete at a time per app (S4). Keyed like the relay lock,
+/// by the database the context opens: one app has one.
+static DELETING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Held while a server delete runs; let go on drop.
+pub(crate) struct DeleteGate(usize);
+
+impl Drop for DeleteGate {
+    fn drop(&mut self) {
+        let mut l = DELETING.lock().unwrap_or_else(|p| p.into_inner());
+        l.retain(|k| *k != self.0);
+    }
+}
+
+/// The delete gate, or `None` when a delete is already running.
+pub(crate) fn delete_gate(ctx: &WizardCtx) -> Option<DeleteGate> {
+    let key = std::sync::Arc::as_ptr(&ctx.db) as *const () as usize;
+    let mut l = DELETING.lock().unwrap_or_else(|p| p.into_inner());
+    if l.contains(&key) {
+        return None;
+    }
+    l.push(key);
+    Some(DeleteGate(key))
+}
+
+pub(crate) fn rfc3339_of(unix: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// `wizard_server_delete`: delete ONE server on a hosting account, one
+/// a relay on this phone does not use. DESTRUCTIVE.
+///
+/// Nothing the Servers page showed is trusted (S1). At press time:
+/// 1. one delete at a time (`E_BUSY`);
+/// 2. the account is read again from this phone's keys (`E_STALE` when
+///    no key opens it any more; `E_UNSUPPORTED` for a company that has
+///    no server delete);
+/// 3. no setup and no relay change is running on that company
+///    (`E_SETUP_RUNNING`, `E_BUSY`);
+/// 4. this phone's records, setup journals and addresses are read again:
+///    a server any of them names is refused with `E_ON_THIS_PHONE`, and
+///    the helper is not run;
+/// 5. the helper (`account-delete-server`) re-reads the server, deletes
+///    it only if it is still the one the person saw (id, name, created
+///    time to the second, IPv4) and nothing claims it, and reports a
+///    refusal as a code. Every id and address this phone holds is
+///    passed to it as a claim as well.
+pub fn server_delete(
+    ctx: &WizardCtx,
+    account_key: &str,
+    server_id: &str,
+    expect_name: &str,
+    expect_created_unix: i64,
+    expect_ipv4: &str,
+) -> Result<ServerDeleteReport> {
+    let server_id = server_id.trim();
+    let expect_name = expect_name.trim();
+    let expect_ipv4 = expect_ipv4.trim();
+    if server_id.is_empty() || expect_name.is_empty() || expect_created_unix <= 0 {
+        return Err(coded(
+            E_INVALID,
+            "a server delete needs the id, name and created time it was shown with",
+        ));
+    }
+    let Some(_gate) = delete_gate(ctx) else {
+        return Err(coded(
+            E_BUSY,
+            "another server is being deleted; nothing was run",
+        ));
+    };
+    let Some(acc) = gather_accounts(ctx)?
+        .into_iter()
+        .find(|a| a.account_key == account_key)
+    else {
+        return Err(coded(
+            E_STALE,
+            "that hosting account is no longer on this phone; check again",
+        ));
+    };
+    let provider = acc.provider.as_str();
+    if !can_list(provider) {
+        return Err(coded(
+            E_UNSUPPORTED,
+            format!("Daal cannot delete {provider} servers; nothing was run"),
+        ));
+    }
+    let claims = local_claims(ctx, provider, None)?;
+    if claims.journal_locked {
+        return Err(coded(
+            E_SETUP_RUNNING,
+            "a setup is running on this hosting account; nothing was run",
+        ));
+    }
+    if rows_busy(ctx, &claims) {
+        return Err(coded(E_BUSY, "a relay is changing now; nothing was run"));
+    }
+    if claims.by_record_id.contains_key(server_id)
+        || claims.by_journal_id.contains_key(server_id)
+        || (!expect_ipv4.is_empty() && claims.by_ip.contains_key(expect_ipv4))
+    {
+        return Err(coded(
+            E_ON_THIS_PHONE,
+            format!("a relay on this phone uses server {server_id}; nothing was run"),
+        ));
+    }
+    let claim_server_ids: Vec<String> = claims
+        .by_record_id
+        .keys()
+        .chain(claims.by_journal_id.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let claim_ips: Vec<String> = claims
+        .by_ip
+        .keys()
+        .cloned()
+        .chain(claims.journal_ips.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let rows = ctx.db.list()?;
+    let (bodies, _) = records_for_provider(ctx, &rows, provider);
+    let staged = StagedRecords::stage(
+        ctx,
+        &format!("delete-{}", key_tag(&acc.account_key)),
+        &bodies,
+    )?;
+    let created = rfc3339_of(expect_created_unix);
+    let res = ctx.cli.run_account_delete_server(AccountDeleteServerArgs {
+        provider,
+        token: acc.token.as_str(),
+        record_files: &staged.paths,
+        server_id,
+        expect_name,
+        expect_created_rfc3339: &created,
+        expect_ipv4: (!expect_ipv4.is_empty()).then_some(expect_ipv4),
+        claim_server_ids: &claim_server_ids,
+        claim_ips: &claim_ips,
+    });
+    drop(staged);
+    let report = match res {
+        Ok(r) => r,
+        Err(e) if verb_unknown(&e) => {
+            return Err(coded(
+                E_DEPLOY_TOO_OLD,
+                format!("the setup helper bundled with this app cannot delete one server: {e}"),
+            ))
+        }
+        Err(e) => return Err(WizardError::Subprocess(e.to_string())),
+    };
+    let mut out = ServerDeleteReport::default();
+    for w in &report.warnings {
+        match w.strip_prefix("primary_ip_left:") {
+            Some(id) if !id.trim().is_empty() => out.primary_ip_left = Some(id.trim().to_string()),
+            _ => out.warnings.push(w.clone()),
+        }
+    }
+    let mut server_code: Option<String> = None;
+    for o in &report.outcomes {
+        if !o.reason.is_empty() {
+            out.warnings
+                .push(format!("{}:{} {}", o.kind, o.id, o.reason));
+        }
+        if o.kind == "server" && o.id.trim() == server_id && server_code.is_none() {
+            let code = o.code.trim();
+            server_code = Some(if DELETE_CODES.contains(&code) {
+                code.to_string()
+            } else if o.deleted {
+                "deleted".to_string()
+            } else {
+                if !code.is_empty() {
+                    out.warnings.push(format!("server:{} {code}", o.id));
+                }
+                "delete_failed".to_string()
+            });
+            continue;
+        }
+        out.swept.push(CleanupOutcome {
+            kind: o.kind.clone(),
+            id: o.id.clone(),
+            name: o.name.clone(),
+            deleted: o.deleted,
+            code: if o.code.is_empty() {
+                if o.deleted { "deleted" } else { "kept" }.into()
+            } else {
+                o.code.clone()
+            },
+        });
+    }
+    // No word about the server itself: nothing says it is gone, so it
+    // still costs money.
+    out.code = server_code.unwrap_or_else(|| "delete_failed".into());
+    Ok(out)
+}
+
+/// `wizard_discard_empty_draft`: "Rebuild <relay>" leaves the New relay
+/// wizard for that relay's page. The draft relay goes with it only when
+/// nothing at the hosting company is its: no journal, or a journal with
+/// no live object, no unanswered server create, and no server it names
+/// or claims. Otherwise it stays, resumable. `true` when it is gone.
+pub fn discard_empty_draft(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
+    let row = match ctx.db.get(operator_id) {
+        Ok(r) => r,
+        Err(DbError::NotFound(_)) => return Ok(true),
+        Err(e) => return Err(WizardError::Db(e)),
+    };
+    if row.status != "pre-provision" {
+        return Ok(false);
+    }
+    let Some(_lock) = crate::relay_lock::try_hold(ctx, operator_id) else {
+        return Ok(false);
+    };
+    if provision_journal::is_locked(&provision_journal::journal_path(
+        &ctx.journal_dir,
+        operator_id,
+    )) {
+        return Ok(false);
+    }
+    if let Some(j) = provision_journal::read(&ctx.journal_dir, operator_id) {
+        if !j.servers.is_empty()
+            || !j.other_live.is_empty()
+            || j.unanswered_server_intent
+            || !journal_ids(&j).is_empty()
+        {
+            return Ok(false);
+        }
+    }
+    crate::commands::cancel_and_cleanup(ctx, operator_id)?;
+    Ok(true)
 }
 
 #[cfg(test)]

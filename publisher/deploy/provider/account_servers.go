@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"math/big"
+	"net"
 	"sort"
 	"strconv"
 	"time"
@@ -294,4 +295,39 @@ func RFC3339(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// SpareOfItsRelay says whether a relay-label claim is only that: the
+// server carries the claiming record's relay name, but the record names
+// ANOTHER server, and no supplied record names this one by id or by
+// address. That is the relay's second server (a server replaced at the
+// hosting company's website, a duplicate a killed run left): the
+// Servers page lists it as "Second server for <relay>" and may delete
+// it, as the account check did before it. A relay claim on a server
+// its record does not name yet (an empty server_id: a setup that has
+// not saved its server) is never spare.
+//
+// serverIPv4 is the server's IPv4 as text ("" when it has none).
+func SpareOfItsRelay(claim *ServerClaim, serverID, serverIPv4 string, records []*OperatorRecord) bool {
+	if claim == nil || claim.By != ClaimByRelay || claim.RecordIndex < 0 || claim.RecordIndex >= len(records) {
+		return false
+	}
+	owner := records[claim.RecordIndex]
+	if owner == nil || owner.ServerID == "" || owner.ServerID == serverID {
+		return false
+	}
+	for _, rec := range records {
+		if rec == nil {
+			continue
+		}
+		if rec.ServerID == serverID {
+			return false
+		}
+		for _, ip := range []net.IP{rec.PublicIP, rec.ServerIPv4} {
+			if serverIPv4 != "" && ip != nil && ip.String() == serverIPv4 {
+				return false
+			}
+		}
+	}
+	return true
 }

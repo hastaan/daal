@@ -1,5 +1,6 @@
-//! D1: a setup that stopped half way, and "is anything of Daal's still
-//! running in my hosting account?".
+//! D1: a setup that stopped half way, and the clean-up of Daal's free
+//! leftovers in a hosting account. (Every server on the account, and
+//! deleting one, is `servers.rs`.)
 //!
 //! The person has only a phone. A setup killed after the server was
 //! rented used to leave a billing server the app had no record of, and
@@ -21,12 +22,10 @@
 //! never leaves this process, and handed to the child only through the
 //! bridge's 0600 tempfile. Nothing returned by this module contains one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
 
 use crate::cli_bridge::{
     verb_unknown, AccountAuditReport, AccountReclaimArgs, AuditedResourceRow, BridgeError,
@@ -35,7 +34,7 @@ use crate::cli_bridge::{
 use crate::commands::{
     coded, custody_get_string, destroy_cloud_resources, failed_addresses, looks_like_stale_allowlist,
     parse_rfc3339_unix, DestroyReport, Result, WizardCtx, WizardError, E_CUSTODY_LOCKED,
-    E_DEPLOY_TOO_OLD, E_SETUP_RUNNING,
+    E_DEPLOY_TOO_OLD, E_INVALID, E_SETUP_RUNNING, E_STALE,
 };
 use crate::operator_db::OperatorRow;
 use crate::provision_journal::{self, JournalSummary};
@@ -527,26 +526,6 @@ pub struct AccountItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct AccountCheckAccount {
-    pub account_key: String,
-    pub provider: String,
-    pub relay_ids: Vec<i64>,
-    /// The server list could be read. False means nothing is deletable.
-    pub complete: bool,
-    /// `""` | `offline` | `token_rejected` | `unsupported_provider` |
-    /// `custody_locked` | `failed`.
-    pub error_code: String,
-    pub items: Vec<AccountItem>,
-    pub details: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct AccountCheck {
-    pub accounts: Vec<AccountCheckAccount>,
-    pub checked_at_unix: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CleanupOutcome {
     pub kind: String,
     pub id: String,
@@ -559,65 +538,6 @@ pub struct CleanupOutcome {
 pub struct AccountCleanupReport {
     pub outcomes: Vec<CleanupOutcome>,
     pub details: Vec<String>,
-}
-
-/// One hosting account this phone has a token for.
-struct Account {
-    key: String,
-    provider: String,
-    token: Zeroizing<String>,
-    /// Smallest id first.
-    relay_ids: Vec<i64>,
-}
-
-/// Every account, grouped by (provider, sha256(token)), plus the rows
-/// whose token could not be read (each its own entry). The token hash
-/// is only a grouping key and is never returned.
-fn group_accounts(
-    ctx: &WizardCtx,
-    rows: &[OperatorRow],
-) -> (Vec<Account>, Vec<AccountCheckAccount>) {
-    let mut groups: BTreeMap<(String, String), Account> = BTreeMap::new();
-    let mut unreadable = Vec::new();
-    for row in rows {
-        if row.cloud_token_keystore_alias.is_empty() {
-            continue;
-        }
-        let provider = parse_record(row)
-            .map(|r| r.provider)
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| row.cloud_provider.clone());
-        match custody_get_string(ctx, &row.cloud_token_keystore_alias) {
-            Ok(token) => {
-                let digest = hex::encode(Sha256::digest(token.as_bytes()));
-                let entry = groups
-                    .entry((provider.clone(), digest))
-                    .or_insert_with(|| Account {
-                        key: String::new(),
-                        provider: provider.clone(),
-                        token,
-                        relay_ids: Vec::new(),
-                    });
-                entry.relay_ids.push(row.id);
-            }
-            Err(e) => unreadable.push(AccountCheckAccount {
-                account_key: format!("{provider}:{}", row.id),
-                provider,
-                relay_ids: vec![row.id],
-                complete: false,
-                error_code: custody_failure(&e).into(),
-                items: vec![],
-                details: vec![e.to_string()],
-            }),
-        }
-    }
-    let mut out: Vec<Account> = groups.into_values().collect();
-    for a in &mut out {
-        a.relay_ids.sort_unstable();
-        a.key = format!("{}:{}", a.provider, a.relay_ids[0]);
-    }
-    out.sort_by(|a, b| a.key.cmp(&b.key));
-    (out, unreadable)
 }
 
 /// Every row of this phone on `provider` that names a relay, staged as a
@@ -745,86 +665,61 @@ pub(crate) fn mark_addon_items(ctx: &WizardCtx, items: &mut [AccountItem]) {
     }
 }
 
-/// `wizard_account_check`: read-only, every hosting account this phone
-/// holds a token for.
-pub fn account_check(ctx: &WizardCtx) -> Result<AccountCheck> {
-    let rows = ctx.db.list()?;
-    let status_of: HashMap<i64, String> = rows.iter().map(|r| (r.id, r.status.clone())).collect();
-    let (accounts, mut out) = group_accounts(ctx, &rows);
-    let mut checked = Vec::new();
-    for acc in accounts {
-        let (bodies, index_to_op) = records_for_provider(ctx, &rows, &acc.provider);
-        let mut entry = AccountCheckAccount {
-            account_key: acc.key.clone(),
-            provider: acc.provider.clone(),
-            relay_ids: acc.relay_ids.clone(),
-            ..Default::default()
-        };
-        let staged = StagedRecords::stage(ctx, &format!("check-{}", acc.relay_ids[0]), &bodies)?;
-        let res = ctx.cli.run_account_audit(&acc.provider, acc.token.as_str(), &staged.paths, false);
-        drop(staged);
-        match res {
-            Ok(report) => {
-                entry.complete = report.server_list_complete;
-                entry.items = account_items(&report, &index_to_op, &status_of);
-                mark_addon_items(ctx, &mut entry.items);
-                entry.details = report.warnings.clone();
-            }
-            Err(e) => {
-                entry.error_code = classify_failure(&e).into();
-                entry.details.push(e.to_string());
-            }
-        }
-        checked.push(entry);
-    }
-    checked.append(&mut out);
-    Ok(AccountCheck {
-        accounts: checked,
-        checked_at_unix: (ctx.clock)(),
-    })
-}
-
 /// `wizard_account_cleanup`: delete what the person ticked, in one
-/// account. `account-reclaim` re-checks every guard; an item it will not
-/// delete comes back with the code that says why.
+/// account: Daal's free leftovers (one-shot keys, firewalls) and its
+/// proven orphan floating IPs. `account-reclaim` re-checks every guard;
+/// an item it will not delete comes back with the code that says why.
+///
+/// Never a server (server visibility D4): a server is deleted one at a
+/// time from the Servers page, through `servers::server_delete`, which
+/// checks it is still the one the person saw. A `server` item is
+/// refused with `E_INVALID` before anything runs.
 pub fn account_cleanup(
     ctx: &WizardCtx,
     account_key: &str,
     items: &[ResourceRef],
 ) -> Result<AccountCleanupReport> {
+    for it in items {
+        if it.kind == "server" {
+            return Err(coded(
+                E_INVALID,
+                "a server is deleted from the Servers page, one at a time; nothing was run",
+            ));
+        }
+        if !matches!(it.kind.as_str(), "floating-ip" | "ssh-key" | "firewall") || it.id.trim().is_empty() {
+            return Err(coded(E_INVALID, format!("not a cloud object: {}", it.kind)));
+        }
+    }
     let rows = ctx.db.list()?;
-    let (accounts, _) = group_accounts(ctx, &rows);
-    let Some(acc) = accounts.into_iter().find(|a| a.key == account_key) else {
-        return Err(WizardError::Validation(
-            "that hosting account is no longer on this phone; check again".into(),
+    let Some(acc) = crate::servers::gather_accounts(ctx)?
+        .into_iter()
+        .find(|a| a.account_key == account_key)
+    else {
+        return Err(coded(
+            E_STALE,
+            "that hosting account is no longer on this phone; check again",
         ));
     };
     if items.is_empty() {
         return Ok(AccountCleanupReport::default());
     }
-    for it in items {
-        if !matches!(it.kind.as_str(), "server" | "floating-ip" | "ssh-key" | "firewall")
-            || it.id.trim().is_empty()
-        {
-            return Err(WizardError::Validation(format!("not a cloud object: {}", it.kind)));
-        }
-    }
     let (bodies, _) = records_for_provider(ctx, &rows, &acc.provider);
-    let staged = StagedRecords::stage(ctx, &format!("reclaim-{}", acc.relay_ids[0]), &bodies)?;
-    let include_unclaimed_servers = items.iter().any(|i| i.kind == "server");
+    let staged = StagedRecords::stage(
+        ctx,
+        &format!("reclaim-{}", crate::servers::key_tag(&acc.account_key)),
+        &bodies,
+    )?;
     let res = ctx.cli.run_account_reclaim(AccountReclaimArgs {
         provider: &acc.provider,
         token: acc.token.as_str(),
         record_files: &staged.paths,
         only: items,
-        include_unclaimed_servers,
+        include_unclaimed_servers: false,
     });
     drop(staged);
     let report = match res {
         Ok(r) => r,
-        Err(e) if verb_unknown(&e)
-            || crate::cli_bridge::flag_not_defined(&e, "include-unclaimed-servers") =>
-        {
+        Err(e) if verb_unknown(&e) => {
             return Err(coded(
                 E_DEPLOY_TOO_OLD,
                 format!("the setup helper bundled with this app cannot clean up the account: {e}"),

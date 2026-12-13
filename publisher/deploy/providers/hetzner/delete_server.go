@@ -84,7 +84,7 @@ func (p *Provider) DeleteAccountServer(ctx context.Context, records []*provider.
 	}
 
 	// 4. Nothing the caller holds claims it.
-	if code, why := deleteClaim(*ls, srv, snap, pick); code != "" {
+	if code, why := deleteClaim(claimOf(*ls, srv.ID, ipv4String(srv.PublicIP), records), srv, snap, pick); code != "" {
 		return keep(code, why)
 	}
 
@@ -232,4 +232,16 @@ func (p *Provider) deleteUnmarkedServer(ctx context.Context, pick provider.Serve
 	out.Deleted, out.Code, out.Reason = true, provider.ReclaimDeleted, "deleted; it is no longer billing"
 	rep.Add(out)
 	p.sweepServerFirewall(ctx, srv.ID, rep)
+}
+
+// claimOf is the listed server as step 4 judges it: a relay-label claim
+// on its relay's SECOND server (the record names another one, and no
+// record names this one by id or address) is no claim, so the Servers
+// page can delete what it lists as "Second server for <relay>". Every
+// other check of step 4 still runs.
+func claimOf(ls provider.ListedServer, id, ipv4 string, records []*provider.OperatorRecord) provider.ListedServer {
+	if provider.SpareOfItsRelay(ls.Claim, id, ipv4, records) {
+		ls.Claim = nil
+	}
+	return ls
 }

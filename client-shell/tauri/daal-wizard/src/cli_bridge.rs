@@ -4937,6 +4937,9 @@ pub struct MockRunner {
     pub provision_fail: Mutex<Option<(i32, String)>>,
     pub provision_fail_events: Mutex<Vec<ProgressEvent>>,
     pub provision_journal_text: Mutex<Option<String>>,
+    /// What each `run_provision` found in its journal file when it
+    /// started ("" for none): a claim the app wrote first is there.
+    pub provision_journal_seen: Mutex<Vec<String>>,
     /// `(provider, token, record bodies)` per account-audit call.
     pub account_audit_record_calls: Mutex<Vec<(String, String, Vec<String>)>>,
     /// Per-provider audit answers; falls back to `account_audit_result`.
@@ -5206,6 +5209,7 @@ impl MockRunner {
             provision_fail: Mutex::new(None),
             provision_fail_events: Mutex::new(Vec::new()),
             provision_journal_text: Mutex::new(None),
+            provision_journal_seen: Mutex::new(Vec::new()),
             account_audit_record_calls: Mutex::new(Vec::new()),
             account_audit_by_provider: Mutex::new(Default::default()),
             account_audit_error: Mutex::new(None),
@@ -5799,6 +5803,10 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(args.existing_server_id.to_string());
+        self.provision_journal_seen
+            .lock()
+            .unwrap()
+            .push(args.journal_path.and_then(|j| std::fs::read_to_string(j).ok()).unwrap_or_default());
         if let (Some(j), Some(text)) = (args.journal_path, self.provision_journal_text.lock().unwrap().clone()) {
             let _ = std::fs::write(j, text);
         }

@@ -203,6 +203,9 @@ pub const E_STALE: &str = "E_STALE";
 pub const E_BUSY: &str = "E_BUSY";
 /// This hosting company cannot do what was asked from the Servers page.
 pub const E_UNSUPPORTED: &str = "E_UNSUPPORTED";
+/// The call asked for something it never does (e.g. `account_cleanup`
+/// with a server). Nothing was run. Never reached from the screens.
+pub const E_INVALID: &str = "E_INVALID";
 /// `decommission` / `reprovision` refused (helper exit 8): the record's
 /// server is marked `daal-uses` for ANOTHER relay, which took it over.
 /// Nothing was deleted. The tail starts with the server id.
@@ -3267,6 +3270,20 @@ pub(crate) fn failed_addresses(res: &DecommissionResult) -> Vec<String> {
         .collect()
 }
 
+/// "Remove from Daal only": forget relay `operator_id` on this phone and
+/// leave everything at the hosting company as it is. Its add-ons keep
+/// running (and billing); the outcomes say so. The caller holds the
+/// relay's lock: [`relay_destroy_with`] and the "Start fresh" take-over
+/// in [`provision_run_with`] both do.
+pub(crate) fn forget_relay_locally(
+    ctx: &WizardCtx,
+    operator_id: i64,
+) -> Result<Vec<crate::addons::AddonOutcome>> {
+    let addons = crate::addons::left_by_local_removal(ctx, operator_id);
+    cancel_and_cleanup(ctx, operator_id)?;
+    Ok(addons)
+}
+
 /// `relay_destroy`: remove a relay, optionally destroying the cloud
 /// resources behind it first.
 ///
@@ -3314,8 +3331,7 @@ pub fn relay_destroy_with(
     if !delete_server {
         // Nothing is asked of any provider: every add-on keeps running
         // (and billing), as the server does. Said in the report.
-        let addons = crate::addons::left_by_local_removal(ctx, operator_id);
-        cancel_and_cleanup(ctx, operator_id)?;
+        let addons = forget_relay_locally(ctx, operator_id)?;
         return Ok(DestroyReport {
             local_removed: true,
             addons,
@@ -3559,6 +3575,11 @@ pub fn provision_run(
 /// is refused with `E_SERVER_IN_USE_HERE` before anything runs, unless
 /// the build names that relay in `take_over_from`. A `take_over_from`
 /// that no claim names is `E_STALE`.
+///
+/// With `take_over_from == Some(X)` and X's record naming the server,
+/// [`take_over_relay`] runs first: X is forgotten on this phone (its
+/// people lose the connection; the confirm sheet said so) and the setup
+/// goes on on X's server, as `rebuild_yours`.
 pub fn provision_run_with(
     ctx: &WizardCtx,
     operator_id: i64,
@@ -3612,13 +3633,18 @@ pub fn provision_run_with(
     };
     match (used_by, take_over_from) {
         (Some(r), Some(x)) if r == x => {
-            // Taking a relay's server over ("Start fresh") forgets that
-            // relay first; it lands with the take-over step. Until then
-            // it is refused like any other server in use here.
-            return Err(coded(
-                E_SERVER_IN_USE_HERE,
-                format!("{r} relay {r} on this phone runs on server {esid}; taking it over is not available yet"),
-            ));
+            // "Start fresh": relay X is forgotten here and its server is
+            // this setup's from now on. Every check runs before anything
+            // changes; see `take_over_relay`.
+            take_over_relay(
+                ctx,
+                operator_id,
+                x,
+                esid,
+                &crate::servers::row_provider(&row),
+                token.as_str(),
+                &rec.region,
+            )?;
         }
         (Some(r), _) => {
             return Err(coded(
@@ -3698,6 +3724,91 @@ pub fn provision_run_with(
     ctx.db.mark_provisioned(operator_id, now)?;
     // Only now is what the journal recorded safely in the database.
     crate::provision_journal::remove(&ctx.journal_dir, operator_id);
+    Ok(())
+}
+
+/// "Start fresh" on relay `x`'s server `server_id` for the draft
+/// `draft` (server visibility §5.4). In order, each failure returning
+/// before anything changed:
+///
+/// 1. X's relay lock, without waiting (`E_BUSY`): no move, send or
+///    delete of X runs beside this.
+/// 2. X's setup journal is not held by a running helper
+///    (`E_SETUP_RUNNING`).
+/// 3. X, read again: provisioned, on the same hosting company, and its
+///    record names exactly this server (`E_STALE`). A server that is
+///    X's only by address or by its journal is never taken over.
+/// 4. X holds nothing besides its server: no reserved address, add-on,
+///    or left or kept address (`E_HAS_EXTRAS`). Those would bill with
+///    nothing on this phone naming them.
+/// 5. The server is still on the account this setup's key opens, and is
+///    not being deleted (a fresh list, S1; `E_STALE`).
+/// 6. The draft's journal claims the server FIRST
+///    ([`crate::provision_journal::append_claim`]), so it is this
+///    setup's, never deletable, even if the app dies on the next line.
+/// 7. Only then is X forgotten, as "Remove from Daal only".
+///
+/// X's lock is let go on return; the caller goes on with the provision.
+fn take_over_relay(
+    ctx: &WizardCtx,
+    draft: i64,
+    x: i64,
+    server_id: &str,
+    provider: &str,
+    token: &str,
+    region: &str,
+) -> Result<()> {
+    let Some(_x_lock) = crate::relay_lock::try_hold(ctx, x) else {
+        return Err(coded(E_BUSY, format!("relay {x} is changing now; nothing was run")));
+    };
+    if crate::provision_journal::is_locked(&crate::provision_journal::journal_path(&ctx.journal_dir, x)) {
+        return Err(coded(
+            E_SETUP_RUNNING,
+            format!("a setup is still running for relay {x}; nothing was run"),
+        ));
+    }
+    let xrow = match ctx.db.get(x) {
+        Ok(r) => r,
+        Err(DbError::NotFound(_)) => {
+            return Err(coded(E_STALE, format!("relay {x} is no longer on this phone; nothing was run")))
+        }
+        Err(e) => return Err(WizardError::Db(e)),
+    };
+    let xsid = serde_json::from_str::<serde_json::Value>(&xrow.operator_record_json)
+        .ok()
+        .and_then(|v| v.get("server_id").and_then(|s| s.as_str()).map(|s| s.trim().to_string()))
+        .unwrap_or_default();
+    if xrow.status != "provisioned"
+        || xsid != server_id
+        || !crate::servers::row_provider(&xrow).eq_ignore_ascii_case(provider)
+    {
+        return Err(coded(
+            E_STALE,
+            format!("relay {x} does not run on server {server_id} as it did; nothing was run"),
+        ));
+    }
+    if relay_has_extras(ctx, x)? {
+        return Err(coded(
+            E_HAS_EXTRAS,
+            format!("relay {x} holds more than its server; nothing was run"),
+        ));
+    }
+    let listed = ctx
+        .cli
+        .run_list_servers(provider, token)
+        .map_err(|e| WizardError::Pricing(format!("could not read the servers again: {e}; nothing was run")))?;
+    match listed.iter().find(|s| s.id.trim() == server_id) {
+        Some(s) if s.status != "deleting" => {}
+        _ => {
+            return Err(coded(
+                E_STALE,
+                format!("server {server_id} is not on this account any more; nothing was run"),
+            ))
+        }
+    }
+    crate::provision_journal::append_claim(&ctx.journal_dir, draft, provider, region, server_id, (ctx.clock)())
+        .map_err(|e| WizardError::Pricing(format!("write the setup journal: {e}; nothing was run")))?;
+    forget_relay_locally(ctx, x)?;
     Ok(())
 }
 

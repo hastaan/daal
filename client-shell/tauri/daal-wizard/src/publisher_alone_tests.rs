@@ -19,8 +19,7 @@ use crate::operator_db::OperatorDb;
 use crate::provision_journal;
 use crate::recipient_book::{recipient_provision, recipient_revoke};
 use crate::setup_recovery::{
-    account_check, account_cleanup, account_items, recovery_from_audit, setup_recovery,
-    setup_remove_server,
+    account_cleanup, account_items, recovery_from_audit, setup_recovery, setup_remove_server,
 };
 
 const FP_A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -452,18 +451,17 @@ fn recovery_without_a_token() {
 }
 
 #[test]
-fn the_account_check_groups_rows_by_token_and_never_shows_it() {
+fn the_accounts_group_rows_by_token_and_never_show_it() {
     let f = fx();
     let a = provisioned(&f);
     let b = pre_provision(&f, TOKEN);
     let c = pre_provision(&f, "another-account-token-0002");
-    let check = account_check(&f.ctx).unwrap();
-    assert_eq!(check.accounts.len(), 2, "{check:?}");
-    let first = &check.accounts[0];
-    assert_eq!(first.relay_ids, vec![a, b]);
-    assert_eq!(first.account_key, format!("hetzner:{a}"));
-    assert_eq!(check.accounts[1].relay_ids, vec![c]);
-    let json = serde_json::to_string(&check).unwrap();
+    let accts = crate::servers::gather_accounts(&f.ctx).unwrap();
+    let keys: Vec<(String, Vec<i64>)> = accts.iter().map(|x| (x.account_key.clone(), x.relay_ids.clone())).collect();
+    assert_eq!(keys, vec![(format!("hetzner:r{a}"), vec![a, b]), (format!("hetzner:r{c}"), vec![c])]);
+    let o = crate::servers::servers_overview(&f.ctx).unwrap();
+    assert_eq!(o.accounts.len(), 2, "{o:?}");
+    let json = serde_json::to_string(&o).unwrap();
     assert!(!json.contains(TOKEN) && !json.contains("another-account-token"));
     // Every row on the provider is handed as a record to every audit:
     // a record protects what it names, whichever account it is in.
@@ -522,27 +520,26 @@ fn account_findings_and_what_may_be_deleted() {
 }
 
 #[test]
-fn cleanup_sends_only_what_was_ticked() {
+fn cleanup_sends_only_what_was_ticked_and_never_a_server() {
     let f = fx();
     let a = provisioned(&f);
-    let key = format!("hetzner:{a}");
-    let e = account_cleanup(&f.ctx, "hetzner:999", &[]).unwrap_err();
-    assert!(matches!(e, WizardError::Validation(_)));
-    let items = vec![
-        ResourceRef { kind: "server".into(), id: "4".into() },
-        ResourceRef { kind: "floating-ip".into(), id: "6".into() },
-    ];
+    let key = format!("hetzner:r{a}");
+    let e = account_cleanup(&f.ctx, "hetzner:r999", &[]).unwrap_err();
+    assert!(e.to_string().starts_with("E_STALE"), "{e}");
+    // A server is never deleted this way: refused before any call.
+    let server = ResourceRef { kind: "server".into(), id: "4".into() };
+    let fip = ResourceRef { kind: "floating-ip".into(), id: "6".into() };
+    let e = account_cleanup(&f.ctx, &key, &[fip.clone(), server]).unwrap_err();
+    assert!(e.to_string().starts_with("E_INVALID"), "{e}");
+    assert!(f.mock.account_reclaim_calls.lock().unwrap().is_empty());
+    let items = vec![fip, ResourceRef { kind: "ssh-key".into(), id: "5".into() }];
     let rep = account_cleanup(&f.ctx, &key, &items).unwrap();
     let call = f.mock.account_reclaim_calls.lock().unwrap()[0].clone();
     assert_eq!(call.only, items);
-    assert!(call.include_unclaimed_servers);
+    assert!(!call.include_unclaimed_servers);
     assert_eq!(call.records.len(), 1);
     assert_eq!(rep.outcomes.len(), 2);
-    assert_eq!(rep.outcomes[1].code, "released");
-
-    // Keys-only cleanup never asks to delete servers.
-    account_cleanup(&f.ctx, &key, &[ResourceRef { kind: "ssh-key".into(), id: "5".into() }]).unwrap();
-    assert!(!f.mock.account_reclaim_calls.lock().unwrap()[1].include_unclaimed_servers);
+    assert_eq!(rep.outcomes[0].code, "released");
 }
 
 #[test]

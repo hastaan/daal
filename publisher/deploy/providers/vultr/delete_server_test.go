@@ -233,3 +233,20 @@ func TestDeleteServerVultr_DeleteErrorIsDeleteFailed(t *testing.T) {
 		t.Fatalf("outcome = %+v", o)
 	}
 }
+
+// A relay's SECOND instance: tagged for the relay, but the relay's
+// record names another instance. Deletable; the record's own stays.
+func TestDeleteServerVultr_ARelaysSecondInstanceGoes(t *testing.T) {
+	o := mkOpts()
+	f := newFakeVultr(t)
+	w := seedInstance(f, "inst-1", relayLabel(), ownedTags())
+	seedInstance(f, "inst-2", "web-2", nil)
+	rec := &provider.OperatorRecord{Provider: "vultr", ServerID: "inst-2", PublisherPubKey: o.PublisherPubKey, Region: o.Region}
+	rep := vdelete(t, f, vpickFor(w), rec)
+	if out := voutcome(t, rep, provider.KindServer, "inst-1"); !out.Deleted || out.Code != provider.ReclaimDeleted {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if _, alive := f.instances["inst-2"]; !alive {
+		t.Fatal("the relay's own instance was deleted")
+	}
+}

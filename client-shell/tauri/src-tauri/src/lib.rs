@@ -1756,21 +1756,6 @@ async fn wizard_release_kept_address(
     )
 }
 
-/// D1, read-only: is anything of Daal's still in the hosting accounts
-/// this phone holds a token for?
-#[tauri::command]
-async fn wizard_account_check(
-    wstate: State<'_, WizardStateMgr>,
-) -> Result<daal_wizard::setup_recovery::AccountCheck, String> {
-    cmdlog::result(
-        "wizard_account_check",
-        on_blocking_pool(wstate.inner(), move |ctx| {
-            daal_wizard::setup_recovery::account_check(ctx).map_err(|e| e.to_string())
-        })
-        .await,
-    )
-}
-
 /// Server visibility, read-only: every server on every hosting account
 /// this phone holds a key for, placed against this phone's relays.
 #[tauri::command]
@@ -1786,8 +1771,9 @@ async fn wizard_servers_overview(
     )
 }
 
-/// D1, DESTRUCTIVE: delete exactly the items the person ticked in the
-/// account-check sheet. `account-reclaim` re-checks every guard.
+/// D1, DESTRUCTIVE: delete exactly the free leftovers (keys, firewalls,
+/// proven orphan floating IPs) the person picked on the Servers page.
+/// `account-reclaim` re-checks every guard. Never a server.
 #[tauri::command]
 async fn wizard_account_cleanup(
     wstate: State<'_, WizardStateMgr>,
@@ -1799,6 +1785,50 @@ async fn wizard_account_cleanup(
         on_blocking_pool(wstate.inner(), move |ctx| {
             daal_wizard::setup_recovery::account_cleanup(ctx, &account_key, &items)
                 .map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility, DESTRUCTIVE: delete one server a relay on this
+/// phone does not use, if it is still the one the person saw.
+#[tauri::command]
+async fn wizard_server_delete(
+    wstate: State<'_, WizardStateMgr>,
+    account_key: String,
+    server_id: String,
+    expect_name: String,
+    expect_created_unix: i64,
+    expect_ipv4: String,
+) -> Result<daal_wizard::servers::ServerDeleteReport, String> {
+    cmdlog::result(
+        "wizard_server_delete",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::server_delete(
+                ctx,
+                &account_key,
+                &server_id,
+                &expect_name,
+                expect_created_unix,
+                &expect_ipv4,
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// "Rebuild <relay>" from the New relay wizard: drop the draft relay
+/// when nothing at the hosting company is its. `true` when it is gone.
+#[tauri::command]
+async fn wizard_discard_empty_draft(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+) -> Result<bool, String> {
+    cmdlog::result(
+        "wizard_discard_empty_draft",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::discard_empty_draft(ctx, operator_id).map_err(|e| e.to_string())
         })
         .await,
     )
@@ -4888,9 +4918,10 @@ pub fn run() {
             wizard_setup_remove_server,
             wizard_release_address,
             wizard_release_kept_address,
-            wizard_account_check,
             wizard_account_cleanup,
             wizard_servers_overview,
+            wizard_server_delete,
+            wizard_discard_empty_draft,
             wizard_renew_everyone,
             wizard_refile_people,
             wizard_refile_removals,

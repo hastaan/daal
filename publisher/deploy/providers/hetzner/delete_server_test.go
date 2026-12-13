@@ -347,3 +347,59 @@ func TestDeleteServer_PrimaryIPLeftIsWarned(t *testing.T) {
 		}
 	}
 }
+
+// A relay's SECOND server: it carries the relay's name and labels, but
+// the relay's record names another server (one replaced at the hosting
+// company's website, PA-3). The Servers page lists it as "Second server
+// for <relay>" and may delete it; the relay's own server stays. A
+// record naming it by address still refuses.
+func TestDeleteServer_ARelaysSecondServerGoes(t *testing.T) {
+	f := newFake()
+	s := f.seedListedServer("10", relayA(), "fsn1", "4.5100", ownedLabels(relayA()))
+	f.seedListedServer("99", "web-99", "fsn1", "4.5100", nil)
+	rec := recordFor(pubKeyA, "fsn1", "99")
+	rep := deleteServer(t, f, pickFor(s), rec)
+	if o := outcomeFor(t, rep, provider.KindServer, "10"); !o.Deleted || o.Code != provider.ReclaimDeleted {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if f.serverDeleteCalls != 1 {
+		t.Fatalf("server delete calls = %d, want 1", f.serverDeleteCalls)
+	}
+	if _, alive := f.servers["99"]; !alive {
+		t.Fatal("the relay's own server was deleted")
+	}
+
+	// The same server, at the address the record names: claimed.
+	f = newFake()
+	s = f.seedListedServer("10", relayA(), "fsn1", "4.5100", ownedLabels(relayA()))
+	rec = recordFor(pubKeyA, "fsn1", "99")
+	rec.PublicIP = s.PublicIP
+	wantKept(t, f, deleteServer(t, f, pickFor(s), rec), "10", provider.ReclaimKeptClaimed)
+}
+
+func TestSpareOfItsRelay_Table(t *testing.T) {
+	relay := &provider.ServerClaim{By: provider.ClaimByRelay, RecordIndex: 0}
+	other := recordFor(pubKeyA, "fsn1", "99")
+	cases := []struct {
+		name  string
+		claim *provider.ServerClaim
+		recs  []*provider.OperatorRecord
+		want  bool
+	}{
+		{"record names another server", relay, []*provider.OperatorRecord{other}, true},
+		{"record names no server yet", relay, []*provider.OperatorRecord{recordFor(pubKeyA, "fsn1", "")}, false},
+		{"record names this server", relay, []*provider.OperatorRecord{recordFor(pubKeyA, "fsn1", "10")}, false},
+		{"another record names it", relay, []*provider.OperatorRecord{other, recordFor(pubKeyB, "hel1", "10")}, false},
+		{"a record has its address", relay, []*provider.OperatorRecord{other, {PublicIP: net.ParseIP("5.75.0.10")}}, false},
+		{"a record has it as server_ipv4", relay, []*provider.OperatorRecord{other, {ServerIPv4: net.ParseIP("5.75.0.10")}}, false},
+		{"a claim by id", &provider.ServerClaim{By: provider.ClaimByID}, []*provider.OperatorRecord{other}, false},
+		{"a claim by address", &provider.ServerClaim{By: provider.ClaimByAddress}, []*provider.OperatorRecord{other}, false},
+		{"no claim", nil, []*provider.OperatorRecord{other}, false},
+		{"an index past the records", &provider.ServerClaim{By: provider.ClaimByRelay, RecordIndex: 3}, []*provider.OperatorRecord{other}, false},
+	}
+	for _, tc := range cases {
+		if got := provider.SpareOfItsRelay(tc.claim, "10", "5.75.0.10", tc.recs); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

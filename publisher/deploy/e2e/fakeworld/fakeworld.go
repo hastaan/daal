@@ -334,6 +334,11 @@ func (w *World) apiHandler() http.Handler {
 	api("POST /v1/firewalls/{id}/actions/set_rules", w.firewallSetRules)
 	api("POST /v1/firewalls/{id}/actions/apply_to_resources", w.firewallApply)
 	api("POST /v1/firewalls/{id}/actions/remove_from_resources", w.firewallRemove)
+	api("GET /v1/primary_ips", w.primaryIPList)
+	api("GET /v1/volumes", func(rw http.ResponseWriter, r *http.Request) {
+		writeJSON(rw, 200, schema.VolumeListResponse{Volumes: []schema.Volume{}})
+	})
+	api("GET /v1/pricing", w.pricing)
 	api("GET /v1/floating_ips", w.fipList)
 	api("GET /v1/floating_ips/{id}", w.fipGet)
 	api("DELETE /v1/floating_ips/{id}", w.fipDelete)
@@ -723,6 +728,36 @@ func (w *World) fipList(rw http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	writeJSON(rw, 200, schema.FloatingIPListResponse{FloatingIPs: out})
+}
+
+// primaryIPList: each server's own IPv4, assigned to it and deleted
+// with it (Hetzner's default for an address made with the server).
+func (w *World) primaryIPList(rw http.ResponseWriter, r *http.Request) {
+	out := []schema.PrimaryIP{}
+	for _, s := range w.sortedServers() {
+		id := s.ID
+		out = append(out, schema.PrimaryIP{
+			ID: s.PublicNet.IPv4.ID, IP: s.PublicNet.IPv4.IP, Type: "ipv4", Name: fmt.Sprintf("primary_ip-%d", s.PublicNet.IPv4.ID),
+			Labels: map[string]string{}, DNSPtr: []schema.PrimaryIPDNSPTR{},
+			AssigneeID: &id, AssigneeType: "server", AutoDelete: true, Created: s.Created, Location: s.Location,
+		})
+	}
+	writeJSON(rw, 200, schema.PrimaryIPListResponse{PrimaryIPs: out})
+}
+
+// pricing: the figures the Servers page adds up (gross EUR).
+func (w *World) pricing(rw http.ResponseWriter, r *http.Request) {
+	month := func(gross string) schema.Price { return schema.Price{Net: gross, Gross: gross} }
+	p := schema.Pricing{Currency: "EUR", VATRate: "19.00",
+		ServerBackup: schema.PricingServerBackup{Percentage: "20.00"},
+		Volume:       schema.PricingVolume{PricePerGBPerMonth: month("0.0440")}}
+	for _, loc := range []string{"fsn1", "nbg1", "hel1"} {
+		p.PrimaryIPs = append(p.PrimaryIPs, schema.PricingPrimaryIP{Type: "ipv4",
+			Prices: []schema.PricingPrimaryIPTypePrice{{Location: loc, PriceMonthly: month("0.60"), PriceHourly: month("0.0010")}}})
+		p.FloatingIPs = append(p.FloatingIPs, schema.PricingFloatingIPType{Type: "ipv4",
+			Prices: []schema.PricingFloatingIPTypePrice{{Location: loc, PriceMonthly: month("3.57")}}})
+	}
+	writeJSON(rw, 200, schema.PricingGetResponse{Pricing: p})
 }
 
 func (w *World) fipGet(rw http.ResponseWriter, r *http.Request) {

@@ -785,3 +785,405 @@ fn the_wizard_list_labels_every_server_for_the_draft() {
     *f.mock.account_audit_error.lock().unwrap() = Some((1, "hcloud: 503".into()));
     assert!(list_existing_servers(&f.ctx, b).is_err());
 }
+
+// ---- "Start fresh": the take-over (§5.4) ----------------------------
+
+fn es(id: &str, ip: &str) -> ExistingServer {
+    ExistingServer {
+        id: id.into(),
+        name: format!("srv-{id}"),
+        status: "running".into(),
+        server_type: "cx22".into(),
+        region: "fsn1".into(),
+        public_ip: ip.into(),
+        public_ipv6: String::new(),
+    }
+}
+
+fn listed(f: &Fx, servers: Vec<ExistingServer>) {
+    *f.mock.list_servers_result.lock().unwrap() = Some(Ok(servers));
+}
+
+fn code_of(e: &WizardError) -> String {
+    e.to_string().split(':').next().unwrap_or("").to_string()
+}
+
+fn provisions(f: &Fx) -> usize {
+    f.mock.provision_existing_ids.lock().unwrap().len()
+}
+
+/// Nothing changed: X is still here, and the draft claims nothing.
+fn assert_untouched(f: &Fx, x: i64, draft: i64, provisions_before: usize) {
+    assert_eq!(f.ctx.db.get(x).unwrap().status, "provisioned", "relay {x} is kept");
+    assert_eq!(provisions(f), provisions_before, "nothing ran");
+    let claimed = crate::provision_journal::read(&f.ctx.journal_dir, draft)
+        .and_then(|j| j.last_begin)
+        .map(|b| b.existing_server_id)
+        .unwrap_or_default();
+    assert_eq!(claimed, "", "the draft claims nothing");
+}
+
+#[test]
+fn take_over_forgets_x_and_provisions_with_existing_id() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    let a_alias = f.ctx.db.get(a).unwrap().cloud_token_keystore_alias;
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap();
+    // X is gone from this phone, with its key and journal.
+    assert!(f.ctx.db.get(a).is_err(), "relay {a} is forgotten");
+    assert!(f.ctx.custody.get(&a_alias).is_err(), "and its key");
+    assert!(!crate::provision_journal::journal_path(&f.ctx.journal_dir, a).exists());
+    // The setup ran on X's server, and the claim was in its journal
+    // before the helper started.
+    assert_eq!(f.mock.provision_existing_ids.lock().unwrap().last().map(String::as_str), Some("123"));
+    let seen = f.mock.provision_journal_seen.lock().unwrap().last().cloned().unwrap();
+    let j = crate::provision_journal::summarize(&seen);
+    let begin = j.last_begin.unwrap();
+    assert_eq!((begin.existing_server_id.as_str(), begin.mode.as_str()), ("123", "rebuild_yours"));
+    assert!(seen.contains("\"by\":\"app\""), "{seen}");
+    assert_eq!(f.ctx.db.get(b).unwrap().status, "provisioned");
+    // The new relay is the server's only owner here.
+    let c = local_claims(&f.ctx, "hetzner", None).unwrap();
+    assert_eq!(c.by_record_id.get("123"), Some(&b));
+}
+
+#[test]
+fn take_over_refuses_when_locked() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    let before = provisions(&f);
+    let ctx2 = f.ctx.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let t = std::thread::spawn(move || {
+        let _g = crate::relay_lock::hold(&ctx2, a);
+        held_tx.send(()).unwrap();
+        done_rx.recv().unwrap();
+    });
+    held_rx.recv().unwrap();
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    done_tx.send(()).unwrap();
+    t.join().unwrap();
+    assert_eq!(code_of(&e), "E_BUSY", "{e}");
+    assert_untouched(&f, a, b, before);
+}
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::incompatible_msrv)]
+fn take_over_refuses_when_journal_locked() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    let before = provisions(&f);
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, a).unwrap();
+    std::fs::write(&jp, "").unwrap();
+    let holder = std::fs::OpenOptions::new().append(true).open(&jp).unwrap();
+    holder.lock().unwrap();
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    drop(holder);
+    assert_eq!(code_of(&e), "E_SETUP_RUNNING", "{e}");
+    assert_untouched(&f, a, b, before);
+}
+
+#[test]
+fn take_over_refuses_when_stale() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    let before = provisions(&f);
+    // X's record names 123; 456 is only in its journal: never taken over.
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, a).unwrap();
+    std::fs::write(
+        &jp,
+        r#"{"v":1,"ev":"begin","mode":"create","existing_server_id":""}
+{"v":1,"ev":"created","kind":"server","id":"456","name":"daal-fsn1-00","public_ip":"203.0.113.9"}
+"#,
+    )
+    .unwrap();
+    listed(&f, vec![es("123", "203.0.113.7"), es("456", "203.0.113.9")]);
+    let e = provision_run_with(&f.ctx, b, "456", Some(a), &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
+    assert_untouched(&f, a, b, before);
+    std::fs::remove_file(&jp).unwrap();
+    // The server is not on the account any more (a fresh read).
+    listed(&f, vec![]);
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
+    assert_untouched(&f, a, b, before);
+    // Being deleted is the same.
+    listed(&f, vec![ExistingServer { status: "deleting".into(), ..es("123", "203.0.113.7") }]);
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
+    // A failed read changes nothing either.
+    *f.mock.list_servers_result.lock().unwrap() = Some(Err("hcloud: timeout".into()));
+    assert!(provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).is_err());
+    assert_untouched(&f, a, b, before);
+    // X is not provisioned (its rebuild failed): not taken over.
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    f.ctx.db.mark_rebuild_failed(a).unwrap();
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_STALE", "{e}");
+    assert_eq!(provisions(&f), before);
+}
+
+#[test]
+fn take_over_refuses_when_x_has_extras() {
+    let f = fx();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    let before = provisions(&f);
+    let mut rec: serde_json::Value = serde_json::from_str(&record("123", "203.0.113.7")).unwrap();
+    rec["floating_ip_id"] = "888".into();
+    f.ctx.db.update_record_json(a, &rec.to_string()).unwrap();
+    let e = provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap_err();
+    assert_eq!(code_of(&e), "E_HAS_EXTRAS", "{e}");
+    assert_untouched(&f, a, b, before);
+}
+
+/// The draft's claim is written before X is forgotten, so a build that
+/// dies after the take-over leaves the server this setup's: never
+/// deletable, and found again when the wizard resumes.
+#[test]
+fn take_over_writes_the_draft_claim_before_forgetting_x() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    *f.mock.provision_error.lock().unwrap() = Some("hcloud: rebuild failed".into());
+    assert!(provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).is_err());
+    assert!(f.ctx.db.get(a).is_err(), "X was forgotten");
+    assert_eq!(f.ctx.db.get(b).unwrap().status, "pre-provision");
+    // The Servers page: this phone's unfinished setup, not deletable.
+    canned(&f, report(vec![srv("123", "203.0.113.7")]));
+    let o = servers_overview(&f.ctx).unwrap();
+    let s = one(&o.accounts[0].servers, "123");
+    assert_eq!((s.place.as_str(), s.relay_id), (PLACE_HERE_SETUP, Some(b)));
+    assert!(!s.can_delete);
+    let e = server_delete(&f.ctx, "hetzner:acct", "123", "srv-123", unix_of("2026-11-19T10:02:11Z"), "203.0.113.7")
+        .unwrap_err();
+    assert_eq!(code_of(&e), "E_ON_THIS_PHONE", "{e}");
+    assert!(f.mock.account_delete_server_calls.lock().unwrap().is_empty());
+    // The wizard finds it as this setup's own server.
+    let es_ = list_existing_servers(&f.ctx, b).unwrap();
+    assert_eq!(one(&es_.servers, "123").place, PLACE_THIS_SETUP);
+    // Building again on it, without a take-over, is allowed.
+    *f.mock.provision_error.lock().unwrap() = None;
+    provision_run_with(&f.ctx, b, "123", None, &mut |_| {}).unwrap();
+    assert_eq!(f.ctx.db.get(b).unwrap().status, "provisioned");
+}
+
+// ---- deleting one server (§5.5) -------------------------------------
+
+const CREATED: &str = "2026-11-19T10:02:11Z";
+
+fn del(f: &Fx, key: &str, id: &str, ip: &str) -> crate::commands::Result<ServerDeleteReport> {
+    server_delete(&f.ctx, key, id, &format!("srv-{id}"), unix_of(CREATED), ip)
+}
+
+fn delete_calls(f: &Fx) -> usize {
+    f.mock.account_delete_server_calls.lock().unwrap().len()
+}
+
+#[test]
+fn server_delete_passes_the_fingerprint_and_every_claim() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let _a = live(&f, ACCOUNT_TOKEN);
+    let d = draft(&f, ACCOUNT_TOKEN);
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap();
+    std::fs::write(
+        &jp,
+        r#"{"v":1,"ev":"begin","mode":"create","existing_server_id":""}
+{"v":1,"ev":"created","kind":"server","id":"456","name":"daal-fsn1-00","public_ip":"203.0.113.9"}
+"#,
+    )
+    .unwrap();
+    let rep = del(&f, "hetzner:acct", "555", "198.51.100.50").unwrap();
+    assert_eq!(rep.code, "deleted");
+    let calls = f.mock.account_delete_server_calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    let c = &calls[0];
+    assert_eq!((c.provider.as_str(), c.token.as_str()), ("hetzner", ACCOUNT_TOKEN));
+    assert_eq!((c.server_id.as_str(), c.expect_name.as_str(), c.expect_created.as_str()), ("555", "srv-555", CREATED));
+    assert_eq!(c.expect_ipv4.as_deref(), Some("198.51.100.50"));
+    assert_eq!(c.claim_server_ids, vec!["123".to_string(), "456".to_string()]);
+    assert_eq!(c.claim_ips, vec!["203.0.113.7".to_string(), "203.0.113.9".to_string()]);
+    assert_eq!(c.records.len(), 2, "every record on the provider protects what it names");
+    // No address: the helper is not asked to compare one.
+    del(&f, "hetzner:acct", "556", "").unwrap();
+    assert_eq!(f.mock.account_delete_server_calls.lock().unwrap()[1].expect_ipv4, None);
+}
+
+#[test]
+fn server_delete_refuses_a_server_on_this_phone_with_no_call() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let _a = live(&f, ACCOUNT_TOKEN);
+    let d = draft(&f, ACCOUNT_TOKEN);
+    std::fs::write(
+        crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap(),
+        r#"{"v":1,"ev":"begin","mode":"rebuild_yours","existing_server_id":"777"}
+"#,
+    )
+    .unwrap();
+    for (id, ip) in [("123", ""), ("777", ""), ("999", "203.0.113.7")] {
+        let e = del(&f, "hetzner:acct", id, ip).unwrap_err();
+        assert_eq!(code_of(&e), "E_ON_THIS_PHONE", "{id}: {e}");
+    }
+    assert_eq!(delete_calls(&f), 0);
+}
+
+#[test]
+fn server_delete_refuses_a_stale_account_an_unsupported_company_and_bad_input() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    crate::hosting_account::connect(&f.ctx, "digitalocean", "dop_v1_do_not_leak").unwrap();
+    assert_eq!(code_of(&del(&f, "hetzner:r42", "555", "").unwrap_err()), "E_STALE");
+    assert_eq!(code_of(&del(&f, "digitalocean:acct", "555", "").unwrap_err()), "E_UNSUPPORTED");
+    let e = server_delete(&f.ctx, "hetzner:acct", "555", " ", unix_of(CREATED), "").unwrap_err();
+    assert_eq!(code_of(&e), "E_INVALID");
+    let e = server_delete(&f.ctx, "hetzner:acct", "555", "srv-555", 0, "").unwrap_err();
+    assert_eq!(code_of(&e), "E_INVALID");
+    assert_eq!(delete_calls(&f), 0);
+}
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::incompatible_msrv)]
+fn server_delete_waits_for_a_running_setup() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let d = draft(&f, ACCOUNT_TOKEN);
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap();
+    std::fs::write(&jp, "").unwrap();
+    let holder = std::fs::OpenOptions::new().append(true).open(&jp).unwrap();
+    holder.lock().unwrap();
+    let e = del(&f, "hetzner:acct", "555", "").unwrap_err();
+    drop(holder);
+    assert_eq!(code_of(&e), "E_SETUP_RUNNING", "{e}");
+    assert_eq!(delete_calls(&f), 0);
+}
+
+#[test]
+fn server_delete_is_busy_beside_a_relay_change_or_another_delete() {
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let a = live(&f, ACCOUNT_TOKEN);
+    let ctx2 = f.ctx.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let t = std::thread::spawn(move || {
+        let _g = crate::relay_lock::hold(&ctx2, a);
+        held_tx.send(()).unwrap();
+        done_rx.recv().unwrap();
+    });
+    held_rx.recv().unwrap();
+    let e = del(&f, "hetzner:acct", "555", "").unwrap_err();
+    done_tx.send(()).unwrap();
+    t.join().unwrap();
+    assert_eq!(code_of(&e), "E_BUSY", "{e}");
+    // A second delete while one runs.
+    let gate = delete_gate(&f.ctx).unwrap();
+    let e = del(&f, "hetzner:acct", "555", "").unwrap_err();
+    assert_eq!(code_of(&e), "E_BUSY", "{e}");
+    drop(gate);
+    assert_eq!(delete_calls(&f), 0);
+    assert_eq!(del(&f, "hetzner:acct", "555", "").unwrap().code, "deleted");
+}
+
+#[test]
+fn server_delete_reads_the_helpers_report() {
+    use crate::cli_bridge::{AccountReclaimReport, ReclaimOutcomeRow};
+    let f = fx();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let outcome = |kind: &str, id: &str, deleted: bool, code: &str| ReclaimOutcomeRow {
+        kind: kind.into(),
+        id: id.into(),
+        deleted,
+        code: code.into(),
+        ..Default::default()
+    };
+    let set = |r: AccountReclaimReport| *f.mock.account_delete_server_result.lock().unwrap() = Some(Ok(r));
+    set(AccountReclaimReport {
+        provider: "hetzner".into(),
+        outcomes: vec![outcome("server", "555", true, "deleted"), outcome("firewall", "9", true, "deleted")],
+        warnings: vec!["primary_ip_left:777".into(), "note".into()],
+    });
+    let rep = del(&f, "hetzner:acct", "555", "").unwrap();
+    assert_eq!(rep.code, "deleted");
+    assert_eq!(rep.primary_ip_left.as_deref(), Some("777"));
+    assert_eq!(rep.warnings, vec!["note".to_string()]);
+    assert_eq!((rep.swept.len(), rep.swept[0].kind.as_str()), (1, "firewall"));
+    for code in ["already_gone", "kept_changed", "kept_claimed", "kept_protected", "kept_list_unreadable", "delete_failed"] {
+        set(AccountReclaimReport {
+            outcomes: vec![outcome("server", "555", code == "already_gone", code)],
+            ..Default::default()
+        });
+        assert_eq!(del(&f, "hetzner:acct", "555", "").unwrap().code, code);
+    }
+    // A code this app does not know, or no word about the server, is
+    // "still costs money".
+    set(AccountReclaimReport { outcomes: vec![outcome("server", "555", false, "kept_unproven")], ..Default::default() });
+    assert_eq!(del(&f, "hetzner:acct", "555", "").unwrap().code, "delete_failed");
+    set(AccountReclaimReport::default());
+    assert_eq!(del(&f, "hetzner:acct", "555", "").unwrap().code, "delete_failed");
+    // A helper without the verb.
+    *f.mock.account_delete_server_result.lock().unwrap() =
+        Some(Err((2, "unknown subcommand \"account-delete-server\"".into())));
+    assert_eq!(code_of(&del(&f, "hetzner:acct", "555", "").unwrap_err()), "E_DEPLOY_TOO_OLD");
+}
+
+// ---- "Rebuild <relay>" leaves no empty draft (§5.5) -------------------
+
+#[test]
+fn discard_empty_draft_drops_only_a_draft_with_nothing_at_the_hosting_company() {
+    let f = fx();
+    // No journal.
+    let d = draft(&f, ACCOUNT_TOKEN);
+    assert!(discard_empty_draft(&f.ctx, d).unwrap());
+    assert!(f.ctx.db.get(d).is_err(), "the row is gone");
+    assert!(discard_empty_draft(&f.ctx, d).unwrap(), "already gone");
+    // A journal with nothing live.
+    let d = draft(&f, ACCOUNT_TOKEN);
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap();
+    std::fs::write(&jp, "{\"v\":1,\"ev\":\"begin\",\"mode\":\"create\",\"existing_server_id\":\"\"}\n").unwrap();
+    assert!(discard_empty_draft(&f.ctx, d).unwrap());
+    assert!(f.ctx.db.get(d).is_err());
+    // A live server in the journal: kept, resumable.
+    let d = draft(&f, ACCOUNT_TOKEN);
+    let jp = crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap();
+    std::fs::write(
+        &jp,
+        r#"{"v":1,"ev":"begin","mode":"create","existing_server_id":""}
+{"v":1,"ev":"created","kind":"server","id":"456","name":"daal-fsn1-00","public_ip":"203.0.113.9"}
+"#,
+    )
+    .unwrap();
+    assert!(!discard_empty_draft(&f.ctx, d).unwrap());
+    assert_eq!(f.ctx.db.get(d).unwrap().status, "pre-provision");
+    assert!(jp.exists());
+    // A server the draft claims (a take-over whose build stopped).
+    let d = draft(&f, ACCOUNT_TOKEN);
+    crate::provision_journal::append_claim(&f.ctx.journal_dir, d, "hetzner", "fsn1", "123", 1).unwrap();
+    assert!(!discard_empty_draft(&f.ctx, d).unwrap());
+    // An unanswered server create.
+    let d = draft(&f, ACCOUNT_TOKEN);
+    std::fs::write(
+        crate::provision_journal::prepare(&f.ctx.journal_dir, d).unwrap(),
+        "{\"v\":1,\"ev\":\"begin\",\"mode\":\"create\"}\n{\"v\":1,\"ev\":\"intent\",\"kind\":\"server\",\"name\":\"x\"}\n",
+    )
+    .unwrap();
+    assert!(!discard_empty_draft(&f.ctx, d).unwrap());
+    // Never a relay that is built.
+    let a = live(&f, ACCOUNT_TOKEN);
+    assert!(!discard_empty_draft(&f.ctx, a).unwrap());
+    assert!(f.ctx.db.get(a).is_ok());
+}
