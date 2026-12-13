@@ -4792,3 +4792,56 @@ toggles), "Don't keep activities", Material You palette relaunch (A1).
   RefileSheet per-row Send still opens the system share, the locate-time
   E_HELPER_IP_STALE text, the 'made' word reusing
   `pub.relays.kept.still_needed`.
+
+### Wave 11 walk (2026-12-13, APK 0.3.0-08ea04c, relay RT-W11)
+
+Both phones on the wave 11 APK; RT-W11 rented from the Samsung (standby
+on), Sony as the person. RT-W11 was deleted from the app afterwards
+("Delete the server too", standby given back); Hetzner read back empty in
+every resource type.
+
+**Passed**
+- STANDBY-CODE-NO-KICK (W10-1): code entered during the outage →
+  "standby key kick=pass" in 10 ms → first and only try `a:standby` →
+  connected 0.5 s after the code (wave 10: 3.5 min).
+- GIVEBACK-STALL-MISSED (W10-2): old address given back under a
+  connected phone; "liveness check now reason=stalled fresh=true" 11 s
+  after the first new page (18 s after the unassign; wave 10: 3m20s).
+  The fall-over ends in 5 s per way; the sealed standby is not tried.
+- The Files card says "Reconnecting…" during the outage (was
+  "Connecting…").
+- Way history: the way that carried on the standby shows green 100%,
+  "In use now".
+- "File for everyone" on one line, its badge below (1080-wide Samsung).
+- Kept line after a switch with only the file for everyone outstanding:
+  "Replace the file for everyone first."
+- Recents swipe + reopen while connected, 11 times: same process, VPN up
+  every time; thread count flat (83 → 86), so the per-re-create leak (A2)
+  is gone.
+
+**Not run**: refile per-row Send (no refile sheet in this flow), the
+locate-phase "The disguise was not changed." (E2), create-before-destroy
+on Android 11 (the Sony is 12), the wallpaper palette relaunch (a system
+setting), the boot pass with a remembered standby (W10-3, owner's
+Always-on).
+
+**Bugs and gaps, for wave 12** (most severe first)
+- REOPEN-BLANK: 2 of 11 reopens after a Recents swipe showed a blank
+  white page. "activity re-created: plugins reloaded" had no "page
+  attached"; the page build reattach_ui posts with run_on_main_thread ran
+  only at the next activity's create ("page attached", then "window
+  failed: a webview with label `main` already exists" in the same ms).
+  That next page works. The posted build is not woken on the event loop
+  about 1 time in 5. The VPN is never affected; the next swipe and reopen
+  recovers. May predate wave 11 (wave 10's walk reopened once).
+- Add a person with a mistyped address: "Something went wrong." with
+  details "pricing: recipient address: daal address: invalid length".
+  It should say the address is not right, in few words.
+- Way rows after a dead pass: VLESS Reality reads "Not tried here yet"
+  though it was tried (and failed) at the given-back address minutes
+  before.
+- The relay health card checked during an address change read "Partly
+  working · VLESS Reality: no answer"; a re-check after it read
+  "Working". A check mid-change should wait or say the change is running.
+- The desktop src-tauri cargo test runs nowhere (no GTK/WebKitGTK dev
+  packages on the build laptop; CI does not build the desktop shell).
