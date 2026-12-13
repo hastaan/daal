@@ -163,8 +163,12 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 	if len(s.PublicIPv6) > 0 {
 		ls.PublicIPv6 = s.PublicIPv6.String()
 	}
+	// Whether the primary IPv4 goes with the server is known only when
+	// the primary-IP list returned it.
+	primaryKnown := s.PrimaryIPv4ID == ""
 	if pip, ok := primaryByID[s.PrimaryIPv4ID]; ok {
 		ls.PrimaryIPv4AutoDelete = pip.AutoDelete
+		primaryKnown = true
 	}
 
 	// --- price, part by part ---
@@ -218,7 +222,7 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 	if fipKnown {
 		parts.FloatingIPs = provider.Cents(fipCents)
 	}
-	ls.Finish(ls.PrimaryIPv4AutoDelete)
+	ls.Finish(ls.PrimaryIPv4AutoDelete, primaryKnown)
 
 	// --- who claims it ---
 	ls.Claim = serverClaim(s, ls.DaalUses, ls.DaalRelay, claims)

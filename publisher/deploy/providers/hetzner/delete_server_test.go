@@ -397,9 +397,48 @@ func TestSpareOfItsRelay_Table(t *testing.T) {
 		{"no claim", nil, []*provider.OperatorRecord{other}, false},
 		{"an index past the records", &provider.ServerClaim{By: provider.ClaimByRelay, RecordIndex: 3}, []*provider.OperatorRecord{other}, false},
 	}
+	// The record's own server is no longer on the account: this one is
+	// most likely the relay's only server, never a spare.
+	if provider.SpareOfItsRelay(relay, "10", "5.75.0.10", []*provider.OperatorRecord{other}, map[string]bool{"10": true}) {
+		t.Error("record's server gone: got spare")
+	}
 	for _, tc := range cases {
-		if got := provider.SpareOfItsRelay(tc.claim, "10", "5.75.0.10", tc.recs); got != tc.want {
+		if got := provider.SpareOfItsRelay(tc.claim, "10", "5.75.0.10", tc.recs, map[string]bool{"10": true, "99": true}); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A relay's second server goes, but the relay still runs on its own
+// server: an address labelled for the relay is what that server is
+// reached on, so none is given back, and an address this device still
+// holds (--claim-ip) is never given back either.
+func TestDeleteServer_SparesSweepKeepsTheLiveRelaysAddresses(t *testing.T) {
+	f := newFake()
+	s := f.seedListedServer("10", relayA(), "fsn1", "4.5100", ownedLabels(relayA()))
+	f.seedListedServer("99", "web-99", "fsn1", "4.5100", nil)
+	f.seedFIP("fip-1", "198.51.100.9", "fsn1", "", ownedLabels(relayA()))
+	rec := recordFor(pubKeyA, "fsn1", "99")
+	rep := deleteServer(t, f, pickFor(s), rec)
+	if o := outcomeFor(t, rep, provider.KindServer, "10"); !o.Deleted {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if f.floatingIPDeleteCalls != 0 {
+		t.Fatal("released an address of a relay that still runs")
+	}
+
+	// No server of the relay left, but this device still holds the
+	// address: kept.
+	f = newFake()
+	s = f.seedListedServer("10", relayA(), "fsn1", "4.5100", ownedLabels(relayA()))
+	f.seedFIP("fip-1", "198.51.100.9", "fsn1", "", ownedLabels(relayA()))
+	pick := pickFor(s)
+	pick.ClaimIPs = []string{"198.51.100.9"}
+	rep = deleteServer(t, f, pick)
+	if f.floatingIPDeleteCalls != 0 {
+		t.Fatal("released an address this device holds")
+	}
+	if o := outcomeFor(t, rep, provider.KindFloatingIP, "fip-1"); o.Code != provider.ReclaimKeptClaimed {
+		t.Fatalf("address outcome = %+v, want kept_claimed", o)
 	}
 }

@@ -91,19 +91,41 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 	rep.Add(out)
 	// provablyDaal proved the daal-relay label equals the name, so the
 	// name is the relay the sweep is for.
-	p.sweepAfterServerReclaim(ctx, srv.ID, srv.Name, claims, rep)
+	p.sweepAfterServerReclaim(ctx, srv.ID, srv.Name, claims, rep, pick)
 }
 
-func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay string, claims recordClaims, rep *provider.ReclaimReport) {
+func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay string, claims recordClaims, rep *provider.ReclaimReport, pick *provider.ServerDeletePick) {
 	// The firewall named for that server, only when no other server sits
 	// behind it.
 	p.sweepServerFirewall(ctx, serverID, rep)
 
 	// One-shot keys: only when no server of that relay is left.
-	if other, err := p.c.ServerByName(ctx, relay); err == nil && other != nil {
+	other, otherErr := p.c.ServerByName(ctx, relay)
+	// The relay still runs on another server (the deleted one was its
+	// second): its labelled addresses are what that server is reached
+	// on, so none is given back.
+	relayAlive := otherErr == nil && other != nil && other.ID != serverID && other.Status != statusDeleting
+	aliveID := ""
+	if relayAlive {
+		aliveID = other.ID
+	}
+	// The record that claims the relay names its own server (Hetzner
+	// names are unique, so a relay's second server and its recorded one
+	// differ in name): while that one is on the account, the relay runs.
+	if rec := claims.relays[relay]; !relayAlive && rec != nil && rec.ServerID != "" && rec.ServerID != serverID {
+		own, err := p.c.ServerByID(ctx, rec.ServerID)
+		switch {
+		case err == nil && own != nil:
+			relayAlive, aliveID = true, own.ID
+		case err != nil && !errors.Is(err, errServerNotFound):
+			rep.Warnf("could not confirm relay %s has no other server (%v); its addresses were left in place", relay, err)
+			return
+		}
+	}
+	if otherErr == nil && other != nil {
 		rep.Warnf("relay %s still has server %s, so its one-shot keys were left in place", relay, other.ID)
-	} else if err != nil && !errors.Is(err, errServerNotFound) {
-		rep.Warnf("could not confirm relay %s has no other server (%v); its one-shot keys were left in place", relay, err)
+	} else if otherErr != nil && !errors.Is(otherErr, errServerNotFound) {
+		rep.Warnf("could not confirm relay %s has no other server (%v); its one-shot keys were left in place", relay, otherErr)
 	} else if keys, err := p.c.SSHKeyList(ctx); err != nil {
 		rep.Warnf("could not list SSH keys (%v); relay %s's one-shot keys were left in place", err, relay)
 	} else {
@@ -121,7 +143,21 @@ func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay 
 		}
 	}
 
-	// Reserved addresses labelled for this relay that no record names.
+	// Reserved addresses labelled for this relay that no record names,
+	// only when no server of the relay is left (or none could be
+	// confirmed: nothing is released on a guess).
+	if relayAlive {
+		rep.Warnf("relay %s still has server %s, so its addresses were left in place", relay, aliveID)
+		return
+	}
+	if otherErr != nil && !errors.Is(otherErr, errServerNotFound) {
+		rep.Warnf("could not confirm relay %s has no other server; its addresses were left in place", relay)
+		return
+	}
+	var claimIPs map[string]bool
+	if pick != nil {
+		claimIPs = claimIPSet(pick.ClaimIPs)
+	}
 	fips, err := p.c.FloatingIPList(ctx)
 	if err != nil {
 		rep.Warnf("could not list floating IPs (%v); an address reserved for %s may still be billing", err, relay)
@@ -138,6 +174,8 @@ func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay 
 		switch {
 		case hasKey(claims.floatingIPs, f.ID):
 			o.Code, o.Reason = provider.ReclaimKeptClaimed, "refused: a record you supplied still names this address"
+		case claimIPs[ipv4String(f.IP)]:
+			o.Code, o.Reason = provider.ReclaimKeptClaimed, "refused: this device still holds this address"
 		case f.ServerID != "" && f.ServerID != serverID:
 			o.Code, o.Reason = provider.ReclaimKeptInUse, fmt.Sprintf("refused: attached to server %s", f.ServerID)
 		default:

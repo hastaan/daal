@@ -286,6 +286,12 @@ func (p *Provider) auditAccountSnap(ctx context.Context, records []*provider.Ope
 }
 
 func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*InstanceInfo, claims recordClaims) {
+	listed := map[string]bool{}
+	for _, inst := range instances {
+		if inst != nil {
+			listed[inst.ID] = true
+		}
+	}
 	for _, inst := range instances {
 		if inst == nil {
 			continue
@@ -315,7 +321,12 @@ func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*Ins
 		case claimedByID || byRelay:
 			res.Verdict = provider.VerdictInUse
 			res.Reason = "a record you supplied claims this relay"
-			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID {
+			// Two paid servers only while the record's own instance is
+			// still on the account; otherwise this is most likely the
+			// relay's ONLY instance now: in use.
+			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID && !listed[claimRelay.ServerID] {
+				res.Reason = fmt.Sprintf("your record for %s names instance %s, which is no longer on the account; this is most likely the relay's instance now", relay, claimRelay.ServerID)
+			} else if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID {
 				res.Verdict = provider.VerdictUnclaimed
 				res.Reason = fmt.Sprintf("your record for %s names instance %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", relay, claimRelay.ServerID)
 				res.Hint = "confirm in the Vultr console which address your recipients are actually reaching, then remove the other one"

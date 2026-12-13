@@ -405,6 +405,12 @@ func aliveRelays(byName, byID map[string]*ServerInfo, claims recordClaims) map[s
 }
 
 func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerInfo, claims recordClaims) {
+	listed := map[string]bool{}
+	for _, s := range servers {
+		if s != nil {
+			listed[s.ID] = true
+		}
+	}
 	for _, s := range servers {
 		if s == nil {
 			continue
@@ -444,7 +450,13 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 		case byID || byRelay:
 			res.Verdict = provider.VerdictInUse
 			res.Reason = "a record you supplied claims this relay"
-			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID {
+			// Two paid servers only while the record's own server is
+			// still on the account. Once it is gone this one is most
+			// likely the relay's ONLY server (built again elsewhere, or
+			// replaced at the hosting company): in use.
+			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID && !listed[claimRelay.ServerID] {
+				res.Reason = fmt.Sprintf("your record for %s names server %s, which is no longer on the account; this is most likely the relay's server now", effective, claimRelay.ServerID)
+			} else if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID {
 				res.Verdict = provider.VerdictUnclaimed
 				res.Reason = fmt.Sprintf("your record for %s names server %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", effective, claimRelay.ServerID)
 				res.Hint = "confirm in the Hetzner console which address your recipients are actually reaching, then remove the other one"

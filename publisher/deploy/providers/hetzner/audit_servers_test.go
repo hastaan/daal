@@ -311,7 +311,9 @@ func TestAuditServers_PriceListFailureKeepsTheServerPart(t *testing.T) {
 		t.Error("price_known with unknown parts")
 	}
 	cents(t, "monthly (at least)", got.MonthlyCents, 399)
-	cents(t, "saves (at least)", got.SavesCents, 399)
+	// The backups and the primary IPv4 go with the server, and their
+	// price is unknown: the saving is unknown, never stated short.
+	unknown(t, "saves", got.SavesCents)
 
 	t.Run("no server price at all", func(t *testing.T) {
 		f.servers["10"].TypeMonthlyGross = ""
@@ -529,4 +531,15 @@ func TestCentsHalfUp(t *testing.T) {
 			t.Errorf("DecimalCents(%q) = %d, want unknown", bad, *got)
 		}
 	}
+}
+
+// The primary-IP list did not return the server's primary IPv4: whether
+// it goes with the server is unknown, so the saving is too.
+func TestAuditServers_UnreadPrimaryIPMakesTheSavingUnknown(t *testing.T) {
+	f := newFake()
+	s := f.seedListedServer("10", "web-1", "fsn1", "3.9900", nil)
+	s.PrimaryIPv4ID = "5"
+	got := listed(t, auditWithServers(t, f), "10")
+	cents(t, "server", got.PriceParts.Server, 399)
+	unknown(t, "saves", got.SavesCents)
 }

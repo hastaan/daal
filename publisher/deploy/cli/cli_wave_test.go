@@ -32,14 +32,16 @@ type fakeReleasingProvider struct {
 	err          error
 	addrs        []provider.AddressOutcome
 	releaseCalls int
+	releasedFor  []string // deletedServerID of each release call
 }
 
 func (f *fakeReleasingProvider) Decommission(_ context.Context, _ *provider.OperatorRecord) (*provider.DecommissionReport, error) {
 	return f.report, f.err
 }
 
-func (f *fakeReleasingProvider) ReleaseRelayAddresses(_ context.Context, _ *provider.OperatorRecord, _ string) []provider.AddressOutcome {
+func (f *fakeReleasingProvider) ReleaseRelayAddresses(_ context.Context, _ *provider.OperatorRecord, deletedServerID string) []provider.AddressOutcome {
 	f.releaseCalls++
+	f.releasedFor = append(f.releasedFor, deletedServerID)
 	return f.addrs
 }
 

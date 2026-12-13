@@ -74,8 +74,8 @@ func goldenServerAudit() *provider.AccountAudit {
 				Backups: provider.Cents(66), Volumes: nil, FloatingIPs: provider.Cents(0)},
 		},
 	}
-	a.Servers[0].Finish(true)
-	a.Servers[1].Finish(false)
+	a.Servers[0].Finish(true, true)
+	a.Servers[1].Finish(false, true)
 	a.Leftovers = []provider.Leftover{
 		{Kind: provider.LeftoverFloatingIP, ID: "889", Name: "daal-fip-889", Location: "fsn1", Address: "198.51.100.9",
 			Created: "2026-10-01T00:00:00Z", DaalMarked: true, DaalRelay: "daal-hel1-8899aabbccddeeff",

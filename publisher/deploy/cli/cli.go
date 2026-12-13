@@ -1078,7 +1078,12 @@ func runReleaseAddress(ctx context.Context, args []string, stdout, stderr io.Wri
 // releaseRelayAddresses is the --release-addresses half of decommission.
 // It runs only once the server is provably gone (decErr nil and
 // ServerDeleted): an address is the one thing a live relay is reached
-// on. It fills rep.Addresses, drops the decommission's own address
+// on. Or once the server is provably not this relay's any more
+// (ErrServerReused: another relay took it over, so this relay runs
+// nowhere): then only addresses attached to NO server are given back,
+// and one still attached anywhere, the taken-over server included, is
+// reported still_attached. Without this the relay's reserved address
+// would keep billing after the app forgets the relay. It fills rep.Addresses, drops the decommission's own address
 // warnings and preserved entries for addresses it handled (the
 // addresses list is the statement now), and strips every command line
 // from the remaining warnings. Reports whether any release failed.
@@ -1086,7 +1091,13 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 	addrs := []provider.AddressOutcome{}
 	rep.Addresses = &addrs
 	defer func() { rep.Warnings = provider.PlainWarnings(rep.Warnings) }()
-	if decErr != nil || !rep.ServerDeleted {
+	deletedServerID := rep.ServerID
+	switch {
+	case errors.Is(decErr, provider.ErrServerReused):
+		// No server of this relay was deleted: "" makes every attached
+		// address still_attached.
+		deletedServerID = ""
+	case decErr != nil || !rep.ServerDeleted:
 		return false
 	}
 	ar, ok := p.(provider.AddressReleaser)
@@ -1098,7 +1109,7 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 		}
 		return false
 	}
-	addrs = append(addrs, ar.ReleaseRelayAddresses(context.WithoutCancel(ctx), rec, rep.ServerID)...)
+	addrs = append(addrs, ar.ReleaseRelayAddresses(context.WithoutCancel(ctx), rec, deletedServerID)...)
 	failed := false
 	handled := map[string]bool{}
 	released := map[string]bool{}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 
 	"daal/publisher/deploy/provider"
 )
@@ -85,6 +86,10 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 			if r, ok := relayFromTags(other.Tags); ok && r == relay {
 				relayAlive = true
 			}
+			// The instance the relay's record names is its own.
+			if rec := claims.relays[relay]; rec != nil && rec.ServerID == other.ID {
+				relayAlive = true
+			}
 		}
 	}
 	if listOK && !relayAlive {
@@ -116,6 +121,22 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		}
 	}
 
+	// Addresses labelled for the relay: only when no instance of it is
+	// left. While one is, they are what it is reached on; when the list
+	// could not be read, nothing is released on a guess.
+	if relayAlive || !listOK {
+		rep.Warnf("relay %s may still have an instance, so its reserved IPs were left in place", relay)
+		return
+	}
+	claimIPs := map[string]bool{}
+	if pick != nil {
+		for _, r := range pick.ClaimIPs {
+			claimIPs[r] = true
+			if ip := net.ParseIP(r); ip != nil {
+				claimIPs[ipv4String(ip)] = true
+			}
+		}
+	}
 	rips, err := p.c.ReservedIPList(ctx)
 	if err != nil {
 		rep.Warnf("could not list reserved IPs (%v); an address reserved for %s may still be billing", err, relay)
@@ -132,6 +153,8 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		switch {
 		case mapHasKey(claims.reservedIPs, rip.ID):
 			o.Code, o.Reason = provider.ReclaimKeptClaimed, "refused: a record you supplied still names this address"
+		case claimIPs[ipv4String(rip.IP)]:
+			o.Code, o.Reason = provider.ReclaimKeptClaimed, "refused: this device still holds this address"
 		case rip.InstanceID != "" && rip.InstanceID != inst.ID:
 			o.Code, o.Reason = provider.ReclaimKeptInUse, fmt.Sprintf("refused: attached to instance %s", rip.InstanceID)
 		default:

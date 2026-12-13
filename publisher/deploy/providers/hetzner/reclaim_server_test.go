@@ -3,6 +3,7 @@ package hetzner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"daal/publisher/deploy/provider"
@@ -142,6 +143,7 @@ func TestReclaimServer_RefusesWhatItCannotProve(t *testing.T) {
 func TestReclaimServer_SecondServerForARelayIsDeletableTheRecordedOneIsNot(t *testing.T) {
 	f := newFake()
 	f.seedServer("10", relayA(), "fsn1", ownedLabels(relayA()))
+	f.seedServer("77", "relay-a-own", "fsn1", nil) // the record's own server
 	f.seedFIP("fip-1", "198.51.100.9", "fsn1", "", ownedLabels(relayA()))
 	rec := recordFor(pubKeyA, "fsn1", "77")
 	rec.FloatingIPID = "fip-1"
@@ -156,8 +158,14 @@ func TestReclaimServer_SecondServerForARelayIsDeletableTheRecordedOneIsNot(t *te
 	if _, ok := f.fips["fip-1"]; !ok {
 		t.Fatal("released an address a record still names")
 	}
-	if o := outcomeFor(t, rep, provider.KindFloatingIP, "fip-1"); o.Code != provider.ReclaimKeptClaimed {
-		t.Fatalf("address outcome = %+v, want kept_claimed", o)
+	// The relay still runs on server 77: none of its addresses is
+	// touched, and the report says so.
+	said := false
+	for _, w := range rep.Warnings {
+		said = said || strings.Contains(w, "addresses were left in place")
+	}
+	if !said {
+		t.Fatalf("no word about the kept addresses: %v", rep.Warnings)
 	}
 }
 

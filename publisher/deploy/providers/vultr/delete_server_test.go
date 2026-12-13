@@ -250,3 +250,35 @@ func TestDeleteServerVultr_ARelaysSecondInstanceGoes(t *testing.T) {
 		t.Fatal("the relay's own instance was deleted")
 	}
 }
+
+// A relay's second instance goes, but the relay still runs on the one
+// its record names: its reserved IP is what that instance is reached
+// on, so it is kept. With no instance of the relay left, an address
+// this device still holds (--claim-ip) is kept too.
+func TestDeleteServerVultr_SparesSweepKeepsTheLiveRelaysAddresses(t *testing.T) {
+	o := mkOpts()
+	f := newFakeVultr(t)
+	w := seedInstance(f, "inst-1", relayLabel(), ownedTags())
+	seedInstance(f, "inst-2", "web-2", nil)
+	f.rips["rip-x"] = &wireReservedIP{ID: "rip-x", Region: testRegion, IPType: "v4", Subnet: "95.179.20.9",
+		SubnetSize: 32, Label: ownershipMark(relayLabel(), "fip-1")}
+	rec := &provider.OperatorRecord{Provider: "vultr", ServerID: "inst-2", PublisherPubKey: o.PublisherPubKey, Region: o.Region}
+	rep := vdelete(t, f, vpickFor(w), rec)
+	if out := voutcome(t, rep, provider.KindServer, "inst-1"); !out.Deleted {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if _, ok := f.rips["rip-x"]; !ok {
+		t.Fatal("released the reserved IP of a relay that still runs")
+	}
+
+	f = newFakeVultr(t)
+	w = seedInstance(f, "inst-1", relayLabel(), ownedTags())
+	f.rips["rip-x"] = &wireReservedIP{ID: "rip-x", Region: testRegion, IPType: "v4", Subnet: "95.179.20.9",
+		SubnetSize: 32, Label: ownershipMark(relayLabel(), "fip-1")}
+	pick := vpickFor(w)
+	pick.ClaimIPs = []string{"95.179.20.9"}
+	vdelete(t, f, pick)
+	if _, ok := f.rips["rip-x"]; !ok {
+		t.Fatal("released an address this device holds")
+	}
+}

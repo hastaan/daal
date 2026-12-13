@@ -31,6 +31,10 @@ func TestDecommission_ServerReusedExits8(t *testing.T) {
 	rep.Preserve("server:12345")
 	fake := &fakeReleasingProvider{report: rep,
 		err: fmt.Errorf("hetzner: %w: server 12345 is marked daal-uses=daal-hel1-0011223344556677", provider.ErrServerReused)}
+	fake.addrs = []provider.AddressOutcome{
+		{ID: "fip-1", IP: "203.0.113.9", Code: provider.AddrStillAttached, Error: "attached to server 12345"},
+		{ID: "fip-2", IP: "203.0.113.10", Code: provider.AddrReleased, Released: true},
+	}
 	withFakeProvider(t, fake)
 	recordFile, tokenFile := writeRecordWithFIP(t, "fip-1")
 	var stdout, stderr bytes.Buffer
@@ -48,8 +52,36 @@ func TestDecommission_ServerReusedExits8(t *testing.T) {
 	if got.ServerDeleted {
 		t.Fatal("report says the server is deleted")
 	}
+	// This relay runs nowhere now, so its own reserved addresses are
+	// given back, but only ones attached to NO server: "" as the
+	// deleted server makes one attached to the taken-over server (or
+	// any other) still_attached. Without this the address bills on
+	// after the app forgets the relay.
+	if fake.releaseCalls != 1 || fake.releasedFor[0] != "" {
+		t.Fatalf("release calls = %d for %q, want one with no deleted server", fake.releaseCalls, fake.releasedFor)
+	}
+	if got.Addresses == nil || len(*got.Addresses) != 2 {
+		t.Fatalf("the report must list the addresses: %+v", got.Addresses)
+	}
+}
+
+// A plain read failure before the delete is no take-over: exit 1, and
+// the report does not say another relay runs the server.
+func TestDecommission_ReadFailureIsNotReused(t *testing.T) {
+	rep := provider.NewDecommissionReport("hetzner", "12345")
+	fake := &fakeReleasingProvider{report: rep, err: fmt.Errorf("hetzner: read server 12345 before deleting it: 503")}
+	withFakeProvider(t, fake)
+	recordFile, tokenFile := writeRecordWithFIP(t, "fip-1")
+	var stdout, stderr bytes.Buffer
+	rc := Run([]string{"decommission", "--record-file", recordFile, "--token-file", tokenFile, "--json", "--release-addresses"}, &stdout, &stderr)
+	if rc != 1 {
+		t.Fatalf("rc=%d, want 1", rc)
+	}
 	if fake.releaseCalls != 0 {
-		t.Fatal("addresses were released for a server another relay runs")
+		t.Fatal("addresses released while the server may still be this relay's")
+	}
+	if strings.Contains(stderr.String(), "server_reused") {
+		t.Fatalf("a read failure reported as reused: %s", stderr.String())
 	}
 }
 

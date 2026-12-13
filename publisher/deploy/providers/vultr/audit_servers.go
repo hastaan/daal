@@ -144,7 +144,7 @@ func listedInstance(audit *provider.AccountAudit, inst *InstanceInfo, claims rec
 			parts.FloatingIPs = provider.Cents(0)
 		} // attached reserved IPs: no price in the API, unknown
 	}
-	ls.Finish(false)
+	ls.Finish(false, true)
 
 	ls.Claim = instanceClaim(inst, ls.DaalRelay, claims)
 	verdict, _ := audit.VerdictFor(provider.KindServer, inst.ID)

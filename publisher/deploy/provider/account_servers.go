@@ -103,7 +103,9 @@ type ListedServer struct {
 	// SavesCents is what deleting ONLY this server stops billing:
 	// server + backups + the primary IPv4 when it is deleted with the
 	// server. Attached volumes and floating IPs keep billing. nil when
-	// the server part is unknown.
+	// any part it includes is unknown (the server, its backups, the
+	// primary IPv4 that goes with it, or whether that IPv4 goes with
+	// it): a saving is never stated short.
 	SavesCents *int64 `json:"saves_cents"`
 
 	// Claim is the supplied record that claims this server, nil when
@@ -261,8 +263,10 @@ func DecimalCents(s string) *int64 {
 func Cents(v int64) *int64 { return &v }
 
 // Finish fills MonthlyCents, PriceKnown and SavesCents from PriceParts.
-// savesPrimary says whether the primary IPv4 goes with the server.
-func (s *ListedServer) Finish(savesPrimary bool) {
+// savesPrimary says whether the primary IPv4 goes with the server;
+// primaryKnown is false when that could not be read (a primary IPv4 the
+// primary-IP list did not return).
+func (s *ListedServer) Finish(savesPrimary, primaryKnown bool) {
 	p := s.PriceParts
 	parts := []*int64{p.Server, p.PrimaryIPv4, p.Backups, p.Volumes, p.FloatingIPs}
 	s.PriceKnown = true
@@ -279,14 +283,24 @@ func (s *ListedServer) Finish(savesPrimary bool) {
 		return
 	}
 	s.MonthlyCents = Cents(sum)
-	saves := *p.Server
-	if p.Backups != nil {
-		saves += *p.Backups
+	if p.Backups == nil || !primaryKnown || (savesPrimary && p.PrimaryIPv4 == nil) {
+		s.SavesCents = nil
+		return
 	}
-	if savesPrimary && p.PrimaryIPv4 != nil {
+	saves := *p.Server + *p.Backups
+	if savesPrimary {
 		saves += *p.PrimaryIPv4
 	}
 	s.SavesCents = Cents(saves)
+}
+
+// ListedIDs is the set of server ids in one read of the account.
+func ListedIDs(servers []ListedServer) map[string]bool {
+	out := make(map[string]bool, len(servers))
+	for _, s := range servers {
+		out[s.ID] = true
+	}
+	return out
 }
 
 // RFC3339 renders t as the wire's created string; "" for a zero time.
@@ -307,13 +321,22 @@ func RFC3339(t time.Time) string {
 // its record does not name yet (an empty server_id: a setup that has
 // not saved its server) is never spare.
 //
+// Nor is one whose record names a server that is no longer on the
+// account (listedIDs, the ids of the same complete read): then this
+// server is most likely the relay's ONLY server, built again by another
+// device or replaced at the hosting company (the PA-3 shape), and
+// deleting it would take the relay down.
+//
 // serverIPv4 is the server's IPv4 as text ("" when it has none).
-func SpareOfItsRelay(claim *ServerClaim, serverID, serverIPv4 string, records []*OperatorRecord) bool {
+func SpareOfItsRelay(claim *ServerClaim, serverID, serverIPv4 string, records []*OperatorRecord, listedIDs map[string]bool) bool {
 	if claim == nil || claim.By != ClaimByRelay || claim.RecordIndex < 0 || claim.RecordIndex >= len(records) {
 		return false
 	}
 	owner := records[claim.RecordIndex]
 	if owner == nil || owner.ServerID == "" || owner.ServerID == serverID {
+		return false
+	}
+	if !listedIDs[owner.ServerID] {
 		return false
 	}
 	for _, rec := range records {

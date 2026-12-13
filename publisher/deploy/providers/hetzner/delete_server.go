@@ -84,7 +84,7 @@ func (p *Provider) DeleteAccountServer(ctx context.Context, records []*provider.
 	}
 
 	// 4. Nothing the caller holds claims it.
-	if code, why := deleteClaim(claimOf(*ls, srv.ID, ipv4String(srv.PublicIP), records), srv, snap, pick); code != "" {
+	if code, why := deleteClaim(claimOf(*ls, srv.ID, ipv4String(srv.PublicIP), records, audit.Servers), srv, snap, pick); code != "" {
 		return keep(code, why)
 	}
 
@@ -239,8 +239,8 @@ func (p *Provider) deleteUnmarkedServer(ctx context.Context, pick provider.Serve
 // record names this one by id or address) is no claim, so the Servers
 // page can delete what it lists as "Second server for <relay>". Every
 // other check of step 4 still runs.
-func claimOf(ls provider.ListedServer, id, ipv4 string, records []*provider.OperatorRecord) provider.ListedServer {
-	if provider.SpareOfItsRelay(ls.Claim, id, ipv4, records) {
+func claimOf(ls provider.ListedServer, id, ipv4 string, records []*provider.OperatorRecord, listed []provider.ListedServer) provider.ListedServer {
+	if provider.SpareOfItsRelay(ls.Claim, id, ipv4, records, provider.ListedIDs(listed)) {
 		ls.Claim = nil
 	}
 	return ls

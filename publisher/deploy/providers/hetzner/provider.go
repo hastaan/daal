@@ -907,7 +907,13 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 		if err := p.refuseReusedServer(ctx, rec, serverID); err != nil {
 			rep.ServerID = serverID
 			rep.Preserve("server:" + serverID)
-			rep.Warnf("server %s now runs another relay; it was not deleted", serverID)
+			if errors.Is(err, provider.ErrServerReused) {
+				rep.Warnf("server %s now runs another relay; it was not deleted", serverID)
+			} else {
+				// Only a read that failed: nothing says another relay
+				// took it over.
+				rep.Warnf("server %s could not be read before deleting it, so it was not deleted: %v", serverID, err)
+			}
 			return rep, err
 		}
 	}
