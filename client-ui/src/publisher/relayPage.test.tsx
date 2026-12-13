@@ -18,7 +18,6 @@ import refileSource from './refile/RefileSheet.tsx?raw';
 import publisherPageSource from '../d2pages/PublisherPage.tsx?raw';
 import { EveryoneFileSheet, ReplaceEveryoneSheet } from './EveryoneFileSection';
 import { DensityProvider } from '../design/DensityProvider';
-import { NEEDS_FABLE } from '../test/needsFable';
 import { PeopleSection, joinPeople, personState, personStateOf } from './PeopleSection';
 import type { ArtifactInfo, RecipientSummary } from './wizardCommands';
 
@@ -66,8 +65,8 @@ describe('relay page copy', () => {
             if (k.startsWith('common.') && !(k in EN)) continue;
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();
-            // An English stand-in listed NEEDS-FABLE waits for its Persian.
-            if (!NEEDS_FABLE.has(k)) expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
+            // Real Persian, never the English left in as a stand-in.
+            expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
         }
     });
 

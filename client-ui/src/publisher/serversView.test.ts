@@ -3,6 +3,8 @@
 // the Delete rule, the reminder line and the delete confirm.
 import { describe, expect, it } from 'vitest';
 import { translate } from '../lib/i18n';
+import sharedEn from '../i18n/d2/d2-extra.en.json';
+import uiEn from '../i18n/en.json';
 import {
     PLACE_KEYS,
     canDeleteLeftover,
@@ -249,14 +251,42 @@ describe('deleteResultKey and kinds', () => {
     });
 });
 
-describe('Persian stand-ins', () => {
-    it('every new key is an English stand-in listed NEEDS-FABLE, never invented Persian', async () => {
-        const { NEEDS_FABLE } = await import('../test/needsFable');
-        const keys = [...PLACE_KEYS, 'pub.servers.title', 'pub.servers.delete.title', 'pub.servers.reminder', 'wiz.pick.title', 'pub.fail.server_reused'];
-        for (const k of keys) {
-            expect(NEEDS_FABLE.has(k), k).toBe(true);
-            expect(fa(k), k).toBe(t(k));
+describe('Persian', () => {
+    // The Servers page shipped with English stand-ins (NEEDS-FABLE); its
+    // Persian is now written and reviewed. Every key of the feature is real
+    // Persian: not the English, Persian letters, the same placeholders.
+    const keys = [
+        ...Object.keys(sharedEn).filter((k) => k.startsWith('pub.servers.')),
+        ...Object.keys(uiEn).filter((k) => k.startsWith('wiz.pick.')),
+        'wiz.plan.existing.failed',
+        'wiz.plan.existing.fresh.line',
+        'pub.account.kind.volume',
+        'pub.danger.rebuild.same.title',
+        'pub.danger.rebuild.same.action',
+        'pub.danger.rebuild.same.sub',
+        'pub.relays.destroy.server_reused',
+        'pub.fail.server_reused',
+        'pub.fail.server_in_use',
+        'pub.fail.server_in_use_desktop',
+    ];
+    const holes = (v: string) => [...v.matchAll(/\{[^}]+\}/g)].map((m) => m[0]).sort();
+    it('every Servers key is written in Persian, placeholders kept', () => {
+        expect(keys.length).toBeGreaterThanOrEqual(72);
+        for (const k of [...PLACE_KEYS, ...keys]) {
+            expect(fa(k), k).not.toBe(t(k));
+            expect(fa(k), k).toMatch(/[\u0600-\u06FF]/);
+            expect(holes(fa(k)), k).toEqual(holes(t(k)));
         }
-        expect(NEEDS_FABLE.size).toBeGreaterThanOrEqual(72);
+    });
+    it('a few lines read as reviewed', () => {
+        expect(fa('pub.servers.title')).toBe('سرورها');
+        expect(fa('wiz.pick.wipe')).toBe('هرچه رویش هست پاک می‌شود.');
+        expect(fa('pub.servers.warn.not_daal').endsWith(fa('wiz.pick.wipe'))).toBe(true);
+        expect(fa('pub.servers.delete.go')).toBe(fa('pub.relays.destroy.confirm.server_noaddr'));
+        expect(fa('pub.servers.place.deleting')).toBe(fa('pub.account.deleting'));
+    });
+    it('nothing is waiting as an English stand-in', async () => {
+        const { NEEDS_FABLE } = await import('../test/needsFable');
+        expect([...NEEDS_FABLE]).toEqual([]);
     });
 });

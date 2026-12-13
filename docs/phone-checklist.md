@@ -1763,8 +1763,8 @@ row; the desktop is "another device"; the main Samsung does the
 read-only rows only (SV-1, SV-2, SV-10). Needs an APK whose engine `.so`
 carries `account-audit --with-servers` and `account-delete-server` (W5),
 and the matching desktop helper. Every test server is deleted right after
-its row: no idle servers. Persian screens show English stand-ins
-(NEEDS-FABLE) until the Persian pass.
+its row: no idle servers. The Persian is written (reviewed on Opus,
+2026-12-14): Persian screens show no English stand-ins.
 
 | ID | step | expected | result |
 |---|---|---|---|
@@ -1785,5 +1785,5 @@ its row: no idle servers. Persian screens show English stand-ins
 | SV-15 | Desktop (holding a restored backup that still has A): Remove A → "Delete the server too". | The server is NOT deleted: "Another relay now uses this server. Daal kept it." | not run |
 | SV-16 | Sony: give a relay a standby address, then New relay → tap that relay's server. | "Start fresh" is replaced by "{relay} has extra addresses. Remove them first." | not run |
 | SV-17 | Sony: start a New relay build and kill the app during Build. Reopen → Servers. | That server reads "Unfinished setup on this phone", with no Delete. The wizard resumes with it chosen. | not run |
-| SV-18 | Sony, Persian: Servers and the wizard list. | English stand-ins in an RTL layout. Server names, IPs and prices are kept LTR and are not garbled. | not run |
+| SV-18 | Sony, Persian: Servers and the wizard list. | Every line is Persian (no English left) in an RTL layout and reads naturally. Server names, IPs and prices are kept LTR and are not garbled («ماهی ۴٫۵۹ یورو»). | not run |
 | SV-19 | After the walk. | The console lists no test server, no floating or primary IP and no volume. | not run |

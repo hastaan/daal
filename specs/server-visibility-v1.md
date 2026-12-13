@@ -10,7 +10,7 @@ Repo: `/home/nima/Projects/daal`. Paths below are repo-relative. Abbreviations:
 
 Line numbers were taken from the tree on 2026-12-13 and have shifted since; find every anchor by its symbol name.
 
-**Status (2026-12-13):** built on branch `feat/server-visibility` in the order G1-G4, R1-R4, strings, U1-U5, docs (the build's work order is not kept here). The engine `.so` rebuild (W5) and the phone rows of §11 (also in `docs/phone-checklist.md`, section "Server visibility (SV)") are separate steps. Persian strings are English stand-ins marked NEEDS-FABLE.
+**Status (2026-12-13):** built on branch `feat/server-visibility` in the order G1-G4, R1-R4, strings, U1-U5, docs (the build's work order is not kept here). The engine `.so` rebuild (W5) and the phone rows of §11 (also in `docs/phone-checklist.md`, section "Server visibility (SV)") are separate steps. Persian strings went in as English stand-ins marked NEEDS-FABLE; their reviewed Persian is now written (2026-12-14, §7).
 
 ---
 
@@ -980,88 +980,85 @@ If the draft was not discarded, it stays in the list as unfinished (no extra tex
 - `"file":"d2-extra"` for `pub.*` (canonical `CS/d2-extra.en.json` / `.fa.json`, mirrored by `tools/sync-i18n.mjs`);
 - `"file":"en"` for `wiz.*` (legacy `UI/i18n/en.json` / `fa.json`).
 
-**Farsi placeholder rule** (every row below):
-- The `fa` value = the English text verbatim. That is the placeholder.
-- Each key is logged in `build/finish/calm-text/fa-todo.txt`.
-- Each key is also listed in `docs/fable-farsi-review.md` under the heading `## 2026-12-13 Servers page: ENGLISH STAND-INS, Persian not written (NEEDS-FABLE)`, as `- <key> «<English>»: NEEDS-FABLE (where: <component>)`.
+**Persian.** The build put the English text verbatim in as each key's `fa` value, listed NEEDS-FABLE in `docs/fable-farsi-review.md`. The Persian is now written and reviewed on Opus (2026-12-14): the `fa` column below holds the shipped values, `docs/fable-farsi-review.md` no longer lists these keys, and `serversView.test.ts` checks that every key of this feature is Persian with its placeholders kept.
 
 **Screen-text check.** Run `tools/check-screen-text.mjs`. Fold-only keys (marked F) are registered with `--add-fold`. Visible keys are ≤12 words.
 
-| key | file | English | fa placeholder |
+| key | file | English | fa |
 |---|---|---|---|
 | `wiz.plan.existing.note` | en | **DELETE** (and in fa) | — |
-| `wiz.plan.existing.failed` | en | Could not read your servers. | = EN, NEEDS-FABLE |
-| `wiz.plan.existing.fresh.line` | en | {relay} is removed. Everyone on it loses the connection. | = EN, NEEDS-FABLE |
-| `wiz.pick.here.title` | en | Use {relay}'s server? | = EN, NEEDS-FABLE |
-| `wiz.pick.here.body` | en | {relay} stops. Everyone on it loses the connection. | = EN, NEEDS-FABLE |
-| `wiz.pick.rebuild` | en | Rebuild {relay} | = EN, NEEDS-FABLE |
-| `wiz.pick.rebuild.sub` | en | Keeps its people. They get new files. | = EN, NEEDS-FABLE |
-| `wiz.pick.fresh` | en | Start fresh | = EN, NEEDS-FABLE |
-| `wiz.pick.fresh.sub` | en | {relay} and its people are removed. | = EN, NEEDS-FABLE |
-| `wiz.pick.fresh.extras` | en | {relay} has extra addresses. Remove them first. | = EN, NEEDS-FABLE |
-| `wiz.pick.fresh.unsure` | en | Open {relay} to check this server first. | = EN, NEEDS-FABLE |
-| `wiz.pick.title` | en | Use this server? | = EN, NEEDS-FABLE |
-| `wiz.pick.wipe` | en | Everything on it is deleted. | = EN, NEEDS-FABLE |
-| `wiz.pick.use` | en | Use it | = EN, NEEDS-FABLE |
-| `pub.servers.title` | d2-extra | Servers | = EN, NEEDS-FABLE |
-| `pub.servers.total` | d2-extra | {money}/month | = EN, NEEDS-FABLE |
-| `pub.servers.total_partial` | d2-extra | At least {money}/month | = EN, NEEDS-FABLE |
-| `pub.servers.loading` | d2-extra | Reading your servers… | = EN, NEEDS-FABLE |
-| `pub.servers.no_key` | d2-extra | No hosting account connected. | = EN, NEEDS-FABLE |
-| `pub.servers.empty` | d2-extra | No servers on this account. | = EN, NEEDS-FABLE |
-| `pub.servers.partial` | d2-extra | Some servers could not be read. | = EN, NEEDS-FABLE |
-| `pub.servers.err` | d2-extra | Could not read {provider}. | = EN, NEEDS-FABLE |
-| `pub.servers.cannot_list` | d2-extra | Daal cannot list {provider} servers yet. | = EN, NEEDS-FABLE |
-| `pub.servers.too_old` | d2-extra | Update Daal to see every server. | = EN, NEEDS-FABLE |
-| `pub.servers.place.here` | d2-extra | {relay} on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.place.here_desktop` | d2-extra | {relay} on this computer | = EN, NEEDS-FABLE |
-| `pub.servers.place.setup` | d2-extra | Unfinished setup on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.place.setup_desktop` | d2-extra | Unfinished setup on this computer | = EN, NEEDS-FABLE |
-| `pub.servers.place.this_setup` | d2-extra | From this setup | = EN, NEEDS-FABLE |
-| `pub.servers.place.here_spare` | d2-extra | Left from {relay}'s setup | = EN, NEEDS-FABLE |
-| `pub.servers.place.spare` | d2-extra | Second server for {relay} | = EN, NEEDS-FABLE |
-| `pub.servers.place.elsewhere` | d2-extra | Made by Daal, not on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.place.elsewhere_desktop` | d2-extra | Made by Daal, not on this computer | = EN, NEEDS-FABLE |
-| `pub.servers.place.not_daal` | d2-extra | Not made by Daal | = EN, NEEDS-FABLE |
-| `pub.servers.place.unknown` | d2-extra | Not on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.place.unknown_desktop` | d2-extra | Not on this computer | = EN, NEEDS-FABLE |
-| `pub.servers.place.deleting` | d2-extra | Being deleted | = EN, NEEDS-FABLE |
-| `pub.servers.since` | d2-extra | {location} · since {date} | = EN, NEEDS-FABLE |
-| `pub.servers.price_unknown` | d2-extra | Price unknown | = EN, NEEDS-FABLE |
-| `pub.servers.protected` | d2-extra | Protected | = EN, NEEDS-FABLE |
-| `pub.servers.leftovers` | d2-extra | Other things that cost money | = EN, NEEDS-FABLE |
-| `pub.servers.clean` | d2-extra | Clean up | = EN, NEEDS-FABLE |
-| `pub.servers.not_counted` (F) | d2-extra | Backups, snapshots and traffic are not counted. | = EN, NEEDS-FABLE |
-| `pub.servers.one_project` (F) | d2-extra | A Hetzner key sees one project only. | = EN, NEEDS-FABLE |
-| `pub.servers.leftover.console` (F) | d2-extra | Remove it in the {provider} console. | = EN, NEEDS-FABLE |
-| `pub.account.kind.volume` | d2-extra | Disk | = EN, NEEDS-FABLE |
-| `pub.servers.warn.elsewhere` | d2-extra | It may run a relay elsewhere. Its people lose the connection. | = EN, NEEDS-FABLE |
-| `pub.servers.warn.not_daal` | d2-extra | Daal did not make it. Everything on it is erased. | = EN, NEEDS-FABLE |
-| `pub.servers.delete` | d2-extra | Delete | = EN, NEEDS-FABLE |
-| `pub.servers.delete.title` | d2-extra | Delete {name}? | = EN, NEEDS-FABLE |
-| `pub.servers.delete.cost` | d2-extra | Stops {money}/month. This cannot be undone. | = EN, NEEDS-FABLE |
-| `pub.servers.delete.final` | d2-extra | This cannot be undone. | = EN, NEEDS-FABLE |
-| `pub.servers.delete.go` | d2-extra | Delete server | = EN, NEEDS-FABLE |
-| `pub.servers.result.deleted` | d2-extra | Deleted. | = EN, NEEDS-FABLE |
-| `pub.servers.result.ip_left` | d2-extra | Its address still costs money. | = EN, NEEDS-FABLE |
-| `pub.servers.result.gone` | d2-extra | Already gone. | = EN, NEEDS-FABLE |
-| `pub.servers.result.changed` | d2-extra | This server changed. Check again. | = EN, NEEDS-FABLE |
-| `pub.servers.result.claimed` | d2-extra | A relay on this phone uses it now. | = EN, NEEDS-FABLE |
-| `pub.servers.result.claimed_desktop` | d2-extra | A relay on this computer uses it now. | = EN, NEEDS-FABLE |
-| `pub.servers.result.protected` | d2-extra | Delete protection is on. | = EN, NEEDS-FABLE |
-| `pub.servers.result.busy` | d2-extra | A change is running. Try again in a minute. | = EN, NEEDS-FABLE |
-| `pub.servers.result.failed` | d2-extra | Not deleted. It still costs money. | = EN, NEEDS-FABLE |
-| `pub.servers.reminder` | d2-extra | {n} servers not on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.reminder_one` | d2-extra | 1 server not on this phone | = EN, NEEDS-FABLE |
-| `pub.servers.reminder_desktop` | d2-extra | {n} servers not on this computer | = EN, NEEDS-FABLE |
-| `pub.servers.reminder_one_desktop` | d2-extra | 1 server not on this computer | = EN, NEEDS-FABLE |
-| `pub.danger.rebuild.same.title` | d2-extra | Same place | = EN, NEEDS-FABLE |
-| `pub.danger.rebuild.same.action` | d2-extra | Rebuild | = EN, NEEDS-FABLE |
-| `pub.danger.rebuild.same.sub` | d2-extra | New address. Same people. | = EN, NEEDS-FABLE |
-| `pub.relays.destroy.server_reused` | d2-extra | Another relay now uses this server. Daal kept it. | = EN, NEEDS-FABLE |
-| `pub.fail.server_reused` | d2-extra | Another relay now uses this server. | = EN, NEEDS-FABLE |
-| `pub.fail.server_in_use` | d2-extra | Another relay on this phone uses this server. | = EN, NEEDS-FABLE |
-| `pub.fail.server_in_use_desktop` | d2-extra | Another relay on this computer uses this server. | = EN, NEEDS-FABLE |
+| `wiz.plan.existing.failed` | en | Could not read your servers. | سرورهایتان خوانده نشد. |
+| `wiz.plan.existing.fresh.line` | en | {relay} is removed. Everyone on it loses the connection. | {relay} حذف می‌شود. اتصال همهٔ افرادش قطع می‌شود. |
+| `wiz.pick.here.title` | en | Use {relay}'s server? | از سرور {relay} استفاده شود؟ |
+| `wiz.pick.here.body` | en | {relay} stops. Everyone on it loses the connection. | {relay} از کار می‌افتد. اتصال همهٔ افرادش قطع می‌شود. |
+| `wiz.pick.rebuild` | en | Rebuild {relay} | ساخت دوبارهٔ {relay} |
+| `wiz.pick.rebuild.sub` | en | Keeps its people. They get new files. | افرادش می‌مانند. همه فایل تازه لازم دارند. |
+| `wiz.pick.fresh` | en | Start fresh | شروع از اول |
+| `wiz.pick.fresh.sub` | en | {relay} and its people are removed. | {relay} و همهٔ افرادش حذف می‌شوند. |
+| `wiz.pick.fresh.extras` | en | {relay} has extra addresses. Remove them first. | {relay} آدرس‌های دیگری هم دارد. اول حذفشان کنید. |
+| `wiz.pick.fresh.unsure` | en | Open {relay} to check this server first. | برای بررسی این سرور، اول {relay} را باز کنید. |
+| `wiz.pick.title` | en | Use this server? | از این سرور استفاده شود؟ |
+| `wiz.pick.wipe` | en | Everything on it is deleted. | هرچه رویش هست پاک می‌شود. |
+| `wiz.pick.use` | en | Use it | استفاده از سرور |
+| `pub.servers.title` | d2-extra | Servers | سرورها |
+| `pub.servers.total` | d2-extra | {money}/month | ماهی {money} |
+| `pub.servers.total_partial` | d2-extra | At least {money}/month | حداقل ماهی {money} |
+| `pub.servers.loading` | d2-extra | Reading your servers… | در حال بررسی سرورها… |
+| `pub.servers.no_key` | d2-extra | No hosting account connected. | هیچ حساب میزبانی وصل نیست. |
+| `pub.servers.empty` | d2-extra | No servers on this account. | این حساب سروری ندارد. |
+| `pub.servers.partial` | d2-extra | Some servers could not be read. | بعضی سرورها خوانده نشد. |
+| `pub.servers.err` | d2-extra | Could not read {provider}. | حساب {provider} خوانده نشد. |
+| `pub.servers.cannot_list` | d2-extra | Daal cannot list {provider} servers yet. | دال هنوز نمی‌تواند سرورهای {provider} را نشان دهد. |
+| `pub.servers.too_old` | d2-extra | Update Daal to see every server. | برای دیدن همهٔ سرورها، دال را به‌روز کنید. |
+| `pub.servers.place.here` | d2-extra | {relay} on this phone | {relay} روی این گوشی |
+| `pub.servers.place.here_desktop` | d2-extra | {relay} on this computer | {relay} روی این کامپیوتر |
+| `pub.servers.place.setup` | d2-extra | Unfinished setup on this phone | راه‌اندازی نیمه‌کاره روی این گوشی |
+| `pub.servers.place.setup_desktop` | d2-extra | Unfinished setup on this computer | راه‌اندازی نیمه‌کاره روی این کامپیوتر |
+| `pub.servers.place.this_setup` | d2-extra | From this setup | از همین راه‌اندازی |
+| `pub.servers.place.here_spare` | d2-extra | Left from {relay}'s setup | باقی‌مانده از راه‌اندازی {relay} |
+| `pub.servers.place.spare` | d2-extra | Second server for {relay} | سرور دوم {relay} |
+| `pub.servers.place.elsewhere` | d2-extra | Made by Daal, not on this phone | ساختهٔ دال، روی این گوشی نیست |
+| `pub.servers.place.elsewhere_desktop` | d2-extra | Made by Daal, not on this computer | ساختهٔ دال، روی این کامپیوتر نیست |
+| `pub.servers.place.not_daal` | d2-extra | Not made by Daal | ساختهٔ دال نیست |
+| `pub.servers.place.unknown` | d2-extra | Not on this phone | روی این گوشی نیست |
+| `pub.servers.place.unknown_desktop` | d2-extra | Not on this computer | روی این کامپیوتر نیست |
+| `pub.servers.place.deleting` | d2-extra | Being deleted | در حال حذف… |
+| `pub.servers.since` | d2-extra | {location} · since {date} | {location} · از {date} |
+| `pub.servers.price_unknown` | d2-extra | Price unknown | قیمت معلوم نیست |
+| `pub.servers.protected` | d2-extra | Protected | قفل حذف |
+| `pub.servers.leftovers` | d2-extra | Other things that cost money | هزینه‌های دیگر |
+| `pub.servers.clean` | d2-extra | Clean up | حذف همه |
+| `pub.servers.not_counted` (F) | d2-extra | Backups, snapshots and traffic are not counted. | هزینهٔ نسخه‌های پشتیبان سرور، اسنپ‌شات‌ها و ترافیک حساب نشده. |
+| `pub.servers.one_project` (F) | d2-extra | A Hetzner key sees one project only. | دال با هر کلید دسترسی Hetzner فقط یک پروژه را می‌بیند. |
+| `pub.servers.leftover.console` (F) | d2-extra | Remove it in the {provider} console. | از پنل {provider} حذفش کنید. |
+| `pub.account.kind.volume` | d2-extra | Disk | دیسک |
+| `pub.servers.warn.elsewhere` | d2-extra | It may run a relay elsewhere. Its people lose the connection. | شاید رلهٔ دیگری روی آن باشد. هر کس به آن وصل است قطع می‌شود. |
+| `pub.servers.warn.not_daal` | d2-extra | Daal did not make it. Everything on it is erased. | ساختهٔ دال نیست. هرچه رویش هست پاک می‌شود. |
+| `pub.servers.delete` | d2-extra | Delete | حذف |
+| `pub.servers.delete.title` | d2-extra | Delete {name}? | سرور {name} حذف شود؟ |
+| `pub.servers.delete.cost` | d2-extra | Stops {money}/month. This cannot be undone. | ماهی {money} کمتر می‌پردازید. این کار برگشت ندارد. |
+| `pub.servers.delete.final` | d2-extra | This cannot be undone. | این کار برگشت ندارد. |
+| `pub.servers.delete.go` | d2-extra | Delete server | حذف سرور |
+| `pub.servers.result.deleted` | d2-extra | Deleted. | سرور حذف شد. |
+| `pub.servers.result.ip_left` | d2-extra | Its address still costs money. | آدرسش هنوز هزینه دارد. |
+| `pub.servers.result.gone` | d2-extra | Already gone. | سرور از قبل حذف شده بود. |
+| `pub.servers.result.changed` | d2-extra | This server changed. Check again. | این سرور عوض شده. دوباره بررسی کنید. |
+| `pub.servers.result.claimed` | d2-extra | A relay on this phone uses it now. | حالا مال رله‌ای روی این گوشی است. |
+| `pub.servers.result.claimed_desktop` | d2-extra | A relay on this computer uses it now. | حالا مال رله‌ای روی این کامپیوتر است. |
+| `pub.servers.result.protected` | d2-extra | Delete protection is on. | حذف این سرور قفل است. |
+| `pub.servers.result.busy` | d2-extra | A change is running. Try again in a minute. | کار دیگری در جریان است. یک دقیقهٔ دیگر دوباره امتحان کنید. |
+| `pub.servers.result.failed` | d2-extra | Not deleted. It still costs money. | سرور حذف نشد. هنوز هزینه دارد. |
+| `pub.servers.reminder` | d2-extra | {n} servers not on this phone | {n} سرور روی این گوشی نیست |
+| `pub.servers.reminder_one` | d2-extra | 1 server not on this phone | یک سرور روی این گوشی نیست |
+| `pub.servers.reminder_desktop` | d2-extra | {n} servers not on this computer | {n} سرور روی این کامپیوتر نیست |
+| `pub.servers.reminder_one_desktop` | d2-extra | 1 server not on this computer | یک سرور روی این کامپیوتر نیست |
+| `pub.danger.rebuild.same.title` | d2-extra | Same place | همین مرکز داده |
+| `pub.danger.rebuild.same.action` | d2-extra | Rebuild | ساخت دوباره |
+| `pub.danger.rebuild.same.sub` | d2-extra | New address. Same people. | آدرس جدید، همان افراد |
+| `pub.relays.destroy.server_reused` | d2-extra | Another relay now uses this server. Daal kept it. | حالا رلهٔ دیگری روی این سرور است. دال حذفش نکرد. |
+| `pub.fail.server_reused` | d2-extra | Another relay now uses this server. | حالا رلهٔ دیگری روی این سرور است. |
+| `pub.fail.server_in_use` | d2-extra | Another relay on this phone uses this server. | این سرور مال رلهٔ دیگری روی این گوشی است. |
+| `pub.fail.server_in_use_desktop` | d2-extra | Another relay on this computer uses this server. | این سرور مال رلهٔ دیگری روی این کامپیوتر است. |
 
 **Rendering notes:**
 - The reminder renders as `pub.servers.reminder[_one]` + `sep()` + `pub.servers.total`. This gives the owner's "N servers not on this phone · €X/month". When `unknown > 0`, only the count shows.

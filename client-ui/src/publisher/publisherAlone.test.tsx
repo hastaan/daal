@@ -62,7 +62,6 @@ import { HealthPanel, bannerSays, failingLines } from './HealthPanel';
 import { AddressLines, UnreleasedAddresses, addressLineKey, addressLineText, retryNeeded } from './DestroyAddresses';
 import { relayLook } from './relayStatus';
 import { DensityProvider } from '../design/DensityProvider';
-import { NEEDS_FABLE } from '../test/needsFable';
 import { failureKey } from './failureText';
 import { classifyPublisherError, recipientArtifact, serverIdFromExists } from './wizardCommands';
 import type {
@@ -1019,8 +1018,8 @@ describe('error codes and copy', () => {
         for (const k of keys) {
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();
-            // An English stand-in listed NEEDS-FABLE waits for its Persian.
-            if (!wayName(k) && !NEEDS_FABLE.has(k)) expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
+            // Real Persian, never the English left in as a stand-in.
+            if (!wayName(k)) expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
         }
     });
 });
