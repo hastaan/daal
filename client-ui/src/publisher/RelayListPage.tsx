@@ -30,8 +30,10 @@ import type {
     OperatorSummary,
     ReleaseAddressResult,
     RelayHealth,
+    ServersReminder,
     SetupRecovery,
 } from './wizardCommands';
+import { reminderText } from './serversView';
 import { ReportViewer } from './ReportViewer';
 import { checkHealth, checkSequentially, nowUnix, rememberedHealth } from './relayHealth';
 import {
@@ -48,7 +50,7 @@ import {
 import type { IconName } from '../design/primitives';
 import { formatAgo } from '../lib/format';
 import { ActionToast, actionExplain, useAction } from './useAction';
-import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useLocale } from './ui';
+import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useDeviceT, useLocale } from './ui';
 import { explainFailure, failureBlock } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { FailureSplit } from './FailureSplit';
@@ -820,6 +822,35 @@ export default function RelayListPage({
     const action = useAction(explain);
 
 
+    // "N servers not on this phone" (server visibility §6.6). The shell
+    // reads the account at most once a day and answers from its cache
+    // otherwise; asked on open and whenever the app comes back to the
+    // front. Any failure shows nothing.
+    const dt = useDeviceT(t);
+    const [reminder, setReminder] = useState<ServersReminder | null>(null);
+    // A boolean, not the callback: the page passes a new arrow on every
+    // render, and the shell must not be asked on each.
+    const hasServers = !!onServers;
+    useEffect(() => {
+        if (!hasServers) return;
+        let alive = true;
+        const ask = () => {
+            Wizard.serversReminder(false)
+                .then((r) => alive && setReminder(r))
+                .catch(() => alive && setReminder(null));
+        };
+        ask();
+        if (typeof document === 'undefined') return () => void (alive = false);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') ask();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            alive = false;
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, [hasServers]);
+
     // D3: the last health result per relay, filled one by one on open.
     const [health, setHealth] = useState<Record<number, RelayHealth | null>>({});
     const [healthStarted, setHealthStarted] = useState(false);
@@ -1062,6 +1093,7 @@ export default function RelayListPage({
     );
 
     const live = operators.filter((o) => o.status !== 'decommissioned');
+    const showReminder = !!onServers && reminder?.show === true && reminder.count > 0;
     // Accounts come first: connecting a hosting company is step one.
     const { accounts: acc } = useAccounts(!!onAccounts || !!onServers);
     const accNames = connectedAccountNames(acc, t);
@@ -1076,10 +1108,24 @@ export default function RelayListPage({
                 subtitle={<span style={{ color: acc.hetzner ? undefined : 'var(--gold)' }}>{accLine}</span>}
                 wrapSubtitle
                 chevron
-                last
+                last={!showReminder}
                 onClick={onAccounts}
                 dataButton="accounts"
             />
+            {/* "2 servers not on this phone · €9.18/month": servers on the
+                hosting account that no relay here uses, still billing. A
+                tap opens the Servers page, which marks the set seen. */}
+            {showReminder && reminder && (
+                <ListRow
+                    leading={<Icon name="server" size={20} />}
+                    title={reminderText(dt, reminder)}
+                    wrapSubtitle
+                    chevron
+                    last
+                    onClick={onServers}
+                    dataButton="servers-reminder"
+                />
+            )}
         </Card>
     ) : null;
     const retired = operators.filter((o) => o.status === 'decommissioned');
