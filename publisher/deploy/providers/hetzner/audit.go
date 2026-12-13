@@ -173,14 +173,29 @@ func markedRelay(labels map[string]string) (string, bool) {
 //
 //   - both ownership labels: managed-by=daal-deploy AND daal-relay;
 //   - the daal-relay label equals the server's own name;
-//   - that name has the derived shape daal-<region>-<16 hex>.
+//   - that name has the derived shape daal-<region>-<16 hex>;
+//   - daal-uses is empty or equals the name: a server another relay
+//     took over ("use a server I already own" stamps daal-uses) is that
+//     other relay's now, whatever its old labels say.
 //
 // Labels are the proof and the name is the check: anyone may name a
 // server daal-fsn1-…, and `--existing-server-id` adopts servers Daal
 // did not create, so neither half alone is enough.
 func provablyDaal(name string, labels map[string]string) bool {
 	relay, marked := markedRelay(labels)
-	return marked && relay == name && looksLikeDerivedRelayName(name)
+	uses := labels[labelUses]
+	return marked && relay == name && looksLikeDerivedRelayName(name) && (uses == "" || uses == name)
+}
+
+// effectiveRelay is the relay a server serves now: daal-uses when a
+// relay took it over, else its daal-relay mark (only when both marks
+// are present). "" when neither says.
+func effectiveRelay(labels map[string]string) string {
+	if uses := labels[labelUses]; uses != "" {
+		return uses
+	}
+	relay, _ := markedRelay(labels)
+	return relay
 }
 
 // recordClaims is the record side of the join, precomputed once.
@@ -363,7 +378,14 @@ func aliveRelays(byName, byID map[string]*ServerInfo, claims recordClaims) map[s
 		alive[name] = s
 	}
 	for _, s := range byID {
-		if r, ok := markedRelay(s.Labels); ok {
+		// The relay the server was built for, and the relay that took
+		// it over (daal-uses): both stand behind their resources. More
+		// "alive" only ever means fewer orphans.
+		marked, _ := markedRelay(s.Labels)
+		for _, r := range []string{effectiveRelay(s.Labels), marked} {
+			if r == "" {
+				continue
+			}
 			if _, have := alive[r]; !have {
 				alive[r] = s
 			}
@@ -387,8 +409,9 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 		if s == nil {
 			continue
 		}
-		relay, marked := markedRelay(s.Labels)
-		if !marked {
+		_, marked := markedRelay(s.Labels)
+		uses := s.Labels[labelUses]
+		if !marked && uses == "" {
 			// A server NAMED like one of ours but carrying no marks.
 			// `--existing-server-id` adopts boxes daal-deploy did not
 			// create, and any tool may pick any name, so this is
@@ -403,11 +426,19 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 			}
 			continue
 		}
+		// The relay this server serves now: daal-uses when another
+		// relay took it over, else its own mark. Claims match on it.
+		effective := effectiveRelay(s.Labels)
+		// reused: taken over by a relay other than the one its name
+		// says. Such a server is never unclaimed (so never offered to
+		// reclaim): either a record for the relay that took it claims
+		// it, or nothing here can prove whose it is.
+		reused := uses != "" && uses != s.Name
 		res := provider.AuditedResource{
-			Kind: provider.KindServer, ID: s.ID, Name: s.Name, Relay: relay, Billing: true,
+			Kind: provider.KindServer, ID: s.ID, Name: s.Name, Relay: effective, Billing: true,
 			Address: ipv4String(s.PublicIP),
 		}
-		claimRelay, byRelay := claims.relays[relay]
+		claimRelay, byRelay := claims.relays[effective]
 		_, byID := claims.serverIDs[s.ID]
 		switch {
 		case byID || byRelay:
@@ -415,9 +446,18 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 			res.Reason = "a record you supplied claims this relay"
 			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID {
 				res.Verdict = provider.VerdictUnclaimed
-				res.Reason = fmt.Sprintf("your record for %s names server %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", relay, claimRelay.ServerID)
+				res.Reason = fmt.Sprintf("your record for %s names server %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", effective, claimRelay.ServerID)
 				res.Hint = "confirm in the Hetzner console which address your recipients are actually reaching, then remove the other one"
+				if reused {
+					res.Verdict = provider.VerdictUnproven
+					res.Reason = "re-used by another relay"
+					res.Hint = ""
+				}
 			}
+		case reused:
+			res.Verdict = provider.VerdictUnproven
+			res.Reason = "re-used by another relay"
+			res.Hint = fmt.Sprintf("server %s (%s) is marked %s=%s; check in the Hetzner console which relay runs on it", s.ID, s.Name, labelUses, uses)
 		default:
 			res.Verdict = provider.VerdictUnclaimed
 			res.Reason = "this server was built by daal-deploy but no record you supplied claims it; it is running and billing"

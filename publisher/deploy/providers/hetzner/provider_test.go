@@ -99,6 +99,11 @@ type fakeClient struct {
 	sshKeyDeleteCalls     int
 	floatingIPDeleteCalls int
 	serverByIDHook        func(id string) (*ServerInfo, error)
+
+	// ServerSetLabels (the daal-uses stamp): every call, and a failure.
+	setLabelsCalls      []map[string]string
+	failServerSetLabels error
+	serverRebuildCalls  int
 }
 
 // fakeSSHKey mirrors what Hetzner stores for an SSH key. Name is
@@ -192,9 +197,29 @@ func (f *fakeClient) ServerByName(ctx context.Context, name string) (*ServerInfo
 	return nil, errServerNotFound
 }
 
+func (f *fakeClient) ServerSetLabels(_ context.Context, id string, labels map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := map[string]string{}
+	for k, v := range labels {
+		cp[k] = v
+	}
+	f.setLabelsCalls = append(f.setLabelsCalls, cp)
+	if f.failServerSetLabels != nil {
+		return f.failServerSetLabels
+	}
+	s, ok := f.servers[id]
+	if !ok {
+		return errServerNotFound
+	}
+	s.Labels = cp
+	return nil
+}
+
 func (f *fakeClient) ServerRebuild(ctx context.Context, id string, image string, userData string) (*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverRebuildCalls++
 	s, ok := f.servers[id]
 	if !ok {
 		return nil, errServerNotFound

@@ -388,6 +388,14 @@ type NamedServer struct {
 // Nothing was deleted; the caller keeps the record and the token.
 var ErrNamedServerRemains = errors.New("another server with this relay's name remains")
 
+// ErrServerReused is returned (wrapped) by Decommission and Reprovision
+// when the server the record names now carries a daal-uses label for
+// another relay: a relay on another device (or a later setup on this
+// one) took the server over with "use a server I already own". Deleting
+// it would cut that relay's people off. Nothing was deleted; the
+// decommission and reprovision verbs exit 8.
+var ErrServerReused = errors.New("the server now runs another relay")
+
 // NewDecommissionReport returns a report with every boolean false
 // (nothing proven gone yet) and a non-nil Warnings slice.
 func NewDecommissionReport(providerName, serverID string) *DecommissionReport {

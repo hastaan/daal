@@ -102,6 +102,31 @@ func (l *liveClient) ServerRebuild(ctx context.Context, id string, image string,
 	return info, nil
 }
 
+func (l *liveClient) ServerSetLabels(ctx context.Context, id string, labels map[string]string) error {
+	idInt, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid server id %q: %w", id, err)
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	s, _, err := l.c.Server.Update(ctx, &hcloud.Server{ID: idInt}, hcloud.ServerUpdateOpts{Labels: labels})
+	if err != nil {
+		return err
+	}
+	// The caller refuses to go on unless the mark is really there, so a
+	// 200 that did not carry the labels back is not taken on trust.
+	if s == nil {
+		return fmt.Errorf("server %s: the label update returned no server", id)
+	}
+	for k, v := range labels {
+		if s.Labels[k] != v {
+			return fmt.Errorf("server %s: label %s=%q did not take (it reads %q)", id, k, v, s.Labels[k])
+		}
+	}
+	return nil
+}
+
 func (l *liveClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 	servers, err := l.c.Server.All(ctx)
 	if err != nil {

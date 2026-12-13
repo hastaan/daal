@@ -23,6 +23,11 @@ type hcloudClient interface {
 	ServerByName(ctx context.Context, name string) (*ServerInfo, error)
 	ServerList(ctx context.Context) ([]*ServerInfo, error)
 	ServerDelete(ctx context.Context, id string) error
+	// ServerSetLabels replaces the server's labels with labels (the
+	// whole map: Hetzner has no per-key update). The caller reads the
+	// current labels and merges first. Used to stamp daal-uses on a
+	// server a relay takes over ("use a server I already own").
+	ServerSetLabels(ctx context.Context, id string, labels map[string]string) error
 	ServerTypePrice(ctx context.Context, region, serverType string) (hourlyEUR, monthlyEUR float64, err error)
 
 	// SSHKeyCreate uploads the public half of the one-shot

@@ -43,6 +43,10 @@ func (dryRunClient) ServerDelete(ctx context.Context, id string) error {
 	return errors.New("hetzner: dry-run client cannot ServerDelete")
 }
 
+func (dryRunClient) ServerSetLabels(ctx context.Context, id string, labels map[string]string) error {
+	return errors.New("hetzner: dry-run client cannot ServerSetLabels")
+}
+
 func (dryRunClient) ServerTypePrice(ctx context.Context, region, serverType string) (float64, float64, error) {
 	return 0, 0, errors.New("hetzner: dry-run client cannot ServerTypePrice")
 }

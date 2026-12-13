@@ -203,7 +203,17 @@ func provablyDaalCases() []provablyDaalCase {
 		{"daal-relay names another relay", relayA(), ownedLabels(relayB()), false},
 		{"name is not the derived shape", "web-1", ownedLabels("web-1"), false},
 		{"no labels", relayA(), nil, false},
+		{"daal-uses names another relay", relayA(), usesLabels(relayA(), relayB()), false},
+		{"daal-uses equals its own name", relayA(), usesLabels(relayA(), relayA()), true},
 	}
+}
+
+// usesLabels is a Daal server for relay, taken over by uses (the
+// daal-uses stamp "use a server I already own" writes).
+func usesLabels(relay, uses string) map[string]string {
+	l := ownedLabels(relay)
+	l[labelUses] = uses
+	return l
 }
 
 func TestProvablyDaal_Table(t *testing.T) {

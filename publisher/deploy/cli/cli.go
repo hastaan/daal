@@ -234,6 +234,8 @@ Subcommands:
                 gets its own from the pool (publisher/deploy/sni).
   reprovision   Delete the VPS and re-Provision (full rotation). The record
                 comes back with a NEW cover host unless --new-sni pins one.
+                Exit 8: the server now runs another relay (daal-uses); nothing
+                was deleted.
   decommission  Destroy the cloud resources behind an OperatorRecord: the VPS,
                 its per-server firewall, and the one-shot provisioning SSH key.
                 Emits a per-resource JSON report on stdout (server_deleted /
@@ -244,7 +246,9 @@ Subcommands:
                 gone but an address could not be released and still bills.
                 Exit 7: the recorded server is gone but another server with
                 this relay's name and marks remains (report: "named_server");
-                nothing was deleted — keep the record.
+                nothing was deleted — keep the record. Exit 8: the server now
+                runs another relay (its daal-uses label names another relay);
+                nothing was deleted, and this record is stale.
   release-address  Give back ONE address left reserved for a live relay
                 (--address <id-or-ip>). Never the relay's own address
                 (in_use), never one Daal did not reserve (not_daal), never one
@@ -841,7 +845,7 @@ func runReprovision(ctx context.Context, args []string, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, "read record-file: %v\n", err)
 		return 1
 	}
-	p, err := buildProvider(rec.Provider, *tokenFile, false)
+	p, err := buildProviderFn(rec.Provider, *tokenFile, false)
 	if err != nil {
 		fmt.Fprintf(stderr, "build provider: %v\n", err)
 		return 1
@@ -853,6 +857,11 @@ func runReprovision(ctx context.Context, args []string, stdout, stderr io.Writer
 		RegenCredentials:  *regenCreds,
 	}
 	if err := p.Reprovision(ctx, rec, opts); err != nil {
+		if errors.Is(err, provider.ErrServerReused) {
+			fmt.Fprintf(stderr, "server_reused: %s now runs another relay\n", rec.ServerID)
+			fmt.Fprintf(stderr, "reprovision: %v\n", err)
+			return exitServerReused
+		}
 		fmt.Fprintf(stderr, "reprovision: %v\n", err)
 		return 1
 	}
@@ -959,6 +968,11 @@ func runDecommission(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
 		return exitNamedServerRemains
 	}
+	if errors.Is(decErr, provider.ErrServerReused) {
+		fmt.Fprintf(stderr, "server_reused: %s now runs another relay\n", rep.ServerID)
+		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
+		return exitServerReused
+	}
 	if decErr != nil {
 		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
 		return 1
@@ -982,6 +996,13 @@ const exitAddressStillReserved = 6
 // marks is on the account. Nothing was deleted; the report's
 // named_server says which. Keep the record and the token.
 const exitNamedServerRemains = 7
+
+// exitServerReused: decommission or reprovision found the record's
+// server marked daal-uses for ANOTHER relay (taken over with "use a
+// server I already own"). Nothing was deleted. The record is stale:
+// the caller forgets the relay locally and leaves the server running.
+// stderr's first line is "server_reused: <id> now runs another relay".
+const exitServerReused = 8
 
 // runReleaseAddress is PA-1: give back ONE address left reserved for a
 // relay that is still live (an earlier try's address on a relay that
