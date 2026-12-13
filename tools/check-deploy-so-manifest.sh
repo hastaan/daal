@@ -140,7 +140,17 @@ fi
 # neither writes daal-uses nor refuses to delete a server another relay
 # took over. The new verb account-delete-server is checked with the
 # verbs above.
-MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name with-servers servers_listed daal-uses)
+# Server-visibility review markers: account-delete-server may delete a
+# relay's SECOND server only while the record's own server is still on
+# the account ("which is no longer on the account" is the audit's word
+# for the other case), and its sweep never gives back an address this
+# device holds ("refused: this device still holds"). A helper with the
+# verb but built before these refuses every "Second server for <relay>"
+# delete as claimed, or would delete a relay's only server, with the
+# same verbs and the same markers above.
+MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name with-servers servers_listed daal-uses
+    "your record for %s names server %s, which is no longer on the account"
+    "refused: this device still holds this address")
 for m in "${MARKERS[@]}"; do
     if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider publisher/deploy/providers; then
         echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2
