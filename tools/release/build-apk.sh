@@ -1592,7 +1592,10 @@ EOF
 keep-fip-id
 hello-name
 E_HELLO_NAME_INVALID
-site_name'
+site_name
+with-servers
+servers_listed
+daal-uses'
   { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect ok   "a helper with every pin, release setting, verb and marker: passes" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
@@ -1616,6 +1619,14 @@ site_name'
   expect fail "a helper from before wave 3 (no hello-name): refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
   expect ok   "  ... and it names the marker" grep -q "has no hello-name" "$tmp/out.txt"
+  { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers" | grep -vx 'daal-uses'; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper from before server visibility (no daal-uses): refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the marker" grep -q "has no daal-uses" "$tmp/out.txt"
+  { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs" | grep -vx 'account-delete-server'; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper without the account-delete-server verb: refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the verb" grep -q "no verb account-delete-server" "$tmp/out.txt"
   { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs" | grep -vx 'users-share-links'; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect fail "a helper without the users-share-links verb: refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"

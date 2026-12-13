@@ -132,9 +132,17 @@ fi
 # Wave 3 markers: --hello-name on bind-and-sign, its refusal code, and
 # the relay record's site_name. A helper built before wave 3 lacks all
 # three and would fail every signing with the site-name switch.
-MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name)
+# Server-visibility markers (specs/server-visibility-v1.md): the
+# --with-servers flag of account-audit and its servers_listed field,
+# and the daal-uses label a rebuilt relay's server carries. A helper
+# built before them still answers account-audit, but with no server
+# list (the app then shows no prices and offers no delete), and it
+# neither writes daal-uses nor refuses to delete a server another relay
+# took over. The new verb account-delete-server is checked with the
+# verbs above.
+MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name with-servers servers_listed daal-uses)
 for m in "${MARKERS[@]}"; do
-    if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider; then
+    if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider publisher/deploy/providers; then
         echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2
         exit 1
     fi
