@@ -369,11 +369,14 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       } else {
         // The engine's network test reads the network's kind, flags and
         // id once, at its start: answer when the first facts are there
-        // (bounded), as DaalVpnService does before a connect. The wait
-        // is on a thread of its own.
+        // (bounded), as DaalVpnService does before a search. A network
+        // Android could not describe at once is reported by the watch
+        // within DESCRIBE_WAIT_MS, hence the longer bound; usually the
+        // facts are in within milliseconds. The wait is on a thread of
+        // its own.
         Thread({
           try {
-            if (!first.await(NetworkWatch.FIRST_FACTS_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            if (!first.await(NetworkWatch.SEARCH_FACTS_WAIT_MS, TimeUnit.MILLISECONDS)) {
               Logger.warn("DaalPlatformPlugin.fieldProbeWatch: the first network facts are not in the engine yet")
             }
           } catch (_: InterruptedException) {

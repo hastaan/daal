@@ -33,9 +33,10 @@ compiled):
   servers, Private DNS mode, VPN up, global IPv6 and "blocked without VPN"
   and merges them into the start options; it then feeds
   `engine_network_facts` for the run (the command answers only once the
-  first facts are in the engine, at most 1 s, waiting on a thread of its
+  first facts are in the engine, at most 2.5 s, waiting on a thread of its
   own: the engine reads the network's kind, flags and id once, at the
-  start) and calls `field_probe_cancel("vpn_active")`
+  start; a network Android cannot describe at once is reported within
+  2 s) and calls `field_probe_cancel("vpn_active")`
   (JNI `DaalCoreBridge.fieldProbeCancel`) when any VPN network appears
   (`"connecting"` when it is Daal's own). For the run it also keeps the
   screen on (FLAG_KEEP_SCREEN_ON) and cancels with `"backgrounded"` when

@@ -83,6 +83,12 @@ object FieldProbeWatch {
   private var netCallback: ConnectivityManager.NetworkCallback? = null
   private var vpnCallback: ConnectivityManager.NetworkCallback? = null
   private var appContext: Context? = null
+  /**
+   * Opened by the watch's first engine call (whenever it comes: at
+   * start, or from the callback when Android could not describe the
+   * network at once), or when the watch stops.
+   */
+  private var firstFacts: CountDownLatch? = null
   /** Daal's activity while watching: the screen-on flag and its stop. */
   private var activityRef: WeakReference<Activity>? = null
   private var lifecycle: Application.ActivityLifecycleCallbacks? = null
@@ -162,9 +168,12 @@ object FieldProbeWatch {
    * Any thread. Idempotent: a second start keeps the first watch.
    *
    * Returns a latch released once the first facts have reached the
-   * engine (null: nothing to wait for). The engine's network test reads
-   * the network's kind, flags and id once, at its start, so the caller
-   * waits on this (bounded, and not on this thread) before it starts one.
+   * engine (null: nothing to wait for), also when Android could not
+   * describe the network at once and they come from the callback (at
+   * most NetworkWatch.DESCRIBE_WAIT_MS later). The engine's network
+   * test reads the network's kind, flags and id once, at its start, so
+   * the caller waits on this (bounded, and not on this thread) before
+   * it starts one.
    */
   fun start(activity: Activity): CountDownLatch? {
     val context: Context = activity.applicationContext
@@ -190,15 +199,16 @@ object FieldProbeWatch {
       engineCalls = Executors.newSingleThreadExecutor()
       this.cm = cm
       appContext = context.applicationContext
+      first = CountDownLatch(1).also { firstFacts = it }
       try {
         val active = cm.activeNetwork
         if (active != null) {
           val caps = try { cm.getNetworkCapabilities(active)?.let { capsOf(it) } } catch (_: Throwable) { null }
           val link = try { cm.getLinkProperties(active)?.let { linkOf(it) } } catch (_: Throwable) { null }
-          watch.startDescribed(active.networkHandle, caps, link, now())?.let { first = send(it) }
+          watch.startDescribed(active.networkHandle, caps, link, now())?.let { send(it) }
         } else {
           watch.start(false, now())
-          watch.due(now())?.let { first = send(it) }
+          watch.due(now())?.let { send(it) }
         }
         later(watch.nextIn(now()))
 
@@ -260,7 +270,6 @@ object FieldProbeWatch {
         // on a VPN or a moved socket; it just learns later.
         Log.w(TAG, "watch: could not register: ${t.javaClass.simpleName}")
         stopLocked()
-        first?.countDown()
         first = null
       }
     }
@@ -355,6 +364,8 @@ object FieldProbeWatch {
     val wasOn = thread != null
     netCallback = null
     vpnCallback = null
+    firstFacts?.countDown()
+    firstFacts = null
     watch.stop()
     handler?.removeCallbacksAndMessages(null)
     handler = null
@@ -384,23 +395,21 @@ object FieldProbeWatch {
 
   /**
    * One engine call, off the callback thread (it writes the engine's
-   * store). The latch is released when the call has run (null: not sent).
+   * store). The first one opens [firstFacts] once it has run.
    */
-  private fun send(facts: NetworkWatch.Facts): CountDownLatch? {
-    val ex = synchronized(lock) { engineCalls } ?: return null
-    val done = CountDownLatch(1)
+  private fun send(facts: NetworkWatch.Facts) {
+    val ex = synchronized(lock) { engineCalls } ?: return
     try {
       ex.execute {
         try {
           deliver(facts)
         } finally {
-          done.countDown()
+          synchronized(lock) { firstFacts }?.countDown()
         }
       }
     } catch (_: Throwable) {
-      return null // Stopped meanwhile.
+      // Stopped meanwhile.
     }
-    return done
   }
 
   /** On [engineCalls]. */
