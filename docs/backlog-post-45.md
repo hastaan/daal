@@ -4845,3 +4845,34 @@ Always-on).
   "Working". A check mid-change should wait or say the change is running.
 - The desktop src-tauri cargo test runs nowhere (no GTK/WebKitGTK dev
   packages on the build laptop; CI does not build the desktop shell).
+
+### Wave 12 walk (2026-12-13, APK 0.3.0-4e69439, relay RT-W12)
+
+Relay RT-W12 (Hetzner fsn1, built from the Samsung in about 4.5 min, no
+standby). Deleted from the app at the end; Hetzner read empty afterwards
+in all ten resource types.
+
+**Passed**
+- REOPEN-BLANK: checklist W11-1 PASS, 40 of 40 reopens with the VPN up,
+  plus 3 while disconnected (tao patch D-T3).
+- B1: a mistyped Daal address shows "This address is not right. Check it."
+  under the field and Add stays off; the right address adds the person.
+- B3, after the change: the health card read "Working · 12:15" right
+  after "Change the address", not "Partly working". The change took about
+  12 s, too quick to start a check during it by hand; the waiting case
+  rests on the daal-wizard tests.
+- Connect 0.2 s (Reality); a reconnect after the reopens 0.4 s (Naive).
+
+**Not run**
+- B2 ("Not tried here yet" after a failed try): no way failed on this
+  network. "Change the address" adds a reserved address and keeps the
+  first one attached, so the old file kept working. It rests on the
+  connect_auto and fileFacts tests.
+- W11-2 (Android 11 create before destroy): no Android 11 phone free.
+
+**Noted, not a bug**
+- After a Recents swipe while disconnected, Android starts a fresh Daal
+  process within about 20 ms ("Scheduling restart of crashed service
+  … SandboxedProcessService0", the WebView renderer's binding). It loads
+  nothing of Daal's until the app is opened, so the cost is an idle
+  process. If the report audit counts background wakeups, this is one.
