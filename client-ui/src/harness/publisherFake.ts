@@ -35,6 +35,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { scenarioFromUrl, type FakeShell, type Scenario } from './scenarios';
 import { refileFake } from '../publisher/refile/refileHarness';
+import { serversFake } from './serversFake';
 import { clearCheckWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
 import type {
     ArtifactInfo,
@@ -1227,6 +1228,9 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
     // only for a scenario that asks: without it the row stays hidden, as
     // with a shell that predates the test.
     if (f.netTest) Object.assign(table, netTestCommands(f.netTest, 'pars-relays'));
+    // Server visibility: the Servers page, the reminder, the wizard's list
+    // (params servers, del, reminder, existing, fresh).
+    Object.assign(table, serversFake(f));
     Object.assign(table, refileFake(f, table)); // "New files for everyone" (params.refile)
     if (f.engineDown) {
         table.engine_status = () => ({

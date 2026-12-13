@@ -578,6 +578,56 @@ const WIZARD_TO_EXTRAS: DriveStep[] = [
     { waitFor: 'key:wiz.step.extras.title' },
 ];
 
+/** Name and size: the plan step, once the server list has answered
+ *  (its rows, or its "could not read" line). */
+const WIZARD_TO_PLAN: DriveStep[] = [
+    ...WIZARD_TO_2,
+    { waitFor: 'btn:existing-server || btn:existing-retry' },
+    { sleep: 400 },
+];
+
+/** Publisher: Accounts → Servers, once the page has read the accounts. */
+const OPEN_SERVERS: DriveStep[] = [
+    { click: 'btn:accounts' },
+    { click: 'btn:account-servers' },
+    {
+        waitFor:
+            'css:[data-testid="server-place"] || css:[data-testid="servers-account-error"] || css:[data-testid="servers-failed"] || css:[data-testid="servers-no-key"] || css:[data-testid="servers-empty"]',
+    },
+    { sleep: 400 },
+];
+
+/** Servers: Delete on one server, to its confirm. */
+const serverDelete = (id: string): DriveStep[] => [
+    ...OPEN_SERVERS,
+    { scroll: `css:[data-button="server-delete"][data-server="${id}"]` },
+    { click: `css:[data-button="server-delete"][data-server="${id}"]` },
+    { waitFor: 'css:[data-testid="confirm-body"]' },
+    { sleep: 300 },
+];
+
+/** The same, confirmed, to the result line over the list. */
+const serverDeleted = (id: string): DriveStep[] => [
+    ...serverDelete(id),
+    { click: 'btn:confirm-yes' },
+    { waitFor: 'css:[data-testid="servers-result"]' },
+    { sleep: 400 },
+];
+
+/** Wizard plan: a tap on one server under "Your existing servers". */
+const wizardPick = (id: string, then: string): DriveStep[] => [
+    ...WIZARD_TO_PLAN,
+    { scroll: `css:[data-button="existing-server"][data-server="${id}"]` },
+    { click: `css:[data-button="existing-server"][data-server="${id}"]` },
+    { waitFor: then },
+    { sleep: 300 },
+];
+
+/** The working relay's server on the account (serversFake). */
+const HERE_SERVER = '51200001';
+const ELSEWHERE_SERVER = '51244410';
+const NOT_DAAL_SERVER = '51233320';
+
 /** Something that reads as a pasted connection file (`UEsDB…`). */
 const PASTED_FILE =
     'UEsDBBQAAAAIAA' + 'Kx3mQ9vT2bN8pLr4Wc7Zy1Hd6Fg0Js5Ae9Ui2Ok8Tn3Bv7Mq4Xw1Cs6Dp0Ga5Hf9Ej2Il8Ro'.repeat(9);
@@ -1639,12 +1689,132 @@ export const SCENARIOS: Scenario[] = [
         }, {
         steps: [{ click: 'btn:relay-row-more' }, { click: 'btn:remove' }],
     }),
+    // --- Server visibility: the Servers page (serversFake, ?servers=) ---
     ...pub(
         {
-            id: 'pub-account-check',
-            title: 'Relay list · Servers (the account check moved there)',
+            id: 'pub-servers',
+            title: 'Servers · every server on the account, with prices',
+        }, { steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-more-tools',
+            title: 'Servers · opened from the relay list ⋯',
+        }, { steps: [...relaysMenu('servers'), { sleep: 900 }] }),
+    ...pub(
+        {
+            id: 'pub-servers-empty',
+            title: 'Servers · none on the account',
+        }, { params: { servers: 'empty' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-failed',
+            title: 'Servers · the account could not be read',
+        }, { params: { servers: 'failed' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-partial',
+            title: 'Servers · some could not be read (no Delete, no total)',
+        }, { params: { servers: 'partial' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-nokey',
+            title: 'Servers · no hosting account connected',
+        }, { params: { servers: 'nokey' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-too-old',
+            title: 'Servers · an older helper (no prices, no Delete)',
+        }, { params: { servers: 'too_old' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-two-currencies',
+            title: 'Servers · Hetzner and Vultr, a total per currency',
+        }, { params: { servers: 'usd' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-busy',
+            title: 'Servers · a change is running (no Delete)',
+        }, { params: { servers: 'busy' }, steps: OPEN_SERVERS }),
+    ...pub(
+        {
+            id: 'pub-servers-open-relay',
+            title: "Servers · a relay's server opens the relay",
         }, {
-        steps: [...relaysMenu('servers'), { sleep: 600 }],
+        steps: [
+            ...OPEN_SERVERS,
+            { click: `btn:servers-open-${HERE_SERVER}` },
+            { waitFor: 'css:[data-testid="health-panel"]' },
+            { sleep: 300 },
+        ],
+    }),
+    ...pub(
+        {
+            id: 'pub-servers-delete-confirm-elsewhere',
+            title: 'Servers · Delete a server made by Daal elsewhere: the confirm',
+        }, { steps: serverDelete(ELSEWHERE_SERVER) }),
+    ...pub(
+        {
+            id: 'pub-servers-delete-confirm-notdaal',
+            title: 'Servers · Delete a server Daal did not make: the confirm',
+        }, { steps: serverDelete(NOT_DAAL_SERVER) }),
+    ...pub(
+        {
+            id: 'pub-servers-deleted',
+            title: 'Servers · deleted, the list read again',
+        }, { steps: serverDeleted(ELSEWHERE_SERVER) }),
+    ...pub(
+        {
+            id: 'pub-servers-delete-claimed',
+            title: 'Servers · not deleted: a relay on this phone uses it now',
+        }, { params: { del: 'claimed' }, steps: serverDeleted(ELSEWHERE_SERVER) }),
+    ...pub(
+        {
+            id: 'pub-servers-reminder',
+            title: 'Publisher page · "2 servers not on this phone · €9.18/month"',
+        }, { params: { reminder: 'show' }, steps: [{ waitFor: 'btn:servers-reminder' }, { sleep: 300 }] }),
+    // --- Server visibility: the wizard's labelled list (?existing=) ---
+    ...pub(
+        {
+            id: 'pub-wizard-existing',
+            title: 'New relay · every server on the account, labelled',
+        }, { steps: WIZARD_TO_PLAN }),
+    ...pub(
+        {
+            id: 'pub-wizard-existing-failed',
+            title: 'New relay · the server list could not be read',
+        }, { params: { existing: 'failed' }, steps: WIZARD_TO_PLAN }),
+    ...pub(
+        {
+            id: 'pub-wizard-pick-here',
+            title: "New relay · a relay's server: Rebuild or Start fresh",
+        }, { steps: wizardPick(HERE_SERVER, 'btn:pick-confirm') }),
+    ...pub(
+        {
+            id: 'pub-wizard-pick-here-extras',
+            title: 'New relay · Start fresh not offered (extra addresses)',
+        }, { params: { fresh: 'extras' }, steps: wizardPick(HERE_SERVER, 'btn:pick-confirm') }),
+    ...pub(
+        {
+            id: 'pub-wizard-pick-elsewhere',
+            title: 'New relay · a server made by Daal elsewhere: the confirm',
+        }, { steps: wizardPick(ELSEWHERE_SERVER, 'css:[data-testid="confirm-body"]') }),
+    ...pub(
+        {
+            id: 'pub-wizard-pick-not-daal',
+            title: 'New relay · a server Daal did not make: the confirm',
+        }, { steps: wizardPick(NOT_DAAL_SERVER, 'css:[data-testid="confirm-body"]') }),
+    ...pub(
+        {
+            id: 'pub-rebuild-same',
+            title: 'New relay · Rebuild <relay> → the relay\'s "Same place" rebuild',
+        }, {
+        steps: [
+            ...wizardPick(HERE_SERVER, 'btn:pick-confirm'),
+            { click: 'btn:pick-rebuild' },
+            { click: 'btn:pick-confirm' },
+            { waitFor: 'btn:rebuild-go' },
+            { sleep: 400 },
+        ],
     }),
     ...pub(
         {

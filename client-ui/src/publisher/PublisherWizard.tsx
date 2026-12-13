@@ -1144,9 +1144,13 @@ export default function PublisherWizard({
             setTakeOver((cur) =>
                 cur && rows.some((x) => x.id === cur.serverId && x.place === 'here' && x.relay_id === cur.relayId) ? cur : null,
             );
-        } catch {
+        } catch (e) {
             setExistingServers([]);
-            if (live) {
+            // Outside the app a shell that does not answer the command at
+            // all (a plain browser, a harness page without it) is "none";
+            // a fake shell that answers with an error shows the error.
+            const missing = !live && /E_NOT_BUILT|fake shell has no|TypeError|Cannot read/i.test(String(e));
+            if (!missing) {
                 setExistingError(true);
                 setUseExisting(null);
                 setTakeOver(null);
@@ -2005,7 +2009,9 @@ export default function PublisherWizard({
                                                         </div>
                                                         <div
                                                             data-testid="existing-place"
-                                                            style={{ fontSize: 12, color: 'var(--fg)', marginTop: 2 }}
+                                                            // Each line takes its own direction: an English
+                                                            // stand-in in a Persian list keeps its word order.
+                                                            style={{ fontSize: 12, color: 'var(--fg)', marginTop: 2, unicodeBidi: 'plaintext' }}
                                                         >
                                                             {placeLine(dt, srv)}
                                                         </div>
