@@ -1380,22 +1380,6 @@ export interface HostingAccountState {
 /** Per hosting company id ("hetzner", …). */
 export type HostingAccountStatus = Record<string, HostingAccountState>;
 
-export interface AccountCheckAccount {
-    account_key: string;
-    provider: string;
-    relay_ids: number[];
-    /** server list could be read; false ⇒ nothing deletable */
-    complete: boolean;
-    error_code: '' | 'offline' | 'token_rejected' | 'unsupported_provider' | 'custody_locked' | 'failed';
-    items: AccountItem[];
-    details: string[];
-}
-
-export interface AccountCheck {
-    accounts: AccountCheckAccount[];
-    checked_at_unix: number;
-}
-
 export type AccountCleanupCode =
     | 'deleted'
     | 'released'
@@ -2378,9 +2362,8 @@ export const Wizard = {
      *  relay row, so setup can start again without the token. */
     setupRemoveServer: (operator_id: number) =>
         invoke<DestroyReport>('wizard_setup_remove_server', { operatorId: operator_id }),
-    /** D1. "Is anything of Daal's still running in my account?" */
-    accountCheck: () => invoke<AccountCheck>('wizard_account_check'),
-    /** D1. Delete the chosen Daal-labelled leftovers in one account. */
+    /** D1. Delete the chosen free leftovers (keys, firewalls, proven
+     *  orphan addresses) in one account. Never a server. */
     accountCleanup: (account_key: string, items: ResourceRef[]) =>
         invoke<AccountCleanupReport>('wizard_account_cleanup', {
             accountKey: account_key,

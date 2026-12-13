@@ -31,6 +31,9 @@ import CustodyGate from '../publisher/CustodyGate';
 import BackupPage from '../publisher/BackupPage';
 import RestorePage from '../publisher/RestorePage';
 import AccountsPage from '../publisher/AccountsPage';
+import ServersPage from '../publisher/ServersPage';
+import { OpenServersContext } from '../publisher/serversNav';
+import { relayUnfinished } from '../publisher/relayStatus';
 import { Wizard } from '../publisher/wizardCommands';
 import { notesTickOnce } from '../publisher/addons/wizardAddons';
 import type { OperatorSummary } from '../publisher/wizardCommands';
@@ -47,8 +50,19 @@ export type View =
     | { k: 'relay'; operatorId: number; addPerson?: boolean }
     | { k: 'backup' }
     | { k: 'restore'; from: 'list' | 'wizard' }
-    /** «حساب‌ها»: from the list, or from a relay page (Back returns there). */
-    | { k: 'accounts'; from: 'list' | number };
+    /** «حساب‌ها»: from the list, or from a relay page (Back returns there).
+     *  `open`: a sheet to open at once (Connect on the Servers page). */
+    | { k: 'accounts'; from: 'list' | number; open?: 'hetzner' }
+    /** Every server on the hosting accounts. Back returns to `from`;
+     *  from Accounts, to the Accounts page with its own `accountsFrom`. */
+    | { k: 'servers'; from: 'accounts' | 'list' | number; accountsFrom?: 'list' | number };
+
+/** Where Back on the Servers page goes. */
+export function serversBackView(view: Extract<View, { k: 'servers' }>): View {
+    if (view.from === 'accounts') return { k: 'accounts', from: view.accountsFrom ?? 'list' };
+    if (view.from === 'list') return { k: 'list' };
+    return { k: 'relay', operatorId: view.from };
+}
 
 /** Where a restore page goes back to. */
 export function restoreBackView(from: 'list' | 'wizard'): View {
@@ -145,6 +159,18 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
         setView({ k: 'list' });
     }, []);
 
+    // "Open the Servers page" from a note deep in a sheet: back to where
+    // it was opened (a relay page, else the list).
+    const openServers = useCallback(() => {
+        setView((v) => ({ k: 'servers', from: v.k === 'relay' ? v.operatorId : 'list' }));
+    }, []);
+
+    const relayLabelOf = (from: 'list' | number) => {
+        if (from === 'list') return t('pub.relays.title');
+        const op = operators.find((o) => o.id === from);
+        return op ? relayTitle(op) : t('pub.relays.title');
+    };
+
     // System Back on the relay page: the same as its own Back button.
     useBack(
         pageBackTarget(view) !== null,
@@ -178,117 +204,140 @@ export default function PublisherPage({ t, locale: _locale = 'en' }: Props) {
                 the PIN build it blocks everything below until the signing
                 key is safely under DeviceCustody. */}
             <CustodyGate t={t} operators={operators}>
-                {bootError && (
-                    <div style={{ padding: '10px 16px 0 16px' }}>
-                        <FailureBox
+                <OpenServersContext.Provider value={openServers}>
+                    {bootError && (
+                        <div style={{ padding: '10px 16px 0 16px' }}>
+                            <FailureBox
+                                t={t}
+                                text={t(bootError.key)}
+                                detail={bootError.detail}
+                                onRetry={
+                                    bootError.key === 'pub.boot.unavailable'
+                                        ? undefined
+                                        : () => void refreshOperators()
+                                }
+                            />
+                        </div>
+                    )}
+
+                    {view.k === 'loading' && (
+                        <div
+                            style={{
+                                padding: '16px',
+                                fontSize: 13,
+                                color: 'var(--muted)',
+                            }}
+                        >
+                            {t('common.loading')}
+                        </div>
+                    )}
+
+                    {view.k === 'list' && (
+                        <RelayListPage
+                            key={listNonce}
                             t={t}
-                            text={t(bootError.key)}
-                            detail={bootError.detail}
-                            onRetry={
-                                bootError.key === 'pub.boot.unavailable'
-                                    ? undefined
-                                    : () => void refreshOperators()
+                            onOpen={(id) => setView({ k: 'relay', operatorId: id })}
+                            onNew={() => setView({ k: 'wizard', from: 'list' })}
+                            onResume={(id) =>
+                                setView({ k: 'wizard', operatorId: id, from: 'list' })
+                            }
+                            onBackup={() => setView({ k: 'backup' })}
+                            onRestore={() => setView({ k: 'restore', from: 'list' })}
+                            onAccounts={() => setView({ k: 'accounts', from: 'list' })}
+                            onServers={() => setView({ k: 'servers', from: 'list' })}
+                        />
+                    )}
+
+                    {view.k === 'accounts' && (
+                        <AccountsPage
+                            key={`accounts-${view.open ?? ''}`}
+                            t={t}
+                            backLabel={relayLabelOf(view.from)}
+                            initialOpen={view.open}
+                            onServers={() => setView({ k: 'servers', from: 'accounts', accountsFrom: view.from })}
+                            onBack={() => {
+                                if (view.from === 'list') toList();
+                                else setView({ k: 'relay', operatorId: view.from });
+                            }}
+                        />
+                    )}
+
+                    {view.k === 'servers' && (
+                        <ServersPage
+                            t={t}
+                            backLabel={view.from === 'accounts' ? t('pub.accounts.title') : relayLabelOf(view.from)}
+                            onBack={() => {
+                                const next = serversBackView(view);
+                                if (next.k === 'list') toList();
+                                else setView(next);
+                            }}
+                            onOpenRelay={(id) => {
+                                const op = operators.find((o) => o.id === id);
+                                if (op && relayUnfinished(op)) setView({ k: 'wizard', operatorId: id, from: 'list' });
+                                else setView({ k: 'relay', operatorId: id });
+                            }}
+                            onConnect={() =>
+                                setView({
+                                    k: 'accounts',
+                                    from: view.from === 'accounts' ? (view.accountsFrom ?? 'list') : view.from,
+                                    open: 'hetzner',
+                                })
                             }
                         />
-                    </div>
-                )}
+                    )}
 
-                {view.k === 'loading' && (
-                    <div
-                        style={{
-                            padding: '16px',
-                            fontSize: 13,
-                            color: 'var(--muted)',
-                        }}
-                    >
-                        {t('common.loading')}
-                    </div>
-                )}
+                    {view.k === 'wizard' && (
+                        <PublisherWizard
+                            t={t}
+                            operatorId={view.operatorId}
+                            // The handoff that kills step 7: the wizard's last
+                            // act is to name the relay it built and get out of
+                            // the way.
+                            onDone={(id, addPerson) => {
+                                void refreshOperators();
+                                setView({ k: 'relay', operatorId: id, addPerson });
+                            }}
+                            onCancel={toList}
+                            // Back at the first step: only when there is a
+                            // list to go back to. Never a cancel: an
+                            // unfinished relay stays resumable from the list.
+                            rootBack={view.from === 'list' ? toList : undefined}
+                            onRestore={() => setView({ k: 'restore', from: 'wizard' })}
+                            onBackup={() => setView({ k: 'backup' })}
+                        />
+                    )}
 
-                {view.k === 'list' && (
-                    <RelayListPage
-                        key={listNonce}
-                        t={t}
-                        onOpen={(id) => setView({ k: 'relay', operatorId: id })}
-                        onNew={() => setView({ k: 'wizard', from: 'list' })}
-                        onResume={(id) =>
-                            setView({ k: 'wizard', operatorId: id, from: 'list' })
-                        }
-                        onBackup={() => setView({ k: 'backup' })}
-                        onRestore={() => setView({ k: 'restore', from: 'list' })}
-                        onAccounts={() => setView({ k: 'accounts', from: 'list' })}
-                    />
-                )}
+                    {view.k === 'backup' && <BackupPage t={t} onBack={toList} />}
 
-                {view.k === 'accounts' && (
-                    <AccountsPage
-                        t={t}
-                        backLabel={
-                            view.from === 'list'
-                                ? t('pub.relays.title')
-                                : (() => {
-                                      const op = operators.find((o) => o.id === view.from);
-                                      return op ? relayTitle(op) : t('pub.relays.title');
-                                  })()
-                        }
-                        onBack={() => {
-                            if (view.from === 'list') toList();
-                            else setView({ k: 'relay', operatorId: view.from });
-                        }}
-                    />
-                )}
+                    {view.k === 'restore' && (
+                        <RestorePage
+                            t={t}
+                            onBack={() => {
+                                if (view.from === 'list') toList();
+                                else setView(restoreBackView('wizard'));
+                            }}
+                            onDone={() => {
+                                void refreshOperators();
+                                toList();
+                            }}
+                        />
+                    )}
 
-                {view.k === 'wizard' && (
-                    <PublisherWizard
-                        t={t}
-                        operatorId={view.operatorId}
-                        // The handoff that kills step 7: the wizard's last
-                        // act is to name the relay it built and get out of
-                        // the way.
-                        onDone={(id, addPerson) => {
-                            void refreshOperators();
-                            setView({ k: 'relay', operatorId: id, addPerson });
-                        }}
-                        onCancel={toList}
-                        // Back at the first step: only when there is a
-                        // list to go back to. Never a cancel: an
-                        // unfinished relay stays resumable from the list.
-                        rootBack={view.from === 'list' ? toList : undefined}
-                        onRestore={() => setView({ k: 'restore', from: 'wizard' })}
-                        onBackup={() => setView({ k: 'backup' })}
-                    />
-                )}
-
-                {view.k === 'backup' && <BackupPage t={t} onBack={toList} />}
-
-                {view.k === 'restore' && (
-                    <RestorePage
-                        t={t}
-                        onBack={() => {
-                            if (view.from === 'list') toList();
-                            else setView(restoreBackView('wizard'));
-                        }}
-                        onDone={() => {
-                            void refreshOperators();
-                            toList();
-                        }}
-                    />
-                )}
-
-                {view.k === 'relay' && (
-                    <PublisherRecipientsPage
-                        key={view.operatorId}
-                        t={t}
-                        operatorId={view.operatorId}
-                        openAdd={view.addPerson}
-                        onBackup={() => setView({ k: 'backup' })}
-                        onAccounts={() => setView({ k: 'accounts', from: view.operatorId })}
-                        onBack={() => {
-                            void refreshOperators();
-                            toList();
-                        }}
-                    />
-                )}
+                    {view.k === 'relay' && (
+                        <PublisherRecipientsPage
+                            key={view.operatorId}
+                            t={t}
+                            operatorId={view.operatorId}
+                            openAdd={view.addPerson}
+                            onBackup={() => setView({ k: 'backup' })}
+                            onAccounts={() => setView({ k: 'accounts', from: view.operatorId })}
+                            onBack={() => {
+                                void refreshOperators();
+                                toList();
+                            }}
+                        />
+                    )}
+                </OpenServersContext.Provider>
             </CustodyGate>
         </div>
     );

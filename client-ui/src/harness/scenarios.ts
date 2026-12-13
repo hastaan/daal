@@ -1642,9 +1642,9 @@ export const SCENARIOS: Scenario[] = [
     ...pub(
         {
             id: 'pub-account-check',
-            title: 'Relay list · check my hosting account',
+            title: 'Relay list · Servers (the account check moved there)',
         }, {
-        steps: [...relaysMenu('check-account'), { sleep: 600 }],
+        steps: [...relaysMenu('servers'), { sleep: 600 }],
     }),
     ...pub(
         {

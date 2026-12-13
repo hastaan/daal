@@ -239,3 +239,15 @@ describe('deleteResultKey and kinds', () => {
         expect(providerLabel(t, 'acme')).toBe('Acme');
     });
 });
+
+describe('Persian stand-ins', () => {
+    it('every new key is an English stand-in listed NEEDS-FABLE, never invented Persian', async () => {
+        const { NEEDS_FABLE } = await import('../test/needsFable');
+        const keys = [...PLACE_KEYS, 'pub.servers.title', 'pub.servers.delete.title', 'pub.servers.reminder', 'wiz.pick.title', 'pub.fail.server_reused'];
+        for (const k of keys) {
+            expect(NEEDS_FABLE.has(k), k).toBe(true);
+            expect(fa(k), k).toBe(t(k));
+        }
+        expect(NEEDS_FABLE.size).toBeGreaterThanOrEqual(72);
+    });
+});

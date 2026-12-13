@@ -32,7 +32,6 @@ import type {
     RelayHealth,
     SetupRecovery,
 } from './wizardCommands';
-import { AccountCheckSheet } from './AccountCheckSheet';
 import { ReportViewer } from './ReportViewer';
 import { checkHealth, checkSequentially, nowUnix, rememberedHealth } from './relayHealth';
 import {
@@ -87,6 +86,8 @@ interface Props {
     onRestore?: () => void;
     /** Open «حساب‌ها». */
     onAccounts?: () => void;
+    /** Open the Servers page (every server on the hosting accounts). */
+    onServers?: () => void;
     /** Backup and restore commands (the harness passes a fake). */
     backup?: BackupApi;
 }
@@ -803,6 +804,7 @@ export default function RelayListPage({
     onBackup,
     onRestore,
     onAccounts,
+    onServers,
     backup = backupApi(),
 }: Props) {
     const locale = useLocale();
@@ -819,8 +821,6 @@ export default function RelayListPage({
     // D3: the last health result per relay, filled one by one on open.
     const [health, setHealth] = useState<Record<number, RelayHealth | null>>({});
     const [healthStarted, setHealthStarted] = useState(false);
-    // D1: the account check sheet.
-    const [accountOpen, setAccountOpen] = useState(false);
     // Network test: open a report someone sent.
     const [reportOpen, setReportOpen] = useState(false);
     // D1/D2: backup status (null: unknown or an older shell) and the
@@ -1061,7 +1061,7 @@ export default function RelayListPage({
 
     const live = operators.filter((o) => o.status !== 'decommissioned');
     // Accounts come first: connecting a hosting company is step one.
-    const { accounts: acc } = useAccounts(!!onAccounts);
+    const { accounts: acc } = useAccounts(!!onAccounts || !!onServers);
     const accNames = connectedAccountNames(acc, t);
     const accLine = acc.hetzner
         ? t('pub.accounts.summary.on').replace('{names}', accNames.join(sep()))
@@ -1086,8 +1086,10 @@ export default function RelayListPage({
     // owner did not find Accounts, backup or the report there (2026-11-22).
     const tools: { id: string; icon: IconName; title: string; onSelect: () => void }[] = [
         ...(onBackup && operators.length > 0 ? [{ id: 'backup', icon: 'shield' as const, title: t('pub.more.backup'), onSelect: onBackup }] : []),
-        ...(anyToken
-            ? [{ id: 'check-account', icon: 'server' as const, title: t('pub.account.open'), onSelect: () => setAccountOpen(true) }]
+        // Every server on the hosting accounts: with a relay's key, or with
+        // the Accounts page's own key and no relay yet.
+        ...(onServers && (anyToken || acc.hetzner)
+            ? [{ id: 'servers', icon: 'server' as const, title: t('pub.servers.title'), onSelect: onServers }]
             : []),
         ...(live.length > 0
             ? [{ id: 'open-report', icon: 'file' as const, title: t('pub.report.open'), onSelect: () => setReportOpen(true) }]
@@ -1341,19 +1343,6 @@ export default function RelayListPage({
             )}
 
             {reportOpen && <ReportViewer t={t} onClose={() => setReportOpen(false)} />}
-            {accountOpen && (
-                <AccountCheckSheet
-                    t={t}
-                    onOpenRelay={(id) => {
-                        setAccountOpen(false);
-                        onResume(id);
-                    }}
-                    onClose={(changed) => {
-                        setAccountOpen(false);
-                        if (changed) void reload();
-                    }}
-                />
-            )}
 
             <ActionToast t={t} outcome={action.outcome} onDismiss={action.dismiss} />
         </PageColumn>
