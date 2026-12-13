@@ -1665,6 +1665,8 @@ W10-1. The standby code mid-outage (STANDBY-CODE-NO-KICK).
    code, type the code, Use the code.
 3. Pass: within a few seconds a pass starts and connects on the standby
    (`auto try … variant=a:standby` first), not 5 minutes later.
+   2026-12-13 (W11, 0.3.0-08ea04c): PASS, connected on the standby 0.5 s
+   after the code ("standby key kick=pass").
 
 W10-2. Give-back under a connected phone (GIVEBACK-STALL-MISSED).
 1. Before step 1 of W10-1: `adb logcat -G 16M`, Chrome open on the
@@ -1673,6 +1675,8 @@ W10-2. Give-back under a connected phone (GIVEBACK-STALL-MISSED).
 3. Pass: "liveness check now reason=stalled" within a minute of the first
    hung page. If not, keep the log from the give-back on (survey,
    "auto best stay", any check result) for the bug.
+   2026-12-13 (W11, 0.3.0-08ea04c): PASS, stall check 11 s after the
+   first new page (18 s after the unassign).
 
 W10-3. Remembered standby on an unattended pass (wave 10 lane B, not run).
 1. Owner turns on Always-on for Daal; person's phone connected on
@@ -1681,3 +1685,22 @@ W10-3. Remembered standby on an unattended pass (wave 10 lane B, not run).
 3. Pass: "engine is up; telling it again" before "auto start", and the
    first try is `variant=a:standby`. Owner turns Always-on off again.
 
+
+## Wave 11 walk (2026-12-13, APK 0.3.0-08ea04c, relay RT-W11)
+
+W11-1. Reopen after a Recents swipe (REOPEN-BLANK).
+1. Person's phone connected. Swipe Daal away in Recents, reopen it; ten
+   times, a few seconds apart.
+2. Pass: every reopen shows the live page ("activity re-created: page
+   attached" each time, never "window failed: … already exists"); same
+   process; VPN up; thread count (`ps -T -p <pid> | wc -l`) flat.
+   2026-12-13 (W11): 2 of 11 reopens blank (the next one recovered);
+   threads flat, VPN up.
+
+W11-2. Create before destroy (Android 11, wave 11 tao D-T2; not run).
+1. On an Android 11 phone, connected: Back on the root screen, reopen
+   Daal at once.
+2. Pass: same pid, VPN up, live page; in the log "tao: create before the
+   older activity's destroy: context replaced", then "destroy of an older
+   activity: its window ends, the current one kept", then "activity
+   re-created: page attached to the running app".
