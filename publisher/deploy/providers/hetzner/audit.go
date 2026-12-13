@@ -160,6 +160,26 @@ func markedRelay(labels map[string]string) (string, bool) {
 	return relay, true
 }
 
+// provablyDaal is THE rule for "Daal built this server, for the relay
+// its name says". Every path that treats a server as Daal's own calls
+// this one function, so the rule cannot drift between them: reclaim's
+// server delete (reclaimServer), the account list's `provable` flag,
+// and the account-delete-server verb.
+//
+// All of these must hold:
+//
+//   - both ownership labels: managed-by=daal-deploy AND daal-relay;
+//   - the daal-relay label equals the server's own name;
+//   - that name has the derived shape daal-<region>-<16 hex>.
+//
+// Labels are the proof and the name is the check: anyone may name a
+// server daal-fsn1-…, and `--existing-server-id` adopts servers Daal
+// did not create, so neither half alone is enough.
+func provablyDaal(name string, labels map[string]string) bool {
+	relay, marked := markedRelay(labels)
+	return marked && relay == name && looksLikeDerivedRelayName(name)
+}
+
 // recordClaims is the record side of the join, precomputed once.
 type recordClaims struct {
 	// relays maps a derived relay name to the record that produced

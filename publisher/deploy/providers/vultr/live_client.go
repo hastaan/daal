@@ -211,6 +211,8 @@ type wireInstance struct {
 	V6MainIP        string   `json:"v6_main_ip"`
 	Tags            []string `json:"tags"`
 	FirewallGroupID string   `json:"firewall_group_id"`
+	DateCreated     string   `json:"date_created"`
+	Backups         string   `json:"backups"`
 }
 
 func (w *wireInstance) toInfo() *InstanceInfo {
@@ -222,6 +224,10 @@ func (w *wireInstance) toInfo() *InstanceInfo {
 		Status: w.Status, ServerStatus: w.ServerStatus, PowerStatus: w.PowerStatus,
 		Plan: w.Plan, Region: w.Region, Tags: w.Tags,
 		FirewallGroupID: w.FirewallGroupID,
+		BackupsOn:       w.Backups == "enabled",
+	}
+	if t, err := time.Parse(time.RFC3339, w.DateCreated); err == nil {
+		out.Created = t.UTC()
 	}
 	// Vultr returns "0.0.0.0" for an instance whose address has not
 	// been allocated yet. That is not an address; treating it as one

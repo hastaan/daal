@@ -16,9 +16,9 @@ import (
 //  1. the fresh audit's verdict is unclaimed (the server list was read
 //     completely — ReclaimOrphansWithOpts refuses before this otherwise),
 //  2. no record handed in names this server id,
-//  3. a fresh read still shows BOTH ownership labels, managed-by and a
-//     daal-relay label equal to the server's own name,
-//  4. that name has the derived shape daal-<region>-<16 hex>.
+//  3. a fresh read still passes provablyDaal: BOTH ownership labels,
+//     managed-by and a daal-relay label equal to the server's own name,
+//     and that name has the derived shape daal-<region>-<16 hex>.
 //
 // A record that claims the RELAY but names another server id does not
 // block it: that is the two-servers-for-one-relay case a failed rebuild
@@ -59,8 +59,7 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		rep.Add(out)
 		return
 	}
-	relay, marked := markedRelay(srv.Labels)
-	if !marked || relay != srv.Name || !looksLikeDerivedRelayName(srv.Name) {
+	if !provablyDaal(srv.Name, srv.Labels) {
 		out.Code = provider.ReclaimKeptNotDaal
 		out.Reason = "refused: it does not carry Daal's ownership labels matching its own name, so it is not provably Daal's"
 		rep.Add(out)
@@ -74,7 +73,9 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 	}
 	out.Deleted, out.Code, out.Reason = true, provider.ReclaimDeleted, "deleted; it is no longer billing"
 	rep.Add(out)
-	p.sweepAfterServerReclaim(ctx, srv.ID, relay, claims, rep)
+	// provablyDaal proved the daal-relay label equals the name, so the
+	// name is the relay the sweep is for.
+	p.sweepAfterServerReclaim(ctx, srv.ID, srv.Name, claims, rep)
 }
 
 func (p *Provider) sweepAfterServerReclaim(ctx context.Context, serverID, relay string, claims recordClaims, rep *provider.ReclaimReport) {

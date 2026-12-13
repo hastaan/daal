@@ -1215,16 +1215,42 @@ func serverInfoFromHcloud(s *hcloud.Server) *ServerInfo {
 		return nil
 	}
 	si := &ServerInfo{
-		ID:     strconv.FormatInt(s.ID, 10),
-		Name:   s.Name,
-		Status: string(s.Status),
-		Labels: s.Labels,
+		ID:               strconv.FormatInt(s.ID, 10),
+		Name:             s.Name,
+		Status:           string(s.Status),
+		Labels:           s.Labels,
+		Created:          s.Created,
+		Currency:         "EUR",
+		BackupsOn:        s.BackupWindow != "",
+		DeleteProtected:  s.Protection.Delete,
+		RebuildProtected: s.Protection.Rebuild,
 	}
+	si.Region = serverLocationName(s)
+	si.Location = si.Region
 	if s.ServerType != nil {
 		si.ServerType = s.ServerType.Name
+		for _, p := range s.ServerType.Pricings {
+			if p.Location != nil && si.Location != "" && p.Location.Name == si.Location {
+				si.TypeMonthlyGross = p.Monthly.Gross
+				break
+			}
+		}
 	}
-	if s.Datacenter != nil && s.Datacenter.Location != nil {
-		si.Region = s.Datacenter.Location.Name
+	if s.PublicNet.IPv4.ID != 0 {
+		si.PrimaryIPv4ID = strconv.FormatInt(s.PublicNet.IPv4.ID, 10)
+	}
+	for _, v := range s.Volumes {
+		if v == nil {
+			continue
+		}
+		si.VolumeIDs = append(si.VolumeIDs, strconv.FormatInt(v.ID, 10))
+		si.VolumeSizesGB = append(si.VolumeSizesGB, v.Size)
+	}
+	for _, f := range s.PublicNet.FloatingIPs {
+		if f == nil {
+			continue
+		}
+		si.FloatingIPIDs = append(si.FloatingIPIDs, strconv.FormatInt(f.ID, 10))
 	}
 	if s.PublicNet.IPv4.IP != nil {
 		si.PublicIP = s.PublicNet.IPv4.IP
@@ -1235,6 +1261,27 @@ func serverInfoFromHcloud(s *hcloud.Server) *ServerInfo {
 		si.PublicIPv6 = net.IP(s.PublicNet.IPv6.IP)
 	}
 	return si
+}
+
+// serverLocationName is where a server runs: s.Location, and the
+// datacenter's location only when the answer carries no Location.
+//
+// Location first because hcloud-go marks Server.Datacenter deprecated
+// and Hetzner stops sending it after 1 July 2026. Reading only the
+// datacenter would then give every server an empty region, which the
+// record, the cover-SNI zone check and the server list all depend on.
+func serverLocationName(s *hcloud.Server) string {
+	if s == nil {
+		return ""
+	}
+	if s.Location != nil && s.Location.Name != "" {
+		return s.Location.Name
+	}
+	//nolint:staticcheck // the documented fallback for an answer without Location
+	if s.Datacenter != nil && s.Datacenter.Location != nil {
+		return s.Datacenter.Location.Name
+	}
+	return ""
 }
 
 // ListingClient exposes read-only Hetzner API calls for the
@@ -1371,9 +1418,7 @@ func (l *ListingClient) ListServers(ctx context.Context) ([]ExistingServerEntry,
 		if s.ServerType != nil {
 			entry.ServerType = s.ServerType.Name
 		}
-		if s.Datacenter != nil && s.Datacenter.Location != nil {
-			entry.Region = s.Datacenter.Location.Name
-		}
+		entry.Region = serverLocationName(s)
 		if s.PublicNet.IPv4.IP != nil {
 			entry.PublicIP = s.PublicNet.IPv4.IP.String()
 		}

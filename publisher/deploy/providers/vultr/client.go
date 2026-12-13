@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"time"
 )
 
 // vultrClient is the narrow surface the adapter uses against the Vultr
@@ -101,6 +102,15 @@ type InstanceInfo struct {
 	V6Main          net.IP
 	Tags            []string
 	FirewallGroupID string
+
+	// Created is the instance's date_created. Zero when Vultr's answer
+	// did not parse as RFC3339: a delete compares it to the second
+	// with what the person saw, and a zero never matches a real time.
+	Created time.Time
+	// BackupsOn: automatic backups are enabled. Vultr bills them on
+	// top of the plan; the account list cannot price them, so a server
+	// with backups on has an unknown price.
+	BackupsOn bool
 }
 
 // SSHKeyInfo is one account SSH key. Vultr keys carry a name and

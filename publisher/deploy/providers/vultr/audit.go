@@ -101,6 +101,22 @@ func relayFromTags(tags []string) (string, bool) {
 	return relay, true
 }
 
+// provablyDaal is THE rule for "Daal built this instance, for the
+// relay its label says". Every path that treats an instance as Daal's
+// own calls this one function, so the rule cannot drift between them:
+// reclaim's server delete (reclaimServer), the account list's
+// `provable` flag, and the account-delete-server verb.
+//
+// All of these must hold: both ownership tags (managed-by:daal-deploy
+// AND daal-relay:<name>); the daal-relay tag equals the instance's own
+// label; that label has the derived shape daal-<region>-<16 hex>.
+// Vultr has no key/value labels, so it reads the tags list where the
+// Hetzner version reads the labels map.
+func provablyDaal(label string, tags []string) bool {
+	relay, marked := relayFromTags(tags)
+	return marked && relay == label && looksLikeDerivedRelayLabel(label)
+}
+
 // relayFromMark reads the relay out of a single-string field (a
 // reserved IP's label, a firewall group's description).
 func relayFromMark(field string) (string, bool) {

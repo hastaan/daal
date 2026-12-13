@@ -55,3 +55,62 @@ func TestReclaimServer_VultrRefusesAnInstanceARecordClaims(t *testing.T) {
 		t.Fatal("deleted an instance a record names")
 	}
 }
+
+// provablyDaalCase is one row of the shared Daal-proven table. The same
+// table drives reclaim (here) and the account list's `provable` flag
+// (audit_servers_test.go), so the two cannot disagree about an instance.
+type provablyDaalCase struct {
+	name  string
+	label string
+	tags  []string
+	want  bool
+}
+
+func provablyDaalCases() []provablyDaalCase {
+	other := derivedInstanceLabel(make([]byte, 32), "ams")
+	return []provablyDaalCase{
+		{"both tags plus the derived label", relayLabel(), []string{tagManagedBy, tagRelayPrefix + relayLabel()}, true},
+		{"missing managed-by", relayLabel(), []string{tagRelayPrefix + relayLabel()}, false},
+		{"daal-relay names another relay", relayLabel(), []string{tagManagedBy, tagRelayPrefix + other}, false},
+		{"label is not the derived shape", "web-1", []string{tagManagedBy, tagRelayPrefix + "web-1"}, false},
+		{"no tags", relayLabel(), nil, false},
+	}
+}
+
+func TestProvablyDaal_Table(t *testing.T) {
+	for _, tc := range provablyDaalCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := provablyDaal(tc.label, tc.tags); got != tc.want {
+				t.Fatalf("provablyDaal(%q, %v) = %v, want %v", tc.label, tc.tags, got, tc.want)
+			}
+			// Reclaim's server delete obeys the same rule.
+			f := newFakeVultr(t)
+			f.instances["inst-1"] = &wireInstance{ID: "inst-1", Label: tc.label, Status: "active",
+				Plan: testPlan, Region: testRegion, MainIP: "78.141.10.5", Tags: tc.tags}
+			only := []provider.ResourceRef{{Kind: provider.KindServer, ID: "inst-1"}}
+			if _, err := f.provider(t).ReclaimOrphansWithOpts(context.Background(), nil, only,
+				provider.ReclaimOpts{IncludeUnclaimedServers: true}); err != nil {
+				t.Fatal(err)
+			}
+			_, alive := f.instances["inst-1"]
+			if alive == tc.want {
+				t.Fatalf("reclaim deleted=%v, want %v", !alive, tc.want)
+			}
+		})
+	}
+}
+
+// date_created and backups reach InstanceInfo; a time that does not
+// parse is zero, never a guess.
+func TestInstanceInfo_CreatedAndBackups(t *testing.T) {
+	w := &wireInstance{ID: "i", DateCreated: "2026-11-19T10:02:11+00:00", Backups: "enabled"}
+	info := w.toInfo()
+	if info.Created.Unix() != 1795082531 || !info.BackupsOn {
+		t.Fatalf("info = %+v", info)
+	}
+	w = &wireInstance{ID: "i", DateCreated: "yesterday", Backups: "disabled"}
+	info = w.toInfo()
+	if !info.Created.IsZero() || info.BackupsOn {
+		t.Fatalf("info = %+v", info)
+	}
+}

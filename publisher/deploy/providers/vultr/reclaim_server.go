@@ -11,9 +11,9 @@ import (
 // reclaimServer deletes ONE instance the caller named explicitly, with
 // IncludeUnclaimedServers set, after re-proving at the moment of the
 // delete: the audit verdict is unclaimed (complete instance list), no
-// record names this instance id, a fresh read still carries BOTH
-// ownership tags for a relay whose name equals the instance's label, and
-// that label has the derived shape. Then, in the same run: the relay's
+// record names this instance id, and a fresh read still passes
+// provablyDaal (BOTH ownership tags for a relay whose name equals the
+// instance's label, and that label has the derived shape). Then, in the same run: the relay's
 // firewall group if it now protects nothing, the relay's one-shot keys if
 // no instance of that relay is left, and every reserved IP marked for
 // the relay that no record names. Mirrors the Hetzner adapter.
@@ -43,8 +43,7 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 		rep.Add(out)
 		return
 	}
-	relay, marked := relayFromTags(inst.Tags)
-	if !marked || relay != inst.Label || !looksLikeDerivedRelayLabel(inst.Label) {
+	if !provablyDaal(inst.Label, inst.Tags) {
 		out.Code = provider.ReclaimKeptNotDaal
 		out.Reason = "refused: it does not carry Daal's ownership tags matching its own label, so it is not provably Daal's"
 		rep.Add(out)
@@ -58,6 +57,9 @@ func (p *Provider) reclaimServer(ctx context.Context, res provider.AuditedResour
 	}
 	out.Deleted, out.Code, out.Reason = true, provider.ReclaimDeleted, "deleted; it is no longer billing"
 	rep.Add(out)
+	// provablyDaal proved the daal-relay tag equals the label, so the
+	// label is the relay the sweep is for.
+	relay := inst.Label
 
 	// Is any instance of this relay left?
 	relayAlive, listOK := false, true

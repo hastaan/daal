@@ -297,6 +297,45 @@ type ServerInfo struct {
 	PublicIP   net.IP
 	PublicIPv6 net.IP
 	Labels     map[string]string
+
+	// The fields below feed the account's server list (account-audit
+	// --with-servers): what the Servers page shows and prices. Nothing
+	// on the provision or teardown paths reads them.
+
+	// Created is when Hetzner created the server. A delete compares it
+	// to the second with what the person saw, so a server re-created
+	// under the same name is not mistaken for the one on screen.
+	Created time.Time
+	// Location is the same value as Region. It is kept under its own
+	// name because the list reports "location", and Region may one day
+	// mean something else on this struct.
+	Location string
+	// TypeMonthlyGross is the server type's monthly gross price at this
+	// location, as a decimal string ("4.5100"), read from the server
+	// object itself so a retired type still has a price. "" when the
+	// object carries none for this location.
+	TypeMonthlyGross string
+	// Currency of TypeMonthlyGross. Hetzner bills in euro.
+	Currency string
+	// BackupsOn: backups are enabled (Hetzner charges a percentage of
+	// the server price for them).
+	BackupsOn bool
+	// PrimaryIPv4ID is the id of the primary IPv4 the server holds, ""
+	// when it has none.
+	PrimaryIPv4ID string
+	// DeleteProtected and RebuildProtected mirror Hetzner's protection
+	// flags. A protected server is never offered for deletion.
+	DeleteProtected  bool
+	RebuildProtected bool
+	// VolumeIDs are the volumes attached to the server. VolumeSizesGB
+	// is parallel to it; an entry is 0 when the server object did not
+	// carry the size (the server answer names volumes by id only), and
+	// the account list fills it from the volume list.
+	VolumeIDs     []string
+	VolumeSizesGB []int
+	// FloatingIPIDs are the floating IPs attached to the server.
+	FloatingIPIDs []string
+
 	// There is deliberately no root password here. A rebuild answer
 	// carries one; it used to be kept for the SSH log viewer, which
 	// would send it to whatever answered on port 22 (TW-15ab). The

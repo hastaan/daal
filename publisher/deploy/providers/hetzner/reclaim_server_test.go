@@ -184,3 +184,46 @@ func TestAudit_ReportsRecordIndexAndAddresses(t *testing.T) {
 		t.Errorf("address = %q", got)
 	}
 }
+
+// provablyDaalCase is one row of the shared Daal-proven table. The same
+// table drives reclaim (here) and the account list's `provable` flag
+// (audit_servers_test.go), so the two cannot disagree about a server.
+type provablyDaalCase struct {
+	name       string
+	serverName string
+	labels     map[string]string
+	want       bool
+}
+
+func provablyDaalCases() []provablyDaalCase {
+	return []provablyDaalCase{
+		{"both labels plus the derived name", relayA(), ownedLabels(relayA()), true},
+		{"missing managed-by", relayA(), map[string]string{labelRelay: relayA()}, false},
+		{"managed-by has another value", relayA(), map[string]string{labelManagedBy: "someone-else", labelRelay: relayA()}, false},
+		{"daal-relay names another relay", relayA(), ownedLabels(relayB()), false},
+		{"name is not the derived shape", "web-1", ownedLabels("web-1"), false},
+		{"no labels", relayA(), nil, false},
+	}
+}
+
+func TestProvablyDaal_Table(t *testing.T) {
+	for _, tc := range provablyDaalCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := provablyDaal(tc.serverName, tc.labels); got != tc.want {
+				t.Fatalf("provablyDaal(%q, %v) = %v, want %v", tc.serverName, tc.labels, got, tc.want)
+			}
+			// Reclaim's server delete obeys the same rule: it deletes
+			// exactly the servers the predicate proves.
+			f := newFake()
+			f.seedServer("10", tc.serverName, "fsn1", tc.labels)
+			if _, err := New(f).ReclaimOrphansWithOpts(context.Background(), nil, serverRef("10"),
+				provider.ReclaimOpts{IncludeUnclaimedServers: true}); err != nil {
+				t.Fatal(err)
+			}
+			_, alive := f.servers["10"]
+			if alive == tc.want {
+				t.Fatalf("reclaim deleted=%v, want %v", !alive, tc.want)
+			}
+		})
+	}
+}
