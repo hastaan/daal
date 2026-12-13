@@ -1842,6 +1842,159 @@ async fn wizard_refile_removals(
     )
 }
 
+// ---- field test, the publisher's half (daal_wizard::report_inbox,
+// daal_wizard::fieldtest_testers; specs/field-test-v1.md §7, §10.3) ----
+
+#[tauri::command]
+async fn wizard_report_inbox_status(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<daal_wizard::report_inbox::InboxStatus, String> {
+    cmdlog::result(
+        "wizard_report_inbox_status",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::status(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_script(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<daal_wizard::report_inbox::InboxScript, String> {
+    cmdlog::result(
+        "wizard_report_inbox_script",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::script(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_connect(
+    wstate: State<'_, WizardStateMgr>,
+    url: String,
+) -> Result<daal_wizard::report_inbox::InboxStatus, String> {
+    cmdlog::result(
+        "wizard_report_inbox_connect",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::connect(ctx, &url).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_disconnect(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<(), String> {
+    cmdlog::result(
+        "wizard_report_inbox_disconnect",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::disconnect(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_fetch(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<daal_wizard::report_inbox::FetchResult, String> {
+    cmdlog::result(
+        "wizard_report_inbox_fetch",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::fetch(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_list(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<Vec<daal_wizard::report_inbox::InboxItem>, String> {
+    cmdlog::result(
+        "wizard_report_inbox_list",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::list(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_get(
+    wstate: State<'_, WizardStateMgr>,
+    id: String,
+) -> Result<String, String> {
+    cmdlog::result(
+        "wizard_report_inbox_get",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::get(ctx, &id).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_inbox_delete(
+    wstate: State<'_, WizardStateMgr>,
+    id: String,
+) -> Result<(), String> {
+    cmdlog::result(
+        "wizard_report_inbox_delete",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_inbox::delete(ctx, &id).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_report_open_text(
+    wstate: State<'_, WizardStateMgr>,
+    text: String,
+) -> Result<String, String> {
+    cmdlog::result(
+        "wizard_report_open_text",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::report_key::open_report_text(ctx, &text).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_fieldtest_testers(
+    wstate: State<'_, WizardStateMgr>,
+) -> Result<Vec<daal_wizard::fieldtest_testers::Tester>, String> {
+    cmdlog::result(
+        "wizard_fieldtest_testers",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::fieldtest_testers::list(ctx).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
+async fn wizard_fieldtest_tester_set(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+    recipient: String,
+    on: bool,
+) -> Result<daal_wizard::fieldtest_testers::TesterSet, String> {
+    cmdlog::result(
+        "wizard_fieldtest_tester_set",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::fieldtest_testers::set(ctx, operator_id, &recipient, on).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
 // ---- network test, the publisher's half (daal_wizard::report_key) ----
 
 /// Is this relay the Test relay (its pack carries the report address)?
@@ -4727,6 +4880,17 @@ pub fn run() {
             wizard_test_relay_status,
             wizard_test_relay_set,
             wizard_report_open,
+            wizard_report_inbox_status,
+            wizard_report_inbox_script,
+            wizard_report_inbox_connect,
+            wizard_report_inbox_disconnect,
+            wizard_report_inbox_fetch,
+            wizard_report_inbox_list,
+            wizard_report_inbox_get,
+            wizard_report_inbox_delete,
+            wizard_report_open_text,
+            wizard_fieldtest_testers,
+            wizard_fieldtest_tester_set,
             wizard_relay_health,
             wizard_set_hello_name,
             wizard_restore_unsettled,

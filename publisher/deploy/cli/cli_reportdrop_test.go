@@ -58,7 +58,7 @@ func newDropFixture(t *testing.T) *dropFixture {
 	if err := json.Unmarshal(out.Bytes(), &sc); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(sc.Script, "__DAAL_DROP_KEY_B64__") || !strings.Contains(sc.Manifest, "drive.file") {
+	if strings.Contains(sc.Script, "__DAAL_DROP_KEY_B64__") || !strings.Contains(sc.Manifest, "auth/drive\"") {
 		t.Fatal("the printed script still has its placeholder, or the manifest lacks its scope")
 	}
 	f := reportdroptest.New()

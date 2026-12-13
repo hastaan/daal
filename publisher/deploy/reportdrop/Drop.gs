@@ -2,8 +2,9 @@
 //
 // Test phones post sealed field-test reports here, in parts of at most
 // 32 KiB; the publisher's app lists, fetches and deletes them. Each part
-// is one file in a Drive folder this script made itself (drive.file
-// scope: the script sees only its own files). The reports are sealed to
+// is one file in a Drive folder this script made itself. It needs the
+// full drive scope (DriveApp refuses drive.file, gate FT-G3), but it only
+// ever opens its own folder. The reports are sealed to
 // the publisher's report key on the phone: this script cannot read them
 // and is trusted with nothing but storage.
 //

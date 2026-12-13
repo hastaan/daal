@@ -98,7 +98,7 @@ export function ReportsInbox({ t, onClose, api = inboxApi }: { t: (k: string) =>
     }, [reload]);
 
     // The script and its manifest (appsscript.json: the web app's
-    // settings and the drive.file scope) are pasted as two files.
+    // settings and the Drive scope) are pasted as two files.
     const copyScript = async (part: 'script' | 'manifest') => {
         setFailure(null);
         try {
