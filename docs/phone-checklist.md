@@ -1696,6 +1696,12 @@ W11-1. Reopen after a Recents swipe (REOPEN-BLANK).
    process; VPN up; thread count (`ps -T -p <pid> | wc -l`) flat.
    2026-12-13 (W11): 2 of 11 reopens blank (the next one recovered);
    threads flat, VPN up.
+   **PASS 2026-12-13 (W12, APK 0.3.0-4e69439, relay RT-W12, Sony):** 40 of
+   40 reopens showed the page (20 at 3 s gaps, 20 at 10 s); "plugins
+   reloaded", "page attached" and "activity gone" 40 times each; no
+   "already exists", "page build never ran" or "second wake"; one pid, VPN
+   up throughout; threads 82 to 87, flat over the last 15 cycles. Three
+   reopens while disconnected also showed the page.
 
 W11-2. Create before destroy (Android 11, wave 11 tao D-T2; not run).
 1. On an Android 11 phone, connected: Back on the root screen, reopen
