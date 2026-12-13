@@ -236,7 +236,14 @@ testers their own daily relay.
   to every holder: rule 5 fails, test mode ends on the next evaluation)
   and sends the authenticated `revoke` op to the inbox (§7.3; best effort,
   a failure is shown and can be retried). One tester is revoked without
-  touching the others.
+  touching the others. When the person's file on the Publisher still
+  carries a slot of theirs that is not past its `until` (it was made
+  while they were on), the person is marked as needing a new file: that
+  file holds the member and a pack whose gate lists the slot, so
+  importing it again keeps test mode on, or brings it back after the
+  refresh, until the inbox's `revoked` reaches the phone (rule 7). A new
+  file, made from the pack signed without the slot and with no member,
+  ends test mode at its import (finding j, field-test walk 2026-12-13).
 - Expiry: at `until` the phone turns test mode off by itself (rule 6).
   The Publisher shows the tester as ended.
 - Turning a tester on AGAIN (after OFF or expiry) always makes a NEW
@@ -438,6 +445,20 @@ most N; `word` = closed vocabulary from the named Go enum, `[a-z0-9_:#.-]`
 `{"at": time, "src": host|trace, "kind": wifi|cellular|ethernet|vpn|none|unknown, "validated": bool?, "metered": bool?, "net_ref": ref8 (first 8 hex of SHA-256 of the engine's hashed network id), "sim_mccmnc": "" or [0-9]{5,6}, "sim_operator": ≤32 label, "net_operator": ≤32 label, "roaming": bool?, "dns_servers": []≤4 IP, "private_dns": off|opportunistic|strict|unknown, "private_dns_name": "" or hostname ≤64, "ipv6": bool?, "captive": bool?, "public_ip": "" or IP, "colo": "" or [A-Z]{3,4}, "loc": "" or [A-Z]{2}}`.
 `public_ip`/`colo`/`loc` are set only on `src: trace` rows, from the
 Cloudflare trace the network test's B7/B8 already fetch (§3.9).
+A host row keeps the phone's facts (the `net` event, §11.3: operators,
+roaming, DNS, private DNS, IPv6, captive) of the row before it while the
+`net_ref` stays the same. On another network (or in a new session: a
+hand-over, a resume, an engine start) it takes them from the newest kept
+host row with that `net_ref`, else it has none (`private_dns` unknown, no
+DNS servers) until the phone's next `net` event. Two exceptions, both
+because Android tells the phone side and the engine side of one change
+separately and either can come first: a `net` event that came after the
+last host row and at most 5 s before the change is taken as the new
+network's (its own row stays under the old `net_ref`); and a `net` event
+that came before the engine named any network is filed under the
+`net_ref` of the empty id, and the first host row takes its facts. A new
+session starts with a host row for the network the engine already knows,
+when it knows one.
 
 **Pass** (one connect pass; recorded at pass END, including a pass with
 no candidate — the `connect_auto.go` path that sets `a.tried = left`
@@ -487,10 +508,17 @@ platform gave none) plus engine-made kinds: `engine_init {}`, `engine_shutdown {
 **LogLine**: `{"t": time, "e": bool (error level), "m": ≤300}` — the line
 as `engine.emitLog` already scrubbed it, passed through `Scrub` again.
 
-As built (L2): the engine has no host-supplied app version, so `app.version`
-is the numeric part of `engine_version` (`0.9.0`) and `app.commit` is the
-first 7 hex of the Go build's `vcs.revision` (`-dirty` when modified),
-`0` when the build carries none, always with `-ft`. A route whose row has
+As built (L2): the Android field-test engine build
+(`tools/build-engine-android.sh`) stamps the repository `VERSION` and the
+Settings commit id (`DAAL_BUILD_COMMIT`, e.g. `06e0620-ft`) into the
+engine, so `app.version` and `app.commit` name the build Settings names
+(`0.3.0`, `06e0620-ft`). A stamp is used only when it matches
+`[0-9A-Za-z.+-]{1,24}` (version) or `[0-9a-f]{7,10}(-dirty)?(-test)?`
+before its `-ft` (commit); otherwise, and in builds with no stamp, the
+fallbacks apply: `app.version` is the numeric part of `engine_version`
+(`0.9.0`) and `app.commit` is the first 7 hex of the Go build's
+`vcs.revision` (`-dirty` when modified), `0` when the build carries none,
+always with `-ft`. A route whose row has
 no relay pack id keeps `pack_ref` `00000000`. A standby code the person
 typed is recorded as a Walk with `trigger: standby`, `pack_ref` of the
 empty id and its count; a standby the walk opened is counted in that
@@ -1348,7 +1376,12 @@ clipboard (it begins with base32, never `{`). `refused` → today's
 diagnostics copy).
 
 Status Details fold gains one line: `ft.queue` "{n} waiting, last sent
-{time}" or `ft.queue.none` "{n} waiting, none sent yet".
+{time}" or `ft.queue.none` "{n} waiting, none sent yet". `last_sent` is
+the start of the UTC hour the last report was delivered in (§11.1), so
+{time} is that hour as a window in local time, "13 Dec 2026, 10:00–11:00",
+never one clock time: a single time looked exact, did not move for later
+sends in the same hour, and at a half-hour offset was up to 59 minutes
+early.
 
 NetTestPage, after a run in test mode: one line `ft.nettest.queued`
 "Test mode also tries to send this to the publisher." Send stays.
@@ -1651,12 +1684,12 @@ Google's front, mirrors and ladder; never in an ABI JSON) for §5.2.
 Kotlin asks `fieldtest_status` once per process start (and after
 `ensureEngine`); when `compiled` is false it never sends. When `compiled`
 it sends `process_start` always and the others only while `on` (cached,
-refreshed every 10 min and on VPN start). Every field is a closed word, a
+asked again every 10 min while a field-test engine runs, and on VPN start). Every field is a closed word, a
 bounded number, or a bounded label; unknown kinds or words → -1.
 
 | kind | fields |
 |---|---|
-| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 1)` (API ≥ 30; else `{"reason":"unknown"}`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
+| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from the newest record whose `processName` is the package name among `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 16)` (API ≥ 30; else, or when no record is the app's own, `{"reason":"unknown"}`; WebView's sandboxed renderer dies just after the app and is never taken: `vpn/LastExit.kt`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
 | `vpn` | `what`: start\|established\|stop\|revoke\|establish_failed; `gen`: int; `origin`: user\|stay_on\|boot\|always_on\|watchdog\|reconnect\|other; `why`: word ≤ 32; `retry`: int |
 | `watchdog` | `decision`: restart\|skip\|ok; `why`: word ≤ 32 |
 | `power` | `power_save`, `idle`, `battery_exempt`: bool; `data_saver`: enabled\|whitelisted\|disabled; `always_on`, `lockdown`: bool? (VpnService, API ≥ 29); `charging`: bool?; `battery_pct`: int? |
@@ -1675,8 +1708,16 @@ through a second JNI call, `DaalCoreBridge.fieldTestStatus(): String?`
 (null = engine not up yet; `{"compiled":false,"on":false}` from a library
 without the export). The `net` hook sits in `DaalVpnService`'s network
 callback (the one that feeds `NetworkWatch`; `NetworkWatch` itself stays
-pure JVM), settled 2 s, the same facts sent once; transports other than
-wifi/cellular/ethernet are not reported. `power` goes with
+pure JVM), settled 2 s, the same facts sent once (once = the engine
+answered 0; an answer of 1 or -1 does not count); transports other than
+wifi/cellular/ethernet are not reported. The facts are sent again, for
+the network that callback last named while the service still watches
+(cleared when it stops; else the default network when it is not a VPN,
+else the best usable one, validated first: `NetResend.pick`), when test mode
+comes on in a running process (seen at a status ask, including the
+10-min one) and at every engine start (`process_start`, `ensureEngine`):
+the engine's session may be new and hold none (`vpn/NetResend.kt`; the
+engine drops a repeat). `power` goes with
 `process_start` and with every `vpn` `start`, only while on. `vpn`
 `origin`: a service retry → `reconnect`, the person → `user`, a restore
 (boot/update receiver or watchdog job) → `stay_on`, a system start →

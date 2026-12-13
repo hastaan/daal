@@ -651,7 +651,7 @@ fn an_unrelated_re_sign_still_carries_the_gate_and_off_drops_it_and_revokes() {
     assert_eq!(f.fake.lock().unwrap().revoked, vec![slot.clone()]);
     assert!(testers::active_slot(&f.ctx, id, &p.fingerprint_hex).is_none());
     let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
-    assert!(!row.file_behind, "off needs no new file");
+    assert!(!row.file_behind, "off: their file never carried the slot, so no new file");
 
     // On again: a NEW slot, never the revoked one.
     testers::set(&f.ctx, id, &p.fingerprint_hex, true).unwrap();
@@ -663,6 +663,44 @@ fn an_unrelated_re_sign_still_carries_the_gate_and_off_drops_it_and_revokes() {
     assert!(!slots.iter().any(|s| s == &testers::slot_ref(&slot)));
     // The old slot still names the person in the viewer.
     assert_eq!(testers::name_of_slot(&f.ctx, &slot), "Maman");
+}
+
+/// Finding j (field-test walk, 2026-12-13): the person's file made while
+/// they were a test phone carries the member and a pack whose gate lists
+/// their slot. After the off it must not stay "ready": handing it out
+/// again keeps test mode on (and brings it back after a refresh) until
+/// the inbox's `revoked` reaches the phone. Only a new file, made from
+/// the pack signed without the slot, ends it at import.
+#[test]
+fn off_marks_a_file_that_carries_the_slot_as_needing_a_new_file() {
+    let f = fx();
+    let (id, p) = with_person(&f);
+    testers::set(&f.ctx, id, &p.fingerprint_hex, true).unwrap();
+    recipient_repack_sbpx(&f.ctx, id, p.id).unwrap();
+    assert!(f.mock.pack_sbpx_field_test.lock().unwrap().last().unwrap().is_some(), "the file carries the member");
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
+    assert!(!row.file_behind, "the tester's file is ready while on");
+
+    let off = testers::set(&f.ctx, id, &p.fingerprint_hex, false).unwrap();
+    assert!(!off.on && off.needs_new_file, "the file on this phone still carries the slot");
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
+    assert!(row.file_behind, "the pre-off file must not be offered as ready");
+
+    // A new file: from the pack signed without the slot, no member.
+    recipient_repack_sbpx(&f.ctx, id, p.id).unwrap();
+    assert!(f.mock.pack_sbpx_field_test.lock().unwrap().last().unwrap().is_none(), "no member after the off");
+    assert!(gate_of_last_bind(&f).is_none(), "no gate after the off");
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
+    assert!(!row.file_behind, "the new file is ready");
+
+    // A file of a test that ended by its date cannot turn test mode on
+    // (rule 6): no new file is asked for.
+    let q = recipient_provision(&f.ctx, id, &daal_recipient_addr::encode(&[2u8; 32]), "Baba").unwrap();
+    testers::set(&f.ctx, id, &q.fingerprint_hex, true).unwrap();
+    recipient_repack_sbpx(&f.ctx, id, q.id).unwrap();
+    f.clock.store(T0 + 61 * 86_400, Ordering::SeqCst);
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == q.id).unwrap();
+    assert!(!row.file_behind, "an ended test's file is not behind");
 }
 
 /// Repair 1, SEC-1: the decoys are the same on every signature, so two

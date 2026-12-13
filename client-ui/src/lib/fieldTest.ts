@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react';
 import type { D2Contract, FieldTestReport, FieldTestStatus } from '../contract/D2Contract';
 import type { Locale } from './i18n';
 import { toFaDigits } from './i18n';
-import { formatDate, isolate } from './format';
+import { formatDate, formatTime, isolate } from './format';
 
 /** Test mode off: what every failure, a missing command and an engine
  *  built without the field test read as. */
@@ -92,12 +92,25 @@ export function markerText(t: (k: string) => string, locale: Locale, st: FieldTe
     return t('ft.marker').replace('{date}', date);
 }
 
-/** The Details line: "{n} waiting, last sent {time}", or "… none sent yet". */
+/** One hour, in ms. */
+const HOUR_MS = 3_600_000;
+
+/** The Details line: "{n} waiting, last sent {time}", or "… none sent yet".
+ *
+ *  `last_sent` is the START OF THE UTC HOUR the last report was delivered
+ *  in, never the minute (specs/field-test-v1.md §3.6, §10.2, §11.1: every
+ *  ABI output stays hour-bucketed). So {time} is that hour as a window —
+ *  "13 Dec 2026, 10:00–11:00" — not a clock time it never was: shown as
+ *  "10:00" it looked exact, did not move for later sends in the same
+ *  hour, and at a half-hour offset (Iran, UTC+3:30) read as a precise
+ *  "13:30" up to 59 minutes early. */
 export function queueText(t: (k: string) => string, locale: Locale, st: FieldTestStatus): string {
     const n = locale === 'fa' ? toFaDigits(String(st.queued)) : String(st.queued);
     const at = st.lastSent ? new Date(Date.parse(st.lastSent)) : null;
-    if (!at) return t('ft.queue.none').replace('{n}', n);
-    return t('ft.queue').replace('{n}', n).replace('{time}', formatDate(locale, at, 'dayTime'));
+    if (!at || Number.isNaN(at.getTime())) return t('ft.queue.none').replace('{n}', n);
+    const end = new Date(at.getTime() + HOUR_MS);
+    const time = `${formatDate(locale, at, 'dayTime')}–${formatTime(locale, end)}`;
+    return t('ft.queue').replace('{n}', n).replace('{time}', time);
 }
 
 /** `t` with the "Copy a report" label of a sheet this page does not draw

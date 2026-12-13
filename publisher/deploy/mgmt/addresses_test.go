@@ -363,6 +363,84 @@ func TestHealthWithFW_CallerNotAllowedSetsCallerSuspect(t *testing.T) {
 	}
 }
 
+// FT walk 2026-12-13 (c): a firewall rule that applies after health's
+// short reach window. The management port is silent for the first
+// window while people are answered (ErrCallerNotAllowed); health looks
+// once more under the same rule and finds it, so the caller is not
+// called stale and no second window is opened.
+func TestHealthWithFW_LateRuleGetsASecondLook(t *testing.T) {
+	neverRefused(t)
+	quickLocate(t, allData)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	port := freePort(t)
+	// Bound, not accepting: the TCP connect lands in the backlog and the
+	// TLS handshake hangs, which is what a dropping firewall looks like.
+	l := listenOn(t, "127.0.0.1", port)
+	timeout := time.Second
+	b := &rosterBox{users: map[string]int{"r1": 1}, identityOK: true}
+	go func() {
+		time.Sleep(timeout + 200*time.Millisecond)
+		startAddrBoxOn(t, l, b.mux(pub), nil)
+	}()
+	rec := addrRec(testPin(t), port, "127.0.0.1", "")
+	prov := &stubProvider{}
+	h := HealthWithFWOpts(context.Background(), prov, rec, priv, "1.2.3.4", timeout, false)
+	if h.State != MgmtAnswers || h.CallerSuspect || len(h.Users) != 1 {
+		t.Fatalf("health = %+v", h)
+	}
+	assertWindowBalanced(t, prov, 1)
+}
+
+// FT walk 2026-12-13 (c): both read-only calls lost on the link once.
+// The pair is asked again (Identity first) and the relay answers.
+// A relay that never answers still reads no_answer, after one more
+// Identity only.
+func TestHealthWithFW_RetriesBothReadOnlyCallsOnceOnALostLink(t *testing.T) {
+	quickLocate(t, allData)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	for _, tc := range []struct {
+		name  string
+		hangs int32 // how many /identity and /users/list requests hang
+		want  string
+		reqs  int32
+	}{
+		{"lost once", 2, MgmtAnswers, 4},
+		{"never answers", 1 << 20, MgmtNoAnswer, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			port := freePort(t)
+			roster := (&rosterBox{users: map[string]int{"r1": 1}, identityOK: true}).mux(pub)
+			var reqs atomic.Int32
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/identity" || r.URL.Path == "/users/list" {
+					if reqs.Add(1) <= tc.hangs {
+						select {
+						case <-r.Context().Done():
+						case <-time.After(5 * time.Second):
+						}
+						return
+					}
+				}
+				roster.ServeHTTP(w, r)
+			})
+			startAddrBox(t, "127.0.0.1", port, h, nil)
+			rec := addrRec(testPin(t), port, "127.0.0.1", "")
+			prov := &stubProvider{}
+			got := HealthWithFWOpts(context.Background(), prov, rec, priv, "1.2.3.4", 500*time.Millisecond, false)
+			if got.State != tc.want {
+				t.Fatalf("health = %+v", got)
+			}
+			if tc.want == MgmtAnswers && (got.Identity == nil || len(got.Users) != 1) {
+				t.Fatalf("answers without the reads: %+v", got)
+			}
+			if n := reqs.Load(); n != tc.reqs {
+				t.Fatalf("%d read-only requests, want %d", n, tc.reqs)
+			}
+			assertWindowBalanced(t, prov, 1)
+		})
+	}
+}
+
 // F18 join: the relay's bound_addresses land on the same list.
 func TestJoinBoundAddresses_OneList(t *testing.T) {
 	states := []AddressState{{IP: "203.0.113.1", Role: RoleInUse, Mgmt: AddrAnswers}}

@@ -426,6 +426,59 @@ func TestPass_NoCandidatePassIsRecordedAndFires(t *testing.T) {
 	}
 }
 
+// TestAppSectionFrom: the build stamps (tools/build-engine-android.sh)
+// name the app's version and the Settings commit id; junk or overlong
+// stamps fall back, and no case ever gets a report refused at seal time.
+func TestAppSectionFrom(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	s.PassEnd(failedPass(r.clk.now(), "all_failed", 2))
+	r.sync()
+	out := r.outbox()
+	if len(out) != 1 {
+		t.Fatalf("outbox: %+v", out)
+	}
+	b := r.open(out[0].RID)
+	const eng = "daal-core 0.9.0+v3-share"
+	cases := []struct {
+		name, engine, ver, commit string
+		wantVer, wantCommit       string // "" = fallback (not checked exactly)
+	}{
+		{"stamped", eng, "0.3.0", "06e0620-ft", "0.3.0", "06e0620-ft"},
+		{"stamped without -ft", eng, "0.3.0", "06e0620", "0.3.0", "06e0620-ft"},
+		{"dirty test", eng, "0.3.0", "06e0620-dirty-test-ft", "0.3.0", "06e0620-dirty-test-ft"},
+		{"longest kept (24)", eng, "0.3.0", "0123456789-dirty-test-ft", "0.3.0", "0123456789-dirty-test-ft"},
+		{"hash too long", eng, "0.3.0", "0123456789ab-dirty-test-ft", "0.3.0", ""},
+		{"no stamps", "daal-core 0.9.0", "", "", "0.9.0", ""},
+		{"junk stamps", eng, "0.3.0 (x)", "zz", "0.9.0", ""},
+		{"spaces in commit", eng, " 0.3.0 ", "06e0620 -X x", "0.3.0", ""},
+		{"no engine", "", "", "", "0", ""},
+	}
+	for _, c := range cases {
+		a := appSectionFrom(c.engine, c.ver, c.commit)
+		if a.Version != c.wantVer {
+			t.Errorf("%s: version %q, want %q", c.name, a.Version, c.wantVer)
+		}
+		if c.wantCommit != "" && a.Commit != c.wantCommit {
+			t.Errorf("%s: commit %q, want %q", c.name, a.Commit, c.wantCommit)
+		}
+		if !strings.HasSuffix(a.Commit, "-ft") || strings.HasSuffix(a.Commit, "-ft-ft") {
+			t.Errorf("%s: commit %q must end in one -ft", c.name, a.Commit)
+		}
+		if c.wantCommit == "" && strings.HasPrefix(a.Commit, "0123456789ab") {
+			t.Errorf("%s: overlong stamp kept: %q", c.name, a.Commit)
+		}
+		if a.Build != "fieldtest" || (c.engine != "" && a.Engine != c.engine) {
+			t.Errorf("%s: %+v", c.name, a)
+		}
+		bb := *b
+		bb.App = a
+		if err := bb.Validate(nil); err != nil {
+			t.Errorf("%s: %+v refused: %v", c.name, a, err)
+		}
+	}
+}
+
 func TestCoalescing_PassFailedReconnectedRestartDaily(t *testing.T) {
 	r := newRig(t)
 	s := r.start()
@@ -650,6 +703,158 @@ func TestEvent_OperatorWithDotsBecomesALabel(t *testing.T) {
 		if _, err := ParseEvent([]byte(bad), r.clk.now()); err == nil {
 			t.Fatalf("accepted %s", bad)
 		}
+	}
+}
+
+// newestNet is the newest network row the session holds.
+func newestNet(t *testing.T, s *Session) ftr.Net {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items := s.rs.net.items
+	if len(items) == 0 {
+		t.Fatal("no network rows")
+	}
+	return items[len(items)-1]
+}
+
+const phoneNetWiFi = `{"kind":"net","type":"wifi","validated":true,"metered":false,"roaming":false,"captive":false,"ipv6":false,"sim_mccmnc":"","sim_operator":"","net_operator":"","dns":["192.168.1.1"],"private_dns":"off"}`
+
+func TestHostFacts_KeepsPhoneFactsFromEvent(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	e, err := ParseEvent([]byte(phoneNetWiFi), r.clk.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Event(e)
+	r.sync()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	n := newestNet(t, s)
+	if len(n.DNSServers) != 1 || n.DNSServers[0] != "192.168.1.1" || n.PrivateDNS != "off" || n.NetRef != NetRef("idA") {
+		t.Fatalf("newest row lost the phone facts: %+v", n)
+	}
+}
+
+// TestStart_SeedsPhoneFactsOnSameNetwork: a new session (hand-over,
+// resume, engine re-init) on an unchanged network keeps the phone facts
+// of the last kept row; on another network it never does.
+func TestStart_SeedsPhoneFactsOnSameNetwork(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	e, err := ParseEvent([]byte(phoneNetWiFi), r.clk.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Event(e)
+	r.sync()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	s.Stop(StopKeep)
+
+	r.clk.add(time.Minute)
+	s2 := r.start()
+	s2.HostFacts("wifi", &no, &no, "idA")
+	r.sync()
+	n := newestNet(t, s2)
+	if n.NetRef != NetRef("idA") || n.Validated == nil || *n.Validated {
+		t.Fatalf("host facts not taken: %+v", n)
+	}
+	if len(n.DNSServers) != 1 || n.DNSServers[0] != "192.168.1.1" || n.PrivateDNS != "off" {
+		t.Fatalf("same network, phone facts not kept: %+v", n)
+	}
+	s2.Stop(StopKeep)
+
+	r.clk.add(time.Minute)
+	s3 := r.start()
+	s3.HostFacts("wifi", &yes, &no, "idB")
+	r.sync()
+	n = newestNet(t, s3)
+	if n.NetRef != NetRef("idB") || len(n.DNSServers) != 0 || n.PrivateDNS != "unknown" {
+		t.Fatalf("other network inherited phone facts: %+v", n)
+	}
+}
+
+const phoneNetCell = `{"kind":"net","type":"cellular","validated":true,"metered":true,"roaming":false,"captive":false,"ipv6":true,"sim_mccmnc":"43211","sim_operator":"MCI","net_operator":"MCI","dns":["10.0.0.1"],"private_dns":"opportunistic"}`
+
+func phoneEvent(t *testing.T, r *rig, s *Session, raw string) {
+	t.Helper()
+	e, err := ParseEvent([]byte(raw), r.clk.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Event(e)
+	r.sync()
+}
+
+// TestHostFacts_NetworkChangeNeverTakesTheOldNetworksPhoneFacts: inside
+// a session, a new network starts with no phone facts (or the newest
+// kept row of that same network), never the facts of the one before.
+func TestHostFacts_NetworkChangeNeverTakesTheOldNetworksPhoneFacts(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetWiFi)
+
+	r.clk.add(time.Minute)
+	s.HostFacts("cellular", &yes, &yes, "idB")
+	r.sync()
+	n := newestNet(t, s)
+	if n.NetRef != NetRef("idB") || n.Kind != "cellular" || len(n.DNSServers) != 0 || n.PrivateDNS != "unknown" {
+		t.Fatalf("new network took the old one's phone facts: %+v", n)
+	}
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetCell)
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idB") || len(n.DNSServers) != 1 || n.DNSServers[0] != "10.0.0.1" {
+		t.Fatalf("phone facts not filed under the new network: %+v", n)
+	}
+
+	// Back on A: its own kept facts, not B's.
+	r.clk.add(time.Minute)
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idA") || len(n.DNSServers) != 1 || n.DNSServers[0] != "192.168.1.1" || n.PrivateDNS != "off" {
+		t.Fatalf("back on A: %+v", n)
+	}
+}
+
+// TestHostFacts_PhoneFactsJustAheadOfAChangeAreTheNewNetworks: Android
+// tells the two sides of one change separately; a `net` event that came
+// just before the engine's new network is that network's.
+func TestHostFacts_PhoneFactsJustAheadOfAChangeAreTheNewNetworks(t *testing.T) {
+	r := newRig(t)
+	s := r.start()
+	yes, no := true, false
+	s.HostFacts("wifi", &yes, &no, "idA")
+	r.sync()
+	r.clk.add(2 * time.Second)
+	phoneEvent(t, r, s, phoneNetWiFi)
+
+	r.clk.add(time.Minute)
+	phoneEvent(t, r, s, phoneNetCell) // the phone side first
+	r.clk.add(time.Second)
+	s.HostFacts("cellular", &yes, &yes, "idB")
+	r.sync()
+	n := newestNet(t, s)
+	if n.NetRef != NetRef("idB") || len(n.DNSServers) != 1 || n.DNSServers[0] != "10.0.0.1" {
+		t.Fatalf("facts that came just ahead were lost: %+v", n)
+	}
+
+	// Long after the last event, a change takes nothing.
+	r.clk.add(time.Minute)
+	s.HostFacts("wifi", &yes, &no, "idC")
+	r.sync()
+	n = newestNet(t, s)
+	if n.NetRef != NetRef("idC") || len(n.DNSServers) != 0 || n.PrivateDNS != "unknown" {
+		t.Fatalf("idC: %+v", n)
 	}
 }
 

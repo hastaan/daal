@@ -470,9 +470,13 @@ func FieldProbeStart(optsJSON string) (string, error) {
 	for _, r := range resolvers {
 		dnsStrings = append(dnsStrings, r.Addr().String())
 	}
+	// Facts not yet seen (the host's first facts can land after this
+	// read) are "unknown" all through, never "no" (the zero value).
 	kind := facts.kind
+	validated, metered := facts.validated, facts.metered
 	if !facts.seen || kind == "" {
 		kind = "unknown"
+		validated, metered = -1, -1
 	}
 	// What would make the run's measurements not this network's, without
 	// a VPN: checked before every step and, between steps, by the watch
@@ -568,7 +572,7 @@ func FieldProbeStart(optsJSON string) (string, error) {
 		stepLines := append([]string(nil), testLog...)
 		testLogMu.Unlock()
 		r, err := fieldprobe.BuildReport(res, fieldprobe.Meta{
-			Platform: fieldProbePlatform(), NetKind: kind, Validated: facts.validated, Metered: facts.metered,
+			Platform: fieldProbePlatform(), NetKind: kind, Validated: validated, Metered: metered,
 			IPv6Global: o.IPv6Global, PrivateDNS: o.PrivateDNS, Resolvers: dnsStrings,
 			NetworkLabel: o.NetworkLabel, Build: fieldProbeBuild(), Targets: targets, Now: nowUTC(),
 			TestLog: stepLines,

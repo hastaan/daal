@@ -203,14 +203,19 @@ type Session struct {
 	up *Uploader
 
 	// mu guards everything below. Never held across a Host call.
-	mu        sync.Mutex
-	rs        *rings
-	s         *state
-	cur       ftr.Net // the merged host facts
-	curSet    bool
-	walkStash map[string]map[string]string // pack → ladder classes of a walk not ended yet
-	standby   int                          // standby keys accepted, for the next walk's record
-	partCache struct {
+	mu     sync.Mutex
+	rs     *rings
+	s      *state
+	cur    ftr.Net // the merged host facts
+	curSet bool
+	// hostAt: when HostFacts last ran; phoneAt: when the last `net`
+	// event (the phone's facts) was recorded. Android tells the engine
+	// and the phone side of one change separately; whichever comes
+	// first is not fixed (phoneAhead).
+	hostAt, phoneAt time.Time
+	walkStash       map[string]map[string]string // pack → ladder classes of a walk not ended yet
+	standby         int                          // standby keys accepted, for the next walk's record
+	partCache       struct {
 		rid   string
 		parts [][]byte
 	}
@@ -575,11 +580,26 @@ func (s *Session) HostFacts(kind string, validated, metered *bool, netID string)
 		default:
 			kind = "unknown"
 		}
-		n := s.cur
-		if !s.curSet {
+		ref := NetRef(netID)
+		var n ftr.Net
+		switch {
+		case s.curSet && (s.cur.NetRef == ref || s.cur.NetRef == noNetRef || s.phoneAheadLocked(at)):
+			// The same network; or phone facts that came before the
+			// engine named any network, or just ahead of this change
+			// (they are the new network's).
+			n = s.cur
+		default:
+			// Another network (or a new session): the phone's facts of
+			// the newest kept row of THIS network, else none until the
+			// phone's next `net` event. Never another network's.
 			n = ftr.Net{Src: "host", PrivateDNS: "unknown", DNSServers: []string{}}
+			if k, ok := s.lastHostRowLocked(ref); ok {
+				n = k
+			}
 		}
-		n.Kind, n.Validated, n.Metered, n.NetRef = kind, validated, metered, NetRef(netID)
+		n.DNSServers = append([]string(nil), n.DNSServers...)
+		n.Kind, n.Validated, n.Metered, n.NetRef = kind, validated, metered, ref
+		s.hostAt = at
 		s.addNetLocked(n, at)
 	})
 	if validated != nil && *validated && s.up != nil {
@@ -602,9 +622,10 @@ func (s *Session) Event(ev Event) {
 			if s.curSet {
 				n.NetRef = s.cur.NetRef
 			} else {
-				n.NetRef = NetRef("")
+				n.NetRef = noNetRef
 			}
-			s.addNetLocked(n, s.now())
+			s.phoneAt = s.now()
+			s.addNetLocked(n, s.phoneAt)
 			s.mu.Unlock()
 			return
 		case ev.Life != nil:
@@ -768,7 +789,7 @@ func (s *Session) NetTestDone(r *fieldreport.Report, netKind string) {
 			if s.curSet {
 				n.NetRef = s.cur.NetRef
 			} else {
-				n.NetRef = NetRef("")
+				n.NetRef = noNetRef
 			}
 			s.rs.net.add(n)
 		}
@@ -840,6 +861,33 @@ func (s *Session) addLog(l ftr.LogLine) {
 func (s *Session) recordLifeLocked(l ftr.Life) {
 	s.rs.life.add(l)
 	s.s.LastRecorded = l.At
+}
+
+// noNetRef is the net_ref of rows recorded before the engine named any
+// network (the empty id).
+var noNetRef = NetRef("")
+
+// phoneAheadMax: how long before a change of network a `net` event
+// can come and still be taken as the new network's (phoneAheadLocked).
+// The phone side settles 2 s after Android's last word, the engine side
+// 0.75 to 5 s (NetworkWatch); either can be first.
+const phoneAheadMax = 5 * time.Second
+
+// phoneAheadLocked: the last `net` event came after the last host
+// facts, at most phoneAheadMax before at.
+func (s *Session) phoneAheadLocked(at time.Time) bool {
+	return !s.phoneAt.IsZero() && s.phoneAt.After(s.hostAt) && at.Sub(s.phoneAt) <= phoneAheadMax
+}
+
+// lastHostRowLocked is the newest kept host row with net_ref ref (from
+// this session or one before it).
+func (s *Session) lastHostRowLocked(ref string) (ftr.Net, bool) {
+	for i := len(s.rs.net.items) - 1; i >= 0; i-- {
+		if n := s.rs.net.items[i]; n.Src == "host" && n.NetRef == ref {
+			return n, true
+		}
+	}
+	return ftr.Net{}, false
 }
 
 func (s *Session) addNetLocked(n ftr.Net, at time.Time) {

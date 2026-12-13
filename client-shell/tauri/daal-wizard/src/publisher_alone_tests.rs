@@ -916,6 +916,120 @@ fn the_health_check_runs_at_most_every_ten_minutes_unless_asked() {
     assert_eq!(f.mock.relay_health_calls.lock().unwrap().clone(), vec![true, true, true]);
 }
 
+/// A relay-health report: the server running, management in `mgmt`,
+/// one vless way in `way`.
+fn health_report(mgmt: &str, way: &str) -> crate::cli_bridge::RelayHealthReport {
+    use crate::cli_bridge::{HealthManagementLeg, HealthServerLeg, HealthWayLeg, RelayHealthReport};
+    RelayHealthReport {
+        v: 1,
+        server: HealthServerLeg { state: "running".into(), error: String::new() },
+        management: HealthManagementLeg {
+            state: mgmt.into(),
+            error: match mgmt {
+                "no_answer" => "E_RELAY_STARTING: the relay answers people but its management port refused the call".into(),
+                "error" => "mgmt: HTTP 500".into(),
+                _ => String::new(),
+            },
+            caller_suspect: Some(false),
+            ..Default::default()
+        },
+        ways: vec![HealthWayLeg { family: "vless-reality".into(), port: 443, udp: false, state: way.into(), error: String::new() }],
+        ..Default::default()
+    }
+}
+
+/// FT walk 2026-12-13 (c): right after a power-on the management port
+/// missed once while people's way answered. That "Partly working" is
+/// kept one minute, not ten, so the next opening of the page looks
+/// again.
+#[test]
+fn a_management_only_miss_is_kept_one_minute_not_ten() {
+    let f = fx();
+    let p = people(&f);
+    *f.mock.relay_health_result.lock().unwrap() = Some(health_report("no_answer", "answers"));
+    let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert!(!h.from_cache);
+    assert_eq!(h.overall, "partly", "{h:?}");
+    assert_eq!(h.management, "no_answer");
+    f.clock.fetch_add(59, Ordering::SeqCst);
+    let h2 = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert!(h2.from_cache, "a minute is still fresh");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+    f.clock.fetch_add(2, Ordering::SeqCst);
+    *f.mock.relay_health_result.lock().unwrap() = None;
+    let h3 = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert!(!h3.from_cache, "a management miss is looked at again after a minute");
+    assert_eq!(h3.overall, "working", "{h3:?}");
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+    // A working verdict is back to ten minutes.
+    f.clock.fetch_add(599, Ordering::SeqCst);
+    assert!(crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+}
+
+/// Only a management miss with people's ways answering is shortened: a
+/// relay nothing answers on, and a management call that failed for
+/// another reason (an HTTP error, a firewall window that cannot be
+/// opened), keep ten minutes, so a lasting fault does not open a
+/// firewall window on every page opening.
+#[test]
+fn other_failures_are_kept_ten_minutes() {
+    for (mgmt, way, overall) in [("no_answer", "no_answer", "not_working"), ("error", "answers", "partly")] {
+        let f = fx();
+        let p = people(&f);
+        *f.mock.relay_health_result.lock().unwrap() = Some(health_report(mgmt, way));
+        let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+        assert!(!h.from_cache);
+        assert_eq!(h.overall, overall, "{mgmt}/{way}: {h:?}");
+        f.clock.fetch_add(599, Ordering::SeqCst);
+        let h2 = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+        assert!(h2.from_cache, "{mgmt}/{way} is kept ten minutes");
+        assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1, "{mgmt}/{way}");
+    }
+}
+
+/// A management miss the helper puts on this phone's address
+/// (`caller_suspect`) keeps ten minutes: that check already looked twice
+/// under one firewall rule, and a carrier that keeps showing two
+/// addresses must not open a firewall window on every page opening.
+#[test]
+fn a_suspected_caller_address_is_kept_ten_minutes() {
+    let f = fx();
+    let p = people(&f);
+    let mut r = health_report("no_answer", "answers");
+    r.management.caller_suspect = Some(true);
+    r.management.error = "E_HELPER_IP_STALE: people answer, the management port does not".into();
+    *f.mock.relay_health_result.lock().unwrap() = Some(r);
+    let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert_eq!(h.management_reason, "address_may_have_changed", "{h:?}");
+    f.clock.fetch_add(599, Ordering::SeqCst);
+    assert!(crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+}
+
+/// The minute counts from when the result is there, not from when the
+/// check began: a check that takes 40 s is not stale 20 s after it is
+/// shown.
+#[test]
+fn a_check_is_fresh_from_its_end() {
+    let f = fx();
+    let p = people(&f);
+    *f.mock.relay_health_result.lock().unwrap() = Some(health_report("no_answer", "answers"));
+    let clock = f.clock.clone();
+    *f.mock.relay_health_hook.lock().unwrap() = Some(Box::new(move || {
+        clock.fetch_add(40, Ordering::SeqCst);
+    }));
+    let h = crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap();
+    assert!(!h.from_cache);
+    assert_eq!(h.overall, "partly", "{h:?}");
+    f.clock.fetch_add(25, Ordering::SeqCst); // 65 s after the start, 25 s after the end
+    assert!(crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 1);
+    f.clock.fetch_add(36, Ordering::SeqCst); // 61 s after the end
+    assert!(!crate::relay_health::relay_health(&f.ctx, p.op, false).unwrap().from_cache);
+    assert_eq!(f.mock.relay_health_calls.lock().unwrap().len(), 2);
+}
+
 /// A change to the relay that holds it, commits a new address and lets
 /// go, as an address move does, run on a thread of its own.
 fn commit_a_move(ctx: &WizardCtx, id: i64, ip: &str) {

@@ -74,7 +74,7 @@ const React = await import('react');
 const { translate } = await import('../lib/i18n');
 const { setDeveloperMode, isDeveloperMode } = await import('../lib/devMode');
 const { default: SettingsPage } = await import('./SettingsPage');
-const { default: StatusPage, healthRollup } = await import('./StatusPage');
+const { default: StatusPage, healthRollup, failedNow } = await import('./StatusPage');
 const { default: PanicWipeDialog } = await import('../components/PanicWipeDialog');
 const { default: SubscriptionsPanel, updatedText, outcomeState } = await import('../components/SubscriptionsPanel');
 const { default: CustodyPanel, groupAddress } = await import('../components/CustodyPanel');
@@ -418,6 +418,81 @@ describe('Status (C6)', () => {
         ]);
         expect(r).toMatchObject({ total: 2, measured: 1, ok: 1, avg: 90 });
         expect(healthRollup([]).avg).toBeNull();
+    });
+
+    // Field-test walk 2026-12-13: both relays off, every way timed out,
+    // the engine forgave them all (nothing answered: the network, not the
+    // ways) — and Status said "Ways that work 5 of 6", "Average health
+    // 100%" under "Couldn't connect".
+    const tried = (id: string, result: string) => ({ routeId: id, family: 'f', result, category: 'tcp_connect_timeout' });
+    const sixRows = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({
+        routeId: id,
+        label: id.toUpperCase(),
+        pct: i === 5 ? 20 : 100,
+        severity: (i === 5 ? 'bad' : 'ok') as 'ok' | 'bad',
+    }));
+    const nothingAnswered = {
+        state: 'failed' as const,
+        mode: true,
+        trying: '',
+        index: 0,
+        total: 6,
+        tried: sixRows.map((r) => tried(r.routeId, 'not_carrying')),
+        verdict: 'relay_unreachable',
+        routeId: '',
+    };
+
+    it('a way the failed pass just tried does not "work", and no average is claimed', () => {
+        const fail = failedNow(nothingAnswered);
+        expect(healthRollup(sixRows)).toMatchObject({ ok: 5, avg: 87 });
+        expect(healthRollup(sixRows, fail)).toMatchObject({ total: 6, measured: 6, ok: 0, bad: 6, avg: null });
+        // Only ways that were TRIED and did not carry: a refused or
+        // cancelled one did not fail.
+        const some = failedNow({ tried: [tried('a', 'start_failed'), tried('b', 'refused'), tried('c', 'cancelled')] });
+        expect([...some]).toEqual(['a']);
+        expect(healthRollup(sixRows, some)).toMatchObject({ ok: 4, bad: 2, avg: null });
+        expect(failedNow(undefined).size).toBe(0);
+    });
+
+    it('after a pass where nothing answered: 0 of 6, no average, each way "Couldn\'t connect"', async () => {
+        engine({
+            statusPagePayload: async () => ({
+                connection: { state: 'error', mode: 'normal', auto: nothingAnswered },
+                why: null,
+                pointer: null,
+                routeHealth: sixRows,
+                rawDiagnosticsJson: '{}',
+            }),
+        });
+        const m = await rig.mount(<StatusPage t={t} />);
+        let s = text(m.container);
+        expect(s).toContain(t('status.badge.failed'));
+        expect(s).toContain(`${t('status.sum.ways')}0 of 6`);
+        expect(s).not.toContain('5 of 6');
+        await rig.click(btn(m.container, 'helper-fold'));
+        s = text(m.container);
+        expect(s).not.toContain(t('status.tile.avg_health'));
+        expect(s).not.toContain('100%');
+        expect(s).toContain(t('status.overall.bad'));
+        const ways = all(m.container, (n) => n.nodeType === 1 && n.getAttribute('data-way-row') !== null);
+        expect(ways.length).toBe(6);
+        for (const w of ways) expect(text(w)).toContain(t('status.badge.failed'));
+    });
+
+    it('once connected again the stored health is what shows', async () => {
+        engine({
+            statusPagePayload: async () => ({
+                connection: { state: 'connected', mode: 'normal', auto: { ...nothingAnswered, state: 'connected', routeId: 'a' } },
+                why: null,
+                pointer: null,
+                routeHealth: sixRows,
+                rawDiagnosticsJson: '{}',
+            }),
+        });
+        const m = await rig.mount(<StatusPage t={t} />);
+        expect(text(m.container)).toContain('5 of 6');
+        await rig.click(btn(m.container, 'helper-fold'));
+        expect(text(m.container)).toContain(t('status.tile.avg_health'));
     });
 });
 

@@ -21,6 +21,7 @@ vi.mock('../lib/bridge', async (orig) => ({
 
 const React = await import('react');
 const { translate } = await import('./i18n');
+const { formatDate, formatTime } = await import('./format');
 const {
     FIELD_TEST_OFF,
     NOT_COMPILED,
@@ -105,6 +106,18 @@ describe('the marker and the queue line', () => {
         const line = queueText(t, 'en', ON);
         expect(line.startsWith('2 waiting, last sent ')).toBe(true);
         expect(line).toContain('2026');
+        // last_sent is the start of a UTC hour (the ABI never gives the
+        // minute): the line shows that hour as a window, not as an exact
+        // time. Built from the same formatters so the runner's TZ (a
+        // half-hour one included) does not matter.
+        const start = new Date('2026-12-13T09:00:00Z');
+        const end = new Date('2026-12-13T10:00:00Z');
+        expect(line).toBe(`2 waiting, last sent ${formatDate('en', start, 'dayTime')}–${formatTime('en', end)}`);
+        const faSent = queueText(tFa, 'fa', ON);
+        expect(faSent).toContain(`${formatDate('fa', start, 'dayTime')}–${formatTime('fa', end)}`);
+        expect(faSent).not.toMatch(/[0-9{}]/);
+        // Garbage that slipped past the parser is "none sent", never NaN.
+        expect(queueText(t, 'en', { ...ON, lastSent: 'not a time' })).toBe('2 waiting, none sent yet');
         expect(queueText(t, 'en', { ...ON, lastSent: '' })).toBe('2 waiting, none sent yet');
         const fa = queueText(tFa, 'fa', { ...ON, queued: 3, lastSent: '' });
         expect(fa).toContain('۳');

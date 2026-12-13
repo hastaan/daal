@@ -708,3 +708,41 @@ func TestFieldTest_HandPickThatFailsFiresNothing(t *testing.T) {
 		t.Fatalf("passes: %+v", b.Passes)
 	}
 }
+
+// TestFieldTest_NewSessionStartsOnTheKnownNetwork: a session made while
+// the engine already knows its network (a hand-over or a resume on an
+// unchanged network: no new host facts come) starts with that network's
+// row, so the phone's next `net` event carries its net_ref, not the
+// empty id's.
+func TestFieldTest_NewSessionStartsOnTheKnownNetwork(t *testing.T) {
+	_, r := newFTRig(t)
+	if _, err := NetworkFacts(NetKindWiFi, "home", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := fieldtest.NetRef(activeNetworkID())
+	// A hand-over: the session ends, keeping its rings; the next
+	// evaluation starts another one.
+	old := ftSess.Swap(nil)
+	old.Stop(fieldtest.StopKeep)
+	r.c.fieldTestEvaluate("test", false)
+	if ftSess.Load() == nil || ftSess.Load() == old {
+		t.Fatal("no new session")
+	}
+	ev := `{"kind":"net","type":"wifi","validated":true,"metered":false,"roaming":false,"captive":false,"ipv6":false,"sim_mccmnc":"","sim_operator":"","net_operator":"","dns":["192.168.1.1"],"private_dns":"off"}`
+	if n, err := FieldTestEvent(ev); n != 0 || err != nil {
+		t.Fatalf("net event: %d %v", n, err)
+	}
+	b := ftPersonBundle(t, r)
+	if len(b.Networks) == 0 {
+		t.Fatal("no network rows")
+	}
+	n := b.Networks[len(b.Networks)-1]
+	if n.NetRef != want || n.Kind != "wifi" || len(n.DNSServers) != 1 || n.PrivateDNS != "off" {
+		t.Fatalf("newest row %+v, want net_ref %s with the phone's facts", n, want)
+	}
+	for _, x := range b.Networks {
+		if x.NetRef == fieldtest.NetRef("") {
+			t.Fatalf("a row under the empty id: %+v", b.Networks)
+		}
+	}
+}

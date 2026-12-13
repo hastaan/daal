@@ -370,6 +370,14 @@ func (c *Core) fieldTestEvaluate(why string, atInit bool) {
 		}
 		ftSess.Store(s)
 		engine.SetLogSink(s.Log)
+		// The new session starts from the network the engine already
+		// knows (a hand-over or a resume on an unchanged network gets
+		// no new host facts): its rows, and the phone's next `net`
+		// event, carry that network's net_ref. A change landing at the
+		// same moment is posted too; the repeat adds no row.
+		if f := hostFacts(); f.seen {
+			s.HostFacts(f.kind, ftTri(f.validated), ftTri(f.metered), activeNetworkID())
+		}
 		engine.LogInfo("fieldtest on")
 		return
 	}
