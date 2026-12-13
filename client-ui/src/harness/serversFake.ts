@@ -232,6 +232,7 @@ function account(over: Partial<ServersAccount> & { servers: ServerRow[]; leftove
     const currency = over.currency ?? 'EUR';
     return {
         account_key: 'hetzner:acct',
+        key_id: 'harness-key-0',
         provider: 'hetzner',
         source: 'accounts_page',
         relay_ids: [LIVE_RELAY_ID, UNFINISHED_RELAY_ID],

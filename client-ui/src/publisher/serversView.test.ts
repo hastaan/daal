@@ -123,6 +123,15 @@ describe('totalsByCurrency', () => {
         expect(totalsByCurrency([account()], 'all')).toEqual([]);
     });
 
+    it('is a floor ("At least") when any account was left out', () => {
+        const whole = account({ account_key: 'hetzner:acct', totals: tot({ all_cents: 918 }) });
+        const offline = account({ account_key: 'hetzner:r9', error_code: 'offline', totals: tot({ all_cents: 700 }) });
+        expect(totalsByCurrency([whole, offline], 'all')).toEqual([{ currency: 'EUR', cents: 918, atLeast: true }]);
+        const partly = account({ account_key: 'hetzner:r9', complete: false });
+        expect(totalsByCurrency([whole, partly], 'all')).toEqual([{ currency: 'EUR', cents: 918, atLeast: true }]);
+        expect(totalLine(t, totalsByCurrency([whole, offline], 'all')[0])).toBe('At least €9.18/month');
+    });
+
     it('a row price, or "Price unknown"', () => {
         expect(priceLine(t, 459, 'EUR')).toBe('€4.59/month');
         expect(priceLine(t, null, 'EUR')).toBe('Price unknown');

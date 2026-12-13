@@ -567,13 +567,15 @@ export function RelayRebuild({
     };
 
     // Opened from elsewhere on one rung (the wizard's "Rebuild <relay>").
+    // Not while the rung's own button would be disabled (another change
+    // is running): the sheet opens once that change ends.
     const started = useRef(false);
     useEffect(() => {
-        if (!startMode || started.current) return;
+        if (!startMode || started.current || disabled) return;
         started.current = true;
         fromStart.current = true;
         open(startMode);
-    }, [startMode]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [startMode, disabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const run = async () => {
         if (!mode || !armed) return;

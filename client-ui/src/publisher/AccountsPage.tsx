@@ -72,20 +72,28 @@ export default function AccountsPage({
     const dt = useDeviceT(t);
     const [open, setOpen] = useState<ServiceId | 'inbox' | null>(initialOpen ?? null);
     // The Servers row's line: what the last check found not on this
-    // phone. Nothing when it found nothing or could not say.
-    const [serversLine, setServersLine] = useState('');
+    // phone. Nothing when it found nothing or could not say: a read that
+    // was not whole has no set (sig "") and never gives a count or a
+    // total (S5).
+    const [lastCheck, setLastCheck] = useState<ServersReminder | null>(null);
+    // A boolean, not the callback: the parent passes a new arrow on every
+    // render, and each new one would ask (and, with a stale cache, read
+    // every account) again.
+    const hasServers = onServers !== undefined;
     useEffect(() => {
-        if (!onServers || !accounts.hetzner) return;
+        if (!hasServers || !accounts.hetzner) return;
         let gone = false;
         reminder()
             .then((r) => {
-                if (!gone) setServersLine(r.count > 0 ? reminderText(dt, r) : '');
+                if (!gone) setLastCheck(r);
             })
             .catch(() => undefined);
         return () => {
             gone = true;
         };
-    }, [onServers, accounts.hetzner, reminder, dt]);
+    }, [hasServers, accounts.hetzner, reminder]);
+    const serversLine =
+        lastCheck && lastCheck.sig !== '' && lastCheck.count > 0 ? reminderText(dt, lastCheck) : '';
     // The reports inbox (field test): connected or not. An older shell
     // without the command leaves it "not connected".
     const [inboxOn, setInboxOn] = useState<boolean | null>(null);
@@ -194,7 +202,7 @@ export default function AccountsPage({
                             </span>
                         }
                         title={t('pub.servers.title')}
-                        subtitle={serversLine ? <span data-testid="account-servers-state">{serversLine}</span> : undefined}
+                        subtitle={serversLine ? <span data-testid="account-servers-state" style={{ unicodeBidi: 'plaintext' }}>{serversLine}</span> : undefined}
                         chevron
                         onClick={onServers}
                         stack={false}

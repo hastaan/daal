@@ -52,7 +52,7 @@ const OUT = {
     warnings: [],
 };
 
-async function mount(extra: { startMode?: 'L2'; onStartClosed?: () => void } = {}) {
+async function mount(extra: { startMode?: 'L2'; onStartClosed?: () => void; disabled?: boolean } = {}) {
     let done = 0;
     await rig.mount(
         <RelayRebuild
@@ -80,6 +80,7 @@ async function mount(extra: { startMode?: 'L2'; onStartClosed?: () => void } = {
             onDone={() => done++}
             startMode={extra.startMode}
             onStartClosed={extra.onStartClosed}
+            disabled={extra.disabled}
         />,
     );
     return () => done;
@@ -145,5 +146,10 @@ describe('Same place (L2)', () => {
         await rig.click(btn('rebuild-same'));
         await rig.click(btn('rebuild-back'));
         expect(closed).toBe(1);
+    });
+
+    it('startMode does not open the sheet while another change runs (the rung is disabled)', async () => {
+        await mount({ startMode: 'L2', disabled: true });
+        expect(btn('rebuild-go')).toBeNull();
     });
 });

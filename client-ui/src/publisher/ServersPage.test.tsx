@@ -44,6 +44,7 @@ const TOT = { currency: 'EUR', all_cents: 1377, all_unknown: 1, not_here_cents: 
 
 function mixed(over: Partial<ServersAccount> = {}): ServersAccount {
     return account({
+        key_id: 'key-acct-1',
         relay_ids: [4],
         servers: [
             row({ id: '10', name: 'daal-family', place: 'here', relay_id: 4, relay_name: 'Family', can_delete: false, created_unix: 1_700_000_000 }),
@@ -298,7 +299,8 @@ describe('delete', () => {
         const m = await mount(api);
         await rig.click(byAttr(serverNode(m.container, '11')!, 'data-button', 'server-delete'));
         await rig.click(btn(body(), 'confirm-yes'));
-        expect(calls.deleteServer).toEqual([['hetzner:acct', '11', 'daal-other-phone', 1_790_000_000, '203.0.113.10']]);
+        // The key that read the page goes too: a key replaced since is refused.
+        expect(calls.deleteServer).toEqual([['hetzner:acct', 'key-acct-1', '11', 'daal-other-phone', 1_790_000_000, '203.0.113.10']]);
         expect(deletes(m.container).every((n) => n.getAttribute('disabled') !== null)).toBe(true);
         expect(serverNode(m.container, '11')!.textContent).toContain(t('pub.account.deleting'));
         finish({ code: 'deleted', swept: [{ kind: 'firewall', id: '9', name: 'daal-relay-11', deleted: true, code: 'deleted' }], primary_ip_left: null, warnings: [] });

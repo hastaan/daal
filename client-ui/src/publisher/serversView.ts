@@ -103,7 +103,8 @@ export interface CurrencyTotal {
 
 /** Totals per currency across the complete accounts. `all`: every
  *  server and leftover; `not_here`: the servers not on this phone.
- *  A currency with nothing known to add is left out. */
+ *  A currency with nothing known to add is left out. Any account left
+ *  out makes every total "At least". */
 export function totalsByCurrency(accounts: ServersAccount[], which: 'all' | 'not_here'): CurrencyTotal[] {
     const by = new Map<string, CurrencyTotal>();
     for (const a of accounts) {
@@ -115,7 +116,14 @@ export function totalsByCurrency(accounts: ServersAccount[], which: 'all' | 'not
         const prev = by.get(cur) ?? { currency: cur, cents: 0, atLeast: false };
         by.set(cur, { currency: cur, cents: prev.cents + cents, atLeast: prev.atLeast || unknown > 0 });
     }
-    return [...by.values()].filter((x) => x.cents > 0).sort((a, b) => a.currency.localeCompare(b.currency));
+    // An account that could not be added up (failed, partly read, an old
+    // helper, a company Daal cannot list) may bill too: every total is
+    // then a floor, never shown as the whole bill.
+    const partial = accounts.some((a) => !accountCounted(a));
+    return [...by.values()]
+        .filter((x) => x.cents > 0)
+        .map((x) => (partial ? { ...x, atLeast: true } : x))
+        .sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
 /** "€9.18/month" or "At least €9.18/month". */

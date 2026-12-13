@@ -57,6 +57,9 @@ export interface ServersApi {
     overview: () => Promise<ServersOverview>;
     deleteServer: (
         accountKey: string,
+        /** The key that read this account (`ServersAccount.key_id`): a key
+         *  replaced since is refused (E_STALE). */
+        keyId: string,
         serverId: string,
         expectName: string,
         expectCreatedUnix: number,
@@ -68,7 +71,7 @@ export interface ServersApi {
 
 export const serversApi: ServersApi = {
     overview: () => Wizard.serversOverview(),
-    deleteServer: (a, id, name, created, ip) => Wizard.serverDelete(a, id, name, created, ip),
+    deleteServer: (a, k, id, name, created, ip) => Wizard.serverDelete(a, k, id, name, created, ip),
     cleanup: (a, items) => Wizard.accountCleanup(a, items),
     seen: (sig) => Wizard.serversReminderSeen(sig),
 };
@@ -87,7 +90,10 @@ export function addonItemLine(
 }
 
 const BODY: React.CSSProperties = { fontSize: 14, color: 'var(--fg)', lineHeight: 1.5 };
-const SUB: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 };
+// unicodeBidi 'plaintext': each line takes its direction from its own
+// text, so an English stand-in in the Persian layout keeps its
+// punctuation where it belongs ("Deleted.", "Reading your servers…").
+const SUB: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, unicodeBidi: 'plaintext' };
 const MONO: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' };
 const RED: React.CSSProperties = { ...SUB, fontSize: 13, color: 'var(--red)' };
 
@@ -170,7 +176,14 @@ export default function ServersPage({
         setResult(null);
         let res: Result;
         try {
-            const rep = await api.deleteServer(acc.account_key, row.id, row.name, row.created_unix, row.public_ip || null);
+            const rep = await api.deleteServer(
+                acc.account_key,
+                acc.key_id ?? '',
+                row.id,
+                row.name,
+                row.created_unix,
+                row.public_ip || null,
+            );
             const lines = [dt(deleteResultKey(rep.code))];
             if (rep.code === 'deleted' && rep.primary_ip_left) lines.push(t('pub.servers.result.ip_left'));
             res = {
@@ -287,7 +300,7 @@ export default function ServersPage({
             {result && (
                 <div data-testid="servers-result" data-good={String(result.good)} style={{ display: 'grid', gap: 4 }}>
                     {result.lines.map((l, i) => (
-                        <div key={i} style={result.good ? BODY : { ...RED, fontSize: 14 }}>
+                        <div key={i} style={result.good ? { ...BODY, unicodeBidi: 'plaintext' } : { ...RED, fontSize: 14 }}>
                             {l}
                         </div>
                     ))}

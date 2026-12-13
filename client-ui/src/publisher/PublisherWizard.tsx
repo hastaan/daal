@@ -503,6 +503,8 @@ export default function PublisherWizard({
     // be read, which is said, never shown as "no servers".
     const [existingServers, setExistingServers] = useState<ServerRow[]>([]);
     const [existingError, setExistingError] = useState(false);
+    /** The currency of the existing servers' prices (the shell's). */
+    const [existingCurrency, setExistingCurrency] = useState('EUR');
     // The hosting company can build on a server it has (Hetzner only).
     const [reuseSupported, setReuseSupported] = useState(true);
     const [useExisting, setUseExisting] = useState<string | null>(null);
@@ -1136,6 +1138,7 @@ export default function PublisherWizard({
             const r = await Wizard.listExistingServers(opId);
             const rows = sortServers(r.servers ?? []);
             setExistingServers(rows);
+            setExistingCurrency(r.currency || 'EUR');
             setReuseSupported(r.reuse_supported !== false);
             setExistingError(false);
             // A pick the new list no longer offers is dropped, never
@@ -2026,7 +2029,7 @@ export default function PublisherWizard({
                                                                 {srv.server_type.toUpperCase()} · {srv.location}
                                                             </bdi>
                                                             {' · '}
-                                                            {priceLine(t, srv.monthly_cents, 'EUR')}
+                                                            {priceLine(t, srv.monthly_cents, existingCurrency)}
                                                         </div>
                                                     </div>
                                                 </button>

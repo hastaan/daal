@@ -10,6 +10,7 @@ import type { DestroyReport, SetupRecovery } from './wizardCommands';
 import { WhatIsThis } from './Disclosure';
 import { AddressLines } from './DestroyAddresses';
 import { OtherServerNote, otherServerId } from './OtherServerNote';
+import { serverKeptReused } from './destroyReport';
 import {
     DESTRUCTIVE,
     buttonKey,
@@ -88,6 +89,11 @@ export function DeleteOutcome({
                 // PA-3: not deleted because another Daal server has this
                 // relay's name; the relay is kept.
                 <OtherServerNote t={t} report={report} />
+            ) : serverKeptReused(report) ? (
+                // Another relay took the server over: it is that relay's.
+                <div style={BODY} data-testid="setup-delete-reused">
+                    {t('pub.relays.destroy.server_reused')}
+                </div>
             ) : (
                 <div style={{ ...BODY, color: report.server_deleted ? 'var(--fg)' : 'var(--red)' }}>
                     {report.server_deleted

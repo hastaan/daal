@@ -62,6 +62,7 @@ import {
     releaseRetryFor,
     releaseStillBills,
     retryRelease as runReleaseRetry,
+    serverKeptReused,
 } from './destroyReport';
 import { CancelSetupSheet } from './SetupRecoveryCard';
 import { deleteMine, keepMine, listDeleteFor } from './listDelete';
@@ -531,7 +532,9 @@ export function RelayDestroySheet({
                     ? askedForServer
                         ? report.server_deleted
                             ? t('pub.relays.destroy.report.ok')
-                            : t('pub.relays.destroy.report.not_deleted')
+                            : serverKeptReused(report) && report.local_removed
+                              ? t('pub.relays.destroy.report.title')
+                              : t('pub.relays.destroy.report.not_deleted')
                         : t('pub.relays.destroy.report.title')
                     : t('pub.relays.destroy.title').replace('{name}', target.name)
             }
@@ -581,7 +584,18 @@ export function RelayDestroySheet({
                     {askedForServer && !report.server_deleted && otherServerId(report) !== '' && (
                         <OtherServerNote t={t} report={report} />
                     )}
-                    {askedForServer && !report.server_deleted && otherServerId(report) === '' && (
+                    {/* Another relay took the server over: it is that
+                        relay's now. Never "delete it at your hosting
+                        company": that would cut the other relay off. */}
+                    {askedForServer && !report.server_deleted && serverKeptReused(report) && (
+                        <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }} data-testid="destroy-server-reused">
+                            {t('pub.relays.destroy.server_reused')}
+                        </div>
+                    )}
+                    {askedForServer &&
+                        !report.server_deleted &&
+                        otherServerId(report) === '' &&
+                        !serverKeptReused(report) && (
                         <div
                             style={{
                                 border: '1px solid var(--red)',
@@ -1118,7 +1132,7 @@ export default function RelayListPage({
             {showReminder && reminder && (
                 <ListRow
                     leading={<Icon name="server" size={20} />}
-                    title={reminderText(dt, reminder)}
+                    title={<span style={{ unicodeBidi: 'plaintext' }}>{reminderText(dt, reminder)}</span>}
                     wrapSubtitle
                     chevron
                     last

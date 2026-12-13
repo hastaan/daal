@@ -1156,6 +1156,11 @@ export interface DestroyReport {
      *  absent when there is none. Details only. */
     other_server_id?: string;
     other_server_name?: string;
+    /** Why the server was kept: 'reused' when another relay took it over
+     *  ("use a server I already own"). It is that relay's now and no
+     *  longer bills for this one; never "delete it at your hosting
+     *  company". "" or absent otherwise. */
+    server_kept_reason?: string;
     /** V019: what became of each add-on (standby address, Cloudflare,
      *  Google channel). One with `keeps_relay` kept the relay, as an
      *  address that still bills does. Absent from an older shell. */
@@ -1488,6 +1493,9 @@ export interface ServerTotals {
  *  keys that open the same account). */
 export interface ServersAccount {
     account_key: string;
+    /** Which key read this account; a delete sends it back. Optional:
+     *  absent from an older shell (its delete then answers E_STALE). */
+    key_id?: string;
     provider: string;
     source: 'accounts_page' | 'relay';
     relay_ids: number[];
@@ -1526,6 +1534,8 @@ export interface ExistingServers {
     /** The hosting company can build a relay on a server it has. */
     reuse_supported: boolean;
     complete: boolean;
+    /** The prices' currency ('EUR' | 'USD'); absent from an older shell. */
+    currency?: string;
     servers: ServerRow[];
 }
 
@@ -2376,6 +2386,7 @@ export const Wizard = {
      *  is still the one the person saw (the shell checks again). */
     serverDelete: (
         account_key: string,
+        key_id: string,
         server_id: string,
         expect_name: string,
         expect_created_unix: number,
@@ -2383,6 +2394,7 @@ export const Wizard = {
     ) =>
         invoke<ServerDeleteReport>('wizard_server_delete', {
             accountKey: account_key,
+            keyId: key_id,
             serverId: server_id,
             expectName: expect_name,
             expectCreatedUnix: expect_created_unix,

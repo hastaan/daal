@@ -86,6 +86,47 @@ describe('the Accounts page row', () => {
         expect(tid(m2.container, 'account-servers-state')).toBeNull();
     });
 
+    it('a read that was not whole (no set) gives no line, even with a count (S5)', async () => {
+        table.wizard_hosting_account_status = () => ({ hetzner: { connected: true, account: true } });
+        const m = await rig.mount(
+            <AccountsPage
+                t={t}
+                onBack={() => {}}
+                backLabel="Relays"
+                onServers={() => {}}
+                reminder={async () => reminder({ show: false, sig: '', count: 1 })}
+            />,
+        );
+        expect(btn(m.container, 'account-servers')).not.toBeNull();
+        expect(tid(m.container, 'account-servers-state')).toBeNull();
+    });
+
+    it('a parent re-render with a new onServers arrow does not ask again', async () => {
+        table.wizard_hosting_account_status = () => ({ hetzner: { connected: true, account: true } });
+        let asked = 0;
+        const ask = async () => {
+            asked++;
+            return reminder();
+        };
+        const { useState } = await import('react');
+        function Parent() {
+            const [n, setN] = useState(0);
+            return (
+                <div>
+                    <button data-button="bump" onClick={() => setN(n + 1)}>
+                        {n}
+                    </button>
+                    <AccountsPage t={t} onBack={() => {}} backLabel="Relays" onServers={() => void n} reminder={ask} />
+                </div>
+            );
+        }
+        const m = await rig.mount(<Parent />);
+        expect(asked).toBe(1);
+        await rig.click(btn(m.container, 'bump'));
+        await rig.click(btn(m.container, 'bump'));
+        expect(asked).toBe(1);
+    });
+
     it('no hosting key: no row, and nothing is read', async () => {
         table.wizard_hosting_account_status = () => ({ hetzner: { connected: false, account: false } });
         let asked = 0;
