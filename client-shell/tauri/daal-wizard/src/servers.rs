@@ -946,11 +946,15 @@ pub fn servers_overview(ctx: &WizardCtx) -> Result<ServersOverview> {
         a.totals = totals(&a.currency, &a.servers, &a.leftovers);
     }
     let not_here_sig = not_here_sig(&accounts);
-    Ok(ServersOverview {
+    let out = ServersOverview {
         accounts,
         checked_at_unix: (ctx.clock)(),
         not_here_sig,
-    })
+    };
+    // The reminder's cache, from the same read. Best effort: a cache
+    // that could not be written is read again next time.
+    let _ = write_check(ctx, &out, out.checked_at_unix);
+    Ok(out)
 }
 
 /// `wizard_list_existing_servers`: every server on this draft's hosting
@@ -1262,6 +1266,9 @@ pub fn server_delete(
     // No word about the server itself: nothing says it is gone, so it
     // still costs money.
     out.code = server_code.unwrap_or_else(|| "delete_failed".into());
+    if matches!(out.code.as_str(), "deleted" | "already_gone") {
+        forget_check(ctx);
+    }
     Ok(out)
 }
 
@@ -1299,6 +1306,183 @@ pub fn discard_empty_draft(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
     }
     crate::commands::cancel_and_cleanup(ctx, operator_id)?;
     Ok(true)
+}
+
+// --------------------------------------------------------------------
+// The reminder on the Publisher page (§5.6)
+// --------------------------------------------------------------------
+
+/// Read again at most this often (seconds).
+pub const CHECK_EVERY: i64 = 86_400;
+
+/// Money in one currency.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CurrencyCents {
+    pub currency: String,
+    pub cents: i64,
+}
+
+/// What one read of the accounts found, as the cache keeps it
+/// (`servers_check.summary_json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CheckSummary {
+    /// Every account was read in full, with a current helper, and there
+    /// is at least one. Nothing else may show the reminder.
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub sig: String,
+    /// Servers not on this phone.
+    #[serde(default)]
+    pub count: u32,
+    /// Their known monthly cost, per currency.
+    #[serde(default)]
+    pub totals: Vec<CurrencyCents>,
+    /// How many of them have a price not (fully) known.
+    #[serde(default)]
+    pub unknown: u32,
+}
+
+/// `wizard_servers_reminder`: the line "N servers not on this phone ·
+/// €X/month" on the Publisher page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ServersReminder {
+    pub show: bool,
+    pub count: u32,
+    pub totals: Vec<CurrencyCents>,
+    /// Some price is unknown: the line shows the count only.
+    pub unknown: u32,
+    /// The set of servers it is about; the Servers page sends it back
+    /// through `servers_reminder_seen`.
+    pub sig: String,
+    pub checked_at_unix: i64,
+}
+
+/// The cache's summary of one overview.
+pub fn summarize_overview(o: &ServersOverview) -> CheckSummary {
+    let ok = !o.accounts.is_empty()
+        && !o.not_here_sig.is_empty()
+        && o
+            .accounts
+            .iter()
+            .all(|a| a.complete && a.servers_listed && a.error_code.is_empty());
+    let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+    let mut count = 0;
+    let mut unknown = 0;
+    for a in &o.accounts {
+        count += a.totals.not_here_count;
+        unknown += a.totals.not_here_unknown;
+        if a.totals.not_here_count > 0 {
+            *totals.entry(a.currency.clone()).or_insert(0) += a.totals.not_here_cents;
+        }
+    }
+    CheckSummary {
+        ok,
+        sig: o.not_here_sig.clone(),
+        count,
+        totals: totals
+            .into_iter()
+            .map(|(currency, cents)| CurrencyCents { currency, cents })
+            .collect(),
+        unknown,
+    }
+}
+
+/// Write the reminder's cache from an overview read at `now`.
+pub fn write_check(ctx: &WizardCtx, o: &ServersOverview, now: i64) -> Result<()> {
+    let json = serde_json::to_string(&summarize_overview(o))
+        .map_err(|e| WizardError::Pricing(format!("servers check: {e}")))?;
+    ctx.db.put_servers_check(now, &json)?;
+    Ok(())
+}
+
+/// The servers or the keys changed (a restore, a hosting key connected
+/// or forgotten, a relay removed or built, a take-over, a server
+/// deleted): the next reminder reads the accounts again. Best effort;
+/// what the person last saw is kept.
+pub fn forget_check(ctx: &WizardCtx) {
+    let _ = ctx.db.forget_servers_check();
+}
+
+/// The reminder as the cache says it.
+fn reminder_from_cache(ctx: &WizardCtx) -> Result<ServersReminder> {
+    let Some((checked_at, json, seen)) = ctx.db.servers_check()? else {
+        return Ok(ServersReminder::default());
+    };
+    let sum: CheckSummary = serde_json::from_str(&json).unwrap_or_default();
+    Ok(ServersReminder {
+        show: sum.ok && sum.count > 0 && !sum.sig.is_empty() && sum.sig != seen,
+        count: sum.count,
+        totals: sum.totals,
+        unknown: sum.unknown,
+        sig: sum.sig,
+        checked_at_unix: checked_at,
+    })
+}
+
+/// A setup or a relay change is running anywhere on this phone.
+fn anything_running(ctx: &WizardCtx) -> Result<bool> {
+    for row in ctx.db.list()? {
+        if provision_journal::is_locked(&provision_journal::journal_path(&ctx.journal_dir, row.id))
+            || crate::relay_lock::held_by_other(ctx, row.id)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `wizard_servers_reminder`. The accounts are read at most once a day
+/// (`force` reads them now); otherwise the cache answers. A locked key
+/// store, or a setup or relay change running, keeps the cache: nothing
+/// asks for an unlock, and nothing reads the accounts in the middle of
+/// a change. No hosting key at all: no reminder, no call.
+///
+/// Shown only when the last read was whole (every account read in full,
+/// a current helper), found at least one server not on this phone, and
+/// that set is not the one the person last saw on the Servers page.
+pub fn servers_reminder(ctx: &WizardCtx, force: bool) -> Result<ServersReminder> {
+    let now = (ctx.clock)();
+    if !force {
+        if let Some((checked_at, _, _)) = ctx.db.servers_check()? {
+            if checked_at > 0 && now - checked_at < CHECK_EVERY && now >= checked_at {
+                return reminder_from_cache(ctx);
+            }
+        }
+    }
+    // A locked key store is never asked: no unlock prompt for a line
+    // on the Publisher page.
+    if !ctx.custody.is_unlocked() {
+        return reminder_from_cache(ctx);
+    }
+    let accounts = match gather_accounts(ctx) {
+        Ok(a) => a,
+        Err(e) if e.to_string().starts_with(crate::commands::E_CUSTODY_LOCKED) => {
+            return reminder_from_cache(ctx)
+        }
+        Err(e) => return Err(e),
+    };
+    if accounts.is_empty() {
+        return Ok(ServersReminder::default());
+    }
+    drop(accounts);
+    if anything_running(ctx)? {
+        return reminder_from_cache(ctx);
+    }
+    servers_overview(ctx)?;
+    reminder_from_cache(ctx)
+}
+
+/// `wizard_servers_reminder_seen`: the Servers page showed a whole
+/// overview with this set of servers. The reminder hides until the set
+/// changes.
+pub fn servers_reminder_seen(ctx: &WizardCtx, sig: &str) -> Result<()> {
+    let sig = sig.trim();
+    if sig.is_empty() {
+        return Ok(());
+    }
+    ctx.db.set_servers_seen(sig)?;
+    Ok(())
 }
 
 #[cfg(test)]

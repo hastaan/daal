@@ -151,6 +151,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "hello_name",
         sql: include_str!("../migrations/V022__hello_name.sql"),
     },
+    Migration {
+        version: 23,
+        name: "servers_check",
+        sql: include_str!("../migrations/V023__servers_check.sql"),
+    },
 ];
 
 /// The highest migration version this build knows. A publisher backup
@@ -2291,6 +2296,55 @@ impl OperatorDb {
         if n == 0 {
             return Err(DbError::NotFound(operator_id));
         }
+        Ok(())
+    }
+
+    /// V023: the Servers reminder's cached check,
+    /// `(checked_at, summary_json, seen_sig)`, or `None`.
+    pub fn servers_check(&self) -> Result<Option<(i64, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT checked_at, summary_json, seen_sig FROM servers_check WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+    }
+
+    /// V023: write a fresh check. What the person last saw is kept.
+    pub fn put_servers_check(&self, checked_at: i64, summary_json: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO servers_check (id, checked_at, summary_json) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at,
+                                           summary_json = excluded.summary_json",
+            params![checked_at, summary_json],
+        )?;
+        Ok(())
+    }
+
+    /// V023: the set of servers the person saw on the Servers page.
+    pub fn set_servers_seen(&self, sig: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO servers_check (id, checked_at, summary_json, seen_sig)
+                 VALUES (1, 0, '{\"ok\":false}', ?1)
+             ON CONFLICT(id) DO UPDATE SET seen_sig = excluded.seen_sig",
+            params![sig],
+        )?;
+        Ok(())
+    }
+
+    /// V023: the cached check is out of date (the servers or the keys
+    /// changed); the next reminder reads the accounts again. What the
+    /// person saw is kept: the reminder still hides for that same set.
+    pub fn forget_servers_check(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE servers_check SET checked_at = 0, summary_json = '{\"ok\":false}' WHERE id = 1",
+            [],
+        )?;
         Ok(())
     }
 
@@ -4454,6 +4508,71 @@ mod tests {
             ..sample_recipient(op, 2)
         })
         .unwrap();
+    }
+
+    /// V023, fresh: one row at most, what the person saw survives a
+    /// new check and a forgotten one.
+    #[test]
+    fn v023_servers_check_is_one_row() {
+        let db = OperatorDb::open_in_memory().unwrap();
+        assert_eq!(db.servers_check().unwrap(), None);
+        db.forget_servers_check().unwrap();
+        assert_eq!(db.servers_check().unwrap(), None);
+        db.put_servers_check(10, r#"{"ok":true,"sig":"a"}"#).unwrap();
+        db.set_servers_seen("a").unwrap();
+        db.put_servers_check(20, r#"{"ok":true,"sig":"b"}"#).unwrap();
+        assert_eq!(
+            db.servers_check().unwrap(),
+            Some((20, r#"{"ok":true,"sig":"b"}"#.to_string(), "a".to_string()))
+        );
+        db.forget_servers_check().unwrap();
+        let (at, json, seen) = db.servers_check().unwrap().unwrap();
+        assert_eq!((at, seen.as_str()), (0, "a"));
+        assert!(json.contains("\"ok\":false"));
+        let second = db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO servers_check (id, checked_at, summary_json) VALUES (2, 0, '{}')",
+                [],
+            )
+        });
+        assert!(second.is_err(), "the CHECK keeps one row");
+    }
+
+    /// V023 on a database written by the build before it: the relays
+    /// stay as they were and the cache starts empty.
+    #[test]
+    fn v023_upgrade_keeps_every_relay_and_starts_with_no_check() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", &"ON").unwrap();
+        let db = OperatorDb {
+            conn: Mutex::new(conn),
+        };
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
+                     name TEXT NOT NULL, applied_at_unix INTEGER NOT NULL)",
+            )
+            .unwrap();
+            for m in MIGRATIONS.iter().filter(|m| m.version < 23) {
+                conn.execute_batch(m.sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_migrations VALUES (?1, ?2, 0)",
+                    params![m.version, m.name],
+                )
+                .unwrap();
+            }
+        }
+        let a = db
+            .insert_pre_provision(r#"{"public_ip":"1.2.3.4"}"#, "ab", "k1", "hetzner", "t1", 1)
+            .unwrap();
+        let before = db.get(a).unwrap();
+        db.run_migrations().unwrap();
+        assert_eq!(format!("{before:?}"), format!("{:?}", db.get(a).unwrap()));
+        assert_eq!(db.servers_check().unwrap(), None);
+        db.put_servers_check(5, "{}").unwrap();
+        assert_eq!(db.servers_check().unwrap().map(|c| c.0), Some(5));
+        assert_eq!(current_schema_version(), 23);
     }
 
     /// V022 on a database written by the build before it: every relay

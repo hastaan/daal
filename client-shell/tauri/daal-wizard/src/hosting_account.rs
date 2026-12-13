@@ -96,6 +96,8 @@ pub fn connect(ctx: &WizardCtx, provider: &str, token: &str) -> Result<HostingAc
         other => other,
     })?;
     custody_put(ctx, &account_alias(provider), token.as_bytes())?;
+    // Another account may be in view now.
+    crate::servers::forget_check(ctx);
     Ok(HostingAccountState {
         connected: true,
         account: true,
@@ -132,6 +134,7 @@ pub fn status(ctx: &WizardCtx) -> Result<BTreeMap<String, HostingAccountState>> 
 pub fn disconnect(ctx: &WizardCtx, provider: &str) -> Result<()> {
     let (provider, _) = known(provider)?;
     let _ = ctx.custody.forget(&account_alias(provider));
+    crate::servers::forget_check(ctx);
     Ok(())
 }
 

@@ -72,6 +72,15 @@ fn server_reused_id(stderr: &str) -> String {
 
 pub type Result<T> = std::result::Result<T, BridgeError>;
 
+/// A mock helper exit, mapped as the real runner maps it.
+fn mock_exit(rc: i32, stderr: String) -> BridgeError {
+    if rc == EXIT_SERVER_REUSED {
+        BridgeError::ServerReused { server_id: server_reused_id(&stderr) }
+    } else {
+        BridgeError::SubprocessFailed { rc, stderr }
+    }
+}
+
 /// `Pricing` mirrors the JSON returned by `daal-deploy pricing`.
 /// Field tags match FRP-4a `provider.Pricing` (Go struct).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4841,6 +4850,14 @@ pub struct MockRunner {
     pub assign_fip_error: Mutex<Option<(i32, String)>>,
     /// Teardown: recorded decommission calls.
     pub decommission_calls: Mutex<Vec<MockDecommissionCall>>,
+    /// `decommission` / `reprovision` exit with (code, stderr), as the
+    /// real runner maps them: exit 8 is `ServerReused`.
+    pub decommission_fail: Mutex<Option<(i32, String)>>,
+    pub reprovision_fail: Mutex<Option<(i32, String)>>,
+    /// The rebuild legs in the order they ran: `reprovision <server_id>`
+    /// (the old server is deleted) and `provision <region>` (a server is
+    /// built).
+    pub rebuild_steps: Mutex<Vec<String>>,
     /// Teardown: optional canned result for `run_decommission`.
     /// `None` means "clean sweep, no warnings".
     pub decommission_result: Mutex<Option<DecommissionResult>>,
@@ -5178,6 +5195,9 @@ impl MockRunner {
             assign_fip_calls: Mutex::new(Vec::new()),
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
+            decommission_fail: Mutex::new(None),
+            reprovision_fail: Mutex::new(None),
+            rebuild_steps: Mutex::new(Vec::new()),
             decommission_result: Mutex::new(None),
             assign_fip_error: Mutex::new(None),
             decommission_error: Mutex::new(None),
@@ -5791,6 +5811,7 @@ impl CliRunner for MockRunner {
         on_progress: &mut dyn FnMut(ProgressEvent),
     ) -> Result<String> {
         *self.provision_calls.lock().unwrap() += 1;
+        self.rebuild_steps.lock().unwrap().push(format!("provision {}", args.region));
         self.provision_journal_paths
             .lock()
             .unwrap()
@@ -6032,6 +6053,15 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(args.token.to_string());
+        if let Some((rc, stderr)) = self.reprovision_fail.lock().unwrap().clone() {
+            return Err(mock_exit(rc, stderr));
+        }
+        let sid = std::fs::read(args.record_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.get("server_id").and_then(|x| x.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        self.rebuild_steps.lock().unwrap().push(format!("reprovision {sid}"));
         self.reprovision_calls
             .lock()
             .unwrap()
@@ -6188,6 +6218,9 @@ impl CliRunner for MockRunner {
             });
         if let Some(stderr) = self.decommission_error.lock().unwrap().clone() {
             return Err(BridgeError::SubprocessFailed { rc: 1, stderr });
+        }
+        if let Some((rc, stderr)) = self.decommission_fail.lock().unwrap().clone() {
+            return Err(mock_exit(rc, stderr));
         }
         if let Some(res) = self.decommission_result.lock().unwrap().clone() {
             return Ok(res);

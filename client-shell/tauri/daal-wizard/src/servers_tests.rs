@@ -1187,3 +1187,236 @@ fn discard_empty_draft_drops_only_a_draft_with_nothing_at_the_hosting_company() 
     assert!(!discard_empty_draft(&f.ctx, a).unwrap());
     assert!(f.ctx.db.get(a).is_ok());
 }
+
+// ---- the reminder (§5.6) -------------------------------------------
+
+/// `fx()` with a clock the test moves.
+fn fx_clock() -> (Fx, Arc<AtomicI64>) {
+    let mut f = fx();
+    let clock = Arc::new(AtomicI64::new(1_800_000_000));
+    let c = clock.clone();
+    f.ctx.clock = Arc::new(move || c.load(Ordering::SeqCst));
+    (f, clock)
+}
+
+fn reads(f: &Fx) -> usize {
+    *f.mock.account_audit_calls.lock().unwrap()
+}
+
+fn two_not_here(f: &Fx) {
+    canned(f, report(vec![srv("555", "198.51.100.50"), srv("556", "198.51.100.51")]));
+}
+
+fn checked_at(f: &Fx) -> Option<i64> {
+    f.ctx.db.servers_check().unwrap().map(|c| c.0)
+}
+
+#[test]
+fn the_reminder_reads_the_accounts_once_a_day_unless_forced() {
+    let (f, clock) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&f);
+    let r = servers_reminder(&f.ctx, false).unwrap();
+    assert!(r.show);
+    assert_eq!((r.count, r.unknown), (2, 0));
+    assert_eq!(r.totals, vec![CurrencyCents { currency: "EUR".into(), cents: 1038 }]);
+    assert!(!r.sig.is_empty());
+    assert_eq!(r.checked_at_unix, 1_800_000_000);
+    assert_eq!(reads(&f), 1);
+    // The cache answers for a day.
+    assert_eq!(servers_reminder(&f.ctx, false).unwrap(), r);
+    clock.fetch_add(CHECK_EVERY - 1, Ordering::SeqCst);
+    assert_eq!(servers_reminder(&f.ctx, false).unwrap(), r);
+    assert_eq!(reads(&f), 1);
+    clock.fetch_add(1, Ordering::SeqCst);
+    assert!(servers_reminder(&f.ctx, false).unwrap().show);
+    assert_eq!(reads(&f), 2);
+    // `force` reads now.
+    servers_reminder(&f.ctx, true).unwrap();
+    assert_eq!(reads(&f), 3);
+    // The Servers page writes the same cache.
+    servers_overview(&f.ctx).unwrap();
+    assert_eq!(reads(&f), 4);
+    assert_eq!(servers_reminder(&f.ctx, false).unwrap().sig, r.sig);
+    assert_eq!(reads(&f), 4);
+}
+
+#[test]
+fn an_unknown_price_counts_without_a_total() {
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let mut s = srv("556", "198.51.100.51");
+    s.monthly_cents = None;
+    s.price_known = false;
+    canned(&f, report(vec![srv("555", "198.51.100.50"), s]));
+    let r = servers_reminder(&f.ctx, false).unwrap();
+    assert!(r.show);
+    assert_eq!((r.count, r.unknown), (2, 1));
+}
+
+#[test]
+fn seen_hides_the_reminder_until_the_set_of_servers_changes() {
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&f);
+    let r = servers_reminder(&f.ctx, false).unwrap();
+    assert!(r.show);
+    servers_reminder_seen(&f.ctx, &r.sig).unwrap();
+    assert!(!servers_reminder(&f.ctx, false).unwrap().show);
+    // Read again, the same set: still hidden.
+    assert!(!servers_reminder(&f.ctx, true).unwrap().show);
+    // An empty signature changes nothing.
+    servers_reminder_seen(&f.ctx, " ").unwrap();
+    assert!(!servers_reminder(&f.ctx, false).unwrap().show);
+    // Another server: shown again.
+    canned(
+        &f,
+        report(vec![srv("555", "198.51.100.50"), srv("556", "198.51.100.51"), srv("557", "198.51.100.52")]),
+    );
+    let r2 = servers_reminder(&f.ctx, true).unwrap();
+    assert!(r2.show && r2.sig != r.sig);
+    assert_eq!(r2.count, 3);
+    // Seen before any read: kept for when the cache is written.
+    let (g, _) = fx_clock();
+    crate::hosting_account::connect(&g.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&g);
+    servers_reminder_seen(&g.ctx, &r.sig).unwrap();
+    assert!(!servers_reminder(&g.ctx, false).unwrap().show);
+    assert_eq!(reads(&g), 1, "the early seen is not taken for a read");
+}
+
+#[test]
+fn no_hosting_key_means_no_reminder_and_no_call() {
+    let (f, _) = fx_clock();
+    let r = servers_reminder(&f.ctx, true).unwrap();
+    assert_eq!(r, ServersReminder::default());
+    assert_eq!(reads(&f), 0);
+}
+
+#[test]
+fn a_locked_key_store_answers_from_the_cache_without_asking() {
+    let (f, clock) = fx_clock();
+    let mut locked = f.ctx.clone();
+    locked.custody = Arc::new(FileCustody::session_passphrase(f._dir.path()).unwrap());
+    // Nothing cached yet: nothing shown, nothing read.
+    assert!(!servers_reminder(&locked, true).unwrap().show);
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&f);
+    let r = servers_reminder(&f.ctx, false).unwrap();
+    clock.fetch_add(2 * CHECK_EVERY, Ordering::SeqCst);
+    assert_eq!(servers_reminder(&locked, true).unwrap(), r);
+    assert_eq!(reads(&f), 1);
+}
+
+#[test]
+fn a_change_running_answers_from_the_cache() {
+    let (f, clock) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let a = live(&f, ACCOUNT_TOKEN);
+    two_not_here(&f);
+    let r = servers_reminder(&f.ctx, true).unwrap();
+    assert_eq!(reads(&f), 1);
+    clock.fetch_add(2 * CHECK_EVERY, Ordering::SeqCst);
+    let ctx2 = f.ctx.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let t = std::thread::spawn(move || {
+        let _g = crate::relay_lock::hold(&ctx2, a);
+        held_tx.send(()).unwrap();
+        done_rx.recv().unwrap();
+    });
+    held_rx.recv().unwrap();
+    let during = servers_reminder(&f.ctx, true).unwrap();
+    done_tx.send(()).unwrap();
+    t.join().unwrap();
+    assert_eq!(during, r);
+    assert_eq!(reads(&f), 1, "nothing read beside a relay change");
+    servers_reminder(&f.ctx, false).unwrap();
+    assert_eq!(reads(&f), 2);
+}
+
+#[test]
+fn an_incomplete_read_never_shows_the_reminder() {
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    let mut r = report(vec![srv("555", "198.51.100.50")]);
+    r.server_list_complete = false;
+    canned(&f, r);
+    assert!(!servers_reminder(&f.ctx, true).unwrap().show);
+    // A helper too old to list servers with prices.
+    let mut r = report(vec![srv("555", "198.51.100.50")]);
+    r.servers_listed = false;
+    canned(&f, r);
+    assert!(!servers_reminder(&f.ctx, true).unwrap().show);
+    // A failed read.
+    *f.mock.account_audit_error.lock().unwrap() = Some((1, "hcloud: 401 unauthorized".into()));
+    assert!(!servers_reminder(&f.ctx, true).unwrap().show);
+    // Everything here: nothing to remind of.
+    *f.mock.account_audit_error.lock().unwrap() = None;
+    canned(&f, report(vec![]));
+    let r = servers_reminder(&f.ctx, true).unwrap();
+    assert!(!r.show);
+    assert_eq!(r.count, 0);
+}
+
+#[test]
+fn the_check_is_forgotten_when_the_servers_or_keys_change() {
+    use crate::cli_bridge::{AccountReclaimReport, ReclaimOutcomeRow};
+    let (f, _) = fx_clock();
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    two_not_here(&f);
+    let fresh = |f: &Fx| {
+        servers_reminder(&f.ctx, true).unwrap();
+        assert_eq!(checked_at(f), Some(1_800_000_000));
+    };
+    // A server deleted from the Servers page.
+    fresh(&f);
+    *f.mock.account_delete_server_result.lock().unwrap() = Some(Ok(AccountReclaimReport {
+        provider: "hetzner".into(),
+        outcomes: vec![ReclaimOutcomeRow {
+            kind: "server".into(),
+            id: "555".into(),
+            deleted: false,
+            code: "kept_changed".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    del(&f, "hetzner:acct", "555", "198.51.100.50").unwrap();
+    assert_eq!(checked_at(&f), Some(1_800_000_000), "nothing deleted, nothing forgotten");
+    *f.mock.account_delete_server_result.lock().unwrap() = Some(Ok(AccountReclaimReport {
+        provider: "hetzner".into(),
+        outcomes: vec![ReclaimOutcomeRow {
+            kind: "server".into(),
+            id: "555".into(),
+            deleted: true,
+            code: "deleted".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    del(&f, "hetzner:acct", "555", "198.51.100.50").unwrap();
+    assert_eq!(checked_at(&f), Some(0));
+    // A relay built.
+    fresh(&f);
+    let a = live(&f, ACCOUNT_TOKEN);
+    assert_eq!(checked_at(&f), Some(0));
+    // A take-over.
+    fresh(&f);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    listed(&f, vec![es("123", "203.0.113.7")]);
+    provision_run_with(&f.ctx, b, "123", Some(a), &mut |_| {}).unwrap();
+    assert_eq!(checked_at(&f), Some(0));
+    // A relay removed.
+    fresh(&f);
+    crate::commands::relay_destroy(&f.ctx, b, false).unwrap();
+    assert_eq!(checked_at(&f), Some(0));
+    // A hosting key forgotten or connected.
+    fresh(&f);
+    crate::hosting_account::disconnect(&f.ctx, "hetzner").unwrap();
+    assert_eq!(checked_at(&f), Some(0));
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    fresh(&f);
+    crate::hosting_account::connect(&f.ctx, "hetzner", ACCOUNT_TOKEN).unwrap();
+    assert_eq!(checked_at(&f), Some(0));
+}

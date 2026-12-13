@@ -1818,6 +1818,38 @@ async fn wizard_server_delete(
     )
 }
 
+/// Server visibility: the Publisher page's "N servers not on this phone"
+/// line. The accounts are read at most once a day unless `force`.
+#[tauri::command]
+async fn wizard_servers_reminder(
+    wstate: State<'_, WizardStateMgr>,
+    force: bool,
+) -> Result<daal_wizard::servers::ServersReminder, String> {
+    cmdlog::result(
+        "wizard_servers_reminder",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::servers_reminder(ctx, force).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility: the Servers page showed this set of servers; the
+/// reminder hides until it changes.
+#[tauri::command]
+async fn wizard_servers_reminder_seen(
+    wstate: State<'_, WizardStateMgr>,
+    sig: String,
+) -> Result<(), String> {
+    cmdlog::result(
+        "wizard_servers_reminder_seen",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::servers_reminder_seen(ctx, &sig).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
 /// "Rebuild <relay>" from the New relay wizard: drop the draft relay
 /// when nothing at the hosting company is its. `true` when it is gone.
 #[tauri::command]
@@ -4922,6 +4954,8 @@ pub fn run() {
             wizard_servers_overview,
             wizard_server_delete,
             wizard_discard_empty_draft,
+            wizard_servers_reminder,
+            wizard_servers_reminder_seen,
             wizard_renew_everyone,
             wizard_refile_people,
             wizard_refile_removals,
