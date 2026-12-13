@@ -36,7 +36,7 @@ import {
     type ProgressEvent,
     type BindResult,
     type ServerTypeOption,
-    type ExistingServer,
+    type ServerRow,
     type DestroyReport,
     type SetupRecovery,
 } from './wizardCommands';
@@ -489,7 +489,7 @@ export default function PublisherWizard({
     // cheapest (the one marked best value) is chosen.
     const serverTypeChosen = useRef(false);
     const [serverOptions, setServerOptions] = useState<ServerTypeOption[]>([]);
-    const [existingServers, setExistingServers] = useState<ExistingServer[]>([]);
+    const [existingServers, setExistingServers] = useState<ServerRow[]>([]);
     const [useExisting, setUseExisting] = useState<string | null>(null);
     const [loadingOptions, setLoadingOptions] = useState(false);
     // Toolbox profile name MUST match a profile shipped with
@@ -1068,9 +1068,14 @@ export default function PublisherWizard({
                 if (live) {
                     const [types, existing] = await Promise.all([
                         Wizard.listServerTypes(operatorId, autoRegion),
-                        Wizard.listExistingServers(operatorId).catch(
-                            () => [] as ExistingServer[],
-                        ),
+                        // Until the labelled list (U3): only what can be
+                        // picked without a choice sheet. The shell still
+                        // refuses a server a relay here uses at Build.
+                        Wizard.listExistingServers(operatorId)
+                            .then((r) =>
+                                r.servers.filter((x) => x.can_pick && x.place !== 'here'),
+                            )
+                            .catch(() => [] as ServerRow[]),
                     ]);
                     const filtered = hideDominated(
                         types
@@ -1813,7 +1818,7 @@ export default function PublisherWizard({
                                                             }}
                                                         >
                                                             {srv.server_type.toUpperCase()}{' '}
-                                                            · {srv.region} ·{' '}
+                                                            · {srv.location} ·{' '}
                                                             {srv.public_ip}
                                                         </div>
                                                     </div>

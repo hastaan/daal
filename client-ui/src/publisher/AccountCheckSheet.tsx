@@ -44,13 +44,8 @@ const SUB: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeig
 // (--muted, never --dim for text) but quieter than the line above it.
 const MONO: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)' };
 
-/** "Hetzner", not the raw token "hetzner". */
-export function providerLabel(t: (k: string) => string, provider: string): string {
-    const k = `pub.danger.rebuild.provider.name.${provider}`;
-    const v = t(k);
-    if (v && v !== k) return v;
-    return provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : provider;
-}
+export { providerLabel } from './serversView';
+import { providerLabel } from './serversView';
 
 function groupTitleKey(g: AccountGroup): string {
     return `pub.account.group.${g}`;

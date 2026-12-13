@@ -118,6 +118,23 @@ export function failureKey(e: unknown): string {
       return "pub.rotate.addresses_full";
     case "E_ADDRESS_STILL_NEEDED":
       return stillNeededKey(raw);
+    // Server visibility (spec §8). Each refused before anything ran.
+    // `_desktop` twins come from the caller's device `t` (useDeviceT).
+    case "E_SERVER_IN_USE_HERE":
+      return "pub.fail.server_in_use";
+    case "E_ON_THIS_PHONE":
+      return "pub.servers.result.claimed";
+    // Its line names the relay: pass `{relay}` in `vars`.
+    case "E_HAS_EXTRAS":
+      return "wiz.pick.fresh.extras";
+    case "E_STALE":
+      return "pub.servers.result.changed";
+    case "E_BUSY":
+      return "pub.servers.result.busy";
+    case "E_UNSUPPORTED":
+      return "pub.servers.result.failed";
+    case "E_SERVER_REUSED":
+      return "pub.fail.server_reused";
     default:
       break;
   }
@@ -450,6 +467,7 @@ export interface FailureParts {
 export function failureParts(
   t: (k: string) => string,
   e: unknown,
+  vars?: Record<string, string>,
 ): FailureParts {
   const raw = rawErrorText(e);
   const code = classifyPublisherError(e);
@@ -475,11 +493,21 @@ export function failureParts(
       fold: [t("pub.relay_keys_changed.more")],
       raw,
     };
-  return { lines: [t(failureKey(e))], fold: [], raw };
+  // A line that names something the error cannot (E_HAS_EXTRAS's
+  // {relay}): the caller passes it.
+  const line = Object.entries(vars ?? {}).reduce(
+    (s, [k, v]) => s.replace(`{${k}}`, isolate(v)),
+    t(failureKey(e)),
+  );
+  return { lines: [line], fold: [], raw };
 }
 
-export function explainFailure(t: (k: string) => string, e: unknown): Failure {
-  const p = failureParts(t, e);
+export function explainFailure(
+  t: (k: string) => string,
+  e: unknown,
+  vars?: Record<string, string>,
+): Failure {
+  const p = failureParts(t, e, vars);
   // A screen that has only one line of text never shows nothing: when
   // every line is a fold line, they are the message.
   if (p.lines.length === 0)

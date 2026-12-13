@@ -18,7 +18,7 @@ import type { Failure } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { dayLabel, fill, providersOf, relayLineName, relayNames } from './backup';
 import { useLocale } from './ui';
-import { providerLabel } from './AccountCheckSheet';
+import { providerLabel } from './serversView';
 
 const BODY: React.CSSProperties = { fontSize: 13, lineHeight: 1.6, color: 'var(--fg)' };
 
