@@ -348,6 +348,11 @@ pub struct LocalClaims {
     pub by_journal_id: HashMap<String, i64>,
     /// A record's `public_ip` and `server_ipv4` -> its row.
     pub by_ip: HashMap<String, i64>,
+    /// The same, only for records that name no `server_id`. Only these
+    /// claim a server that carries no Daal mark (§3.2 rule 5): a record
+    /// that names its own server and a plain server at its old address
+    /// is an address the hosting company recycled.
+    pub by_ip_unnamed: HashMap<String, i64>,
     /// Floating IPs a record or an add-on names.
     pub fips_here: HashSet<String>,
     /// Some row's setup journal is held by a running helper.
@@ -421,6 +426,9 @@ pub fn local_claims(ctx: &WizardCtx, provider: &str, draft_op: Option<i64>) -> R
             let ip = str_at(&rec, &[k]);
             if !ip.is_empty() {
                 c.by_ip.entry(ip.to_string()).or_insert(row.id);
+                if sid.is_empty() {
+                    c.by_ip_unnamed.entry(ip.to_string()).or_insert(row.id);
+                }
             }
         }
         for path in [&["floating_ip_id"][..], &["standby", "floating_ip_id"][..]] {
@@ -526,6 +534,27 @@ pub(crate) fn listed_from_existing(s: ExistingServer) -> ListedServerRow {
     }
 }
 
+/// Whether a record that names ANOTHER server may still claim `s` by
+/// address (§3.2 rule 5): `s` carries a Daal mark (both ownership
+/// labels, a `daal-uses` label, a Daal-derived name), or its IPv4 was
+/// kept on the account from before it. Otherwise the address is one the
+/// hosting company handed on from a deleted server, and says nothing
+/// about whose `s` is. The helper's claim applies the same rule
+/// (`ListedServer.AddressMayClaim`).
+pub(crate) fn address_may_claim(s: &ListedServerRow) -> bool {
+    s.daal_marked || !s.daal_uses.trim().is_empty() || s.derived_name || s.ipv4_kept
+}
+
+/// The name has the shape Daal gives a relay's server
+/// (`daal-<region>-<16 hex>`), like the helper's `looksLikeDerivedRelayName`.
+pub(crate) fn looks_like_derived_name(name: &str) -> bool {
+    if !name.starts_with("daal-") {
+        return false;
+    }
+    let suffix = name.rsplit_once('-').map_or("", |(_, s)| s);
+    suffix.len() == 16 && suffix.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+}
+
 /// §3.2, first match wins. Pure: every fact it needs is passed in.
 ///
 /// With `report.servers_listed == false` (an old helper, servers from
@@ -550,7 +579,14 @@ pub fn classify(
         .map(|s| {
             let id = s.id.trim();
             let ip = s.public_ip.trim();
-            let by_ip = if ip.is_empty() { None } else { claims.by_ip.get(ip).copied() };
+            let by_ip = if ip.is_empty() {
+                None
+            } else if !listed || address_may_claim(s) {
+                // An old helper gives no marks: the address still claims.
+                claims.by_ip.get(ip).copied()
+            } else {
+                claims.by_ip_unnamed.get(ip).copied()
+            };
             // A Go claim, mapped back to a live row through the
             // `--record-file` order.
             let go_claim = s.claim.as_ref().and_then(|c| {
@@ -1072,7 +1108,9 @@ pub(crate) fn derived_server_name(record: &serde_json::Value) -> String {
 
 /// The relay on this phone that uses server `server_id`, if any: by its
 /// record, its setup journal, the address the hosting company lists for
-/// that server, or its name: a server under a relay's derived name is
+/// that server (a record's address claims only when the record names no
+/// server, or the server has a Daal-derived name: §3.2 rule 5), or its
+/// name: a server under a relay's derived name is
 /// that relay's when the relay has no server of its own on the account
 /// (an unfinished setup, a record with no server id, or a record whose
 /// server is gone from the account). The draft itself is never "another
@@ -1099,8 +1137,18 @@ pub(crate) fn server_used_here(
     let Some(srv) = list.iter().find(|s| s.id.trim() == server_id) else {
         return Ok(None);
     };
+    // An address claims for a record that names no server, or when the
+    // server has a Daal-derived name (`list-servers` gives no labels):
+    // a plain server at the old address of a relay's gone server is an
+    // address the hosting company recycled, not that relay's (§3.2
+    // rule 5).
     let ip = srv.public_ip.trim();
-    if let Some(&r) = (!ip.is_empty()).then(|| claims.by_ip.get(ip)).flatten() {
+    let by_ip = if looks_like_derived_name(srv.name.trim()) {
+        &claims.by_ip
+    } else {
+        &claims.by_ip_unnamed
+    };
+    if let Some(&r) = (!ip.is_empty()).then(|| by_ip.get(ip)).flatten() {
         return Ok(Some(r));
     }
     if !provider.eq_ignore_ascii_case("hetzner") || srv.name.trim().is_empty() {
@@ -1222,13 +1270,17 @@ fn held_addresses(ctx: &WizardCtx, rows: &[OperatorRow], provider: &str) -> Resu
 /// 3. no setup and no relay change is running on that company
 ///    (`E_SETUP_RUNNING`, `E_BUSY`);
 /// 4. this phone's records, setup journals and addresses are read again:
-///    a server any of them names is refused with `E_ON_THIS_PHONE`, and
-///    the helper is not run;
+///    a server any of them names by id, or at the address of a record
+///    that names no server (any record, for a Daal-derived name), is
+///    refused with `E_ON_THIS_PHONE`, and the helper is not run;
 /// 5. the helper (`account-delete-server`) re-reads the server, deletes
 ///    it only if it is still the one the person saw (id, name, created
 ///    time to the second, IPv4) and nothing claims it, and reports a
 ///    refusal as a code. Every id and address this phone holds is
-///    passed to it as a claim as well.
+///    passed to it as a claim as well, except the server's own IPv4
+///    when only a record or journal naming another server holds it: the
+///    helper judges that address from the records, with the server's
+///    marks (§3.2 rule 5).
 pub fn server_delete(
     ctx: &WizardCtx,
     account_key: &str,
@@ -1290,9 +1342,18 @@ pub fn server_delete(
     if rows_busy(ctx, &claims) {
         return Err(coded(E_BUSY, "a relay is changing now; nothing was run"));
     }
+    // A record's address claims here when the record names no server,
+    // or the server has a Daal-derived name (the name the person saw; the
+    // helper refuses if it changed). Its labels and whether its address
+    // was kept are the helper's to judge (§3.2 rule 5).
+    let by_ip = if looks_like_derived_name(expect_name) {
+        &claims.by_ip
+    } else {
+        &claims.by_ip_unnamed
+    };
     if claims.by_record_id.contains_key(server_id)
         || claims.by_journal_id.contains_key(server_id)
-        || (!expect_ipv4.is_empty() && claims.by_ip.contains_key(expect_ipv4))
+        || (!expect_ipv4.is_empty() && by_ip.contains_key(expect_ipv4))
     {
         return Err(coded(
             E_ON_THIS_PHONE,
@@ -1308,11 +1369,18 @@ pub fn server_delete(
         .into_iter()
         .collect();
     let rows = ctx.db.list()?;
+    // The server's own IPv4 is not passed when only a record or journal
+    // that names another server holds it: that address may be one the
+    // hosting company recycled (§3.2 rule 5). The helper decides it again
+    // from the records themselves, with the server's marks, as a claim
+    // by address. A record with no server id refused above; an address
+    // this phone keeps is always passed.
     let claim_ips: Vec<String> = claims
         .by_ip
         .keys()
         .cloned()
         .chain(claims.journal_ips.iter().cloned())
+        .filter(|a| a.as_str() != expect_ipv4)
         .chain(held_addresses(ctx, &rows, provider)?)
         .collect::<BTreeSet<_>>()
         .into_iter()

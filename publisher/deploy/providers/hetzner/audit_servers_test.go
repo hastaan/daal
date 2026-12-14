@@ -432,6 +432,106 @@ func TestAuditServers_Claims(t *testing.T) {
 	}
 }
 
+// The 2026-12-14 phone walk: relay RT-FTT's record names server 47,
+// which was deleted at Hetzner; the next day a plain server (61) was
+// rented and Hetzner handed it 47's old IPv4. An address alone is not
+// a claim when the record names a server of its own: 61 is nobody's
+// here. It still is when the record names no server, when the server
+// carries a Daal mark, or when its IPv4 was kept on the account from
+// before it (a primary IPv4 a person moved there).
+func TestAuditServers_ARecycledAddressIsNoClaim(t *testing.T) {
+	plainAt := func(f *fakeClient, pipCreated time.Time) *ServerInfo {
+		s := f.seedListedServer("61", "plain-c", "fsn1", "3.9900", nil)
+		s.PrimaryIPv4ID = "6100"
+		f.primaryIPs = []PrimaryIPInfo{{ID: "6100", Type: "ipv4", AssigneeID: "61", AutoDelete: true, Location: "fsn1", Created: pipCreated}}
+		return s
+	}
+	rtftt := func(serverID string) *provider.OperatorRecord {
+		r := recordFor(pubKeyA, "fsn1", serverID)
+		r.PublicIP = net.ParseIP("5.75.0.61") // the server's old IPv4
+		return r
+	}
+	addressClaim := &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: 0}
+
+	t.Run("a record that names a gone server does not claim a plain server at its address", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		plainAt(f, listCreated)
+		got := listed(t, auditWithServers(t, f, rtftt("47")), "61")
+		if got.Claim != nil || got.IPv4Kept {
+			t.Fatalf("claim = %+v, ipv4_kept = %v; want no claim, a fresh address", got.Claim, got.IPv4Kept)
+		}
+		// Through server_ipv4 the same.
+		r := rtftt("47")
+		r.PublicIP, r.ServerIPv4 = net.ParseIP("198.51.100.4"), net.ParseIP("5.75.0.61")
+		if c := listed(t, auditWithServers(t, f, r), "61").Claim; c != nil {
+			t.Fatalf("server_ipv4 claim = %+v", c)
+		}
+	})
+	t.Run("a record with no server id still claims by address", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		plainAt(f, listCreated)
+		if c := listed(t, auditWithServers(t, f, rtftt("")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
+			t.Fatalf("claim = %+v", c)
+		}
+		// A later record without an id claims, even behind one with an id.
+		other := rtftt("")
+		other.PublisherPubKey = []byte("CCCCCCCCCCCCCCCC")
+		c := listed(t, auditWithServers(t, f, rtftt("47"), other), "61").Claim
+		if !reflect.DeepEqual(c, &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: 1}) {
+			t.Fatalf("claim = %+v", c)
+		}
+	})
+	for name, labels := range map[string]map[string]string{
+		"both ownership labels": ownedLabels(relayB()),
+		"a daal-uses label":     {labelUses: relayB()},
+	} {
+		t.Run("a Daal-marked server at the address is still claimed: "+name, func(t *testing.T) {
+			f := newFake()
+			seedPricing(f)
+			s := plainAt(f, listCreated)
+			s.Labels = labels
+			if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
+				t.Fatalf("claim = %+v", c)
+			}
+		})
+	}
+	t.Run("a Daal-derived name at the address is still claimed", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		s := plainAt(f, listCreated)
+		s.Name = relayB()
+		if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
+			t.Fatalf("claim = %+v", c)
+		}
+	})
+	t.Run("an address kept on the account from before the server is still claimed", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		plainAt(f, listCreated.Add(-30*24*time.Hour))
+		got := listed(t, auditWithServers(t, f, rtftt("47")), "61")
+		if !got.IPv4Kept || !reflect.DeepEqual(got.Claim, addressClaim) {
+			t.Fatalf("ipv4_kept = %v, claim = %+v", got.IPv4Kept, got.Claim)
+		}
+		// Made with the server, a few minutes apart: fresh.
+		f.primaryIPs[0].Created = listCreated.Add(-2 * time.Minute)
+		if got := listed(t, auditWithServers(t, f, rtftt("47")), "61"); got.IPv4Kept || got.Claim != nil {
+			t.Fatalf("ipv4_kept = %v, claim = %+v", got.IPv4Kept, got.Claim)
+		}
+	})
+	t.Run("an unreadable primary-IP list keeps the claim", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		plainAt(f, listCreated)
+		f.failPrimaryIPList = errors.New("503")
+		got := listed(t, auditWithServers(t, f, rtftt("47")), "61")
+		if !got.IPv4Kept || !reflect.DeepEqual(got.Claim, addressClaim) {
+			t.Fatalf("ipv4_kept = %v, claim = %+v", got.IPv4Kept, got.Claim)
+		}
+	})
+}
+
 func TestAuditServers_ProvableFollowsTheSharedTable(t *testing.T) {
 	for _, tc := range provablyDaalCases() {
 		t.Run(tc.name, func(t *testing.T) {

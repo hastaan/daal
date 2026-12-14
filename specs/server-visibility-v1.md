@@ -74,6 +74,7 @@ Constraints:
   - re-reads the server from the provider;
   - compares id, name, created time (to the second) and IPv4 with what the person saw.
 - **S2. "On this phone" comes from local facts first,** in this order: record id, journal id, address, then label against a local derived name. A wrong "on this phone" only ever blocks.
+  - An address is not proof on its own: a hosting company hands a deleted server's IPv4 to the next server anyone rents. The address rule is narrowed in §3.2 rule 5 (2026-12-14).
 - **S3. Conditions for "deletable".** All of these must hold:
   - the server list was read in full;
   - the server is not on this phone;
@@ -108,6 +109,7 @@ Built fresh on every call by `servers::local_claims(ctx, provider, draft_op: Opt
 - **`by_record_id: id -> row_id`.** Source: the record's `server_id`.
 - **`by_journal_id: id -> row_id`.** Sources from `provision_journal::read(row)`: `servers[*].id` (all origins) and `last_begin.existing_server_id`.
 - **`by_ip: ip -> row_id`.** Sources: the record's `public_ip` and `server_ipv4`.
+- **`by_ip_unnamed: ip -> row_id`.** The same, only for records whose `server_id` is empty (older records, setups that never wrote one).
 - **`fips_here: set<floating_ip_id>`.** Sources:
   - the record's `floating_ip_id`;
   - the record's `standby.floating_ip_id`;
@@ -128,13 +130,19 @@ Built fresh on every call by `servers::local_claims(ctx, provider, draft_op: Opt
 | 2 | `by_record_id` hits R (any other status) | `here` (`match_by="id"`) | R | no | yes, through the "here" sheet |
 | 3 | `by_journal_id` hits R, and R is `pre-provision` or its journal is locked | `here_setup` | R | no | no |
 | 4 | `by_journal_id` hits R (provisioned) | `here_spare` | R | no | no |
-| 5 | `public_ip` ∈ `by_ip` → R | `here` (`match_by="address"`), or `here_setup` if R is pre-provision | R | no | "here" sheet, Start fresh hidden |
+| 5 | `public_ip` ∈ `by_ip_unnamed` → R; or `public_ip` ∈ `by_ip` → R and the server **may be R's** (see below) | `here` (`match_by="address"`), or `here_setup` if R is pre-provision | R | no | "here" sheet, Start fresh hidden |
 | 6 | Go `claim.by=="relay"` → R, and (R is pre-provision, or R's record `server_id` is empty) | `here_setup` | R | no | no |
 | 7 | Go `claim.by=="relay"` → R, and R's record names another id | `spare` | R | yes | yes, through the "elsewhere" sheet |
 | 8 | status `deleting` | `deleting` | — | no | no |
 | 9 | `daal_marked` or `daal_uses != ""` or `derived_name` | `daal_elsewhere` | — | yes | yes, through the "elsewhere" sheet |
 | 10 | otherwise | `not_daal` | — | yes | yes, through the "not Daal" sheet |
 | — | old helper (no `--with-servers`), not matched by rules 0-5 | `unknown` | — | no | yes, through the "elsewhere" sheet |
+
+**Rule 5, the address (2026-12-14 phone walk).** Relay RT-FTT's record named server 180429147, deleted at Hetzner the day before. A plain server "plain-c" rented on the same account got its old IPv4. The address alone made plain-c "RT-FTT on this phone": not deletable, its cost on RT-FTT, refused by the wizard. An address therefore claims a server only when it cannot be an address the hosting company recycled:
+- the record names no `server_id` of its own (`by_ip_unnamed`); or
+- the server **may be the record's**: it carries a Daal mark (`daal_marked`, `daal_uses != ""` or `derived_name`), or `ipv4_kept` (its IPv4 was on the account before it: a Hetzner primary IPv4 created more than 10 minutes before the server, which a person moved there, or a Vultr reserved IP; unknown counts as kept).
+
+A record whose own `server_id` is still on the account is matched by rule 2 for that server; a different server at its address is not it, unless it carries a mark. Otherwise the address is ignored and the server goes on to the later rules, so plain-c is `not_daal` and deletable with the usual warning. With an old helper (no marks) the address still claims. The cases the address rule was kept for still claim: records without a server id, a server replaced at the hosting company with its name and labels (PA-3), and a server put on the relay's kept address by hand. The helper's `claim` and `account-delete-server` apply the same rule (`ListedServer.AddressMayClaim`).
 
 **Overrides:**
 - `delete_protected` → `can_delete = false`; the row shows `pub.servers.protected`.
@@ -265,10 +273,11 @@ type AccountServerLister interface {
 - **`daal_marked`:** both `managed-by=daal-deploy` and `daal-relay` are present. `daal_relay` is the label value only when `daal_marked`, else `""`. `daal_uses` is the `daal-uses` label value, or `""`.
 - **`derived_name`:** the name matches the derived shape. Use the existing regexp or helper that `audit.go` uses for `unproven`.
 - **`provable`:** `provablyDaal`.
+- **`ipv4_kept`:** the server's IPv4 was on the account before the server. Hetzner: its primary IPv4 was created more than 10 minutes before the server, or the primary-IP list did not return it. Vultr: its main IP is a reserved IP, or the reserved-IP list could not be read.
 - **`claim`:** computed by `claimsFrom` (hetzner/audit.go ~167; vultr/audit.go ~68) over the `--record-file`s, in this order:
   1. `id`: a record's `server_id` equals the server id.
   2. `relay`: the server's effective relay label (`daal_uses` if non-empty, else `daal_relay`) equals a record's derived name.
-  3. `address`: a record's `public_ip` or `server_ipv4` equals the server's IPv4.
+  3. `address`: a record's `public_ip` or `server_ipv4` equals the server's IPv4, and either that record names no `server_id`, or the server carries a Daal mark (`daal_marked`, `daal_uses`, `derived_name`) or `ipv4_kept` (§3.2 rule 5). Otherwise the address is a recycled one and is no claim.
 
   `record_index` is the 0-based position in the `--record-file` order. `null` when there is no claim.
   - Add a `claims.addresses map[string]int` to `claimsFrom` in both adapters.
@@ -593,7 +602,7 @@ pub struct ExistingServers { pub reuse_supported: bool, pub complete: bool, pub 
 ### 5.3 Commit R2 (continued): guard in `provision_run`
 
 `provision_run(ctx, operator_id, existing_server_id, take_over_from: Option<i64>)` (WZ/commands.rs ~3525; Tauri `wizard_provision_run` gains an optional `takeOverFrom: number | null`). After the existing journal checks and before staging:
-- If `existing_server_id != ""`, build `local_claims(provider, Some(operator_id))`. If `by_record_id`, `by_journal_id` or (through a fresh `run_list_servers` lookup of that id's IPv4) `by_ip` names a row R:
+- If `existing_server_id != ""`, build `local_claims(provider, Some(operator_id))`. If `by_record_id`, `by_journal_id` or (through a fresh `run_list_servers` lookup of that id's IPv4) `by_ip_unnamed` names a row R, or `by_ip` does and the server has a Daal-derived name (`list-servers` gives no labels; §3.2 rule 5):
   - if `take_over_from == Some(R)`, run the take-over (§5.4);
   - otherwise return `E_SERVER_IN_USE_HERE`, with no CLI call.
 - If `take_over_from` is `Some` but no claim names it → `E_STALE`.
@@ -625,10 +634,10 @@ Steps, in order. Each failure returns before anything changes.
 1. `static DELETE_GATE: Mutex<()>` `try_lock` → `E_BUSY`.
 2. `gather_accounts`; no account has `account_key` → `E_STALE`. A provider outside hetzner/vultr → `E_UNSUPPORTED`.
 3. Any row on this provider with a locked journal → `E_SETUP_RUNNING`. Any `relay_lock::held_by_other` → `E_BUSY`.
-4. Fresh `local_claims(provider, None)`: the id ∈ `by_record_id` ∪ `by_journal_id`, or `expect_ipv4` ∈ `by_ip` → `E_ON_THIS_PHONE`. No CLI call.
+4. Fresh `local_claims(provider, None)`: the id ∈ `by_record_id` ∪ `by_journal_id`, or `expect_ipv4` ∈ `by_ip_unnamed`, or `expect_ipv4` ∈ `by_ip` and `expect_name` has the derived shape → `E_ON_THIS_PHONE`. No CLI call.
 5. Stage `records_for_provider`. Pass:
    - `--claim-server-id` for every id in `by_journal_id` and `by_record_id`;
-   - `--claim-ip` for every key of `by_ip` plus every journal server `public_ip`.
+   - `--claim-ip` for every key of `by_ip` plus every journal server `public_ip`, except `expect_ipv4` (a record or journal that names another server: the helper judges that address from the records, with the server's marks, §3.2 rule 5), plus the kept and unreleased addresses (always).
 
    Run `run_account_delete_server`.
 6. Map the outcomes to:

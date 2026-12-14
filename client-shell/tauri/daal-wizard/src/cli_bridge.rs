@@ -592,6 +592,11 @@ pub struct ListedServerRow {
     /// The shared Daal-proven rule (S8) holds.
     #[serde(default)]
     pub provable: bool,
+    /// Its IPv4 was on the account before it (a primary IPv4 a person
+    /// moved there, a Vultr reserved IP), or that could not be read. An
+    /// address match may then still claim it (§3.2 rule 5).
+    #[serde(default)]
+    pub ipv4_kept: bool,
     #[serde(default)]
     pub delete_protected: bool,
     #[serde(default)]

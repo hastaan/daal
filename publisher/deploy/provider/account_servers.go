@@ -30,6 +30,15 @@ type ServerClaim struct {
 	// server's effective relay label is a record's derived name) or
 	// "address" (a record's public_ip or server_ipv4 is this server's
 	// IPv4). The first that matches wins, in that order.
+	//
+	// An address is not proof on its own: a hosting company hands a
+	// deleted server's IPv4 to the next server anyone rents. So an
+	// address claims a server only when the record names no server id
+	// of its own (an older record, a setup that never wrote one), or
+	// when the server could be the record's (AddressMayClaim): it
+	// carries a Daal mark, or its IPv4 was on the account before it.
+	// A record that names another server and an unmarked server at its
+	// old address is a recycled address, not a claim (2026-12-14).
 	By string `json:"by"`
 	// RecordIndex is the 0-based position of the claiming record in
 	// --record-file order.
@@ -80,6 +89,11 @@ type ListedServer struct {
 	DerivedName bool `json:"derived_name"`
 	// Provable: the adapter's provablyDaal rule holds.
 	Provable bool `json:"provable"`
+	// IPv4Kept: the server's IPv4 was on the account before the server
+	// (Hetzner: its primary IPv4 is well older than the server, so a
+	// person moved it there; Vultr: it is a reserved IP), or whether it
+	// was could not be read. Such an address may still be a relay's.
+	IPv4Kept bool `json:"ipv4_kept"`
 
 	DeleteProtected  bool `json:"delete_protected"`
 	RebuildProtected bool `json:"rebuild_protected"`
@@ -114,6 +128,17 @@ type ListedServer struct {
 	// AuditVerdict is this server's verdict in Resources when the audit
 	// lists it, else "".
 	AuditVerdict string `json:"audit_verdict"`
+}
+
+// AddressMayClaim says whether a record that names ANOTHER server may
+// still claim this one by address: it carries a Daal mark (both
+// ownership labels, a daal-uses label, or a Daal-derived name), or its
+// IPv4 was kept on the account from before it. Otherwise the address is
+// one the hosting company recycled and says nothing about whose the
+// server is. A record that names no server id claims by address always.
+// The app's classify (servers.rs) applies the same rule.
+func (s *ListedServer) AddressMayClaim() bool {
+	return s.DaalMarked || s.DaalUses != "" || s.DerivedName || s.IPv4Kept
 }
 
 // Leftover kinds.

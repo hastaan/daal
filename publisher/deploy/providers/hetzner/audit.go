@@ -214,18 +214,23 @@ type recordClaims struct {
 	// serverIDIndex and addresses feed the server list's claim: the
 	// argv position of the first record naming a server id, and of the
 	// first record whose public_ip or server_ipv4 is an address.
-	serverIDIndex map[string]int
-	addresses     map[string]int
+	// unnamedAddresses is addresses for records that name no server id:
+	// only those claim a server that carries no Daal mark (see
+	// provider.ServerClaim).
+	serverIDIndex    map[string]int
+	addresses        map[string]int
+	unnamedAddresses map[string]int
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 	c := recordClaims{
-		relays:        map[string]*provider.OperatorRecord{},
-		relayIndex:    map[string]int{},
-		serverIDs:     map[string]string{},
-		floatingIPs:   map[string]string{},
-		serverIDIndex: map[string]int{},
-		addresses:     map[string]int{},
+		relays:           map[string]*provider.OperatorRecord{},
+		relayIndex:       map[string]int{},
+		serverIDs:        map[string]string{},
+		floatingIPs:      map[string]string{},
+		serverIDIndex:    map[string]int{},
+		addresses:        map[string]int{},
+		unnamedAddresses: map[string]int{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -248,6 +253,9 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 			if a := ipv4String(ip); a != "" {
 				if _, seen := c.addresses[a]; !seen {
 					c.addresses[a] = i
+				}
+				if _, seen := c.unnamedAddresses[a]; !seen && rec.ServerID == "" {
+					c.unnamedAddresses[a] = i
 				}
 			}
 		}

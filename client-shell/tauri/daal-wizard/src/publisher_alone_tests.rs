@@ -1512,7 +1512,10 @@ fn a_new_relay_sees_every_server_with_its_place() {
         servers_listed: true,
         servers: vec![
             srv("123", "203.0.113.7"),
-            srv("999", "203.0.113.7"), // same address under another id: still the live relay's
+            // Same address under another id, with a Daal mark: may still
+            // be the live relay's. (Without a mark it would be an address
+            // the hosting company recycled: no claim, §3.2 rule 5.)
+            ListedServerRow { derived_name: true, ..srv("999", "203.0.113.7") },
             srv("555", "198.51.100.50"),
         ],
         ..Default::default()

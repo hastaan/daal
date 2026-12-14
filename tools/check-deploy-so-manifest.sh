@@ -148,9 +148,16 @@ fi
 # verb but built before these refuses every "Second server for <relay>"
 # delete as claimed, or would delete a relay's only server, with the
 # same verbs and the same markers above.
+# Recycled-address marker (2026-12-14 phone walk): the server list's
+# ipv4_kept field, from the helper whose claim by address ignores an
+# IPv4 the hosting company handed on from a deleted server. The app no
+# longer refuses that server itself and leaves the address to the
+# helper; an older helper still claims it by address, so a plain server
+# at a relay's old address would read as that relay's and never delete.
 MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name with-servers servers_listed daal-uses
     "your record for %s names server %s, which is no longer on the account"
-    "refused: this device still holds this address")
+    "refused: this device still holds this address"
+    ipv4_kept)
 for m in "${MARKERS[@]}"; do
     if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider publisher/deploy/providers; then
         echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2

@@ -263,6 +263,33 @@ func TestDeleteServer_UnmarkedGoesAlone(t *testing.T) {
 	}
 }
 
+// A plain server at the old address of a relay's deleted server (an
+// IPv4 Hetzner recycled) is not the relay's: it goes like any other
+// unmarked server. A Daal-marked one at that address is refused.
+func TestDeleteServer_ARecycledAddressDoesNotProtectAPlainServer(t *testing.T) {
+	rtftt := func() *provider.OperatorRecord {
+		r := recordFor(pubKeyA, "fsn1", "47") // server 47 is gone
+		r.PublicIP = net.ParseIP("5.75.0.10")
+		return r
+	}
+	t.Run("plain", func(t *testing.T) {
+		f := newFake()
+		s := f.seedPlainServer("10")
+		rep := deleteServer(t, f, pickFor(s), rtftt())
+		if o := outcomeFor(t, rep, provider.KindServer, "10"); !o.Deleted || o.Code != provider.ReclaimDeleted {
+			t.Fatalf("server outcome = %+v", o)
+		}
+		if f.serverDeleteCalls != 1 {
+			t.Fatalf("server deletes = %d", f.serverDeleteCalls)
+		}
+	})
+	t.Run("Daal-marked", func(t *testing.T) {
+		f := newFake()
+		s := f.seedListedServer("10", "web-10", "fsn1", "4.5100", ownedLabels(relayB()))
+		wantKept(t, f, deleteServer(t, f, pickFor(s), rtftt()), "10", provider.ReclaimKeptClaimed)
+	})
+}
+
 func TestDeleteServer_UnmarkedKeepsASharedFirewall(t *testing.T) {
 	f := newFake()
 	s := f.seedPlainServer("10")

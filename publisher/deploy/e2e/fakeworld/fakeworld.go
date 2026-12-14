@@ -1205,6 +1205,42 @@ func (w *World) ReplaceInConsole(id int64) (int64, error) {
 	if !ok {
 		return 0, errors.New("no such server")
 	}
+	w.dropServerLocked(id)
+	nid := w.id()
+	s.ID = nid
+	s.PublicNet.IPv4.ID = nid
+	w.servers[nid] = s
+	w.created++
+	return nid, nil
+}
+
+// RecycleAddress is server id deleted at the hosting company, then a
+// plain server someone rents that Hetzner hands the same IPv4 (the
+// 2026-12-14 phone walk): named name, no labels, made now, with a fresh
+// primary IPv4 at that address. Returns the new server's id.
+func (w *World) RecycleAddress(id int64, name string) (int64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s, ok := w.servers[id]
+	if !ok {
+		return 0, errors.New("no such server")
+	}
+	w.dropServerLocked(id)
+	nid := w.id()
+	n := &server{box: s.box, Server: s.Server}
+	n.ID, n.Name = nid, name
+	n.Labels = map[string]string{}
+	n.Created = time.Now().UTC().Add(time.Second)
+	n.PublicNet.IPv4.ID = nid
+	n.PublicNet.FloatingIPs = []int64{}
+	w.servers[nid] = n
+	w.created++
+	return nid, nil
+}
+
+// dropServerLocked takes server id off the account, out of every
+// firewall and off every floating IP. w.mu is held.
+func (w *World) dropServerLocked(id int64) {
 	delete(w.servers, id)
 	for _, fw := range w.fws {
 		kept := fw.AppliedTo[:0]
@@ -1220,12 +1256,6 @@ func (w *World) ReplaceInConsole(id int64) (int64, error) {
 			f.Server = nil
 		}
 	}
-	nid := w.id()
-	s.ID = nid
-	s.PublicNet.IPv4.ID = nid
-	w.servers[nid] = s
-	w.created++
-	return nid, nil
 }
 
 // ReserveAddress puts a floating IP in the account with these labels,
@@ -1326,6 +1356,14 @@ func (w *World) controlHandler() http.Handler {
 	})
 	m.HandleFunc("POST /servers/{id}/replace-in-console", func(rw http.ResponseWriter, r *http.Request) {
 		nid, err := w.ReplaceInConsole(pathID(r))
+		if err != nil {
+			http.Error(rw, err.Error(), 400)
+			return
+		}
+		writeJSON(rw, 200, map[string]int64{"id": nid})
+	})
+	m.HandleFunc("POST /servers/{id}/recycle-address", func(rw http.ResponseWriter, r *http.Request) {
+		nid, err := w.RecycleAddress(pathID(r), r.URL.Query().Get("name"))
 		if err != nil {
 			http.Error(rw, err.Error(), 400)
 			return

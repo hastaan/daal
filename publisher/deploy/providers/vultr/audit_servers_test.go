@@ -186,6 +186,58 @@ func TestAuditServersVultr_ClaimsAndOneInstanceRead(t *testing.T) {
 	}
 }
 
+// A record that names its own (gone) instance does not claim a plain
+// instance at its old address: Vultr recycled the IPv4. A Daal-derived
+// label, or a main IP that is a reserved IP, keeps the claim.
+func TestAuditServersVultr_ARecycledAddressIsNoClaim(t *testing.T) {
+	f := newFakeVultr(t)
+	p := f.provider(t)
+	other := seedInstance(f, "inst-9", "web-9", nil)
+	named := &provider.OperatorRecord{Provider: "vultr", ServerID: "inst-gone", PublicIP: net.ParseIP(other.MainIP)}
+	a, err := p.AuditAccountWithServers(context.Background(), []*provider.OperatorRecord{named})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := vultrListed(t, a, "inst-9").Claim; c != nil {
+		t.Errorf("recycled address claim = %+v, want none", c)
+	}
+	// A Daal-derived label at that address is still claimed.
+	f.mu.Lock()
+	f.instances["inst-9"].Label = "daal-ewr-0011223344556677"
+	f.mu.Unlock()
+	a, err = p.AuditAccountWithServers(context.Background(), []*provider.OperatorRecord{named})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := vultrListed(t, a, "inst-9").Claim; c == nil || c.By != provider.ClaimByAddress {
+		t.Errorf("marked instance at the address: claim = %+v", c)
+	}
+	// A main IP that is a reserved IP was kept on the account: claimed.
+	f.mu.Lock()
+	f.instances["inst-9"].Label = "web-9"
+	f.rips["rip-9"] = &wireReservedIP{ID: "rip-9", Region: testRegion, IPType: "v4", Subnet: other.MainIP, SubnetSize: 32, InstanceID: "inst-9"}
+	f.mu.Unlock()
+	a, err = p.AuditAccountWithServers(context.Background(), []*provider.OperatorRecord{named})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := vultrListed(t, a, "inst-9"); !got.IPv4Kept || got.Claim == nil || got.Claim.By != provider.ClaimByAddress {
+		t.Errorf("reserved main ip: ipv4_kept = %v, claim = %+v", got.IPv4Kept, got.Claim)
+	}
+	f.mu.Lock()
+	delete(f.rips, "rip-9")
+	f.mu.Unlock()
+
+	// A record with no instance id still claims by address.
+	a, err = p.AuditAccountWithServers(context.Background(), []*provider.OperatorRecord{{Provider: "vultr", PublicIP: net.ParseIP(other.MainIP)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := vultrListed(t, a, "inst-9").Claim; c == nil || c.By != provider.ClaimByAddress {
+		t.Errorf("record without an id: claim = %+v", c)
+	}
+}
+
 func TestAuditServersVultr_ProvableFollowsTheSharedTable(t *testing.T) {
 	for _, tc := range provablyDaalCases() {
 		t.Run(tc.name, func(t *testing.T) {
