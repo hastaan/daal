@@ -1138,6 +1138,10 @@ export interface RotateExecuteOutput {
  */
 export interface DestroyReport {
     server_deleted: boolean;
+    /** With `server_deleted`: the server was gone before this delete
+     *  (removed at the hosting company, or by an earlier try), so
+     *  nothing was deleted now. Absent from an older shell or helper. */
+    server_already_gone?: boolean;
     ssh_key_deleted: boolean;
     firewall_deleted: boolean;
     local_removed: boolean;

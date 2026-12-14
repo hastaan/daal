@@ -1203,8 +1203,11 @@ export default function PublisherRecipientsPage({
             name: title,
             // F20: a reserved address is never printed as the server.
             ...(operator ? destroyAddressesOf(operator) : { where: '', reserved: [] }),
+            // The page says "The server is gone.": the sheet does not
+            // say it keeps running (walk 2026-12-14).
+            serverGone: health?.server === 'missing',
         }),
-        [operator, operatorId, title],
+        [health?.server, operator, operatorId, title],
     );
 
     // ---- render --------------------------------------------------------

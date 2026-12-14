@@ -244,6 +244,10 @@ export interface DestroyTarget {
      *  (the one the relay runs on after a switch, kept old ones). Never
      *  printed as "Server". Absent: none known. */
     reserved?: string[];
+    /** The relay's page already says "The server is gone." (its last
+     *  check found no server at the hosting company). "Remove from Daal
+     *  only" then says nothing about a server that keeps running. */
+    serverGone?: boolean;
 }
 
 /** F20: the server and the reserved addresses of a relay, apart. With a
@@ -266,11 +270,12 @@ export function destroyAddressesOf(
     return { where, reserved };
 }
 
-export function destroyTarget(op: OperatorSummary): DestroyTarget {
+export function destroyTarget(op: OperatorSummary, health?: RelayHealth | null): DestroyTarget {
     return {
         operatorId: op.id,
         name: relayTitle(op),
         ...destroyAddressesOf(op),
+        serverGone: health?.server === 'missing',
     };
 }
 
@@ -468,6 +473,10 @@ export function RelayDestroySheet({
 
     const addr = target.where;
     const reserved = target.reserved ?? [];
+    // The relay's page knows the server is gone: no "keeps running", no
+    // server address to write down (walk 2026-12-14). A reserved address
+    // still bills, so it stays.
+    const gone = target.serverGone === true;
 
     const run = useCallback(async () => {
         if (!choice) return;
@@ -513,6 +522,12 @@ export function RelayDestroySheet({
             <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
         </div>
     );
+    const reservedOnlyLine =
+        reserved.length > 0 ? (
+            <div style={{ display: 'grid', gap: 2 }}>
+                <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
+            </div>
+        ) : null;
 
     const confirmLabel = busy
         ? askedForServer
@@ -531,7 +546,9 @@ export function RelayDestroySheet({
                 report
                     ? askedForServer
                         ? report.server_deleted
-                            ? t('pub.relays.destroy.report.ok')
+                            ? report.server_already_gone
+                                ? t('pub.relays.destroy.report.gone')
+                                : t('pub.relays.destroy.report.ok')
                             : serverKeptReused(report) && report.local_removed
                               ? t('pub.relays.destroy.report.title')
                               : t('pub.relays.destroy.report.not_deleted')
@@ -637,9 +654,13 @@ export function RelayDestroySheet({
                                     lineHeight: 1.55,
                                 }}
                             >
-                                {t('pub.relays.destroy.report.local_only')}
+                                {/* A server known gone does not cost money:
+                                    only a reserved address still does. */}
+                                {gone
+                                    ? t('pub.relays.destroy.local.line_gone')
+                                    : t('pub.relays.destroy.report.local_only')}
                             </div>
-                            {addressLine}
+                            {gone ? reservedOnlyLine : addressLine}
                         </div>
                     )}
                     {!report.local_removed && (
@@ -677,7 +698,9 @@ export function RelayDestroySheet({
                         <div>
                             <ReportRow
                                 label={t('pub.relays.destroy.report.server')}
-                                {...resourceRow(report.server_deleted)}
+                                {...(askedForServer && report.server_deleted && report.server_already_gone
+                                    ? { state: 'yes' as const, value: t('pub.account.out.already_gone') }
+                                    : resourceRow(report.server_deleted))}
                             />
                             <ReportRow
                                 label={t('pub.relays.destroy.report.ssh_key')}
@@ -734,7 +757,7 @@ export function RelayDestroySheet({
                         disabled={busy}
                         onSelect={() => setChoice('local')}
                         title={t('pub.relays.destroy.local.title')}
-                        line={t('pub.relays.destroy.local.line')}
+                        line={t(gone ? 'pub.relays.destroy.local.line_gone' : 'pub.relays.destroy.local.line')}
                         extra={
                             // The address of the server that keeps running,
                             // in view before any choice (as before CALM-TEXT).
@@ -742,7 +765,17 @@ export function RelayDestroySheet({
                             // belongs to the option not chosen, and the
                             // address is still on the relay page (lead
                             // ruling B, OE-06).
-                            failure && askedForServer ? undefined : (
+                            failure && askedForServer ? undefined : gone ? (
+                                // Gone: only a reserved address still bills.
+                                reserved.length > 0 ? (
+                                    <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
+                                        <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
+                                        <span style={{ fontSize: 13, color: 'var(--amber)' }} data-testid="destroy-write-down">
+                                            {t(writeDownKey('', reserved))}
+                                        </span>
+                                    </span>
+                                ) : undefined
+                            ) : (
                                 <span style={{ display: 'grid', gap: 2, marginTop: 8 }}>
                                     <ServerAddress t={t} addr={addr} />
                                     <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
@@ -927,10 +960,10 @@ export default function RelayListPage({
     const startDelete = useCallback(
         async (op: OperatorSummary) => {
             const plan = await listDeleteFor(op, (id) => Wizard.setupRecovery(id));
-            if (plan.kind === 'destroy') setDestroying(destroyTarget(op));
+            if (plan.kind === 'destroy') setDestroying(destroyTarget(op, health[op.id]));
             else setListCancel({ op, rec: plan.rec, busy: false, outcome: null, error: null });
         },
-        [],
+        [health],
     );
 
     const listCancelRun = useCallback(
@@ -943,7 +976,7 @@ export default function RelayListPage({
                     const plan = await listDeleteFor(cur.op, (id) => Wizard.setupRecovery(id));
                     if (plan.kind === 'destroy') {
                         setListCancel(null);
-                        setDestroying(destroyTarget(cur.op));
+                        setDestroying(destroyTarget(cur.op, health[cur.op.id]));
                     } else {
                         setListCancel({ ...cur, rec: plan.rec, busy: false });
                     }
@@ -963,7 +996,7 @@ export default function RelayListPage({
                 setListCancel({ ...cur, busy: false, error: explainFailure(t, e) });
             }
         },
-        [action.report, listCancel, reload, reloadBackup, t],
+        [action.report, health, listCancel, reload, reloadBackup, t],
     );
     useEffect(() => {
         if (healthStarted || loading) return;

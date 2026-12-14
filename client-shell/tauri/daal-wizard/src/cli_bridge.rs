@@ -2364,6 +2364,12 @@ pub struct DecommissionArgs<'a> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct DecommissionResult {
     pub server_deleted: bool,
+    /// With `server_deleted`: the server was not on the account when the
+    /// helper looked, so nothing was deleted now (phone walk 2026-12-14:
+    /// "Server deleted" for a server removed in the console). False from
+    /// an older helper, which cannot tell.
+    #[serde(default)]
+    pub server_already_gone: bool,
     pub ssh_key_deleted: bool,
     pub firewall_deleted: bool,
     #[serde(default, deserialize_with = "null_default")]
