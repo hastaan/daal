@@ -154,10 +154,17 @@ fi
 # longer refuses that server itself and leaves the address to the
 # helper; an older helper still claims it by address, so a plain server
 # at a relay's old address would read as that relay's and never delete.
+# Server-visibility walk markers (2026-12-14): decommission's
+# server_already_gone (an older helper reports a server removed in the
+# console as "deleted"), and reprovision's note when the old server's
+# firewall could not go with it (an older helper leaves every rebuilt
+# relay's daal-relay-<old id> firewall on the account).
 MARKERS=(tag_tried keep-fip-id hello-name E_HELLO_NAME_INVALID site_name with-servers servers_listed daal-uses
     "your record for %s names server %s, which is no longer on the account"
     "refused: this device still holds this address"
-    ipv4_kept)
+    ipv4_kept
+    server_already_gone
+    "reprovision: could not delete the old server's firewall")
 for m in "${MARKERS[@]}"; do
     if ! grep -rqF --include='*.go' --exclude='*_test.go' -- "\"$m" publisher/deploy/cli publisher/deploy/freshness publisher/deploy/provider publisher/deploy/providers; then
         echo "[check-deploy-so-manifest] FATAL: marker $m is no longer in publisher/deploy; fix MARKERS in this script" >&2

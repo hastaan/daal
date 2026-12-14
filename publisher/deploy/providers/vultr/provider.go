@@ -486,6 +486,9 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 		// the firewall group and an orphaned key may still exist, and
 		// the orphaned key is the exact thing that blocks a retry.
 		rep.ServerDeleted = true
+		// The record named an instance and it is not there: it was gone
+		// before this teardown (the app says "already gone").
+		rep.ServerAlreadyGone = rec.ServerID != ""
 	case relay != "" && !ownsInstance(inst, relay):
 		rep.Warnf("instance %s carries the label %q but not this relay's ownership tags (%s, %s%s) — refusing to delete a machine daal-deploy did not create",
 			inst.ID, inst.Label, tagManagedBy, tagRelayPrefix, relay)
