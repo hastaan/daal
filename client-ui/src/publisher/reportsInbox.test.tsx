@@ -551,6 +551,67 @@ describe("a person's Test phone switch", () => {
         expect(tid(m.container, 'tester-saving')).toBeNull();
     });
 
+    it('while this person\'s file is being made the switch waits and says so; it sends nothing (review of 9be3e78c)', async () => {
+        shell({ inbox: true });
+        table.wizard_fieldtest_tester_set = () => {
+            throw new Error('the switch must not reach the shell while the file is made');
+        };
+        const m = await mount(person(), 'remake:3');
+        const sw = () => tid(m.container, 'tester-switch');
+        expect(sw()?.getAttribute('data-busy')).toBe('1');
+        expect(sw()?.getAttribute('aria-busy')).toBe('true');
+        expect(tid(m.container, 'tester-making')?.textContent).toBe(t('pub.recipients.rotating'));
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(calls.filter((c) => c.cmd === 'wizard_fieldtest_tester_set')).toHaveLength(0);
+        expect(btn(m.container, 'tester-toggle')?.getAttribute('aria-checked')).toBe('false');
+        // Someone else's file: the switch is free.
+        const other = await mount(person(), 'remake:4');
+        expect(tid(other.container, 'tester-making')).toBeNull();
+        expect(tid(other.container, 'tester-switch')?.getAttribute('data-busy')).toBeNull();
+    });
+
+    it('while the switch is saving, nothing makes this person a file (review of 9be3e78c)', async () => {
+        shell({ inbox: true });
+        let answer: (v: unknown) => void = () => {};
+        table.wizard_fieldtest_tester_set = () =>
+            new Promise((res) => {
+                answer = () =>
+                    res({
+                        operator_id: 7,
+                        recipient: FP,
+                        on: true,
+                        until: '2027-02-11',
+                        needs_new_file: true,
+                        revoke_sent: false,
+                        refresh_note_published: false,
+                    });
+            });
+        const remade: number[] = [];
+        const m = await rig.mount(
+            <PeopleSection
+                t={t}
+                action={{ busy: null, outcome: null }}
+                loading={false}
+                people={joinPeople([person({ sbpx_path: '' })], [])}
+                onAdd={() => {}}
+                onSend={() => {}}
+                onRemake={(r) => remade.push(r.id)}
+                onReplace={(r) => remade.push(r.id)}
+                onRemoveAccess={() => {}}
+                onRemoveFromList={() => {}}
+            />,
+        );
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).toBeNull();
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-busy')).toBe('1');
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).not.toBeNull();
+        await rig.click(btn(m.container, 'person-remake'));
+        expect(remade).toEqual([]);
+        answer(null);
+        await rig.settle(4);
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).toBeNull();
+    });
+
     it('each refusal of the switch says what it is', async () => {
         shell({ inbox: true });
         const m = await mount();
