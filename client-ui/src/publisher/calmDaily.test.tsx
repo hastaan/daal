@@ -398,6 +398,22 @@ describe('remove a relay whose server is gone (walk 2026-12-14)', () => {
         expect(shown).toContain('198.51.100.7');
         expect(shown).toContain(en('pub.relays.destroy.write_down'));
         expect(shown).not.toContain('203.0.113.24');
+        // Chosen and confirmed: the result still says the address costs
+        // money, and to write it down (review of fd4dee41).
+        answer.fn = (cmd) =>
+            cmd === 'wizard_relay_destroy'
+                ? Promise.resolve({ server_deleted: false, ssh_key_deleted: false, firewall_deleted: false, local_removed: true, warnings: [] })
+                : new Promise(() => {});
+        await rig.click(btn('destroy-local'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const after = visible(body());
+        expect(after).toContain(en('pub.relays.destroy.report.title'));
+        expect(after).toContain(en('pub.relays.destroy.local.line_gone'));
+        expect(after).toContain(en('pub.relays.destroy.addr.release_failed').replace('{ip}', '198.51.100.7'));
+        expect(after).toContain(en('pub.relays.destroy.write_down'));
+        expect(after).not.toContain(en('pub.relays.destroy.report.local_only'));
+        expect(after).not.toContain('203.0.113.24');
     });
 
     it('a server not known gone still says it keeps running', async () => {

@@ -522,10 +522,17 @@ export function RelayDestroySheet({
             <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
         </div>
     );
+    /** The server is gone; a reserved address kept with the relay still
+     *  bills, and after "Remove from Daal only" this is the last place
+     *  that names it: it says so, and to write it down (review of
+     *  fd4dee41). */
     const reservedOnlyLine =
         reserved.length > 0 ? (
             <div style={{ display: 'grid', gap: 2 }}>
-                <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.reserved" />
+                <ReservedLine t={t} ips={reserved} keyName="pub.relays.destroy.addr.release_failed" />
+                <span style={{ fontSize: 13, color: 'var(--amber)' }} data-testid="destroy-write-down">
+                    {t(writeDownKey('', reserved))}
+                </span>
             </div>
         ) : null;
 
