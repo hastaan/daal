@@ -525,9 +525,11 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 	prober := c.sideProber()
 	cds := [2]autoCandidate{a, b}
 	var bodies [2][]byte
+	var gens [2]uint64
 	refused := false
 	for i, cd := range cds {
 		v := cd.variant
+		gens[i] = c.profiles.current(cd.routeID)
 		_, body, err := c.prepareRouteVariant(cd.routeID, false, false, &v)
 		if err != nil {
 			// A cooldown tripped since the listing (the family's, by an
@@ -550,6 +552,9 @@ func (p *autoPass) race(a, b autoCandidate, index int) (requeue []autoCandidate)
 			}
 		}
 		return requeue
+	}
+	for i, cd := range cds {
+		c.profiles.dialled(cd.routeID, gens[i])
 	}
 
 	// The route this pass is moving away from, when its instance is
@@ -718,6 +723,13 @@ func (p *autoPass) sideFailed(cd autoCandidate, cat diagnostics.Category, reason
 	engine.LogInfo(fmt.Sprintf("route down route=%s family=%s result=failed category=%s running=false side=true",
 		engine.LogID(cd.routeID), engine.LogID(cd.family), engine.LogID(string(cat))))
 	c.pm.Resume(cd.routeID, cd.family)
-	c.pm.FailedCandidate(cd.routeID, cd.family, cat)
+	if c.profiles.stale(cd.routeID) {
+		// The profile that failed is no longer the route's (an import
+		// replaced it while the race ran): the route as it is now was
+		// not tried, and is charged nothing.
+		c.pm.FailedUncharged(cd.routeID, cat)
+	} else {
+		c.pm.FailedCandidate(cd.routeID, cd.family, cat)
+	}
 	c.pm.Resume(p.lost.routeID, p.lost.family)
 }

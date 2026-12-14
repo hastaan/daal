@@ -30,6 +30,16 @@ type ServerClaim struct {
 	// server's effective relay label is a record's derived name) or
 	// "address" (a record's public_ip or server_ipv4 is this server's
 	// IPv4). The first that matches wins, in that order.
+	//
+	// An address is not proof on its own: a hosting company hands a
+	// deleted server's IPv4 to the next server anyone rents. So an
+	// address claims a server only when the record names no server id
+	// of its own (an older record, a setup that never wrote one), or
+	// when the server could be the record's (AddressMayClaimFor): it
+	// carries a Daal mark that names no other relay, or its IPv4 was on
+	// the account before it.
+	// A record that names another server and an unmarked server at its
+	// old address is a recycled address, not a claim (2026-12-14).
 	By string `json:"by"`
 	// RecordIndex is the 0-based position of the claiming record in
 	// --record-file order.
@@ -80,6 +90,11 @@ type ListedServer struct {
 	DerivedName bool `json:"derived_name"`
 	// Provable: the adapter's provablyDaal rule holds.
 	Provable bool `json:"provable"`
+	// IPv4Kept: the server's IPv4 was on the account before the server
+	// (Hetzner: its primary IPv4 is well older than the server, so a
+	// person moved it there; Vultr: it is a reserved IP), or whether it
+	// was could not be read. Such an address may still be a relay's.
+	IPv4Kept bool `json:"ipv4_kept"`
 
 	DeleteProtected  bool `json:"delete_protected"`
 	RebuildProtected bool `json:"rebuild_protected"`
@@ -114,6 +129,56 @@ type ListedServer struct {
 	// AuditVerdict is this server's verdict in Resources when the audit
 	// lists it, else "".
 	AuditVerdict string `json:"audit_verdict"`
+}
+
+// AddressMayClaimFor says whether a record that names ANOTHER server
+// may still claim this one by address. relay is that record's derived
+// relay name ("" when the record has none to derive).
+//
+// Its IPv4 was kept on the account from before it (IPv4Kept), or it
+// carries a Daal mark (both ownership labels, a daal-uses label, or a
+// Daal-derived name) that does not name another relay: when relay is
+// known, the effective relay label (daal-uses, else the daal-relay
+// mark) must be relay, or with no label the derived name must be. A server marked for another
+// relay is that relay's (built from another device on the same
+// account), even at this record's old address. Otherwise the address is
+// one the hosting company recycled and says nothing about whose the
+// server is. A record that names no server id claims by address
+// always. The app's classify (servers.rs, address_may_claim_for)
+// applies the same rule.
+func (s *ListedServer) AddressMayClaimFor(relay string) bool {
+	if s.IPv4Kept {
+		return true
+	}
+	if !s.DaalMarked && s.DaalUses == "" && !s.DerivedName {
+		return false
+	}
+	if relay == "" {
+		return true
+	}
+	named := s.DaalUses
+	if named == "" {
+		named = s.DaalRelay
+	}
+	if named != "" {
+		return named == relay
+	}
+	if s.DerivedName {
+		return s.Name == relay
+	}
+	return true
+}
+
+// AddressClaim is the record index that claims ls at address a: the
+// first record at a (addresses, its derived relay in addressRelays)
+// when ls.AddressMayClaimFor that relay, else the first record at a
+// that names no server id (unnamed). Both adapters use it.
+func AddressClaim(a string, ls *ListedServer, addresses, unnamed map[string]int, addressRelays map[string]string) (int, bool) {
+	if i, ok := addresses[a]; ok && ls.AddressMayClaimFor(addressRelays[a]) {
+		return i, true
+	}
+	i, ok := unnamed[a]
+	return i, ok
 }
 
 // Leftover kinds.

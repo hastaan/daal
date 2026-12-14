@@ -1597,7 +1597,10 @@ with-servers
 servers_listed
 daal-uses
 your record for %s names server %s, which is no longer on the account
-refused: this device still holds this address'
+refused: this device still holds this address
+ipv4_kept
+server_already_gone
+reprovision: could not delete the old server'\''s firewall'
   { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect ok   "a helper with every pin, release setting, verb and marker: passes" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
@@ -1629,6 +1632,18 @@ refused: this device still holds this address'
   expect fail "a helper from before the server-visibility review fixes: refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
   expect ok   "  ... and it names the marker" grep -qF "has no refused: this device still holds this address" "$tmp/out.txt"
+  { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers" | grep -vx 'ipv4_kept'; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper from before the recycled-address fix (no ipv4_kept): refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the marker" grep -q "has no ipv4_kept" "$tmp/out.txt"
+  { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers" | grep -vx 'server_already_gone'; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper from before the server-visibility walk fixes (no server_already_gone): refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the marker" grep -q "has no server_already_gone" "$tmp/out.txt"
+  { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs"; printf '%s\n' "$markers" | grep -v '^reprovision: could not delete'; } > "$L/h/arm64-v8a/libdaal_deploy.so"
+  expect fail "a helper whose rebuild leaves the old server's firewall: refused" \
+    env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"
+  expect ok   "  ... and it names the marker" grep -qF "has no reprovision: could not delete the old server's firewall" "$tmp/out.txt"
   { printf '%s\n' "$pins" "$settings" "$second"; printf '%s\n' "$verbs" | grep -vx 'account-delete-server'; printf '%s\n' "$markers"; } > "$L/h/arm64-v8a/libdaal_deploy.so"
   expect fail "a helper without the account-delete-server verb: refused" \
     env OUT_DIR="$L/h" bash "$ROOT/tools/check-deploy-so-manifest.sh"

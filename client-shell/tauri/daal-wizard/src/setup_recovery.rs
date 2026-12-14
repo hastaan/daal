@@ -496,6 +496,7 @@ pub fn setup_remove_server(ctx: &WizardCtx, operator_id: i64) -> Result<DestroyR
     warnings.extend(cloud.bridge_notes);
     Ok(DestroyReport {
         server_deleted: cloud.server_deleted,
+        server_already_gone: cloud.server_deleted && cloud.server_already_gone,
         ssh_key_deleted: cloud.ssh_key_deleted,
         firewall_deleted: cloud.firewall_deleted,
         local_removed: false,

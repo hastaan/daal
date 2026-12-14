@@ -87,3 +87,52 @@ func (c *Core) routeRebound(routeID string) {
 	c.pm.Forgive(routeID)
 	engine.LogInfo(fmt.Sprintf("route history reset route=%s reason=another_server", engine.LogID(routeID)))
 }
+
+// routeRefreshed is core/trust StoreAdapter.OnRouteRefreshed: an import
+// has saved a route this device already held, on the SAME server, with a
+// different profile — new credentials, most often: the publisher revoked
+// the old ones on the relay and sent a new file (seen on a phone,
+// 2026-12-14: every route then failed, and the person who opened the
+// new file was told to wait minutes before Try again would work).
+//
+// The route's history is about the same server and stays (its grade,
+// this network's memory, its failure row). What the engine charged the
+// OLD profile with goes, as for the routes of a pack the walk for a new
+// address applied (relaypack_recover.go): the route's cooldown (in
+// memory and on its row), the family cooldown its own failure set on
+// this network if that is still the family's latest step (connect_pinned.go
+// takes one back the same way), and the verdict a failed connect left
+// on show — so the next connect tries the new profile at once. An
+// attempt already dialling the old profile is charged nothing when it
+// fails (profile_gen.go).
+//
+// Takes no Core lock — an import may run under it. The failed connect's
+// own record (route_check "failed") is not cleared here: it is marked so
+// that the next read clears it (expireFailedConnect), which holds the
+// Core lock while it does.
+func (c *Core) routeRefreshed(routeID, family string) {
+	c.profiles.bump(routeID)
+	c.pm.Forgive(routeID)
+	familyForgiven := c.pm.ForgiveFamilyChargedBy(routeID, family)
+	if c.store != nil {
+		_ = c.store.ClearCooldown(routeID)
+	}
+	c.check.mu.Lock()
+	if c.check.state == RouteCheckFailed && !c.check.running && c.check.failedRoute == routeID {
+		// Ends at the next read once the route may be tried (a
+		// failure that started no cooldown otherwise stays until the
+		// next connect: nothing about it changes with time — but a new
+		// profile is a change).
+		c.check.failedCooled = true
+	}
+	if c.check.refused == ConnectRefusedCooldown && c.check.refusedRoute == routeID {
+		// "That route is resting" is no longer true.
+		c.check.refused, c.check.refusedRoute = "", ""
+	}
+	c.check.mu.Unlock()
+	// The automatic connect's verdict ("all cooling down", "all
+	// failed") was about the old profile.
+	c.auto.expireFailed()
+	engine.LogInfo(fmt.Sprintf("route refreshed route=%s reason=new_profile family_forgiven=%t",
+		engine.LogID(routeID), familyForgiven))
+}

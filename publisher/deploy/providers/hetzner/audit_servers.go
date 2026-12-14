@@ -3,6 +3,7 @@ package hetzner
 import (
 	"context"
 	"math/big"
+	"time"
 
 	"daal/publisher/deploy/provider"
 )
@@ -169,6 +170,12 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 	if pip, ok := primaryByID[s.PrimaryIPv4ID]; ok {
 		ls.PrimaryIPv4AutoDelete = pip.AutoDelete
 		primaryKnown = true
+		ls.IPv4Kept = addressOlderThanServer(pip.Created, s.Created)
+	}
+	if !primaryKnown || (s.PrimaryIPv4ID == "" && ls.PublicIP != "") {
+		// Unknown counts as kept: an address claim then still holds. A
+		// public IPv4 with no primary-IP id says nothing about its age.
+		ls.IPv4Kept = true
 	}
 
 	// --- price, part by part ---
@@ -225,7 +232,7 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 	ls.Finish(ls.PrimaryIPv4AutoDelete, primaryKnown)
 
 	// --- who claims it ---
-	ls.Claim = serverClaim(s, ls.DaalUses, ls.DaalRelay, claims)
+	ls.Claim = serverClaim(s, &ls, claims)
 	verdict, _ := audit.VerdictFor(provider.KindServer, s.ID)
 	ls.AuditVerdict = string(verdict)
 	return ls
@@ -233,14 +240,20 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 
 // serverClaim is the first supplied record that claims s: by server
 // id, then by the effective relay label (daal-uses when set, else the
-// daal-relay mark), then by address.
-func serverClaim(s *ServerInfo, uses, relay string, claims recordClaims) *provider.ServerClaim {
+// daal-relay mark), then by address. ls is s as listed (its marks).
+//
+// An address claims only for a record that names no server id, unless
+// the server may be the record's (ls.AddressMayClaimFor): Hetzner gives
+// a deleted server's IPv4 to the next server anyone rents, so a plain
+// server at a gone server's old address is not that relay's, and nor
+// is a server marked for another relay.
+func serverClaim(s *ServerInfo, ls *provider.ListedServer, claims recordClaims) *provider.ServerClaim {
 	if i, ok := claims.serverIDIndex[s.ID]; ok {
 		return &provider.ServerClaim{By: provider.ClaimByID, RecordIndex: i}
 	}
-	effective := uses
+	effective := ls.DaalUses
 	if effective == "" {
-		effective = relay
+		effective = ls.DaalRelay
 	}
 	if effective != "" {
 		if i, ok := claims.relayIndex[effective]; ok {
@@ -248,11 +261,27 @@ func serverClaim(s *ServerInfo, uses, relay string, claims recordClaims) *provid
 		}
 	}
 	if a := ipv4String(s.PublicIP); a != "" {
-		if i, ok := claims.addresses[a]; ok {
+		if i, ok := provider.AddressClaim(a, ls, claims.addresses, claims.unnamedAddresses, claims.addressRelays); ok {
 			return &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: i}
 		}
 	}
 	return nil
+}
+
+// keptAddressSlack is how much older than its server a primary IPv4
+// must be to count as moved there. Hetzner makes a server's own primary
+// IPs with the server, seconds apart; one made long before was kept
+// from an earlier server, or made on its own, and assigned by a person.
+const keptAddressSlack = 10 * time.Minute
+
+// addressOlderThanServer says a primary IPv4 created at ipCreated was
+// on the account well before the server created at serverCreated. A
+// time Hetzner did not give counts as older: unknown keeps the claim.
+func addressOlderThanServer(ipCreated, serverCreated time.Time) bool {
+	if ipCreated.IsZero() || serverCreated.IsZero() {
+		return true
+	}
+	return ipCreated.Before(serverCreated.Add(-keptAddressSlack))
 }
 
 // primaryIPv4Price is one primary IPv4's monthly price at location;

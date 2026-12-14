@@ -258,6 +258,12 @@ type Core struct {
 	explainMu      sync.Mutex
 	explainWritten [3]string
 	explainSaved   bool
+
+	// profiles: which profile of each route an attempt dialled, so a
+	// failure of a profile an import has since replaced charges nothing
+	// (profile_gen.go). Its own lock: an import touches it without
+	// Core.mu.
+	profiles profileGens
 }
 
 // activeRouteSnap is one consistent (route, family) pair.
@@ -351,6 +357,7 @@ func Init(stateDir, logLevel string) error {
 	}
 	core.pm.SetNow(nowUTC)
 	core.adapter.OnRouteRebound = core.routeRebound
+	core.adapter.OnRouteRefreshed = core.routeRefreshed
 	core.adapter.OnRoutesRemoved = core.routesRemoved
 	// A pack's mirror document is stored only when it is signed by the
 	// file's own signer (core/trust SaveImport): verified here, against
@@ -697,6 +704,7 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 	// through prepareRouteOpts, which keeps the reason (as a closed
 	// code) for the diagnostics blob: on Android the returned error
 	// reaches nobody.
+	gen := c.profiles.current(routeID)
 	row, body, err := c.prepareAttemptLocked(routeID, &o)
 	if err != nil {
 		code := ConnectRefusedOther
@@ -733,6 +741,7 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 		engine.LogInfo(fmt.Sprintf("route switch from=%s to=%s family=%s", engine.LogID(prev), engine.LogID(routeID), engine.LogID(family)))
 	}
 	c.pm.Attempt(routeID, family)
+	c.profiles.dialled(routeID, gen)
 	started := time.Now()
 	if err := c.driver.Start(context.Background(), body); err != nil {
 		// Start failed: there is no instance. Classified from the error
@@ -986,8 +995,12 @@ func ApplyCooldown(routeID string, seconds int) error {
 		return err
 	}
 	c.pm.Attempt(routeID, row.TransportFamily)
-	c.pm.Failed(routeID, row.TransportFamily, diagnostics.Unknown)
-	_ = seconds // honored by Failed via the V0.3 mapping; explicit override deferred to V2
+	// A cooldown the host asked for, not a classified failure: Failed
+	// would start none for `unknown` (no automatic action), so the path
+	// manager is told to cool the route down outright. The duration is
+	// `unknown`'s 5 minutes, as it always was.
+	c.pm.ApplyCooldown(routeID, row.TransportFamily, diagnostics.Unknown, 0)
+	_ = seconds // explicit override deferred to V2
 	return nil
 }
 

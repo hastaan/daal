@@ -1506,13 +1506,19 @@ fn a_new_relay_sees_every_server_with_its_place() {
         created: "2026-11-19T10:02:11Z".into(),
         ..Default::default()
     };
+    let rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(live).unwrap().operator_record_json).unwrap();
+    let own_name = crate::servers::derived_server_name(&rec);
     *f.mock.account_audit_result.lock().unwrap() = Some(AccountAuditReport {
         provider: "hetzner".into(),
         server_list_complete: true,
         servers_listed: true,
         servers: vec![
             srv("123", "203.0.113.7"),
-            srv("999", "203.0.113.7"), // same address under another id: still the live relay's
+            // Same address under another id, under the live relay's own
+            // derived name: may still be the live relay's. (Without a
+            // mark, or with one for another relay, it would be an address
+            // the hosting company recycled: no claim, §3.2 rule 5.)
+            ListedServerRow { name: own_name.clone(), derived_name: true, ..srv("999", "203.0.113.7") },
             srv("555", "198.51.100.50"),
         ],
         ..Default::default()

@@ -484,9 +484,41 @@ A route is connected only once it has carried one real round trip
   cooldown that failure started (the route's, or its family's) has run
   out: from then on `route_check` is `""` and the posture `NoRoute`. The
   route's failure record is not touched. A failed connect that started no
-  cooldown (`auth_failed`, `path_too_slow`, `relay_no_egress`, …) stays
-  `failed` until the next `engine_set_route` that is not refused. A
-  `failed` with `route_running: true` is never ended by time.
+  cooldown (`auth_failed`, `path_too_slow`, `relay_no_egress`, `unknown`,
+  …) stays `failed` until the next `engine_set_route` that is not refused,
+  or until a file with a new profile for that route is imported (below).
+  A `failed` with `route_running: true` is never ended by time.
+- Which failures start a cooldown is ONE rule, the taxonomy's
+  (`specs/failure-taxonomy-v1.md`; `diagnostics.IsCensorshipClass`): a
+  censorship-class category cools its route down (and may charge its
+  family); every other — `auth_failed`, `route_expired`,
+  `publisher_revoked`, `publisher_key_changed`, `bundle_signature_invalid`,
+  `bundle_corrupted`, `network_offline`, `origin_unhealthy`,
+  `path_too_slow`, `relay_no_egress` and `unknown` — is recorded (the
+  route's failure record, this network's memory, `route_health`'s reason)
+  and refuses nothing at the next connect. (Before 2026-12-14 the path
+  manager kept a list of its own without `unknown`, which then rested the
+  route for 5 minutes: a credential the relay revoked fails as `unknown`,
+  so a person who had just opened the new file was told to wait.)
+  `engine_apply_cooldown` is not a classified failure: it always rests
+  the route (5 minutes; `seconds` is not honoured yet).
+- An import that saves a route this device already holds, on the SAME
+  server (core/trust route_identity.go: a new address, relay key or
+  relay is another server, and resets the route's history instead), with
+  a profile that differs from the one held (new credentials, most often)
+  keeps the route's history and takes back what the old profile was
+  charged with: the route's cooldown (in memory and the stored one), the
+  family cooldown on the active network whose latest step this route's
+  own family-class failure set (a step another route earned, a step on
+  another network or a three-failure trip stays), a
+  `connect_refused: "cooldown"` for it, a failed `auto` verdict, and a
+  failed connect of that route (which ends at the next read, as an
+  expired cooldown's does). An attempt that was already dialling the old
+  profile when the file was saved, and the instance still running on it,
+  charge the route nothing when they fail (no cooldown, no family step;
+  the failure is recorded, and logged `stale_profile=true`). The same
+  file opened again, or a file with no profile for the route, changes
+  none of it.
 - `engine_clear_route` erases only what it stops. When it finds an
   instance running or a check in flight (`verifying`, `ok`, `degraded`,
   or `failed` with `route_running: true`) it stops it and resets

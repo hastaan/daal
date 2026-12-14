@@ -173,7 +173,7 @@
     "wiz.plan.new.title": "یا اجارهٔ سرور جدید",
     "wiz.plan.badge.best": "به‌صرفه‌ترین",
     "wiz.plan.spec": "{cpus} هسته · {mem} گیگابایت رم · {disk} گیگابایت دیسک",
-    "wiz.plan.price": "ماهانه {eur} یورو",
+    "wiz.plan.price": "ماهی {eur} یورو",
     "wiz.plan.empty": "اندازه‌ها دریافت نشد. توکن را بررسی کنید.",
     "wiz.plan.footnote.existing": "سرور جدیدی اجاره نمی‌شود.",
     "wiz.plan.next": "ساخت رلهٔ من",

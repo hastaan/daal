@@ -366,6 +366,86 @@ describe('remove a relay', () => {
     });
 });
 
+describe('remove a relay whose server is gone (walk 2026-12-14)', () => {
+    const gone = { operatorId: 1, name: 'Family relay', where: '203.0.113.24', serverGone: true };
+
+    it('"Remove from Daal only" says nothing about a running server, nor its address', async () => {
+        await rig.mount(<RelayDestroySheet t={en} target={gone} onClose={() => {}} />);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.local.line_gone'));
+        expect(shown).not.toContain(en('pub.relays.destroy.local.line'));
+        expect(shown).not.toContain('203.0.113.24');
+        expect(shown).not.toContain(en('pub.relays.destroy.write_down'));
+        // Chosen and confirmed: the result does not say it still costs money.
+        answer.fn = (cmd) =>
+            cmd === 'wizard_relay_destroy'
+                ? Promise.resolve({ server_deleted: false, ssh_key_deleted: false, firewall_deleted: false, local_removed: true, warnings: [] })
+                : new Promise(() => {});
+        await rig.click(btn('destroy-local'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const after = visible(body());
+        expect(after).toContain(en('pub.relays.destroy.report.title'));
+        expect(after).toContain(en('pub.relays.destroy.local.line_gone'));
+        expect(after).not.toContain(en('pub.relays.destroy.report.local_only'));
+        expect(after).not.toContain('203.0.113.24');
+    });
+
+    it('a reserved address still bills: it stays, with "Write this address down."', async () => {
+        await rig.mount(<RelayDestroySheet t={en} target={{ ...gone, reserved: ['198.51.100.7'] }} onClose={() => {}} />);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.local.line_gone'));
+        expect(shown).toContain('198.51.100.7');
+        expect(shown).toContain(en('pub.relays.destroy.write_down'));
+        expect(shown).not.toContain('203.0.113.24');
+        // Chosen and confirmed: the result still says the address costs
+        // money, and to write it down (review of fd4dee41).
+        answer.fn = (cmd) =>
+            cmd === 'wizard_relay_destroy'
+                ? Promise.resolve({ server_deleted: false, ssh_key_deleted: false, firewall_deleted: false, local_removed: true, warnings: [] })
+                : new Promise(() => {});
+        await rig.click(btn('destroy-local'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const after = visible(body());
+        expect(after).toContain(en('pub.relays.destroy.report.title'));
+        expect(after).toContain(en('pub.relays.destroy.local.line_gone'));
+        expect(after).toContain(en('pub.relays.destroy.addr.release_failed').replace('{ip}', '198.51.100.7'));
+        expect(after).toContain(en('pub.relays.destroy.write_down'));
+        expect(after).not.toContain(en('pub.relays.destroy.report.local_only'));
+        expect(after).not.toContain('203.0.113.24');
+    });
+
+    it('a server not known gone still says it keeps running', async () => {
+        await rig.mount(<RelayDestroySheet t={en} target={{ ...gone, serverGone: false }} onClose={() => {}} />);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.local.line'));
+        expect(shown).toContain('203.0.113.24');
+    });
+
+    it('"Delete the server too" on a server already gone: "already gone", never "Server deleted"', async () => {
+        const report = {
+            server_deleted: true,
+            server_already_gone: true,
+            ssh_key_deleted: true,
+            firewall_deleted: true,
+            local_removed: true,
+            warnings: [],
+            addresses: [],
+        };
+        answer.fn = (cmd) => (cmd === 'wizard_relay_destroy' ? Promise.resolve(report) : new Promise(() => {}));
+        await rig.mount(<RelayDestroySheet t={en} target={gone} onClose={() => {}} />);
+        await rig.click(btn('destroy-server'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.report.gone'));
+        expect(shown).not.toContain(en('pub.relays.destroy.report.ok'));
+        const d = closedDetails('destroy-report-details');
+        expect(d.textContent).toContain(en('pub.account.out.already_gone'));
+    });
+});
+
 describe('a failure held in one string', () => {
     it('the sentence in view, the relay\'s own words under a closed Details', async () => {
         await rig.mount(

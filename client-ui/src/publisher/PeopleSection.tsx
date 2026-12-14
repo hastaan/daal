@@ -176,7 +176,12 @@ interface TesterState {
     /** Turned off here, and the revoke or the refresh note did not go:
      *  not fully off (Try again turns it off again). */
     offPending: Set<string>;
-    busy: string | null;
+    /** By fingerprint: a change sent to the shell and not answered yet,
+     *  and where it moves the switch to. The shell waits for the relay
+     *  (relay_lock) and then signs and sends, which takes seconds on a
+     *  phone: the switch shows where it is going and says so meanwhile,
+     *  instead of greying out and dropping a tap. */
+    pending: Map<string, boolean>;
 }
 
 /** The switch's state for the relay these people are on. Every failure
@@ -190,7 +195,7 @@ function useTesters(people: PersonRow[], api: TesterApi | null) {
         behind: new Map(),
         ended: new Map(),
         offPending: new Set(),
-        busy: null,
+        pending: new Map(),
     });
     const load = useCallback(async () => {
         if (!api || operatorId === undefined) return;
@@ -303,7 +308,15 @@ export function PeopleSection({
     const flip = async (r: RecipientSummary, on: boolean) => {
         if (!testers || operatorId === undefined) return;
         const fp = r.fingerprint_hex.toLowerCase();
-        setSt((s) => ({ ...s, busy: fp }));
+        // One change per person at a time; the switch already shows the
+        // one under way, so a second tap is not lost in silence.
+        if (st.pending.has(fp)) return;
+        setSt((s) => ({ ...s, pending: new Map(s.pending).set(fp, on) }));
+        const done = (m: Map<string, boolean>) => {
+            const out = new Map(m);
+            out.delete(fp);
+            return out;
+        };
         try {
             const res = await testers.set(operatorId, r.fingerprint_hex, on);
             // Off, and the inbox did not take the revoke or the new pack
@@ -329,11 +342,11 @@ export function PeopleSection({
                     if (unfinished) offPending.add(fp);
                     else offPending.delete(fp);
                 }
-                return { ...s, on: m, behind, ended, offPending, busy: null };
+                return { ...s, on: m, behind, ended, offPending, pending: done(s.pending) };
             });
             if (unfinished) toast.show('bad', t('pub.ft.tester.off_unfinished'));
         } catch (e) {
-            setSt((s) => ({ ...s, busy: null }));
+            setSt((s) => ({ ...s, pending: done(s.pending) }));
             const k = inboxFailureKey(e);
             toast.show('bad', k === 'pub.fail.generic' ? explainFailure(t, e).message : t(k));
         }
@@ -358,6 +371,16 @@ export function PeopleSection({
                 : p0;
         const state = personStateOf(p, isWaiting(p));
         const r = p.recipient;
+        // A file for this person and their switch are not changed at
+        // once: the shell takes them one after the other, in either order,
+        // and the switch's answer ("needs a new file") is about the file
+        // that was here when it was pressed. A file made in between would
+        // read as ready without the test member (review of 9be3e78c). So
+        // while their switch is saving, nothing makes them a file; while
+        // their file is being made, the switch waits and says so.
+        const switchSaving = st.pending.has(fp0);
+        const makingFile = r != null && action.busy === `remake:${r.id}`;
+        const fileBusy = busy || switchSaving;
         const b = STATE_BADGE[state];
         const fill = (k: string) => t(k).replace(/\{name\}/g, p.label);
         const tap =
@@ -376,7 +399,7 @@ export function PeopleSection({
                 id: 'replace',
                 label: t('pub.people.replace'),
                 icon: 'refresh',
-                disabled: busy,
+                disabled: fileBusy,
                 onSelect: () => onReplace(r),
             });
             if (onLinks) {
@@ -414,7 +437,7 @@ export function PeopleSection({
                     <IconButton
                         label={t('pub.people.replace')}
                         dataButton="person-replace"
-                        disabled={busy}
+                        disabled={fileBusy}
                         onClick={() => onReplace(r)}
                         style={{ color: 'var(--gold-warm)' }}
                     >
@@ -425,7 +448,7 @@ export function PeopleSection({
                     <IconButton
                         label={t('pub.people.remake')}
                         dataButton="person-remake"
-                        disabled={busy}
+                        disabled={fileBusy}
                         onClick={() => onRemake(r)}
                         style={{ color: 'var(--gold-warm)' }}
                     >
@@ -447,22 +470,33 @@ export function PeopleSection({
                     }
                     trailing={trailing}
                     stack={false}
-                    onClick={busy ? undefined : tap}
+                    onClick={fileBusy ? undefined : tap}
                     last={isLast() && !(st.shown && r && state !== 'waiting')}
                 />
                 {st.shown && r && state !== 'waiting' && (
                     <div
                         data-testid="tester-switch"
                         data-on={st.on.has(fp0) ? '1' : st.offPending.has(fp0) ? 'pending' : '0'}
+                        data-busy={switchSaving || makingFile ? '1' : undefined}
+                        aria-busy={switchSaving || makingFile || undefined}
                         style={{ paddingInlineStart: 48, paddingBlock: 6, borderBlockEnd: '1px solid var(--line-soft)' }}
                     >
+                        {/* Not tied to the page's other actions: the shell
+                            holds the relay for one change at a time, so a
+                            switch pressed beside a send just waits its
+                            turn, and says so (walk 2026-12-14). The one
+                            exception is a file being made for this person
+                            (see makingFile). */}
                         <Toggle
-                            checked={st.on.has(fp0)}
-                            disabled={busy || st.busy !== null}
+                            checked={st.pending.get(fp0) ?? st.on.has(fp0)}
                             dataButton="tester-toggle"
                             label={<span style={{ fontSize: 13 }}>{t('pub.ft.tester.toggle')}</span>}
                             subtitle={
-                                st.on.has(fp0) ? (
+                                switchSaving ? (
+                                    <span data-testid="tester-saving">{t('pub.fb.saving')}</span>
+                                ) : makingFile ? (
+                                    <span data-testid="tester-making">{t('pub.recipients.rotating')}</span>
+                                ) : st.on.has(fp0) ? (
                                     <span data-testid="tester-until">
                                         {t('pub.ft.tester.until').replace('{date}', dayOf(locale, st.on.get(fp0) ?? ''))}
                                     </span>
@@ -476,7 +510,9 @@ export function PeopleSection({
                                     </span>
                                 ) : undefined
                             }
-                            onChange={(next) => void flip(r, next)}
+                            onChange={(next) => {
+                                if (!makingFile) void flip(r, next);
+                            }}
                         />
                         {st.offPending.has(fp0) && !st.on.has(fp0) && (
                             <div style={{ paddingBlockStart: 6 }}>
@@ -485,7 +521,7 @@ export function PeopleSection({
                                     size="compact"
                                     leading="refresh"
                                     dataButton="tester-off-retry"
-                                    disabled={busy || st.busy !== null}
+                                    disabled={switchSaving || makingFile}
                                     onClick={() => void flip(r, false)}
                                 >
                                     {t('common.retry')}

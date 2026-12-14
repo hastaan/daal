@@ -87,6 +87,10 @@ export interface MainScreenInput {
     /** The last pass that tried something and found nothing
      *  (`rememberPassFailure`). */
     remembered: PassFailure | undefined;
+    /** A file was imported since the failure on show (`failureToShow`
+     *  `routesChanged`): "Try again" is not held off by a rest that was
+     *  about the routes as they were. */
+    importedSinceFailure?: boolean;
 }
 
 /** The failure panel, when one is shown. */
@@ -197,7 +201,7 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
           (input.hostFailed && polled !== 'connected' ? { verdict: '', tried: [] } : undefined);
     let failure: FailurePanel | undefined;
     if (rawFailure) {
-        const shown = failureToShow(rawFailure, input.remembered, routes, nowMs);
+        const shown = failureToShow(rawFailure, input.remembered, routes, nowMs, input.importedSinceFailure === true);
         // A pinned route is not what is resting: its own connect says so
         // if it is.
         const rest = pinnedId ? undefined : restText(t, locale, shown);

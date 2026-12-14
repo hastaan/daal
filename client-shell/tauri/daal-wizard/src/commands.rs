@@ -2153,6 +2153,11 @@ pub fn cancel_and_cleanup(ctx: &WizardCtx, operator_id: i64) -> Result<()> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct DestroyReport {
     pub server_deleted: bool,
+    /// With `server_deleted`: the server was already gone before this
+    /// delete (the helper found nothing to delete). The screen says
+    /// "already gone", not "deleted".
+    #[serde(default)]
+    pub server_already_gone: bool,
     pub ssh_key_deleted: bool,
     pub firewall_deleted: bool,
     pub local_removed: bool,
@@ -2194,6 +2199,7 @@ pub(crate) fn named_server_report(cloud: DecommissionResult) -> Option<DestroyRe
     warnings.extend(cloud.bridge_notes);
     Some(DestroyReport {
         server_deleted: false,
+        server_already_gone: false,
         ssh_key_deleted: cloud.ssh_key_deleted,
         firewall_deleted: cloud.firewall_deleted,
         local_removed: false,
@@ -3495,6 +3501,7 @@ fn relay_destroy_inner(
         warnings.extend(cloud.bridge_notes);
         return Ok(DestroyReport {
             server_deleted: cloud.server_deleted,
+            server_already_gone: cloud.server_deleted && cloud.server_already_gone,
             ssh_key_deleted: cloud.ssh_key_deleted,
             firewall_deleted: cloud.firewall_deleted,
             local_removed: false,
@@ -3528,6 +3535,7 @@ fn relay_destroy_inner(
 
     Ok(DestroyReport {
         server_deleted: cloud.server_deleted,
+        server_already_gone: cloud.server_deleted && cloud.server_already_gone,
         ssh_key_deleted: cloud.ssh_key_deleted,
         firewall_deleted: cloud.firewall_deleted,
         local_removed,
@@ -9006,6 +9014,45 @@ mod tests {
         assert!(rep.firewall_deleted);
         assert!(rep.local_removed, "a live box is gone — finish locally too");
         assert_eq!(rep.warnings, vec!["hetzner: delete ssh key: 409 conflict"]);
+    }
+
+    #[test]
+    fn relay_destroy_says_a_server_gone_beforehand_was_already_gone() {
+        // Phone walk 2026-12-14: "Delete the server too" on a relay whose
+        // server was removed in the console said "Server deleted". The
+        // helper's `server_already_gone` reaches the report, and the
+        // helper's JSON carries it (absent from an older helper: false).
+        let parsed: DecommissionResult = serde_json::from_str(
+            r#"{"provider":"hetzner","server_id":"10","server_deleted":true,"server_already_gone":true,
+                "ssh_key_deleted":true,"firewall_deleted":true,"warnings":[]}"#,
+        )
+        .unwrap();
+        assert!(parsed.server_already_gone);
+        let old: DecommissionResult = serde_json::from_str(
+            r#"{"server_deleted":true,"ssh_key_deleted":true,"firewall_deleted":true,"warnings":[]}"#,
+        )
+        .unwrap();
+        assert!(!old.server_already_gone, "an older helper cannot tell");
+
+        let (ctx, _dir, _mock) = ctx_with_mock(
+            1_700_000_000,
+            Arc::new(MockRunner::new(test_pricing()).with_decommission_result(parsed)),
+        );
+        let id = provisioned_relay(&ctx);
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert!(rep.server_deleted && rep.server_already_gone, "{rep:?}");
+        assert!(rep.local_removed);
+        let json = serde_json::to_value(&rep).unwrap();
+        assert_eq!(json["server_already_gone"], serde_json::json!(true));
+
+        // A server deleted now is not "already gone".
+        let (ctx, _dir, _mock) = ctx_with_mock(
+            1_700_000_000,
+            Arc::new(MockRunner::new(test_pricing())),
+        );
+        let id = provisioned_relay(&ctx);
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert!(rep.server_deleted && !rep.server_already_gone, "{rep:?}");
     }
 
     #[test]

@@ -378,7 +378,7 @@ describe('leftovers', () => {
         const m = await mount(api);
         expect(m.container.textContent).not.toContain('type="checkbox"');
         expect(all(m.container, (n) => n.nodeName === 'INPUT')).toHaveLength(0);
-        expect(tid(m.container, 'servers-free')?.textContent).toContain('2');
+        expect(tid(m.container, 'servers-free')?.textContent).toContain(t('pub.account.free_leftovers.count').replace('{n}', '2'));
         await rig.click(btn(m.container, 'servers-clean'));
         await rig.click(btn(body(), 'confirm-cancel'));
         expect(calls.cleanup).toHaveLength(0);
@@ -393,6 +393,22 @@ describe('leftovers', () => {
                 ],
             ],
         ]);
+    });
+});
+
+describe('Persian on the Servers page (walk 2026-12-14)', () => {
+    const fa = (k: string) => translate('fa', k);
+    it('the free leftovers count reads «…: ۱», not a comma before the number', () => {
+        expect(fa('pub.account.free_leftovers.count')).toBe('باقی‌مانده‌های بدون هزینه: {n}');
+        expect(fa('pub.account.free_leftovers.count')).not.toContain('،');
+        expect(t('pub.account.free_leftovers.count')).toBe('Leftovers that cost nothing · {n}');
+    });
+    it('a monthly price is «ماهی …» on the Servers page and in the wizard alike', () => {
+        expect(fa('pub.servers.total')).toMatch(/^ماهی /);
+        expect(fa('wiz.plan.price')).toMatch(/^ماهی /);
+        for (const k of ['wiz.plan.price', 'pub.servers.total', 'pub.servers.total_partial', 'pub.servers.delete.cost']) {
+            expect(fa(k), k).not.toContain('ماهانه');
+        }
     });
 });
 

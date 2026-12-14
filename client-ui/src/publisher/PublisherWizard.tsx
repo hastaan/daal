@@ -1624,6 +1624,7 @@ export default function PublisherWizard({
                 locked={building}
                 onJump={setStepIdx}
                 t={t}
+                digits={readerNum}
                 titleKey={onHostList ? 'wiz.host.title' : undefined}
             />
 
@@ -2784,6 +2785,7 @@ function StepStrip({
     t,
     ready,
     titleKey,
+    digits = String,
 }: {
     stepIdx: number;
     completed: Record<StepId, boolean>;
@@ -2797,6 +2799,8 @@ function StepStrip({
     /** The current screen's own title, when a step has two screens
      *  (step 1: the hosting company, then its key). */
     titleKey?: string;
+    /** Numbers in the reader's digits (Persian digits in Persian). */
+    digits?: (v: number) => string;
 }) {
     // A compact stepper: three dots, then the current step's name. The
     // dots are buttons (a done step can be revisited); each has a 44 px
@@ -2816,8 +2820,8 @@ function StepStrip({
                             onClick={() => onJump(i)}
                             title={t(s.titleKey)}
                             aria-label={`${fmt(t('wiz.step.label'), {
-                                n: i + 1,
-                                total: STEPS.length,
+                                n: digits(i + 1),
+                                total: digits(STEPS.length),
                             })} — ${t(s.titleKey)}`}
                             aria-current={active ? 'step' : undefined}
                             data-button={`wizard-step-${i + 1}`}

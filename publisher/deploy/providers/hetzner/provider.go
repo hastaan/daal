@@ -812,6 +812,23 @@ func (p *Provider) Reprovision(ctx context.Context, rec *provider.OperatorRecord
 	if err := p.c.ServerDelete(ctx, rec.ServerID); err != nil {
 		return fmt.Errorf("hetzner: delete during reprovision: %w", err)
 	}
+	// The old server's own firewall (daal-relay-<old id>) goes with it,
+	// as on a decommission. The new server gets its own under its own
+	// id, so nothing else would ever remove this one: a rebuild in the
+	// same place left it on the account (phone walk 2026-12-14,
+	// daal-relay-180789208 after rebuilding SV-A). A firewall another
+	// server still sits behind is kept. Best-effort: the old server is
+	// already gone, so the rebuild goes on either way.
+	if rec.ServerID != "" {
+		res, err := p.c.FirewallDeleteForServer(ctx, rec.ServerID)
+		switch {
+		case err != nil:
+			opts.Warnf("reprovision: could not delete the old server's firewall %s: %v", firewallNameForServer(rec.ServerID), err)
+		case len(res.SharedWith) > 0:
+			opts.Warnf("reprovision: the old server's firewall %s is still applied to server(s) %s and was kept",
+				firewallNameForServer(rec.ServerID), strings.Join(res.SharedWith, ", "))
+		}
+	}
 	rec.CoverSNI = nextSNI
 	// The deleted box's site name goes with it: the Provision that
 	// follows draws a new one, and a record must never name a site the
@@ -929,7 +946,13 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 		rep.FirewallDeleted = true
 	} else {
 		rep.ServerID = serverID
-		if err := p.c.ServerDelete(ctx, serverID); err != nil && !p.serverProvablyGone(ctx, serverID) {
+		// Gone before this teardown looked (deleted in the console, or
+		// by an earlier try): say so, and ask nothing of the API.
+		// ServerDelete answers a missing id with success, so only a look
+		// first tells "already gone" from "deleted now".
+		if p.serverProvablyGone(ctx, serverID) {
+			rep.ServerAlreadyGone = true
+		} else if err := p.c.ServerDelete(ctx, serverID); err != nil && !p.serverProvablyGone(ctx, serverID) {
 			rep.Warnf("could not delete server %s: %v", serverID, err)
 			rep.Preserve("server:" + serverID)
 			return rep, fmt.Errorf("hetzner: delete server %s: %w", serverID, err)

@@ -286,6 +286,20 @@ describe('the wizard (C7.8)', () => {
         expect(title()).toBe(EN['wiz.host.title']);
     });
 
+    it('Persian: the step label has Persian digits (walk 2026-12-14: «مرحلهٔ 4 از 4»)', async () => {
+        const { default: PublisherWizard } = await import('./PublisherWizard');
+        const tfa = (k: string) => FA[k] ?? UI_FA[k] ?? k;
+        rig.win.document.documentElement.setAttribute('dir', 'rtl');
+        try {
+            const m = await rig.mount(<PublisherWizard t={tfa} onDone={() => {}} onCancel={() => {}} />);
+            const label = button(m.container, 'wizard-step-1')!.getAttribute('aria-label') ?? '';
+            expect(label.startsWith('مرحلهٔ ۱ از ')).toBe(true);
+            expect(label).not.toMatch(/[0-9]/);
+        } finally {
+            rig.win.document.documentElement.removeAttribute('dir');
+        }
+    });
+
     it('a resumed setup starts on the key: its company is already fixed', async () => {
         const { default: PublisherWizard } = await import('./PublisherWizard');
         const m = await rig.mount(<PublisherWizard t={t} operatorId={7} onDone={() => {}} onCancel={() => {}} />);

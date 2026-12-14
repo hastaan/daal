@@ -261,11 +261,11 @@ describe("a person's Test phone switch", () => {
         recipient_id: 3,
         recipient_label: 'Sara',
     } as ArtifactInfo;
-    const mount = (r = person()) =>
+    const mount = (r = person(), busy: string | null = null) =>
         rig.mount(
             <PeopleSection
                 t={t}
-                action={{ busy: null, outcome: null }}
+                action={{ busy, outcome: null }}
                 loading={false}
                 people={joinPeople([r], [file])}
                 onAdd={() => {}}
@@ -513,6 +513,103 @@ describe("a person's Test phone switch", () => {
         const m = await mount();
         await rig.click(btn(m.container, 'tester-toggle'));
         expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('pending');
+    });
+
+    it('while a change is under way it shows where it goes and says so; a second tap sends nothing (walk 2026-12-14)', async () => {
+        shell({ inbox: true });
+        let answer: (v: unknown) => void = () => {};
+        table.wizard_fieldtest_tester_set = (a) =>
+            new Promise((res) => {
+                answer = () =>
+                    res({
+                        operator_id: 7,
+                        recipient: FP,
+                        on: a?.on === true,
+                        until: '2027-02-11',
+                        needs_new_file: true,
+                        revoke_sent: false,
+                        refresh_note_published: false,
+                    });
+            });
+        // Another action of the page is running (the new file's send):
+        // the switch is not greyed out by it.
+        const m = await mount(person(), 'send:/stage/3.sbpx');
+        const toggle = () => btn(m.container, 'tester-toggle');
+        expect(toggle()?.getAttribute('disabled')).toBeNull();
+        await rig.click(toggle());
+        const sw = tid(m.container, 'tester-switch');
+        expect(sw?.getAttribute('data-busy')).toBe('1');
+        expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+        expect(toggle()?.getAttribute('disabled')).toBeNull();
+        expect(tid(m.container, 'tester-saving')?.textContent).toBe(t('pub.fb.saving'));
+        await rig.click(toggle());
+        expect(calls.filter((c) => c.cmd === 'wizard_fieldtest_tester_set')).toHaveLength(1);
+        answer(null);
+        await rig.settle(4);
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-busy')).toBeNull();
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
+        expect(tid(m.container, 'tester-saving')).toBeNull();
+    });
+
+    it('while this person\'s file is being made the switch waits and says so; it sends nothing (review of 9be3e78c)', async () => {
+        shell({ inbox: true });
+        table.wizard_fieldtest_tester_set = () => {
+            throw new Error('the switch must not reach the shell while the file is made');
+        };
+        const m = await mount(person(), 'remake:3');
+        const sw = () => tid(m.container, 'tester-switch');
+        expect(sw()?.getAttribute('data-busy')).toBe('1');
+        expect(sw()?.getAttribute('aria-busy')).toBe('true');
+        expect(tid(m.container, 'tester-making')?.textContent).toBe(t('pub.recipients.rotating'));
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(calls.filter((c) => c.cmd === 'wizard_fieldtest_tester_set')).toHaveLength(0);
+        expect(btn(m.container, 'tester-toggle')?.getAttribute('aria-checked')).toBe('false');
+        // Someone else's file: the switch is free.
+        const other = await mount(person(), 'remake:4');
+        expect(tid(other.container, 'tester-making')).toBeNull();
+        expect(tid(other.container, 'tester-switch')?.getAttribute('data-busy')).toBeNull();
+    });
+
+    it('while the switch is saving, nothing makes this person a file (review of 9be3e78c)', async () => {
+        shell({ inbox: true });
+        let answer: (v: unknown) => void = () => {};
+        table.wizard_fieldtest_tester_set = () =>
+            new Promise((res) => {
+                answer = () =>
+                    res({
+                        operator_id: 7,
+                        recipient: FP,
+                        on: true,
+                        until: '2027-02-11',
+                        needs_new_file: true,
+                        revoke_sent: false,
+                        refresh_note_published: false,
+                    });
+            });
+        const remade: number[] = [];
+        const m = await rig.mount(
+            <PeopleSection
+                t={t}
+                action={{ busy: null, outcome: null }}
+                loading={false}
+                people={joinPeople([person({ sbpx_path: '' })], [])}
+                onAdd={() => {}}
+                onSend={() => {}}
+                onRemake={(r) => remade.push(r.id)}
+                onReplace={(r) => remade.push(r.id)}
+                onRemoveAccess={() => {}}
+                onRemoveFromList={() => {}}
+            />,
+        );
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).toBeNull();
+        await rig.click(btn(m.container, 'tester-toggle'));
+        expect(tid(m.container, 'tester-switch')?.getAttribute('data-busy')).toBe('1');
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).not.toBeNull();
+        await rig.click(btn(m.container, 'person-remake'));
+        expect(remade).toEqual([]);
+        answer(null);
+        await rig.settle(4);
+        expect(btn(m.container, 'person-remake')?.getAttribute('disabled')).toBeNull();
     });
 
     it('each refusal of the switch says what it is', async () => {

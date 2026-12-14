@@ -592,6 +592,11 @@ pub struct ListedServerRow {
     /// The shared Daal-proven rule (S8) holds.
     #[serde(default)]
     pub provable: bool,
+    /// Its IPv4 was on the account before it (a primary IPv4 a person
+    /// moved there, a Vultr reserved IP), or that could not be read. An
+    /// address match may then still claim it (§3.2 rule 5).
+    #[serde(default)]
+    pub ipv4_kept: bool,
     #[serde(default)]
     pub delete_protected: bool,
     #[serde(default)]
@@ -2359,6 +2364,12 @@ pub struct DecommissionArgs<'a> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct DecommissionResult {
     pub server_deleted: bool,
+    /// With `server_deleted`: the server was not on the account when the
+    /// helper looked, so nothing was deleted now (phone walk 2026-12-14:
+    /// "Server deleted" for a server removed in the console). False from
+    /// an older helper, which cannot tell.
+    #[serde(default)]
+    pub server_already_gone: bool,
     pub ssh_key_deleted: bool,
     pub firewall_deleted: bool,
     #[serde(default, deserialize_with = "null_default")]

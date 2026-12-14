@@ -284,6 +284,22 @@ describe('the main screen: no dead ends', () => {
         expect(bare.failure!.restText).toBeUndefined();
     });
 
+    it('a file was imported after the failure: the rest was about the old routes, and Try again is on', () => {
+        // Seen on a phone, 2026-12-14: the helper sent a new file for
+        // revoked credentials; the page went on saying "Try again in
+        // about 4 min" with the button off until the app was restarted.
+        const resting = routes.map((r, i) => ({ ...r, inCooldown: true, cooldownUntilUnixMs: 1_000_000 + (i + 3) * 60_000 }));
+        const remembered = { verdict: 'all_failed', tried: [] };
+        const before = view({ conn: failed('all_cooling_down'), routes: resting, remembered });
+        expect(before.failure!.retryOff).toBe(true);
+        const after = view({ conn: failed('all_cooling_down'), routes: resting, remembered, importedSinceFailure: true });
+        expect(after.primary).toBe('try_again');
+        expect(after.failure!.retryOff).toBe(false);
+        expect(after.failure!.restText).toBeUndefined();
+        // The sentence of the pass that tried stays.
+        expect(after.detail).toBe('None of the ways in your file worked on this network.');
+    });
+
     it('a saved choice of a way that now needs a new file is no choice: the tap connects automatically', () => {
         // Pinned before the upgrade; the owner repair then set the way
         // aside (core/trust owner_repair.go). Connect never dials it.

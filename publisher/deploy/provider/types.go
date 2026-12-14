@@ -342,6 +342,14 @@ type DecommissionReport struct {
 	SSHKeyDeleted   bool   `json:"ssh_key_deleted"`
 	FirewallDeleted bool   `json:"firewall_deleted"`
 
+	// ServerAlreadyGone is set with ServerDeleted when the server the
+	// record names was not on the account when teardown looked: nothing
+	// was deleted now, it was gone before (removed in the console, or
+	// by an earlier try). The app then says "already gone", never
+	// "deleted" (phone walk 2026-12-14). Absent otherwise, so an older
+	// shell sees the report it always did.
+	ServerAlreadyGone bool `json:"server_already_gone,omitempty"`
+
 	// DeletedSSHKeyIDs / FirewallID are diagnostics: exactly which
 	// cloud objects went away, so an operator cross-checking the
 	// provider console can match them up.
@@ -436,6 +444,17 @@ type ReprovisionOpts struct {
 	NewSNI           string `json:"new_sni,omitempty"`
 	NewWSPath        string `json:"new_ws_path,omitempty"`
 	RegenCredentials bool   `json:"regen_credentials,omitempty"`
+	// Warn, when set, hears what the rebuild left behind without
+	// failing it (an old firewall it could not delete, say). The CLI
+	// prints it on stderr.
+	Warn func(string) `json:"-"`
+}
+
+// Warnf passes one note to Warn, when one is set.
+func (o ReprovisionOpts) Warnf(format string, args ...any) {
+	if o.Warn != nil {
+		o.Warn(fmt.Sprintf(format, args...))
+	}
 }
 
 // Pricing is the live per-hour cost for a server type, surfaced by

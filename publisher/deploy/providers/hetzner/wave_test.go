@@ -3,6 +3,7 @@ package hetzner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"daal/publisher/deploy/provider"
@@ -141,5 +142,95 @@ func TestServerState_MapsHetznerStatuses(t *testing.T) {
 	f.seedServer("11", relayA(), "fsn1", ownedLabels(relayA()))
 	if got, err := p.ServerState(context.Background(), recordFor(pubKeyA, "fsn1", "")); err != nil || got != provider.ServerRunning {
 		t.Errorf("by derived name: %q, %v", got, err)
+	}
+}
+
+// Phone walk 2026-12-14: "Delete the server too" on a relay whose server
+// was removed in the console said "Server deleted". The report now says
+// it was already gone, and asks the API to delete nothing; a server that
+// was there is still reported deleted now, not "already gone".
+func TestDecommission_AServerGoneBeforehandIsReportedAlreadyGone(t *testing.T) {
+	f := newFake()
+	rep, err := New(f).Decommission(context.Background(), recordFor(pubKeyA, "fsn1", "10"))
+	if err != nil {
+		t.Fatalf("a missing server failed the teardown: %v (%+v)", err, rep)
+	}
+	if !rep.ServerDeleted || !rep.ServerAlreadyGone {
+		t.Fatalf("a server gone beforehand: want deleted and already gone, got %+v", rep)
+	}
+	if f.serverDeleteCalls != 0 {
+		t.Fatalf("a server that is not there was deleted %d time(s)", f.serverDeleteCalls)
+	}
+
+	f.seedServer("10", relayA(), "fsn1", ownedLabels(relayA()))
+	rep, err = New(f).Decommission(context.Background(), recordFor(pubKeyA, "fsn1", "10"))
+	if err != nil {
+		t.Fatalf("teardown: %v", err)
+	}
+	if !rep.ServerDeleted || rep.ServerAlreadyGone {
+		t.Fatalf("a server deleted now: want deleted and not already gone, got %+v", rep)
+	}
+	if _, still := f.servers["10"]; still {
+		t.Fatal("the server is still there")
+	}
+}
+
+// Phone walk 2026-12-14: rebuilding SV-A "Same place" deleted its server
+// and left that server's firewall daal-relay-180789208 on the account.
+// The rebuild's delete now takes the old server's firewall with it; a
+// firewall another server still sits behind is kept and said.
+func TestReprovision_TheOldServersFirewallGoesWithIt(t *testing.T) {
+	f := newFake()
+	p := New(f)
+	rec, err := p.Provision(context.Background(), seededOpts(0x5b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := rec.ServerID
+	if _, ok := f.ensuredFirewalls[old]; !ok {
+		t.Fatalf("provision made no firewall for server %s", old)
+	}
+	var notes []string
+	if err := p.Reprovision(context.Background(), rec, provider.ReprovisionOpts{Warn: func(s string) { notes = append(notes, s) }}); err != nil {
+		t.Fatalf("Reprovision: %v", err)
+	}
+	if _, left := f.ensuredFirewalls[old]; left {
+		t.Fatalf("the old server's firewall %s was left on the account", firewallNameForServer(old))
+	}
+	if len(notes) != 0 {
+		t.Fatalf("a clean sweep said something: %q", notes)
+	}
+
+	// Shared with another server: kept, and the rebuild still goes on.
+	rec2, err := p.Provision(context.Background(), seededOpts(0x5c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw := f.ensuredFirewalls[rec2.ServerID]
+	f.fwAppliedTo[fw] = append(f.fwAppliedTo[fw], "777")
+	notes = nil
+	if err := p.Reprovision(context.Background(), rec2, provider.ReprovisionOpts{Warn: func(s string) { notes = append(notes, s) }}); err != nil {
+		t.Fatalf("Reprovision with a shared firewall: %v", err)
+	}
+	if _, kept := f.ensuredFirewalls[rec2.ServerID]; !kept {
+		t.Fatal("a firewall another server sits behind was deleted")
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "was kept") {
+		t.Fatalf("the kept firewall was not said: %q", notes)
+	}
+
+	// A failing firewall delete does not fail the rebuild: the old
+	// server is already gone.
+	rec3, err := p.Provision(context.Background(), seededOpts(0x5d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.failFirewallDelete = errors.New("boom")
+	notes = nil
+	if err := p.Reprovision(context.Background(), rec3, provider.ReprovisionOpts{Warn: func(s string) { notes = append(notes, s) }}); err != nil {
+		t.Fatalf("a firewall that could not be deleted failed the rebuild: %v", err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "could not delete the old server's firewall") {
+		t.Fatalf("the failed delete was not said: %q", notes)
 	}
 }

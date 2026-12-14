@@ -855,6 +855,7 @@ func runReprovision(ctx context.Context, args []string, stdout, stderr io.Writer
 		NewSNI:            *newSNI,
 		NewWSPath:         *newWSPath,
 		RegenCredentials:  *regenCreds,
+		Warn:              func(s string) { fmt.Fprintln(stderr, s) },
 	}
 	if err := p.Reprovision(ctx, rec, opts); err != nil {
 		if errors.Is(err, provider.ErrServerReused) {

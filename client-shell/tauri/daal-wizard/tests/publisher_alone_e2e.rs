@@ -968,6 +968,38 @@ fn pa1_an_address_left_by_an_earlier_try_is_given_back_and_the_relay_keeps_runni
     assert_eq!(len(&st, "unmodelled"), 0, "{st:#}");
 }
 
+/// The 2026-12-14 phone walk: a relay's server was deleted at the
+/// hosting company, and later a plain server ("plain-c") rented on the
+/// same account got its old IPv4. The relay's record still names the
+/// gone server. The Servers page lists plain-c as not made by Daal, not
+/// as the relay's, and deletes it once picked; the relay stays.
+#[test]
+fn a_plain_server_at_a_relays_recycled_address_is_not_the_relays() {
+    let Some(w) = World::start() else { return };
+    let ctx = w.phone("publisher");
+    let op = provisioned(&w, &ctx);
+    let st = w.state();
+    let sid = server_of(&st)["id"].as_i64().unwrap();
+    let ip = server_of(&st)["ip"].as_str().unwrap().to_string();
+    let rec: Value = serde_json::from_str(&ctx.db.get(op).unwrap().operator_record_json).unwrap();
+    assert_eq!(rec["public_ip"].as_str(), Some(ip.as_str()), "the relay's record names this address");
+    let nid = w.http("POST", &format!("/servers/{sid}/recycle-address?name=plain-c"), "")["id"].as_i64().unwrap();
+    assert_ne!(nid, sid);
+
+    let o = daal_wizard::servers::servers_overview(&ctx).expect("servers");
+    let acc = &o.accounts[0];
+    let srv = acc.servers.iter().find(|s| s.id == nid.to_string()).expect("the server is listed").clone();
+    assert_eq!(srv.public_ip, ip, "the same address: {srv:?}");
+    assert_eq!((srv.place.as_str(), srv.relay_id, srv.match_by.as_str()), ("not_daal", None, ""), "{srv:?}");
+    assert!(srv.can_delete, "{srv:?}");
+    let out = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &acc.key_id, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
+        .expect("delete");
+    assert_eq!(out.code, "deleted", "{out:#?}");
+    let st = w.state();
+    assert_eq!(len(&st, "servers"), 0, "{st:#}");
+    assert_eq!(ctx.db.get(op).expect("the relay is kept").status, "provisioned");
+}
+
 /// PA-3: the recorded server id is stale (the server was deleted at the
 /// hosting company's website and a new one made there with the same
 /// name, here at the same address). Deleting the relay finds the server

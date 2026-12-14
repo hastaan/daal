@@ -349,10 +349,13 @@ object SwitchPolicy {
    * ran out of routes while connected automatically. The first retry is
    * soon (a network that dropped for a moment); later ones back off, so
    * a phone with no network at all is not kept busy. A retry is a whole
-   * pass: routes the engine is resting after a failure that ANSWERED are
-   * left out, but after a pass in which nothing answered at all (no
-   * usable network) the engine rests nothing, so every route is tried
-   * again — at most once per [RETRY_MAX_MS].
+   * pass: routes the engine is resting after a censorship-class failure
+   * (a reset, a silent SYN, a blocked hello, …) are left out. A failure
+   * the taxonomy has no action for (`unknown`: a relay that took the
+   * request and closed, as it does for revoked credentials), refused
+   * credentials, and a pass in which nothing answered at all (no usable
+   * network) rest nothing, so those routes are tried again on every
+   * retry — at most once per [RETRY_MAX_MS] once the back-off is full.
    *
    * @param attempt 1 for the first retry
    */

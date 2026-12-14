@@ -134,9 +134,19 @@ func listedInstance(audit *provider.AccountAudit, inst *InstanceInfo, claims rec
 			parts.Volumes = provider.Cents(sum)
 		}
 	}
+	// A main IP that is a reserved IP was kept on the account apart
+	// from the instance; with the list unread, whether it is is unknown,
+	// which counts as kept (an address claim then still holds).
+	ls.IPv4Kept = !ripsRead
 	if ripsRead {
 		for _, rip := range rips {
-			if rip != nil && rip.InstanceID == inst.ID {
+			if rip == nil {
+				continue
+			}
+			if a := ipv4String(rip.IP); a != "" && a == ls.PublicIP {
+				ls.IPv4Kept = true
+			}
+			if rip.InstanceID == inst.ID {
 				ls.FloatingIPIDs = append(ls.FloatingIPIDs, rip.ID)
 			}
 		}
@@ -146,25 +156,31 @@ func listedInstance(audit *provider.AccountAudit, inst *InstanceInfo, claims rec
 	}
 	ls.Finish(false, true)
 
-	ls.Claim = instanceClaim(inst, ls.DaalRelay, claims)
+	ls.Claim = instanceClaim(inst, &ls, claims)
 	verdict, _ := audit.VerdictFor(provider.KindServer, inst.ID)
 	ls.AuditVerdict = string(verdict)
 	return ls
 }
 
 // instanceClaim is the first supplied record that claims inst: by
-// instance id, then by its relay tag, then by address.
-func instanceClaim(inst *InstanceInfo, relay string, claims recordClaims) *provider.ServerClaim {
+// instance id, then by its relay tag, then by address. ls is inst as
+// listed (its marks).
+//
+// An address claims only for a record that names no instance id,
+// unless the instance may be the record's (ls.AddressMayClaimFor):
+// Vultr gives a destroyed instance's IPv4 to the next one anyone
+// deploys, and an instance marked for another relay is that relay's.
+func instanceClaim(inst *InstanceInfo, ls *provider.ListedServer, claims recordClaims) *provider.ServerClaim {
 	if i, ok := claims.instanceIDIndex[inst.ID]; ok {
 		return &provider.ServerClaim{By: provider.ClaimByID, RecordIndex: i}
 	}
-	if relay != "" {
-		if i, ok := claims.relayIndex[relay]; ok {
+	if ls.DaalRelay != "" {
+		if i, ok := claims.relayIndex[ls.DaalRelay]; ok {
 			return &provider.ServerClaim{By: provider.ClaimByRelay, RecordIndex: i}
 		}
 	}
 	if a := ipv4String(inst.MainIP); a != "" {
-		if i, ok := claims.addresses[a]; ok {
+		if i, ok := provider.AddressClaim(a, ls, claims.addresses, claims.unnamedAddresses, claims.addressRelays); ok {
 			return &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: i}
 		}
 	}

@@ -658,12 +658,23 @@ func (c *Core) routeDownOptsLocked(routeID, family string, cat diagnostics.Categ
 		refresh.SetTunnelRequired(false)
 		c.setActiveLocked("", "")
 	}
-	engine.LogInfo(fmt.Sprintf("route down route=%s family=%s result=failed category=%s running=%t",
-		engine.LogID(routeID), engine.LogID(family), engine.LogID(string(cat)), !teardown))
+	// A profile an import replaced while this attempt (or the instance
+	// that has been running) used it: what failed is not the route as
+	// it now is, and it is charged nothing (profile_gen.go).
+	stale := c.profiles.stale(routeID)
+	staleField := ""
+	if stale {
+		staleField = " stale_profile=true"
+	}
+	engine.LogInfo(fmt.Sprintf("route down route=%s family=%s result=failed category=%s running=%t%s",
+		engine.LogID(routeID), engine.LogID(family), engine.LogID(string(cat)), !teardown, staleField))
 	c.pm.Resume(routeID, family)
-	if candidate {
+	switch {
+	case stale:
+		c.pm.FailedUncharged(routeID, cat)
+	case candidate:
 		c.pm.FailedCandidate(routeID, family, cat)
-	} else {
+	default:
 		c.pm.Failed(routeID, family, cat)
 	}
 	until := pmCooldownUntil(c, routeID)
@@ -685,7 +696,9 @@ func (c *Core) routeDownOptsLocked(routeID, family string, cat diagnostics.Categ
 	if teardown {
 		c.check.mu.Lock()
 		c.check.failedRoute, c.check.failedFamily = routeID, family
-		c.check.failedCooled = !until.IsZero()
+		// A stale profile's failure ends at the next read, as one the
+		// import that replaced it would have ended (routeRefreshed).
+		c.check.failedCooled = !until.IsZero() || stale
 		c.check.mu.Unlock()
 	}
 }
