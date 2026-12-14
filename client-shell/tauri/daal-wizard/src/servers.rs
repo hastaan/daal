@@ -875,9 +875,8 @@ fn read_account(ctx: &WizardCtx, rows: &[OperatorRow], acc: &AccountToken) -> Re
     if out.busy {
         out.details.push("a change is running".into());
     }
-    if provider == "hetzner" {
-        out.details.push("a Hetzner key sees one project".into());
-    }
+    // "A Hetzner key sees one project only." is the page's own
+    // translated line; it is not repeated here as a raw detail.
     if !out.complete || !out.servers_listed || out.busy {
         block_deletes(&mut out);
     }
