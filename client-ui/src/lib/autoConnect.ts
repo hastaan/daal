@@ -380,15 +380,21 @@ export function rememberPassFailure(
  *    - "Try again" is off while every route is known to be resting and
  *      the list says for how long; when the list cannot say, it stays
  *      on (a press is then the only way to find out).
+ *    - `routesChanged`: a file was imported since this failure. The
+ *      rest was about the routes as they were (seen on a phone,
+ *      2026-12-14: the helper sent a new file for revoked credentials
+ *      and Try again stayed off for minutes). Nothing is said to be
+ *      resting and "Try again" is on: a press is the way to find out.
  */
 export function failureToShow(
     current: PassFailure,
     remembered: PassFailure | undefined,
     routes: readonly RouteDisplayRow[] | undefined,
     nowMs: number,
+    routesChanged = false,
 ): PassFailure & { resting: boolean; waitMinutes: number | undefined; retryOff: boolean } {
     const coolingVerdict = current.verdict === 'all_cooling_down';
-    const resting = coolingVerdict || allResting(routes, nowMs);
+    const resting = !routesChanged && (coolingVerdict || allResting(routes, nowMs));
     const shown = coolingVerdict && remembered ? remembered : current;
     const waitMinutes = resting ? cooldownMinutes(routes, nowMs) : undefined;
     return { ...shown, resting, waitMinutes, retryOff: resting && waitMinutes !== undefined };

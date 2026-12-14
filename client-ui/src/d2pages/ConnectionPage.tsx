@@ -182,6 +182,12 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // its sentence stays on screen when the next answer is only "the
     // ways are resting" (lib/autoConnect.ts failureToShow).
     const rememberedRef = useRef<PassFailure | undefined>(undefined);
+    // The failed pass on show (failureSignature) when a file was last
+    // imported from this page; cleared by the next connect. While that
+    // failure is still the one on show, a rest it reported was about the
+    // routes as they were, and does not hold "Try again" off
+    // (lib/autoConnect.ts failureToShow `routesChanged`).
+    const [importedOver, setImportedOver] = useState<string | undefined>(undefined);
     // Every summary this page takes goes through here.
     const applyConn = (c: ConnectionSummary) => {
         rememberedRef.current = rememberPassFailure(rememberedRef.current, c);
@@ -315,6 +321,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         routes,
         wasConnected: wasConnectedRef.current,
         remembered: rememberedRef.current,
+        importedSinceFailure: importedOver !== undefined && importedOver === failureSignature(conn),
     });
     const { state, plan, failure } = view;
     const mode: ConnMode = conn?.mode ?? 'normal';
@@ -393,6 +400,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         // in <50 ms or after trying every route.
         setIntent(what.kind);
         setHostFailed(false);
+        setImportedOver(undefined);
         setOptimistic('connecting');
         setBusy(true);
         setConnectInFlight(true);
@@ -1088,7 +1096,10 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                         void readRoutes(conn?.routeCountHint, true);
                         openedSheet.closed();
                     }}
-                    onImported={() => void readRoutes(conn?.routeCountHint, true)}
+                    onImported={() => {
+                        setImportedOver(failureSignature(conn));
+                        void readRoutes(conn?.routeCountHint, true);
+                    }}
                     // Already connected (or on the way): no "Connect" on the
                     // result, just Close — the new file joins automatically.
                     onConnect={

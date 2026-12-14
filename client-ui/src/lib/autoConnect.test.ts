@@ -588,6 +588,19 @@ describe('after a pass that failed: the rest', () => {
         expect(some.retryOff).toBe(false);
         expect(restText(tr(EN), 'en', some)).toBeUndefined();
     });
+    it('a file imported since the failure: nothing is said to be resting and Try again is on', () => {
+        const rows = [resting('r1', 28), resting('r2', 4)];
+        const v = failureToShow(cooling, passed, rows, now, true);
+        expect(v.verdict).toBe('all_failed');
+        expect(v.resting).toBe(false);
+        expect(v.waitMinutes).toBeUndefined();
+        expect(v.retryOff).toBe(false);
+        expect(restText(tr(EN), 'en', v)).toBeUndefined();
+        // Right after the pass too.
+        expect(failureToShow(passed, undefined, rows, now, true).retryOff).toBe(false);
+        // No import: the deliberate rest stands.
+        expect(failureToShow(cooling, passed, rows, now, false).retryOff).toBe(true);
+    });
     it('when the list cannot say how long, Try again stays on and the wait is said without a number', () => {
         const v = failureToShow(cooling, passed, undefined, now);
         expect(v.resting).toBe(true);
