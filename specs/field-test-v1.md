@@ -1427,58 +1427,58 @@ Settings version line: `buildInfo.cleanCommit` accepts a trailing `-ft`.
   Section titles: `pub.ft.view.tries`, `.networks`, `.life`, `.ladder`,
   `.nettest`, `.uploads`, `.log`; button `pub.ft.view.save_json`.
 
-### 10.4 Strings (English; Persian drafts for Fable)
+### 10.4 Strings (English; Persian)
 
 Tester — `client-ui/src/i18n/en.json` / `fa.json` (L6):
 
-| key | en | fa (draft) |
+| key | en | fa |
 |---|---|---|
 | `ft.marker` | Test mode until {date} | حالت تست تا {date} |
 | `ft.report` | Copy a report only the publisher can read | کپی گزارشی که فقط ناشر می‌تواند بخواند |
-| `ft.queue` | {n} waiting, last sent {time} | {n} گزارش در صف، آخرین ارسال {time} |
-| `ft.queue.none` | {n} waiting, none sent yet | {n} گزارش در صف، هنوز چیزی ارسال نشده |
-| `ft.nettest.queued` | Test mode also tries to send this to the publisher. | حالت تست هم سعی می‌کند این را برای ناشر بفرستد. |
+| `ft.queue` | {n} waiting, last sent {time} | {n} گزارش در صف، آخرین ارسال: {time} |
+| `ft.queue.none` | {n} waiting, none sent yet | {n} گزارش در صف، هنوز گزارشی فرستاده نشده |
+| `ft.nettest.queued` | Test mode also tries to send this to the publisher. | در حالت تست، دال سعی می‌کند گزارش را برای ناشر هم بفرستد. |
 
 Publisher — `client-shared/i18n/d2-extra.en.json` / `d2-extra.fa.json`,
 synced to `client-ui/src/i18n/d2/` (L8):
 
-| key | en | fa (draft) |
+| key | en | fa |
 |---|---|---|
 | `pub.ft.inbox.title` | Reports inbox | صندوق گزارش‌ها |
-| `pub.ft.inbox.account_note` | Use the Google account made for Daal, not a personal one. | از حساب گوگلی که برای دال ساختید استفاده کنید، نه حساب شخصی. |
+| `pub.ft.inbox.account_note` | Use the Google account made for Daal, not a personal one. | از حساب Google مخصوص دال استفاده کنید، نه حساب شخصی‌تان. |
 | `pub.ft.inbox.copy_script` | Copy the script | کپی اسکریپت |
 | `pub.ft.inbox.url` | Inbox address | آدرس صندوق |
-| `pub.ft.inbox.paste_hint` | Paste the web app address | آدرس وب‌اپ را اینجا بگذارید |
-| `pub.ft.inbox.connect` | Connect | وصل کردن |
+| `pub.ft.inbox.paste_hint` | Paste the web app address | آدرس Web app را اینجا بچسبانید |
+| `pub.ft.inbox.connect` | Connect | اتصال |
 | `pub.ft.inbox.connected` | Inbox connected | صندوق وصل است |
-| `pub.ft.inbox.fetch` | Get new reports | گرفتن گزارش‌های تازه |
-| `pub.ft.inbox.fetching` | Getting reports… | در حال گرفتن گزارش‌ها… |
+| `pub.ft.inbox.fetch` | Get new reports | دریافت گزارش‌های تازه |
+| `pub.ft.inbox.fetching` | Getting reports… | در حال دریافت گزارش‌ها… |
 | `pub.ft.inbox.got` | {n} new reports | {n} گزارش تازه |
 | `pub.ft.inbox.none` | No new reports. | گزارش تازه‌ای نیست. |
 | `pub.ft.inbox.unverified` | Sender not verified | فرستنده تأیید نشده |
 | `pub.ft.inbox.paste` | Paste a report | چسباندن گزارش |
-| `pub.ft.inbox.err.update_channel` | This is the update channel's script. Add the inbox as a new project. | این اسکریپتِ کانال به‌روزرسانی است. صندوق را یک پروژهٔ جدا بسازید. |
-| `pub.ft.inbox.err.not_drop` | This address is not the inbox script. | این آدرس مال اسکریپت صندوق نیست. |
+| `pub.ft.inbox.err.update_channel` | This is the update channel's script. Add the inbox as a new project. | این اسکریپتِ به‌روزرسانی است. صندوق را در پروژه‌ای تازه بسازید. |
+| `pub.ft.inbox.err.not_drop` | This address is not the inbox script. | این آدرسِ اسکریپت صندوق نیست. |
 | `pub.ft.inbox.err.unreachable` | Could not reach the inbox. | به صندوق وصل نشد. |
 | `pub.ft.inbox.err.drive` | The script could not save a file. | اسکریپت نتوانست فایلی ذخیره کند. |
 | `pub.ft.err.has_testers` | This relay has test phones. Use another relay. | این رله گوشی تست دارد. رلهٔ دیگری انتخاب کنید. |
 | `pub.ft.tester.toggle` | Test phone | گوشی تست |
 | `pub.ft.tester.until` | Test until {date} | تست تا {date} |
-| `pub.ft.view.tries` | Tries | تلاش‌ها |
+| `pub.ft.view.tries` | Tries | تلاش‌های اتصال |
 | `pub.ft.view.networks` | Networks | شبکه‌ها |
 | `pub.ft.view.life` | App and phone | برنامه و گوشی |
 | `pub.ft.view.ladder` | Updates | به‌روزرسانی‌ها |
 | `pub.ft.view.nettest` | Network test | تست شبکه |
-| `pub.ft.view.uploads` | Sending | ارسال |
+| `pub.ft.view.uploads` | Sending | ارسال گزارش‌ها |
 | `pub.ft.view.log` | Log | لاگ |
 | `pub.ft.view.save_json` | Save as JSON | ذخیره به‌صورت JSON |
 | `pub.ft.view.copy_json` | Copy as JSON | کپی به‌صورت JSON |
 | `pub.ft.inbox.copy_manifest` | Copy appsscript.json | کپی appsscript.json |
-| `pub.ft.tester.ended` | Test ended {date} | تست {date} تمام شد |
+| `pub.ft.tester.ended` | Test ended {date} | تست در {date} تمام شد |
 | `pub.ft.tester.off_unfinished` | Not fully off yet. | هنوز کامل خاموش نشده. |
 | `pub.ft.tester.err.limit` | A relay can have at most 16 test phones. | هر رله حداکثر ۱۶ گوشی تست می‌تواند داشته باشد. |
 | `pub.ft.tester.err.no_inbox` | Connect the reports inbox first. | اول صندوق گزارش‌ها را وصل کنید. |
-| `pub.addons.err.E_GOOGLE_IS_INBOX` | This is the reports inbox's script, not the update channel's. | این اسکریپتِ صندوق گزارش‌هاست، نه کانال به‌روزرسانی. |
+| `pub.addons.err.E_GOOGLE_IS_INBOX` | This is the reports inbox's script, not the update channel's. | این اسکریپتِ صندوق گزارش‌هاست، نه به‌روزرسانی. |
 
 Repair 1 (UI-2, UI-3, UI-6, UI-7, UI-9): the inbox setup copies the
 script and `appsscript.json` (two buttons). The Test phone switch: OFF

@@ -13,7 +13,8 @@ import pageSource from './PublisherRecipientsPage.tsx?raw';
 import listSource from './RelayListPage.tsx?raw';
 import rebuildSource from './RelayRebuild.tsx?raw';
 import recoverCardSource from './SetupRecoveryCard.tsx?raw';
-import accountSheetSource from './AccountCheckSheet.tsx?raw';
+import serversPageSource from './ServersPage.tsx?raw';
+import publisherPageSource from '../d2pages/PublisherPage.tsx?raw';
 import renewSheetSource from './RenewSheet.tsx?raw';
 import healthPanelSource from './HealthPanel.tsx?raw';
 import relayPageSource from './PublisherRecipientsPage.tsx?raw';
@@ -43,16 +44,6 @@ import { healthFailure } from './relayHealth';
 import { dateLabel } from './SetupRecoveryCard';
 import type { RecoveryButton } from './setupRecovery';
 import { CancelSetupSheet, SetupRecoveryCard } from './SetupRecoveryCard';
-import {
-    accountFixture,
-    defaultSelection,
-    deletable,
-    errorKey,
-    groupOf,
-    outcomeKey,
-    selectedRefs,
-} from './accountCheck';
-import { AccountBlock } from './AccountCheckSheet';
 import { renewBannerVisible, renewFixture, renewTargets, reasonKey, statusKey } from './renew';
 import { RenewResultRow, RenewSheet, renewFailure } from './RenewSheet';
 import {
@@ -461,57 +452,19 @@ describe('D1 cancel offers deletion', () => {
     });
 });
 
-describe('D1 account check', () => {
-    it('sorts items into the groups the person reads', () => {
-        const acc = accountFixture();
-        const g = Object.fromEntries(acc.items.map((i) => [i.id, groupOf(i)]));
-        expect(g).toEqual({
-            '10': 'in_use',
-            '11': 'billing_unused',
-            '12': 'billing_unused',
-            '42': 'billing_unused',
-            '901': 'free_leftovers',
-            '13': 'unfinished',
-            '14': 'cannot_tell',
-        });
-    });
-
-    it('never offers to delete in-use, unfinished or cannot-tell, even if the shell says can_delete', () => {
-        const acc = accountFixture();
-        const ids = [...defaultSelection(acc)].sort();
-        expect(ids).toEqual(['floating-ip:42', 'server:11', 'server:12', 'ssh-key:901']);
-        expect(deletable(acc, acc.items.find((i) => i.id === '14')!)).toBe(false);
-        expect(selectedRefs(acc, new Set(['server:14', 'server:10', 'server:13']))).toEqual([]);
-    });
-
-    it('an incomplete account offers nothing to delete and says why', () => {
-        const acc = accountFixture({ complete: false, error_code: 'offline' });
-        expect(defaultSelection(acc).size).toBe(0);
-        const html = renderToStaticMarkup(
-            <DensityProvider><AccountBlock t={t} acc={acc} selection={new Set()} onToggle={() => {}} /></DensityProvider>,
-        );
-        expect(html).not.toContain('type="checkbox"');
-        // No tick box and no delete button say it; the line says what failed.
-        expect(html).toContain(EN['pub.account.incomplete']);
-        expect(html).toContain(t(errorKey('offline')));
-    });
-
-    it('a complete account has checkboxes for exactly the deletable items, and warns about another phone', () => {
-        const acc = accountFixture();
-        const html = renderToStaticMarkup(
-            <DensityProvider><AccountBlock t={t} acc={acc} selection={defaultSelection(acc)} onToggle={() => {}} /></DensityProvider>,
-        );
-        expect(html.match(/type="checkbox"/g)?.length).toBe(4);
-        expect(html).toContain('Set up from another phone? Deleting it cuts off its people.');
-        expect(html).not.toContain('MISSING:');
-    });
-
-    it('the sheet has no rule line (CALM-TEXT), and the list opens from the relay list when a token is stored', () => {
-        // The list holds only what Daal may delete; what it will not has no tick box.
+describe('D1 account check, now the Servers page', () => {
+    it('the account check sheet is gone: the Servers page lists every server, and nothing is pre-ticked', () => {
+        // The list holds only what Daal may delete; what it will not has no Delete.
         expect(EN['pub.account.rule']).toBeUndefined();
-        expect(accountSheetSource).not.toMatch(/pub\.account\.rule/);
-        expect(listSource).toContain("o.has_cloud_token === true");
-        expect(listSource).toContain('<AccountCheckSheet');
+        expect(serversPageSource).not.toMatch(/pub\.account\.rule/);
+        expect(serversPageSource).not.toContain('type="checkbox"');
+        expect(serversPageSource).not.toMatch(/defaultSelection/);
+        // The relay list opens it with a relay's key or the Accounts key alone.
+        expect(listSource).toContain('o.has_cloud_token === true');
+        expect(listSource).toContain('anyToken || acc.hetzner');
+        expect(listSource).toContain("id: 'servers'");
+        expect(listSource).not.toContain('AccountCheckSheet');
+        expect(publisherPageSource).toContain("k: 'servers'");
     });
 
     it('every cleanup outcome has a plain sentence', () => {
@@ -527,7 +480,7 @@ describe('D1 account check', () => {
             'delete_failed',
             'already_gone',
         ];
-        for (const c of codes) expect(EN[outcomeKey(c)], c).toBeTruthy();
+        for (const c of codes) expect(EN[`pub.account.out.${c}`], c).toBeTruthy();
     });
 
     it('the relay list marks an unfinished setup "may cost money" and opens it in the wizard', () => {
@@ -983,7 +936,7 @@ describe('error codes and copy', () => {
 
     const NEW_SOURCES = [
         recoverCardSource,
-        accountSheetSource,
+        serversPageSource,
         renewSheetSource,
         healthPanelSource,
         addrSource,
@@ -1035,12 +988,8 @@ describe('error codes and copy', () => {
             'pub.relays.destroy.addr.retry_ok_some_left',
             ...[...DESTRUCTIVE].map((b) => buttonKey(b)),
             ...['server', 'floating-ip', 'ssh-key', 'firewall', 'x'].map(kindKey),
-            ...['offline', 'token_rejected', 'unsupported_provider', 'custody_locked', 'failed'].map((c) =>
-                errorKey(c as never),
-            ),
-            ...['billing_unused', 'unfinished', 'free_leftovers', 'cannot_tell', 'in_use'].map(
-                (g) => `pub.account.group.${g}`,
-            ),
+            'pub.account.group.free_leftovers',
+            ...['deleted', 'released', 'kept_claimed', 'delete_failed', 'already_gone'].map((c) => `pub.account.out.${c}`),
             'pub.health.ways_no_answer',
             ...(['running', 'starting', 'stopped', 'missing', 'error', 'not_checked'] as RelayHealth['server'][]).map(
                 (s) => serverLineKey(s)!,
@@ -1062,13 +1011,14 @@ describe('error codes and copy', () => {
             ].map(familyNameKey),
         );
         for (const k of computed) keys.add(k);
-        expect(keys.size).toBeGreaterThan(120);
+        expect(keys.size).toBeGreaterThan(110);
         // A way's own name (VLESS Reality, Hysteria 2...) is the same in
         // Persian; only the fallback "other" is a word to translate.
         const wayName = (k: string) => k.startsWith('pub.health.family.') && k !== 'pub.health.family.other';
         for (const k of keys) {
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();
+            // Real Persian, never the English left in as a stand-in.
             if (!wayName(k)) expect(FA[k], `fa ${k} is still English`).not.toBe(EN[k]);
         }
     });

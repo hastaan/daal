@@ -1,6 +1,10 @@
 // RelayRebuild — L4 (different datacentre), L5 (different hosting
 // company) and L6 (different set of ways in): the three rungs of the
-// rotation ladder that had no caller.
+// rotation ladder that had no caller. And L2, "Same place": a new server
+// in the same datacentre for the same people (server visibility §6.5),
+// which the wizard opens when a new relay was about to be built on this
+// relay's server ("Rebuild <relay>", `startMode`). It has nothing to
+// choose, so its sheet opens on the typed-name step.
 //
 // WHY THEY SHARE ONE FILE AND ONE CONFIRM SHEET
 //
@@ -83,7 +87,7 @@
 //   Closing the sheet drops it. There is no draft, no retry buffer and
 //   no keystore entry, so an abandoned L5 leaves nothing behind.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Wizard, classifyPublisherError } from './wizardCommands';
 import { failureBlock, failureKey, failureParts } from './failureText';
 import type { FailureParts } from './failureText';
@@ -107,7 +111,7 @@ import {
     formatPlanPrice,
 } from './rebuildPlan';
 
-export type RebuildLevel = 'L4' | 'L5' | 'L6';
+export type RebuildLevel = 'L2' | 'L4' | 'L5' | 'L6';
 
 interface Props {
     t: (k: string) => string;
@@ -161,6 +165,10 @@ interface Props {
     /** The relay updates through Google alone: it has no download
      *  address, so the result does not ask for one (CALM-TEXT 2, I2). */
     googleOnly?: boolean;
+    /** Open straight on this rung's sheet (once, when set). */
+    startMode?: RebuildLevel;
+    /** The sheet `startMode` opened was closed, or its rebuild ran. */
+    onStartClosed?: () => void;
 }
 
 const BODY: React.CSSProperties = {
@@ -208,6 +216,7 @@ function RawText({ text }: { text: string }) {
  *  the field blank. It lands in the relay's own history, so it says
  *  what was done rather than "rotation". */
 const DEFAULT_REASON: Record<RebuildLevel, string> = {
+    L2: 'same place, new server',
     L4: 'datacentre blocked',
     L5: 'hosting company blocked',
     L6: 'protocol mix burned',
@@ -310,6 +319,8 @@ export function RelayRebuild({
     locale = 'en',
     everyoneFile = false,
     googleOnly = false,
+    startMode,
+    onStartClosed,
 }: Props) {
     const listSep = locale === 'fa' ? '، ' : ', ';
     const [mode, setMode] = useState<RebuildLevel | null>(null);
@@ -477,7 +488,9 @@ export function RelayRebuild({
     }, [mode, region, currentRegion, operatorId, probeTick, l5Probe]);
 
     const canContinue =
-        mode === 'L4'
+        mode === 'L2'
+            ? true
+            : mode === 'L4'
             ? region !== '' && !regionPlan.isSameRegion && typeOk === true
             : mode === 'L5'
               ? destProvider !== '' &&
@@ -506,8 +519,17 @@ export function RelayRebuild({
 
     const armed = typed.trim() === confirmPhrase.trim();
 
+    // The sheet `startMode` opened: its closing is told once.
+    const fromStart = useRef(false);
+    const startClosed = useCallback(() => {
+        if (!fromStart.current) return;
+        fromStart.current = false;
+        onStartClosed?.();
+    }, [onStartClosed]);
+
     const close = useCallback(() => {
         if (busy) return;
+        startClosed();
         setMode(null);
         setStep('choose');
         setRegion('');
@@ -524,7 +546,7 @@ export function RelayRebuild({
         setDestToken('');
         setDestType('');
         setL5Probe(null);
-    }, [busy]);
+    }, [busy, startClosed]);
 
     const open = (m: RebuildLevel) => {
         setErr(null);
@@ -540,7 +562,20 @@ export function RelayRebuild({
         setDestType('');
         setL5Probe(null);
         setMode(m);
+        // "Same place" has nothing to choose: the typed name is next.
+        if (m === 'L2') setStep('confirm');
     };
+
+    // Opened from elsewhere on one rung (the wizard's "Rebuild <relay>").
+    // Not while the rung's own button would be disabled (another change
+    // is running): the sheet opens once that change ends.
+    const started = useRef(false);
+    useEffect(() => {
+        if (!startMode || started.current || disabled) return;
+        started.current = true;
+        fromStart.current = true;
+        open(startMode);
+    }, [startMode, disabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const run = async () => {
         if (!mode || !armed) return;
@@ -552,7 +587,10 @@ export function RelayRebuild({
                 operatorId,
                 mode,
                 reason.trim() || DEFAULT_REASON[mode],
-                mode === 'L4'
+                // L2: same region, provider and profile; nothing to pass.
+                mode === 'L2'
+                    ? {}
+                    : mode === 'L4'
                     ? { newRegion: region }
                     : mode === 'L5'
                       ? {
@@ -591,6 +629,7 @@ export function RelayRebuild({
             setDestProvider('');
             setDestType('');
             setL5Probe(null);
+            startClosed();
             onDone();
         }
     };
@@ -652,6 +691,28 @@ export function RelayRebuild({
             <div data-testid="rebuild-heading">
                 <GroupLabel>{t('pub.danger.rebuild.heading')}</GroupLabel>
             </div>
+            {/* L2: a new server in the same place, the same people. */}
+            <ListRow
+                title={t('pub.danger.rebuild.same.title')}
+                subtitle={t('pub.danger.rebuild.same.sub')}
+                stack={false}
+                wrapSubtitle
+                trailing={
+                    <Button
+                        variant="danger"
+                        leading="refresh"
+                        aria-label={t('pub.danger.rebuild.same.title')}
+                        dataButton="rebuild-same"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            open('L2');
+                        }}
+                        disabled={disabled || busy}
+                    >
+                        {t('pub.danger.rebuild.same.action')}
+                    </Button>
+                }
+            />
             <ListRow
                 title={t('pub.danger.rebuild.region.title')}
                 subtitle={regionAvailable ? undefined : t('pub.danger.rebuild.region.unavailable')}
@@ -737,14 +798,14 @@ export function RelayRebuild({
                             <Button
                                 variant="ghost"
                                 onClick={() =>
-                                    step === 'choose' || stands ? close() : setStep('choose')
+                                    step === 'choose' || stands || mode === 'L2' ? close() : setStep('choose')
                                 }
                                 disabled={busy}
                                 dataButton="rebuild-back"
                             >
                                 {stands
                                     ? t('common.close')
-                                    : step === 'choose'
+                                    : step === 'choose' || mode === 'L2'
                                       ? t('common.cancel')
                                       : t('pub.danger.rebuild.confirm.back')}
                             </Button>

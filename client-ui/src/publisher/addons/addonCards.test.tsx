@@ -19,7 +19,7 @@ import srcAccounts from './accounts.ts?raw';
 import srcPage from '../AccountsPage.tsx?raw';
 import srcOutcome from './AddonOutcomeLines.tsx?raw';
 import srcCode from '../../components/StandbyCodeEntry.tsx?raw';
-import srcAccount from '../AccountCheckSheet.tsx?raw';
+import srcAccount from '../ServersPage.tsx?raw';
 
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 let handlers: Record<string, Handler> = {};
@@ -61,7 +61,7 @@ const { GoogleSheet, cloudflareTokenUrl } = await import('./AccountSheets');
 const { AddonOutcomeLines, addonOutcomeLine } = await import('./AddonOutcomeLines');
 const { addonKeys } = await import('./addonText');
 const errs = await import('./addonErrors');
-const { addonItemLine } = await import('../AccountCheckSheet');
+const { addonItemLine } = await import('../ServersPage');
 const { StandbyCodeEntry, normaliseCode } = await import('../../components/StandbyCodeEntry');
 const { unavailableLines } = await import('../../lib/importVerdict');
 const { parseStandbyKey } = await import('../../lib/standbyKey');
@@ -342,7 +342,7 @@ describe('the strings', () => {
         expect(FA['pub.addons.standby.title']).toContain('آدرس');
         expect(FA['pub.addons.try_again']).toBe('تلاش دوباره');
         expect(FA['pub.addons.close']).toBe('بستن');
-        expect(FA['pub.accounts.cf.key']).toBe('کلید دسترسی');
+        expect(FA['pub.accounts.cf.key']).toBe('توکن');
         expect(FA['pub.addons.title']).toBe('محافظت بیشتر');
         expect(FA['pub.accounts.title']).toBe('حساب‌ها');
         expect(FA['pub.accounts.connected']).toBe('✓ وصل است');

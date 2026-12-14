@@ -180,6 +180,8 @@ pub const EXCLUDED_TABLES: &[&str] = &[
     "publisher_backup_meta",
     // V018: per device, written by the restore itself (`restore_settle`).
     "restore_unsettled",
+    // V023: this phone's cache of the Servers reminder's daily check.
+    "servers_check",
 ];
 
 /// Columns holding a file path. Carried as a path relative to the
@@ -2746,6 +2748,8 @@ pub fn backup_restore(
         let _ = ctx.custody.forget(&pending_alias(&nonce));
         return Err(commit_err(e));
     }
+    // The relays changed: the Servers reminder reads the accounts again.
+    crate::servers::forget_check(ctx);
     if fault("after_commit", 0) {
         return Err(killed());
     }
@@ -2893,6 +2897,7 @@ fn finish_locked(ctx: &WizardCtx) -> Result<()> {
         .map_err(db_err)?;
     // 7.
     let _ = ctx.custody.forget(&alias);
+    crate::servers::forget_check(ctx);
     Ok(())
 }
 

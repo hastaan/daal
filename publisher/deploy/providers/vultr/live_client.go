@@ -211,6 +211,8 @@ type wireInstance struct {
 	V6MainIP        string   `json:"v6_main_ip"`
 	Tags            []string `json:"tags"`
 	FirewallGroupID string   `json:"firewall_group_id"`
+	DateCreated     string   `json:"date_created"`
+	Backups         string   `json:"backups"`
 }
 
 func (w *wireInstance) toInfo() *InstanceInfo {
@@ -222,6 +224,10 @@ func (w *wireInstance) toInfo() *InstanceInfo {
 		Status: w.Status, ServerStatus: w.ServerStatus, PowerStatus: w.PowerStatus,
 		Plan: w.Plan, Region: w.Region, Tags: w.Tags,
 		FirewallGroupID: w.FirewallGroupID,
+		BackupsOn:       w.Backups == "enabled",
+	}
+	if t, err := time.Parse(time.RFC3339, w.DateCreated); err == nil {
+		out.Created = t.UTC()
 	}
 	// Vultr returns "0.0.0.0" for an instance whose address has not
 	// been allocated yet. That is not an address; treating it as one
@@ -407,44 +413,55 @@ func (l *liveClientWithToken) OSIDForImage(ctx context.Context, name string) (in
 	return id, nil
 }
 
-// PlanPrice returns the plan's price. VULTR PRICES IN USD; the values
-// come back as USD and Provider.Pricing stamps Currency:"USD" so no
-// screen can render a dollar figure behind a euro sign.
-func (l *liveClientWithToken) PlanPrice(ctx context.Context, region, plan string) (float64, float64, error) {
-	wantRegion := vultrRegionOf(region)
-	var monthly, hourly float64
-	var found, inRegion bool
+// PlanList reads /plans once into a map by plan id. PlanPrice and the
+// account's server list both price from it, so there is one reading of
+// Vultr's plan catalogue, not two.
+func (l *liveClientWithToken) PlanList(ctx context.Context) (map[string]PlanInfo, error) {
+	out := map[string]PlanInfo{}
 	err := l.listPages(ctx, "/plans", func(raw json.RawMessage) error {
 		var page struct {
 			Plans []struct {
-				ID          string   `json:"id"`
-				MonthlyCost float64  `json:"monthly_cost"`
-				HourlyCost  float64  `json:"hourly_cost"`
-				Locations   []string `json:"locations"`
+				ID          string      `json:"id"`
+				MonthlyCost json.Number `json:"monthly_cost"`
+				HourlyCost  json.Number `json:"hourly_cost"`
+				Locations   []string    `json:"locations"`
 			} `json:"plans"`
 		}
-		if err := json.Unmarshal(raw, &page); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&page); err != nil {
 			return fmt.Errorf("vultr: decode plan list: %w", err)
 		}
 		for _, p := range page.Plans {
-			if p.ID != plan {
-				continue
-			}
-			found = true
-			monthly, hourly = p.MonthlyCost, p.HourlyCost
-			for _, loc := range p.Locations {
-				if vultrRegionOf(loc) == wantRegion {
-					inRegion = true
-				}
-			}
+			out[p.ID] = PlanInfo{ID: p.ID, MonthlyCost: p.MonthlyCost.String(),
+				HourlyCost: p.HourlyCost.String(), Locations: p.Locations}
 		}
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// PlanPrice returns the plan's price. VULTR PRICES IN USD; the values
+// come back as USD and Provider.Pricing stamps Currency:"USD" so no
+// screen can render a dollar figure behind a euro sign.
+func (l *liveClientWithToken) PlanPrice(ctx context.Context, region, plan string) (float64, float64, error) {
+	plans, err := l.PlanList(ctx)
+	if err != nil {
 		return 0, 0, err
 	}
+	p, found := plans[plan]
 	if !found {
 		return 0, 0, fmt.Errorf("vultr: plan %q not found", plan)
+	}
+	wantRegion := vultrRegionOf(region)
+	inRegion := false
+	for _, loc := range p.Locations {
+		if vultrRegionOf(loc) == wantRegion {
+			inRegion = true
+		}
 	}
 	if !inRegion {
 		// Not a pricing quirk — a plan that is not offered in the
@@ -453,10 +470,49 @@ func (l *liveClientWithToken) PlanPrice(ctx context.Context, region, plan string
 		// create.
 		return 0, 0, fmt.Errorf("vultr: plan %q is not available in region %q", plan, region)
 	}
+	monthly, _ := strconv.ParseFloat(p.MonthlyCost, 64)
+	hourly, _ := strconv.ParseFloat(p.HourlyCost, 64)
 	if hourly == 0 {
 		hourly = monthlyToHourly(monthly)
 	}
 	return hourly, monthly, nil
+}
+
+// --- block storage (the account's server list only) ---
+
+type wireBlock struct {
+	ID                 string      `json:"id"`
+	DateCreated        string      `json:"date_created"`
+	Cost               json.Number `json:"cost"`
+	SizeGB             int         `json:"size_gb"`
+	Region             string      `json:"region"`
+	AttachedToInstance string      `json:"attached_to_instance"`
+	Label              string      `json:"label"`
+}
+
+// BlockList enumerates every block storage volume on the account.
+func (l *liveClientWithToken) BlockList(ctx context.Context) ([]BlockInfo, error) {
+	var out []BlockInfo
+	err := l.listPages(ctx, "/blocks", func(raw json.RawMessage) error {
+		var page struct {
+			Blocks []wireBlock `json:"blocks"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&page); err != nil {
+			return fmt.Errorf("vultr: decode block list: %w", err)
+		}
+		for _, b := range page.Blocks {
+			info := BlockInfo{ID: b.ID, Label: b.Label, Region: b.Region, SizeGB: b.SizeGB,
+				InstanceID: b.AttachedToInstance, MonthlyCost: b.Cost.String()}
+			if t, err := time.Parse(time.RFC3339, b.DateCreated); err == nil {
+				info.Created = t.UTC()
+			}
+			out = append(out, info)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // --- ssh keys ---

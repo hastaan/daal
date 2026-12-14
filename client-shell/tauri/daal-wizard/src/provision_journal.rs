@@ -292,6 +292,71 @@ pub fn prepare(journal_dir: &Path, operator_id: i64) -> std::io::Result<PathBuf>
     Ok(journal_path(journal_dir, operator_id))
 }
 
+/// The unix time as RFC3339 (UTC), the way the child writes `ts`.
+fn rfc3339(unix: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok())
+        .unwrap_or_default()
+}
+
+/// "Start fresh" (server visibility §5.4, step 5): before the relay that
+/// used server `server_id` is forgotten, write down that THIS setup
+/// claims it, as a `begin` line of a `rebuild_yours` run that names it.
+/// From then on the server is this setup's (`last_begin`), so it is
+/// never offered for deletion anywhere, even if the app dies before the
+/// helper's own run starts. The helper appends to the same file
+/// (`O_APPEND`); its own `begin` names the same server.
+///
+/// One fsynced line, appended; the file is created 0600 when missing.
+/// Never truncates what is there.
+pub fn append_claim(
+    journal_dir: &Path,
+    operator_id: i64,
+    provider: &str,
+    region: &str,
+    server_id: &str,
+    ts_unix: i64,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    if server_id.trim().is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no server id to claim"));
+    }
+    let path = prepare(journal_dir, operator_id)?;
+    let line = serde_json::json!({
+        "v": 1,
+        "ev": "begin",
+        "seq": 0,
+        "ts": rfc3339(ts_unix),
+        "provider": provider,
+        "region": region,
+        "relay_name": "",
+        "existing_server_id": server_id.trim(),
+        "mode": "rebuild_yours",
+        "by": "app",
+    });
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&path)?;
+    // A torn last line from a killed child must not swallow this one.
+    let needs_newline = std::fs::read(&path)
+        .map(|b| !b.is_empty() && b.last() != Some(&b'\n'))
+        .unwrap_or(false);
+    let mut text = String::new();
+    if needs_newline {
+        text.push('\n');
+    }
+    text.push_str(&line.to_string());
+    text.push('\n');
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
 /// Forget a relay's journal. Only ever after the outcome it recorded is
 /// safely somewhere else (the record is in the database, or the cloud
 /// side is gone). Never on a failure.
@@ -455,6 +520,35 @@ mod tests {
         let rolled = format!("{text}{}\n", r#"{"v":1,"ev":"deleted","kind":"server","id":"123"}"#);
         let sum = summarize(&rolled);
         assert!(sum.servers.is_empty() && sum.other_live.is_empty());
+    }
+
+    #[test]
+    fn a_claim_is_appended_and_names_the_server_as_this_setups() {
+        let dir = tempfile::tempdir().unwrap();
+        // A journal from an earlier run, its last line torn.
+        let path = prepare(dir.path(), 7).unwrap();
+        std::fs::write(&path, format!("{RUN1}{{\"v\":1,\"ev\":\"crea")).unwrap();
+        append_claim(dir.path(), 7, "hetzner", "fsn1", "555", 1_800_000_000).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(RUN1), "nothing before it is touched");
+        let sum = summarize(&text);
+        let b = sum.last_begin.as_ref().unwrap();
+        assert_eq!((b.mode.as_str(), b.existing_server_id.as_str(), b.region.as_str()), ("rebuild_yours", "555", "fsn1"));
+        assert!(b.ts.starts_with("2027-01-15T"), "{}", b.ts);
+        // The earlier run's server is still live; the claim adds no object.
+        assert_eq!(sum.server_id(), Some("123"));
+        // A fresh journal is made with the claim alone.
+        append_claim(dir.path(), 8, "hetzner", "fsn1", "556", 1).unwrap();
+        let fresh = read(dir.path(), 8).unwrap();
+        assert_eq!(fresh.last_begin.unwrap().existing_server_id, "556");
+        assert!(fresh.servers.is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(journal_path(dir.path(), 8)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(append_claim(dir.path(), 9, "hetzner", "fsn1", " ", 1).is_err());
     }
 
     #[cfg(unix)]

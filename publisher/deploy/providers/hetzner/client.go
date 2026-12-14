@@ -23,6 +23,11 @@ type hcloudClient interface {
 	ServerByName(ctx context.Context, name string) (*ServerInfo, error)
 	ServerList(ctx context.Context) ([]*ServerInfo, error)
 	ServerDelete(ctx context.Context, id string) error
+	// ServerSetLabels replaces the server's labels with labels (the
+	// whole map: Hetzner has no per-key update). The caller reads the
+	// current labels and merges first. Used to stamp daal-uses on a
+	// server a relay takes over ("use a server I already own").
+	ServerSetLabels(ctx context.Context, id string, labels map[string]string) error
 	ServerTypePrice(ctx context.Context, region, serverType string) (hourlyEUR, monthlyEUR float64, err error)
 
 	// SSHKeyCreate uploads the public half of the one-shot
@@ -181,6 +186,66 @@ type hcloudClient interface {
 	// the caller can tell the user why it survived. Tearing down
 	// one relay must never strip another relay's firewall.
 	FirewallDeleteForServer(ctx context.Context, serverID string) (FirewallTeardownResult, error)
+
+	// --- the account's server list (account-audit --with-servers) ---
+	//
+	// Read-only enumeration, used only to show the person every paid
+	// thing on the account and what it costs. Nothing deletes on the
+	// strength of these answers.
+
+	// PrimaryIPList returns every primary IP on the account. A primary
+	// IPv4 assigned to nothing still bills.
+	PrimaryIPList(ctx context.Context) ([]PrimaryIPInfo, error)
+	// VolumeList returns every volume on the account.
+	VolumeList(ctx context.Context) ([]VolumeInfo, error)
+	// AccountPricing reads the account's price list (GET /pricing).
+	AccountPricing(ctx context.Context) (*AccountPricing, error)
+}
+
+// PrimaryIPInfo is one primary IP as the account list sees it.
+type PrimaryIPInfo struct {
+	ID   string
+	Name string
+	IP   net.IP
+	// Type is "ipv4" or "ipv6".
+	Type string
+	// AssigneeID is the server it is assigned to, "" when none.
+	AssigneeID string
+	// AutoDelete: Hetzner deletes it together with its server.
+	AutoDelete bool
+	Location   string
+	Created    time.Time
+	Labels     map[string]string
+}
+
+// VolumeInfo is one volume as the account list sees it.
+type VolumeInfo struct {
+	ID     string
+	Name   string
+	SizeGB int
+	// ServerID is the server it is attached to, "" when none.
+	ServerID string
+	Location string
+	Created  time.Time
+	Labels   map[string]string
+}
+
+// AccountPricing is the part of Hetzner's price list the account list
+// needs. Every price is the monthly GROSS amount as Hetzner's decimal
+// string, so it can be turned into cents without a float.
+type AccountPricing struct {
+	Currency string
+	// PrimaryIPMonthly maps a primary IP type ("ipv4") and location to
+	// its monthly price.
+	PrimaryIPMonthly map[string]map[string]string
+	// FloatingIPMonthly maps a floating IP type ("ipv4", "ipv6") and
+	// home location to its monthly price.
+	FloatingIPMonthly map[string]map[string]string
+	// BackupPercentage is what backups add, as a percentage of the
+	// server price ("20.00").
+	BackupPercentage string
+	// VolumePerGBMonthly is the monthly price of one GB of volume.
+	VolumePerGBMonthly string
 }
 
 // FloatingIPCreateOpts is the input to hcloudClient.FloatingIPCreate.
@@ -220,6 +285,10 @@ type FloatingIPInfo struct {
 	ServerID string
 	Name     string
 	Labels   map[string]string
+	// Type is "ipv4" or "ipv6"; the account list prices by it.
+	Type string
+	// Created is when the address was reserved.
+	Created time.Time
 }
 
 // SSHKeyInfo is the subset of a Hetzner SSH key teardown needs to
@@ -297,6 +366,45 @@ type ServerInfo struct {
 	PublicIP   net.IP
 	PublicIPv6 net.IP
 	Labels     map[string]string
+
+	// The fields below feed the account's server list (account-audit
+	// --with-servers): what the Servers page shows and prices. Nothing
+	// on the provision or teardown paths reads them.
+
+	// Created is when Hetzner created the server. A delete compares it
+	// to the second with what the person saw, so a server re-created
+	// under the same name is not mistaken for the one on screen.
+	Created time.Time
+	// Location is the same value as Region. It is kept under its own
+	// name because the list reports "location", and Region may one day
+	// mean something else on this struct.
+	Location string
+	// TypeMonthlyGross is the server type's monthly gross price at this
+	// location, as a decimal string ("4.5100"), read from the server
+	// object itself so a retired type still has a price. "" when the
+	// object carries none for this location.
+	TypeMonthlyGross string
+	// Currency of TypeMonthlyGross. Hetzner bills in euro.
+	Currency string
+	// BackupsOn: backups are enabled (Hetzner charges a percentage of
+	// the server price for them).
+	BackupsOn bool
+	// PrimaryIPv4ID is the id of the primary IPv4 the server holds, ""
+	// when it has none.
+	PrimaryIPv4ID string
+	// DeleteProtected and RebuildProtected mirror Hetzner's protection
+	// flags. A protected server is never offered for deletion.
+	DeleteProtected  bool
+	RebuildProtected bool
+	// VolumeIDs are the volumes attached to the server. VolumeSizesGB
+	// is parallel to it; an entry is 0 when the server object did not
+	// carry the size (the server answer names volumes by id only), and
+	// the account list fills it from the volume list.
+	VolumeIDs     []string
+	VolumeSizesGB []int
+	// FloatingIPIDs are the floating IPs attached to the server.
+	FloatingIPIDs []string
+
 	// There is deliberately no root password here. A rebuild answer
 	// carries one; it used to be kept for the SSH log viewer, which
 	// would send it to whatever answered on port 22 (TW-15ab). The

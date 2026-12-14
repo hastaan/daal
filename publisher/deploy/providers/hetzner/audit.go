@@ -29,12 +29,15 @@ package hetzner
 //
 // # WHAT IT WILL NOT DO
 //
-// It will never delete a server. Rule 2 disqualifies everything a
-// server backs, and a server backs itself. There is no label that can
-// distinguish "the abandoned box from the L4 that died" from "the box
-// every pack in the field dials" — only the operator knows, so an
-// unclaimed server is reported with its id, region, address and the
-// exact decommission command, and the decision stays theirs.
+// The audit never makes a server reclaimable. Rule 2 disqualifies
+// everything a server backs, and a server backs itself. There is no
+// label that can distinguish "the abandoned box from the L4 that died"
+// from "the box every pack in the field dials" — only the operator
+// knows, so an unclaimed server is reported with its id, region,
+// address and the exact decommission command, and the decision stays
+// theirs. A server is deleted only when the person names it:
+// reclaimServer (reclaim_server.go) and account-delete-server
+// (delete_server.go), each re-checking at the moment of the delete.
 //
 // # THE PROOFS, AND THEIR LIMITS, PER KIND
 //
@@ -160,6 +163,41 @@ func markedRelay(labels map[string]string) (string, bool) {
 	return relay, true
 }
 
+// provablyDaal is THE rule for "Daal built this server, for the relay
+// its name says". Every path that treats a server as Daal's own calls
+// this one function, so the rule cannot drift between them: reclaim's
+// server delete (reclaimServer), the account list's `provable` flag,
+// and the account-delete-server verb.
+//
+// All of these must hold:
+//
+//   - both ownership labels: managed-by=daal-deploy AND daal-relay;
+//   - the daal-relay label equals the server's own name;
+//   - that name has the derived shape daal-<region>-<16 hex>;
+//   - daal-uses is empty or equals the name: a server another relay
+//     took over ("use a server I already own" stamps daal-uses) is that
+//     other relay's now, whatever its old labels say.
+//
+// Labels are the proof and the name is the check: anyone may name a
+// server daal-fsn1-…, and `--existing-server-id` adopts servers Daal
+// did not create, so neither half alone is enough.
+func provablyDaal(name string, labels map[string]string) bool {
+	relay, marked := markedRelay(labels)
+	uses := labels[labelUses]
+	return marked && relay == name && looksLikeDerivedRelayName(name) && (uses == "" || uses == name)
+}
+
+// effectiveRelay is the relay a server serves now: daal-uses when a
+// relay took it over, else its daal-relay mark (only when both marks
+// are present). "" when neither says.
+func effectiveRelay(labels map[string]string) string {
+	if uses := labels[labelUses]; uses != "" {
+		return uses
+	}
+	relay, _ := markedRelay(labels)
+	return relay
+}
+
 // recordClaims is the record side of the join, precomputed once.
 type recordClaims struct {
 	// relays maps a derived relay name to the record that produced
@@ -173,14 +211,21 @@ type recordClaims struct {
 	// floatingIPs are the addresses records still name. Rule 3: a
 	// record-named address is never reclaimed.
 	floatingIPs map[string]string // fip id -> relay
+	// serverIDIndex and addresses feed the server list's claim: the
+	// argv position of the first record naming a server id, and of the
+	// first record whose public_ip or server_ipv4 is an address.
+	serverIDIndex map[string]int
+	addresses     map[string]int
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 	c := recordClaims{
-		relays:      map[string]*provider.OperatorRecord{},
-		relayIndex:  map[string]int{},
-		serverIDs:   map[string]string{},
-		floatingIPs: map[string]string{},
+		relays:        map[string]*provider.OperatorRecord{},
+		relayIndex:    map[string]int{},
+		serverIDs:     map[string]string{},
+		floatingIPs:   map[string]string{},
+		serverIDIndex: map[string]int{},
+		addresses:     map[string]int{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -195,6 +240,16 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 		}
 		if rec.ServerID != "" {
 			c.serverIDs[rec.ServerID] = relay
+			if _, seen := c.serverIDIndex[rec.ServerID]; !seen {
+				c.serverIDIndex[rec.ServerID] = i
+			}
+		}
+		for _, ip := range []net.IP{rec.PublicIP, rec.ServerIPv4} {
+			if a := ipv4String(ip); a != "" {
+				if _, seen := c.addresses[a]; !seen {
+					c.addresses[a] = i
+				}
+			}
 		}
 		if rec.FloatingIPID != "" {
 			c.floatingIPs[rec.FloatingIPID] = relay
@@ -218,6 +273,29 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 // mutate the account even if its reasoning is wrong, which is why it
 // is safe to run first and always.
 func (p *Provider) AuditAccount(ctx context.Context, records []*provider.OperatorRecord) (*provider.AccountAudit, error) {
+	return p.auditAccount(ctx, records, false)
+}
+
+// auditAccount is the audit, and with withServers also the account's
+// whole server list (audit_servers.go). Both read the SAME ServerList
+// answer, so a server cannot be in one and missing from the other.
+func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
+	audit, _, err := p.auditAccountSnap(ctx, records, withServers)
+	return audit, err
+}
+
+// auditSnapshot is what one audit run read from the account, for a
+// caller that must act on the same answer the audit judged
+// (account-delete-server) rather than on a second read.
+type auditSnapshot struct {
+	servers []*ServerInfo
+	fips    []*FloatingIPInfo
+	fipErr  error
+	claims  recordClaims
+}
+
+// auditAccountSnap is auditAccount that also returns its reads.
+func (p *Provider) auditAccountSnap(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, auditSnapshot, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -227,6 +305,13 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	// --- the ground truth every orphan finding depends on ---
 	servers, serverErr := p.c.ServerList(ctx)
+	if serverErr != nil && withServers {
+		// A partial server list must never reach a page that adds up
+		// a total or offers a delete (S5). The error text is the
+		// provider's, unchanged, so the caller can still tell a
+		// revoked token from a network failure.
+		return nil, auditSnapshot{}, serverErr
+	}
 	byName := map[string]*ServerInfo{}
 	byID := map[string]*ServerInfo{}
 	if serverErr != nil {
@@ -265,12 +350,17 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	p.auditServers(audit, servers, claims)
 	alive := aliveRelays(byName, byID, claims)
-	p.auditFloatingIPs(ctx, audit, alive, claims)
+	// One floating-IP read serves the audit and the server list.
+	fips, fipErr := p.c.FloatingIPList(ctx)
+	p.auditFloatingIPs(audit, fips, fipErr, alive, claims)
 	p.auditSSHKeys(ctx, audit, alive)
 	p.auditFirewalls(ctx, audit, byID)
 
 	audit.Sort()
-	return audit, nil
+	if withServers {
+		p.listServers(ctx, audit, servers, fips, fipErr, claims)
+	}
+	return audit, auditSnapshot{servers: servers, fips: fips, fipErr: fipErr, claims: claims}, nil
 }
 
 // aliveRelays maps a relay name to a running server that stands behind
@@ -288,7 +378,14 @@ func aliveRelays(byName, byID map[string]*ServerInfo, claims recordClaims) map[s
 		alive[name] = s
 	}
 	for _, s := range byID {
-		if r, ok := markedRelay(s.Labels); ok {
+		// The relay the server was built for, and the relay that took
+		// it over (daal-uses): both stand behind their resources. More
+		// "alive" only ever means fewer orphans.
+		marked, _ := markedRelay(s.Labels)
+		for _, r := range []string{effectiveRelay(s.Labels), marked} {
+			if r == "" {
+				continue
+			}
 			if _, have := alive[r]; !have {
 				alive[r] = s
 			}
@@ -308,12 +405,19 @@ func aliveRelays(byName, byID map[string]*ServerInfo, claims recordClaims) map[s
 }
 
 func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerInfo, claims recordClaims) {
+	listed := map[string]bool{}
+	for _, s := range servers {
+		if s != nil {
+			listed[s.ID] = true
+		}
+	}
 	for _, s := range servers {
 		if s == nil {
 			continue
 		}
-		relay, marked := markedRelay(s.Labels)
-		if !marked {
+		_, marked := markedRelay(s.Labels)
+		uses := s.Labels[labelUses]
+		if !marked && uses == "" {
 			// A server NAMED like one of ours but carrying no marks.
 			// `--existing-server-id` adopts boxes daal-deploy did not
 			// create, and any tool may pick any name, so this is
@@ -328,21 +432,44 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 			}
 			continue
 		}
+		// The relay this server serves now: daal-uses when another
+		// relay took it over, else its own mark. Claims match on it.
+		effective := effectiveRelay(s.Labels)
+		// reused: taken over by a relay other than the one its name
+		// says. Such a server is never unclaimed (so never offered to
+		// reclaim): either a record for the relay that took it claims
+		// it, or nothing here can prove whose it is.
+		reused := uses != "" && uses != s.Name
 		res := provider.AuditedResource{
-			Kind: provider.KindServer, ID: s.ID, Name: s.Name, Relay: relay, Billing: true,
+			Kind: provider.KindServer, ID: s.ID, Name: s.Name, Relay: effective, Billing: true,
 			Address: ipv4String(s.PublicIP),
 		}
-		claimRelay, byRelay := claims.relays[relay]
+		claimRelay, byRelay := claims.relays[effective]
 		_, byID := claims.serverIDs[s.ID]
 		switch {
 		case byID || byRelay:
 			res.Verdict = provider.VerdictInUse
 			res.Reason = "a record you supplied claims this relay"
-			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID {
+			// Two paid servers only while the record's own server is
+			// still on the account. Once it is gone this one is most
+			// likely the relay's ONLY server (built again elsewhere, or
+			// replaced at the hosting company): in use.
+			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID && !listed[claimRelay.ServerID] {
+				res.Reason = fmt.Sprintf("your record for %s names server %s, which is no longer on the account; this is most likely the relay's server now", effective, claimRelay.ServerID)
+			} else if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != s.ID {
 				res.Verdict = provider.VerdictUnclaimed
-				res.Reason = fmt.Sprintf("your record for %s names server %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", relay, claimRelay.ServerID)
+				res.Reason = fmt.Sprintf("your record for %s names server %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", effective, claimRelay.ServerID)
 				res.Hint = "confirm in the Hetzner console which address your recipients are actually reaching, then remove the other one"
+				if reused {
+					res.Verdict = provider.VerdictUnproven
+					res.Reason = "re-used by another relay"
+					res.Hint = ""
+				}
 			}
+		case reused:
+			res.Verdict = provider.VerdictUnproven
+			res.Reason = "re-used by another relay"
+			res.Hint = fmt.Sprintf("server %s (%s) is marked %s=%s; check in the Hetzner console which relay runs on it", s.ID, s.Name, labelUses, uses)
 		default:
 			res.Verdict = provider.VerdictUnclaimed
 			res.Reason = "this server was built by daal-deploy but no record you supplied claims it; it is running and billing"
@@ -355,8 +482,7 @@ func (p *Provider) auditServers(audit *provider.AccountAudit, servers []*ServerI
 	}
 }
 
-func (p *Provider) auditFloatingIPs(ctx context.Context, audit *provider.AccountAudit, byName map[string]*ServerInfo, claims recordClaims) {
-	fips, err := p.c.FloatingIPList(ctx)
+func (p *Provider) auditFloatingIPs(audit *provider.AccountAudit, fips []*FloatingIPInfo, err error, byName map[string]*ServerInfo, claims recordClaims) {
 	if err != nil {
 		audit.Warnf("could not list floating IPs (%v) — a reserved address bills whether or not anything is attached to it; check Hetzner console → Floating IPs for names starting \"daal-\"", err)
 		return
@@ -608,7 +734,7 @@ func (p *Provider) ReclaimOrphansWithOpts(ctx context.Context, records []*provid
 		}
 		seen[ref] = true
 		if res.Kind == provider.KindServer && opts.IncludeUnclaimedServers && want[ref] {
-			p.reclaimServer(ctx, res, claimsFrom(records), rep)
+			p.reclaimServer(ctx, res, claimsFrom(records), rep, nil)
 			continue
 		}
 		if !res.Reclaimable {

@@ -616,11 +616,12 @@ fn d5_one_persons_file_survives_copy_as_text_and_the_qr_code_and_still_verifies(
     assert!(copy_pasteable(&ctx, op, &artifact).is_err());
 }
 
-/// D1, the account check: a server another phone stranded is found by
-/// Daal's own labels, offered for deletion, and deleted with what was
-/// made with it — and nothing unlabelled is ever touched.
+/// Server visibility (was D1, the account check): a server another phone
+/// stranded is listed on the Servers page as Daal's, not on this phone,
+/// deletable, and deleted with what was made with it once picked; an
+/// address Daal did not make is shown and never deleted.
 #[test]
-fn d1_the_account_check_finds_and_deletes_a_server_another_phone_stranded() {
+fn d1_the_servers_page_finds_and_deletes_a_server_another_phone_stranded() {
     let Some(w) = World::start() else { return };
     let a = w.phone("phone-a");
     let id_a = ready_to_build(&a);
@@ -634,27 +635,34 @@ fn d1_the_account_check_finds_and_deletes_a_server_another_phone_stranded() {
     );
     // Something in the account Daal did not make.
     let theirs = w.http("POST", "/reserve-address", &serde_json::json!({"labels":{},"server":0}).to_string());
+    let theirs_id = theirs["id"].as_i64().unwrap().to_string();
 
     // Phone B holds a token for the same account and no record of it.
     let b = w.phone("phone-b");
     let _ = ready_to_build(&b);
-    let chk = daal_wizard::setup_recovery::account_check(&b).expect("account check");
-    assert_eq!(chk.accounts.len(), 1, "{chk:#?}");
-    let acc = &chk.accounts[0];
-    assert!(acc.complete && acc.error_code.is_empty(), "{acc:#?}");
-    let srv = acc.items.iter().find(|i| i.kind == "server" && i.id == server_id).expect("the stranded server is listed");
-    assert_eq!(srv.finding, "not_on_this_phone", "{srv:?}");
-    assert!(srv.can_delete && srv.billing, "{srv:?}");
-    assert!(
-        acc.items.iter().all(|i| i.id != theirs["id"].as_i64().unwrap().to_string() || !i.can_delete),
-        "an address Daal did not label is never offered: {acc:#?}"
-    );
-    let text = serde_json::to_string(&chk).unwrap();
+    let o = daal_wizard::servers::servers_overview(&b).expect("servers");
+    assert_eq!(o.accounts.len(), 1, "{o:#?}");
+    let acc = &o.accounts[0];
+    assert!(acc.complete && acc.servers_listed && acc.error_code.is_empty(), "{acc:#?}");
+    let srv = acc.servers.iter().find(|s| s.id == server_id).expect("the stranded server is listed");
+    assert_eq!(srv.place, "daal_elsewhere", "{srv:?}");
+    assert!(srv.can_delete && srv.created_unix > 0, "{srv:?}");
+    let left = acc.leftovers.iter().find(|l| l.id == theirs_id).expect("their address is shown");
+    assert!(!left.can_delete, "an address Daal did not make is never deleted: {left:?}");
+    let text = serde_json::to_string(&o).unwrap();
     assert!(!text.contains(TOKEN), "the token never leaves Rust");
 
-    let picked: Vec<_> = acc.items.iter().filter(|i| i.can_delete).map(|i| daal_wizard::cli_bridge::ResourceRef { kind: i.kind.clone(), id: i.id.clone() }).collect();
-    let rep = daal_wizard::setup_recovery::account_cleanup(&b, &acc.account_key, &picked).expect("cleanup");
-    assert!(rep.outcomes.iter().any(|o| o.kind == "server" && o.id == server_id && o.code == "deleted"), "{rep:#?}");
+    let rep = daal_wizard::servers::server_delete(
+        &b,
+        &acc.account_key,
+        &acc.key_id,
+        &srv.id,
+        &srv.name,
+        srv.created_unix,
+        &srv.public_ip,
+    )
+    .expect("delete");
+    assert_eq!(rep.code, "deleted", "{rep:#?}");
 
     let st = w.state();
     assert_eq!(len(&st, "servers"), 0, "{st:#}");
@@ -962,9 +970,11 @@ fn pa1_an_address_left_by_an_earlier_try_is_given_back_and_the_relay_keeps_runni
 
 /// PA-3: the recorded server id is stale (the server was deleted at the
 /// hosting company's website and a new one made there with the same
-/// name). Deleting the relay finds the server by its derived name and
-/// does NOT delete it unasked; the account check offers it, and it is
-/// deleted once the person picks it.
+/// name, here at the same address). Deleting the relay finds the server
+/// by its derived name and does NOT delete it unasked. The Servers page
+/// lists it as the relay's (its address is the relay's) and never
+/// deletes it. Once the relay is removed from Daal only, the server is
+/// "Made by Daal, not on this phone" and is deleted once picked.
 #[test]
 fn pa3_a_stale_server_id_is_caught_by_the_relays_name_and_deleted_once_picked() {
     let Some(w) = World::start() else { return };
@@ -987,21 +997,33 @@ fn pa3_a_stale_server_id_is_caught_by_the_relays_name_and_deleted_once_picked() 
     let row = ctx.db.get(op).expect("the relay is kept");
     assert!(!row.cloud_token_keystore_alias.is_empty(), "and its hosting key");
 
-    // "Check my hosting account".
-    let chk = daal_wizard::setup_recovery::account_check(&ctx).expect("account check");
-    let acc = &chk.accounts[0];
-    let item = acc.items.iter().find(|i| i.kind == "server" && i.id == nid.to_string()).expect("the server is listed");
-    assert!(item.can_delete && item.billing, "{item:?}");
-    assert_eq!(item.belongs_to_relay_id, Some(op), "{item:?}");
-    let picked = vec![daal_wizard::cli_bridge::ResourceRef { kind: "server".into(), id: item.id.clone() }];
-    let out = daal_wizard::setup_recovery::account_cleanup(&ctx, &acc.account_key, &picked).expect("cleanup");
-    assert!(out.outcomes.iter().any(|o| o.id == nid.to_string() && o.code == "deleted"), "{out:#?}");
-    assert_eq!(len(&w.state(), "servers"), 0);
+    // Accounts -> Servers: the server answers at the relay's address,
+    // so it is the relay's here, and the page never deletes it.
+    let o = daal_wizard::servers::servers_overview(&ctx).expect("servers");
+    let acc = &o.accounts[0];
+    let srv = acc.servers.iter().find(|s| s.id == nid.to_string()).expect("the server is listed").clone();
+    assert_eq!((srv.place.as_str(), srv.relay_id, srv.match_by.as_str()), ("here", Some(op), "address"), "{srv:?}");
+    assert!(!srv.can_delete, "{srv:?}");
+    let e = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &acc.key_id, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
+        .unwrap_err();
+    assert!(e.to_string().starts_with("E_ON_THIS_PHONE"), "{e}");
+    assert_eq!(server_of(&w.state())["id"].as_i64().unwrap(), nid, "nothing was deleted");
 
-    // Deleting the relay again: nothing carries its name any more.
-    let rep = relay_destroy(&ctx, op, true).expect("delete the relay");
-    assert!(rep.server_deleted && rep.local_removed && rep.other_server_id.is_empty(), "{rep:?}");
+    // Remove the relay from Daal only: the server is not on this phone
+    // any more, and the page deletes it with what Daal made for it.
+    let rep = relay_destroy(&ctx, op, false).expect("remove from Daal only");
+    assert!(rep.local_removed && !rep.server_deleted, "{rep:?}");
     assert!(list_operators(&ctx).unwrap().iter().all(|s| s.id != op));
+    // The Accounts page holds the hosting key now.
+    daal_wizard::hosting_account::connect(&ctx, "hetzner", TOKEN).expect("connect");
+    let o = daal_wizard::servers::servers_overview(&ctx).expect("servers");
+    let acc = &o.accounts[0];
+    let srv = acc.servers.iter().find(|s| s.id == nid.to_string()).expect("the server is listed");
+    assert_eq!(srv.place, "daal_elsewhere", "{srv:?}");
+    assert!(srv.can_delete, "{srv:?}");
+    let out = daal_wizard::servers::server_delete(&ctx, &acc.account_key, &acc.key_id, &srv.id, &srv.name, srv.created_unix, &srv.public_ip)
+        .expect("delete");
+    assert_eq!(out.code, "deleted", "{out:#?}");
     let st = w.state();
     assert_eq!(len(&st, "servers"), 0, "{st:#}");
     assert_eq!(len(&st, "floating_ips"), 0, "{st:#}");

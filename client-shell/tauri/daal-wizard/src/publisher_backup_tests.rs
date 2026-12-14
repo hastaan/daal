@@ -2426,3 +2426,23 @@ fn a_dry_run_refusal_is_damaged_only_when_the_rows_do_not_fit() {
         assert_eq!(before, after, "busy={busy}: nothing changed");
     }
 }
+
+/// Server visibility §5.6: a restore changes which servers are this
+/// phone's, so the Servers reminder reads the accounts again — also
+/// when the restore is killed right after its commit.
+#[test]
+fn a_restore_forgets_the_servers_check() {
+    let cached = |p: &Phone| p.ctx.db.servers_check().unwrap().map(|(at, _, seen)| (at, seen));
+    let (_a, b, path, words) = restore_rig();
+    b.ctx.db.put_servers_check(1_700_000_000, r#"{"ok":true,"sig":"s","count":1}"#).unwrap();
+    b.ctx.db.set_servers_seen("s").unwrap();
+    backup_restore(&b.ctx, &path, &words, None).unwrap();
+    // Forgotten, while what the person saw is kept.
+    assert_eq!(cached(&b), Some((0, "s".to_string())));
+
+    let (_a, b, path, words) = restore_rig();
+    b.ctx.db.put_servers_check(1_700_000_000, r#"{"ok":true,"sig":"s","count":1}"#).unwrap();
+    set_fault(Some(RestoreFault::AfterCommit));
+    assert!(backup_restore(&b.ctx, &path, &words, None).is_err());
+    assert_eq!(cached(&b).map(|c| c.0), Some(0));
+}

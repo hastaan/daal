@@ -285,6 +285,56 @@ describe('remove a relay', () => {
         expect(body().textContent?.split(en('ui.details')).length).toBe(2);
     });
 
+    it('a server another relay took over: said so, never "delete it at your hosting company" (§5.7)', async () => {
+        const report = {
+            server_deleted: false,
+            ssh_key_deleted: false,
+            firewall_deleted: false,
+            local_removed: true,
+            warnings: ['E_SERVER_REUSED: 12345 now runs another relay'],
+            addresses: [],
+            server_kept_reason: 'reused',
+        };
+        answer.fn = (cmd) => (cmd === 'wizard_relay_destroy' ? Promise.resolve(report) : new Promise(() => {}));
+        await rig.mount(
+            <RelayDestroySheet t={en} target={{ operatorId: 1, name: 'Family relay', where: '203.0.113.24' }} onClose={() => {}} />,
+        );
+        await rig.click(btn('destroy-server'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.server_reused'));
+        expect(shown).toContain(en('pub.relays.destroy.report.title'));
+        expect(shown).not.toContain(en('pub.relays.destroy.report.server_failed'));
+        expect(shown).not.toContain(en('pub.relays.destroy.report.not_deleted'));
+        expect(byAttr(body(), 'data-testid', 'destroy-server-reused')).not.toBeNull();
+    });
+
+    it('a server another relay took over, with an address that still bills: the relay is kept, no red "delete it" line', async () => {
+        const report = {
+            server_deleted: false,
+            ssh_key_deleted: false,
+            firewall_deleted: false,
+            local_removed: false,
+            retry_needed: true,
+            warnings: [],
+            addresses: [{ id: 'fip-1', ip: '203.0.113.5', released: false, code: 'release_failed' as const, error: '503' }],
+            server_kept_reason: 'reused',
+        };
+        answer.fn = (cmd) => (cmd === 'wizard_relay_destroy' ? Promise.resolve(report) : new Promise(() => {}));
+        await rig.mount(
+            <RelayDestroySheet t={en} target={{ operatorId: 1, name: 'Family relay', where: '203.0.113.24' }} onClose={() => {}} />,
+        );
+        await rig.click(btn('destroy-server'));
+        await rig.click(btn('destroy-confirm'));
+        await rig.settle(6);
+        const shown = visible(body());
+        expect(shown).toContain(en('pub.relays.destroy.server_reused'));
+        expect(shown).toContain(en('pub.relays.destroy.report.local_kept'));
+        expect(shown).not.toContain(en('pub.relays.destroy.report.server_failed'));
+        expect(shown).toContain('203.0.113.5');
+    });
+
     it('a server that was not deleted is the title, and the money line stays in view', async () => {
         const report = { server_deleted: false, ssh_key_deleted: false, firewall_deleted: false, local_removed: false, warnings: [] };
         answer.fn = (cmd) => (cmd === 'wizard_relay_destroy' ? Promise.resolve(report) : new Promise(() => {}));

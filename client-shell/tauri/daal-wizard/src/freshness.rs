@@ -1857,7 +1857,7 @@ fn upload_may_have_left(e: &crate::cli_bridge::BridgeError) -> bool {
         return false;
     }
     match e {
-        BridgeError::BinaryMissing | BridgeError::Io(_) => false,
+        BridgeError::BinaryMissing | BridgeError::Io(_) | BridgeError::ServerReused { .. } => false,
         BridgeError::SubprocessFailed { rc, stderr } => *rc < 0 || go_helper_crashed(stderr),
         BridgeError::Parse(_) => true,
     }

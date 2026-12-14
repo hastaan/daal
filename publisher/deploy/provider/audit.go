@@ -64,15 +64,26 @@ import (
 // never deleted. An audit that silently omits a billing resource is
 // worse than no audit, because the operator stops looking.
 //
-// # What it will never do
+// # What it will not do on its own
 //
-// It will never delete a server. Not an unclaimed one, not one whose
-// labels match perfectly. A server IS the relay — the thing recipients
-// are dialling right now — and no label can distinguish "the old box
-// from the failed L4" from "the box every pack in the field points at".
-// Only the operator knows which. So an unclaimed server is reported with
-// its id, region, address and the exact `daal-deploy decommission`
-// invocation that removes it, and the decision stays human.
+// The audit never decides to delete a server. Not an unclaimed one, not
+// one whose labels match perfectly. A server IS the relay — the thing
+// recipients are dialling right now — and no label can distinguish "the
+// old box from the failed L4" from "the box every pack in the field
+// points at". Only the operator knows which. So an unclaimed server is
+// reported with its id, region, address and the exact `daal-deploy
+// decommission` invocation that removes it, and the decision stays human.
+//
+// A server is deleted only when a person names it, through one of two
+// narrow doors, each of which re-reads the account at the moment of the
+// delete:
+//
+//   - account-reclaim with ReclaimOpts.IncludeUnclaimedServers and
+//     --only server:<id>: a provably-Daal server no record claims;
+//   - account-delete-server (AccountServerDeleter): one server the
+//     person saw on the Servers page, Daal's or not, refused unless its
+//     id, name, created time and address still match what they saw and
+//     nothing they hold claims it.
 
 // AuditVerdict is the audit's answer for one cloud resource. The
 // values are a wire contract (JSON, consumed by the CLI renderer),
@@ -236,6 +247,28 @@ type AccountAudit struct {
 	// Warnings are the non-fatal failures and the reasons the audit
 	// could not prove something. Never null; rendered verbatim.
 	Warnings []string `json:"warnings"`
+
+	// The fields below are filled only by AccountServerLister
+	// (account-audit --with-servers). Without it none of them appears
+	// on the wire, so an old reader sees the audit it always saw. See
+	// account_servers.go for what each one means.
+
+	// ServersListed: Servers is the account's whole server list, read
+	// from the same snapshot the audit judged.
+	ServersListed bool `json:"servers_listed,omitempty"`
+	// LeftoversComplete: every list the leftovers come from was read.
+	LeftoversComplete bool `json:"leftovers_complete,omitempty"`
+	// PricingComplete: the price list was read, so every part that
+	// needed a price had one to look up.
+	PricingComplete bool `json:"pricing_complete,omitempty"`
+	// Currency of every *_cents field: "EUR" (Hetzner) or "USD" (Vultr).
+	Currency string `json:"currency,omitempty"`
+	// Servers is every server on the account, Daal's or not. Never
+	// null when ServersListed ([] for an empty account).
+	Servers []ListedServer `json:"servers,omitempty"`
+	// Leftovers are paid things on the account attached to no server.
+	// Never null when ServersListed.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
 }
 
 // NewAccountAudit returns an audit with non-nil slices.
@@ -318,8 +351,8 @@ type ReclaimOutcome struct {
 	// Code is the closed-set outcome the app renders in plain words
 	// (Reason is raw text for a Details disclosure): deleted, released,
 	// kept_in_use, kept_claimed, kept_not_daal, kept_unproven,
-	// kept_list_unreadable, kept_unsupported, delete_failed,
-	// already_gone.
+	// kept_list_unreadable, kept_unsupported, kept_changed,
+	// kept_protected, delete_failed, already_gone.
 	Code string `json:"code"`
 }
 
@@ -335,6 +368,13 @@ const (
 	ReclaimKeptUnsupported    = "kept_unsupported"
 	ReclaimDeleteFailed       = "delete_failed"
 	ReclaimAlreadyGone        = "already_gone"
+	// ReclaimKeptChanged: the server is no longer the one the person
+	// saw (its name, created time or address differs, or it now carries
+	// Daal's labels). account-delete-server only.
+	ReclaimKeptChanged = "kept_changed"
+	// ReclaimKeptProtected: the hosting company's delete protection is
+	// on. account-delete-server only.
+	ReclaimKeptProtected = "kept_protected"
 )
 
 // ReclaimOpts widens what a reclaim may delete.
@@ -346,6 +386,75 @@ type ReclaimOpts struct {
 	// it, the server's own firewall, one-shot keys and unrecorded
 	// reserved addresses go in the same run.
 	IncludeUnclaimedServers bool
+}
+
+// AccountServerLister is implemented by adapters that can list every
+// server on the account with its price, beside the audit
+// (account-audit --with-servers).
+//
+// ONE SNAPSHOT. The audit's own single server-list read is reused:
+// the audit's server findings and the listed servers come from the
+// same slice, so a server cannot appear in one and not the other.
+//
+// A server list that cannot be read is an ERROR here, not a report
+// with ServerListComplete=false: a list of servers that is missing
+// servers must never reach a screen that adds up a monthly total or
+// offers a delete.
+type AccountServerLister interface {
+	AuditAccountWithServers(ctx context.Context, records []*OperatorRecord) (*AccountAudit, error)
+}
+
+// ServerDeletePick is the one server a person chose to delete on the
+// Servers page, with what they saw (the fingerprint) and what their
+// device still holds (the protections).
+type ServerDeletePick struct {
+	// ID is the provider's server id.
+	ID string
+	// ExpectName, ExpectCreated and ExpectIPv4 are what the person saw.
+	// The delete is refused (kept_changed) unless the server still has
+	// that name, was created at that second, and, when ExpectIPv4 is
+	// set, still has that public IPv4.
+	ExpectName    string
+	ExpectCreated time.Time
+	ExpectIPv4    string
+	// ClaimServerIDs and ClaimIPs are server ids and addresses the
+	// caller's device knows as its own (setup journals included), beyond
+	// the records it hands in. A server with one of these ids, or whose
+	// IPv4 or attached reserved address is one of these, is refused
+	// (kept_claimed).
+	ClaimServerIDs []string
+	ClaimIPs       []string
+}
+
+// Mismatch says why a server read now is not the one the person saw,
+// or "" when it is. created must be the provider's created time; a zero
+// time never matches.
+func (p ServerDeletePick) Mismatch(name string, created time.Time, ipv4 string) string {
+	switch {
+	case name != p.ExpectName:
+		return fmt.Sprintf("refused: the server is now named %q, not %q as you saw it", name, p.ExpectName)
+	case created.IsZero() || created.Unix() != p.ExpectCreated.Unix():
+		return "refused: its created time is not the one you saw, so it may be another server under the same id or name"
+	case p.ExpectIPv4 != "" && ipv4 != p.ExpectIPv4:
+		return fmt.Sprintf("refused: its address is now %q, not %s as you saw it", ipv4, p.ExpectIPv4)
+	}
+	return ""
+}
+
+// AccountServerDeleter is implemented by adapters that can delete one
+// server a person named on the Servers page (account-delete-server).
+//
+// It re-reads the whole account first (the same read account-audit
+// --with-servers makes) and refuses, deleting nothing, when the server
+// list cannot be read (kept_list_unreadable), the server is not the one
+// the person saw (kept_changed), anything the caller holds claims it
+// (kept_claimed), or it is delete-protected (kept_protected). A
+// provably-Daal server goes through reclaim's server delete and its
+// sweep (firewall, one-shot keys, unrecorded labelled addresses); any
+// other server is deleted alone, with at most its own per-server
+// firewall. Every refusal is an outcome in the report, never an error.
+type AccountServerDeleter interface {
+	DeleteAccountServer(ctx context.Context, records []*OperatorRecord, pick ServerDeletePick) (*ReclaimReport, error)
 }
 
 // ServerReclaimer is implemented by adapters that can reclaim with
@@ -436,6 +545,17 @@ func (r *ReclaimReport) Deleted() int {
 		}
 	}
 	return n
+}
+
+// ServerDeletedByThisRun reports whether this report deleted server id
+// (code deleted; already_gone does not count: nothing was deleted now).
+func (r *ReclaimReport) ServerDeletedByThisRun(id string) bool {
+	for _, o := range r.Outcomes {
+		if o.Kind == KindServer && o.ID == id {
+			return o.Deleted && o.Code == ReclaimDeleted
+		}
+	}
+	return false
 }
 
 // AccountAuditor is the OPTIONAL half of the provider contract.

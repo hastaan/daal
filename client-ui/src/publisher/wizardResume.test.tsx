@@ -88,7 +88,7 @@ function shell() {
         wizard_reuse_cloud_token: () => 7,
         wizard_store_cloud_token: () => 7,
         wizard_list_server_types: () => [CPX12, CX23],
-        wizard_list_existing_servers: () => [],
+        wizard_list_existing_servers: () => ({ reuse_supported: true, complete: true, servers: [] }),
         wizard_set_operator_nickname: () => null,
         wizard_addon_cdn_account: () => ({ connected: false, zone: '' }),
         wizard_get_helper_ip: () => '198.51.100.1',

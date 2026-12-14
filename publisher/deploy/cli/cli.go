@@ -142,6 +142,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runAccountAudit(ctx, rest, stdout, stderr)
 	case "account-reclaim":
 		return runAccountReclaim(ctx, rest, stdout, stderr)
+	case "account-delete-server":
+		return runAccountDeleteServer(ctx, rest, stdout, stderr)
 	case "users-provision":
 		return runUsersProvision(ctx, rest, os.Stdin, stdout, stderr)
 	case "users-revoke":
@@ -232,6 +234,8 @@ Subcommands:
                 gets its own from the pool (publisher/deploy/sni).
   reprovision   Delete the VPS and re-Provision (full rotation). The record
                 comes back with a NEW cover host unless --new-sni pins one.
+                Exit 8: the server now runs another relay (daal-uses); nothing
+                was deleted.
   decommission  Destroy the cloud resources behind an OperatorRecord: the VPS,
                 its per-server firewall, and the one-shot provisioning SSH key.
                 Emits a per-resource JSON report on stdout (server_deleted /
@@ -242,7 +246,9 @@ Subcommands:
                 gone but an address could not be released and still bills.
                 Exit 7: the recorded server is gone but another server with
                 this relay's name and marks remains (report: "named_server");
-                nothing was deleted — keep the record.
+                nothing was deleted — keep the record. Exit 8: the server now
+                runs another relay (its daal-uses label names another relay);
+                nothing was deleted, and this record is stale.
   release-address  Give back ONE address left reserved for a live relay
                 (--address <id-or-ip>). Never the relay's own address
                 (in_use), never one Daal did not reserve (not_daal), never one
@@ -260,7 +266,10 @@ Subcommands:
                 (--record-file, REPEATABLE, optional), and say which resources
                 are in use, which are provably orphaned, and which could not be
                 proven either way. Never mutates anything. Run it after a
-                provision or rotation that failed.
+                provision or rotation that failed. --with-servers also lists
+                EVERY server on the account with its monthly price and the
+                paid things attached to nothing (exit 1 if the server list
+                cannot be read).
   account-reclaim  Delete what account-audit PROVED orphaned: an unattached
                 address whose relay is gone, a one-shot SSH key that will block
                 the next provision, a firewall behind which nothing exists.
@@ -269,6 +278,17 @@ Subcommands:
                 it and it is provably Daal's and unclaimed; never touches a
                 resource a --record-file names, and refuses everything if the
                 account's server list cannot be read.
+  account-delete-server  Delete ONE server you picked, Daal's or not:
+                --server-id with --expect-name, --expect-created (RFC3339)
+                and optionally --expect-ipv4, exactly as you saw it; --yes is
+                required. Refused (exit 0, an outcome in the report) when the
+                server list cannot be read, the server changed, a
+                --record-file, --claim-server-id or --claim-ip (REPEATABLE)
+                claims it, or delete protection is on. A provably-Daal server
+                goes with its firewall, one-shot keys and unrecorded
+                addresses; any other server goes alone with only its own
+                daal-relay-<id> firewall. Exit 1 when the token or a record
+                cannot be read; 2 for flag errors.
   verify        Validate OperatorRecord JSON.
   bind-and-sign Bind OperatorRecord -> signed RelayPack .sbp (FRP-4b).
                 --freshness-mirror provider=url (REPEAT, min 2, distinct
@@ -825,7 +845,7 @@ func runReprovision(ctx context.Context, args []string, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, "read record-file: %v\n", err)
 		return 1
 	}
-	p, err := buildProvider(rec.Provider, *tokenFile, false)
+	p, err := buildProviderFn(rec.Provider, *tokenFile, false)
 	if err != nil {
 		fmt.Fprintf(stderr, "build provider: %v\n", err)
 		return 1
@@ -837,6 +857,11 @@ func runReprovision(ctx context.Context, args []string, stdout, stderr io.Writer
 		RegenCredentials:  *regenCreds,
 	}
 	if err := p.Reprovision(ctx, rec, opts); err != nil {
+		if errors.Is(err, provider.ErrServerReused) {
+			fmt.Fprintf(stderr, "server_reused: %s now runs another relay\n", rec.ServerID)
+			fmt.Fprintf(stderr, "reprovision: %v\n", err)
+			return exitServerReused
+		}
 		fmt.Fprintf(stderr, "reprovision: %v\n", err)
 		return 1
 	}
@@ -943,6 +968,11 @@ func runDecommission(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
 		return exitNamedServerRemains
 	}
+	if errors.Is(decErr, provider.ErrServerReused) {
+		fmt.Fprintf(stderr, "server_reused: %s now runs another relay\n", rep.ServerID)
+		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
+		return exitServerReused
+	}
 	if decErr != nil {
 		fmt.Fprintf(stderr, "decommission: %v\n", decErr)
 		return 1
@@ -966,6 +996,13 @@ const exitAddressStillReserved = 6
 // marks is on the account. Nothing was deleted; the report's
 // named_server says which. Keep the record and the token.
 const exitNamedServerRemains = 7
+
+// exitServerReused: decommission or reprovision found the record's
+// server marked daal-uses for ANOTHER relay (taken over with "use a
+// server I already own"). Nothing was deleted. The record is stale:
+// the caller forgets the relay locally and leaves the server running.
+// stderr's first line is "server_reused: <id> now runs another relay".
+const exitServerReused = 8
 
 // runReleaseAddress is PA-1: give back ONE address left reserved for a
 // relay that is still live (an earlier try's address on a relay that
@@ -1041,7 +1078,12 @@ func runReleaseAddress(ctx context.Context, args []string, stdout, stderr io.Wri
 // releaseRelayAddresses is the --release-addresses half of decommission.
 // It runs only once the server is provably gone (decErr nil and
 // ServerDeleted): an address is the one thing a live relay is reached
-// on. It fills rep.Addresses, drops the decommission's own address
+// on. Or once the server is provably not this relay's any more
+// (ErrServerReused: another relay took it over, so this relay runs
+// nowhere): then only addresses attached to NO server are given back,
+// and one still attached anywhere, the taken-over server included, is
+// reported still_attached. Without this the relay's reserved address
+// would keep billing after the app forgets the relay. It fills rep.Addresses, drops the decommission's own address
 // warnings and preserved entries for addresses it handled (the
 // addresses list is the statement now), and strips every command line
 // from the remaining warnings. Reports whether any release failed.
@@ -1049,7 +1091,13 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 	addrs := []provider.AddressOutcome{}
 	rep.Addresses = &addrs
 	defer func() { rep.Warnings = provider.PlainWarnings(rep.Warnings) }()
-	if decErr != nil || !rep.ServerDeleted {
+	deletedServerID := rep.ServerID
+	switch {
+	case errors.Is(decErr, provider.ErrServerReused):
+		// No server of this relay was deleted: "" makes every attached
+		// address still_attached.
+		deletedServerID = ""
+	case decErr != nil || !rep.ServerDeleted:
 		return false
 	}
 	ar, ok := p.(provider.AddressReleaser)
@@ -1061,7 +1109,7 @@ func releaseRelayAddresses(ctx context.Context, p providerFace, rec *provider.Op
 		}
 		return false
 	}
-	addrs = append(addrs, ar.ReleaseRelayAddresses(context.WithoutCancel(ctx), rec, rep.ServerID)...)
+	addrs = append(addrs, ar.ReleaseRelayAddresses(context.WithoutCancel(ctx), rec, deletedServerID)...)
 	failed := false
 	handled := map[string]bool{}
 	released := map[string]bool{}

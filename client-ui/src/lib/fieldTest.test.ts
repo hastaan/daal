@@ -114,7 +114,8 @@ describe('the marker and the queue line', () => {
         const end = new Date('2026-12-13T10:00:00Z');
         expect(line).toBe(`2 waiting, last sent ${formatDate('en', start, 'dayTime')}–${formatTime('en', end)}`);
         const faSent = queueText(tFa, 'fa', ON);
-        expect(faSent).toContain(`${formatDate('fa', start, 'dayTime')}–${formatTime('fa', end)}`);
+        expect(faSent).toContain(`${formatDate('fa', start, 'dayTime')} تا ${formatTime('fa', end)}`);
+        expect(faSent).not.toContain('–');
         expect(faSent).not.toMatch(/[0-9{}]/);
         // Garbage that slipped past the parser is "none sent", never NaN.
         expect(queueText(t, 'en', { ...ON, lastSent: 'not a time' })).toBe('2 waiting, none sent yet');
@@ -122,6 +123,12 @@ describe('the marker and the queue line', () => {
         const fa = queueText(tFa, 'fa', { ...ON, queued: 3, lastSent: '' });
         expect(fa).toContain('۳');
         expect(fa).not.toMatch(/[0-9{}]/);
+        // Nothing waiting is its own sentence, never "0 waiting".
+        expect(queueText(t, 'en', { ...ON, queued: 0 })).toMatch(/^None waiting, last sent /);
+        expect(queueText(t, 'en', { ...ON, queued: 0, lastSent: '' })).toBe('None waiting, none sent yet');
+        const faZero = queueText(tFa, 'fa', { ...ON, queued: 0, lastSent: '' });
+        expect(faZero).toBe('گزارشی در صف نیست و هنوز چیزی فرستاده نشده');
+        expect(faZero).not.toContain('۰');
     });
     it('the sheet label is swapped only while on', () => {
         expect(withReportLabel(t, false, 'conn.recovery.report')).toBe(t);

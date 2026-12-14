@@ -1749,3 +1749,41 @@ Google can show.
 | FT-12 | FT-G3, at the paste: connect the inbox (its own project on the Daal account). | It connects ("Inbox connected"): the test part was written, read back and deleted under the full Drive scope (FT-G3: `drive.file` was refused by DriveApp on 2026-12-13; the owner chose the full scope on the Daal account). If it says "The script could not save a file.", check that appsscript.json names `auth/drive` and setup was run again. | PASS 2026-12-13 (full Drive scope). |
 | FT-13 | Both APKs from this wave: a report fetched on a Samsung still on the old build. | The old Publisher says the report is not ours; the new one opens it. | not recorded |
 | FT-14 | After the walk: delete both test relays at the hosting company; turn off "Test phone" for every person. | The hosting console lists no test server; no person row shows "Test until". | PASS 2026-12-13: both relays deleted, Hetzner lists no server and no IP; Sony1 is no longer a test phone. |
+
+## Server visibility (SV)
+
+Spec: `specs/server-visibility-v1.md` (§11). New relay → "Your existing
+servers" lists every server on the account with its label; Accounts →
+Servers lists every server with its price and deletes one no relay on
+this phone uses; the Publisher page shows "N servers not on this phone ·
+€X/month" at most once a day.
+
+Devices: the spare Sony (wipeable) is "this phone" for every destructive
+row; the desktop is "another device"; the main Samsung does the
+read-only rows only (SV-1, SV-2, SV-10). Needs an APK whose engine `.so`
+carries `account-audit --with-servers` and `account-delete-server` (W5),
+and the matching desktop helper. Every test server is deleted right after
+its row: no idle servers. The Persian is written (reviewed on Opus,
+2026-12-14): Persian screens show no English stand-ins.
+
+| ID | step | expected | result |
+|---|---|---|---|
+| SV-1 | Samsung: Accounts → Servers. | Every Hetzner server in the project is listed. Location, created date and monthly price match the Hetzner console (gross, including the IPv4). The top total equals the sum. The Samsung's own relays read "{name} on this phone". | not run |
+| SV-2 | Samsung: open Details on one server. | id, type, IPs and price parts are shown. "Backups, snapshots and traffic are not counted." is in the fold only. | not run |
+| SV-3 | Desktop: make test relay B. Sony: Accounts → Servers. | B reads "Made by Daal, not on this phone". The desktop shows the Sony's relay as "… not on this computer". | not run |
+| SV-4 | Hetzner console: create a plain server C. Sony: Servers. | C reads "Not made by Daal" with its price. | not run |
+| SV-5 | Sony: Delete C. | The confirm title is "Delete <C name>?", with two lines (warning, "Stops €X/month…"). After the confirm: "Deleted.", C is gone in the console, the list reloads and the total drops. | not run |
+| SV-6 | Sony: Delete B. | Confirm line "It may run a relay elsewhere…". After the delete: B's server, its `daal-relay-<id>` firewall and its one-shot keys are gone in the console. The desktop's relay B soon shows "The server is gone." | not run |
+| SV-7 | Console: turn on delete protection on a test server. Sony: Servers. | It shows "Protected" and no Delete. Turn protection off, then delete the server from the console. | not run |
+| SV-8 | Sony, airplane mode: Servers. | "Could not read Hetzner." with Try again. No "0 servers", no Delete, no total. Back online, Try again lists everything. | not run |
+| SV-9 | Sony: with a not-here server present, clear app data or wait 24 h, then open the Publisher page. | The line "1 server not on this phone · €X/month" shows in the Accounts card. A tap opens Servers. Back on the Publisher page, the line is gone, and it stays gone on reopening until the set of servers changes. | not run |
+| SV-10 | Samsung: Publisher page with only its own relays on the account. | No reminder line. | not run |
+| SV-11 | Sony: New relay → step 2. | Every server is listed with its label. The Sony's own relay A reads "A on this phone". Nothing is selected. | not run |
+| SV-12 | Sony: tap A's server. | The sheet "Use A's server?" opens with no choice selected and the button disabled. Pick "Rebuild A": the Confirm opens A's page with the Danger zone open on "Same place". Cancel there. The draft relay is not left in the relay list. | not run |
+| SV-13 | Sony: run the "Same place" rebuild on A to the end. | A has a new server in the same location and a new address. The renew banner appears. A person file renewed from it connects. The old server is gone in the console. | not run |
+| SV-14 | Sony: New relay → tap A's server → Start fresh → Build. | A leaves the relay list. The new relay is built on the same server id (console). The console shows a `daal-uses` label on it. Servers lists it once, as "<new> on this phone". A's old files stop working. | not run |
+| SV-15 | Desktop (holding a restored backup that still has A): Remove A → "Delete the server too". | The server is NOT deleted: "Another relay now uses this server. Daal kept it." | not run |
+| SV-16 | Sony: give a relay a standby address, then New relay → tap that relay's server. | "Start fresh" is replaced by "{relay} has extra addresses. Remove them first." | not run |
+| SV-17 | Sony: start a New relay build and kill the app during Build. Reopen → Servers. | That server reads "Unfinished setup on this phone", with no Delete. The wizard resumes with it chosen. | not run |
+| SV-18 | Sony, Persian: Servers and the wizard list. | Every line is Persian (no English left) in an RTL layout and reads naturally. Server names, IPs and prices are kept LTR and are not garbled («ماهی ۴٫۵۹ یورو»). | not run |
+| SV-19 | After the walk. | The console lists no test server, no floating or primary IP and no volume. | not run |

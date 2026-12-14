@@ -240,6 +240,17 @@ func (p *Provider) Provision(ctx context.Context, opts provider.ProvisionOpts) (
 		return nil, provider.Coded(provider.CodeJournalError, fmt.Errorf("hetzner: journal: %w", err))
 	}
 
+	if mode == provider.ModeRebuildYours {
+		// Stamp the server for THIS relay before anything else touches
+		// it. Fail-closed: a server re-used without the mark is one
+		// whose old relay's record (on another device, or a stale row)
+		// can still decommission it, and one reclaim and the account
+		// list would still call that old relay's. No mark, no rebuild.
+		if err := p.markServerUses(ctx, rebuildID, opts); err != nil {
+			return nil, fmt.Errorf("hetzner: could not mark the server for this relay: %w", err)
+		}
+	}
+
 	if mode == provider.ModeAdopt {
 		// The killed run's one-shot key was never deleted (its defer
 		// never ran). Sweep every key labelled for this relay BEFORE this
@@ -793,6 +804,11 @@ func (p *Provider) Reprovision(ctx context.Context, rec *provider.OperatorRecord
 	if err := refuseEmptyProfileIntersection("hetzner", rec, opts); err != nil {
 		return err
 	}
+	if rec.ServerID != "" {
+		if err := p.refuseReusedServer(ctx, rec, rec.ServerID); err != nil {
+			return err
+		}
+	}
 	if err := p.c.ServerDelete(ctx, rec.ServerID); err != nil {
 		return fmt.Errorf("hetzner: delete during reprovision: %w", err)
 	}
@@ -880,6 +896,24 @@ func (p *Provider) Decommission(ctx context.Context, rec *provider.OperatorRecor
 	// "that id is gone" as "nothing bills", look the derived name up.
 	if rec.ServerID != "" {
 		if err := p.checkDerivedNameWhenIDGone(ctx, rec, rep); err != nil {
+			return rep, err
+		}
+	}
+
+	// 0c. The server may since have been taken over by another relay
+	// ("use a server I already own" stamps daal-uses). This record is
+	// then stale, and deleting the server would cut that relay off.
+	if serverID != "" {
+		if err := p.refuseReusedServer(ctx, rec, serverID); err != nil {
+			rep.ServerID = serverID
+			rep.Preserve("server:" + serverID)
+			if errors.Is(err, provider.ErrServerReused) {
+				rep.Warnf("server %s now runs another relay; it was not deleted", serverID)
+			} else {
+				// Only a read that failed: nothing says another relay
+				// took it over.
+				rep.Warnf("server %s could not be read before deleting it, so it was not deleted: %v", serverID, err)
+			}
 			return rep, err
 		}
 	}
@@ -1013,6 +1047,55 @@ func (p *Provider) checkDerivedNameWhenIDGone(ctx context.Context, rec *provider
 	rep.Preserve("server:" + srv.ID)
 	rep.Warnf("the recorded server is already gone, but your hosting account still has another server with this relay's name (%s, id %s); it was not deleted — check your hosting account", srv.Name, srv.ID)
 	return fmt.Errorf("hetzner: %w: %s (%s)", provider.ErrNamedServerRemains, srv.ID, srv.Name)
+}
+
+// markServerUses stamps daal-uses=<this relay's derived name> on the
+// server a rebuild_yours is about to re-image, keeping every other
+// label. The name is derived from the region the record will carry
+// (the server's own, as recordFromServer reads it), so a later
+// decommission of that record matches it.
+func (p *Provider) markServerUses(ctx context.Context, id string, opts provider.ProvisionOpts) error {
+	srv, err := p.c.ServerByID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read server %s: %w", id, err)
+	}
+	region := srv.Region
+	if region == "" {
+		region = opts.Region
+	}
+	labels := map[string]string{}
+	for k, v := range srv.Labels {
+		labels[k] = v
+	}
+	labels[labelUses] = derivedServerName(opts.PublisherPubKey, region)
+	return p.c.ServerSetLabels(ctx, id, labels)
+}
+
+// refuseReusedServer is the identity check before Decommission or
+// Reprovision deletes serverID. A server carrying daal-uses was taken
+// over by the relay that label names; only a record for THAT relay may
+// delete it. A record without the publisher key and region to derive
+// its relay cannot prove it is that relay, so it is refused too. A
+// server that is gone passes (the delete is a no-op); a server that
+// cannot be read is an error: nothing is deleted on a guess.
+func (p *Provider) refuseReusedServer(ctx context.Context, rec *provider.OperatorRecord, serverID string) error {
+	srv, err := p.c.ServerByID(ctx, serverID)
+	switch {
+	case errors.Is(err, errServerNotFound):
+		return nil
+	case err != nil:
+		return fmt.Errorf("hetzner: read server %s before deleting it: %w", serverID, err)
+	case srv == nil:
+		return nil
+	}
+	uses := srv.Labels[labelUses]
+	if uses == "" {
+		return nil
+	}
+	if len(rec.PublisherPubKey) > 0 && rec.Region != "" && uses == derivedServerName(rec.PublisherPubKey, rec.Region) {
+		return nil
+	}
+	return fmt.Errorf("hetzner: %w: server %s is marked daal-uses=%s", provider.ErrServerReused, serverID, uses)
 }
 
 // serverProvablyGone reports whether the provider says, in so many

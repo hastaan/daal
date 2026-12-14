@@ -23,7 +23,7 @@ const keys = new Set([
 ]);
 
 // Ids built from a template in the source (`tab-${id}`, `nav-${id}`, …).
-const TEMPLATED = /^(tab|nav|lang|dev|settle-keep|settle-removed|wizard-step|relay-only-more|account)-/;
+const TEMPLATED = /^(tab|nav|lang|dev|settle-keep|settle-removed|wizard-step|relay-only-more|account|servers-open)-/;
 
 function matchers(step: DriveStep): string[] {
     const one = 'click' in step ? step.click
@@ -98,5 +98,34 @@ describe('harness scenarios', () => {
             expect(ids.has(id), id).toBe(true);
         }
         expect(SCENARIOS.filter((s) => s.dev).length).toBeGreaterThanOrEqual(5);
+    });
+
+    it('covers server visibility (spec §9)', () => {
+        const ids = new Set(SCENARIOS.map((s) => s.id));
+        for (const id of [
+            'pub-servers',
+            'pub-servers-empty',
+            'pub-servers-failed',
+            'pub-servers-partial',
+            'pub-servers-nokey',
+            'pub-servers-too-old',
+            'pub-servers-two-currencies',
+            'pub-servers-busy',
+            'pub-servers-delete-confirm-elsewhere',
+            'pub-servers-delete-confirm-notdaal',
+            'pub-servers-deleted',
+            'pub-servers-delete-claimed',
+            'pub-servers-reminder',
+            'pub-wizard-existing',
+            'pub-wizard-existing-failed',
+            'pub-wizard-pick-here',
+            'pub-wizard-pick-here-extras',
+            'pub-wizard-pick-elsewhere',
+            'pub-wizard-pick-not-daal',
+            'pub-rebuild-same',
+        ]) {
+            expect(ids.has(id), id).toBe(true);
+        }
+        expect(ids.has('pub-account-check')).toBe(false);
     });
 });

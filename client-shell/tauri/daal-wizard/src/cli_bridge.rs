@@ -48,9 +48,57 @@ pub enum BridgeError {
     SubprocessFailed { rc: i32, stderr: String },
     #[error("parse: {0}")]
     Parse(#[from] serde_json::Error),
+    /// `decommission` or `reprovision` exit 8: the record's server is
+    /// marked `daal-uses` for ANOTHER relay (taken over with "use a
+    /// server I already own"). Nothing was deleted; the record is stale.
+    #[error("server_reused: {server_id} now runs another relay")]
+    ServerReused {
+        server_id: String,
+        /// `decommission --release-addresses`: what became of the
+        /// relay's own addresses (the helper gives back the ones on no
+        /// server). `None` when the helper did not look at them (an
+        /// older helper, `reprovision`, or no `--release-addresses`).
+        addresses: Option<Vec<AddressOutcome>>,
+    },
+}
+
+/// Exit code of `decommission` / `reprovision` for a server another
+/// relay took over (`cli.exitServerReused`).
+pub const EXIT_SERVER_REUSED: i32 = 8;
+
+/// The server id on the helper's `server_reused: <id> now runs another
+/// relay` line; "" when the line is not there.
+fn server_reused_id(stderr: &str) -> String {
+    stderr
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("server_reused:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_default()
+        .to_string()
 }
 
 pub type Result<T> = std::result::Result<T, BridgeError>;
+
+/// The `addresses` of a `decommission` report printed with exit 8, when
+/// the helper looked at them (an array, possibly empty). `None` when it
+/// did not (no array: an older helper), or the report is unreadable.
+fn reused_addresses(stdout: &[u8]) -> Option<Vec<AddressOutcome>> {
+    let v: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let a = v.get("addresses")?;
+    if !a.is_array() {
+        return None;
+    }
+    serde_json::from_value(a.clone()).ok()
+}
+
+/// A mock helper exit, mapped as the real runner maps it.
+fn mock_exit(rc: i32, stderr: String) -> BridgeError {
+    if rc == EXIT_SERVER_REUSED {
+        BridgeError::ServerReused { server_id: server_reused_id(&stderr), addresses: None }
+    } else {
+        BridgeError::SubprocessFailed { rc, stderr }
+    }
+}
 
 /// `Pricing` mirrors the JSON returned by `daal-deploy pricing`.
 /// Field tags match FRP-4a `provider.Pricing` (Go struct).
@@ -434,10 +482,18 @@ pub struct KnownRelayRow {
 /// could not be read that claim cannot be made about anything. A UI
 /// that drops this boolean turns "could not look" into "nothing found",
 /// which is the single most dangerous thing this report can say.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// With `--with-servers` it also carries EVERY server on the account and
+/// the paid things attached to nothing (`servers`, `leftovers`). A helper
+/// older than the flag sends none of them, and `servers_listed` then
+/// reads false: the list was not made, which is never "no servers".
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AccountAuditReport {
     #[serde(default)]
     pub provider: String,
+    /// RFC3339, as the helper wrote it; "" from an old helper.
+    #[serde(default, deserialize_with = "null_default")]
+    pub checked_at: String,
     #[serde(default, deserialize_with = "null_default")]
     pub resources: Vec<AuditedResourceRow>,
     #[serde(default)]
@@ -447,6 +503,158 @@ pub struct AccountAuditReport {
     /// The record side of the join, one per `--record-file`.
     #[serde(default, deserialize_with = "null_default")]
     pub known: Vec<KnownRelayRow>,
+    /// `servers` is the account's whole server list, from the same
+    /// snapshot the audit judged. False from an old helper (no
+    /// `--with-servers`) and when the flag was not asked for.
+    #[serde(default)]
+    pub servers_listed: bool,
+    /// Every list the leftovers come from was read.
+    #[serde(default)]
+    pub leftovers_complete: bool,
+    /// The price list was read.
+    #[serde(default)]
+    pub pricing_complete: bool,
+    /// Currency of every `*_cents` field: "EUR" (Hetzner), "USD" (Vultr).
+    #[serde(default, deserialize_with = "null_default")]
+    pub currency: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub servers: Vec<ListedServerRow>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub leftovers: Vec<ListedLeftoverRow>,
+}
+
+/// Which `--record-file` claims a listed server, and how
+/// (provider.ServerClaim): `by` is `id`, `relay` or `address`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct ServerClaimRow {
+    #[serde(default, deserialize_with = "null_default")]
+    pub by: String,
+    #[serde(default)]
+    pub record_index: usize,
+}
+
+/// A server's monthly price by part, in cents (provider.PriceParts).
+/// `None` is unknown, never zero.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct PricePartsRow {
+    #[serde(default)]
+    pub server: Option<i64>,
+    #[serde(default)]
+    pub primary_ipv4: Option<i64>,
+    #[serde(default)]
+    pub backups: Option<i64>,
+    #[serde(default)]
+    pub volumes: Option<i64>,
+    #[serde(default)]
+    pub floating_ips: Option<i64>,
+}
+
+/// One server on the hosting account, Daal's or not
+/// (provider.ListedServer). Facts only: which one is "on this phone" is
+/// decided by `servers::classify` from this phone's own records.
+///
+/// Every field the helper sends is declared here. A mirror that omits
+/// one drops it silently on the way in (see `ServerTypeOption.currency`);
+/// `bridge_round_trip_keeps_every_server_field` holds that line.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ListedServerRow {
+    #[serde(default, deserialize_with = "null_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub status: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub server_type: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub location: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub public_ip: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub public_ipv6: String,
+    /// RFC3339 (UTC, to the second); "" when the provider gave none.
+    #[serde(default, deserialize_with = "null_default")]
+    pub created: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub labels: std::collections::BTreeMap<String, String>,
+    /// Both of Daal's ownership labels are on it.
+    #[serde(default)]
+    pub daal_marked: bool,
+    /// The `daal-relay` label, only when `daal_marked`.
+    #[serde(default, deserialize_with = "null_default")]
+    pub daal_relay: String,
+    /// The `daal-uses` label: the relay that took the server over.
+    #[serde(default, deserialize_with = "null_default")]
+    pub daal_uses: String,
+    /// The name has the shape of a Daal derived relay name.
+    #[serde(default)]
+    pub derived_name: bool,
+    /// The shared Daal-proven rule (S8) holds.
+    #[serde(default)]
+    pub provable: bool,
+    #[serde(default)]
+    pub delete_protected: bool,
+    #[serde(default)]
+    pub rebuild_protected: bool,
+    #[serde(default)]
+    pub backups: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub primary_ipv4_id: String,
+    #[serde(default)]
+    pub primary_ipv4_auto_delete: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub floating_ip_ids: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub volume_ids: Vec<String>,
+    /// The sum of the known parts; `None` only when the server part
+    /// itself is unknown.
+    #[serde(default)]
+    pub monthly_cents: Option<i64>,
+    /// Every part is known.
+    #[serde(default)]
+    pub price_known: bool,
+    #[serde(default)]
+    pub price_parts: PricePartsRow,
+    /// What deleting only this server stops billing.
+    #[serde(default)]
+    pub saves_cents: Option<i64>,
+    #[serde(default)]
+    pub claim: Option<ServerClaimRow>,
+    /// The audit's verdict on this server, "" when it did not judge it.
+    #[serde(default, deserialize_with = "null_default")]
+    pub audit_verdict: String,
+}
+
+/// One paid thing attached to no server (provider.Leftover):
+/// `primary-ip`, `volume`, `floating-ip`, `reserved-ip`, `block`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ListedLeftoverRow {
+    #[serde(default, deserialize_with = "null_default")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub location: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub address: String,
+    #[serde(default)]
+    pub size_gb: i64,
+    #[serde(default, deserialize_with = "null_default")]
+    pub created: String,
+    #[serde(default)]
+    pub daal_marked: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub daal_relay: String,
+    #[serde(default)]
+    pub monthly_cents: Option<i64>,
+    #[serde(default)]
+    pub price_known: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub audit_verdict: String,
+    #[serde(default)]
+    pub reclaimable: bool,
 }
 
 /// An existing server on the user's cloud account.
@@ -509,6 +717,29 @@ pub struct AccountReclaimReport {
     pub outcomes: Vec<ReclaimOutcomeRow>,
     #[serde(default, deserialize_with = "null_default")]
     pub warnings: Vec<String>,
+}
+
+/// Args for `daal-deploy account-delete-server --yes --json`: delete ONE
+/// server a person picked on the Servers page, Daal's or not.
+///
+/// The helper deletes only when the server is still the one they saw
+/// (`expect_*`, compared at the moment of the delete) and nothing this
+/// phone holds claims it (the records, `claim_*`). Every refusal comes
+/// back as an outcome code, never as an error.
+pub struct AccountDeleteServerArgs<'a> {
+    pub provider: &'a str,
+    pub token: &'a str,
+    /// Every record this phone holds on that provider.
+    pub record_files: &'a [PathBuf],
+    pub server_id: &'a str,
+    pub expect_name: &'a str,
+    /// RFC3339, compared to the second.
+    pub expect_created_rfc3339: &'a str,
+    pub expect_ipv4: Option<&'a str>,
+    /// Server ids this phone holds as its own (journals, records).
+    pub claim_server_ids: &'a [String],
+    /// Addresses this phone holds as its own.
+    pub claim_ips: &'a [String],
 }
 
 /// Args for `daal-deploy users-renew`.
@@ -772,16 +1003,32 @@ pub trait CliRunner: Send + Sync {
     /// in the window where the wizard's record write never happened, so
     /// a lookup driven by the app's own rows would be blind to exactly
     /// the resource it was opened to find.
+    ///
+    /// `with_servers` adds `--with-servers`: every server on the account
+    /// and the paid leftovers, from the same snapshot. A helper older
+    /// than the flag is asked again without it; its report then has
+    /// `servers_listed == false`.
     fn run_account_audit(
         &self,
         provider: &str,
         token: &str,
         record_files: &[PathBuf],
+        with_servers: bool,
     ) -> Result<AccountAuditReport>;
 
     /// `daal-deploy account-reclaim --yes --json`. DESTRUCTIVE, and
     /// only ever called with an explicit `--only` list the person ticked.
     fn run_account_reclaim(&self, args: AccountReclaimArgs<'_>) -> Result<AccountReclaimReport>;
+
+    /// `daal-deploy account-delete-server --yes --json`. DESTRUCTIVE:
+    /// one server the person picked. The helper re-reads the server and
+    /// refuses (as an outcome code) unless it is still the one they saw
+    /// and nothing named in the args claims it. A helper without the
+    /// verb fails with `verb_unknown`.
+    fn run_account_delete_server(
+        &self,
+        args: AccountDeleteServerArgs<'_>,
+    ) -> Result<AccountReclaimReport>;
 
     /// `daal-deploy users-renew`: re-create people on a relay in one
     /// firewall window. Progress names only, never credentials.
@@ -2138,6 +2385,15 @@ pub struct DecommissionResult {
     /// id. Nothing was deleted (exit 7).
     #[serde(default)]
     pub named_server: Option<NamedServer>,
+    /// Exit 8 (set by the app, never by the helper's JSON): the record's
+    /// server runs ANOTHER relay now (`daal-uses`); nothing was deleted.
+    /// The id, as the helper names it.
+    #[serde(skip)]
+    pub server_reused: Option<String>,
+    /// With `server_reused`: the helper looked at the relay's addresses
+    /// (`addresses` is what it did). False for an older helper.
+    #[serde(skip)]
+    pub reused_addresses_known: bool,
 }
 
 /// A server found by the relay's derived name (PA-3).
@@ -2252,6 +2508,40 @@ impl CommandEnvExt for Command {
     }
 }
 
+/// The argv of `account-delete-server` (after the binary). The token is
+/// only ever a file path here.
+pub(crate) fn account_delete_server_argv(
+    args: &AccountDeleteServerArgs<'_>,
+    token_path: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut v: Vec<std::ffi::OsString> = Vec::new();
+    let mut push = |a: &str, b: &std::ffi::OsStr| {
+        v.push(a.into());
+        v.push(b.to_os_string());
+    };
+    push("--provider", args.provider.as_ref());
+    push("--token-file", token_path.as_os_str());
+    for r in args.record_files {
+        push("--record-file", r.as_os_str());
+    }
+    push("--server-id", args.server_id.as_ref());
+    push("--expect-name", args.expect_name.as_ref());
+    push("--expect-created", args.expect_created_rfc3339.as_ref());
+    if let Some(ip) = args.expect_ipv4.map(str::trim).filter(|ip| !ip.is_empty()) {
+        push("--expect-ipv4", ip.as_ref());
+    }
+    for id in args.claim_server_ids {
+        push("--claim-server-id", id.as_ref());
+    }
+    for ip in args.claim_ips {
+        push("--claim-ip", ip.as_ref());
+    }
+    v.insert(0, "account-delete-server".into());
+    v.push("--yes".into());
+    v.push("--json".into());
+    v
+}
+
 /// Production runner: spawns `daal-deploy`.
 pub struct SubprocessRunner {
     binary: PathBuf,
@@ -2262,6 +2552,55 @@ impl SubprocessRunner {
     pub fn new(bin: Option<PathBuf>) -> Self {
         let binary = bin.unwrap_or_else(|| PathBuf::from("daal-deploy"));
         Self { binary }
+    }
+
+    /// One `account-audit --json` invocation, with or without
+    /// `--with-servers` (see [`CliRunner::run_account_audit`]).
+    fn account_audit_once(
+        &self,
+        provider: &str,
+        token: &str,
+        record_files: &[PathBuf],
+        with_servers: bool,
+    ) -> Result<AccountAuditReport> {
+        let tmp = tempfile_with_secret(token)?;
+        let token_path = tmp.path().to_path_buf();
+
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("account-audit")
+            .arg("--provider")
+            .arg(provider)
+            .arg("--token-file")
+            .arg(&token_path)
+            .arg("--json");
+        if with_servers {
+            cmd.arg("--with-servers");
+        }
+        for r in record_files {
+            cmd.arg("--record-file").arg(r);
+        }
+        let out = cmd
+            .apply_env()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        drop(tmp);
+
+        let out = match out {
+            Ok(o) => o,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(BridgeError::BinaryMissing);
+            }
+            Err(e) => return Err(BridgeError::Io(e)),
+        };
+        if !out.status.success() {
+            let rc = out.status.code().unwrap_or(-1);
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            return Err(BridgeError::SubprocessFailed { rc, stderr });
+        }
+        let report: AccountAuditReport = serde_json::from_slice(&out.stdout)?;
+        Ok(report)
     }
 
     /// One `decommission` invocation. Split out of the trait method
@@ -2650,20 +2989,26 @@ impl CliRunner for SubprocessRunner {
         provider: &str,
         token: &str,
         record_files: &[PathBuf],
+        with_servers: bool,
     ) -> Result<AccountAuditReport> {
-        let tmp = tempfile_with_secret(token)?;
-        let token_path = tmp.path().to_path_buf();
-
-        let mut cmd = Command::new(&self.binary);
-        cmd.arg("account-audit")
-            .arg("--provider")
-            .arg(provider)
-            .arg("--token-file")
-            .arg(&token_path)
-            .arg("--json");
-        for r in record_files {
-            cmd.arg("--record-file").arg(r);
+        if with_servers {
+            match self.account_audit_once(provider, token, record_files, true) {
+                // An older helper: the plain audit, servers_listed=false.
+                Err(e) if flag_not_defined(&e, "with-servers") => {}
+                other => return other,
+            }
         }
+        self.account_audit_once(provider, token, record_files, false)
+    }
+
+    fn run_account_delete_server(
+        &self,
+        args: AccountDeleteServerArgs<'_>,
+    ) -> Result<AccountReclaimReport> {
+        let tmp = tempfile_with_secret(args.token)?;
+        let token_path = tmp.path().to_path_buf();
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(account_delete_server_argv(&args, &token_path));
         let out = cmd
             .apply_env()
             .stdin(Stdio::null())
@@ -2671,21 +3016,20 @@ impl CliRunner for SubprocessRunner {
             .stderr(Stdio::piped())
             .output();
         drop(tmp);
-
         let out = match out {
             Ok(o) => o,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(BridgeError::BinaryMissing);
+                return Err(BridgeError::BinaryMissing)
             }
             Err(e) => return Err(BridgeError::Io(e)),
         };
         if !out.status.success() {
-            let rc = out.status.code().unwrap_or(-1);
-            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-            return Err(BridgeError::SubprocessFailed { rc, stderr });
+            return Err(BridgeError::SubprocessFailed {
+                rc: out.status.code().unwrap_or(-1),
+                stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+            });
         }
-        let report: AccountAuditReport = serde_json::from_slice(&out.stdout)?;
-        Ok(report)
+        Ok(serde_json::from_slice(&out.stdout)?)
     }
 
     fn run_account_reclaim(&self, args: AccountReclaimArgs<'_>) -> Result<AccountReclaimReport> {
@@ -3290,9 +3634,17 @@ impl CliRunner for SubprocessRunner {
             Err(e) => return Err(BridgeError::Io(e)),
         };
         if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            if out.status.code() == Some(EXIT_SERVER_REUSED) {
+                // Nothing was deleted: the server runs another relay.
+                return Err(BridgeError::ServerReused {
+                    server_id: server_reused_id(&stderr),
+                    addresses: None,
+                });
+            }
             return Err(BridgeError::SubprocessFailed {
                 rc: out.status.code().unwrap_or(-1),
-                stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+                stderr,
             });
         }
         std::fs::read_to_string(args.record_path).map_err(BridgeError::Io)
@@ -3432,6 +3784,15 @@ impl CliRunner for SubprocessRunner {
         // with this relay's name and Daal's labels is still there; the
         // helper deleted nothing else. Also a report.
         let exit7 = sent_json_flag && out.status.code() == Some(7);
+        // Exit 8: the record's server is marked for ANOTHER relay
+        // (daal-uses). Nothing was deleted; the caller forgets the relay
+        // locally and leaves the server running.
+        if out.status.code() == Some(EXIT_SERVER_REUSED) {
+            return Err(BridgeError::ServerReused {
+                server_id: server_reused_id(&String::from_utf8_lossy(&out.stderr)),
+                addresses: if release { reused_addresses(&out.stdout) } else { None },
+            });
+        }
         if !out.status.success() && !exit6 && !exit7 {
             return Err(BridgeError::SubprocessFailed {
                 rc: out.status.code().unwrap_or(-1),
@@ -4519,6 +4880,17 @@ pub struct MockRunner {
     pub assign_fip_error: Mutex<Option<(i32, String)>>,
     /// Teardown: recorded decommission calls.
     pub decommission_calls: Mutex<Vec<MockDecommissionCall>>,
+    /// `decommission` / `reprovision` exit with (code, stderr), as the
+    /// real runner maps them: exit 8 is `ServerReused`.
+    pub decommission_fail: Mutex<Option<(i32, String)>>,
+    /// With `decommission_fail` exit 8: the addresses the helper's
+    /// report lists (`None`: no list, as an older helper).
+    pub decommission_reused_addresses: Mutex<Option<Vec<AddressOutcome>>>,
+    pub reprovision_fail: Mutex<Option<(i32, String)>>,
+    /// The rebuild legs in the order they ran: `reprovision <server_id>`
+    /// (the old server is deleted) and `provision <region>` (a server is
+    /// built).
+    pub rebuild_steps: Mutex<Vec<String>>,
     /// Teardown: optional canned result for `run_decommission`.
     /// `None` means "clean sweep, no warnings".
     pub decommission_result: Mutex<Option<DecommissionResult>>,
@@ -4615,6 +4987,9 @@ pub struct MockRunner {
     pub provision_fail: Mutex<Option<(i32, String)>>,
     pub provision_fail_events: Mutex<Vec<ProgressEvent>>,
     pub provision_journal_text: Mutex<Option<String>>,
+    /// What each `run_provision` found in its journal file when it
+    /// started ("" for none): a claim the app wrote first is there.
+    pub provision_journal_seen: Mutex<Vec<String>>,
     /// `(provider, token, record bodies)` per account-audit call.
     pub account_audit_record_calls: Mutex<Vec<(String, String, Vec<String>)>>,
     /// Per-provider audit answers; falls back to `account_audit_result`.
@@ -4623,6 +4998,13 @@ pub struct MockRunner {
     /// Recorded reclaim calls and the canned answer.
     pub account_reclaim_calls: Mutex<Vec<MockReclaimCall>>,
     pub account_reclaim_result: Mutex<Option<AccountReclaimReport>>,
+    /// `with_servers` of every account-audit call, in order.
+    pub account_audit_with_servers: Mutex<Vec<bool>>,
+    /// Recorded `account-delete-server` calls, and the canned answer
+    /// (`Err((rc, stderr))` fails the run).
+    pub account_delete_server_calls: Mutex<Vec<MockDeleteServerCall>>,
+    pub account_delete_server_result:
+        Mutex<Option<std::result::Result<AccountReclaimReport, (i32, String)>>>,
     /// The users on the mock box that `users-renew` sees and changes.
     pub box_users: Mutex<std::collections::BTreeSet<String>>,
     /// Every `users-renew` call, and every box WRITE it made
@@ -4669,6 +5051,20 @@ pub struct MockReclaimCall {
     pub records: Vec<String>,
     pub only: Vec<ResourceRef>,
     pub include_unclaimed_servers: bool,
+}
+
+/// One `account-delete-server` call as the mock saw it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MockDeleteServerCall {
+    pub provider: String,
+    pub token: String,
+    pub records: Vec<String>,
+    pub server_id: String,
+    pub expect_name: String,
+    pub expect_created: String,
+    pub expect_ipv4: Option<String>,
+    pub claim_server_ids: Vec<String>,
+    pub claim_ips: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -4832,6 +5228,10 @@ impl MockRunner {
             assign_fip_calls: Mutex::new(Vec::new()),
             release_fip_calls: Mutex::new(Vec::new()),
             decommission_calls: Mutex::new(Vec::new()),
+            decommission_fail: Mutex::new(None),
+            decommission_reused_addresses: Mutex::new(None),
+            reprovision_fail: Mutex::new(None),
+            rebuild_steps: Mutex::new(Vec::new()),
             decommission_result: Mutex::new(None),
             assign_fip_error: Mutex::new(None),
             decommission_error: Mutex::new(None),
@@ -4863,11 +5263,15 @@ impl MockRunner {
             provision_fail: Mutex::new(None),
             provision_fail_events: Mutex::new(Vec::new()),
             provision_journal_text: Mutex::new(None),
+            provision_journal_seen: Mutex::new(Vec::new()),
             account_audit_record_calls: Mutex::new(Vec::new()),
             account_audit_by_provider: Mutex::new(Default::default()),
             account_audit_error: Mutex::new(None),
             account_reclaim_calls: Mutex::new(Vec::new()),
             account_reclaim_result: Mutex::new(None),
+            account_audit_with_servers: Mutex::new(Vec::new()),
+            account_delete_server_calls: Mutex::new(Vec::new()),
+            account_delete_server_result: Mutex::new(None),
             box_users: Mutex::new(Default::default()),
             users_renew_calls: Mutex::new(Vec::new()),
             renew_box_writes: Mutex::new(Vec::new()),
@@ -5172,8 +5576,10 @@ impl CliRunner for MockRunner {
         provider: &str,
         token: &str,
         record_files: &[PathBuf],
+        with_servers: bool,
     ) -> Result<AccountAuditReport> {
         *self.account_audit_calls.lock().unwrap() += 1;
+        self.account_audit_with_servers.lock().unwrap().push(with_servers);
         self.account_audit_record_calls.lock().unwrap().push((
             provider.to_string(),
             token.to_string(),
@@ -5193,11 +5599,50 @@ impl CliRunner for MockRunner {
         }
         Ok(AccountAuditReport {
             provider: provider.to_string(),
-            resources: vec![],
             server_list_complete: true,
-            warnings: vec![],
-            known: vec![],
+            servers_listed: with_servers,
+            leftovers_complete: with_servers,
+            pricing_complete: with_servers,
+            currency: if provider == "vultr" { "USD" } else { "EUR" }.into(),
+            ..Default::default()
         })
+    }
+
+    fn run_account_delete_server(
+        &self,
+        args: AccountDeleteServerArgs<'_>,
+    ) -> Result<AccountReclaimReport> {
+        self.account_delete_server_calls.lock().unwrap().push(MockDeleteServerCall {
+            provider: args.provider.to_string(),
+            token: args.token.to_string(),
+            records: args
+                .record_files
+                .iter()
+                .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+                .collect(),
+            server_id: args.server_id.to_string(),
+            expect_name: args.expect_name.to_string(),
+            expect_created: args.expect_created_rfc3339.to_string(),
+            expect_ipv4: args.expect_ipv4.map(str::to_string),
+            claim_server_ids: args.claim_server_ids.to_vec(),
+            claim_ips: args.claim_ips.to_vec(),
+        });
+        match self.account_delete_server_result.lock().unwrap().clone() {
+            Some(Ok(r)) => Ok(r),
+            Some(Err((rc, stderr))) => Err(BridgeError::SubprocessFailed { rc, stderr }),
+            None => Ok(AccountReclaimReport {
+                provider: args.provider.to_string(),
+                outcomes: vec![ReclaimOutcomeRow {
+                    kind: "server".into(),
+                    id: args.server_id.to_string(),
+                    name: args.expect_name.to_string(),
+                    deleted: true,
+                    code: "deleted".into(),
+                    ..Default::default()
+                }],
+                warnings: vec![],
+            }),
+        }
     }
 
     fn run_account_reclaim(&self, args: AccountReclaimArgs<'_>) -> Result<AccountReclaimReport> {
@@ -5400,6 +5845,7 @@ impl CliRunner for MockRunner {
         on_progress: &mut dyn FnMut(ProgressEvent),
     ) -> Result<String> {
         *self.provision_calls.lock().unwrap() += 1;
+        self.rebuild_steps.lock().unwrap().push(format!("provision {}", args.region));
         self.provision_journal_paths
             .lock()
             .unwrap()
@@ -5412,6 +5858,10 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(args.existing_server_id.to_string());
+        self.provision_journal_seen
+            .lock()
+            .unwrap()
+            .push(args.journal_path.and_then(|j| std::fs::read_to_string(j).ok()).unwrap_or_default());
         if let (Some(j), Some(text)) = (args.journal_path, self.provision_journal_text.lock().unwrap().clone()) {
             let _ = std::fs::write(j, text);
         }
@@ -5637,6 +6087,15 @@ impl CliRunner for MockRunner {
             .lock()
             .unwrap()
             .push(args.token.to_string());
+        if let Some((rc, stderr)) = self.reprovision_fail.lock().unwrap().clone() {
+            return Err(mock_exit(rc, stderr));
+        }
+        let sid = std::fs::read(args.record_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.get("server_id").and_then(|x| x.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        self.rebuild_steps.lock().unwrap().push(format!("reprovision {sid}"));
         self.reprovision_calls
             .lock()
             .unwrap()
@@ -5793,6 +6252,15 @@ impl CliRunner for MockRunner {
             });
         if let Some(stderr) = self.decommission_error.lock().unwrap().clone() {
             return Err(BridgeError::SubprocessFailed { rc: 1, stderr });
+        }
+        if let Some((rc, stderr)) = self.decommission_fail.lock().unwrap().clone() {
+            return Err(match mock_exit(rc, stderr) {
+                BridgeError::ServerReused { server_id, .. } => BridgeError::ServerReused {
+                    server_id,
+                    addresses: self.decommission_reused_addresses.lock().unwrap().clone(),
+                },
+                e => e,
+            });
         }
         if let Some(res) = self.decommission_result.lock().unwrap().clone() {
             return Ok(res);
@@ -7461,5 +7929,298 @@ echo decommissioned"#,
                  the minter a pack missing that family"
             );
         }
+    }
+
+    // ---- server visibility (R1) ----------------------------------
+
+    /// The `account-audit --with-servers` golden the Go side tests
+    /// against (G2). One file, so a field added there and not here
+    /// fails this crate's tests.
+    const WITH_SERVERS_GOLDEN: &str = include_str!(
+        "../../../../publisher/deploy/cli/testdata/account_audit_with_servers.golden.json"
+    );
+
+    #[test]
+    fn with_servers_fields_parse() {
+        let r: AccountAuditReport = serde_json::from_str(WITH_SERVERS_GOLDEN).unwrap();
+        assert!(r.servers_listed && r.leftovers_complete && r.pricing_complete);
+        assert_eq!(r.currency, "EUR");
+        assert_eq!(r.checked_at, "2026-12-13T09:00:00Z");
+        assert_eq!(r.servers.len(), 2);
+        let daal = &r.servers[0];
+        assert_eq!((daal.id.as_str(), daal.location.as_str()), ("58123401", "fsn1"));
+        assert_eq!(daal.created, "2026-11-19T10:02:11Z");
+        assert!(daal.daal_marked && daal.provable && daal.derived_name);
+        assert_eq!(daal.labels.get("managed-by").map(String::as_str), Some("daal-deploy"));
+        assert_eq!(daal.monthly_cents, Some(519));
+        assert_eq!(daal.saves_cents, Some(459));
+        assert_eq!(daal.price_parts.floating_ips, Some(60));
+        assert_eq!(daal.claim, Some(ServerClaimRow { by: "id".into(), record_index: 0 }));
+        assert_eq!(daal.floating_ip_ids, vec!["888".to_string()]);
+        let other = &r.servers[1];
+        assert!(other.delete_protected && other.backups && !other.primary_ipv4_auto_delete);
+        assert_eq!(other.price_parts.volumes, None, "unknown stays unknown, never 0");
+        assert!(!other.price_known);
+        assert_eq!(other.claim, None);
+        assert_eq!(r.leftovers.len(), 3);
+        assert_eq!(r.leftovers[2].monthly_cents, None);
+        assert_eq!(r.leftovers[2].size_gb, 50);
+        assert!(r.leftovers[0].reclaimable);
+    }
+
+    /// An old helper (no `--with-servers`) sends none of the new fields:
+    /// the list was not made, which must never read as "no servers".
+    #[test]
+    fn old_audit_json_reads_as_not_listed() {
+        let r: AccountAuditReport = serde_json::from_str(
+            r#"{"provider":"hetzner","resources":null,"server_list_complete":true,"warnings":null,"known":null}"#,
+        )
+        .unwrap();
+        assert!(!r.servers_listed && !r.leftovers_complete && !r.pricing_complete);
+        assert!(r.servers.is_empty() && r.leftovers.is_empty());
+        assert_eq!(r.currency, "");
+    }
+
+    /// Answers the silent-drop warning on `ServerTypeOption.currency`:
+    /// every key the helper writes survives a parse and a re-serialise.
+    #[test]
+    fn bridge_round_trip_keeps_every_server_field() {
+        fn missing(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
+            match (a, b) {
+                (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
+                    for (k, v) in x {
+                        match y.get(k) {
+                            None => out.push(format!("{path}.{k}")),
+                            Some(w) => missing(&format!("{path}.{k}"), v, w, out),
+                        }
+                    }
+                }
+                (serde_json::Value::Array(x), serde_json::Value::Array(y)) => {
+                    if x.len() != y.len() {
+                        out.push(format!("{path}[len {} != {}]", x.len(), y.len()));
+                    }
+                    for (i, (v, w)) in x.iter().zip(y).enumerate() {
+                        missing(&format!("{path}[{i}]"), v, w, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let input: serde_json::Value = serde_json::from_str(WITH_SERVERS_GOLDEN).unwrap();
+        let parsed: AccountAuditReport = serde_json::from_value(input.clone()).unwrap();
+        let output = serde_json::to_value(&parsed).unwrap();
+        let mut lost = Vec::new();
+        missing("", &input, &output, &mut lost);
+        assert!(lost.is_empty(), "fields dropped by the bridge: {lost:?}");
+        // And the values the money and the place depend on came back as sent.
+        for k in ["servers", "leftovers"] {
+            assert_eq!(input[k], output[k], "{k}");
+        }
+    }
+
+    /// A helper older than `--with-servers` is asked again without it.
+    #[cfg(unix)]
+    #[test]
+    fn audit_with_servers_falls_back_for_an_old_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("argv.log");
+        let bin = fake_deploy(
+            dir.path(),
+            &format!(
+                r#"echo "$*" >> '{}'
+case "$*" in
+  *--with-servers*) echo 'flag provided but not defined: -with-servers' >&2; exit 2;;
+esac
+echo '{{"provider":"hetzner","resources":[],"server_list_complete":true,"warnings":[],"known":[]}}'"#,
+                log.display()
+            ),
+        );
+        let r = SubprocessRunner::new(Some(bin))
+            .run_account_audit("hetzner", "tok-SECRET", &[], true)
+            .unwrap();
+        assert!(r.server_list_complete && !r.servers_listed);
+        let argv = std::fs::read_to_string(&log).unwrap();
+        let calls: Vec<&str> = argv.lines().filter(|l| l.contains("account-audit")).collect();
+        assert_eq!(calls.len(), 2, "{argv}");
+        assert!(calls[0].contains("--with-servers") && !calls[1].contains("--with-servers"));
+        assert!(!argv.contains("tok-SECRET"));
+
+        // A helper that knows the flag is asked once, with it.
+        let log2 = dir.path().join("argv2.log");
+        let bin = fake_deploy(
+            dir.path(),
+            &format!(
+                "echo \"$*\" >> '{}'\ncat <<'JSON'\n{}\nJSON",
+                log2.display(),
+                WITH_SERVERS_GOLDEN
+            ),
+        );
+        let r = SubprocessRunner::new(Some(bin))
+            .run_account_audit("hetzner", "tok", &[], true)
+            .unwrap();
+        assert!(r.servers_listed && r.servers.len() == 2);
+        let argv = std::fs::read_to_string(&log2).unwrap();
+        let calls: Vec<&str> = argv.lines().filter(|l| l.contains("account-audit")).collect();
+        assert_eq!(calls.len(), 1, "{argv}");
+        assert!(calls[0].contains("--with-servers"));
+
+        // Any other failure is not retried.
+        let bin = fake_deploy(dir.path(), "echo 'hcloud: 401 unauthorized' >&2\nexit 1");
+        let e = SubprocessRunner::new(Some(bin))
+            .run_account_audit("hetzner", "tok", &[], true)
+            .unwrap_err();
+        assert!(matches!(e, BridgeError::SubprocessFailed { rc: 1, .. }));
+    }
+
+    #[test]
+    fn delete_server_args_render() {
+        let recs = vec![PathBuf::from("/s/a.json"), PathBuf::from("/s/b.json")];
+        let ids = vec!["11".to_string(), "12".to_string()];
+        let ips = vec!["203.0.113.7".to_string()];
+        let args = AccountDeleteServerArgs {
+            provider: "hetzner",
+            token: "tok-SECRET",
+            record_files: &recs,
+            server_id: "555",
+            expect_name: "web 1",
+            expect_created_rfc3339: "2025-03-02T08:00:00Z",
+            expect_ipv4: Some("198.51.100.50"),
+            claim_server_ids: &ids,
+            claim_ips: &ips,
+        };
+        let argv: Vec<String> = account_delete_server_argv(&args, Path::new("/t/tok"))
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            [
+                "account-delete-server",
+                "--provider", "hetzner",
+                "--token-file", "/t/tok",
+                "--record-file", "/s/a.json",
+                "--record-file", "/s/b.json",
+                "--server-id", "555",
+                "--expect-name", "web 1",
+                "--expect-created", "2025-03-02T08:00:00Z",
+                "--expect-ipv4", "198.51.100.50",
+                "--claim-server-id", "11",
+                "--claim-server-id", "12",
+                "--claim-ip", "203.0.113.7",
+                "--yes", "--json",
+            ]
+        );
+        // No address seen: no --expect-ipv4 at all.
+        let args = AccountDeleteServerArgs { expect_ipv4: Some(" "), ..args };
+        let argv: Vec<String> = account_delete_server_argv(&args, Path::new("/t/tok"))
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!argv.iter().any(|a| a == "--expect-ipv4"), "{argv:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_server_reads_the_report_and_an_old_helper_is_too_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("argv.log");
+        let run = |script: &str| {
+            let bin = fake_deploy(dir.path(), script);
+            SubprocessRunner::new(Some(bin)).run_account_delete_server(AccountDeleteServerArgs {
+                provider: "hetzner",
+                token: "tok-SECRET",
+                record_files: &[],
+                server_id: "555",
+                expect_name: "web-1",
+                expect_created_rfc3339: "2025-03-02T08:00:00Z",
+                expect_ipv4: None,
+                claim_server_ids: &[],
+                claim_ips: &[],
+            })
+        };
+        let rep = run(&format!(
+            "echo \"$*\" >> '{}'\necho '{{\"provider\":\"hetzner\",\"outcomes\":[{{\"kind\":\"server\",\"id\":\"555\",\"deleted\":true,\"code\":\"deleted\",\"reason\":\"gone\"}},{{\"kind\":\"firewall\",\"id\":\"9\",\"deleted\":true,\"code\":\"deleted\"}}],\"warnings\":[\"primary_ip_left:777\"]}}'",
+            log.display()
+        ))
+        .unwrap();
+        assert_eq!(rep.outcomes.len(), 2);
+        assert_eq!((rep.outcomes[0].code.as_str(), rep.outcomes[0].deleted), ("deleted", true));
+        assert_eq!(rep.warnings, vec!["primary_ip_left:777".to_string()]);
+        let argv = std::fs::read_to_string(&log).unwrap();
+        assert!(argv.contains("account-delete-server") && argv.contains("--yes"), "{argv}");
+        assert!(!argv.contains("tok-SECRET"), "{argv}");
+        // A refusal is a report, not an error.
+        let rep = run(r#"echo '{"outcomes":[{"kind":"server","id":"555","deleted":false,"code":"kept_changed"}],"warnings":null}'"#)
+            .unwrap();
+        assert_eq!(rep.outcomes[0].code, "kept_changed");
+        // A helper without the verb.
+        let e = run("echo 'unknown subcommand \"account-delete-server\"' >&2\nexit 2").unwrap_err();
+        assert!(verb_unknown(&e), "{e}");
+    }
+
+    /// Exit 8 from `decommission` or `reprovision`: the server now runs
+    /// another relay. Its own error, so no caller reads it as a failure
+    /// to retry, and the app's code is E_SERVER_REUSED.
+    #[cfg(unix)]
+    #[test]
+    fn exit_8_is_server_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = dir.path().join("rec.json");
+        std::fs::write(&rec, "{}").unwrap();
+        let script = r#"echo '{"server_deleted":false,"ssh_key_deleted":false,"firewall_deleted":false}'
+echo 'server_reused: 58123401 now runs another relay' >&2
+echo 'decommission: hetzner: the server now runs another relay' >&2
+exit 8"#;
+        let bin = fake_deploy(dir.path(), script);
+        let e = SubprocessRunner::new(Some(bin))
+            .run_decommission(DecommissionArgs { record_path: &rec, token: "tok", release_addresses: true })
+            .unwrap_err();
+        match &e {
+            BridgeError::ServerReused { server_id, addresses } => {
+                assert_eq!(server_id, "58123401");
+                assert_eq!(*addresses, None, "no addresses array: the helper did not look");
+            }
+            other => panic!("{other:?}"),
+        }
+        let w = crate::commands::map_deploy_err(e);
+        assert!(w.to_string().starts_with("E_SERVER_REUSED: 58123401"), "{w}");
+
+        let bin = fake_deploy(
+            dir.path(),
+            "echo 'server_reused: 777 now runs another relay' >&2\nexit 8",
+        );
+        let e = SubprocessRunner::new(Some(bin))
+            .run_reprovision(ReprovisionArgs {
+                record_path: &rec,
+                token: "tok",
+                regen_credentials: false,
+                new_sni: None,
+                new_ws_path: None,
+                new_toolbox_profile: None,
+            })
+            .unwrap_err();
+        assert!(matches!(&e, BridgeError::ServerReused { server_id, .. } if server_id == "777"), "{e:?}");
+        // The record was left as it was.
+        assert_eq!(std::fs::read_to_string(&rec).unwrap(), "{}");
+    }
+
+    /// Exit 8 with `--release-addresses`: the helper gave back the
+    /// relay's free addresses, and the bridge carries what it did.
+    #[cfg(unix)]
+    #[test]
+    fn exit_8_carries_the_address_outcomes() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = dir.path().join("rec.json");
+        std::fs::write(&rec, "{}").unwrap();
+        let script = r#"echo '{"server_deleted":false,"addresses":[{"id":"fip-1","ip":"203.0.113.9","released":true,"code":"released"},{"id":"fip-2","ip":"203.0.113.10","released":false,"code":"release_failed","error":"503"}]}'
+echo 'server_reused: 58123401 now runs another relay' >&2
+exit 8"#;
+        let bin = fake_deploy(dir.path(), script);
+        let e = SubprocessRunner::new(Some(bin))
+            .run_decommission(DecommissionArgs { record_path: &rec, token: "tok", release_addresses: true })
+            .unwrap_err();
+        let BridgeError::ServerReused { addresses: Some(a), .. } = &e else { panic!("{e:?}") };
+        assert_eq!(a.len(), 2);
+        assert!(a[0].released && a[1].code == "release_failed", "{a:?}");
     }
 }

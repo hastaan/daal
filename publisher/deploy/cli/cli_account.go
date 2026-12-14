@@ -50,8 +50,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"sort"
 	"strings"
+	"time"
 
 	"daal/publisher/deploy/provider"
 )
@@ -108,6 +110,7 @@ func runAccountAudit(ctx context.Context, args []string, stdout, stderr io.Write
 	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner, vultr)")
 	tokenFile := fs.String("token-file", "", "API token file")
 	asJSON := fs.Bool("json", false, "emit the full audit as JSON instead of prose")
+	withServers := fs.Bool("with-servers", false, "also list EVERY server on the account (Daal's or not) with its price, and the paid things attached to nothing; fails (exit 1) when the server list cannot be read")
 	var records stringList
 	fs.Var(&records, "record-file", "OperatorRecord JSON path (REPEATABLE; optional — the audit works with none)")
 	if rc := parseFlags(fs, args); rc >= 0 {
@@ -126,7 +129,22 @@ func runAccountAudit(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	report, err := aud.AuditAccount(ctx, recs)
+	var report *provider.AccountAudit
+	lister, canList := aud.(provider.AccountServerLister)
+	switch {
+	case *withServers && canList:
+		// One read of the account: the audit and the server list come
+		// from the same server-list answer. A server list that cannot
+		// be read fails here, with the provider's error text unchanged.
+		report, err = lister.AuditAccountWithServers(ctx, recs)
+	default:
+		report, err = aud.AuditAccount(ctx, recs)
+		if err == nil && *withServers {
+			// servers_listed stays false (absent on the wire): the
+			// caller must not read an empty list as an empty account.
+			report.Warnf("servers not listed for this provider")
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "account-audit: %v\n", err)
 		return 1
@@ -206,6 +224,9 @@ func printAudit(w io.Writer, a *provider.AccountAudit) {
 				fmt.Fprintf(w, "      -> %s\n", r.Hint)
 			}
 		}
+	}
+	if a.ServersListed {
+		printServerList(w, a)
 	}
 	if len(a.Warnings) > 0 {
 		fmt.Fprintln(w, "\nwarnings:")
@@ -379,4 +400,146 @@ func printReclaim(w io.Writer, rep *provider.ReclaimReport) {
 	for _, warn := range rep.Warnings {
 		fmt.Fprintf(w, "  ! %s\n", warn)
 	}
+}
+
+// printServerList renders --with-servers: every server, then the paid
+// leftovers. Prices are monthly, in the account's currency; "?" is a
+// price this tool could not read, never a zero.
+func printServerList(w io.Writer, a *provider.AccountAudit) {
+	fmt.Fprintf(w, "\nservers on the account (%d), monthly %s:\n", len(a.Servers), a.Currency)
+	for _, s := range a.Servers {
+		price := centsText(s.MonthlyCents)
+		if s.MonthlyCents != nil && !s.PriceKnown {
+			price = "at least " + price
+		}
+		claim := "no record you supplied claims it"
+		if s.Claim != nil {
+			claim = fmt.Sprintf("claimed by record %d (by %s)", s.Claim.RecordIndex, s.Claim.By)
+		}
+		fmt.Fprintf(w, "  %-10s %s  %s  %s  %s  %s\n      %s\n", s.ID, s.Name, s.Location, s.PublicIP, s.Status, price, claim)
+	}
+	if len(a.Leftovers) > 0 || !a.LeftoversComplete {
+		fmt.Fprintln(w, "\npaid, attached to nothing (remove in the hosting console):")
+		for _, l := range a.Leftovers {
+			fmt.Fprintf(w, "  %-12s %s %s %s  %s\n", l.Kind, l.ID, l.Name, l.Address, centsText(l.MonthlyCents))
+		}
+		if !a.LeftoversComplete {
+			fmt.Fprintln(w, "  (incomplete: a list could not be read; see warnings)")
+		}
+	}
+}
+
+func centsText(c *int64) string {
+	if c == nil {
+		return "?"
+	}
+	return fmt.Sprintf("%d.%02d", *c/100, *c%100)
+}
+
+// runAccountDeleteServer is account-delete-server: delete ONE server a
+// person picked on the app's Servers page, Daal's or not.
+//
+//	daal-deploy account-delete-server --provider hetzner|vultr --token-file F
+//	  [--record-file R]...
+//	  --server-id ID --expect-name N --expect-created RFC3339 [--expect-ipv4 IP]
+//	  [--claim-server-id X]... [--claim-ip X]...
+//	  --yes [--json]
+//
+// A separate verb from account-reclaim on purpose: reclaim deletes what
+// it PROVED orphaned; this deletes what a PERSON named, after checking
+// at the moment of the delete that it is still the server they saw and
+// that nothing they hold claims it (provider.AccountServerDeleter).
+//
+// Exit codes: 2 for a flag error (an empty --server-id, --expect-name or
+// --expect-created, a time that is not RFC3339, a bad --expect-ipv4, no
+// --yes); 1 only when the token or a record cannot be read; 0 otherwise.
+// Every refusal is exit 0 with its outcome in the report, so the caller
+// reads one closed set of codes and never parses an error text.
+func runAccountDeleteServer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("account-delete-server", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	providerName := fs.String("provider", "hetzner", "cloud provider (hetzner, vultr)")
+	tokenFile := fs.String("token-file", "", "API token file")
+	asJSON := fs.Bool("json", false, "emit the report as JSON")
+	yes := fs.Bool("yes", false, "required: this deletes a server")
+	serverID := fs.String("server-id", "", "the server to delete")
+	expectName := fs.String("expect-name", "", "the server's name as you saw it")
+	expectCreated := fs.String("expect-created", "", "the server's created time as you saw it (RFC3339; compared to the second)")
+	expectIPv4 := fs.String("expect-ipv4", "", "the server's public IPv4 as you saw it (optional)")
+	var records, claimIDs, claimIPs stringList
+	fs.Var(&records, "record-file", "OperatorRecord JSON path (REPEATABLE; a record protects every server it claims)")
+	fs.Var(&claimIDs, "claim-server-id", "a server id this device holds as its own (REPEATABLE); that server is refused")
+	fs.Var(&claimIPs, "claim-ip", "an address this device holds as its own (REPEATABLE); a server on it is refused")
+	if rc := parseFlags(fs, args); rc >= 0 {
+		return rc
+	}
+	if err := requireAll(stderr, map[string]string{
+		"--token-file":     *tokenFile,
+		"--server-id":      strings.TrimSpace(*serverID),
+		"--expect-name":    *expectName,
+		"--expect-created": strings.TrimSpace(*expectCreated),
+	}); err != nil {
+		return 2
+	}
+	created, err := time.Parse(time.RFC3339, strings.TrimSpace(*expectCreated))
+	if err != nil {
+		fmt.Fprintf(stderr, "--expect-created %q: want an RFC3339 time, e.g. 2026-11-19T10:02:11Z\n", *expectCreated)
+		return 2
+	}
+	ipv4 := strings.TrimSpace(*expectIPv4)
+	if ipv4 != "" {
+		ip := net.ParseIP(ipv4).To4()
+		if ip == nil {
+			fmt.Fprintf(stderr, "--expect-ipv4 %q: not an IPv4 address\n", *expectIPv4)
+			return 2
+		}
+		ipv4 = ip.String()
+	}
+	if !*yes {
+		fmt.Fprintln(stderr, "account-delete-server deletes a server: add --yes to do it")
+		return 2
+	}
+	recs, err := readRecords(records)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	pick := provider.ServerDeletePick{
+		ID: strings.TrimSpace(*serverID), ExpectName: *expectName, ExpectCreated: created, ExpectIPv4: ipv4,
+		ClaimServerIDs: claimIDs, ClaimIPs: claimIPs,
+	}
+
+	prov, err := buildProviderFn(*providerName, *tokenFile, false)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var rep *provider.ReclaimReport
+	if del, ok := prov.(provider.AccountServerDeleter); ok {
+		rep, err = del.DeleteAccountServer(ctx, recs, pick)
+		if err != nil {
+			// The adapters report every refusal as an outcome; an
+			// error here is one they did not foresee. Still a refusal:
+			// nothing is proven deleted.
+			rep = provider.NewReclaimReport(*providerName)
+			rep.Add(provider.ReclaimOutcome{Kind: provider.KindServer, ID: pick.ID, Name: pick.ExpectName,
+				Code: provider.ReclaimKeptListUnreadable, Reason: fmt.Sprintf("refused: %v", err)})
+		}
+	} else {
+		rep = provider.NewReclaimReport(*providerName)
+		rep.Add(provider.ReclaimOutcome{Kind: provider.KindServer, ID: pick.ID, Name: pick.ExpectName,
+			Code:   provider.ReclaimKeptUnsupported,
+			Reason: "refused: the " + *providerName + " adapter cannot delete a server from the account list"})
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(stderr, "marshal: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	printReclaim(stdout, rep)
+	return 0
 }

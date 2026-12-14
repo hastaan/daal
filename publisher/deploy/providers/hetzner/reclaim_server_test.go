@@ -3,6 +3,7 @@ package hetzner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"daal/publisher/deploy/provider"
@@ -142,6 +143,7 @@ func TestReclaimServer_RefusesWhatItCannotProve(t *testing.T) {
 func TestReclaimServer_SecondServerForARelayIsDeletableTheRecordedOneIsNot(t *testing.T) {
 	f := newFake()
 	f.seedServer("10", relayA(), "fsn1", ownedLabels(relayA()))
+	f.seedServer("77", "relay-a-own", "fsn1", nil) // the record's own server
 	f.seedFIP("fip-1", "198.51.100.9", "fsn1", "", ownedLabels(relayA()))
 	rec := recordFor(pubKeyA, "fsn1", "77")
 	rec.FloatingIPID = "fip-1"
@@ -156,8 +158,14 @@ func TestReclaimServer_SecondServerForARelayIsDeletableTheRecordedOneIsNot(t *te
 	if _, ok := f.fips["fip-1"]; !ok {
 		t.Fatal("released an address a record still names")
 	}
-	if o := outcomeFor(t, rep, provider.KindFloatingIP, "fip-1"); o.Code != provider.ReclaimKeptClaimed {
-		t.Fatalf("address outcome = %+v, want kept_claimed", o)
+	// The relay still runs on server 77: none of its addresses is
+	// touched, and the report says so.
+	said := false
+	for _, w := range rep.Warnings {
+		said = said || strings.Contains(w, "addresses were left in place")
+	}
+	if !said {
+		t.Fatalf("no word about the kept addresses: %v", rep.Warnings)
 	}
 }
 
@@ -182,5 +190,58 @@ func TestAudit_ReportsRecordIndexAndAddresses(t *testing.T) {
 	}
 	if got := find(t, a, provider.KindFloatingIP, "fip-1").Address; got != "198.51.100.9" {
 		t.Errorf("address = %q", got)
+	}
+}
+
+// provablyDaalCase is one row of the shared Daal-proven table. The same
+// table drives reclaim (here) and the account list's `provable` flag
+// (audit_servers_test.go), so the two cannot disagree about a server.
+type provablyDaalCase struct {
+	name       string
+	serverName string
+	labels     map[string]string
+	want       bool
+}
+
+func provablyDaalCases() []provablyDaalCase {
+	return []provablyDaalCase{
+		{"both labels plus the derived name", relayA(), ownedLabels(relayA()), true},
+		{"missing managed-by", relayA(), map[string]string{labelRelay: relayA()}, false},
+		{"managed-by has another value", relayA(), map[string]string{labelManagedBy: "someone-else", labelRelay: relayA()}, false},
+		{"daal-relay names another relay", relayA(), ownedLabels(relayB()), false},
+		{"name is not the derived shape", "web-1", ownedLabels("web-1"), false},
+		{"no labels", relayA(), nil, false},
+		{"daal-uses names another relay", relayA(), usesLabels(relayA(), relayB()), false},
+		{"daal-uses equals its own name", relayA(), usesLabels(relayA(), relayA()), true},
+	}
+}
+
+// usesLabels is a Daal server for relay, taken over by uses (the
+// daal-uses stamp "use a server I already own" writes).
+func usesLabels(relay, uses string) map[string]string {
+	l := ownedLabels(relay)
+	l[labelUses] = uses
+	return l
+}
+
+func TestProvablyDaal_Table(t *testing.T) {
+	for _, tc := range provablyDaalCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := provablyDaal(tc.serverName, tc.labels); got != tc.want {
+				t.Fatalf("provablyDaal(%q, %v) = %v, want %v", tc.serverName, tc.labels, got, tc.want)
+			}
+			// Reclaim's server delete obeys the same rule: it deletes
+			// exactly the servers the predicate proves.
+			f := newFake()
+			f.seedServer("10", tc.serverName, "fsn1", tc.labels)
+			if _, err := New(f).ReclaimOrphansWithOpts(context.Background(), nil, serverRef("10"),
+				provider.ReclaimOpts{IncludeUnclaimedServers: true}); err != nil {
+				t.Fatal(err)
+			}
+			_, alive := f.servers["10"]
+			if alive == tc.want {
+				t.Fatalf("reclaim deleted=%v, want %v", !alive, tc.want)
+			}
+		})
 	}
 }

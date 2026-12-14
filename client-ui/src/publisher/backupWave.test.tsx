@@ -52,6 +52,7 @@ import { deleteMine, keepMine, listDeleteFor } from './listDelete';
 import { recoveryFixture } from './setupRecovery';
 import { QrErrorBlock } from './QrSendSheet';
 import { OtherServerNote, otherServerId } from './OtherServerNote';
+import { OpenServersContext } from './serversNav';
 import { DeleteOutcome } from './SetupRecoveryCard';
 import { DensityProvider } from '../design/DensityProvider';
 import { wizardBack } from './PublisherWizard';
@@ -556,16 +557,23 @@ describe('PA-1 an address left on a live relay', () => {
 // ---------------------------------------------------------------- PA-3
 
 describe('PA-3 another server with the relay\'s name', () => {
-    it('says Daal did not delete it, offers the account check, keeps the id under Details', () => {
+    it('says Daal did not delete it, offers the Servers page, keeps the id under Details', () => {
         const r = report({ server_deleted: false, local_removed: false, other_server_id: '4242', other_server_name: 'daal-fsn1-ab' });
         expect(otherServerId(r)).toBe('4242');
         expect(otherServerId(report())).toBe('');
         for (const t of [tEn, tFa]) {
-            const html = renderToStaticMarkup(<OtherServerNote t={t} report={r} />);
+            const html = renderToStaticMarkup(
+                <OpenServersContext.Provider value={() => undefined}>
+                    <OtherServerNote t={t} report={r} />
+                </OpenServersContext.Provider>,
+            );
             expect(html).toContain(t('pub.relays.destroy.other_server'));
-            expect(html).toContain(t('pub.account.open'));
+            expect(html).toContain(t('pub.servers.title'));
+            expect(html).toContain('data-button="other-server-servers"');
             expect(html.indexOf('4242')).toBeGreaterThan(html.indexOf('<details'));
         }
+        // Where nothing can open the Servers page, no button that does nothing.
+        expect(renderToStaticMarkup(<OtherServerNote t={tEn} report={r} />)).not.toContain('other-server-servers');
         expect(EN['pub.relays.destroy.other_server']).toBe(
             "A server with this relay's name is still at your hosting company.",
         );

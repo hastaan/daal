@@ -32,6 +32,16 @@ describe('failureKey', () => {
         ['pricing: recipient address: daal address: invalid length', 'pub.fail.generic'],
         // Wave 12: a health check a relay change ran through is no verdict.
         ['E_RELAY_CHANGING: a change to this relay ran during the check; nothing was concluded', 'pub.health.changing'],
+        // Server visibility (spec §8): each refused before anything ran.
+        ['E_SERVER_IN_USE_HERE: 4 relay 4 on this phone runs on server 58; nothing was run', 'pub.fail.server_in_use'],
+        ['E_ON_THIS_PHONE: server 58 is used here', 'pub.servers.result.claimed'],
+        ['E_HAS_EXTRAS: relay 4 holds more than its server; nothing was run', 'wiz.pick.fresh.extras'],
+        ['E_STALE: relay 4 does not run on server 58 as it did', 'pub.servers.result.changed'],
+        ['E_BUSY: a relay is changing now; nothing was run', 'pub.servers.result.busy'],
+        ['E_UNSUPPORTED: digitalocean', 'pub.servers.result.failed'],
+        ['E_SERVER_REUSED: 58123401 now runs another relay', 'pub.fail.server_reused'],
+        // E_SERVER_EXISTS is its own code, not a prefix of these.
+        ['E_SERVER_EXISTS: 58 daal-relay-4', 'pub.fail.server_exists'],
         ['some error nobody classified', 'pub.fail.generic'],
         ['', 'pub.fail.generic'],
     ])('%s → %s', (raw, key) => {
@@ -50,6 +60,13 @@ describe('failureKey', () => {
             'pub.relay_keys_changed',
             'pub.recipients.add.bad_address',
             'pub.health.changing',
+            'pub.fail.server_in_use',
+            'pub.fail.server_in_use_desktop',
+            'pub.fail.server_reused',
+            'pub.servers.result.claimed',
+            'pub.servers.result.changed',
+            'pub.servers.result.busy',
+            'pub.servers.result.failed',
         ]) {
             expect(EN[k], `en ${k}`).toBeTruthy();
             expect(FA[k], `fa ${k}`).toBeTruthy();
@@ -398,5 +415,14 @@ describe('nothing sent (wave 11 E2)', () => {
         expect(failureKey('E_HELPER_IP_STALE: sent=none: x')).toBe('pub.helper_ip.stale');
         expect(failureKey('E_RELAY_STARTING: sent=none: x')).toBe('pub.fail.relay_starting');
         expect(failureKey('E_RELAY_UNREACHABLE: sent=none: x')).toBe('pub.fail.unreachable');
+    });
+});
+
+describe('server visibility codes', () => {
+    it('a line that names the relay gets it from the caller', () => {
+        const tt = (k: string) => (k === 'wiz.pick.fresh.extras' ? '{relay} has extra addresses. Remove them first.' : t(k));
+        const f = explainFailure(tt, 'E_HAS_EXTRAS: relay 4 holds more than its server; nothing was run', { relay: 'Family' });
+        expect(f.message).toBe(`${iso('Family')} has extra addresses. Remove them first.`);
+        expect(f.detail).toMatch(/^E_HAS_EXTRAS/);
     });
 });

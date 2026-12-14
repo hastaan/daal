@@ -4,6 +4,12 @@
 
 import type { DestroyReport, ReleaseAddressResult } from './wizardCommands';
 
+/** True when the server was kept because another relay runs on it now
+ *  (E_SERVER_REUSED): it is that relay's server, not a failed delete. */
+export function serverKeptReused(report: DestroyReport): boolean {
+    return report.server_kept_reason === 'reused';
+}
+
 /** True when an address is known to still cost money because Daal's own
  *  release did not go through — the case "Try again" exists for. */
 export function retryNeeded(report: DestroyReport): boolean {

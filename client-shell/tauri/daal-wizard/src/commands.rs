@@ -186,6 +186,30 @@ pub const E_RELAY_STARTING: &str = "E_RELAY_STARTING";
 pub const E_FILE_MISSING: &str = "E_FILE_MISSING";
 /// The setup helper bundled with this app lacks the verb asked for.
 pub const E_DEPLOY_TOO_OLD: &str = "E_DEPLOY_TOO_OLD";
+/// "Use a server I already own" named a server a relay on this phone
+/// uses (its record, its setup journal or its address), and the build
+/// was not asked to take it over. Nothing was run.
+pub const E_SERVER_IN_USE_HERE: &str = "E_SERVER_IN_USE_HERE";
+/// A server picked for deletion is used by a relay on this phone.
+/// Nothing was run.
+pub const E_ON_THIS_PHONE: &str = "E_ON_THIS_PHONE";
+/// The relay whose server would be taken over holds more than its
+/// server (a reserved address, an add-on, a left or kept address).
+pub const E_HAS_EXTRAS: &str = "E_HAS_EXTRAS";
+/// What the person saw is no longer so (an account or a relay changed,
+/// or a take-over names a relay that does not use that server).
+pub const E_STALE: &str = "E_STALE";
+/// Another change is running (a relay lock, or a server delete).
+pub const E_BUSY: &str = "E_BUSY";
+/// This hosting company cannot do what was asked from the Servers page.
+pub const E_UNSUPPORTED: &str = "E_UNSUPPORTED";
+/// The call asked for something it never does (e.g. `account_cleanup`
+/// with a server). Nothing was run. Never reached from the screens.
+pub const E_INVALID: &str = "E_INVALID";
+/// `decommission` / `reprovision` refused (helper exit 8): the record's
+/// server is marked `daal-uses` for ANOTHER relay, which took it over.
+/// Nothing was deleted. The tail starts with the server id.
+pub const E_SERVER_REUSED: &str = "E_SERVER_REUSED";
 /// An address move (L3) failed after the new address landed and was
 /// undone: the relay keeps its old address. The tail is
 /// `<cause> <reason> <leaked>: The address was not changed. <detail>`,
@@ -461,6 +485,9 @@ pub(crate) fn looks_like_bare_timeout(stderr: &str) -> bool {
 /// become `E_HELPER_IP_STALE`, so the UI can re-detect the publisher's
 /// IP and retry once instead of showing a dead end.
 pub(crate) fn map_deploy_err(e: crate::cli_bridge::BridgeError) -> WizardError {
+    if let crate::cli_bridge::BridgeError::ServerReused { server_id, .. } = &e {
+        return coded(E_SERVER_REUSED, format!("{server_id} now runs another relay"));
+    }
     let text = e.to_string();
     if let Some(code) = relay_reach_code(&text) {
         // The helper's "nothing sent" moves up next to the code, so the
@@ -946,6 +973,9 @@ pub fn store_cloud_token(
             let body = serde_json::to_string(&rec).map_err(StagingError::from)?;
             ctx.db.update_record_json(id, &body)?;
         }
+        // A key this phone holds may open another account: the
+        // Servers reminder reads the accounts again.
+        crate::servers::forget_check(ctx);
         return Ok(id);
     }
 
@@ -966,6 +996,7 @@ pub fn store_cloud_token(
     // Update the row with the now-known token alias.
     ctx.db.update_record_json(id, &initial_json)?;
     ctx.db.update_token_alias(id, &token_alias)?;
+    crate::servers::forget_check(ctx);
     Ok(id)
 }
 
@@ -1047,44 +1078,13 @@ pub fn store_cloudflare_token(ctx: &WizardCtx, operator_id: i64, token: &str) ->
     custody_put(ctx, &cloudflare_alias(operator_id), token.as_bytes())
 }
 
-/// List existing servers on the operator's cloud account.
-/// Reads the stored token and calls `daal-deploy list-servers`.
+/// Every server on the draft's hosting account, each with its place
+/// (PB-26: labelled, not hidden). See [`crate::servers::list_existing_servers`].
 pub fn list_existing_servers(
     ctx: &WizardCtx,
     operator_id: i64,
-) -> Result<Vec<crate::cli_bridge::ExistingServer>> {
-    let row = ctx.db.get(operator_id)?;
-    let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
-    let servers = ctx
-        .cli
-        .run_list_servers(&row.cloud_provider, token.as_str())
-        .map_err(|e| WizardError::Pricing(e.to_string()))?;
-    // "Use a server I already own" wipes the server it is given. A
-    // server another of this person's relays runs on is never a
-    // candidate: choosing it would destroy that relay (seen offered on
-    // the phone 2026-11-19, PB-26).
-    let mut taken_ids = std::collections::HashSet::new();
-    let mut taken_ips = std::collections::HashSet::new();
-    for other in ctx.db.list()? {
-        if other.id == operator_id || other.status == "decommissioned" {
-            continue;
-        }
-        let Ok(rec) = serde_json::from_str::<serde_json::Value>(&other.operator_record_json)
-        else {
-            continue;
-        };
-        for (key, set) in [("server_id", &mut taken_ids), ("public_ip", &mut taken_ips)] {
-            if let Some(v) = rec.get(key).and_then(|v| v.as_str()) {
-                if !v.trim().is_empty() {
-                    set.insert(v.trim().to_string());
-                }
-            }
-        }
-    }
-    Ok(servers
-        .into_iter()
-        .filter(|s| !taken_ids.contains(s.id.trim()) && !taken_ips.contains(s.public_ip.trim()))
-        .collect())
+) -> Result<crate::servers::ExistingServers> {
+    crate::servers::list_existing_servers(ctx, operator_id)
 }
 
 /// List available server types for the operator's cloud provider.
@@ -1194,7 +1194,7 @@ pub fn account_audit(
     let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
     let report = ctx
         .cli
-        .run_account_audit(&row.cloud_provider, token.as_str(), &[])
+        .run_account_audit(&row.cloud_provider, token.as_str(), &[], false)
         .map_err(|e| WizardError::Pricing(e.to_string()))?;
     Ok(report)
 }
@@ -2014,6 +2014,33 @@ pub fn list_operators(ctx: &WizardCtx) -> Result<Vec<OperatorSummary>> {
     Ok(out)
 }
 
+/// Does this relay hold anything besides its server: a reserved address
+/// in its record, an add-on (standby, CDN front, anything), or an
+/// address it left or kept (the lists `list_operators` fills
+/// `unreleased_addresses` and `kept_addresses` from)?
+///
+/// "Start fresh" on a relay's server forgets the relay on this phone and
+/// leaves its server to the new one. Anything else the relay holds would
+/// then bill with nothing on this phone naming it, so a relay with extras
+/// is never taken over (`fresh_blocked = "extras"`, `E_HAS_EXTRAS`).
+/// Reads the raw lists, not the screen's filtered view: an entry the card
+/// hides still blocks.
+pub(crate) fn relay_has_extras(ctx: &WizardCtx, operator_id: i64) -> Result<bool> {
+    let row = ctx.db.get(operator_id)?;
+    let fip = serde_json::from_str::<serde_json::Value>(&row.operator_record_json)
+        .ok()
+        .and_then(|v| v.get("floating_ip_id").and_then(|x| x.as_str()).map(str::to_string))
+        .unwrap_or_default();
+    if !fip.trim().is_empty() {
+        return Ok(true);
+    }
+    if !crate::addons::list(ctx, operator_id)?.is_empty() {
+        return Ok(true);
+    }
+    Ok(!ctx.db.unreleased_addresses(operator_id)?.is_empty()
+        || !ctx.db.kept_addresses(operator_id)?.is_empty())
+}
+
 /// V012: set (or clear, with "") the human nickname for a relay.
 pub fn set_operator_nickname(ctx: &WizardCtx, operator_id: i64, nickname: &str) -> Result<()> {
     ctx.db.set_nickname(operator_id, nickname.trim())?;
@@ -2150,6 +2177,13 @@ pub struct DestroyReport {
     /// keeps the relay row, like an address that still bills.
     #[serde(default)]
     pub addons: Vec<crate::addons::AddonOutcome>,
+    /// Why the server was kept, when it was on purpose: `reused` — the
+    /// hosting company says another relay now runs on it (it was taken
+    /// over with "Use a server I already own"), so it is that relay's
+    /// and no longer bills for this one. The relay was removed from this
+    /// phone only. `""` otherwise.
+    #[serde(default)]
+    pub server_kept_reason: String,
 }
 
 /// PA-3: the report for "another server with this relay's name is still
@@ -2169,6 +2203,7 @@ pub(crate) fn named_server_report(cloud: DecommissionResult) -> Option<DestroyRe
         other_server_id: named.id,
         other_server_name: named.name,
         addons: Vec::new(),
+        server_kept_reason: String::new(),
     })
 }
 
@@ -3247,6 +3282,41 @@ pub(crate) fn failed_addresses(res: &DecommissionResult) -> Vec<String> {
         .collect()
 }
 
+/// Every address this relay holds that may bill on its own: the
+/// record's floating IP and the addresses already listed as unreleased
+/// or kept. For a delete whose helper could not say what became of them.
+fn relay_own_addresses(ctx: &WizardCtx, operator_id: i64, row: &OperatorRow) -> Result<Vec<String>> {
+    let rec: serde_json::Value =
+        serde_json::from_str(&row.operator_record_json).unwrap_or(serde_json::Value::Null);
+    let mut out: Vec<String> = Vec::new();
+    let fip = rec.get("floating_ip_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if !fip.is_empty() {
+        // On a floating IP the record's public address is that IP.
+        let ip = rec.get("public_ip").and_then(|v| v.as_str()).unwrap_or("").trim();
+        out.push(if ip.is_empty() { fip.to_string() } else { ip.to_string() });
+    }
+    out.extend(ctx.db.unreleased_addresses(operator_id)?);
+    for k in ctx.db.kept_addresses(operator_id)? {
+        out.push(if k.ip.trim().is_empty() { k.fip_id.clone() } else { k.ip.clone() });
+    }
+    out.retain(|a| !a.trim().is_empty());
+    Ok(out)
+}
+
+/// "Remove from Daal only": forget relay `operator_id` on this phone and
+/// leave everything at the hosting company as it is. Its add-ons keep
+/// running (and billing); the outcomes say so. The caller holds the
+/// relay's lock: [`relay_destroy_with`] and the "Start fresh" take-over
+/// in [`provision_run_with`] both do.
+pub(crate) fn forget_relay_locally(
+    ctx: &WizardCtx,
+    operator_id: i64,
+) -> Result<Vec<crate::addons::AddonOutcome>> {
+    let addons = crate::addons::left_by_local_removal(ctx, operator_id);
+    cancel_and_cleanup(ctx, operator_id)?;
+    Ok(addons)
+}
+
 /// `relay_destroy`: remove a relay, optionally destroying the cloud
 /// resources behind it first.
 ///
@@ -3284,6 +3354,21 @@ pub fn relay_destroy_with(
     delete_server: bool,
     delete_own_server: bool,
 ) -> Result<DestroyReport> {
+    let out = relay_destroy_inner(ctx, operator_id, delete_server, delete_own_server);
+    if out.is_ok() {
+        // The servers on this phone changed: the Servers reminder reads
+        // the accounts again.
+        crate::servers::forget_check(ctx);
+    }
+    out
+}
+
+fn relay_destroy_inner(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    delete_server: bool,
+    delete_own_server: bool,
+) -> Result<DestroyReport> {
     // Before the row is read (review LIVE-5). Beside a move, a delete
     // that read the record first would hand the old address to the
     // teardown, then write its list of what still bills over the kept
@@ -3294,8 +3379,7 @@ pub fn relay_destroy_with(
     if !delete_server {
         // Nothing is asked of any provider: every add-on keeps running
         // (and billing), as the server does. Said in the report.
-        let addons = crate::addons::left_by_local_removal(ctx, operator_id);
-        cancel_and_cleanup(ctx, operator_id)?;
+        let addons = forget_relay_locally(ctx, operator_id)?;
         return Ok(DestroyReport {
             local_removed: true,
             addons,
@@ -3336,6 +3420,50 @@ pub fn relay_destroy_with(
     // Cloud first. A failure here propagates and the local state — row,
     // token, staged record — survives untouched for the retry.
     let cloud = destroy_cloud_resources(ctx, operator_id, &row, true, delete_own_server)?;
+
+    // The server runs ANOTHER relay now (taken over with "Use a server I
+    // already own", `daal-uses`): nothing was deleted and nothing may be.
+    // It no longer bills for this relay, so the relay is removed from
+    // this phone only, and the report says the server was kept and why.
+    //
+    // This relay runs nowhere now, so the helper gave back its own
+    // reserved addresses that sit on no server (`addresses` says what
+    // it did). One that could not be given back, or (an older helper
+    // that did not look) any address this relay holds, keeps the row,
+    // marked decommissioned and naming what still bills, exactly as a
+    // normal delete does: forgetting it would leave a paid address with
+    // no record and no key on this phone. An add-on that could not be
+    // taken down keeps the row too. The same press is the retry.
+    if cloud.server_reused.is_some() {
+        crate::addons::settle_nothing_deleted(&mut addons);
+        let mut still_billing = failed_addresses(&cloud);
+        if !cloud.reused_addresses_known {
+            still_billing.extend(relay_own_addresses(ctx, operator_id, &row)?);
+        }
+        still_billing.sort();
+        still_billing.dedup();
+        let keep = addons_kept || !still_billing.is_empty();
+        if keep {
+            ctx.db.mark_decommissioned_with_unreleased(
+                operator_id,
+                (ctx.clock)(),
+                &still_billing,
+            )?;
+        } else {
+            addons.extend(forget_relay_locally(ctx, operator_id)?);
+        }
+        let mut warnings = cloud.warnings;
+        warnings.extend(cloud.bridge_notes);
+        return Ok(DestroyReport {
+            local_removed: !keep,
+            retry_needed: keep,
+            warnings,
+            addresses: cloud.addresses,
+            addons,
+            server_kept_reason: "reused".into(),
+            ..Default::default()
+        });
+    }
 
     // PA-3: another Daal server with this relay's name is still there.
     // Nothing was deleted; keep the row and its token.
@@ -3506,7 +3634,24 @@ pub(crate) fn destroy_cloud_resources(
     // leaving it behind after a failure would desync the next retry.
     let _ = std::fs::remove_file(&record_path);
 
-    res.map_err(map_deploy_err)
+    match res {
+        // Exit 8: the server runs another relay now. Not a failure of
+        // the delete: a report, with what became of the relay's own
+        // addresses. The caller decides (a relay delete forgets the
+        // relay; anything else refuses with E_SERVER_REUSED).
+        Err(crate::cli_bridge::BridgeError::ServerReused { server_id, addresses }) => {
+            Ok(DecommissionResult {
+                warnings: vec![format!(
+                    "{E_SERVER_REUSED}: {server_id} now runs another relay"
+                )],
+                reused_addresses_known: addresses.is_some(),
+                addresses: addresses.unwrap_or_default(),
+                server_reused: Some(server_id),
+                ..Default::default()
+            })
+        }
+        other => other.map_err(map_deploy_err),
+    }
 }
 
 // ---- FRP-4b live operations ----------------------------------------
@@ -3526,6 +3671,29 @@ pub fn provision_run(
     ctx: &WizardCtx,
     operator_id: i64,
     existing_server_id: &str,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<()> {
+    provision_run_with(ctx, operator_id, existing_server_id, None, on_progress)
+}
+
+/// [`provision_run`], with the relay whose server the person chose to
+/// take over ("Start fresh", `take_over_from`).
+///
+/// "Use a server I already own" wipes the server it is given. A server a
+/// relay on this phone uses (its record, its setup journal, its address)
+/// is refused with `E_SERVER_IN_USE_HERE` before anything runs, unless
+/// the build names that relay in `take_over_from`. A `take_over_from`
+/// that no claim names is `E_STALE`.
+///
+/// With `take_over_from == Some(X)` and X's record naming the server,
+/// [`take_over_relay`] runs first: X is forgotten on this phone (its
+/// people lose the connection; the confirm sheet said so) and the setup
+/// goes on on X's server, as `rebuild_yours`.
+pub fn provision_run_with(
+    ctx: &WizardCtx,
+    operator_id: i64,
+    existing_server_id: &str,
+    take_over_from: Option<i64>,
     on_progress: &mut dyn FnMut(ProgressEvent),
 ) -> Result<()> {
     // The journal first: it decides whether there is anything to run.
@@ -3551,6 +3719,7 @@ pub fn provision_run(
             persist_mgmt_plane_if_present(ctx, operator_id, &json)?;
             ctx.db.mark_provisioned(operator_id, (ctx.clock)())?;
             crate::provision_journal::remove(&ctx.journal_dir, operator_id);
+            crate::servers::forget_check(ctx);
             return Ok(());
         }
     }
@@ -3558,6 +3727,63 @@ pub fn provision_run(
     let token = custody_get_string(ctx, &row.cloud_token_keystore_alias)?;
     let rec: PreProvisionRecord =
         serde_json::from_str(&row.operator_record_json).map_err(StagingError::from)?;
+
+    // A server a relay on this phone uses is never wiped by accident.
+    let esid = existing_server_id.trim();
+    // A build on a server the person already has, and a delete from the
+    // Servers page, never run at once: the delete's checks ran before
+    // this setup's claim existed, and this setup's checks know nothing
+    // of a delete in flight. Held until the build ends.
+    let _server_gate = if esid.is_empty() {
+        None
+    } else {
+        Some(crate::servers::delete_gate(ctx).ok_or_else(|| {
+            coded(
+                E_BUSY,
+                "a server is being deleted on the Servers page; wait for it, then build again",
+            )
+        })?)
+    };
+    let used_by = if esid.is_empty() {
+        None
+    } else {
+        crate::servers::server_used_here(
+            ctx,
+            operator_id,
+            &crate::servers::row_provider(&row),
+            token.as_str(),
+            esid,
+        )?
+    };
+    match (used_by, take_over_from) {
+        (Some(r), Some(x)) if r == x => {
+            // "Start fresh": relay X is forgotten here and its server is
+            // this setup's from now on. Every check runs before anything
+            // changes; see `take_over_relay`.
+            take_over_relay(
+                ctx,
+                operator_id,
+                x,
+                esid,
+                &crate::servers::row_provider(&row),
+                token.as_str(),
+                &rec.region,
+            )?;
+        }
+        (Some(r), _) => {
+            return Err(coded(
+                E_SERVER_IN_USE_HERE,
+                format!("{r} relay {r} on this phone runs on server {esid}; nothing was run"),
+            ));
+        }
+        (None, Some(x)) => {
+            return Err(coded(
+                E_STALE,
+                format!("relay {x} does not use server {esid:?} any more; nothing was run"),
+            ));
+        }
+        (None, None) => {}
+    }
 
     // Pubkey was base64-encoded into the record at FRP-5.
     let pub_bytes = B64
@@ -3622,6 +3848,93 @@ pub fn provision_run(
     ctx.db.mark_provisioned(operator_id, now)?;
     // Only now is what the journal recorded safely in the database.
     crate::provision_journal::remove(&ctx.journal_dir, operator_id);
+    crate::servers::forget_check(ctx);
+    Ok(())
+}
+
+/// "Start fresh" on relay `x`'s server `server_id` for the draft
+/// `draft` (server visibility §5.4). In order, each failure returning
+/// before anything changed:
+///
+/// 1. X's relay lock, without waiting (`E_BUSY`): no move, send or
+///    delete of X runs beside this.
+/// 2. X's setup journal is not held by a running helper
+///    (`E_SETUP_RUNNING`).
+/// 3. X, read again: provisioned, on the same hosting company, and its
+///    record names exactly this server (`E_STALE`). A server that is
+///    X's only by address or by its journal is never taken over.
+/// 4. X holds nothing besides its server: no reserved address, add-on,
+///    or left or kept address (`E_HAS_EXTRAS`). Those would bill with
+///    nothing on this phone naming them.
+/// 5. The server is still on the account this setup's key opens, and is
+///    not being deleted (a fresh list, S1; `E_STALE`).
+/// 6. The draft's journal claims the server FIRST
+///    ([`crate::provision_journal::append_claim`]), so it is this
+///    setup's, never deletable, even if the app dies on the next line.
+/// 7. Only then is X forgotten, as "Remove from Daal only".
+///
+/// X's lock is let go on return; the caller goes on with the provision.
+fn take_over_relay(
+    ctx: &WizardCtx,
+    draft: i64,
+    x: i64,
+    server_id: &str,
+    provider: &str,
+    token: &str,
+    region: &str,
+) -> Result<()> {
+    let Some(_x_lock) = crate::relay_lock::try_hold(ctx, x) else {
+        return Err(coded(E_BUSY, format!("relay {x} is changing now; nothing was run")));
+    };
+    if crate::provision_journal::is_locked(&crate::provision_journal::journal_path(&ctx.journal_dir, x)) {
+        return Err(coded(
+            E_SETUP_RUNNING,
+            format!("a setup is still running for relay {x}; nothing was run"),
+        ));
+    }
+    let xrow = match ctx.db.get(x) {
+        Ok(r) => r,
+        Err(DbError::NotFound(_)) => {
+            return Err(coded(E_STALE, format!("relay {x} is no longer on this phone; nothing was run")))
+        }
+        Err(e) => return Err(WizardError::Db(e)),
+    };
+    let xsid = serde_json::from_str::<serde_json::Value>(&xrow.operator_record_json)
+        .ok()
+        .and_then(|v| v.get("server_id").and_then(|s| s.as_str()).map(|s| s.trim().to_string()))
+        .unwrap_or_default();
+    if xrow.status != "provisioned"
+        || xsid != server_id
+        || !crate::servers::row_provider(&xrow).eq_ignore_ascii_case(provider)
+    {
+        return Err(coded(
+            E_STALE,
+            format!("relay {x} does not run on server {server_id} as it did; nothing was run"),
+        ));
+    }
+    if relay_has_extras(ctx, x)? {
+        return Err(coded(
+            E_HAS_EXTRAS,
+            format!("relay {x} holds more than its server; nothing was run"),
+        ));
+    }
+    let listed = ctx
+        .cli
+        .run_list_servers(provider, token)
+        .map_err(|e| WizardError::Pricing(format!("could not read the servers again: {e}; nothing was run")))?;
+    match listed.iter().find(|s| s.id.trim() == server_id) {
+        Some(s) if s.status != "deleting" => {}
+        _ => {
+            return Err(coded(
+                E_STALE,
+                format!("server {server_id} is not on this account any more; nothing was run"),
+            ))
+        }
+    }
+    crate::provision_journal::append_claim(&ctx.journal_dir, draft, provider, region, server_id, (ctx.clock)())
+        .map_err(|e| WizardError::Pricing(format!("write the setup journal: {e}; nothing was run")))?;
+    forget_relay_locally(ctx, x)?;
+    crate::servers::forget_check(ctx);
     Ok(())
 }
 
@@ -4782,6 +5095,15 @@ fn apply_l2_route_param_overrides(
     serde_json::to_string(&root).map_err(|e| WizardError::Staging(StagingError::from(e)))
 }
 
+/// Clears the Servers reminder's cache when dropped.
+struct ForgetServersCheck<'a>(&'a WizardCtx);
+
+impl Drop for ForgetServersCheck<'_> {
+    fn drop(&mut self) {
+        crate::servers::forget_check(self.0);
+    }
+}
+
 /// `rotate_execute` runs the two-stage rotation: (1) Provider
 /// mutation via the CLI (`reprovision` for L1/L2/L4/L5/L6,
 /// `assign-fip` for L3), then (2) re-sign the RelayPack and
@@ -4832,6 +5154,12 @@ pub fn rotate_execute(
     // the app-open pass or a give-back running beside the move could
     // send documents the move then undoes, or lose a kept entry.
     let _relay = crate::relay_lock::hold(ctx, operator_id);
+    // A rebuild rung builds or deletes a server (or leaves one half
+    // built), and a move may land on another account: however it ends,
+    // the Servers reminder reads the accounts again. Declared after the
+    // lock, so it runs before the lock is let go.
+    let _forget = matches!(input.level.as_str(), "L1" | "L2" | "L4" | "L5" | "L6")
+        .then(|| ForgetServersCheck(ctx));
     // THE UNWIND. Snapshot the stored record before anything touches
     // the provider, and put it back if the rotation does not reach its
     // history commit.
@@ -5899,7 +6227,13 @@ fn rotate_execute_inner(
                     new_ws_path: trimmed_opt(input.new_ws_path.as_ref()),
                     new_toolbox_profile: trimmed_opt(input.new_toolbox_profile.as_ref()),
                 })
-                .map_err(|e| WizardError::Pricing(e.to_string()))?;
+                .map_err(|e| match e {
+                    // The record's server runs ANOTHER relay now: the
+                    // helper deleted nothing and built nothing. The relay
+                    // is left as it was (not `rebuild_failed`).
+                    e @ crate::cli_bridge::BridgeError::ServerReused { .. } => map_deploy_err(e),
+                    e => WizardError::Pricing(e.to_string()),
+                })?;
             // The old server is deleted, so every kept old address is
             // detached from it and answers nowhere. Each becomes a left
             // address, which the card's "Try again" gives back with
@@ -8487,6 +8821,163 @@ mod tests {
         *mock.decommission_error.lock().unwrap() = None;
         assert!(relay_destroy(&ctx, id, true).unwrap().server_deleted);
         assert!(list_operators(&ctx).unwrap().is_empty());
+    }
+
+    /// Server visibility §5.7: the helper refuses to delete a server
+    /// another relay took over (exit 8, nothing deleted). The relay is
+    /// removed from this phone only, and the report says the server was
+    /// kept on purpose, not that it still bills for this relay.
+    #[test]
+    fn destroy_with_server_reused_forgets_locally_and_reports_kept() {
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, Arc::new(MockRunner::new(test_pricing())));
+        let id = provisioned_relay(&ctx);
+        ctx.db.put_servers_check(1_700_000_000, r#"{"ok":true}"#).unwrap();
+        *mock.decommission_fail.lock().unwrap() =
+            Some((8, "E_SERVER_REUSED: server 12345678 now runs another relay\n".into()));
+
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert_eq!(rep.server_kept_reason, "reused");
+        assert!(rep.local_removed && !rep.retry_needed);
+        assert!(!rep.server_deleted, "nothing was deleted");
+        assert!(rep.warnings.iter().any(|w| w.starts_with(E_SERVER_REUSED)), "{:?}", rep.warnings);
+        assert_eq!(mock.decommission_calls.lock().unwrap().len(), 1);
+        assert!(list_operators(&ctx).unwrap().is_empty(), "removed from this phone");
+        assert!(ctx.custody.get(&cloud_alias(id)).is_err(), "with its key");
+        // The servers on this phone changed: the reminder reads again.
+        assert_eq!(ctx.db.servers_check().unwrap().map(|c| c.0), Some(0));
+    }
+
+    /// Exit 8 with the helper's address outcomes: the relay runs nowhere
+    /// now, so the helper gave back its free addresses. One that could
+    /// not be given back still bills: the row stays, decommissioned and
+    /// naming it, so the same press can try again; nothing billing is
+    /// forgotten. The retry that gives it back removes the relay.
+    #[test]
+    fn destroy_with_server_reused_keeps_the_row_while_an_address_still_bills() {
+        use crate::cli_bridge::AddressOutcome;
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, Arc::new(MockRunner::new(test_pricing())));
+        let id = provisioned_relay(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-1", "203.0.113.5");
+        *mock.decommission_fail.lock().unwrap() =
+            Some((8, "server_reused: 12345678 now runs another relay\n".into()));
+        *mock.decommission_reused_addresses.lock().unwrap() = Some(vec![
+            AddressOutcome { id: "fip-1".into(), ip: "203.0.113.5".into(), code: "release_failed".into(), ..Default::default() },
+            AddressOutcome { id: "fip-2".into(), ip: "203.0.113.6".into(), released: true, code: "released".into(), ..Default::default() },
+        ]);
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert_eq!(rep.server_kept_reason, "reused");
+        assert!(!rep.server_deleted && !rep.local_removed && rep.retry_needed, "{rep:?}");
+        assert_eq!(rep.addresses.len(), 2);
+        let row = ctx.db.get(id).expect("the row stays while an address bills");
+        assert_eq!(row.status, "decommissioned");
+        assert_eq!(ctx.db.unreleased_addresses(id).unwrap(), vec!["203.0.113.5".to_string()]);
+        assert!(ctx.custody.get(&cloud_alias(id)).is_ok(), "with the key that gives it back");
+
+        // The retry: the helper gave it back.
+        *mock.decommission_reused_addresses.lock().unwrap() = Some(vec![AddressOutcome {
+            id: "fip-1".into(),
+            ip: "203.0.113.5".into(),
+            released: true,
+            code: "released".into(),
+            ..Default::default()
+        }]);
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert!(rep.local_removed && !rep.retry_needed, "{rep:?}");
+        assert_eq!(rep.server_kept_reason, "reused");
+        assert!(ctx.db.get(id).is_err(), "removed from this phone");
+    }
+
+    /// An older helper says nothing about the addresses on exit 8. A
+    /// relay that holds one is then not forgotten: the row stays naming
+    /// it. (A relay with none is removed, as before.)
+    #[test]
+    fn destroy_with_server_reused_and_an_old_helper_keeps_a_relay_that_holds_an_address() {
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, Arc::new(MockRunner::new(test_pricing())));
+        let id = provisioned_relay(&ctx);
+        put_on_floating_ip(&ctx, id, "fip-1", "203.0.113.5");
+        *mock.decommission_fail.lock().unwrap() =
+            Some((8, "server_reused: 12345678 now runs another relay\n".into()));
+        let rep = relay_destroy(&ctx, id, true).unwrap();
+        assert_eq!(rep.server_kept_reason, "reused");
+        assert!(!rep.local_removed && rep.retry_needed, "{rep:?}");
+        assert_eq!(ctx.db.get(id).unwrap().status, "decommissioned");
+        assert_eq!(ctx.db.unreleased_addresses(id).unwrap(), vec!["203.0.113.5".to_string()]);
+    }
+
+    /// Server visibility §5.7: a rebuild whose server another relay took
+    /// over stops before anything is deleted or built, and the relay is
+    /// left exactly as it was (not `rebuild_failed`).
+    #[test]
+    fn rotate_with_server_reused_changes_nothing() {
+        let mock = Arc::new(MockRunner::new(test_pricing()).with_provision_record(full_record_json()));
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, mock);
+        let id = make_provisioned_op(&ctx);
+        let before = ctx.db.get(id).unwrap();
+        *mock.reprovision_fail.lock().unwrap() =
+            Some((8, "E_SERVER_REUSED: server mock-1 now runs another relay\n".into()));
+        let e = rotate_execute(
+            &ctx,
+            id,
+            RotateExecuteInput {
+                level: "L2".into(),
+                reason: "sni blocked".into(),
+                helper_ip: Some("1.2.3.4".into()),
+                ..Default::default()
+            },
+            &mut |_e: ProgressEvent| {},
+        )
+        .unwrap_err();
+        assert_eq!(coded_word(&e).as_deref(), Some(E_SERVER_REUSED), "{e}");
+        assert_eq!(*mock.provision_calls.lock().unwrap(), 0, "nothing built");
+        let after = ctx.db.get(id).unwrap();
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.operator_record_json, before.operator_record_json);
+        assert!(mock.bind_calls.lock().unwrap().is_empty(), "nothing signed");
+    }
+
+    /// Owner rule: a rebuild never leaves two servers billed. "Same
+    /// place" (L2) runs the same legs as L4: the old server is deleted
+    /// first (the helper waits for the hosting company's delete), and a
+    /// server is built only after that delete succeeded. A failed delete
+    /// builds nothing.
+    #[test]
+    fn rotate_l2_deletes_the_old_server_before_building_one() {
+        let mock = Arc::new(MockRunner::new(test_pricing()).with_provision_record(full_record_json()));
+        let (ctx, _dir, mock) = ctx_with_mock(1_700_000_000, mock);
+        let id = make_provisioned_op(&ctx);
+        let old = serde_json::from_str::<serde_json::Value>(&ctx.db.get(id).unwrap().operator_record_json)
+            .unwrap()["server_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let l2 = || RotateExecuteInput {
+            level: "L2".into(),
+            reason: "sni blocked".into(),
+            helper_ip: Some("1.2.3.4".into()),
+            ..Default::default()
+        };
+        mock.rebuild_steps.lock().unwrap().clear();
+
+        // The delete fails: nothing is built.
+        *mock.reprovision_fail.lock().unwrap() = Some((1, "hcloud: 503 service unavailable".into()));
+        let provisions_before = *mock.provision_calls.lock().unwrap();
+        assert!(rotate_execute(&ctx, id, l2(), &mut |_e: ProgressEvent| {}).is_err());
+        assert_eq!(*mock.provision_calls.lock().unwrap(), provisions_before, "nothing built");
+        assert!(mock.rebuild_steps.lock().unwrap().is_empty());
+
+        // The delete succeeds: one server is built, after it, in the
+        // same place.
+        *mock.reprovision_fail.lock().unwrap() = None;
+        rotate_execute(&ctx, id, l2(), &mut |_e: ProgressEvent| {}).unwrap();
+        assert_eq!(
+            *mock.rebuild_steps.lock().unwrap(),
+            vec![format!("reprovision {old}"), "provision fsn1".to_string()]
+        );
+        assert_eq!(
+            mock.provision_existing_ids.lock().unwrap().last().map(String::as_str),
+            Some(""),
+            "a new server, never one already there"
+        );
     }
 
     #[test]

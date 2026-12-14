@@ -51,14 +51,21 @@ type recordClaims struct {
 	relayIndex  map[string]int
 	instanceIDs map[string]string // instance id -> relay
 	reservedIPs map[string]string // reserved ip id -> relay
+	// instanceIDIndex and addresses feed the server list's claim: the
+	// argv position of the first record naming an instance id, and of
+	// the first record whose public_ip or server_ipv4 is an address.
+	instanceIDIndex map[string]int
+	addresses       map[string]int
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 	c := recordClaims{
-		relays:      map[string]*provider.OperatorRecord{},
-		relayIndex:  map[string]int{},
-		instanceIDs: map[string]string{},
-		reservedIPs: map[string]string{},
+		relays:          map[string]*provider.OperatorRecord{},
+		relayIndex:      map[string]int{},
+		instanceIDs:     map[string]string{},
+		reservedIPs:     map[string]string{},
+		instanceIDIndex: map[string]int{},
+		addresses:       map[string]int{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -73,6 +80,16 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 		}
 		if rec.ServerID != "" {
 			c.instanceIDs[rec.ServerID] = relay
+			if _, seen := c.instanceIDIndex[rec.ServerID]; !seen {
+				c.instanceIDIndex[rec.ServerID] = i
+			}
+		}
+		for _, ip := range []net.IP{rec.PublicIP, rec.ServerIPv4} {
+			if a := ipv4String(ip); a != "" {
+				if _, seen := c.addresses[a]; !seen {
+					c.addresses[a] = i
+				}
+			}
 		}
 		if rec.FloatingIPID != "" {
 			c.reservedIPs[rec.FloatingIPID] = relay
@@ -99,6 +116,22 @@ func relayFromTags(tags []string) (string, bool) {
 		return "", false
 	}
 	return relay, true
+}
+
+// provablyDaal is THE rule for "Daal built this instance, for the
+// relay its label says". Every path that treats an instance as Daal's
+// own calls this one function, so the rule cannot drift between them:
+// reclaim's server delete (reclaimServer), the account list's
+// `provable` flag, and the account-delete-server verb.
+//
+// All of these must hold: both ownership tags (managed-by:daal-deploy
+// AND daal-relay:<name>); the daal-relay tag equals the instance's own
+// label; that label has the derived shape daal-<region>-<16 hex>.
+// Vultr has no key/value labels, so it reads the tags list where the
+// Hetzner version reads the labels map.
+func provablyDaal(label string, tags []string) bool {
+	relay, marked := relayFromTags(tags)
+	return marked && relay == label && looksLikeDerivedRelayLabel(label)
 }
 
 // relayFromMark reads the relay out of a single-string field (a
@@ -162,6 +195,29 @@ func looksLikeDerivedRelayLabel(name string) bool {
 // mutate the account even if its reasoning is wrong — which is why it
 // is safe to run first, and always.
 func (p *Provider) AuditAccount(ctx context.Context, records []*provider.OperatorRecord) (*provider.AccountAudit, error) {
+	return p.auditAccount(ctx, records, false)
+}
+
+// auditAccount is the audit, and with withServers also the account's
+// whole server list (audit_servers.go). Both read the SAME instance
+// list answer.
+func (p *Provider) auditAccount(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, error) {
+	audit, _, err := p.auditAccountSnap(ctx, records, withServers)
+	return audit, err
+}
+
+// auditSnapshot is what one audit run read from the account, for a
+// caller that must act on the same answer the audit judged
+// (account-delete-server) rather than on a second read.
+type auditSnapshot struct {
+	instances []*InstanceInfo
+	rips      []*ReservedIPInfo
+	ripErr    error
+	claims    recordClaims
+}
+
+// auditAccountSnap is auditAccount that also returns its reads.
+func (p *Provider) auditAccountSnap(ctx context.Context, records []*provider.OperatorRecord, withServers bool) (*provider.AccountAudit, auditSnapshot, error) {
 	now := p.clock
 	if now == nil {
 		now = time.Now
@@ -171,6 +227,12 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 
 	// --- the ground truth every orphan finding depends on ---
 	instances, instErr := p.c.InstanceList(ctx)
+	if instErr != nil && withServers {
+		// A partial instance list must never reach a page that adds
+		// up a total or offers a delete. The provider's error text
+		// goes up unchanged.
+		return nil, auditSnapshot{}, instErr
+	}
 	byRelay := map[string]*InstanceInfo{}
 	byID := map[string]*InstanceInfo{}
 	if instErr != nil {
@@ -210,15 +272,26 @@ func (p *Provider) AuditAccount(ctx context.Context, records []*provider.Operato
 	}
 
 	p.auditInstances(audit, instances, claims)
-	p.auditReservedIPs(ctx, audit, byRelay, claims)
+	// One reserved-IP read serves the audit and the server list.
+	rips, ripErr := p.c.ReservedIPList(ctx)
+	p.auditReservedIPs(audit, rips, ripErr, byRelay, claims)
 	p.auditSSHKeys(ctx, audit, byRelay)
 	p.auditFirewallGroups(ctx, audit, byRelay)
 
 	audit.Sort()
-	return audit, nil
+	if withServers {
+		p.listServers(ctx, audit, instances, rips, ripErr, claims)
+	}
+	return audit, auditSnapshot{instances: instances, rips: rips, ripErr: ripErr, claims: claims}, nil
 }
 
 func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*InstanceInfo, claims recordClaims) {
+	listed := map[string]bool{}
+	for _, inst := range instances {
+		if inst != nil {
+			listed[inst.ID] = true
+		}
+	}
 	for _, inst := range instances {
 		if inst == nil {
 			continue
@@ -248,7 +321,12 @@ func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*Ins
 		case claimedByID || byRelay:
 			res.Verdict = provider.VerdictInUse
 			res.Reason = "a record you supplied claims this relay"
-			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID {
+			// Two paid servers only while the record's own instance is
+			// still on the account; otherwise this is most likely the
+			// relay's ONLY instance now: in use.
+			if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID && !listed[claimRelay.ServerID] {
+				res.Reason = fmt.Sprintf("your record for %s names instance %s, which is no longer on the account; this is most likely the relay's instance now", relay, claimRelay.ServerID)
+			} else if byRelay && claimRelay.ServerID != "" && claimRelay.ServerID != inst.ID {
 				res.Verdict = provider.VerdictUnclaimed
 				res.Reason = fmt.Sprintf("your record for %s names instance %s, not this one — this is the shape a failed rebuild leaves: two paid servers for one relay", relay, claimRelay.ServerID)
 				res.Hint = "confirm in the Vultr console which address your recipients are actually reaching, then remove the other one"
@@ -264,8 +342,7 @@ func (p *Provider) auditInstances(audit *provider.AccountAudit, instances []*Ins
 	}
 }
 
-func (p *Provider) auditReservedIPs(ctx context.Context, audit *provider.AccountAudit, byRelay map[string]*InstanceInfo, claims recordClaims) {
-	rips, err := p.c.ReservedIPList(ctx)
+func (p *Provider) auditReservedIPs(audit *provider.AccountAudit, rips []*ReservedIPInfo, err error, byRelay map[string]*InstanceInfo, claims recordClaims) {
 	if err != nil {
 		audit.Warnf("could not list reserved IPs (%v) — an address this tool reserved may be sitting on your bill unseen; check Products → Network → Reserved IPs in the Vultr console", err)
 		return
@@ -425,7 +502,7 @@ func (p *Provider) ReclaimOrphansWithOpts(ctx context.Context, records []*provid
 		}
 		seen[ref] = true
 		if res.Kind == provider.KindServer && opts.IncludeUnclaimedServers && want[ref] {
-			p.reclaimServer(ctx, res, claimsFrom(records), rep)
+			p.reclaimServer(ctx, res, claimsFrom(records), rep, nil)
 			continue
 		}
 		if !res.Reclaimable {

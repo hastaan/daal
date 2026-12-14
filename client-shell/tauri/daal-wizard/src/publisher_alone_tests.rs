@@ -19,8 +19,7 @@ use crate::operator_db::OperatorDb;
 use crate::provision_journal;
 use crate::recipient_book::{recipient_provision, recipient_revoke};
 use crate::setup_recovery::{
-    account_check, account_cleanup, account_items, recovery_from_audit, setup_recovery,
-    setup_remove_server,
+    account_cleanup, account_items, recovery_from_audit, setup_recovery, setup_remove_server,
 };
 
 const FP_A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -347,6 +346,7 @@ fn audit(complete: bool, known_live: &str, resources: Vec<AuditedResourceRow>) -
             record_index: Some(0),
             ..Default::default()
         }],
+        ..Default::default()
     }
 }
 
@@ -451,18 +451,17 @@ fn recovery_without_a_token() {
 }
 
 #[test]
-fn the_account_check_groups_rows_by_token_and_never_shows_it() {
+fn the_accounts_group_rows_by_token_and_never_show_it() {
     let f = fx();
     let a = provisioned(&f);
     let b = pre_provision(&f, TOKEN);
     let c = pre_provision(&f, "another-account-token-0002");
-    let check = account_check(&f.ctx).unwrap();
-    assert_eq!(check.accounts.len(), 2, "{check:?}");
-    let first = &check.accounts[0];
-    assert_eq!(first.relay_ids, vec![a, b]);
-    assert_eq!(first.account_key, format!("hetzner:{a}"));
-    assert_eq!(check.accounts[1].relay_ids, vec![c]);
-    let json = serde_json::to_string(&check).unwrap();
+    let accts = crate::servers::gather_accounts(&f.ctx).unwrap();
+    let keys: Vec<(String, Vec<i64>)> = accts.iter().map(|x| (x.account_key.clone(), x.relay_ids.clone())).collect();
+    assert_eq!(keys, vec![(format!("hetzner:r{a}"), vec![a, b]), (format!("hetzner:r{c}"), vec![c])]);
+    let o = crate::servers::servers_overview(&f.ctx).unwrap();
+    assert_eq!(o.accounts.len(), 2, "{o:?}");
+    let json = serde_json::to_string(&o).unwrap();
     assert!(!json.contains(TOKEN) && !json.contains("another-account-token"));
     // Every row on the provider is handed as a record to every audit:
     // a record protects what it names, whichever account it is in.
@@ -493,6 +492,7 @@ fn account_findings_and_what_may_be_deleted() {
             res("floating-ip", "6", "relay-z", "unclaimed", true),
             res("server", "7", "", "unproven", true),
         ],
+        ..Default::default()
     };
     let items = account_items(&report, &[10, 11], &status);
     let find = |id: &str| items.iter().find(|i| i.id == id).unwrap();
@@ -520,27 +520,26 @@ fn account_findings_and_what_may_be_deleted() {
 }
 
 #[test]
-fn cleanup_sends_only_what_was_ticked() {
+fn cleanup_sends_only_what_was_ticked_and_never_a_server() {
     let f = fx();
     let a = provisioned(&f);
-    let key = format!("hetzner:{a}");
-    let e = account_cleanup(&f.ctx, "hetzner:999", &[]).unwrap_err();
-    assert!(matches!(e, WizardError::Validation(_)));
-    let items = vec![
-        ResourceRef { kind: "server".into(), id: "4".into() },
-        ResourceRef { kind: "floating-ip".into(), id: "6".into() },
-    ];
+    let key = format!("hetzner:r{a}");
+    let e = account_cleanup(&f.ctx, "hetzner:r999", &[]).unwrap_err();
+    assert!(e.to_string().starts_with("E_STALE"), "{e}");
+    // A server is never deleted this way: refused before any call.
+    let server = ResourceRef { kind: "server".into(), id: "4".into() };
+    let fip = ResourceRef { kind: "floating-ip".into(), id: "6".into() };
+    let e = account_cleanup(&f.ctx, &key, &[fip.clone(), server]).unwrap_err();
+    assert!(e.to_string().starts_with("E_INVALID"), "{e}");
+    assert!(f.mock.account_reclaim_calls.lock().unwrap().is_empty());
+    let items = vec![fip, ResourceRef { kind: "ssh-key".into(), id: "5".into() }];
     let rep = account_cleanup(&f.ctx, &key, &items).unwrap();
     let call = f.mock.account_reclaim_calls.lock().unwrap()[0].clone();
     assert_eq!(call.only, items);
-    assert!(call.include_unclaimed_servers);
+    assert!(!call.include_unclaimed_servers);
     assert_eq!(call.records.len(), 1);
     assert_eq!(rep.outcomes.len(), 2);
-    assert_eq!(rep.outcomes[1].code, "released");
-
-    // Keys-only cleanup never asks to delete servers.
-    account_cleanup(&f.ctx, &key, &[ResourceRef { kind: "ssh-key".into(), id: "5".into() }]).unwrap();
-    assert!(!f.mock.account_reclaim_calls.lock().unwrap()[1].include_unclaimed_servers);
+    assert_eq!(rep.outcomes[0].code, "released");
 }
 
 #[test]
@@ -1487,39 +1486,50 @@ fn one_persons_file_is_handed_out_only_while_they_are_on_the_relay() {
     assert!(matches!(e, WizardError::Validation(_)));
 }
 
+/// PB-26, labelled, not hidden: "Use a server I already own" lists every
+/// server on the account. The one another relay here runs on says so
+/// (and the build refuses it unless that relay is taken over); a server
+/// that matches only by address cannot be taken over.
 #[test]
-fn a_new_relay_is_never_offered_the_server_another_relay_runs_on() {
-    use crate::cli_bridge::ExistingServer;
+fn a_new_relay_sees_every_server_with_its_place() {
+    use crate::cli_bridge::ListedServerRow;
     use crate::commands::{list_existing_servers, reuse_cloud_token};
     let f = fx();
     let live = provisioned(&f); // runs on server 123 at 203.0.113.7
-    let srv = |id: &str, ip: &str| ExistingServer {
+    let srv = |id: &str, ip: &str| ListedServerRow {
         id: id.into(),
         name: format!("srv-{id}"),
         status: "running".into(),
         server_type: "cx22".into(),
-        region: "fsn1".into(),
+        location: "fsn1".into(),
         public_ip: ip.into(),
-        public_ipv6: String::new(),
+        created: "2026-11-19T10:02:11Z".into(),
+        ..Default::default()
     };
-    *f.mock.list_servers_result.lock().unwrap() = Some(Ok(vec![
-        srv("123", "203.0.113.7"),
-        srv("999", "203.0.113.7"), // same address under another id: still the live relay's
-        srv("555", "198.51.100.50"),
-    ]));
+    *f.mock.account_audit_result.lock().unwrap() = Some(AccountAuditReport {
+        provider: "hetzner".into(),
+        server_list_complete: true,
+        servers_listed: true,
+        servers: vec![
+            srv("123", "203.0.113.7"),
+            srv("999", "203.0.113.7"), // same address under another id: still the live relay's
+            srv("555", "198.51.100.50"),
+        ],
+        ..Default::default()
+    });
     let fresh = reuse_cloud_token(&f.ctx, "hetzner").unwrap();
-    let offered: Vec<String> = list_existing_servers(&f.ctx, fresh)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.id)
-        .collect();
-    assert_eq!(offered, vec!["555".to_string()]);
-    // The relay that runs on it still sees its own server.
-    let own: Vec<String> = list_existing_servers(&f.ctx, live)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.id)
-        .collect();
-    assert!(own.contains(&"123".to_string()));
+    let got = list_existing_servers(&f.ctx, fresh).unwrap();
+    let ids: Vec<&str> = got.servers.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, vec!["123", "999", "555"], "every server, none hidden");
+    let by = |id: &str| got.servers.iter().find(|s| s.id == id).unwrap().clone();
+    let own = by("123");
+    assert_eq!((own.place.as_str(), own.relay_id, own.match_by.as_str()), ("here", Some(live), "id"));
+    assert_eq!(own.fresh_blocked, "");
+    let addr = by("999");
+    assert_eq!((addr.place.as_str(), addr.relay_id), ("here", Some(live)));
+    assert_eq!((addr.match_by.as_str(), addr.fresh_blocked.as_str()), ("address", "address"));
+    assert_eq!(by("555").place, "not_daal");
+    assert!(!own.can_delete && !addr.can_delete, "a server on this phone is never deletable");
+    assert!(got.reuse_supported);
 }
 

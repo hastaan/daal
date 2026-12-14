@@ -30,9 +30,10 @@ import type {
     OperatorSummary,
     ReleaseAddressResult,
     RelayHealth,
+    ServersReminder,
     SetupRecovery,
 } from './wizardCommands';
-import { AccountCheckSheet } from './AccountCheckSheet';
+import { reminderText } from './serversView';
 import { ReportViewer } from './ReportViewer';
 import { checkHealth, checkSequentially, nowUnix, rememberedHealth } from './relayHealth';
 import {
@@ -49,7 +50,7 @@ import {
 import type { IconName } from '../design/primitives';
 import { formatAgo } from '../lib/format';
 import { ActionToast, actionExplain, useAction } from './useAction';
-import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useLocale } from './ui';
+import { PageColumn, RelayBadge, num, relayLook, relayUnfinished, useDeviceT, useLocale } from './ui';
 import { explainFailure, failureBlock } from './failureText';
 import { WhatIsThis } from './Disclosure';
 import { FailureSplit } from './FailureSplit';
@@ -61,6 +62,7 @@ import {
     releaseRetryFor,
     releaseStillBills,
     retryRelease as runReleaseRetry,
+    serverKeptReused,
 } from './destroyReport';
 import { CancelSetupSheet } from './SetupRecoveryCard';
 import { deleteMine, keepMine, listDeleteFor } from './listDelete';
@@ -87,6 +89,8 @@ interface Props {
     onRestore?: () => void;
     /** Open «حساب‌ها». */
     onAccounts?: () => void;
+    /** Open the Servers page (every server on the hosting accounts). */
+    onServers?: () => void;
     /** Backup and restore commands (the harness passes a fake). */
     backup?: BackupApi;
 }
@@ -316,8 +320,10 @@ const OPTION_BODY: React.CSSProperties = {
 /** One of the two outcomes. A real radio (not a checkbox in prose) so
  *  the user has to state which one they mean before anything is armed.
  *  One line each (MUST KEEP 2) and nothing else (CALM-TEXT pattern
- *  §1.8: the long paragraphs went, they were not folded). */
-function DestroyOption({
+ *  §1.8: the long paragraphs went, they were not folded). Exported for
+ *  the wizard's server pick sheet (ServerPickSheet), which is the same
+ *  kind of choice. */
+export function DestroyOption({
     selected,
     heavy,
     title,
@@ -526,7 +532,9 @@ export function RelayDestroySheet({
                     ? askedForServer
                         ? report.server_deleted
                             ? t('pub.relays.destroy.report.ok')
-                            : t('pub.relays.destroy.report.not_deleted')
+                            : serverKeptReused(report) && report.local_removed
+                              ? t('pub.relays.destroy.report.title')
+                              : t('pub.relays.destroy.report.not_deleted')
                         : t('pub.relays.destroy.report.title')
                     : t('pub.relays.destroy.title').replace('{name}', target.name)
             }
@@ -576,7 +584,18 @@ export function RelayDestroySheet({
                     {askedForServer && !report.server_deleted && otherServerId(report) !== '' && (
                         <OtherServerNote t={t} report={report} />
                     )}
-                    {askedForServer && !report.server_deleted && otherServerId(report) === '' && (
+                    {/* Another relay took the server over: it is that
+                        relay's now. Never "delete it at your hosting
+                        company": that would cut the other relay off. */}
+                    {askedForServer && !report.server_deleted && serverKeptReused(report) && (
+                        <div style={{ fontSize: 13, color: 'var(--fg)', lineHeight: 1.55 }} data-testid="destroy-server-reused">
+                            {t('pub.relays.destroy.server_reused')}
+                        </div>
+                    )}
+                    {askedForServer &&
+                        !report.server_deleted &&
+                        otherServerId(report) === '' &&
+                        !serverKeptReused(report) && (
                         <div
                             style={{
                                 border: '1px solid var(--red)',
@@ -803,6 +822,7 @@ export default function RelayListPage({
     onBackup,
     onRestore,
     onAccounts,
+    onServers,
     backup = backupApi(),
 }: Props) {
     const locale = useLocale();
@@ -816,11 +836,38 @@ export default function RelayListPage({
     const action = useAction(explain);
 
 
+    // "N servers not on this phone" (server visibility §6.6). The shell
+    // reads the account at most once a day and answers from its cache
+    // otherwise; asked on open and whenever the app comes back to the
+    // front. Any failure shows nothing.
+    const dt = useDeviceT(t);
+    const [reminder, setReminder] = useState<ServersReminder | null>(null);
+    // A boolean, not the callback: the page passes a new arrow on every
+    // render, and the shell must not be asked on each.
+    const hasServers = !!onServers;
+    useEffect(() => {
+        if (!hasServers) return;
+        let alive = true;
+        const ask = () => {
+            Wizard.serversReminder(false)
+                .then((r) => alive && setReminder(r))
+                .catch(() => alive && setReminder(null));
+        };
+        ask();
+        if (typeof document === 'undefined') return () => void (alive = false);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') ask();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            alive = false;
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, [hasServers]);
+
     // D3: the last health result per relay, filled one by one on open.
     const [health, setHealth] = useState<Record<number, RelayHealth | null>>({});
     const [healthStarted, setHealthStarted] = useState(false);
-    // D1: the account check sheet.
-    const [accountOpen, setAccountOpen] = useState(false);
     // Network test: open a report someone sent.
     const [reportOpen, setReportOpen] = useState(false);
     // D1/D2: backup status (null: unknown or an older shell) and the
@@ -1060,8 +1107,9 @@ export default function RelayListPage({
     );
 
     const live = operators.filter((o) => o.status !== 'decommissioned');
+    const showReminder = !!onServers && reminder?.show === true && reminder.count > 0;
     // Accounts come first: connecting a hosting company is step one.
-    const { accounts: acc } = useAccounts(!!onAccounts);
+    const { accounts: acc } = useAccounts(!!onAccounts || !!onServers);
     const accNames = connectedAccountNames(acc, t);
     const accLine = acc.hetzner
         ? t('pub.accounts.summary.on').replace('{names}', accNames.join(sep()))
@@ -1074,10 +1122,24 @@ export default function RelayListPage({
                 subtitle={<span style={{ color: acc.hetzner ? undefined : 'var(--gold)' }}>{accLine}</span>}
                 wrapSubtitle
                 chevron
-                last
+                last={!showReminder}
                 onClick={onAccounts}
                 dataButton="accounts"
             />
+            {/* "2 servers not on this phone · €9.18/month": servers on the
+                hosting account that no relay here uses, still billing. A
+                tap opens the Servers page, which marks the set seen. */}
+            {showReminder && reminder && (
+                <ListRow
+                    leading={<Icon name="server" size={20} />}
+                    title={<span style={{ unicodeBidi: 'plaintext' }}>{reminderText(dt, reminder)}</span>}
+                    wrapSubtitle
+                    chevron
+                    last
+                    onClick={onServers}
+                    dataButton="servers-reminder"
+                />
+            )}
         </Card>
     ) : null;
     const retired = operators.filter((o) => o.status === 'decommissioned');
@@ -1086,8 +1148,10 @@ export default function RelayListPage({
     // owner did not find Accounts, backup or the report there (2026-11-22).
     const tools: { id: string; icon: IconName; title: string; onSelect: () => void }[] = [
         ...(onBackup && operators.length > 0 ? [{ id: 'backup', icon: 'shield' as const, title: t('pub.more.backup'), onSelect: onBackup }] : []),
-        ...(anyToken
-            ? [{ id: 'check-account', icon: 'server' as const, title: t('pub.account.open'), onSelect: () => setAccountOpen(true) }]
+        // Every server on the hosting accounts: with a relay's key, or with
+        // the Accounts page's own key and no relay yet.
+        ...(onServers && (anyToken || acc.hetzner)
+            ? [{ id: 'servers', icon: 'server' as const, title: t('pub.servers.title'), onSelect: onServers }]
             : []),
         ...(live.length > 0
             ? [{ id: 'open-report', icon: 'file' as const, title: t('pub.report.open'), onSelect: () => setReportOpen(true) }]
@@ -1341,19 +1405,6 @@ export default function RelayListPage({
             )}
 
             {reportOpen && <ReportViewer t={t} onClose={() => setReportOpen(false)} />}
-            {accountOpen && (
-                <AccountCheckSheet
-                    t={t}
-                    onOpenRelay={(id) => {
-                        setAccountOpen(false);
-                        onResume(id);
-                    }}
-                    onClose={(changed) => {
-                        setAccountOpen(false);
-                        if (changed) void reload();
-                    }}
-                />
-            )}
 
             <ActionToast t={t} outcome={action.outcome} onDismiss={action.dismiss} />
         </PageColumn>

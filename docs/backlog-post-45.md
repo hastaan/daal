@@ -3263,7 +3263,8 @@ W3 items: none moves with this wave.
   (backupWave.test.tsx).
 
 - [x] **PB-26. The new-relay screen offered to wipe another relay's
-  server.** Fixed in the shell: a server another of the person's relays
+  server.** *2026-12-13: superseded, labelled not hidden (server
+  visibility, see the last section).* Fixed in the shell: a server another of the person's relays
   runs on (by id or address) is left out of the list. Test:
   `a_new_relay_is_never_offered_the_server_another_relay_runs_on`.
   Not yet seen on the phone. As found: Seen on the phone 2026-11-19: step 2 of a new relay lists
@@ -4876,3 +4877,26 @@ in all ten resource types.
   … SandboxedProcessService0", the WebView renderer's binding). It loads
   nothing of Daal's until the app is opened, so the cost is an idle
   process. If the report audit counts background wakeups, this is one.
+
+### Server visibility (2026-12-13, branch `feat/server-visibility`)
+
+Spec: `specs/server-visibility-v1.md`. Phone rows: `docs/phone-checklist.md`,
+"Server visibility (SV)".
+
+- [x] **PB-26, closed as "labelled, not hidden".** The new-relay list
+  shows every server on the account with where it stands. A relay's
+  server on this phone opens "Use <relay>'s server?" (Rebuild <relay>, or
+  Start fresh where the shell allows it); a server made by Daal elsewhere
+  or not made by Daal is taken only after a confirm that says it may be
+  in use or is wiped. The shell refuses a relay's server at Build
+  (`E_SERVER_IN_USE_HERE`) unless the build names that relay
+  (`take_over_from`). Tests: `a_new_relay_sees_every_server_with_its_place`
+  (daal-wizard), `wizardExisting.test.tsx`. Not yet seen on a phone
+  (SV-11, SV-12, SV-14, SV-16).
+- [ ] **RelayGonePanel for a provisioned relay whose server is `missing`.**
+  Deleting a server from the Servers page that another device's relay
+  uses leaves that relay "gone" on the other device; today its next
+  health check only says "The server is gone." Give it the gone panel
+  (what is left on the account, rebuild or remove) as for
+  `rebuild_failed`. Size ½d. (Spec §13, last limit.)
+

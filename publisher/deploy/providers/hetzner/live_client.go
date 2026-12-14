@@ -102,6 +102,31 @@ func (l *liveClient) ServerRebuild(ctx context.Context, id string, image string,
 	return info, nil
 }
 
+func (l *liveClient) ServerSetLabels(ctx context.Context, id string, labels map[string]string) error {
+	idInt, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid server id %q: %w", id, err)
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	s, _, err := l.c.Server.Update(ctx, &hcloud.Server{ID: idInt}, hcloud.ServerUpdateOpts{Labels: labels})
+	if err != nil {
+		return err
+	}
+	// The caller refuses to go on unless the mark is really there, so a
+	// 200 that did not carry the labels back is not taken on trust.
+	if s == nil {
+		return fmt.Errorf("server %s: the label update returned no server", id)
+	}
+	for k, v := range labels {
+		if s.Labels[k] != v {
+			return fmt.Errorf("server %s: label %s=%q did not take (it reads %q)", id, k, v, s.Labels[k])
+		}
+	}
+	return nil
+}
+
 func (l *liveClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 	servers, err := l.c.Server.All(ctx)
 	if err != nil {
@@ -342,6 +367,8 @@ func floatingIPInfoFromHcloud(f *hcloud.FloatingIP) *FloatingIPInfo {
 	if f.Server != nil {
 		out.ServerID = strconv.FormatInt(f.Server.ID, 10)
 	}
+	out.Type = string(f.Type)
+	out.Created = f.Created
 	return out
 }
 
@@ -1215,16 +1242,42 @@ func serverInfoFromHcloud(s *hcloud.Server) *ServerInfo {
 		return nil
 	}
 	si := &ServerInfo{
-		ID:     strconv.FormatInt(s.ID, 10),
-		Name:   s.Name,
-		Status: string(s.Status),
-		Labels: s.Labels,
+		ID:               strconv.FormatInt(s.ID, 10),
+		Name:             s.Name,
+		Status:           string(s.Status),
+		Labels:           s.Labels,
+		Created:          s.Created,
+		Currency:         "EUR",
+		BackupsOn:        s.BackupWindow != "",
+		DeleteProtected:  s.Protection.Delete,
+		RebuildProtected: s.Protection.Rebuild,
 	}
+	si.Region = serverLocationName(s)
+	si.Location = si.Region
 	if s.ServerType != nil {
 		si.ServerType = s.ServerType.Name
+		for _, p := range s.ServerType.Pricings {
+			if p.Location != nil && si.Location != "" && p.Location.Name == si.Location {
+				si.TypeMonthlyGross = p.Monthly.Gross
+				break
+			}
+		}
 	}
-	if s.Datacenter != nil && s.Datacenter.Location != nil {
-		si.Region = s.Datacenter.Location.Name
+	if s.PublicNet.IPv4.ID != 0 {
+		si.PrimaryIPv4ID = strconv.FormatInt(s.PublicNet.IPv4.ID, 10)
+	}
+	for _, v := range s.Volumes {
+		if v == nil {
+			continue
+		}
+		si.VolumeIDs = append(si.VolumeIDs, strconv.FormatInt(v.ID, 10))
+		si.VolumeSizesGB = append(si.VolumeSizesGB, v.Size)
+	}
+	for _, f := range s.PublicNet.FloatingIPs {
+		if f == nil {
+			continue
+		}
+		si.FloatingIPIDs = append(si.FloatingIPIDs, strconv.FormatInt(f.ID, 10))
 	}
 	if s.PublicNet.IPv4.IP != nil {
 		si.PublicIP = s.PublicNet.IPv4.IP
@@ -1235,6 +1288,27 @@ func serverInfoFromHcloud(s *hcloud.Server) *ServerInfo {
 		si.PublicIPv6 = net.IP(s.PublicNet.IPv6.IP)
 	}
 	return si
+}
+
+// serverLocationName is where a server runs: s.Location, and the
+// datacenter's location only when the answer carries no Location.
+//
+// Location first because hcloud-go marks Server.Datacenter deprecated
+// and Hetzner stops sending it after 1 July 2026. Reading only the
+// datacenter would then give every server an empty region, which the
+// record, the cover-SNI zone check and the server list all depend on.
+func serverLocationName(s *hcloud.Server) string {
+	if s == nil {
+		return ""
+	}
+	if s.Location != nil && s.Location.Name != "" {
+		return s.Location.Name
+	}
+	//nolint:staticcheck // the documented fallback for an answer without Location
+	if s.Datacenter != nil && s.Datacenter.Location != nil {
+		return s.Datacenter.Location.Name
+	}
+	return ""
 }
 
 // ListingClient exposes read-only Hetzner API calls for the
@@ -1371,9 +1445,7 @@ func (l *ListingClient) ListServers(ctx context.Context) ([]ExistingServerEntry,
 		if s.ServerType != nil {
 			entry.ServerType = s.ServerType.Name
 		}
-		if s.Datacenter != nil && s.Datacenter.Location != nil {
-			entry.Region = s.Datacenter.Location.Name
-		}
+		entry.Region = serverLocationName(s)
 		if s.PublicNet.IPv4.IP != nil {
 			entry.PublicIP = s.PublicNet.IPv4.IP.String()
 		}
@@ -1461,4 +1533,103 @@ func (l *liveClient) FirewallDeleteByID(ctx context.Context, firewallID string) 
 		return nil
 	}
 	return err
+}
+
+// PrimaryIPList enumerates every primary IP on the account. All()
+// paginates internally.
+func (l *liveClient) PrimaryIPList(ctx context.Context) ([]PrimaryIPInfo, error) {
+	ips, err := l.c.PrimaryIP.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PrimaryIPInfo, 0, len(ips))
+	for _, p := range ips {
+		if p == nil {
+			continue
+		}
+		info := PrimaryIPInfo{
+			ID: strconv.FormatInt(p.ID, 10), Name: p.Name, IP: p.IP, Type: string(p.Type),
+			AutoDelete: p.AutoDelete, Created: p.Created, Labels: p.Labels,
+		}
+		if p.AssigneeID != 0 {
+			info.AssigneeID = strconv.FormatInt(p.AssigneeID, 10)
+		}
+		if p.Location != nil {
+			info.Location = p.Location.Name
+		}
+		//nolint:staticcheck // the documented fallback for an answer without Location
+		if info.Location == "" && p.Datacenter != nil && p.Datacenter.Location != nil {
+			info.Location = p.Datacenter.Location.Name
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// VolumeList enumerates every volume on the account.
+func (l *liveClient) VolumeList(ctx context.Context) ([]VolumeInfo, error) {
+	vols, err := l.c.Volume.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VolumeInfo, 0, len(vols))
+	for _, v := range vols {
+		if v == nil {
+			continue
+		}
+		info := VolumeInfo{
+			ID: strconv.FormatInt(v.ID, 10), Name: v.Name, SizeGB: v.Size,
+			Created: v.Created, Labels: v.Labels,
+		}
+		if v.Server != nil {
+			info.ServerID = strconv.FormatInt(v.Server.ID, 10)
+		}
+		if v.Location != nil {
+			info.Location = v.Location.Name
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// AccountPricing reads GET /pricing once and keeps the parts the
+// account list prices with (the same call StandbyMonthlyPrice makes).
+func (l *liveClient) AccountPricing(ctx context.Context) (*AccountPricing, error) {
+	pr, _, err := l.c.Pricing.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &AccountPricing{
+		Currency:           pr.Currency,
+		PrimaryIPMonthly:   map[string]map[string]string{},
+		FloatingIPMonthly:  map[string]map[string]string{},
+		BackupPercentage:   pr.ServerBackup.Percentage,
+		VolumePerGBMonthly: pr.Volume.PerGBMonthly.Gross,
+	}
+	for _, t := range pr.PrimaryIPs {
+		m := out.PrimaryIPMonthly[t.Type]
+		if m == nil {
+			m = map[string]string{}
+			out.PrimaryIPMonthly[t.Type] = m
+		}
+		for _, lp := range t.Pricings {
+			if lp.Location != "" {
+				m[lp.Location] = lp.Monthly.Gross
+			}
+		}
+	}
+	for _, t := range pr.FloatingIPs {
+		typ := string(t.Type)
+		m := out.FloatingIPMonthly[typ]
+		if m == nil {
+			m = map[string]string{}
+			out.FloatingIPMonthly[typ] = m
+		}
+		for _, lp := range t.Pricings {
+			if lp.Location != nil {
+				m[lp.Location.Name] = lp.Monthly.Gross
+			}
+		}
+	}
+	return out, nil
 }

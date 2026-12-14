@@ -734,7 +734,7 @@ describe('the plumbing', () => {
             expect(FA[k], k).not.toMatch(/بزنید|[0-9]|[يك]/);
         }
         expect(FA['pub.addons.gittag.title']).toBe('به‌روزرسانی از راه GitHub');
-        expect(FA['pub.accounts.github.key']).toBe('کلید دسترسی');
+        expect(FA['pub.accounts.github.key']).toBe('توکن');
     });
 });
 

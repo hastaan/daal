@@ -433,7 +433,8 @@ func TestAudit_TheStandbyAddressIsKeptNotReclaimed(t *testing.T) {
 func TestAudit_TwoPaidServersForOneRelayAreNamedButNeverDeleted(t *testing.T) {
 	f := newFake()
 	f.seedServer("1", relayA(), "fsn1", ownedLabels(relayA()))
-	rec := recordFor(pubKeyA, "fsn1", "999") // the record names the OTHER box
+	f.seedServer("999", "relay-a-old", "fsn1", nil) // the record's own box, still billing
+	rec := recordFor(pubKeyA, "fsn1", "999")        // the record names the OTHER box
 	p := New(f)
 
 	a, err := p.AuditAccount(context.Background(), []*provider.OperatorRecord{rec})
@@ -849,5 +850,22 @@ func TestAudit_ARecordAndALabelThatDisagreeAreUnproven(t *testing.T) {
 	}
 	if !strings.Contains(got.Reason, relayA()) || !strings.Contains(got.Reason, relayB()) {
 		t.Errorf("the reason does not name both sides of the disagreement: %q", got.Reason)
+	}
+}
+
+// The record names a server that is no longer on the account: the one
+// carrying the relay's name is most likely its only server now (built
+// again on another device, or replaced at the hosting company). In use,
+// never "two paid servers".
+func TestAudit_RecordedServerGoneMeansTheNamedOneIsInUse(t *testing.T) {
+	f := newFake()
+	f.seedServer("1", relayA(), "fsn1", ownedLabels(relayA()))
+	rec := recordFor(pubKeyA, "fsn1", "999")
+	a, err := New(f).AuditAccount(context.Background(), []*provider.OperatorRecord{rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, a, provider.KindServer, "1"); got.Verdict != provider.VerdictInUse || got.Reclaimable {
+		t.Fatalf("server = %+v, want in-use", got)
 	}
 }

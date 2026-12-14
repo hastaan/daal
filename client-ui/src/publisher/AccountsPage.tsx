@@ -21,12 +21,19 @@
 //   Reports inbox — ReportsInbox: the field test's own Apps Script inbox
 //                on a Google account of its own (specs/field-test-v1.md
 //                §7); test phones send their reports there.
+//
+//   Servers    — under the hosting company once a key is here: every
+//                server on the account, with prices (ServersPage). Its
+//                line is the last check's "N servers not on this phone".
 
 import { useEffect, useState } from 'react';
 import { Button, Card, GroupLabel, Icon, ListRow, PageHeader } from '../design/primitives';
 import type { IconName } from '../design/primitives/icons';
 import { useBack } from '../lib/useBack';
-import { PageColumn } from './ui';
+import { PageColumn, useDeviceT } from './ui';
+import { Wizard } from './wizardCommands';
+import type { ServersReminder } from './wizardCommands';
+import { reminderText } from './serversView';
 import { CloudflareSheet, GithubSheet, GoogleSheet, HetznerSheet } from './addons/AccountSheets';
 import { useAccounts } from './addons/accounts';
 import type { ServiceId } from './addons/accounts';
@@ -34,22 +41,59 @@ import { ReportsInbox, inboxApi } from './ReportsInbox';
 import type { InboxApi } from './ReportsInbox';
 
 
+/** The reminder as the last check left it (the shell reads the accounts
+ *  again only when it is a day old). */
+const lastServersCheck = () => Wizard.serversReminder(false);
+
 const ICON: Record<ServiceId, IconName> = { hetzner: 'server', cloudflare: 'shield', google: 'refresh', github: 'key' };
 
 export default function AccountsPage({
     t,
     onBack,
     backLabel,
+    onServers,
+    initialOpen,
     inbox = inboxApi,
+    reminder = lastServersCheck,
 }: {
     t: (k: string) => string;
     onBack: () => void;
     /** The page Back returns to ("Relays", the relay's name). */
     backLabel: string;
+    /** Open the Servers page. Without it the row is not drawn. */
+    onServers?: () => void;
+    /** A sheet to open at once (the Servers page's Connect). */
+    initialOpen?: ServiceId;
     inbox?: InboxApi;
+    /** The last servers check (at most a day old); its line is the row's. */
+    reminder?: () => Promise<ServersReminder>;
 }) {
     const { accounts, loaded, reload } = useAccounts();
-    const [open, setOpen] = useState<ServiceId | 'inbox' | null>(null);
+    const dt = useDeviceT(t);
+    const [open, setOpen] = useState<ServiceId | 'inbox' | null>(initialOpen ?? null);
+    // The Servers row's line: what the last check found not on this
+    // phone. Nothing when it found nothing or could not say: a read that
+    // was not whole has no set (sig "") and never gives a count or a
+    // total (S5).
+    const [lastCheck, setLastCheck] = useState<ServersReminder | null>(null);
+    // A boolean, not the callback: the parent passes a new arrow on every
+    // render, and each new one would ask (and, with a stale cache, read
+    // every account) again.
+    const hasServers = onServers !== undefined;
+    useEffect(() => {
+        if (!hasServers || !accounts.hetzner) return;
+        let gone = false;
+        reminder()
+            .then((r) => {
+                if (!gone) setLastCheck(r);
+            })
+            .catch(() => undefined);
+        return () => {
+            gone = true;
+        };
+    }, [hasServers, accounts.hetzner, reminder]);
+    const serversLine =
+        lastCheck && lastCheck.sig !== '' && lastCheck.count > 0 ? reminderText(dt, lastCheck) : '';
     // The reports inbox (field test): connected or not. An older shell
     // without the command leaves it "not connected".
     const [inboxOn, setInboxOn] = useState<boolean | null>(null);
@@ -138,7 +182,34 @@ export default function AccountsPage({
             {/* The hosting company: needed, and one is enough. */}
             <GroupLabel>{t('pub.accounts.group.hosting')}</GroupLabel>
             <Card style={{ padding: '0 16px' }}>
-                {serviceRow({ id: 'hetzner', label: labelOf.hetzner }, true)}
+                {serviceRow({ id: 'hetzner', label: labelOf.hetzner }, !(onServers && accounts.hetzner))}
+                {onServers && accounts.hetzner && (
+                    <ListRow
+                        leading={
+                            <span
+                                aria-hidden
+                                style={{
+                                    inlineSize: 36,
+                                    blockSize: 36,
+                                    borderRadius: '50%',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    background: 'var(--surface-3)',
+                                    color: 'var(--muted)',
+                                }}
+                            >
+                                <Icon name="server" size={18} />
+                            </span>
+                        }
+                        title={t('pub.servers.title')}
+                        subtitle={serversLine ? <span data-testid="account-servers-state" style={{ unicodeBidi: 'plaintext' }}>{serversLine}</span> : undefined}
+                        chevron
+                        onClick={onServers}
+                        stack={false}
+                        dataButton="account-servers"
+                        last
+                    />
+                )}
             </Card>
 
 

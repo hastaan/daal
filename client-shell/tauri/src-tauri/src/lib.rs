@@ -1456,7 +1456,7 @@ fn wizard_hosting_account_disconnect(
 fn wizard_list_existing_servers(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
-) -> Result<Vec<daal_wizard::cli_bridge::ExistingServer>, String> {
+) -> Result<daal_wizard::servers::ExistingServers, String> {
     cmdlog::logged("wizard_list_existing_servers", || {
     wcmd::list_existing_servers(&wstate.0, operator_id).map_err(|e| e.to_string())
     })
@@ -1756,23 +1756,24 @@ async fn wizard_release_kept_address(
     )
 }
 
-/// D1, read-only: is anything of Daal's still in the hosting accounts
-/// this phone holds a token for?
+/// Server visibility, read-only: every server on every hosting account
+/// this phone holds a key for, placed against this phone's relays.
 #[tauri::command]
-async fn wizard_account_check(
+async fn wizard_servers_overview(
     wstate: State<'_, WizardStateMgr>,
-) -> Result<daal_wizard::setup_recovery::AccountCheck, String> {
+) -> Result<daal_wizard::servers::ServersOverview, String> {
     cmdlog::result(
-        "wizard_account_check",
+        "wizard_servers_overview",
         on_blocking_pool(wstate.inner(), move |ctx| {
-            daal_wizard::setup_recovery::account_check(ctx).map_err(|e| e.to_string())
+            daal_wizard::servers::servers_overview(ctx).map_err(|e| e.to_string())
         })
         .await,
     )
 }
 
-/// D1, DESTRUCTIVE: delete exactly the items the person ticked in the
-/// account-check sheet. `account-reclaim` re-checks every guard.
+/// D1, DESTRUCTIVE: delete exactly the free leftovers (keys, firewalls,
+/// proven orphan floating IPs) the person picked on the Servers page.
+/// `account-reclaim` re-checks every guard. Never a server.
 #[tauri::command]
 async fn wizard_account_cleanup(
     wstate: State<'_, WizardStateMgr>,
@@ -1784,6 +1785,84 @@ async fn wizard_account_cleanup(
         on_blocking_pool(wstate.inner(), move |ctx| {
             daal_wizard::setup_recovery::account_cleanup(ctx, &account_key, &items)
                 .map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility, DESTRUCTIVE: delete one server a relay on this
+/// phone does not use, if it is still the one the person saw.
+#[tauri::command]
+async fn wizard_server_delete(
+    wstate: State<'_, WizardStateMgr>,
+    account_key: String,
+    key_id: String,
+    server_id: String,
+    expect_name: String,
+    expect_created_unix: i64,
+    expect_ipv4: String,
+) -> Result<daal_wizard::servers::ServerDeleteReport, String> {
+    cmdlog::result(
+        "wizard_server_delete",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::server_delete(
+                ctx,
+                &account_key,
+                &key_id,
+                &server_id,
+                &expect_name,
+                expect_created_unix,
+                &expect_ipv4,
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility: the Publisher page's "N servers not on this phone"
+/// line. The accounts are read at most once a day unless `force`.
+#[tauri::command]
+async fn wizard_servers_reminder(
+    wstate: State<'_, WizardStateMgr>,
+    force: bool,
+) -> Result<daal_wizard::servers::ServersReminder, String> {
+    cmdlog::result(
+        "wizard_servers_reminder",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::servers_reminder(ctx, force).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// Server visibility: the Servers page showed this set of servers; the
+/// reminder hides until it changes.
+#[tauri::command]
+async fn wizard_servers_reminder_seen(
+    wstate: State<'_, WizardStateMgr>,
+    sig: String,
+) -> Result<(), String> {
+    cmdlog::result(
+        "wizard_servers_reminder_seen",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::servers_reminder_seen(ctx, &sig).map_err(|e| e.to_string())
+        })
+        .await,
+    )
+}
+
+/// "Rebuild <relay>" from the New relay wizard: drop the draft relay
+/// when nothing at the hosting company is its. `true` when it is gone.
+#[tauri::command]
+async fn wizard_discard_empty_draft(
+    wstate: State<'_, WizardStateMgr>,
+    operator_id: i64,
+) -> Result<bool, String> {
+    cmdlog::result(
+        "wizard_discard_empty_draft",
+        on_blocking_pool(wstate.inner(), move |ctx| {
+            daal_wizard::servers::discard_empty_draft(ctx, operator_id).map_err(|e| e.to_string())
         })
         .await,
     )
@@ -2254,6 +2333,7 @@ async fn wizard_provision_run(
     wstate: State<'_, WizardStateMgr>,
     operator_id: i64,
     existing_server_id: Option<String>,
+    take_over_from: Option<i64>,
 ) -> Result<(), String> {
     cmdlog::result("wizard_provision_run", async move {
     // Extract Arc fields so we can move them into spawn_blocking
@@ -2309,7 +2389,7 @@ async fn wizard_provision_run(
                 }
             }
         };
-        let r = wcmd::provision_run(&ctx, operator_id, &esid, &mut on_progress);
+        let r = wcmd::provision_run_with(&ctx, operator_id, &esid, take_over_from, &mut on_progress);
         eprintln!("[provision] provision_run returned ok={}", r.is_ok());
         r.map_err(|e| {
             let msg = e.to_string();
@@ -4872,8 +4952,12 @@ pub fn run() {
             wizard_setup_remove_server,
             wizard_release_address,
             wizard_release_kept_address,
-            wizard_account_check,
             wizard_account_cleanup,
+            wizard_servers_overview,
+            wizard_server_delete,
+            wizard_discard_empty_draft,
+            wizard_servers_reminder,
+            wizard_servers_reminder_seen,
             wizard_renew_everyone,
             wizard_refile_people,
             wizard_refile_removals,

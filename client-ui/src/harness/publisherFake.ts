@@ -35,9 +35,9 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { scenarioFromUrl, type FakeShell, type Scenario } from './scenarios';
 import { refileFake } from '../publisher/refile/refileHarness';
+import { serversFake } from './serversFake';
 import { clearCheckWordsSeen, markCheckWordsSeen } from '../lib/checkWordsSeen';
 import type {
-    AccountCheck,
     ArtifactInfo,
     FreshnessStatus,
     OperatorSummary,
@@ -428,46 +428,6 @@ const CUSTODY: PublisherCustodyStatus = {
     legacy_aliases: [],
     passphrase_set: false,
 };
-
-function accountCheck(): AccountCheck {
-    return {
-        checked_at_unix: NOW(),
-        accounts: [
-            {
-                account_key: 'hetzner:1',
-                provider: 'hetzner',
-                relay_ids: [LIVE_RELAY_ID, UNFINISHED_RELAY_ID],
-                complete: true,
-                error_code: '',
-                details: [],
-                items: [
-                    {
-                        kind: 'server',
-                        id: '51234567',
-                        name: 'daal-family-relay',
-                        address: '203.0.113.24',
-                        billing: true,
-                        verdict: 'in-use',
-                        finding: 'yours_in_use',
-                        belongs_to_relay_id: LIVE_RELAY_ID,
-                        can_delete: false,
-                    },
-                    {
-                        kind: 'server',
-                        id: '51299901',
-                        name: 'daal-second-relay',
-                        address: '203.0.113.77',
-                        billing: true,
-                        verdict: 'unclaimed',
-                        finding: 'unfinished_setup',
-                        belongs_to_relay_id: UNFINISHED_RELAY_ID,
-                        can_delete: true,
-                    },
-                ],
-            },
-        ],
-    };
-}
 
 /** A base64url string that looks like a pasted file. */
 function pasteable(prefix: string, n: number, seed = 7): string {
@@ -1181,7 +1141,6 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
             started_at_unix: NOW() - 2 * DAY,
             details: [`relay ${op(a)}: journal open since 2 days`],
         }),
-        wizard_account_check: () => accountCheck(),
         wizard_saved_cloud_token: () => (hostingAccount ? { operator_id: 0, nickname: '', account: true } : null),
         // The hosting account (Accounts page): kept for every new relay.
         wizard_hosting_account_status: () => ({
@@ -1269,6 +1228,9 @@ export function makeHandler(f: FakeShell): (cmd: string, args: Args) => unknown 
     // only for a scenario that asks: without it the row stays hidden, as
     // with a shell that predates the test.
     if (f.netTest) Object.assign(table, netTestCommands(f.netTest, 'pars-relays'));
+    // Server visibility: the Servers page, the reminder, the wizard's list
+    // (params servers, del, reminder, existing, fresh).
+    Object.assign(table, serversFake(f));
     Object.assign(table, refileFake(f, table)); // "New files for everyone" (params.refile)
     if (f.engineDown) {
         table.engine_status = () => ({

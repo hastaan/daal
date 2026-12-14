@@ -252,6 +252,14 @@ export type PublisherErrorCode =
     | 'E_ADDRESS_IS_KEPT'
     | 'E_ADDRESS_IS_STANDBY'
     | 'E_RELAY_ADDRESSES_FULL'
+    // Server visibility (the Servers page, the wizard's server list).
+    | 'E_SERVER_IN_USE_HERE'
+    | 'E_ON_THIS_PHONE'
+    | 'E_HAS_EXTRAS'
+    | 'E_STALE'
+    | 'E_BUSY'
+    | 'E_SERVER_REUSED'
+    | 'E_UNSUPPORTED'
     | null;
 
 const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
@@ -365,6 +373,24 @@ const PUBLISHER_ERROR_CODES: Exclude<PublisherErrorCode, null>[] = [
     // An address move on a relay that already holds as many addresses as
     // it can: refused before anything was reserved.
     'E_RELAY_ADDRESSES_FULL',
+    // Server visibility. Each one refused before anything was run.
+    // IN_USE_HERE: "Use a server I already own" named a server a relay
+    // on this phone uses, without "Start fresh".
+    'E_SERVER_IN_USE_HERE',
+    // A server picked for deletion is used by a relay on this phone.
+    'E_ON_THIS_PHONE',
+    // Start fresh on a relay that holds more than its server (a
+    // reserved address, an add-on, a left or kept address).
+    'E_HAS_EXTRAS',
+    // What the person saw is no longer so: read the list again.
+    'E_STALE',
+    // Another change is running (a relay lock, another server delete).
+    'E_BUSY',
+    // Delete or rebuild refused by the helper: the server now runs
+    // ANOTHER relay, which took it over (daal-uses). Nothing deleted.
+    'E_SERVER_REUSED',
+    // This hosting company cannot do this from the Servers page.
+    'E_UNSUPPORTED',
 ];
 
 /** The server id carried by an `E_SERVER_EXISTS: <id> ...` rejection,
@@ -889,16 +915,6 @@ export interface ServerTypeOption {
     currency?: string;
 }
 
-export interface ExistingServer {
-    id: string;
-    name: string;
-    status: string;
-    server_type: string;
-    region: string;
-    public_ip: string;
-    public_ipv6: string;
-}
-
 export interface SubkeyRow {
     subkey_id: number;
     operator_id: number;
@@ -1140,6 +1156,11 @@ export interface DestroyReport {
      *  absent when there is none. Details only. */
     other_server_id?: string;
     other_server_name?: string;
+    /** Why the server was kept: 'reused' when another relay took it over
+     *  ("use a server I already own"). It is that relay's now and no
+     *  longer bills for this one; never "delete it at your hosting
+     *  company". "" or absent otherwise. */
+    server_kept_reason?: string;
     /** V019: what became of each add-on (standby address, Cloudflare,
      *  Google channel). One with `keeps_relay` kept the relay, as an
      *  address that still bills does. Absent from an older shell. */
@@ -1364,22 +1385,6 @@ export interface HostingAccountState {
 /** Per hosting company id ("hetzner", …). */
 export type HostingAccountStatus = Record<string, HostingAccountState>;
 
-export interface AccountCheckAccount {
-    account_key: string;
-    provider: string;
-    relay_ids: number[];
-    /** server list could be read; false ⇒ nothing deletable */
-    complete: boolean;
-    error_code: '' | 'offline' | 'token_rejected' | 'unsupported_provider' | 'custody_locked' | 'failed';
-    items: AccountItem[];
-    details: string[];
-}
-
-export interface AccountCheck {
-    accounts: AccountCheckAccount[];
-    checked_at_unix: number;
-}
-
 export type AccountCleanupCode =
     | 'deleted'
     | 'released'
@@ -1395,6 +1400,178 @@ export type AccountCleanupCode =
 export interface AccountCleanupReport {
     outcomes: (ResourceRef & { name: string; deleted: boolean; code: AccountCleanupCode })[];
     details: string[];
+}
+
+// ---- Server visibility (daal_wizard::servers) ----
+
+/** Where a server on the hosting account stands against this phone
+ *  (servers.rs `classify`, spec §3.2). */
+export type ServerPlace =
+    | 'this_setup'
+    | 'here'
+    | 'here_setup'
+    | 'here_spare'
+    | 'spare'
+    | 'deleting'
+    | 'daal_elsewhere'
+    | 'not_daal'
+    | 'unknown';
+
+/** cli_bridge::PricePartsRow: monthly cents per part; null = unknown. */
+export interface PriceParts {
+    server: number | null;
+    primary_ipv4: number | null;
+    backups: number | null;
+    volumes: number | null;
+    floating_ips: number | null;
+}
+
+/** servers::ServerRow. `can_delete` and `can_pick` are the shell's
+ *  verdict; a screen never widens them. */
+export interface ServerRow {
+    id: string;
+    name: string;
+    status: string;
+    server_type: string;
+    location: string;
+    public_ip: string;
+    public_ipv6: string;
+    created_unix: number;
+    place: ServerPlace;
+    relay_id: number | null;
+    /** The relay's nickname, or "" (the screen supplies a fallback). */
+    relay_name: string;
+    match_by: '' | 'id' | 'journal' | 'address' | 'relay';
+    monthly_cents: number | null;
+    /** What deleting it stops billing; null = unknown. */
+    saves_cents: number | null;
+    price_known: boolean;
+    price_parts: PriceParts;
+    delete_protected: boolean;
+    can_delete: boolean;
+    can_pick: boolean;
+    /** Only for `here`: '' (Start fresh allowed) | why not. */
+    fresh_blocked: '' | 'address' | 'extras' | 'status';
+    floating_ip_ids: string[];
+    volume_ids: string[];
+    /** Deleting it would leave its primary IPv4 billing. */
+    primary_ip_left_risk: boolean;
+}
+
+/** servers::LeftoverRow: something on the account that costs money and
+ *  is not a server (an address, a disk). */
+export interface LeftoverRow {
+    kind: string;
+    id: string;
+    name: string;
+    location: string;
+    address: string;
+    size_gb: number;
+    created_unix: number;
+    place: 'here' | 'daal_elsewhere' | 'not_daal';
+    /** A relay's standby address: already in that relay's cost. */
+    addon: boolean;
+    monthly_cents: number | null;
+    price_known: boolean;
+    /** Only a Daal-proven orphan floating IP (through accountCleanup). */
+    can_delete: boolean;
+    /** The ResourceRef kind to hand accountCleanup when can_delete. */
+    item_kind: string;
+}
+
+/** servers::Totals, per account. */
+export interface ServerTotals {
+    currency: string;
+    all_cents: number;
+    all_unknown: number;
+    not_here_cents: number;
+    not_here_count: number;
+    not_here_unknown: number;
+}
+
+/** servers::ServersAccount: one hosting account (one key, or several
+ *  keys that open the same account). */
+export interface ServersAccount {
+    account_key: string;
+    /** Which key read this account; a delete sends it back. Optional:
+     *  absent from an older shell (its delete then answers E_STALE). */
+    key_id?: string;
+    provider: string;
+    source: 'accounts_page' | 'relay';
+    relay_ids: number[];
+    error_code: '' | 'offline' | 'token_rejected' | 'cannot_list' | 'deploy_too_old' | 'failed';
+    /** Raw reason, Details only. */
+    error_detail: string;
+    /** The server list was read in full and nothing failed. */
+    complete: boolean;
+    /** False: an old helper (no prices, nothing deletable). */
+    servers_listed: boolean;
+    leftovers_complete: boolean;
+    pricing_complete: boolean;
+    currency: string;
+    /** A setup or a relay change is running: nothing is deletable. */
+    busy: boolean;
+    servers: ServerRow[];
+    leftovers: LeftoverRow[];
+    /** Daal's free leftovers (one-shot keys, firewalls). */
+    free_leftovers: AccountItem[];
+    totals: ServerTotals;
+    /** Raw notes, Details only. */
+    details: string[];
+}
+
+/** servers::ServersOverview (`wizard_servers_overview`). */
+export interface ServersOverview {
+    accounts: ServersAccount[];
+    checked_at_unix: number;
+    /** The set of servers not on this phone; "" when any account was
+     *  not read in full (nothing may then feed the reminder). */
+    not_here_sig: string;
+}
+
+/** servers::ExistingServers (`wizard_list_existing_servers`). */
+export interface ExistingServers {
+    /** The hosting company can build a relay on a server it has. */
+    reuse_supported: boolean;
+    complete: boolean;
+    /** The prices' currency ('EUR' | 'USD'); absent from an older shell. */
+    currency?: string;
+    servers: ServerRow[];
+}
+
+export type ServerDeleteCode =
+    | 'deleted'
+    | 'already_gone'
+    | 'kept_changed'
+    | 'kept_claimed'
+    | 'kept_protected'
+    | 'kept_list_unreadable'
+    | 'delete_failed';
+
+/** servers::ServerDeleteReport (`wizard_server_delete`). */
+export interface ServerDeleteReport {
+    code: ServerDeleteCode;
+    /** What else went with it (firewall, keys), for Details. */
+    swept: (ResourceRef & { name: string; deleted: boolean; code: AccountCleanupCode })[];
+    /** The id of a primary IPv4 that stays and bills, if any. */
+    primary_ip_left: string | null;
+    warnings: string[];
+}
+
+export interface CurrencyCents {
+    currency: string;
+    cents: number;
+}
+
+/** servers::ServersReminder (`wizard_servers_reminder`). */
+export interface ServersReminder {
+    show: boolean;
+    count: number;
+    totals: CurrencyCents[];
+    /** Servers whose price is unknown: then only the count is shown. */
+    unknown: number;
+    sig: string;
+    checked_at_unix: number;
 }
 
 // ---- D2: renew everyone's files ----
@@ -1694,8 +1871,10 @@ export const Wizard = {
     hostingAccountDisconnect: (provider: string) =>
         invoke<void>('wizard_hosting_account_disconnect', { provider }),
 
+    /** Every server on the draft relay's hosting account, each with its
+     *  place. Rejects when the account cannot be read (never `[]`). */
     listExistingServers: (operator_id: number) =>
-        invoke<ExistingServer[]>('wizard_list_existing_servers', {
+        invoke<ExistingServers>('wizard_list_existing_servers', {
             operatorId: operator_id,
         }),
 
@@ -1794,10 +1973,13 @@ export const Wizard = {
         }),
 
     /** Streams progress on the `wizard-provision-event` channel. */
-    provisionRun: (operator_id: number, existing_server_id?: string) =>
+    /** `take_over_from`: "Start fresh" on relay X's server; X is
+     *  forgotten at Build, after every check passes (spec §5.4). */
+    provisionRun: (operator_id: number, existing_server_id?: string, take_over_from?: number | null) =>
         invoke<void>('wizard_provision_run', {
             operatorId: operator_id,
             existingServerId: existing_server_id ?? null,
+            takeOverFrom: take_over_from ?? null,
         }),
 
     /** Streams progress on the `wizard://sign-event` channel. */
@@ -2190,14 +2372,43 @@ export const Wizard = {
      *  relay row, so setup can start again without the token. */
     setupRemoveServer: (operator_id: number) =>
         invoke<DestroyReport>('wizard_setup_remove_server', { operatorId: operator_id }),
-    /** D1. "Is anything of Daal's still running in my account?" */
-    accountCheck: () => invoke<AccountCheck>('wizard_account_check'),
-    /** D1. Delete the chosen Daal-labelled leftovers in one account. */
+    /** D1. Delete the chosen free leftovers (keys, firewalls, proven
+     *  orphan addresses) in one account. Never a server. */
     accountCleanup: (account_key: string, items: ResourceRef[]) =>
         invoke<AccountCleanupReport>('wizard_account_cleanup', {
             accountKey: account_key,
             items,
         }),
+    /** Server visibility, read-only: every server on every hosting
+     *  account this phone holds a key for, placed against its relays. */
+    serversOverview: () => invoke<ServersOverview>('wizard_servers_overview'),
+    /** DESTRUCTIVE: delete one server no relay on this phone uses, if it
+     *  is still the one the person saw (the shell checks again). */
+    serverDelete: (
+        account_key: string,
+        key_id: string,
+        server_id: string,
+        expect_name: string,
+        expect_created_unix: number,
+        expect_ipv4: string | null,
+    ) =>
+        invoke<ServerDeleteReport>('wizard_server_delete', {
+            accountKey: account_key,
+            keyId: key_id,
+            serverId: server_id,
+            expectName: expect_name,
+            expectCreatedUnix: expect_created_unix,
+            expectIpv4: expect_ipv4 ?? '',
+        }),
+    /** "Rebuild <relay>" from the wizard: drop the draft relay when
+     *  nothing at the hosting company is its. True when it is gone. */
+    discardEmptyDraft: (operator_id: number) =>
+        invoke<boolean>('wizard_discard_empty_draft', { operatorId: operator_id }),
+    /** The "N servers not on this phone" line; read at most once a day
+     *  unless `force`. */
+    serversReminder: (force: boolean) => invoke<ServersReminder>('wizard_servers_reminder', { force }),
+    /** The Servers page showed this set: the reminder hides until it changes. */
+    serversReminderSeen: (sig: string) => invoke<void>('wizard_servers_reminder_seen', { sig }),
     /** D2. Re-create every non-revoked person on the relay's current
      *  server and rewrite their files. Safe to press twice. Progress on
      *  `wizard://renew-event` (see `onRenewEvent`). */

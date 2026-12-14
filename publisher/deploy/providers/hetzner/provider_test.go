@@ -80,6 +80,30 @@ type fakeClient struct {
 	// its id WITH an error, as the live client does when set_rules
 	// landed and the read-back failed.
 	ephemeralLandsThenFails bool
+
+	// The account's server list (account-audit --with-servers).
+	// serverListCalls proves the audit and the list share ONE read.
+	serverListCalls   int
+	primaryIPs        []PrimaryIPInfo
+	volumes           []VolumeInfo
+	pricing           *AccountPricing
+	failPrimaryIPList error
+	failVolumeList    error
+	failPricing       error
+
+	// account-delete-server: how many of each destructive call ran,
+	// and a hook that makes ServerByID answer differently from the
+	// list (the server changed between the snapshot and the re-read).
+	serverDeleteCalls     int
+	fwDeleteForSrvCalls   int
+	sshKeyDeleteCalls     int
+	floatingIPDeleteCalls int
+	serverByIDHook        func(id string) (*ServerInfo, error)
+
+	// ServerSetLabels (the daal-uses stamp): every call, and a failure.
+	setLabelsCalls      []map[string]string
+	failServerSetLabels error
+	serverRebuildCalls  int
 }
 
 // fakeSSHKey mirrors what Hetzner stores for an SSH key. Name is
@@ -150,6 +174,9 @@ func (f *fakeClient) ServerCreate(ctx context.Context, opts ServerCreateOpts) (*
 func (f *fakeClient) ServerByID(ctx context.Context, id string) (*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.serverByIDHook != nil {
+		return f.serverByIDHook(id)
+	}
 	if s, ok := f.servers[id]; ok {
 		return s, nil
 	}
@@ -170,9 +197,29 @@ func (f *fakeClient) ServerByName(ctx context.Context, name string) (*ServerInfo
 	return nil, errServerNotFound
 }
 
+func (f *fakeClient) ServerSetLabels(_ context.Context, id string, labels map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := map[string]string{}
+	for k, v := range labels {
+		cp[k] = v
+	}
+	f.setLabelsCalls = append(f.setLabelsCalls, cp)
+	if f.failServerSetLabels != nil {
+		return f.failServerSetLabels
+	}
+	s, ok := f.servers[id]
+	if !ok {
+		return errServerNotFound
+	}
+	s.Labels = cp
+	return nil
+}
+
 func (f *fakeClient) ServerRebuild(ctx context.Context, id string, image string, userData string) (*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverRebuildCalls++
 	s, ok := f.servers[id]
 	if !ok {
 		return nil, errServerNotFound
@@ -185,6 +232,7 @@ func (f *fakeClient) ServerRebuild(ctx context.Context, id string, image string,
 func (f *fakeClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverListCalls++
 	if f.failServerList != nil {
 		return nil, f.failServerList
 	}
@@ -198,6 +246,7 @@ func (f *fakeClient) ServerList(ctx context.Context) ([]*ServerInfo, error) {
 func (f *fakeClient) ServerDelete(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.serverDeleteCalls++
 	if f.failServerDelete != nil {
 		return f.failServerDelete
 	}
@@ -233,6 +282,7 @@ func (f *fakeClient) SSHKeyCreate(ctx context.Context, name string, publicKey []
 func (f *fakeClient) SSHKeyDelete(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sshKeyDeleteCalls++
 	if f.failSSHKeyDelete != nil {
 		return f.failSSHKeyDelete
 	}
@@ -326,6 +376,7 @@ func (f *fakeClient) FloatingIPCreate(_ context.Context, opts FloatingIPCreateOp
 func (f *fakeClient) FloatingIPDelete(_ context.Context, fipID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.floatingIPDeleteCalls++
 	if f.failFloatingIPDelete != nil {
 		return f.failFloatingIPDelete
 	}
@@ -428,6 +479,7 @@ func (f *fakeClient) FirewallEnsureForServer(_ context.Context, serverID string,
 func (f *fakeClient) FirewallDeleteForServer(_ context.Context, serverID string) (FirewallTeardownResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.fwDeleteForSrvCalls++
 	var res FirewallTeardownResult
 	if f.failFirewallDelete != nil {
 		return res, f.failFirewallDelete
@@ -1682,4 +1734,34 @@ func TestProvision_FirewallAttachGivesUpAndSaysSo(t *testing.T) {
 	if !said {
 		t.Error("a relay left without its firewall was not reported")
 	}
+}
+
+func (f *fakeClient) PrimaryIPList(_ context.Context) ([]PrimaryIPInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failPrimaryIPList != nil {
+		return nil, f.failPrimaryIPList
+	}
+	return append([]PrimaryIPInfo(nil), f.primaryIPs...), nil
+}
+
+func (f *fakeClient) VolumeList(_ context.Context) ([]VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failVolumeList != nil {
+		return nil, f.failVolumeList
+	}
+	return append([]VolumeInfo(nil), f.volumes...), nil
+}
+
+func (f *fakeClient) AccountPricing(_ context.Context) (*AccountPricing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failPricing != nil {
+		return nil, f.failPricing
+	}
+	if f.pricing == nil {
+		return nil, errors.New("fake: no price list seeded")
+	}
+	return f.pricing, nil
 }
