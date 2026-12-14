@@ -351,6 +351,7 @@ func Init(stateDir, logLevel string) error {
 	}
 	core.pm.SetNow(nowUTC)
 	core.adapter.OnRouteRebound = core.routeRebound
+	core.adapter.OnRouteRefreshed = core.routeRefreshed
 	core.adapter.OnRoutesRemoved = core.routesRemoved
 	// A pack's mirror document is stored only when it is signed by the
 	// file's own signer (core/trust SaveImport): verified here, against
@@ -986,8 +987,12 @@ func ApplyCooldown(routeID string, seconds int) error {
 		return err
 	}
 	c.pm.Attempt(routeID, row.TransportFamily)
-	c.pm.Failed(routeID, row.TransportFamily, diagnostics.Unknown)
-	_ = seconds // honored by Failed via the V0.3 mapping; explicit override deferred to V2
+	// A cooldown the host asked for, not a classified failure: Failed
+	// would start none for `unknown` (no automatic action), so the path
+	// manager is told to cool the route down outright. The duration is
+	// `unknown`'s 5 minutes, as it always was.
+	c.pm.ApplyCooldown(routeID, row.TransportFamily, diagnostics.Unknown, 0)
+	_ = seconds // explicit override deferred to V2
 	return nil
 }
 

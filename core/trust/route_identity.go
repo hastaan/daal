@@ -1,9 +1,11 @@
 package trust
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -150,4 +152,25 @@ func savedIdentity(r importer.RouteInput, heldProfile []byte) routeID {
 		profile = heldProfile
 	}
 	return routeIdentity(packID, r.Endpoint, profile)
+}
+
+// profileChanged: does the profile a file brings differ from the one the
+// device holds for the route? Compared as JSON values, so a reordered or
+// reformatted profile of the same outbound is not a change. A file that
+// brings no profile keeps the held one (SaveImport), and nothing held is
+// nothing to compare with: both are "no change". An unreadable side is
+// compared byte for byte.
+//
+// What it is for: a route on the same server (otherServer false) whose
+// credentials changed — the publisher revoked the old ones on the relay
+// and sent a new file. Its failures were the OLD credentials'.
+func profileChanged(held, incoming []byte) bool {
+	if len(held) == 0 || len(incoming) == 0 {
+		return false
+	}
+	var a, b any
+	if json.Unmarshal(held, &a) != nil || json.Unmarshal(incoming, &b) != nil {
+		return !bytes.Equal(held, incoming)
+	}
+	return !reflect.DeepEqual(a, b)
 }

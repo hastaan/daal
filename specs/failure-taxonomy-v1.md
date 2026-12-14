@@ -55,6 +55,13 @@ Every failure surfaced in diagnostics, every cooldown trigger, every "Why this r
 ## Critical Rules
 
 - `auth_failed` must never trigger censorship cooldown.
+- Which categories cool a route down is decided in ONE place,
+  `diagnostics.IsCensorshipClass`; the path manager has no list of its
+  own (it had, and `unknown` and `origin_unhealthy` drifted out of it and
+  rested routes for 5 minutes). `unknown` — "no automatic action" — never
+  cools a route or its family down. A cooldown asked for explicitly
+  (`engine_apply_cooldown`) is not a classified failure and is not
+  subject to this rule.
 - Categories are not free-form strings; code must reference these constants.
 - Adding a category requires a spec revision and either a fixture under
   `test-rigs/censor-lab/fixtures/failures/<category>/` or a worldbox

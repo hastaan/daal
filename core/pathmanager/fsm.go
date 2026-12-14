@@ -375,18 +375,22 @@ func (m *Manager) EndAttempt(routeID, reason string) {
 func (m *Manager) failed(routeID, family string, cat diagnostics.Category, countFamily bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := m.now()
-	switch cat {
-	case diagnostics.AuthFailed, diagnostics.RouteExpired, diagnostics.PublisherRevoked,
-		diagnostics.PublisherKeyChanged, diagnostics.BundleSignatureInvalid,
-		diagnostics.BundleCorrupted, diagnostics.NetworkOffline,
-		// Revisions 2 and 3: a path that is only slow, and a relay
-		// that answers but reaches nothing, are not things a cooldown
-		// of this ROUTE (or, three times, of its whole family) helps.
-		diagnostics.PathTooSlow, diagnostics.RelayNoEgress:
-		// Non-cooldown classes per V0.3. Surface the failure via
-		// routeHealth (no cooldown, but the reason is recorded so
-		// the desktop can render an "auth failed" badge).
+	if !diagnostics.IsCensorshipClass(cat) {
+		// ONE rule decides which failures cool a route down: the
+		// taxonomy's (diagnostics.IsCensorshipClass). This used to be
+		// a list of its own, and it drifted: `unknown` (the taxonomy:
+		// "no automatic action") and `origin_unhealthy` fell through to
+		// a 5-minute cooldown. A VLESS credential the relay revoked
+		// fails as carry + closed, which is `unknown` — so the person
+		// whose helper had just sent a new file found every route
+		// "cooling down" for minutes (seen on a phone, 2026-12-14).
+		//
+		// Not censorship-class: credentials refused, a path that is
+		// only slow, a relay that answers but reaches nothing, a
+		// failure nobody can name, … A cooldown of this ROUTE (or,
+		// three times, of its whole family) helps none of them.
+		// Surface the failure via routeHealth (no cooldown, but the
+		// reason is recorded so the desktop can render a badge).
 		m.state = StateFailed
 		m.lastReason = string(cat) + " — no automatic cooldown"
 		h := m.routeHealth[routeID]
@@ -397,8 +401,28 @@ func (m *Manager) failed(routeID, family string, cat diagnostics.Category, count
 		m.routeHealth[routeID] = h
 		return
 	}
+	m.coolLocked(routeID, family, cat, perRouteCooldown(cat), countFamily)
+}
 
-	dur := perRouteCooldown(cat)
+// ApplyCooldown cools routeID down for dur whatever the reason, and
+// records cat as that reason. For a cooldown somebody ASKED for
+// (engine_apply_cooldown: the desktop's "rest this route"), which is not
+// a classified failure and so is not subject to the no-cooldown rule
+// Failed applies. The family is charged as Failed charges it for cat.
+// dur <= 0 takes the category's own duration (perRouteCooldown).
+func (m *Manager) ApplyCooldown(routeID, family string, cat diagnostics.Category, dur time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if dur <= 0 {
+		dur = perRouteCooldown(cat)
+	}
+	m.coolLocked(routeID, family, cat, dur, true)
+}
+
+// coolLocked starts routeID's cooldown of dur for cat and charges its
+// family. Called with m.mu held.
+func (m *Manager) coolLocked(routeID, family string, cat diagnostics.Category, dur time.Duration, countFamily bool) {
+	now := m.now()
 	m.routeCooldown[routeID] = now.Add(dur)
 
 	// === Hybrid family-cooldown trigger (Phase 2B) ===

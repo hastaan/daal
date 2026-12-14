@@ -46,6 +46,18 @@ type StoreAdapter struct {
 	// its row is saved.
 	OnRouteRebound func(routeID string)
 
+	// OnRouteRefreshed, when set, is called after SaveImport has saved
+	// a route this device already held, on the SAME server, with a
+	// profile that differs from the one it held (new credentials, most
+	// often: the publisher revoked the old ones on the relay and sent a
+	// new file; route_identity.go profileChanged). The route's history
+	// is about the same server and stays; what the engine charged the
+	// old profile with — the path manager's cooldown, a failed connect's
+	// verdict — goes (core/abi routeRefreshed), so the next connect
+	// tries the new one at once. Called without any lock of the store's,
+	// once per such route, after every route of the file is saved.
+	OnRouteRefreshed func(routeID, family string)
+
 	// VerifyMirrors, when set, returns the fingerprint of the publisher
 	// whose signature on raw (a pack's trust/freshness-mirrors.json)
 	// verifies for pack now, among those ok accepts; "" when none does.
@@ -311,17 +323,23 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 	// read before anything of the route is overwritten, reset as soon as
 	// its row is.
 	reboundSet := map[string]bool{}
+	// A route on the same server whose profile changed (new credentials):
+	// its history stays, its charges go (OnRouteRefreshed).
+	var refreshed []importer.RouteInput
 	for _, r := range routes {
 		held, err := a.heldIdentity(r.RouteID)
 		if err != nil || !held.ok {
 			continue
 		}
-		var heldProfile []byte
+		heldProfile, _ := a.S.GetSecret("route:" + r.RouteID)
+		var keep []byte
 		if len(r.Profile) == 0 {
-			heldProfile, _ = a.S.GetSecret("route:" + r.RouteID)
+			keep = heldProfile
 		}
-		if held.otherServer(savedIdentity(r, heldProfile)) {
+		if held.otherServer(savedIdentity(r, keep)) {
 			reboundSet[r.RouteID] = true
+		} else if profileChanged(heldProfile, r.Profile) {
+			refreshed = append(refreshed, r)
 		}
 	}
 	// One pack's mirror set is denormalised onto every one of its
@@ -470,6 +488,11 @@ func (a *StoreAdapter) SaveImport(p importer.PublisherInput, routes []importer.R
 			_ = a.S.DeleteSecret(bundle.UpdateSecretStoreKey(r.RouteID))
 			_ = a.S.DeleteSecret(bundle.UpdateCarriersStoreKey(r.RouteID))
 			_ = a.S.DeleteSecret(bundle.FieldTestMemberStoreKey(r.RouteID))
+		}
+	}
+	if a.OnRouteRefreshed != nil {
+		for _, r := range refreshed {
+			a.OnRouteRefreshed(r.RouteID, r.TransportFamily)
 		}
 	}
 	a.replaceCard(p)
