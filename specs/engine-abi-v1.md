@@ -507,11 +507,18 @@ A route is connected only once it has carried one real round trip
   relay is another server, and resets the route's history instead), with
   a profile that differs from the one held (new credentials, most often)
   keeps the route's history and takes back what the old profile was
-  charged with: the route's cooldown, a family cooldown its own failure
-  started, a `connect_refused: "cooldown"` for it, a failed `auto`
-  verdict, and a failed connect of that route (which ends at the next
-  read, as an expired cooldown's does). The same file opened again, or a
-  file with no profile for the route, changes none of it.
+  charged with: the route's cooldown (in memory and the stored one), the
+  family cooldown on the active network whose latest step this route's
+  own family-class failure set (a step another route earned, a step on
+  another network or a three-failure trip stays), a
+  `connect_refused: "cooldown"` for it, a failed `auto` verdict, and a
+  failed connect of that route (which ends at the next read, as an
+  expired cooldown's does). An attempt that was already dialling the old
+  profile when the file was saved, and the instance still running on it,
+  charge the route nothing when they fail (no cooldown, no family step;
+  the failure is recorded, and logged `stale_profile=true`). The same
+  file opened again, or a file with no profile for the route, changes
+  none of it.
 - `engine_clear_route` erases only what it stops. When it finds an
   instance running or a check in flight (`verifying`, `ok`, `degraded`,
   or `failed` with `route_running: true`) it stops it and resets

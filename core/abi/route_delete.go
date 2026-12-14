@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"daal/core/engine"
-	"daal/core/pathmanager"
 )
 
 // RouteDelete is engine_route_delete: hard-remove a single imported route
@@ -99,25 +98,24 @@ func (c *Core) routeRebound(routeID string) {
 // The route's history is about the same server and stays (its grade,
 // this network's memory, its failure row). What the engine charged the
 // OLD profile with goes, as for the routes of a pack the walk for a new
-// address applied (relaypack_recover.go): the route's cooldown, a family
-// cooldown its failure started (connect_pinned.go takes one back the
-// same way), and the verdict a failed connect left on show — so the next
-// connect tries the new profile at once.
+// address applied (relaypack_recover.go): the route's cooldown (in
+// memory and on its row), the family cooldown its own failure set on
+// this network if that is still the family's latest step (connect_pinned.go
+// takes one back the same way), and the verdict a failed connect left
+// on show — so the next connect tries the new profile at once. An
+// attempt already dialling the old profile is charged nothing when it
+// fails (profile_gen.go).
 //
 // Takes no Core lock — an import may run under it. The failed connect's
 // own record (route_check "failed") is not cleared here: it is marked so
 // that the next read clears it (expireFailedConnect), which holds the
 // Core lock while it does.
 func (c *Core) routeRefreshed(routeID, family string) {
-	familyCharged := false
-	for _, h := range c.pm.RouteHealth() {
-		if h.RouteID == routeID && h.InCooldown && pathmanager.IsFamilyClass(h.CooldownReason) {
-			familyCharged = true
-		}
-	}
+	c.profiles.bump(routeID)
 	c.pm.Forgive(routeID)
-	if familyCharged {
-		c.pm.ForgiveFamily(family)
+	familyForgiven := c.pm.ForgiveFamilyChargedBy(routeID, family)
+	if c.store != nil {
+		_ = c.store.ClearCooldown(routeID)
 	}
 	c.check.mu.Lock()
 	if c.check.state == RouteCheckFailed && !c.check.running && c.check.failedRoute == routeID {
@@ -136,5 +134,5 @@ func (c *Core) routeRefreshed(routeID, family string) {
 	// failed") was about the old profile.
 	c.auto.expireFailed()
 	engine.LogInfo(fmt.Sprintf("route refreshed route=%s reason=new_profile family_forgiven=%t",
-		engine.LogID(routeID), familyCharged))
+		engine.LogID(routeID), familyForgiven))
 }

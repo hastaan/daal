@@ -258,6 +258,12 @@ type Core struct {
 	explainMu      sync.Mutex
 	explainWritten [3]string
 	explainSaved   bool
+
+	// profiles: which profile of each route an attempt dialled, so a
+	// failure of a profile an import has since replaced charges nothing
+	// (profile_gen.go). Its own lock: an import touches it without
+	// Core.mu.
+	profiles profileGens
 }
 
 // activeRouteSnap is one consistent (route, family) pair.
@@ -698,6 +704,7 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 	// through prepareRouteOpts, which keeps the reason (as a closed
 	// code) for the diagnostics blob: on Android the returned error
 	// reaches nobody.
+	gen := c.profiles.current(routeID)
 	row, body, err := c.prepareAttemptLocked(routeID, &o)
 	if err != nil {
 		code := ConnectRefusedOther
@@ -734,6 +741,7 @@ func (c *Core) connectRouteLocked(routeID string, o connectOpts) connectOutcome 
 		engine.LogInfo(fmt.Sprintf("route switch from=%s to=%s family=%s", engine.LogID(prev), engine.LogID(routeID), engine.LogID(family)))
 	}
 	c.pm.Attempt(routeID, family)
+	c.profiles.dialled(routeID, gen)
 	started := time.Now()
 	if err := c.driver.Start(context.Background(), body); err != nil {
 		// Start failed: there is no instance. Classified from the error

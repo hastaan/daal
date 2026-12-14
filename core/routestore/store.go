@@ -1007,6 +1007,19 @@ WHERE route_id = ?`, HourBucket(now), category, maxConsecutiveFailures, cd, rout
 	return err
 }
 
+// ClearCooldown clears routeID's stored cooldown and nothing else: the
+// failure hour, category and count stay. For a route whose profile an
+// import replaced on the same server (core/abi routeRefreshed): the
+// cooldown was the old profile's, while the record of what happened
+// stays the route's. A route that is absent is a no-op.
+func (s *Store) ClearCooldown(routeID string) error {
+	if routeID == "" {
+		return errors.New("routestore: empty routeID")
+	}
+	_, err := s.db.Exec(`UPDATE routes SET cooldown_until = NULL WHERE route_id = ?`, routeID)
+	return err
+}
+
 // ResetRouteHistory clears everything routeID's row says about how the
 // route did: the success, failure and degraded hours and category, the
 // failure count, the cooldown, and the rendezvous channel that last won

@@ -111,6 +111,13 @@ type Manager struct {
 	// message. Keyed identically to familyEscalation.
 	familyLastReason map[string]diagnostics.Category
 
+	// familyChargedBy names the route whose family-class failure set
+	// the family's current cooldown (the latest step). Keyed
+	// identically to familyCooldown. For ForgiveFamilyChargedBy: a
+	// charge is taken back only by the route that made it, on the
+	// network it was made on.
+	familyChargedBy map[string]string
+
 	// activeNetwork is the V2.4 hashed network ID the manager is
 	// currently bound to. Empty string == sentinel "unset" / "global"
 	// for back-compat with pre-2C callers.
@@ -129,6 +136,7 @@ func New() *Manager {
 		routeHealth:      map[string]RouteHealth{},
 		familyEscalation: map[string]int{},
 		familyLastReason: map[string]diagnostics.Category{},
+		familyChargedBy:  map[string]string{},
 	}
 }
 
@@ -346,8 +354,31 @@ func (m *Manager) Forgive(routeID string) {
 func (m *Manager) ForgiveFamily(family string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.forgiveFamilyLocked(familyEscKey(family, m.activeNetwork))
+}
+
+// ForgiveFamilyChargedBy is ForgiveFamily when, and only when, the
+// family's cooldown on the ACTIVE network is still running and its
+// latest step was set by routeID's own family-class failure. Reports
+// whether it forgave. For a route whose profile changed (abi
+// routeRefreshed: new credentials for the same server): the charge it
+// made goes, while a step another route earned — or one earned on
+// another network — stays.
+func (m *Manager) ForgiveFamilyChargedBy(routeID, family string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	key := familyEscKey(family, m.activeNetwork)
+	until, ok := m.familyCooldown[key]
+	if !ok || !m.now().Before(until) || m.familyChargedBy[key] != routeID {
+		return false
+	}
+	m.forgiveFamilyLocked(key)
+	return true
+}
+
+func (m *Manager) forgiveFamilyLocked(key string) {
 	delete(m.familyCooldown, key)
+	delete(m.familyChargedBy, key)
 	if m.familyEscalation[key] > 1 {
 		m.familyEscalation[key]--
 	} else {
@@ -391,17 +422,33 @@ func (m *Manager) failed(routeID, family string, cat diagnostics.Category, count
 		// three times, of its whole family) helps none of them.
 		// Surface the failure via routeHealth (no cooldown, but the
 		// reason is recorded so the desktop can render a badge).
-		m.state = StateFailed
-		m.lastReason = string(cat) + " — no automatic cooldown"
-		h := m.routeHealth[routeID]
-		h.RouteID = routeID
-		h.InCooldown = false
-		h.CooldownReason = cat
-		h.CooldownUntil = time.Time{}
-		m.routeHealth[routeID] = h
+		m.failedUncooledLocked(routeID, cat)
 		return
 	}
 	m.coolLocked(routeID, family, cat, perRouteCooldown(cat), countFamily)
+}
+
+// FailedUncharged records a failure of routeID with no cooldown and no
+// family count, whatever its category: the reason is kept in
+// RouteHealth, the FSM is Failed. For a failure of a profile the route
+// no longer has (abi: a body dialled before an import replaced the
+// route's profile, failing after it) — the route as it now is has not
+// been tried.
+func (m *Manager) FailedUncharged(routeID string, cat diagnostics.Category) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failedUncooledLocked(routeID, cat)
+}
+
+func (m *Manager) failedUncooledLocked(routeID string, cat diagnostics.Category) {
+	m.state = StateFailed
+	m.lastReason = string(cat) + " — no automatic cooldown"
+	h := m.routeHealth[routeID]
+	h.RouteID = routeID
+	h.InCooldown = false
+	h.CooldownReason = cat
+	h.CooldownUntil = time.Time{}
+	m.routeHealth[routeID] = h
 }
 
 // ApplyCooldown cools routeID down for dur whatever the reason, and
@@ -436,6 +483,7 @@ func (m *Manager) coolLocked(routeID, family string, cat diagnostics.Category, d
 		step := m.familyEscalation[famKey]
 		m.familyCooldown[famKey] = now.Add(FamilyCooldownStep(step))
 		m.familyLastReason[famKey] = cat
+		m.familyChargedBy[famKey] = routeID
 	} else if countFamily {
 		// Per-route class: track failures within the current hour
 		// bucket on this (family, network) and trip family cooldown
@@ -456,6 +504,8 @@ func (m *Manager) coolLocked(routeID, family string, cat diagnostics.Category, d
 			step := m.familyEscalation[famKey]
 			m.familyCooldown[famKey] = now.Add(FamilyCooldownStep(step))
 			m.familyLastReason[famKey] = cat
+			// Three failures, not one route's: nobody's to take back.
+			delete(m.familyChargedBy, famKey)
 		}
 	}
 

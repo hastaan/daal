@@ -1,6 +1,7 @@
 package abi
 
 import (
+	"context"
 	"io"
 	"testing"
 
@@ -123,6 +124,11 @@ func TestRouteRefreshed_NewCredentialsForgiveTheRouteAndTheNextConnectTriesIt(t 
 	if row.ConsecutiveFailures == 0 || row.LastFailureBucket == "" {
 		t.Fatalf("the same server's history was reset: %+v", row)
 	}
+	// The stored cooldown was the old credentials' too: after a restart
+	// the summaries read it, and would say the route rests.
+	if row.CooldownUntil != "" {
+		t.Fatalf("the row still says the route rests until %s", row.CooldownUntil)
+	}
 	if _, ok := c.routeMemory()["r1"]; !ok {
 		t.Fatal("this network forgot the same server")
 	}
@@ -150,6 +156,83 @@ func TestRouteRefreshed_TakesBackTheFamilyChargeOfTheRoute(t *testing.T) {
 	}
 	if ok, why := c.pm.CanAttempt("r9", "vless-reality"); !ok {
 		t.Fatalf("the family is still resting: %s", why)
+	}
+}
+
+// A family step another route earned is not the refreshed route's to
+// take back.
+func TestRouteRefreshed_LeavesAFamilyStepAnotherRouteEarned(t *testing.T) {
+	rig := newAutoRig(t, nil)
+	c := rig.c
+	importCred(t, c, "u-1")
+	c.pm.Attempt("r1", "vless-reality")
+	c.pm.Failed("r1", "vless-reality", diagnostics.TLSSNIOrCertBlockSuspected)
+	c.pm.Attempt("r2", "vless-reality")
+	c.pm.Failed("r2", "vless-reality", diagnostics.TLSSNIOrCertBlockSuspected)
+	lc := captureLog(t)
+	importCred(t, c, "u-2")
+	if ok, _ := c.pm.CanAttempt("r9", "vless-reality"); ok {
+		t.Fatal("r1's new credentials lifted the family step r2 earned")
+	}
+	if !lc.has("route refreshed route=r1 reason=new_profile family_forgiven=false") {
+		t.Fatalf("log: %v", lc.all())
+	}
+}
+
+// Review finding (2026-12-14): a new file opened WHILE an attempt dials
+// the old profile (Android's hold retry runs every few seconds). The old
+// profile's failure lands after the refresh forgave the route; it must
+// not rest the route with its new credentials. The next failure — of
+// the new profile — is charged as ever.
+func TestRouteRefreshed_AFailureOfTheOldProfileMidAttemptChargesNothing(t *testing.T) {
+	rig := newAutoRig(t, nil)
+	c := rig.c
+	importCred(t, c, "u-1")
+	rig.set("r1", func(context.Context) engine.ProofResult {
+		importCred(t, c, "u-2")
+		return answeredReset()
+	})
+	lc := captureLog(t)
+	res := rig.connectAuto()
+	if res.Connected || len(res.Tried) != 1 || res.Tried[0].Category != string(diagnostics.TCPReset) {
+		t.Fatalf("premise: the old profile fails with a reset: %+v", res)
+	}
+	if !lc.has("stale_profile=true") {
+		t.Fatalf("log: %v", lc.all())
+	}
+	if ok, why := c.pm.CanAttempt("r1", "vless-reality"); !ok {
+		t.Fatalf("the old profile's reset rested the new one: %s", why)
+	}
+	if row, _ := c.store.GetRoute("r1"); row.CooldownUntil != "" {
+		t.Fatalf("the row says the route rests until %s", row.CooldownUntil)
+	}
+
+	// The new profile fails the same way: now it is charged.
+	rig.fail("r1", answeredReset())
+	if again := rig.connectAuto(); again.Connected || len(again.Tried) != 1 {
+		t.Fatalf("the next connect did not try the new profile: %+v", again)
+	}
+	if ok, _ := c.pm.CanAttempt("r1", "vless-reality"); ok {
+		t.Fatal("a reset of the new profile rested nothing")
+	}
+}
+
+// The same with a pick by hand (SetRoute), whose failure is not a
+// candidate's.
+func TestRouteRefreshed_AFailureOfTheOldProfileOfAPickChargesNothing(t *testing.T) {
+	rig := newAutoRig(t, nil)
+	c := rig.c
+	importCred(t, c, "u-1")
+	rig.set("r1", func(context.Context) engine.ProofResult {
+		importCred(t, c, "u-2")
+		return answeredReset()
+	})
+	_ = SetRoute("r1")
+	if ok, why := c.pm.CanAttempt("r1", "vless-reality"); !ok {
+		t.Fatalf("the old profile's reset rested the new one: %s", why)
+	}
+	if blob := diagBlob(t); blob["route_check"] != RouteCheckNone {
+		t.Fatalf("the old profile's failed connect is still on show: %v", blob["route_check"])
 	}
 }
 
