@@ -167,8 +167,9 @@ func listedInstance(audit *provider.AccountAudit, inst *InstanceInfo, claims rec
 // listed (its marks).
 //
 // An address claims only for a record that names no instance id,
-// unless the instance may be the record's (ls.AddressMayClaim): Vultr
-// gives a destroyed instance's IPv4 to the next one anyone deploys.
+// unless the instance may be the record's (ls.AddressMayClaimFor):
+// Vultr gives a destroyed instance's IPv4 to the next one anyone
+// deploys, and an instance marked for another relay is that relay's.
 func instanceClaim(inst *InstanceInfo, ls *provider.ListedServer, claims recordClaims) *provider.ServerClaim {
 	if i, ok := claims.instanceIDIndex[inst.ID]; ok {
 		return &provider.ServerClaim{By: provider.ClaimByID, RecordIndex: i}
@@ -179,11 +180,7 @@ func instanceClaim(inst *InstanceInfo, ls *provider.ListedServer, claims recordC
 		}
 	}
 	if a := ipv4String(inst.MainIP); a != "" {
-		byAddress := claims.unnamedAddresses
-		if ls.AddressMayClaim() {
-			byAddress = claims.addresses
-		}
-		if i, ok := byAddress[a]; ok {
+		if i, ok := provider.AddressClaim(a, ls, claims.addresses, claims.unnamedAddresses, claims.addressRelays); ok {
 			return &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: i}
 		}
 	}

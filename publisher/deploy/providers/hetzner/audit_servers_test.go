@@ -483,27 +483,58 @@ func TestAuditServers_ARecycledAddressIsNoClaim(t *testing.T) {
 			t.Fatalf("claim = %+v", c)
 		}
 	})
-	for name, labels := range map[string]map[string]string{
-		"both ownership labels": ownedLabels(relayB()),
-		"a daal-uses label":     {labelUses: relayB()},
+	t.Run("a Daal-derived name of the record's relay at the address is still claimed", func(t *testing.T) {
+		f := newFake()
+		seedPricing(f)
+		s := plainAt(f, listCreated)
+		s.Name = relayA()
+		if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
+			t.Fatalf("claim = %+v", c)
+		}
+	})
+	// A Daal mark that names ANOTHER relay (one built from another
+	// device on the same account) is that relay's server, even at this
+	// record's old address: no claim.
+	for name, mark := range map[string]func(s *ServerInfo){
+		"both ownership labels": func(s *ServerInfo) { s.Labels = ownedLabels(relayB()) },
+		"a daal-uses label":     func(s *ServerInfo) { s.Labels = map[string]string{labelUses: relayB()} },
+		"a derived name":        func(s *ServerInfo) { s.Name = relayB() },
+		"labels for another relay, the record's derived name": func(s *ServerInfo) {
+			s.Name, s.Labels = relayA(), map[string]string{labelUses: relayB()}
+		},
 	} {
-		t.Run("a Daal-marked server at the address is still claimed: "+name, func(t *testing.T) {
+		t.Run("a server marked for another relay is not claimed by address: "+name, func(t *testing.T) {
 			f := newFake()
 			seedPricing(f)
-			s := plainAt(f, listCreated)
-			s.Labels = labels
+			mark(plainAt(f, listCreated))
+			if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; c != nil {
+				t.Fatalf("claim = %+v, want none", c)
+			}
+			// Kept on the account from before the server: still claimed.
+			f.primaryIPs[0].Created = listCreated.Add(-30 * 24 * time.Hour)
 			if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
+				t.Fatalf("kept: claim = %+v", c)
+			}
+		})
+		t.Run("any Daal mark claims for a record with no relay to compare: "+name, func(t *testing.T) {
+			f := newFake()
+			seedPricing(f)
+			mark(plainAt(f, listCreated))
+			r := rtftt("47")
+			r.PublisherPubKey = nil
+			if c := listed(t, auditWithServers(t, f, r), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
 				t.Fatalf("claim = %+v", c)
 			}
 		})
 	}
-	t.Run("a Daal-derived name at the address is still claimed", func(t *testing.T) {
+	t.Run("a public IPv4 with no primary-IP id counts as kept", func(t *testing.T) {
 		f := newFake()
 		seedPricing(f)
 		s := plainAt(f, listCreated)
-		s.Name = relayB()
-		if c := listed(t, auditWithServers(t, f, rtftt("47")), "61").Claim; !reflect.DeepEqual(c, addressClaim) {
-			t.Fatalf("claim = %+v", c)
+		s.PrimaryIPv4ID = ""
+		got := listed(t, auditWithServers(t, f, rtftt("47")), "61")
+		if !got.IPv4Kept || !reflect.DeepEqual(got.Claim, addressClaim) {
+			t.Fatalf("ipv4_kept = %v, claim = %+v", got.IPv4Kept, got.Claim)
 		}
 	})
 	t.Run("an address kept on the account from before the server is still claimed", func(t *testing.T) {

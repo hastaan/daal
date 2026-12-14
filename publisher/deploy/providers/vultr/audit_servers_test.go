@@ -212,6 +212,26 @@ func TestAuditServersVultr_ARecycledAddressIsNoClaim(t *testing.T) {
 	if c := vultrListed(t, a, "inst-9").Claim; c == nil || c.By != provider.ClaimByAddress {
 		t.Errorf("marked instance at the address: claim = %+v", c)
 	}
+	// A record with a relay: a derived label of ANOTHER relay (built
+	// from another device on the account) is that relay's, no claim; the
+	// record's own derived label is claimed.
+	withRelay := *named
+	withRelay.PublisherPubKey, withRelay.Region = []byte("AAAAAAAAAAAAAAAA"), testRegion
+	for label, want := range map[string]bool{
+		derivedInstanceLabel([]byte("BBBBBBBBBBBBBBBB"), testRegion): false,
+		derivedInstanceLabel(withRelay.PublisherPubKey, testRegion):  true,
+	} {
+		f.mu.Lock()
+		f.instances["inst-9"].Label = label
+		f.mu.Unlock()
+		a, err = p.AuditAccountWithServers(context.Background(), []*provider.OperatorRecord{&withRelay})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := vultrListed(t, a, "inst-9").Claim; (c != nil && c.By == provider.ClaimByAddress) != want {
+			t.Errorf("label %s at the address: claim = %+v, want claimed = %v", label, c, want)
+		}
+	}
 	// A main IP that is a reserved IP was kept on the account: claimed.
 	f.mu.Lock()
 	f.instances["inst-9"].Label = "web-9"

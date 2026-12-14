@@ -220,6 +220,9 @@ type recordClaims struct {
 	serverIDIndex    map[string]int
 	addresses        map[string]int
 	unnamedAddresses map[string]int
+	// addressRelays is the derived relay name of the record addresses
+	// holds for an address ("" when that record has none).
+	addressRelays map[string]string
 }
 
 func claimsFrom(records []*provider.OperatorRecord) recordClaims {
@@ -231,6 +234,7 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 		serverIDIndex:    map[string]int{},
 		addresses:        map[string]int{},
 		unnamedAddresses: map[string]int{},
+		addressRelays:    map[string]string{},
 	}
 	for i, rec := range records {
 		if rec == nil {
@@ -253,6 +257,7 @@ func claimsFrom(records []*provider.OperatorRecord) recordClaims {
 			if a := ipv4String(ip); a != "" {
 				if _, seen := c.addresses[a]; !seen {
 					c.addresses[a] = i
+					c.addressRelays[a] = relay
 				}
 				if _, seen := c.unnamedAddresses[a]; !seen && rec.ServerID == "" {
 					c.unnamedAddresses[a] = i

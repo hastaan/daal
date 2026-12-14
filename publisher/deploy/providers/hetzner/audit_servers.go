@@ -172,8 +172,9 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 		primaryKnown = true
 		ls.IPv4Kept = addressOlderThanServer(pip.Created, s.Created)
 	}
-	if !primaryKnown {
-		// Unknown counts as kept: an address claim then still holds.
+	if !primaryKnown || (s.PrimaryIPv4ID == "" && ls.PublicIP != "") {
+		// Unknown counts as kept: an address claim then still holds. A
+		// public IPv4 with no primary-IP id says nothing about its age.
 		ls.IPv4Kept = true
 	}
 
@@ -242,9 +243,10 @@ func (p *Provider) listedServer(audit *provider.AccountAudit, s *ServerInfo, cla
 // daal-relay mark), then by address. ls is s as listed (its marks).
 //
 // An address claims only for a record that names no server id, unless
-// the server may be the record's (ls.AddressMayClaim): Hetzner gives a
-// deleted server's IPv4 to the next server anyone rents, so a plain
-// server at a gone server's old address is not that relay's.
+// the server may be the record's (ls.AddressMayClaimFor): Hetzner gives
+// a deleted server's IPv4 to the next server anyone rents, so a plain
+// server at a gone server's old address is not that relay's, and nor
+// is a server marked for another relay.
 func serverClaim(s *ServerInfo, ls *provider.ListedServer, claims recordClaims) *provider.ServerClaim {
 	if i, ok := claims.serverIDIndex[s.ID]; ok {
 		return &provider.ServerClaim{By: provider.ClaimByID, RecordIndex: i}
@@ -259,11 +261,7 @@ func serverClaim(s *ServerInfo, ls *provider.ListedServer, claims recordClaims) 
 		}
 	}
 	if a := ipv4String(s.PublicIP); a != "" {
-		byAddress := claims.unnamedAddresses
-		if ls.AddressMayClaim() {
-			byAddress = claims.addresses
-		}
-		if i, ok := byAddress[a]; ok {
+		if i, ok := provider.AddressClaim(a, ls, claims.addresses, claims.unnamedAddresses, claims.addressRelays); ok {
 			return &provider.ServerClaim{By: provider.ClaimByAddress, RecordIndex: i}
 		}
 	}

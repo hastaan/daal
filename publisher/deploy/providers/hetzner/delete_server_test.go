@@ -264,17 +264,26 @@ func TestDeleteServer_UnmarkedGoesAlone(t *testing.T) {
 }
 
 // A plain server at the old address of a relay's deleted server (an
-// IPv4 Hetzner recycled) is not the relay's: it goes like any other
-// unmarked server. A Daal-marked one at that address is refused.
+// IPv4 Hetzner recycled, made with the server) is not the relay's: it
+// goes like any other unmarked server, and so does a server marked for
+// another relay. One under the record's own derived name at that
+// address, or one on an address kept from before it, is refused.
 func TestDeleteServer_ARecycledAddressDoesNotProtectAPlainServer(t *testing.T) {
 	rtftt := func() *provider.OperatorRecord {
 		r := recordFor(pubKeyA, "fsn1", "47") // server 47 is gone
 		r.PublicIP = net.ParseIP("5.75.0.10")
 		return r
 	}
+	// The server's primary IPv4, made with it (fresh) or long before
+	// (kept).
+	withPrimary := func(f *fakeClient, s *ServerInfo, created time.Time) *ServerInfo {
+		s.PrimaryIPv4ID = "1000"
+		f.primaryIPs = []PrimaryIPInfo{{ID: "1000", Type: "ipv4", AssigneeID: s.ID, AutoDelete: true, Location: "fsn1", Created: created}}
+		return s
+	}
 	t.Run("plain", func(t *testing.T) {
 		f := newFake()
-		s := f.seedPlainServer("10")
+		s := withPrimary(f, f.seedPlainServer("10"), listCreated)
 		rep := deleteServer(t, f, pickFor(s), rtftt())
 		if o := outcomeFor(t, rep, provider.KindServer, "10"); !o.Deleted || o.Code != provider.ReclaimDeleted {
 			t.Fatalf("server outcome = %+v", o)
@@ -283,9 +292,22 @@ func TestDeleteServer_ARecycledAddressDoesNotProtectAPlainServer(t *testing.T) {
 			t.Fatalf("server deletes = %d", f.serverDeleteCalls)
 		}
 	})
-	t.Run("Daal-marked", func(t *testing.T) {
+	t.Run("marked for another relay", func(t *testing.T) {
 		f := newFake()
-		s := f.seedListedServer("10", "web-10", "fsn1", "4.5100", ownedLabels(relayB()))
+		s := withPrimary(f, f.seedListedServer("10", "web-10", "fsn1", "4.5100", ownedLabels(relayB())), listCreated)
+		rep := deleteServer(t, f, pickFor(s), rtftt())
+		if o := outcomeFor(t, rep, provider.KindServer, "10"); !o.Deleted || o.Code != provider.ReclaimDeleted {
+			t.Fatalf("server outcome = %+v", o)
+		}
+	})
+	t.Run("the record's derived name", func(t *testing.T) {
+		f := newFake()
+		s := withPrimary(f, f.seedListedServer("10", relayA(), "fsn1", "4.5100", nil), listCreated)
+		wantKept(t, f, deleteServer(t, f, pickFor(s), rtftt()), "10", provider.ReclaimKeptClaimed)
+	})
+	t.Run("a kept address", func(t *testing.T) {
+		f := newFake()
+		s := withPrimary(f, f.seedPlainServer("10"), listCreated.Add(-30*24*time.Hour))
 		wantKept(t, f, deleteServer(t, f, pickFor(s), rtftt()), "10", provider.ReclaimKeptClaimed)
 	})
 }

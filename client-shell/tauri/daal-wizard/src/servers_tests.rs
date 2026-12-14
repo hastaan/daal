@@ -193,6 +193,49 @@ fn rule_5_a_recycled_address_is_not_a_claim() {
     assert!(!r.can_delete);
 }
 
+/// A Daal mark lets a record's address claim a server only when it
+/// names that record's relay. A server built from another device on the
+/// same account (labelled, or named, for relay R9) that got RT-FTT's
+/// old IPv4 is R9's: "made by Daal elsewhere", deletable, none of
+/// RT-FTT's cost.
+#[test]
+fn rule_5_a_mark_for_another_relay_is_not_a_claim() {
+    const RT_FTT: &str = "daal-fsn1-0011223344556677";
+    const R9: &str = "daal-fsn1-aaaaaaaaaaaaaaaa";
+    let mut c = LocalClaims::default();
+    c.by_record_id.insert("47".into(), 2);
+    c.by_ip.insert("203.0.113.7".into(), 2);
+    c.relay_of_row.insert(2, RT_FTT.into());
+    let rows: RowsById = [(2, facts("provisioned", "47"))].into();
+    let base = srv("90", "203.0.113.7");
+    for (what, s) in [
+        ("both labels", ListedServerRow { daal_marked: true, daal_relay: R9.into(), ..base.clone() }),
+        ("daal-uses", ListedServerRow { daal_uses: R9.into(), ..base.clone() }),
+        ("derived name", ListedServerRow { name: R9.into(), derived_name: true, ..base.clone() }),
+        (
+            "daal-uses for R9 under RT-FTT's name",
+            ListedServerRow { name: RT_FTT.into(), derived_name: true, daal_uses: R9.into(), ..base.clone() },
+        ),
+    ] {
+        let out = classify(&report(vec![s.clone()]), &c, &[], &rows, None, false);
+        let r = one(&out, "90");
+        assert_eq!((r.place.as_str(), r.relay_id), (PLACE_DAAL_ELSEWHERE, None), "{what}");
+        assert!(r.can_delete, "{what}");
+        // On an address kept from before it, it may still be RT-FTT's.
+        let kept = ListedServerRow { ipv4_kept: true, ..s };
+        let r = one(&classify(&report(vec![kept]), &c, &[], &rows, None, false), "90");
+        assert_eq!((r.place.as_str(), r.relay_id, r.match_by.as_str()), (PLACE_HERE, Some(2), "address"), "{what} kept");
+    }
+    // The record's own relay named: claimed.
+    for (what, s) in [
+        ("derived name", ListedServerRow { name: RT_FTT.into(), derived_name: true, ..base.clone() }),
+        ("daal-uses", ListedServerRow { daal_uses: RT_FTT.into(), ..base.clone() }),
+    ] {
+        let r = one(&classify(&report(vec![s]), &c, &[], &rows, None, false), "90");
+        assert_eq!((r.place.as_str(), r.relay_id, r.match_by.as_str()), (PLACE_HERE, Some(2), "address"), "{what}");
+    }
+}
+
 #[test]
 fn rules_6_and_7_a_relay_label_claim() {
     let c = LocalClaims::default();
@@ -530,11 +573,17 @@ fn staged_records_of_two_reads_at_once_do_not_collide() {
 /// The helper's name for a relay's server (`derivedServerName`).
 #[test]
 fn derived_name_shape_matches_the_helper() {
-    assert!(looks_like_derived_name("daal-fsn1-4141414141414141"));
-    assert!(looks_like_derived_name("daal-us-east-0011223344556677"));
-    for name in ["plain-c", "daal-fsn1-41414141", "daal-fsn1-414141414141414G", "x-fsn1-4141414141414141"] {
-        assert!(!looks_like_derived_name(name), "{name}");
+    for p in ["hetzner", "vultr"] {
+        assert!(looks_like_derived_name(p, "daal-fsn1-4141414141414141"), "{p}");
+        for name in ["plain-c", "daal-fsn1-41414141", "daal-fsn1-414141414141414G", "x-fsn1-4141414141414141"] {
+            assert!(!looks_like_derived_name(p, name), "{p} {name}");
+        }
     }
+    // Hetzner's `looksLikeDerivedRelayName` takes any region; Vultr's
+    // `looksLikeDerivedRelayLabel` wants exactly three parts.
+    assert!(looks_like_derived_name("hetzner", "daal-us-east-0011223344556677"));
+    assert!(!looks_like_derived_name("vultr", "daal-us-east-0011223344556677"));
+    assert!(!looks_like_derived_name("vultr", "daal--0011223344556677"));
 }
 
 #[test]
@@ -888,17 +937,36 @@ fn provision_run_refuses_a_server_at_another_relays_address() {
     // relay's (§3.2 rule 5). It is built on.
     provision_run(&f.ctx, b, "999", &mut |_| {}).unwrap();
     assert_eq!(f.mock.provision_existing_ids.lock().unwrap().len(), before + 1);
+    // A server under ANOTHER relay's derived name (built from another
+    // device on the account) at that address is that relay's: built on.
     let b = draft(&f, ACCOUNT_TOKEN);
     let before = f.mock.provision_existing_ids.lock().unwrap().len();
-    // A server with a Daal-derived name at that address may be the
-    // relay's: refused.
     *f.mock.list_servers_result.lock().unwrap() = Some(Ok(vec![ExistingServer {
-        name: "daal-hel1-0011223344556677".into(),
+        name: "daal-fsn1-aaaaaaaaaaaaaaaa".into(),
+        ..es("999", "203.0.113.7")
+    }]));
+    provision_run(&f.ctx, b, "999", &mut |_| {}).unwrap();
+    assert_eq!(f.mock.provision_existing_ids.lock().unwrap().len(), before + 1);
+    let b = draft(&f, ACCOUNT_TOKEN);
+    let before = f.mock.provision_existing_ids.lock().unwrap().len();
+    // A server under the relay's own derived name at that address may be
+    // the relay's: refused.
+    let rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(_a).unwrap().operator_record_json).unwrap();
+    *f.mock.list_servers_result.lock().unwrap() = Some(Ok(vec![ExistingServer {
+        name: derived_server_name(&rec),
         ..es("999", "203.0.113.7")
     }]));
     let e = provision_run(&f.ctx, b, "999", &mut |_| {}).unwrap_err();
     assert!(e.to_string().starts_with("E_SERVER_IN_USE_HERE"), "{e}");
     assert_eq!(f.mock.provision_existing_ids.lock().unwrap().len(), before);
+    // An address this phone keeps reserved for the relay is no recycled
+    // one: a plain server on it is refused.
+    f.ctx.db.set_unreleased_addresses(_a, &["203.0.113.7".to_string()]).unwrap();
+    listed(&f, vec![es("999", "203.0.113.7")]);
+    let e = provision_run(&f.ctx, b, "999", &mut |_| {}).unwrap_err();
+    assert!(e.to_string().starts_with("E_SERVER_IN_USE_HERE"), "{e}");
+    assert_eq!(f.mock.provision_existing_ids.lock().unwrap().len(), before);
+    f.ctx.db.set_unreleased_addresses(_a, &[]).unwrap();
     // A record that names no server claims its address whatever the
     // server is called.
     let mut rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(_a).unwrap().operator_record_json).unwrap();
@@ -1322,11 +1390,20 @@ fn server_delete_at_a_records_address_leaves_a_recycled_one_to_the_helper() {
     // Another server's delete still carries the address as a claim.
     del(&f, "hetzner:acct", "998", "198.51.100.50").unwrap();
     assert!(f.mock.account_delete_server_calls.lock().unwrap()[1].claim_ips.contains(&"203.0.113.7".to_string()));
-    // A server with a Daal-derived name at the address may be the
-    // relay's: refused here.
-    let e = server_delete(&f.ctx, "hetzner:acct", &kid(&f, "hetzner:acct"), "997", "daal-fsn1-0011223344556677", unix_of(CREATED), "203.0.113.7")
+    // A server under the relay's own derived name at the address may be
+    // the relay's: refused here.
+    let rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(a).unwrap().operator_record_json).unwrap();
+    let own = derived_server_name(&rec);
+    let e = server_delete(&f.ctx, "hetzner:acct", &kid(&f, "hetzner:acct"), "997", &own, unix_of(CREATED), "203.0.113.7")
         .unwrap_err();
     assert_eq!(code_of(&e), "E_ON_THIS_PHONE", "{e}");
+    // Under ANOTHER relay's derived name it is that relay's: the helper
+    // judges it (with its labels), the address is no hard claim.
+    let rep = server_delete(&f.ctx, "hetzner:acct", &kid(&f, "hetzner:acct"), "996", "daal-fsn1-aaaaaaaaaaaaaaaa", unix_of(CREATED), "203.0.113.7")
+        .unwrap();
+    assert_eq!(rep.code, "deleted");
+    let last = f.mock.account_delete_server_calls.lock().unwrap().last().cloned().unwrap();
+    assert!(!last.claim_ips.contains(&"203.0.113.7".to_string()), "{:?}", last.claim_ips);
 
     // The record names no server: the address is its, refused here.
     let mut rec: serde_json::Value = serde_json::from_str(&f.ctx.db.get(a).unwrap().operator_record_json).unwrap();
@@ -1334,7 +1411,7 @@ fn server_delete_at_a_records_address_leaves_a_recycled_one_to_the_helper() {
     f.ctx.db.update_record_json(a, &rec.to_string()).unwrap();
     let e = del(&f, "hetzner:acct", "999", "203.0.113.7").unwrap_err();
     assert_eq!(code_of(&e), "E_ON_THIS_PHONE", "{e}");
-    assert_eq!(delete_calls(&f), 2);
+    assert_eq!(delete_calls(&f), 3);
 }
 
 #[test]
