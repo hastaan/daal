@@ -1016,6 +1016,7 @@
   "pub.setup.cancel.keep_mine.line": "سروری که نگه دارید هنوز در شرکت میزبانی‌تان هزینه دارد.",
   "pub.account.load_failed": "دال نتوانست حساب میزبانی‌تان را بررسی کند.",
   "pub.account.group.free_leftovers": "باقی‌مانده‌های بدون هزینه",
+  "pub.account.free_leftovers.count": "باقی‌مانده‌های بدون هزینه: {n}",
   "pub.account.billing.yes": "هزینه دارد",
   "pub.account.billing.no": "هزینه ندارد",
   "pub.account.kind.server": "سرور",

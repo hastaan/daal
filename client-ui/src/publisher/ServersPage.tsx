@@ -236,7 +236,7 @@ export default function ServersPage({
         if (running) return;
         const ok = await confirm.ask({
             title: t('pub.setup.recover.confirm.title'),
-            body: `${t('pub.account.group.free_leftovers')}${sep()}${num(locale, items.length)}`,
+            body: t('pub.account.free_leftovers.count').replace('{n}', num(locale, items.length)),
             confirmLabel: t('pub.account.delete_confirm'),
             cancelLabel: t('common.cancel'),
             danger: true,
@@ -461,11 +461,9 @@ function AccountBlock({
                     style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}
                     data-testid="servers-free"
                 >
-                    <span style={SUB}>
-                        {t('pub.account.group.free_leftovers')}
-                        {sep()}
-                        {num(locale, free.length)}
-                    </span>
+                    {/* One string with its count: Persian reads «…: ۱», not
+                        a comma before the number (walk 2026-12-14). */}
+                    <span style={SUB}>{t('pub.account.free_leftovers.count').replace('{n}', num(locale, free.length))}</span>
                     <Button
                         variant="ghost"
                         size="sm"

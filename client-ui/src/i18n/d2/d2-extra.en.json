@@ -1016,6 +1016,7 @@
   "pub.setup.cancel.keep_mine.line": "A server you keep still costs money at your hosting company.",
   "pub.account.load_failed": "Daal could not check your hosting account.",
   "pub.account.group.free_leftovers": "Leftovers that cost nothing",
+  "pub.account.free_leftovers.count": "Leftovers that cost nothing · {n}",
   "pub.account.billing.yes": "Costs money",
   "pub.account.billing.no": "costs nothing",
   "pub.account.kind.server": "Server",
