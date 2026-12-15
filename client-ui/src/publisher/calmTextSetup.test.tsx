@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import en from '../i18n/d2/d2-extra.en.json';
 import uiEn from '../i18n/en.json';
+import uiFa from '../i18n/fa.json';
 import { all, byAttr } from '../test/miniDom';
 import type { FakeNode } from '../test/miniDom';
 import { createRig } from '../test/rig';
@@ -65,6 +66,11 @@ describe('the wizard', () => {
     it('the relay wait is data; the sentence that it does not answer is said once (OE2-14)', () => {
         expect(EN['wiz.build.wait.line']).toBe('Try {n} of {max} · {time}');
         expect(EN['wiz.build.wait.line']).not.toMatch(/relay/i);
+        // Persian: a middle dot beside Persian digits reads as a zero
+        // («۶۰ · ۰:۰۰»), so the line takes the Persian comma (FT walk h).
+        const fa = (uiFa as Record<string, string>)['wiz.build.wait.line'];
+        expect(fa).toBe('تلاش {n} از {max}، {time}');
+        expect(fa).not.toContain('·');
     });
 
     it('leaving a setup has three names: "Cancel setup", "Delete the server", "Remove from Daal" (OE2-11)', async () => {
