@@ -1997,6 +1997,7 @@
   "pub.addons.gittag.updated": "Updated {when}",
   "pub.addons.gittag.retry": "Last update not sent",
   "pub.addons.gittag.repo_left": "Repository {name} stays in your GitHub account.",
+  "pub.addons.gittag.repo_delete": "Delete on GitHub",
   "pub.addons.gittag.filler.no_signed_pack": "Last update empty",
   "pub.addons.gittag.filler.signed_pack_changed": "Last update empty",
   "pub.addons.gittag.filler.pack_expired": "Last update empty",

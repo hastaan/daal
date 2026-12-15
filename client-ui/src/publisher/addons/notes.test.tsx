@@ -55,7 +55,7 @@ afterEach(async () => {
 });
 
 const { translate } = await import('../../lib/i18n');
-const { AddonsSection } = await import('./AddonsSection');
+const { AddonsSection, repoSettingsUrl } = await import('./AddonsSection');
 const { GithubSheet, githubTokenUrl } = await import('./AccountSheets');
 const { default: AccountsPage } = await import('../AccountsPage');
 const { addonNeed, runAddon, ADDON_ORDER, notesTickOnce, NOTES_TICK_EVERY_MS } = await import('./wizardAddons');
@@ -358,8 +358,9 @@ describe('the relay switches', () => {
     });
 
     it('turning GitHub off says the repository stays, and the shell is asked to remove it', async () => {
-        ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), repo: 'k3j9q2mxw7aa' })];
+        ledger = [row('gittag', 'ready', { last_ok_at_unix: now(), owner: 'notes-family', repo: 'k3j9q2mxw7aa' })];
         handlers.wizard_addon_remove = () => ({ addon_id: 21, removed: true, still_billing: [], by_hand: ['github_repository'], warnings: [] });
+        handlers.open_external_url = () => null;
         const m = await mountS(<AddonsSection t={en} operatorId={1} accounts={BOTH} />);
         await rig.click(btn(m.container, 'addon-gittag-toggle'));
         // Nothing that costs money stays: the confirm has no body.
@@ -371,6 +372,22 @@ describe('the relay switches', () => {
             en('pub.addons.gittag.repo_left').replace('{name}', 'k3j9q2mxw7aa'),
         );
         expect(tid(m.container, 'addon-gittag')?.getAttribute('data-state')).toBe('off');
+        // Daal's key cannot delete it: the button opens its settings page.
+        const del = btn(m.container, 'addon-gittag-repo-delete')!;
+        expect(del.textContent).toBe(en('pub.addons.gittag.repo_delete'));
+        await rig.click(del);
+        expect(calls.find((c) => c.cmd === 'open_external_url')?.args).toEqual({
+            url: 'https://github.com/notes-family/k3j9q2mxw7aa/settings',
+        });
+    });
+
+    it('the repository settings address is built from both names, or not at all', () => {
+        expect(repoSettingsUrl('notes-family', 'k3j9q2mxw7aa')).toBe('https://github.com/notes-family/k3j9q2mxw7aa/settings');
+        expect(repoSettingsUrl('', 'k3j9q2mxw7aa')).toBeNull();
+        expect(repoSettingsUrl('notes-family', undefined)).toBeNull();
+        expect(repoSettingsUrl('a/b', 'c')).toBeNull();
+        expect(repoSettingsUrl('..', 'c')).toBeNull();
+        expect(repoSettingsUrl('a', 'c?x=1')).toBeNull();
     });
 
     it('a shell with the GitHub account gone opens the sheet again', async () => {

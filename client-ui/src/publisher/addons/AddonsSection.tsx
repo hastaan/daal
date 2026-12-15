@@ -44,7 +44,7 @@ import { CloudflareSheet, GithubSheet, GoogleSheet, githubPermissionList } from 
 import { useDensity } from '../../design/DensityProvider';
 import { useAccounts } from './accounts';
 import type { AccountsState } from './accounts';
-import { BODY, ErrorNote, MONO, MUTED, copyText, useRun } from './addonUi';
+import { BODY, ErrorNote, MONO, MUTED, copyText, openExternal, useRun } from './addonUi';
 import { formatAgo } from '../../lib/format';
 import type { NotesDetail } from './addonTypes';
 import { NOTE_FILLER_REASONS } from './addonTypes';
@@ -82,7 +82,7 @@ type Phase =
     | { k: 'running' }
     | { k: 'stopping' }
     | { k: 'failed'; op: 'on' | 'off'; error: unknown }
-    | { k: 'billing'; what: string[]; repo?: string };
+    | { k: 'billing'; what: string[]; repo?: string; owner?: string };
 
 type Open =
     | { k: 'cloudflare'; then?: AddonKind }
@@ -288,8 +288,9 @@ export function AddonsSection({
             // publisher may delete themselves.
             const billing = [...(r.still_billing ?? []), ...(r.by_hand ?? []).filter((w) => w === 'github_repository')];
             const repo = typeof row.detail?.repo === 'string' ? (row.detail.repo as string) : '';
+            const owner = typeof row.detail?.owner === 'string' ? (row.detail.owner as string) : '';
             if (!r.removed) setPhase(kind, { k: 'failed', op: 'off', error: '' });
-            else setPhase(kind, billing.length > 0 ? { k: 'billing', what: billing, repo } : { k: 'idle' });
+            else setPhase(kind, billing.length > 0 ? { k: 'billing', what: billing, repo, owner } : { k: 'idle' });
         } catch (e) {
             setPhase(kind, { k: 'failed', op: 'off', error: e });
         }
@@ -744,9 +745,26 @@ function ProtectRow({
                     w === 'github_repository' ? (
                         // Nothing is wrong: the repository is the publisher's
                         // to delete. Named on this screen only, never logged.
-                        <p key={w} data-testid={`addon-${copy.kind}-billing`} style={MUTED}>
-                            {t('pub.addons.gittag.repo_left').replace('{name}', phase.repo || '…')}
-                        </p>
+                        // Daal's key may not delete it (no delete_repo
+                        // permission, and none is asked for): the button
+                        // opens the repository's settings on github.com,
+                        // where "Delete this repository" is at the bottom.
+                        <div key={w} style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                            <p data-testid={`addon-${copy.kind}-billing`} style={MUTED}>
+                                {t('pub.addons.gittag.repo_left').replace('{name}', phase.repo || '…')}
+                            </p>
+                            {repoSettingsUrl(phase.owner, phase.repo) && (
+                                <Button
+                                    size="sm"
+                                    variant="link"
+                                    leading="external"
+                                    dataButton={`addon-${copy.kind}-repo-delete`}
+                                    onClick={() => void openExternal(repoSettingsUrl(phase.owner, phase.repo)!)}
+                                >
+                                    {t('pub.addons.gittag.repo_delete')}
+                                </Button>
+                            )}
+                        </div>
                     ) : (
                         <p key={w} data-testid={`addon-${copy.kind}-billing`} style={{ ...MUTED, color: 'var(--amber)' }}>
                             {t(w === 'domain' ? 'pub.addons.billing.domain' : 'pub.addons.billing.address')}
@@ -785,6 +803,15 @@ function ProtectRow({
             {actions}
         </div>
     );
+}
+
+/** The settings page of the relay's GitHub repository, where it can be
+ *  deleted; null without both names, or with a name GitHub would never
+ *  give (so nothing else is ever opened). */
+export function repoSettingsUrl(owner?: string, repo?: string): string | null {
+    const ok = (s?: string) => typeof s === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(s) && s !== '.' && s !== '..';
+    if (!ok(owner) || !ok(repo)) return null;
+    return `https://github.com/${owner}/${repo}/settings`;
 }
 
 /** The last write's code words that retrying never fixes: the person
