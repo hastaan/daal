@@ -160,40 +160,10 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 		return errors.New("engine: TUN fd not set; VpnService must call engine_set_tun_fd before engine_set_route")
 	}
 
+	// The TUN first (see tunInbound), then the config's own inbounds:
+	// only the refresh inlet's socks (BuildSingBoxConfig).
 	inbounds, _ := raw["inbounds"].([]any)
-	// TUN inbound over the fd the host (Android VpnService / desktop
-	// tun-helper) already established. Critical constraints for that
-	// topology:
-	//   - stack MUST be "gvisor": the userspace netstack reads/writes
-	//     packets on the fd and never binds a host socket. The default
-	//     "system"/"mixed" stack tries to `listen` on the tun address,
-	//     which fails on Android ("bind: cannot assign requested
-	//     address") because the OS owns the interface.
-	//   - auto_route stays true so sing-box wires the netstack's packet
-	//     forwarding to the router. It does NOT manipulate system
-	//     routing here: with a PlatformInterface present
-	//     (androidPlatform.UsePlatformInterface()==true) sing-box skips
-	//     the ip-rule/iptables work — the VpnService Builder already
-	//     installed 0.0.0.0/0 + ::/0 into the fd. Setting it false
-	//     leaves the gvisor TCP forwarder unwired, so the netstack RSTs
-	//     every connection ("Connection refused" from the tun address).
-	//   - address MUST match what the VpnService established
-	//     (10.20.30.40/30, see DaalVpnService.onStartCommand).
-	// NB: no `sniff` — it is a legacy inbound field removed in sing-box
-	// 1.13 (box.New rejects it: "legacy inbound fields … removed").
-	// route.final sends all traffic to the single outbound, so
-	// destination sniffing is unnecessary.
-	tun := map[string]any{
-		"tag":            "tun-in",
-		"type":           "tun",
-		"interface_name": "daal-tun",
-		"address":        []any{"10.20.30.40/30"},
-		"mtu":            1500,
-		"auto_route":     true,
-		"strict_route":   false,
-		"stack":          "gvisor",
-	}
-	raw["inbounds"] = append([]any{tun}, inbounds...)
+	raw["inbounds"] = append([]any{tunInbound()}, inbounds...)
 
 	// route.udp_gated is daal's marker (BuildSingBoxConfig), not
 	// sing-box schema — the path manager already enforced the gate
@@ -436,4 +406,45 @@ func (s *singBox) Stats() (int64, int64, error) {
 		return in, out, nil
 	}
 	return 0, 0, nil
+}
+
+// tunInbound is the TUN inbound every engine instance starts with, over
+// the fd the host (Android VpnService / desktop tun-helper) already
+// established. Critical constraints for that topology:
+//
+//   - stack MUST be "gvisor": the userspace netstack reads/writes
+//     packets on the fd and never binds a host socket. The default
+//     "system"/"mixed" stack tries to `listen` on the tun address,
+//     which fails on Android ("bind: cannot assign requested
+//     address") because the OS owns the interface.
+//   - auto_route stays true so sing-box wires the netstack's packet
+//     forwarding to the router. It does NOT manipulate system
+//     routing here: with a PlatformInterface present
+//     (androidPlatform.UsePlatformInterface()==true) sing-box skips
+//     the ip-rule/iptables work — the VpnService Builder already
+//     installed 0.0.0.0/0 + ::/0 into the fd. Setting it false
+//     leaves the gvisor TCP forwarder unwired, so the netstack RSTs
+//     every connection ("Connection refused" from the tun address).
+//   - address MUST match what the VpnService established
+//     (10.20.30.40/30, see DaalVpnService.onStartCommand).
+//
+// NB: no `sniff` — it is a legacy inbound field removed in sing-box
+// 1.13 (box.New rejects it: "legacy inbound fields … removed").
+// route.final sends all traffic to the single outbound, so
+// destination sniffing is unnecessary.
+//
+// Its type is one of the only two inbounds core/desync BoxContext
+// registers (the other is the refresh inlet's socks).
+// TestEveryMintedConfigParsesInEngineContext holds the two together.
+func tunInbound() map[string]any {
+	return map[string]any{
+		"tag":            "tun-in",
+		"type":           "tun",
+		"interface_name": "daal-tun",
+		"address":        []any{"10.20.30.40/30"},
+		"mtu":            1500,
+		"auto_route":     true,
+		"strict_route":   false,
+		"stack":          "gvisor",
+	}
 }

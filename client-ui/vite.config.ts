@@ -71,7 +71,15 @@ export default defineConfig({
         fs: { allow: ['..', '../client-shared'] },
     },
     build: {
-        target: ['es2022'],
+        // Old phones: a web view that was never updated stays at the
+        // version the phone was sold with (an Android 11 image ships
+        // about Chrome 83), and in Iran the store that updates it is often
+        // out of reach. Built for es2022 the screens stayed blank there.
+        // Chrome 83 is the floor: lib/oldWebView.ts fills in what 83-87
+        // lack, tsconfig's "lib" (ES2020) keeps newer built-ins out, and
+        // index.html says what to update on anything older. Safari 14 is
+        // the iOS minimum in tauri.conf.json.
+        target: ['chrome83', 'safari14'],
         sourcemap: false,
         // Strip console in release; CC.6 — no telemetry, but be tidy.
         minify: 'esbuild',

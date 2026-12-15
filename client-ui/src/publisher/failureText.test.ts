@@ -293,12 +293,12 @@ describe('a failed rotation, this build’s tails', () => {
 
     it('two words (an older app) still end with the check', () => {
         const raw = 'E_ADDRESS_MOVE_UNDONE: over_budget -: The address was not changed. x';
-        expect(lines(raw).at(-1)).toBe(EN['pub.rotate.undone.check']);
+        expect(lines(raw).slice(-1)[0]).toBe(EN['pub.rotate.undone.check']);
     });
 
     it('two words followed by an inner code are not read as an id', () => {
         const raw = 'E_ADDRESS_MOVE_UNDONE: error -: E_CUSTODY_LOCKED: the key store is locked';
-        expect(lines(raw).at(-1)).toBe(EN['pub.rotate.undone.check']);
+        expect(lines(raw).slice(-1)[0]).toBe(EN['pub.rotate.undone.check']);
     });
 
     it('a publish blocked by the key store says the lock step (BLOCKED-REASON-WORD, L5)', () => {
@@ -337,7 +337,7 @@ describe('a failed rotation, this build’s tails', () => {
         // Where to give it back, under Details (design 2 §2.3).
         expect(keys(raw)).toEqual([...want, 'pub.rotate.not_recorded.prior_kept', 'pub.danger.address.done.body_held_more (fold)']);
         // The old address that still costs money is always in view (floor 7).
-        expect(failureParts(t, raw).lines.at(-1)).toBe(prior);
+        expect(failureParts(t, raw).lines.slice(-1)[0]).toBe(prior);
     });
 
     it('not recorded, five words with an IPv6 own address: every line under Details', () => {

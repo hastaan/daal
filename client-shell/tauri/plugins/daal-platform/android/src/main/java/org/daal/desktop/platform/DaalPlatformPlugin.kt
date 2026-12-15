@@ -118,6 +118,9 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     DownloadsSaver.context = activity.applicationContext
+    // Android 7-9: a save asks for storage with the system's dialog,
+    // which needs the activity.
+    DownloadsSaver.setActivity(activity)
     ShareText.context = activity.applicationContext
     ShareText.setActivity(activity)
     // "Open with Daal" / "Share to Daal": the file or text Daal was

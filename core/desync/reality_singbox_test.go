@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/sagernet/sing-box/include"
 )
 
 const realitySNI = "www.cover-host.example"
@@ -41,7 +43,9 @@ func newRealityWorld(t *testing.T) *realityWorld {
 	pub := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
 
 	relayPort := freePort(t)
-	startBox(t, BoxContext(context.Background()), map[string]any{
+	// The relay (a server inbound) is built with sing-box's full
+	// registry; BoxContext has only the engine's tun and socks inbounds.
+	startBox(t, include.Context(context.Background()), map[string]any{
 		"log": map[string]any{"disabled": true},
 		"inbounds": []any{map[string]any{
 			"type": "vless", "tag": "in", "listen": "127.0.0.1", "listen_port": relayPort,

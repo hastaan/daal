@@ -25,6 +25,15 @@
 # 16 KB PAGES: linked with max-page-size=16384 and verified. On an
 # Android 15+ device with a 16 KB-page kernel a 4 KB-aligned executable
 # (the Go and NDK r27 default) cannot be exec'd at all.
+#
+# PACKED RELOCATIONS: linked with --pack-dyn-relocs=android, Android's own
+# compact relocation table, which bionic applies to executables as well
+# as libraries since Android 6 (minSdk is 24): about 1.2 MB less on a
+# 64-bit phone. Verified after the link, with no RELR: RELR needs
+# Android 9 and an Android 7 or 8 phone could not run the helper.
+#
+# PROMETHEUS: go.mod replaces the prometheus client with a no-op
+# (third_party/prometheus-noop); hcloud-go's metrics are never turned on.
 
 set -euo pipefail
 
@@ -59,7 +68,7 @@ build_abi() {
     GOOS=android \
     GOARCH="$goarch" \
     go build -buildmode=pie -trimpath -buildvcs=false \
-      -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+      -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android" \
       -o "$out" \
       .
   )
@@ -70,6 +79,16 @@ build_abi() {
   if [ -n "$small" ]; then
     echo "FATAL: $out has LOAD segments aligned to ${small}— below 16 KB." >&2
     echo "       It could not be run on an Android 15+ device with 16 KB pages." >&2
+    exit 1
+  fi
+  local dyn
+  dyn="$("$NDK_BIN/llvm-readelf" -dW "$out")"
+  if ! printf '%s\n' "$dyn" | grep -qE '\(ANDROID_RELA?\)'; then
+    echo "FATAL: $out has no Android packed relocation table (--pack-dyn-relocs=android did not take)." >&2
+    exit 1
+  fi
+  if printf '%s\n' "$dyn" | grep -qE '\(RELR|\(ANDROID_RELR|0x6fffe000'; then
+    echo "FATAL: $out carries RELR relocations. Android 7 and 8 could not run it." >&2
     exit 1
   fi
 }

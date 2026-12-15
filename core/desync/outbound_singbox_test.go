@@ -24,8 +24,9 @@ import (
 
 const testUUID = "11111111-2222-3333-4444-555555555555"
 
-// startBox parses and starts one sing-box instance from a config, in a
-// context built the way the engine builds it (BoxContext).
+// startBox parses and starts one sing-box instance from a config, in the
+// context given: BoxContext for the engine's (client) side, include.Context
+// for a local relay server.
 func startBox(t *testing.T, ctx context.Context, cfg map[string]any) *box.Box {
 	t.Helper()
 	blob, _ := json.Marshal(cfg)
@@ -184,7 +185,10 @@ func desyncOutbound(strategy map[string]any) map[string]any {
 func TestVLESSThroughDesyncDetour(t *testing.T) {
 	target := echoServer(t)
 	relayPort := freePort(t)
-	startBox(t, BoxContext(context.Background()), map[string]any{
+	// The relay side is a server: its VLESS inbound is not in the
+	// engine's registry (BoxContext has only tun and socks), so it is
+	// built with sing-box's full one.
+	startBox(t, include.Context(context.Background()), map[string]any{
 		"log": map[string]any{"disabled": true},
 		"inbounds": []any{map[string]any{
 			"type": "vless", "tag": "in", "listen": "127.0.0.1", "listen_port": relayPort,
@@ -217,6 +221,30 @@ func TestStockContextRejectsDesyncOutbound(t *testing.T) {
 	}
 	if _, err := singjson.UnmarshalExtendedContext[option.Options](BoxContext(context.Background()), blob); err != nil {
 		t.Fatalf("BoxContext: %v", err)
+	}
+}
+
+// The engine's context knows only the two inbounds the engine creates
+// (tun, socks) and no services. Any other inbound type, or a service,
+// fails the parse loudly instead of starting a listener nobody asked for.
+func TestBoxContextInboundsAreTunAndSocksOnly(t *testing.T) {
+	ctx := BoxContext(context.Background())
+	ok, _ := json.Marshal(map[string]any{"inbounds": []any{
+		map[string]any{"type": "tun", "tag": "tun-in", "address": []any{"10.20.30.40/30"}, "stack": "gvisor"},
+		map[string]any{"type": "socks", "tag": "inlet", "listen": "127.0.0.1", "listen_port": 1080},
+	}})
+	if _, err := singjson.UnmarshalExtendedContext[option.Options](ctx, ok); err != nil {
+		t.Fatalf("tun + socks: %v", err)
+	}
+	for _, typ := range []string{"mixed", "http", "vless", "shadowsocks", "hysteria2", "redirect"} {
+		blob, _ := json.Marshal(map[string]any{"inbounds": []any{map[string]any{"type": typ, "tag": "x"}}})
+		if _, err := singjson.UnmarshalExtendedContext[option.Options](ctx, blob); err == nil {
+			t.Errorf("BoxContext parsed a %s inbound", typ)
+		}
+	}
+	svc, _ := json.Marshal(map[string]any{"services": []any{map[string]any{"type": "resolved", "tag": "r"}}})
+	if _, err := singjson.UnmarshalExtendedContext[option.Options](ctx, svc); err == nil {
+		t.Error("BoxContext parsed a service")
 	}
 }
 

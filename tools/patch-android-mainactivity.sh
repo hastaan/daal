@@ -355,6 +355,17 @@ cat > "$PROGUARD_KEEP" <<'PROGUARD'
 # say the same; kept here too so a plugin built without them still works.
 -keep class org.daal.desktop.platform.OpenedFiles { *; }
 -keep class org.daal.desktop.platform.ShareText { *; }
+# Android 7 (API 24-25): Tauri's Jackson (2.15) checks a caught error
+# with "instanceof BootstrapMethodError", a class Android has only from
+# API 26. Jackson catches an error at start on every phone (no
+# java.beans), so on Android 7 that check itself threw and the app closed
+# before any screen. Jackson then treats the error as not fatal, which is
+# what it does on Android 8 and later anyway.
+# Trade-off, on every Android version: at those few catch sites Jackson
+# no longer rethrows a VM-fatal error such as out of memory.
+-assumenosideeffects class com.fasterxml.jackson.databind.util.ExceptionUtil {
+    private static boolean isFatal(java.lang.Throwable) return false;
+}
 PROGUARD
 
 echo "==> patched $MAIN_ACTIVITY"

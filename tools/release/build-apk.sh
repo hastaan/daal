@@ -773,6 +773,22 @@ check_field_test_sentinel() {
   echo "$n engine(s) checked: field test $( [ "$want" = 1 ] && echo compiled in || echo absent)"
 }
 
+# check_locales <file of `aapt2 dump configurations` output> — the resource
+# table holds no language but the app's two, English and Persian
+# (tools/patch-android-signing.sh, DAAL_LOCALE_FILTER; 360 KB of every
+# APK otherwise). Prints the extra languages on failure. A language is
+# always the first qualifier: two letters (de), three (fil, ast), or b+.
+# The one three-letter non-language qualifier there is `car` (UI mode).
+check_locales() {
+  local extra
+  extra="$(awk -F- '{print $1}' "$1" | grep -E '^([a-z]{2,3}|b\+.*)$' | grep -vx 'car' \
+    | grep -vE '^(en|fa|b\+(en|fa)(\+.*)?)$' | sort -u | xargs || true)"
+  if [ -n "$extra" ]; then
+    echo "the resource table holds languages the app does not speak: $extra"
+    return 1
+  fi
+}
+
 # apk_file_name <version> <commit> <words test: 1|0> <field test: 1|0> <label>
 apk_file_name() {
   local name="daal-$1-$2"
@@ -799,6 +815,11 @@ check_apk() {
   if ! out="$(check_manifest "$tmp/manifest.txt" aapt2 "$APP_VERSION" stay-on)"; then
     printf '%s\n' "$out" | sed 's/^/    /' >&2
     die "the merged manifest in $(basename "$apk") is wrong (above)"
+  fi
+  "$BUILD_TOOLS/aapt2" dump configurations "$apk" >"$tmp/configs.txt" \
+    || die "aapt2 cannot read the resource table of $apk"
+  if ! out="$(check_locales "$tmp/configs.txt")"; then
+    die "$(basename "$apk"): $out. tools/patch-android-signing.sh (DAAL_LOCALE_FILTER) should keep them out."
   fi
   abis="$(unzip -Z1 "$apk" 'lib/*' 2>/dev/null | awk -F/ 'NF >= 3 {print $2}' | sort -u | xargs)"
   [ "$abis" = "$abi" ] || die "$(basename "$apk") ships native libraries for '$abis', expected only $abi"
@@ -1000,7 +1021,9 @@ dry_patches() {
   fi
   grep -qF 'DAAL_RELEASE_SIGNING_V2' "$tmp/build.gradle.kts" || { echo "   signing patch marker missing"; return 1; }
   grep -qF '"<dir>resources"' "$tmp/build.gradle.kts" || { echo "   the desktop assets are not kept out of the APK"; return 1; }
-  say "   patched copies: backup off, no share-text target, no debug-key fallback, no desktop assets"
+  grep -qF 'localeFilters += listOf("en", "fa")' "$tmp/build.gradle.kts" || { echo "   the resource table is not limited to English and Persian"; return 1; }
+  grep -qF 'DAAL_RELEASE_JNI_STRIP' "$tmp/build.gradle.kts" || { echo "   release builds would keep the app library's symbols"; return 1; }
+  say "   patched copies: backup off, no share-text target, no debug-key fallback, no desktop assets, en and fa only, release symbols stripped"
 }
 
 run_dry() {
@@ -1416,6 +1439,14 @@ import java.util.Properties
 android {
     compileSdk = 36
     buildTypes {
+        getByName("debug") {
+            isDebuggable = true
+            packaging {                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
+                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
+                jniLibs.keepDebugSymbols.add("*/x86/*.so")
+                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
+            }
+        }
         getByName("release") {
             isMinifyEnabled = true
         }
@@ -1430,10 +1461,28 @@ EOF
     expect ok "$g file after the patch: the desktop assets are kept out" grep -qF '"<dir>resources"' "$tmp/$g.gradle.kts"
     expect fail "$g file after the patch: no Java-resource exclude posing as an asset exclude" \
       grep -qF 'resources.excludes.add("assets/resources/libdaalcore.so")' "$tmp/$g.gradle.kts"
+    expect ok "$g file after the patch: only English and Persian resources" \
+      grep -qF 'localeFilters += listOf("en", "fa")' "$tmp/$g.gradle.kts"
+    expect fail "$g file after the patch: no keep-every-symbol rule left for release" \
+      grep -qF 'jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")' "$tmp/$g.gradle.kts"
+    expect ok "$g file after the patch: debug builds keep their symbols" \
+      grep -qF 'onVariants(selector().withBuildType("debug"))' "$tmp/$g.gradle.kts"
+    expect ok "$g file after the patch: the Go libraries and libcronet are packaged as built" \
+      grep -qF 'jniLibs.keepDebugSymbols.add("**/libdaalcore.so")' "$tmp/$g.gradle.kts"
     cp "$tmp/$g.gradle.kts" "$tmp/$g.again"
     expect ok "$g file: second run changes nothing" \
       bash -c "APP_GRADLE='$tmp/$g.gradle.kts' bash '$ROOT/tools/patch-android-signing.sh' >/dev/null && cmp -s '$tmp/$g.again' '$tmp/$g.gradle.kts'"
   done
+
+  echo "-- languages in the resource table"
+  printf '\nland\nldrtl\nxxhdpi\nfa\nldrtl-xhdpi\nv26\ncar\nnight-v8\nsw600dp-v13\n' > "$tmp/loc-ok.txt"
+  printf '\nland\nfa\nen-rGB\nb+en+001\n' > "$tmp/loc-en.txt"
+  printf '\nland\nfa\nde\nb+sr+Latn\n' > "$tmp/loc-bad.txt"
+  expect ok   "only fa (and the default): passes"     check_locales "$tmp/loc-ok.txt"
+  expect ok   "English variants: pass"                 check_locales "$tmp/loc-en.txt"
+  expect fail "German and Serbian Latin: refused"      check_locales "$tmp/loc-bad.txt"
+  printf '\nland\nfa\nfil\nkab-v21\n' > "$tmp/loc-bad3.txt"
+  expect fail "three-letter languages (fil, kab): refused" check_locales "$tmp/loc-bad3.txt"
 
   echo "-- signature output"
   local W=1111111111111111111111111111111111111111111111111111111111111111

@@ -73,6 +73,15 @@
 # Android 15+ devices may run a 16 KB-page kernel, where a library whose
 # LOAD segments are 4 KB-aligned (the NDK r27 and Go default) is refused
 # by the loader. The alignment is verified after each link.
+#
+# PACKED RELOCATIONS. Linked with --pack-dyn-relocs=android: the dynamic
+# relocation table is stored in Android's compact format (DT_ANDROID_REL /
+# DT_ANDROID_RELA), which bionic reads since Android 6 (API 23), so every
+# supported phone (minSdk 24) loads it. About 3 MB less on a 64-bit phone,
+# 1 MB on a 32-bit one. The same relocations are applied at load, so RAM
+# is unchanged. NEVER `relr`: RELR needs Android 9 (API 28), and an
+# Android 7 or 8 phone would refuse the library. Both are verified after
+# each link.
 # ---------------------------------------------------------------------
 
 set -euo pipefail
@@ -88,7 +97,13 @@ CRONET_LIB_DIR="${CRONET_LIB_DIR:-$ROOT/vendor/cronet}"
 # Tags shared by every ABI. Keep this in one place: an engine built with
 # a different tag set is a different engine, and the failure mode is a
 # route that exists in the pack and cannot be dialled on the phone.
-TAGS="cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api"
+#
+# No with_clash_api: the engine never writes an `experimental` block
+# (Stats() reads the platform's own byte counters), so the clash REST
+# server, its tracker and go-chi were dead weight (about 0.3 MB on the
+# phone). A config that asked for it would fail at start, loudly.
+# The desktop sidecar's own sing-box is a different binary.
+TAGS="cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls"
 if [ "$DAAL_NAIVE" != "0" ]; then
   TAGS="$TAGS,with_naive_outbound,with_purego"
 fi
@@ -147,6 +162,21 @@ require_16k() {
   if [ -n "$small" ]; then
     echo "FATAL: $f has LOAD segments aligned to ${small}— below 16 KB." >&2
     echo "       It would not load on an Android 15+ device with 16 KB pages." >&2
+    exit 1
+  fi
+}
+
+# require_packed_relocs fails the build unless $1 carries Android's own
+# packed relocation table and no RELR. See "PACKED RELOCATIONS" above.
+require_packed_relocs() {
+  local f="$1" dyn
+  dyn="$("$READELF" -dW "$f")"
+  if ! printf '%s\n' "$dyn" | grep -qE '\(ANDROID_RELA?\)'; then
+    echo "FATAL: $f has no Android packed relocation table (--pack-dyn-relocs=android did not take)." >&2
+    exit 1
+  fi
+  if printf '%s\n' "$dyn" | grep -qE '\(RELR|\(ANDROID_RELR|0x6fffe000'; then
+    echo "FATAL: $f carries RELR relocations. Android 7 and 8 cannot load them." >&2
     exit 1
   fi
 }
@@ -218,12 +248,13 @@ build_abi() {
     GOOS=android \
     GOARCH="$goarch" \
     go build -buildmode=c-shared -tags "$TAGS" -trimpath -buildvcs=false \
-      -ldflags "-s -w $FT_LDX -extldflags=-Wl,-z,max-page-size=16384" \
+      -ldflags "-s -w $FT_LDX -extldflags=-Wl,-z,max-page-size=16384,--pack-dyn-relocs=android" \
       -o "$out" \
       ./cmd/libdaalcore
   )
   ls -la "$out"
   require_16k "$out"
+  require_packed_relocs "$out"
   require_field_test_build "$out"
   stage_cronet "$abi"
 }

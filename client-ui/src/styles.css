@@ -9,6 +9,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Tailwind's reset clears the system look of buttons in a rule that uses
+ * :where(), which web views before Chrome 88 do not know, so they drop
+ * the whole rule and every button turns grey. The same reset, in plain
+ * CSS, for them; newer web views read it as a repeat. */
+button {
+    -webkit-appearance: button;
+    background-color: transparent;
+    background-image: none;
+}
+
 html, body, #root {
     height: 100%;
     margin: 0;

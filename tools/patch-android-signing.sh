@@ -190,15 +190,76 @@ if 'DAAL_NO_DESKTOP_ASSETS' not in src:
     if n != 1:
         die('no android { block')
 
+# 6. Native symbols: kept in debug builds only. Tauri's template puts
+#    `packaging { jniLibs.keepDebugSymbols.add(...) }` inside
+#    getByName("debug"), but a build type has no packaging block of its
+#    own: it resolves to android.packaging and keeps every library
+#    unstripped in RELEASE too. That block is removed here; debug keeps
+#    its symbols through the variant API instead.
+#    In release AGP strips the app library (cargo already strips it,
+#    src-tauri/Cargo.toml; this is the second line of defence). The
+#    engine, the publisher helper and libcronet.so are packaged byte for
+#    byte as built and checked (tools/build-*-android.sh, the .so
+#    manifests): they are stripped where they are built.
+TAURI_KEEP_SYMBOLS = re.compile(
+    r'[ \t]*packaging \{\s*(?:jniLibs\.keepDebugSymbols\.add\("\*/[^"/]+/\*\.so"\)\s*)+\}[ \t]*\n?')
+JNI_PATCH = '''
+    // DAAL_RELEASE_JNI_STRIP: wired by tools/patch-android-signing.sh.
+    // Release builds strip the app library; these three are packaged
+    // exactly as tools/build-*-android.sh built and checked them.
+    packaging {
+        jniLibs.keepDebugSymbols.add("**/libdaalcore.so")
+        jniLibs.keepDebugSymbols.add("**/libdaal_deploy.so")
+        jniLibs.keepDebugSymbols.add("**/libcronet.so")
+    }
+'''
+JNI_VARIANTS = '''
+// DAAL_RELEASE_JNI_STRIP: debug builds keep every native symbol (for
+// ndk-stack); release builds do not (tools/patch-android-signing.sh).
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
+    }
+}
+'''
+if 'DAAL_RELEASE_JNI_STRIP' not in src:
+    src = TAURI_KEEP_SYMBOLS.sub('', src)
+    src, n = re.subn(r'(android\s*\{\s*\n)', lambda m: m.group(1) + JNI_PATCH, src, count=1)
+    if n != 1:
+        die('no android { block')
+    src = src.rstrip('\n') + '\n' + JNI_VARIANTS
+
+# 7. Only the languages the app speaks: English and Persian. The resource
+#    table otherwise carries about 115 locales of appcompat and Material
+#    strings (360 KB of every APK, stored uncompressed). A phone set to a
+#    third language sees those few system strings (dialog buttons) in
+#    English; the app itself is English and Persian only. RTL resources
+#    and the plugin's values-fa are kept.
+LOCALE_PATCH = '''
+    // DAAL_LOCALE_FILTER: wired by tools/patch-android-signing.sh.
+    // Only the app's two languages go into the resource table.
+    androidResources {
+        localeFilters += listOf("en", "fa")
+    }
+'''
+if 'DAAL_LOCALE_FILTER' not in src:
+    src, n = re.subn(r'(android\s*\{\s*\n)', lambda m: m.group(1) + LOCALE_PATCH, src, count=1)
+    if n != 1:
+        die('no android { block')
+
 # Postconditions: the patch is whole, and nothing signs a release with the
 # debug key.
 for needle in ('DAAL_RELEASE_SIGNING_V2', SIGN_LINE, 'create("release")', 'isShrinkResources = true',
-               'DAAL_NO_DESKTOP_ASSETS', '"<dir>resources"'):
+               'DAAL_NO_DESKTOP_ASSETS', '"<dir>resources"',
+               'DAAL_RELEASE_JNI_STRIP', 'withBuildType("debug")', 'DAAL_LOCALE_FILTER',
+               'localeFilters += listOf("en", "fa")'):
     if needle not in src:
         die('after the patch, missing: %s' % needle.strip())
 if re.search(r'getByName\("release"\)\s*\{[^}]*signingConfigs\.getByName\("debug"\)', src, re.S) \
         or 'else signingConfigs.getByName("debug")' in src:
     die('the release build still names the debug signing config')
+if TAURI_KEEP_SYMBOLS.search(src) or re.search(r'(?<!variant\.packaging\.)jniLibs\.keepDebugSymbols\.add\("\*/[^"/]+/\*\.so"\)', src):
+    die('a keepDebugSymbols for every library is still in the android block: release builds would ship them unstripped')
 
 if src != orig:
     p.write_text(src)

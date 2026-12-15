@@ -90,6 +90,16 @@ add_line_after_internet \
   '    <uses-feature android:name="android.hardware.camera" android:required="false" />' \
   'android.hardware.camera'
 
+# Save to Downloads on Android 7, 8 and 9. Android 10 and later save
+# through MediaStore and need no permission; before that the file is
+# written into the shared Download folder, which needs this one
+# (platform/DownloadsSaver.kt asks for it, once, with the system's
+# dialog). maxSdkVersion="28" keeps it off newer phones entirely: no
+# entry in their settings, no dialog.
+add_line_after_internet \
+  '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />' \
+  'android.permission.WRITE_EXTERNAL_STORAGE'
+
 # "Open with Daal" and "Share to Daal" (UI spec G.1, X-13).
 #
 # A person inside Iran gets their file in Telegram or WhatsApp. Without
@@ -357,6 +367,7 @@ write_if_changed "$EXTRACTION_RULES" "$extraction_want"
 
 # Prove the postcondition rather than trusting the edit.
 for needle in 'android.permission.CAMERA' 'android.hardware.camera' \
+  'android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"' \
   'daal:open-with BEGIN' 'android.intent.action.SEND' 'android:mimeType="application/octet-stream"' \
   'android:launchMode="singleTask"' \
   '|density|fontScale|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc|fontWeightAdjustment|grammaticalGender"' \

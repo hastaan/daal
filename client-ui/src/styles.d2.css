@@ -25,7 +25,7 @@
     border-bottom: 1px solid var(--teal-hairline);
     display: flex;
     align-items: center;
-    padding-inline: 14px;
+    padding-left: 14px; padding-right: 14px;
     gap: 14px;
     -webkit-app-region: drag;
     user-select: none;
@@ -221,7 +221,7 @@
 }
 .d2-breadcrumb-sep {
     color: var(--ink-mute);
-    margin-inline: 8px;
+    margin-left: 8px; margin-right: 8px;
     font-size: 14px;
 }
 .d2-breadcrumb-current {
@@ -768,7 +768,7 @@
     content: '';
     position: absolute;
     top: 2px;
-    inset-inline-start: 2px;
+    left: 2px;
     width: 18px; height: 18px;
     background: var(--paper);
     border-radius: 50%;
@@ -776,6 +776,7 @@
 }
 .d2-toggle.on { background: var(--gold); }
 .d2-toggle.on::after { transform: translateX(18px); }
+:root[dir="rtl"] .d2-toggle::after { left: auto; right: 2px; }
 :root[dir="rtl"] .d2-toggle.on::after { transform: translateX(-18px); }
 
 /* ============ MODAL / SHEET ============ */

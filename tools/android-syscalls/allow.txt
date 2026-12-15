@@ -1,0 +1,50 @@
+# Reviewed findings of tools/check-android-syscalls.sh: calls that are
+# named in code linked into the Android engine but cannot be made on a
+# phone. One line each:
+#
+#   <arch> <package> <file> <what> # why it cannot happen on a phone
+#
+# A finding not listed here fails the check; a line that matches nothing
+# fails it too (delete it). A native-syscall finding carries a hash of the
+# file: a changed file is a new finding to read again.
+#
+# Reviewed 2026-12-15 against an unstripped android/arm build
+# (`go tool nm`): netns.NewNamed/DeleteNamed (the only callers of Mount and
+# Unmount) are not linked; ntp.SetSystemTime and os.StartProcess are.
+
+# x/sys's generic system call trampolines: the number is the caller's, and
+# the callers are what the rest of this check reads.
+arm golang.org/x/sys/unix asm_linux_arm.s native-syscall@31b76d65dc3f # generic Syscall/RawSyscall trampoline; the number comes from the caller
+arm64 golang.org/x/sys/unix asm_linux_arm64.s native-syscall@9d1514c08da0 # generic Syscall/RawSyscall trampoline; the number comes from the caller
+amd64 golang.org/x/sys/unix asm_linux_amd64.s native-syscall@14c826e5d2db # generic Syscall/RawSyscall trampoline; the number comes from the caller
+
+# gVisor's BlockingPoll: ppoll (arm64 0x49, amd64 0x10f), which bionic makes.
+arm64 github.com/sagernet/gvisor/pkg/rawfile blockingpoll_arm64.s native-syscall@385389588b5c # MOVD $0x49, R8 = ppoll, which bionic makes
+amd64 github.com/sagernet/gvisor/pkg/rawfile blockingpoll_amd64.s native-syscall@88c1cb50f241 # MOVQ $0x10f, AX = ppoll, which bionic makes
+
+# sing's NTP client sets the system clock only with ntp.write_to_system,
+# and the engine never writes an ntp block into a sing-box config.
+arm github.com/sagernet/sing/common/ntp time_unix.go unix.Settimeofday=SYS_SETTIMEOFDAY # only with sing-box ntp.write_to_system; the engine writes no ntp block
+arm64 github.com/sagernet/sing/common/ntp time_unix.go unix.Settimeofday=SYS_SETTIMEOFDAY # only with sing-box ntp.write_to_system; the engine writes no ntp block
+amd64 github.com/sagernet/sing/common/ntp time_unix.go unix.Settimeofday=SYS_SETTIMEOFDAY # only with sing-box ntp.write_to_system; the engine writes no ntp block
+
+# netns.NewNamed / DeleteNamed (bind-mount a named namespace); not linked:
+# netlink uses only netns.Get/Set (setns).
+arm github.com/vishvananda/netns netns_linux.go unix.Mount=SYS_MOUNT # in netns.NewNamed, which the linker drops (nothing calls it)
+arm github.com/vishvananda/netns netns_linux.go unix.Unmount=SYS_UMOUNT2 # in netns.DeleteNamed, which the linker drops (nothing calls it)
+arm64 github.com/vishvananda/netns netns_linux.go unix.Mount=SYS_MOUNT # in netns.NewNamed, which the linker drops (nothing calls it)
+arm64 github.com/vishvananda/netns netns_linux.go unix.Unmount=SYS_UMOUNT2 # in netns.DeleteNamed, which the linker drops (nothing calls it)
+amd64 github.com/vishvananda/netns netns_linux.go unix.Mount=SYS_MOUNT # in netns.NewNamed, which the linker drops (nothing calls it)
+amd64 github.com/vishvananda/netns netns_linux.go unix.Unmount=SYS_UMOUNT2 # in netns.DeleteNamed, which the linker drops (nothing calls it)
+
+# os.StartProcess (Tor is started with exec.Command): chroot, setuid,
+# setgroups, mount and capset happen only for SysProcAttr fields
+# (Chroot, Credential, Unshare, AmbientCaps) that nothing linked sets.
+arm os exec_posix.go syscall.StartProcess=SYS_CAPSET,SYS_CHROOT,SYS_MOUNT,SYS_SETGID32,SYS_SETGROUPS32,SYS_SETUID32 # only for SysProcAttr Chroot/Credential/Unshare/AmbientCaps, which nothing linked sets
+arm64 os exec_posix.go syscall.StartProcess=SYS_CAPSET,SYS_CHROOT,SYS_MOUNT,SYS_SETGID,SYS_SETGROUPS,SYS_SETUID # only for SysProcAttr Chroot/Credential/Unshare/AmbientCaps, which nothing linked sets
+amd64 os exec_posix.go syscall.StartProcess=SYS_CAPSET,SYS_CHROOT,SYS_MOUNT,SYS_SETGID,SYS_SETGROUPS,SYS_SETUID # only for SysProcAttr Chroot/Credential/Unshare/AmbientCaps, which nothing linked sets
+
+# modernc libc on ARM: unix.Utimes makes utimensat and falls back to utimes
+# only when that returns ENOSYS (kernels before 2.6.22; no Android kernel).
+arm modernc.org/libc libc_linux_arm.go unix.Utime=SYS_UTIMES # utimensat first; utimes only on ENOSYS, which no Android kernel returns
+arm modernc.org/libc libc_linux_arm.go unix.Utimes=SYS_UTIMES # utimensat first; utimes only on ENOSYS, which no Android kernel returns

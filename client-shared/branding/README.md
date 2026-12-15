@@ -37,6 +37,16 @@ client-shared/branding/
         └── ios/AppIcon.appiconset/
 ```
 
+`sources/daal-eagle-transparent.png` is a 256-colour palette PNG (8-bit
+colormap with transparency, 10.6 KB) since 2026-12-15. It was 16-bit RGBA
+(109 KB), but the art is two flat colours with hard alpha (687 distinct
+colours in all), and the app embeds this very file in every APK. Rendered at
+the app's sizes on every background and Home tone, the palette copy differs
+by at most 4/255 on a handful of pixels; the launcher-icon source made from it
+(`tools/make-android-icon-source.py`) by at most 8/255. The 16-bit file is in
+git history. If you replace it, keep it small: it ships twice on the phone
+(in the APK and in the extracted app library).
+
 ## Background variants — which to use where
 
 The mark exists in two background flavours. Pick by surface:
