@@ -1797,3 +1797,20 @@ its row: no idle servers. The Persian is written (reviewed on Opus,
 | SV-17 | Sony: start a New relay build and kill the app during Build. Reopen → Servers. | That server reads "Unfinished setup on this phone", with no Delete. The wizard resumes with it chosen. | PASS 2026-12-14 (Samsung release 7d93b70, Hetzner): first resume was refused E_SERVER_IN_USE_HERE by the same recycled-IPv4 claim (old relay RT-FT); passed after RT-FT was removed |
 | SV-18 | Sony, Persian: Servers and the wizard list. | Every line is Persian (no English left) in an RTL layout and reads naturally. Server names, IPs and prices are kept LTR and are not garbled («ماهی ۴٫۵۹ یورو»). | PASS 2026-12-14 (Samsung release 7d93b70, Hetzner) with nits (fixed: separators, ماهی/ماهانه, digits) |
 | SV-19 | After the walk. | The console lists no test server, no floating or primary IP and no volume. | PASS 2026-12-14 (Samsung release 7d93b70, Hetzner) |
+
+## Old Android and APK size (OA, 2026-12-15, APK 0.3.0-1b98ef6)
+
+Phones: Galaxy S8+ SM-G955F, Android 9, Chrome 72 never updated, then Chrome 101 (it runs 32-bit apps too); Sony XQ-AS52, Android 12, 64-bit and 32-bit APK (`adb install -r --abi armeabi-v7a`); emulators daal-old7 (Android 7.0) and daal-old9 (Android 9), x86_64 test build signed with the debug key, never on a phone.
+
+| Row | Steps | Expected | Result |
+|---|---|---|---|
+| OA-1 | APK size | Smaller download and install, nothing lost | PASS: arm64 35.2 → 30.3 MB download, about 127 → 103 MB installed; arm32 34.5 → 29.9 MB, about 113 → 95 MB. |
+| OA-2 | Old web view: open Daal on a never-updated Chrome | One line in Persian and English telling what to update, not a blank screen | PASS on the S8+ (Chrome 72) and both emulators (web view 69): «برای استفاده از دال، Chrome و Android System WebView را به‌روز کنید.» |
+| OA-3 | Same phone after Chrome is updated (101) | The app runs; Persian right-to-left screens look right | PASS on the S8+. |
+| OA-4 | Android 7.0/7.1: open Daal | It starts | Was broken in every release: "Daal has stopped" before any screen (Jackson checks a class Android has only from 8). Fixed (611e6dd6); PASS on daal-old7. |
+| OA-5 | 32-bit APK on Android 8 or later: Connect | It connects | Was broken in every release: the engine was killed by Android's system-call filter (ARM call 49, geteuid, from the SQLite C port), seen on the Sony with 0.3.0-bde8dbe. Fixed (modernc libc patch + gate). PASS: the Sony on the 32-bit build connected through S8-T with VLESS Reality (0.2 s), Naive (0.4 s, 32-bit Cronet) and WebSocket TLS; the 64-bit build reconnected after the reinstall. The x86_64 version of the same crash also passes on daal-old9. |
+| OA-6 | Publisher on Android 9 in 32-bit: rent a relay from the S8+ (new server helper without prometheus) | The relay is built | PASS: S8-T built in about 4 minutes, Hetzner cpx02 fsn1; deleted afterwards with "Delete the server too" («سرور حذف شد»); Hetzner then listed nothing. |
+| OA-7 | Android 9: «Save to phone» for a person's file | One storage prompt, then the file in Download; a second save does not overwrite | PASS on the S8+: the prompt came once, the first save worked, the second became «Sony5 (1).sbpx». |
+| OA-8 | A 32-bit ARM emulator | — | Not possible: emulator 37 refuses ARM images on this machine. Covered by OA-5 on real phones. |
+
+Seen on the way, small: the wizard's attempt line reads «تلاش ۱ از ۶۰ ۰:۰۰:» (the colon lands at the wrong end in right-to-left).
