@@ -2403,7 +2403,10 @@ export default function PublisherWizard({
                                     {fmt(t('wiz.build.wait.line'), {
                                         n: readerNum(wait.attempt),
                                         max: readerNum(wait.max),
-                                        time: readerNum(clock(wait.elapsedS)),
+                                        // Isolated: in Persian the m:ss
+                                        // keeps its own order beside the
+                                        // words (FT walk, finding h).
+                                        time: isolate(readerNum(clock(wait.elapsedS))),
                                     })}
                                 </div>
                             )}

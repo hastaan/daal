@@ -1998,6 +1998,7 @@
   "pub.addons.gittag.updated": "آخرین به‌روزرسانی: {when}",
   "pub.addons.gittag.retry": "آخرین به‌روزرسانی: فرستاده نشد",
   "pub.addons.gittag.repo_left": "مخزن {name} در حساب GitHub شما می‌ماند.",
+  "pub.addons.gittag.repo_delete": "حذف در GitHub",
   "pub.addons.gittag.filler.no_signed_pack": "آخرین به‌روزرسانی: خالی",
   "pub.addons.gittag.filler.signed_pack_changed": "آخرین به‌روزرسانی: خالی",
   "pub.addons.gittag.filler.pack_expired": "آخرین به‌روزرسانی: خالی",

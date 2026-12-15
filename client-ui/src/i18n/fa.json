@@ -180,7 +180,7 @@
     "wiz.plan.existing.failed": "سرورهایتان خوانده نشد.",
     "wiz.plan.existing.fresh.line": "{relay} حذف می‌شود. اتصال همهٔ افرادش قطع می‌شود.",
     "wiz.build.hint": "دال باز بماند.",
-    "wiz.build.wait.line": "تلاش {n} از {max} · {time}",
+    "wiz.build.wait.line": "تلاش {n} از {max}، {time}",
     "wiz.build.wait.not_answering": "رله هنوز به این گوشی جواب نمی‌دهد.",
     "wiz.build.wait.not_answering_desktop": "رله هنوز به این کامپیوتر جواب نمی‌دهد.",
     "wiz.build.cancel": "توقف ساخت",

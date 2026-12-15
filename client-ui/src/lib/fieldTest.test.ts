@@ -268,6 +268,9 @@ describe('Status in test mode', () => {
         expect(writes[0].startsWith('{')).toBe(false);
         expect(writes[0].toLowerCase()).not.toContain('daal');
         expect(page.textContent).toContain(t('status.report.done'));
+        // The button itself says so too (FT walk, finding f): the toast
+        // alone went unseen on the phone.
+        expect(btn(page, 'export')!.textContent).toBe(t('ui.copied'));
         await rig.click(btn(page, 'helper-fold'));
         expect(byAttr(page, 'data-fieldtest-queue')?.textContent).toMatch(/^2 waiting, last sent /);
     });
@@ -279,6 +282,8 @@ describe('Status in test mode', () => {
         await rig.click(btn(page, 'export'));
         expect(writes).toEqual([]);
         expect(page.textContent).toContain(t('status.report.failed'));
+        // Not copied: the button keeps its own words.
+        expect(btn(page, 'export')!.textContent).toBe(t('ft.report'));
         await rig.click(btn(page, 'helper-fold'));
         expect(byAttr(page, 'data-fieldtest-queue')?.textContent).toBe('2 waiting, none sent yet');
     });
