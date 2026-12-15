@@ -776,10 +776,12 @@ check_field_test_sentinel() {
 # check_locales <file of `aapt2 dump configurations` output> — the resource
 # table holds no language but the app's two, English and Persian
 # (tools/patch-android-signing.sh, DAAL_LOCALE_FILTER; 360 KB of every
-# APK otherwise). Prints the extra languages on failure.
+# APK otherwise). Prints the extra languages on failure. A language is
+# always the first qualifier: two letters (de), three (fil, ast), or b+.
+# The one three-letter non-language qualifier there is `car` (UI mode).
 check_locales() {
   local extra
-  extra="$(awk -F- '{print $1}' "$1" | grep -E '^([a-z]{2}|b\+.*)$' \
+  extra="$(awk -F- '{print $1}' "$1" | grep -E '^([a-z]{2,3}|b\+.*)$' | grep -vx 'car' \
     | grep -vE '^(en|fa|b\+(en|fa)(\+.*)?)$' | sort -u | xargs || true)"
   if [ -n "$extra" ]; then
     echo "the resource table holds languages the app does not speak: $extra"
@@ -1473,12 +1475,14 @@ EOF
   done
 
   echo "-- languages in the resource table"
-  printf '\nland\nldrtl\nxxhdpi\nfa\nldrtl-xhdpi\nv26\n' > "$tmp/loc-ok.txt"
+  printf '\nland\nldrtl\nxxhdpi\nfa\nldrtl-xhdpi\nv26\ncar\nnight-v8\nsw600dp-v13\n' > "$tmp/loc-ok.txt"
   printf '\nland\nfa\nen-rGB\nb+en+001\n' > "$tmp/loc-en.txt"
   printf '\nland\nfa\nde\nb+sr+Latn\n' > "$tmp/loc-bad.txt"
   expect ok   "only fa (and the default): passes"     check_locales "$tmp/loc-ok.txt"
   expect ok   "English variants: pass"                 check_locales "$tmp/loc-en.txt"
   expect fail "German and Serbian Latin: refused"      check_locales "$tmp/loc-bad.txt"
+  printf '\nland\nfa\nfil\nkab-v21\n' > "$tmp/loc-bad3.txt"
+  expect fail "three-letter languages (fil, kab): refused" check_locales "$tmp/loc-bad3.txt"
 
   echo "-- signature output"
   local W=1111111111111111111111111111111111111111111111111111111111111111
