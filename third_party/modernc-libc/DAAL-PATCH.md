@@ -3,6 +3,9 @@
 A copy of `modernc.org/libc` v1.22.4 (the version `modernc.org/sqlite`
 v1.21.2 requires; BSD-style, see `LICENSE` and `LICENSE-GO`), with the
 legacy system calls of its Linux code replaced by the ones Android allows.
+Two parts carry their own MIT notice, kept with them: the code generated
+from musl (`musl_*.go`; `musl/COPYRIGHT`) and `honnef.co/go/netdb`
+(`honnef.co/go/netdb/LICENSE`).
 
 ## Why
 
@@ -55,8 +58,8 @@ New: `daal_seccomp_linux.go` (`atFdcwd`, `utimensatAt`) and the test.
 
 Left out of the copy: the files of the systems and architectures the
 `core` module is never built for (Windows, the BSDs, illumos, 386, ppc64le,
-riscv64, s390x, mips64le, loong64), the C sources under `musl/`, the
-upstream tests and generators. Building `core` for one of those fails at
+riscv64, s390x, mips64le, loong64), the C sources under `musl/` (its
+`COPYRIGHT` is kept), the upstream tests and generators. Building `core` for one of those fails at
 compile time, not at run time.
 
 ## Where it applies
