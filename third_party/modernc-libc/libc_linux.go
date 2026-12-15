@@ -387,7 +387,9 @@ func Xfchmodat(t *TLS, dirfd int32, pathname uintptr, mode types.Mode_t, flags i
 
 // int fchown(int fd, uid_t owner, gid_t group);
 func Xfchown(t *TLS, fd int32, owner types.Uid_t, group types.Gid_t) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_FCHOWN, uintptr(fd), uintptr(owner), uintptr(group)); err != 0 {
+	// Daal: unix.Fchown, not raw SYS_FCHOWN: on linux/arm that is the 16-bit
+	// fchown, which Android's seccomp filter kills; unix uses fchown32 there.
+	if err := unix.Fchown(int(fd), int(owner), int(group)); err != nil {
 		t.setErrno(err)
 		return -1
 	}
@@ -397,8 +399,9 @@ func Xfchown(t *TLS, fd int32, owner types.Uid_t, group types.Gid_t) int32 {
 
 // uid_t geteuid(void);
 func Xgeteuid(t *TLS) types.Uid_t {
-	n, _, _ := unix.Syscall(unix.SYS_GETEUID, 0, 0, 0)
-	return types.Uid_t(n)
+	// Daal: unix.Geteuid, not raw SYS_GETEUID: on linux/arm that is the 16-bit
+	// geteuid (49), which Android's seccomp filter kills; unix uses geteuid32.
+	return types.Uid_t(unix.Geteuid())
 }
 
 // int munmap(void *addr, size_t length);
@@ -478,12 +481,20 @@ func Xgetsockname(t *TLS, sockfd int32, addr, addrlen uintptr) int32 {
 
 // int select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout);
 func Xselect(t *TLS, nfds int32, readfds, writefds, exceptfds, timeout uintptr) int32 {
-	n, err := unix.Select(
+	// Daal: pselect6 on every arch, as unix.Select already does on amd64 and
+	// arm64. On linux/arm unix.Select is _newselect, which bionic never uses.
+	var ts *unix.Timespec
+	if timeout != 0 {
+		tv := (*unix.Timeval)(unsafe.Pointer(timeout))
+		ts = &unix.Timespec{Sec: tv.Sec, Nsec: tv.Usec * 1000}
+	}
+	n, err := unix.Pselect(
 		int(nfds),
 		(*unix.FdSet)(unsafe.Pointer(readfds)),
 		(*unix.FdSet)(unsafe.Pointer(writefds)),
 		(*unix.FdSet)(unsafe.Pointer(exceptfds)),
-		(*unix.Timeval)(unsafe.Pointer(timeout)),
+		ts,
+		nil,
 	)
 	if err != nil {
 		t.setErrno(err)
@@ -802,11 +813,13 @@ func Xfts64_open(t *TLS, path_argv uintptr, options int32, compar uintptr) uintp
 			var stat unix.Stat_t
 			switch {
 			case options&fts.FTS_LOGICAL != 0:
-				if err := unix.Stat(path, &stat); err != nil {
+				// Daal: fstatat, not stat64 (linux/arm).
+				if err := unix.Fstatat(unix.AT_FDCWD, path, &stat, 0); err != nil {
 					panic(todo(""))
 				}
 			case options&fts.FTS_PHYSICAL != 0:
-				if err := unix.Lstat(path, &stat); err != nil {
+				// Daal: fstatat, not lstat64 (linux/arm).
+				if err := unix.Fstatat(unix.AT_FDCWD, path, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 					panic(todo(""))
 				}
 			default:
@@ -1311,7 +1324,9 @@ func Xunsetenv(t *TLS, name uintptr) int32 {
 
 // int pause(void);
 func Xpause(t *TLS) int32 {
-	err := unix.Pause()
+	// Daal: ppoll with no descriptors, as unix.Pause does on arm64. On arm
+	// and amd64 unix.Pause is the pause syscall, which bionic never uses.
+	_, err := unix.Ppoll(nil, nil, nil)
 	if err != nil {
 		t.setErrno(err)
 	}

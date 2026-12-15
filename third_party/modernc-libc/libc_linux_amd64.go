@@ -89,7 +89,7 @@ func Xfcntl64(t *TLS, fd, cmd int32, args uintptr) int32 {
 
 // int lstat(const char *pathname, struct stat *statbuf);
 func Xlstat64(t *TLS, pathname, statbuf uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_LSTAT, pathname, statbuf, 0); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_NEWFSTATAT, atFdcwd, pathname, statbuf, unix.AT_SYMLINK_NOFOLLOW, 0, 0); err != 0 {
 		// if dmesgs {
 		// 	dmesg("%v: %q: %v", origin(1), GoString(pathname), err)
 		// }
@@ -105,7 +105,7 @@ func Xlstat64(t *TLS, pathname, statbuf uintptr) int32 {
 
 // int stat(const char *pathname, struct stat *statbuf);
 func Xstat64(t *TLS, pathname, statbuf uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_STAT, pathname, statbuf, 0); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_NEWFSTATAT, atFdcwd, pathname, statbuf, 0, 0, 0); err != 0 {
 		// if dmesgs {
 		// 	dmesg("%v: %q: %v", origin(1), GoString(pathname), err)
 		// }
@@ -212,7 +212,13 @@ func Xlseek64(t *TLS, fd int32, offset types.Off_t, whence int32) types.Off_t {
 
 // int utime(const char *filename, const struct utimbuf *times);
 func Xutime(t *TLS, filename, times uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_UTIME, filename, times, 0); err != 0 {
+	// Daal: utimensat, as musl does; Android's seccomp filter kills utime.
+	var ts *[2]unix.Timespec
+	if times != 0 {
+		b := (*unix.Utimbuf)(unsafe.Pointer(times))
+		ts = &[2]unix.Timespec{{Sec: b.Actime}, {Sec: b.Modtime}}
+	}
+	if err := utimensatAt(filename, ts); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -222,21 +228,31 @@ func Xutime(t *TLS, filename, times uintptr) int32 {
 
 // unsigned int alarm(unsigned int seconds);
 func Xalarm(t *TLS, seconds uint32) uint32 {
-	n, _, err := unix.Syscall(unix.SYS_ALARM, uintptr(seconds), 0, 0)
-	if err != 0 {
+	// Daal: setitimer, as bionic and musl do; Android's seccomp filter kills
+	// alarm. The rounding of the old value is the kernel's alarm rounding.
+	it := unix.Itimerval{Value: unix.Timeval{Sec: int64(seconds)}}
+	var old unix.Itimerval
+	if _, _, err := unix.Syscall(unix.SYS_SETITIMER, unix.ITIMER_REAL, uintptr(unsafe.Pointer(&it)), uintptr(unsafe.Pointer(&old))); err != 0 {
 		panic(todo(""))
 	}
 
+	n := old.Value.Sec
+	if (n == 0 && old.Value.Usec != 0) || old.Value.Usec >= 500000 {
+		n++
+	}
 	return uint32(n)
 }
 
 // time_t time(time_t *tloc);
 func Xtime(t *TLS, tloc uintptr) types.Time_t {
-	n, _, err := unix.Syscall(unix.SYS_TIME, tloc, 0, 0)
-	if err != 0 {
+	// Daal: gettimeofday, not the time syscall, which bionic never makes.
+	var tv unix.Timeval
+	if err := unix.Gettimeofday(&tv); err != nil {
 		t.setErrno(err)
 		return types.Time_t(-1)
 	}
+
+	n := tv.Sec
 
 	if tloc != 0 {
 		*(*types.Time_t)(unsafe.Pointer(tloc)) = types.Time_t(n)
@@ -256,7 +272,7 @@ func Xgetrlimit64(t *TLS, resource int32, rlim uintptr) int32 {
 
 // int mkdir(const char *path, mode_t mode);
 func Xmkdir(t *TLS, path uintptr, mode types.Mode_t) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_MKDIR, path, uintptr(mode), 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_MKDIRAT, atFdcwd, path, uintptr(mode)); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -269,7 +285,7 @@ func Xmkdir(t *TLS, path uintptr, mode types.Mode_t) int32 {
 
 // int symlink(const char *target, const char *linkpath);
 func Xsymlink(t *TLS, target, linkpath uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_SYMLINK, target, linkpath, 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_SYMLINKAT, target, atFdcwd, linkpath); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -282,7 +298,7 @@ func Xsymlink(t *TLS, target, linkpath uintptr) int32 {
 
 // int chmod(const char *pathname, mode_t mode)
 func Xchmod(t *TLS, pathname uintptr, mode types.Mode_t) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_CHMOD, pathname, uintptr(mode), 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_FCHMODAT, atFdcwd, pathname, uintptr(mode)); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -295,7 +311,13 @@ func Xchmod(t *TLS, pathname uintptr, mode types.Mode_t) int32 {
 
 // int utimes(const char *filename, const struct timeval times[2]);
 func Xutimes(t *TLS, filename, times uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_UTIMES, filename, times, 0); err != 0 {
+	// Daal: utimensat, as musl does; Android's seccomp filter kills utimes.
+	var ts *[2]unix.Timespec
+	if times != 0 {
+		tv := (*[2]unix.Timeval)(unsafe.Pointer(times))
+		ts = &[2]unix.Timespec{{Sec: tv[0].Sec, Nsec: tv[0].Usec * 1000}, {Sec: tv[1].Sec, Nsec: tv[1].Usec * 1000}}
+	}
+	if err := utimensatAt(filename, ts); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -308,7 +330,7 @@ func Xutimes(t *TLS, filename, times uintptr) int32 {
 
 // int unlink(const char *pathname);
 func Xunlink(t *TLS, pathname uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_UNLINK, pathname, 0, 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_UNLINKAT, atFdcwd, pathname, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -321,7 +343,7 @@ func Xunlink(t *TLS, pathname uintptr) int32 {
 
 // int access(const char *pathname, int mode);
 func Xaccess(t *TLS, pathname uintptr, mode int32) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_ACCESS, pathname, uintptr(mode), 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_FACCESSAT, atFdcwd, pathname, uintptr(mode)); err != 0 {
 		// if dmesgs {
 		// 	dmesg("%v: %q: %v", origin(1), GoString(pathname), err)
 		// }
@@ -337,7 +359,7 @@ func Xaccess(t *TLS, pathname uintptr, mode int32) int32 {
 
 // int rmdir(const char *pathname);
 func Xrmdir(t *TLS, pathname uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_RMDIR, pathname, 0, 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_UNLINKAT, atFdcwd, pathname, unix.AT_REMOVEDIR); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -350,7 +372,7 @@ func Xrmdir(t *TLS, pathname uintptr) int32 {
 
 // int rename(const char *oldpath, const char *newpath);
 func Xrename(t *TLS, oldpath, newpath uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_RENAME, oldpath, newpath, 0); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_RENAMEAT, atFdcwd, oldpath, atFdcwd, newpath, 0, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -360,7 +382,7 @@ func Xrename(t *TLS, oldpath, newpath uintptr) int32 {
 
 // int mknod(const char *pathname, mode_t mode, dev_t dev);
 func Xmknod(t *TLS, pathname uintptr, mode types.Mode_t, dev types.Dev_t) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_MKNOD, pathname, uintptr(mode), uintptr(dev)); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_MKNODAT, atFdcwd, pathname, uintptr(mode), uintptr(dev), 0, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -370,7 +392,7 @@ func Xmknod(t *TLS, pathname uintptr, mode types.Mode_t, dev types.Dev_t) int32 
 
 // int chown(const char *pathname, uid_t owner, gid_t group);
 func Xchown(t *TLS, pathname uintptr, owner types.Uid_t, group types.Gid_t) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_CHOWN, pathname, uintptr(owner), uintptr(group)); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_FCHOWNAT, atFdcwd, pathname, uintptr(owner), uintptr(group), 0, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -380,7 +402,7 @@ func Xchown(t *TLS, pathname uintptr, owner types.Uid_t, group types.Gid_t) int3
 
 // int link(const char *oldpath, const char *newpath);
 func Xlink(t *TLS, oldpath, newpath uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_LINK, oldpath, newpath, 0); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_LINKAT, atFdcwd, oldpath, atFdcwd, newpath, 0, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -390,7 +412,7 @@ func Xlink(t *TLS, oldpath, newpath uintptr) int32 {
 
 // int pipe(int pipefd[2]);
 func Xpipe(t *TLS, pipefd uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_PIPE, pipefd, 0, 0); err != 0 {
+	if _, _, err := unix.Syscall(unix.SYS_PIPE2, pipefd, 0, 0); err != 0 {
 		t.setErrno(err)
 		return -1
 	}
@@ -400,7 +422,18 @@ func Xpipe(t *TLS, pipefd uintptr) int32 {
 
 // int dup2(int oldfd, int newfd);
 func Xdup2(t *TLS, oldfd, newfd int32) int32 {
-	n, _, err := unix.Syscall(unix.SYS_DUP2, uintptr(oldfd), uintptr(newfd), 0)
+	// Daal: dup3, as bionic does; dup3 refuses oldfd == newfd, where dup2
+	// only checks that oldfd is open.
+	if oldfd == newfd {
+		if _, _, err := unix.Syscall(unix.SYS_FCNTL, uintptr(oldfd), unix.F_GETFD, 0); err != 0 {
+			t.setErrno(err)
+			return -1
+		}
+
+		return newfd
+	}
+
+	n, _, err := unix.Syscall(unix.SYS_DUP3, uintptr(oldfd), uintptr(newfd), 0)
 	if err != 0 {
 		t.setErrno(err)
 		return -1
@@ -411,7 +444,7 @@ func Xdup2(t *TLS, oldfd, newfd int32) int32 {
 
 // ssize_t readlink(const char *restrict path, char *restrict buf, size_t bufsize);
 func Xreadlink(t *TLS, path, buf uintptr, bufsize types.Size_t) types.Ssize_t {
-	n, _, err := unix.Syscall(unix.SYS_READLINK, path, buf, uintptr(bufsize))
+	n, _, err := unix.Syscall6(unix.SYS_READLINKAT, atFdcwd, path, buf, uintptr(bufsize), 0, 0)
 	if err != 0 {
 		t.setErrno(err)
 		return -1
@@ -441,7 +474,7 @@ func Xfopen64(t *TLS, pathname, mode uintptr) uintptr {
 		panic(m)
 	}
 	//TODO- flags |= fcntl.O_LARGEFILE
-	fd, _, err := unix.Syscall(unix.SYS_OPEN, pathname, uintptr(flags|unix.O_LARGEFILE), 0666)
+	fd, _, err := unix.Syscall6(unix.SYS_OPENAT, atFdcwd, pathname, uintptr(flags|unix.O_LARGEFILE), 0666, 0, 0)
 	if err != 0 {
 		t.setErrno(err)
 		return 0

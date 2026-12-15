@@ -176,3 +176,8 @@ require (
 
 // One-line fix carried locally: see third_party/DAAL-PATCH.md (FINDINGS SW-2).
 replace github.com/sagernet/sing-tun => ../third_party/sing-tun
+
+// Android's seccomp filter kills the app on modernc libc's legacy system
+// calls (geteuid 49 on 32-bit ARM, lstat on x86_64): see
+// third_party/modernc-libc/DAAL-PATCH.md.
+replace modernc.org/libc => ../third_party/modernc-libc

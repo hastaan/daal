@@ -89,7 +89,8 @@ func Xfcntl64(t *TLS, fd, cmd int32, args uintptr) int32 {
 
 // int lstat(const char *pathname, struct stat *statbuf);
 func Xlstat64(t *TLS, pathname, statbuf uintptr) int32 {
-	if err := unix.Lstat(GoString(pathname), (*unix.Stat_t)(unsafe.Pointer(statbuf))); err != nil {
+	// Daal: fstatat64, as bionic does, not lstat64.
+	if err := unix.Fstatat(unix.AT_FDCWD, GoString(pathname), (*unix.Stat_t)(unsafe.Pointer(statbuf)), unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		if dmesgs {
 			dmesg("%v: %q: %v", origin(1), GoString(pathname), err)
 		}
@@ -105,7 +106,7 @@ func Xlstat64(t *TLS, pathname, statbuf uintptr) int32 {
 
 // int stat(const char *pathname, struct stat *statbuf);
 func Xstat64(t *TLS, pathname, statbuf uintptr) int32 {
-	if _, _, err := unix.Syscall(unix.SYS_STAT64, pathname, statbuf, 0); err != 0 {
+	if _, _, err := unix.Syscall6(unix.SYS_FSTATAT64, atFdcwd, pathname, statbuf, 0, 0, 0); err != 0 {
 		if dmesgs {
 			dmesg("%v: %q: %v", origin(1), GoString(pathname), err)
 		}
@@ -411,7 +412,7 @@ func Xfopen64(t *TLS, pathname, mode uintptr) uintptr {
 		panic(m)
 	}
 	//TODO- flags |= fcntl.O_LARGEFILE
-	fd, _, err := unix.Syscall(unix.SYS_OPEN, pathname, uintptr(flags|unix.O_LARGEFILE), 0666)
+	fd, _, err := unix.Syscall6(unix.SYS_OPENAT, atFdcwd, pathname, uintptr(flags|unix.O_LARGEFILE), 0666, 0, 0)
 	if err != 0 {
 		t.setErrno(err)
 		return 0
