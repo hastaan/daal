@@ -86,3 +86,13 @@ directory, and keep the guard.
 Check the copy against upstream:
 
     diff -r "$(go env GOMODCACHE)/modernc.org/libc@v1.22.4" third_party/modernc-libc
+
+## Do not vet this package on its own
+
+`go vet modernc.org/libc` reports thousands of findings in the generated
+code (unsafe.Pointer, unreachable code), as it would upstream. Go 1.26
+caches that output under a key that does not say whether the run was the
+package itself or a dependency, so afterwards every `go vet` of a package
+that imports libc replays it and fails (core's `go vet ./...` in the
+pre-push hook included). If that has happened, run `go vet -a ./...` in
+`core` once to replace the cached result.
