@@ -717,6 +717,26 @@ pub(crate) fn person_got_file(ctx: &WizardCtx, op: i64, fp: &str) {
     }
 }
 
+/// Is `fp` among the people a note switch that is on counts as needing a
+/// new file (`before_fps`: they had a file when it went on and have not
+/// had one since)? The same people the switch's «N people need a new
+/// file» line counts, so the person's row says it too and «Send» does not
+/// hand out the file without the update place (FT walk 2026-12-14,
+/// finding b). A row from before the list answers with the list it would
+/// be given ([`legacy_before_fps`]).
+pub(crate) fn person_before_switch(ctx: &WizardCtx, op: i64, fp: &str) -> bool {
+    let Ok(rows) = addons::list(ctx, op) else { return false };
+    rows.iter()
+        .filter(|r| matches!(r.kind, AddonKind::Gittag | AddonKind::Dnsnote) && r.state == AddonState::Ready)
+        .any(|r| {
+            let d = detail_of(r);
+            match &d.before_fps {
+                Some(list) => list.iter().any(|v| v == fp),
+                None => legacy_before_fps(ctx, r, &d).is_some_and(|l| l.iter().any(|v| v == fp)),
+            }
+        })
+}
+
 /// S-12-LEGACY (KEPT-PEOPLE-OLD-ROW): a row turned on before
 /// `before_fps` keeps `people_before` as a bare count, which a new file
 /// for each person never lowered. Its list is rebuilt as the people on

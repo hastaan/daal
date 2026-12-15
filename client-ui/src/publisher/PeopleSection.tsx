@@ -20,7 +20,9 @@
 // Turned off while the inbox did not take the revoke, or the refresh
 // note did not reach its places: "Not fully off yet." and Try again
 // (which turns it off again). A test whose date has passed: "Test ended
-// <date>" under the switch (off).
+// <date>" under the switch (off). On a relay with no update place
+// (Updates through Google or GitHub), one line under the first test
+// phone says it needs one, with «Turn on» (FT walk 2026-12-14, finding a).
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -250,8 +252,9 @@ interface Props {
     onSend: (p: PersonRow) => void;
     /** Their file is missing on this device: make it again. */
     onRemake: (r: RecipientSummary) => void;
-    /** Give them a new file and cancel the old one. */
-    onReplace: (r: RecipientSummary) => void;
+    /** Give them a new file and cancel the old one. `test`: they are a
+     *  test phone and the new file is what turns test mode on. */
+    onReplace: (r: RecipientSummary, why?: 'test') => void;
     onRemoveAccess: (r: RecipientSummary) => void;
     onRemoveFromList: (r: RecipientSummary) => void;
     /** PB-1: people waiting for an answer after a restore. Their row
@@ -277,6 +280,12 @@ interface Props {
     notice?: ReactNode;
     /** The field test's "Test phone" switch (null: never shown). */
     testers?: TesterApi | null;
+    /** The relay's update places (Updates through Google or GitHub).
+     *  `missing`: none is on, so a held test phone cannot send its report
+     *  until the relay is back (FT walk 2026-12-14, finding a): one line
+     *  under the first test phone, with a button that turns one on. Null
+     *  or absent: not known, nothing shown. */
+    updatePlace?: { missing: boolean; onTurnOn: () => void } | null;
 }
 
 export function PeopleSection({
@@ -299,6 +308,7 @@ export function PeopleSection({
     onRefile,
     notice,
     testers = testerApi,
+    updatePlace = null,
 }: Props) {
     const locale = useLocale();
     const toast = useToast();
@@ -360,6 +370,11 @@ export function PeopleSection({
     let n = 0;
     const isLast = () => ++n === rows;
     const everyoneBehind = everyone?.behind === true && everyone.onReplace != null;
+    // The one test phone that carries the «needs an update place» line.
+    const placeLineFp =
+        st.shown && updatePlace?.missing === true
+            ? current.map((p) => p.recipient?.fingerprint_hex?.toLowerCase() ?? '').find((fp) => fp !== '' && st.on.has(fp))
+            : undefined;
 
     const personRow = (p0: PersonRow) => {
         const fp0 = p0.recipient?.fingerprint_hex?.toLowerCase() ?? '';
@@ -383,13 +398,17 @@ export function PeopleSection({
         const fileBusy = busy || switchSaving;
         const b = STATE_BADGE[state];
         const fill = (k: string) => t(k).replace(/\{name\}/g, p.label);
+        // Switched on here and their file lacks the test slot: the new
+        // file is what turns test mode on (finding c).
+        const forTest = st.on.has(fp0) && (st.behind.get(fp0) === fileStamp(p0.file) || p0.recipient?.file_needs_test === true);
+        const replace = (x: RecipientSummary) => (forTest ? onReplace(x, 'test') : onReplace(x));
         const tap =
             state === 'ready'
                 ? () => onSend(p)
                 : state === 'no_file' && r
                   ? () => onRemake(r)
                   : state === 'behind' && r
-                    ? () => onReplace(r)
+                    ? () => replace(r)
                     : state === 'waiting'
                       ? onWaitingTap
                       : undefined;
@@ -400,7 +419,7 @@ export function PeopleSection({
                 label: t('pub.people.replace'),
                 icon: 'refresh',
                 disabled: fileBusy,
-                onSelect: () => onReplace(r),
+                onSelect: () => replace(r),
             });
             if (onLinks) {
                 items.push({
@@ -438,7 +457,7 @@ export function PeopleSection({
                         label={t('pub.people.replace')}
                         dataButton="person-replace"
                         disabled={fileBusy}
-                        onClick={() => onReplace(r)}
+                        onClick={() => replace(r)}
                         style={{ color: 'var(--gold-warm)' }}
                     >
                         <Icon name="refresh" size={20} />
@@ -525,6 +544,25 @@ export function PeopleSection({
                                     onClick={() => void flip(r, false)}
                                 >
                                     {t('common.retry')}
+                                </Button>
+                            </div>
+                        )}
+                        {placeLineFp === fp0 && updatePlace && (
+                            <div
+                                data-testid="tester-needs-place"
+                                style={{ display: 'grid', gap: 6, justifyItems: 'start', paddingBlockStart: 6 }}
+                            >
+                                <span style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--amber)' }}>
+                                    {t('pub.ft.tester.needs_place')}
+                                </span>
+                                <Button
+                                    variant="secondary"
+                                    size="compact"
+                                    dataButton="tester-place-on"
+                                    disabled={busy}
+                                    onClick={updatePlace.onTurnOn}
+                                >
+                                    {t('pub.ft.tester.place_on')}
                                 </Button>
                             </div>
                         )}
