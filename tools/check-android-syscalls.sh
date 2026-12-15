@@ -20,7 +20,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The tag sets, read from the build script so the two cannot drift.
+# The tag sets, read from the build script so the two cannot drift: the
+# four engines it can build (naive or not, release or field test).
 BUILD=tools/build-engine-android.sh
 base="$(sed -n 's/^TAGS="\([a-z_,]*\)"$/\1/p' "$BUILD")"
 naive="$(sed -n 's/^  TAGS="\$TAGS,\(with_naive[a-z_,]*\)"$/\1/p' "$BUILD")"
@@ -30,7 +31,7 @@ if [ -z "$base" ] || [ -z "$naive" ] || [ "$release" != nofieldtest ] || [[ "$ba
   echo "  (base='$base' naive='$naive' release='$release'); refusing to check nothing" >&2
   exit 1
 fi
-tagsets="$base,$naive,$release;$base,$naive;$base,$release"
+tagsets="$base,$naive,$release;$base,$naive;$base,$release;$base"
 
 # Offline on a developer machine: the modules are the ones the engine build
 # already fetched, and a missing one is an error, not a download. CI (where

@@ -113,6 +113,21 @@ func words(s string) map[string]bool {
 
 func blocked(arch, name string) bool { return appBlocked[name] || legacy[arch][name] }
 
+// union returns a with the names of b it lacks appended.
+func union(a, b []string) []string {
+	have := map[string]bool{}
+	for _, s := range a {
+		have[s] = true
+	}
+	for _, s := range b {
+		if !have[s] {
+			a = append(a, s)
+			have[s] = true
+		}
+	}
+	return a
+}
+
 type pkg struct {
 	ImportPath string
 	Dir        string
@@ -157,7 +172,17 @@ func main() {
 			if err != nil {
 				fatal(err.Error())
 			}
+			// A package can hold different files under different tags
+			// (core/engine's naive loader, core/abi's field-test file):
+			// scan the union, not the last tag set's list.
 			for _, p := range ps {
+				if q := pkgs[p.ImportPath]; q != nil {
+					q.GoFiles = union(q.GoFiles, p.GoFiles)
+					q.CgoFiles = union(q.CgoFiles, p.CgoFiles)
+					q.SFiles = union(q.SFiles, p.SFiles)
+					q.CFiles = union(q.CFiles, p.CFiles)
+					continue
+				}
 				pkgs[p.ImportPath] = p
 			}
 		}
