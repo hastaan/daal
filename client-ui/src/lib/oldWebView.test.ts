@@ -145,3 +145,27 @@ describe('stylesheets an old web view can read', () => {
         });
     }
 });
+
+describe('inline styles an old web view can read', () => {
+    // addStyleFallbacks covers the logical insets, margins and paddings
+    // and `appearance`. These have no fallback: before Chrome 87/88 the
+    // assignment is lost, so the screens must not set them inline.
+    const DROPPED = /\b(aspectRatio|borderInline|borderBlock)\s*:/;
+    const files = import.meta.glob(['../**/*.tsx', '../**/*.ts', '!../**/*.test.*'], {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+    }) as Record<string, string>;
+    it('finds the source files', () => {
+        expect(Object.keys(files).length).toBeGreaterThan(50);
+    });
+    it('no inline property without a fallback', () => {
+        const bad = Object.entries(files).flatMap(([name, src]) =>
+            src
+                .split('\n')
+                .filter((l) => DROPPED.test(l) && !/^\s*(\/\/|\*)/.test(l))
+                .map((l) => `${name}: ${l.trim()}`),
+        );
+        expect(bad).toEqual([]);
+    });
+});

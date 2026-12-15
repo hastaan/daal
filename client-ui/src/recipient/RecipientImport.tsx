@@ -664,18 +664,28 @@ function CameraLane({
                     borderRadius: 'var(--r-card)',
                     overflow: 'hidden',
                     background: 'var(--bg-deep)',
-                    aspectRatio: '1 / 1',
                     width: '100%',
                     maxWidth: 360,
                     marginInline: 'auto',
                     display: showVideo || camState === 'requesting' || camState === 'idle' ? 'block' : 'none',
                 }}
             >
+                {/* Square by padding, not aspect-ratio: a web view before
+                    Chrome 88 drops aspect-ratio and the box would collapse. */}
+                <div style={{ paddingTop: '100%' }} />
                 <video
                     ref={videoRef}
                     playsInline
                     muted
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: showVideo ? 'block' : 'none' }}
+                    style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: showVideo ? 'block' : 'none',
+                    }}
                 />
                 {progress !== undefined && (
                     <div
