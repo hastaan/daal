@@ -338,6 +338,12 @@ export default function PublisherRecipientsPage({
     // The relay's GitHub note row, for the sheets that must not say
     // "nothing can tell people" when a real note can (S-9).
     const [noteRow, setNoteRow] = useState<AddonRow | null>(null);
+    // Updates through Google or GitHub is on (null: not read yet). A test
+    // phone needs one (FT walk 2026-12-14, finding a); «Turn on» under it
+    // bumps `turnOnUpdates`, which the More protection section acts on.
+    const [updatePlaceOn, setUpdatePlaceOn] = useState<boolean | null>(null);
+    const [turnOnUpdates, setTurnOnUpdates] = useState(0);
+    useEffect(() => setUpdatePlaceOn(null), [operatorId]);
     const [recipients, setRecipients] = useState<RecipientSummary[]>([]);
     // The list was read at least once: before that, an empty list is not
     // "no people on this relay" (CERT-90D button, review W3-REP-APP-1).
@@ -426,6 +432,9 @@ export default function PublisherRecipientsPage({
     // to do both at once.
     const [confirmRotateCreds, setConfirmRotateCreds] =
         useState<RecipientSummary | null>(null);
+    // The person is a test phone and the new file is what turns test mode
+    // on: the sheet says that, not only that the old file stops (finding c).
+    const [rotateForTest, setRotateForTest] = useState(false);
     const [rotateCredsBusy, setRotateCredsBusy] = useState(false);
     const [rotateCredsError, setRotateCredsError] = useState<string | null>(null);
     const [rotateCredsDone, setRotateCredsDone] =
@@ -1766,10 +1775,16 @@ export default function PublisherRecipientsPage({
                 onRemake={(r) => void onRebuildSbpx(r)}
                 // Re-key this one person. Its whole blast radius is one
                 // file; the relay-wide change lives in the danger zone.
-                onReplace={(r) => {
+                onReplace={(r, why) => {
                     setRotateCredsError(null);
+                    setRotateForTest(why === 'test');
                     setConfirmRotateCreds(r);
                 }}
+                updatePlace={
+                    updatePlaceOn === null
+                        ? null
+                        : { missing: !updatePlaceOn, onTurnOn: () => setTurnOnUpdates((n) => n + 1) }
+                }
                 onRemoveAccess={(r) => {
                     setRevokeError(null);
                     setConfirmRevoke({ recipient: r });
@@ -1848,6 +1863,13 @@ export default function PublisherRecipientsPage({
                         void Promise.all([reloadOperator(), reloadArtifacts(), reloadRecipients()]);
                         recheckAfterChange();
                     }}
+                    onRows={(rows) =>
+                        setUpdatePlaceOn(rows.some((r) => (r.kind === 'google' || r.kind === 'gittag') && r.state === 'ready'))
+                    }
+                    // Who needs a new file moves with a note switch: the
+                    // rows read again (finding b).
+                    onSwitched={() => void reloadRecipients()}
+                    turnOnUpdates={turnOnUpdates}
                 />
             )}
 
@@ -2446,7 +2468,7 @@ export default function PublisherRecipientsPage({
                                 lineHeight: 1.55,
                             }}
                         >
-                            {t('pub.recipients.rotate.body').replace(
+                            {t(rotateForTest ? 'pub.recipients.rotate.body_test' : 'pub.recipients.rotate.body').replace(
                                 /\{name\}/g,
                                 personLabel(confirmRotateCreds),
                             )}

@@ -44,7 +44,7 @@ import { CloudflareSheet, GithubSheet, GoogleSheet, githubPermissionList } from 
 import { useDensity } from '../../design/DensityProvider';
 import { useAccounts } from './accounts';
 import type { AccountsState } from './accounts';
-import { BODY, ErrorNote, MONO, MUTED, copyText, useRun } from './addonUi';
+import { BODY, ErrorNote, MONO, MUTED, copyText, openExternal, useRun } from './addonUi';
 import { formatAgo } from '../../lib/format';
 import type { NotesDetail } from './addonTypes';
 import { NOTE_FILLER_REASONS } from './addonTypes';
@@ -74,6 +74,16 @@ export interface AddonsSectionProps {
      *  new address, and the files were signed again): the page reads the
      *  relay and its files again. */
     onRelayChanged?: () => void;
+    /** The rows as read from the shell, after each read that went
+     *  through (the page's test-phone line asks for an update place). */
+    onRows?: (rows: AddonRow[]) => void;
+    /** A switch was turned on or off here: who needs a new file changed,
+     *  so the page reads its people again. */
+    onSwitched?: () => void;
+    /** Bumped by the page's «Turn on» under a test phone: open the section
+     *  and turn on an update place, Google when its account is connected,
+     *  else GitHub when that one is, else Google (its sheet opens). */
+    turnOnUpdates?: number;
 }
 
 /** What a row is doing now, beyond what the ledger says. */
@@ -82,7 +92,7 @@ type Phase =
     | { k: 'running' }
     | { k: 'stopping' }
     | { k: 'failed'; op: 'on' | 'off'; error: unknown }
-    | { k: 'billing'; what: string[]; repo?: string };
+    | { k: 'billing'; what: string[]; repo?: string; owner?: string };
 
 type Open =
     | { k: 'cloudflare'; then?: AddonKind }
@@ -163,6 +173,9 @@ export function AddonsSection({
     everyoneFile = false,
     people = 0,
     onRelayChanged,
+    onRows,
+    onSwitched,
+    turnOnUpdates = 0,
 }: AddonsSectionProps) {
     const [rows, setRows] = useState<AddonRow[]>([]);
     const [generation, setGeneration] = useState(0);
@@ -198,7 +211,10 @@ export function AddonsSection({
         // off. Never an error on a section about extras.
         Addons.list(operatorId)
             .then((r) => {
-                if (!gone) setRows(Array.isArray(r) ? r : []);
+                if (gone) return;
+                const list = Array.isArray(r) ? r : [];
+                setRows(list);
+                onRows?.(list);
             })
             .catch(() => {
                 if (!gone) setRows([]);
@@ -265,6 +281,7 @@ export function AddonsSection({
             }
         }
         reload();
+        onSwitched?.();
     };
 
     const turnOff = async (kind: AddonKind, ask: boolean) => {
@@ -288,12 +305,14 @@ export function AddonsSection({
             // publisher may delete themselves.
             const billing = [...(r.still_billing ?? []), ...(r.by_hand ?? []).filter((w) => w === 'github_repository')];
             const repo = typeof row.detail?.repo === 'string' ? (row.detail.repo as string) : '';
+            const owner = typeof row.detail?.owner === 'string' ? (row.detail.owner as string) : '';
             if (!r.removed) setPhase(kind, { k: 'failed', op: 'off', error: '' });
-            else setPhase(kind, billing.length > 0 ? { k: 'billing', what: billing, repo } : { k: 'idle' });
+            else setPhase(kind, billing.length > 0 ? { k: 'billing', what: billing, repo, owner } : { k: 'idle' });
         } catch (e) {
             setPhase(kind, { k: 'failed', op: 'off', error: e });
         }
         reload();
+        onSwitched?.();
     };
 
     const retry = (kind: AddonKind) => {
@@ -375,6 +394,24 @@ export function AddonsSection({
     useEffect(() => {
         if (!atRest) setOpened(true);
     }, [atRest]);
+
+    // The page's «Turn on» under a test phone (FT walk 2026-12-14,
+    // finding a): bring the section into view and turn on an update
+    // place, unless one is on or turning on already.
+    const sectionRef = useRef<HTMLElement | null>(null);
+    const askedUpdates = useRef(turnOnUpdates);
+    useEffect(() => {
+        if (turnOnUpdates === askedUpdates.current) return;
+        askedUpdates.current = turnOnUpdates;
+        setOpened(true);
+        sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        const kinds: AddonKind[] = ['google', 'gittag'];
+        if (kinds.some((k) => liveRow(rows, k) != null || phases[k]?.k === 'running')) return;
+        const kind: AddonKind = accounts.google.connected ? 'google' : accounts.github?.connected === true ? 'gittag' : 'google';
+        void turnOn(kind);
+        // Only a new press acts; the rest is read as it is then.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [turnOnUpdates]);
 
     // The two standby buttons and a failed press's line sit on the
     // Standby address row (L7), under the same conditions as before.
@@ -470,7 +507,7 @@ export function AddonsSection({
     );
 
     return (
-        <section data-testid={`addons-${variant}`} style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
+        <section ref={sectionRef} data-testid={`addons-${variant}`} style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
             {/* One card holds the rows in both states, so a switch keeps
                 its focus when the first one turns on (review CR-7): at rest
                 the card's header is the drawer, otherwise the title sits
@@ -744,9 +781,26 @@ function ProtectRow({
                     w === 'github_repository' ? (
                         // Nothing is wrong: the repository is the publisher's
                         // to delete. Named on this screen only, never logged.
-                        <p key={w} data-testid={`addon-${copy.kind}-billing`} style={MUTED}>
-                            {t('pub.addons.gittag.repo_left').replace('{name}', phase.repo || '…')}
-                        </p>
+                        // Daal's key may not delete it (no delete_repo
+                        // permission, and none is asked for): the button
+                        // opens the repository's settings on github.com,
+                        // where "Delete this repository" is at the bottom.
+                        <div key={w} style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                            <p data-testid={`addon-${copy.kind}-billing`} style={MUTED}>
+                                {t('pub.addons.gittag.repo_left').replace('{name}', phase.repo || '…')}
+                            </p>
+                            {repoSettingsUrl(phase.owner, phase.repo) && (
+                                <Button
+                                    size="sm"
+                                    variant="link"
+                                    leading="external"
+                                    dataButton={`addon-${copy.kind}-repo-delete`}
+                                    onClick={() => void openExternal(repoSettingsUrl(phase.owner, phase.repo)!)}
+                                >
+                                    {t('pub.addons.gittag.repo_delete')}
+                                </Button>
+                            )}
+                        </div>
                     ) : (
                         <p key={w} data-testid={`addon-${copy.kind}-billing`} style={{ ...MUTED, color: 'var(--amber)' }}>
                             {t(w === 'domain' ? 'pub.addons.billing.domain' : 'pub.addons.billing.address')}
@@ -785,6 +839,15 @@ function ProtectRow({
             {actions}
         </div>
     );
+}
+
+/** The settings page of the relay's GitHub repository, where it can be
+ *  deleted; null without both names, or with a name GitHub would never
+ *  give (so nothing else is ever opened). */
+export function repoSettingsUrl(owner?: string, repo?: string): string | null {
+    const ok = (s?: string) => typeof s === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(s) && s !== '.' && s !== '..';
+    if (!ok(owner) || !ok(repo)) return null;
+    return `https://github.com/${owner}/${repo}/settings`;
 }
 
 /** The last write's code words that retrying never fixes: the person

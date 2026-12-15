@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::commands::{coded, Result, WizardCtx, WizardError};
+use crate::operator_db::RecipientRow;
 
 /// The custody alias of the tester list.
 pub const TESTERS_ALIAS: &str = "daal.fieldtest.testers";
@@ -81,7 +82,27 @@ pub(crate) struct Entry {
     /// by an off that finished, or by turning the person on again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_pending: bool,
+    /// The person row the slot was made for (`recipients.id`). A person
+    /// removed and added again with the same address is a new row:
+    /// reports under this slot stay with the earlier one (FT walk
+    /// finding e). 0 in entries made before this was kept;
+    /// [`ROW_GONE`] once that row was removed from the list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rid: i64,
+    /// When the slot was made (unix seconds); 0 in older entries.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub made: i64,
 }
+
+fn is_zero(v: &i64) -> bool {
+    *v == 0
+}
+
+/// `rid` of an entry whose person row was removed from the list ("Remove
+/// from list"): it matches no row, so its reports keep no name. Row ids
+/// are used again after a delete, so the old id would name whoever is
+/// added next (review of finding e).
+pub(crate) const ROW_GONE: i64 = -1;
 
 /// A person's test-phone state, as the People section shows it: the
 /// newest entry of each (relay, person).
@@ -239,12 +260,21 @@ fn is_active(e: &Entry, today: time::Date) -> bool {
     e.on && parse_ymd(&e.until).is_some_and(|u| u >= today)
 }
 
-/// The active testers of a relay (switched on, not past `until`).
+/// Whether the entry's slot belongs to the person on the relay now: its
+/// holder is the live row for that address. A slot of a person since
+/// removed is not handed to whoever has the same address now, in a file,
+/// in the gate or on the People row (review of FT walk finding e).
+fn for_live_row(ctx: &WizardCtx, e: &Entry) -> bool {
+    holder(ctx, e).is_some_and(|h| h.revoked_at_unix == 0)
+}
+
+/// The active testers of a relay (switched on, not past `until`, and
+/// made for a person still on it).
 pub(crate) fn active_on_relay(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<Entry>> {
     let today = today(ctx);
     Ok(load(ctx)?
         .into_iter()
-        .filter(|e| e.op == operator_id && is_active(e, today))
+        .filter(|e| e.op == operator_id && is_active(e, today) && for_live_row(ctx, e))
         .collect())
 }
 
@@ -275,12 +305,15 @@ pub(crate) fn slot_can_send(ctx: &WizardCtx, operator_id: i64, recipient: &str, 
 }
 
 /// Who a slot belongs to: the person's name, '' when not known. Any of
-/// a person's slots, old or new, maps to them (§1.4).
+/// a person's slots, old or new, maps to them (§1.4); a slot made for a
+/// person since removed stays theirs, never the name of whoever has the
+/// same address now (FT walk finding e).
 pub(crate) fn name_of_slot(ctx: &WizardCtx, slot: &str) -> String {
     let Ok(list) = load(ctx) else { return String::new() };
     list.iter()
         .find(|e| e.slot == slot)
-        .map(|e| person_name(ctx, e.op, &e.recipient))
+        .and_then(|e| holder(ctx, e))
+        .map(row_name)
         .unwrap_or_default()
 }
 
@@ -292,17 +325,91 @@ pub(crate) fn name_of_slot_ref8(ctx: &WizardCtx, ref8: &str) -> String {
     let Ok(list) = load(ctx) else { return String::new() };
     list.iter()
         .find(|e| slot_ref(&e.slot).starts_with(ref8))
-        .map(|e| person_name(ctx, e.op, &e.recipient))
+        .and_then(|e| holder(ctx, e))
+        .map(row_name)
         .unwrap_or_default()
 }
 
-fn person_name(ctx: &WizardCtx, op: i64, fp: &str) -> String {
-    ctx.db
-        .list_recipients(op)
-        .ok()
-        .and_then(|rows| rows.into_iter().find(|r| r.fingerprint_hex == fp))
-        .map(|r| if r.display_name.trim().is_empty() { r.name } else { r.display_name })
-        .unwrap_or_default()
+fn row_name(r: RecipientRow) -> String {
+    if r.display_name.trim().is_empty() {
+        r.name
+    } else {
+        r.display_name
+    }
+}
+
+/// The person row a slot was made for: the one live on its relay then,
+/// not whoever has that address now. `None` when that is not known for
+/// sure (then no name is shown rather than a wrong one).
+///
+/// Entries that kept `rid` name the row. Older ones only say the day
+/// the slot was made (`until` − [`TESTER_DAYS`]); a relay has one live
+/// row per address at a time and a later row only after the earlier one
+/// was removed, so the row live that day is the one not removed before
+/// it and not added after it. Two such rows (a removal and a re-add on
+/// that day), or a relay made after that day (a deleted relay's id used
+/// again), give `None`.
+pub(crate) fn holder(ctx: &WizardCtx, e: &Entry) -> Option<RecipientRow> {
+    let op = ctx.db.get(e.op).ok()?;
+    let mut rows: Vec<RecipientRow> = ctx
+        .db
+        .list_recipients(e.op)
+        .ok()?
+        .into_iter()
+        .filter(|r| r.fingerprint_hex.eq_ignore_ascii_case(&e.recipient))
+        .collect();
+    if e.rid != 0 {
+        if e.made != 0 && op.created_at_unix > e.made {
+            return None;
+        }
+        return rows.into_iter().find(|r| r.id == e.rid);
+    }
+    let made_day = parse_ymd(&e.until)? - time::Duration::days(TESTER_DAYS);
+    let start = made_day.midnight().assume_utc().unix_timestamp();
+    let end = start + 86_400;
+    if op.created_at_unix >= end {
+        return None;
+    }
+    rows.sort_by_key(|r| r.id);
+    let mut before_removed = 0i64;
+    let mut found: Option<RecipientRow> = None;
+    for r in rows {
+        let live_then = (r.revoked_at_unix == 0 || r.revoked_at_unix >= start) && before_removed < end;
+        before_removed = if r.revoked_at_unix == 0 { i64::MAX } else { r.revoked_at_unix };
+        if live_then {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(r);
+        }
+    }
+    found
+}
+
+/// Before a removed person's row is deleted ("Remove from list"): the
+/// slots made for it are marked [`ROW_GONE`]. The deleted row's id is
+/// given to the next person added, and an older entry (no `rid`) would
+/// find no earlier row to tell the two apart; either way the next person
+/// with the same address would get this one's reports and slot.
+pub(crate) fn forget_row(ctx: &WizardCtx, row: &RecipientRow) -> Result<()> {
+    let mut list = load(ctx)?;
+    let mut changed = false;
+    for i in 0..list.len() {
+        let e = &list[i];
+        if e.op != row.operator_id || e.rid == ROW_GONE || !e.recipient.eq_ignore_ascii_case(&row.fingerprint_hex) {
+            continue;
+        }
+        // An older entry that could be this row's (not sure whose it is
+        // counts): with the row gone, the next one would look certain.
+        if e.rid == row.id || (e.rid == 0 && holder(ctx, e).is_none_or(|h| h.id == row.id)) {
+            list[i].rid = ROW_GONE;
+            changed = true;
+        }
+    }
+    if changed {
+        save(ctx, &list)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------
@@ -418,7 +525,7 @@ pub(crate) fn member_for_file(ctx: &WizardCtx, operator_id: i64, recipient: &str
         .ok()?
         .into_iter()
         .rev()
-        .find(|e| e.op == operator_id && e.recipient == recipient && is_active(e, today))?;
+        .find(|e| e.op == operator_id && e.recipient == recipient && is_active(e, today) && for_live_row(ctx, e))?;
     if !slot_ok(&e.slot) || e.slot == RESERVED_SLOT {
         return None;
     }
@@ -448,10 +555,13 @@ pub fn list(ctx: &WizardCtx) -> Result<Vec<Tester>> {
         if out.iter().any(|t| t.operator_id == e.op && t.recipient == e.recipient) {
             continue;
         }
+        // The People row is found by address: an entry of a person
+        // since removed must not show on whoever has it now.
+        let Some(h) = holder(ctx, &e).filter(|h| h.revoked_at_unix == 0) else { continue };
         let on = is_active(&e, today);
         out.push(Tester {
             operator_id: e.op,
-            name: person_name(ctx, e.op, &e.recipient),
+            name: row_name(h),
             recipient: e.recipient,
             slot_ref: slot_ref(&e.slot)[..8].to_string(),
             until: e.until,
@@ -514,12 +624,16 @@ pub fn set(ctx: &WizardCtx, operator_id: i64, recipient: &str, on: bool) -> Resu
     crate::publisher_backup::ensure_restore_finished(ctx)?;
     let before_row = ctx.db.get(operator_id).map_err(WizardError::Db)?;
     let recipient = recipient.trim().to_ascii_lowercase();
-    let person = ctx
-        .db
-        .list_recipients(operator_id)
-        .map_err(WizardError::Db)?
-        .into_iter()
-        .find(|r| r.fingerprint_hex.eq_ignore_ascii_case(&recipient));
+    // The live row first: a person removed and added again with the same
+    // address has an older, removed row too (FT walk finding e).
+    let rows = ctx.db.list_recipients(operator_id).map_err(WizardError::Db)?;
+    let same = |r: &&RecipientRow| r.fingerprint_hex.eq_ignore_ascii_case(&recipient);
+    let person = rows
+        .iter()
+        .filter(same)
+        .find(|r| r.revoked_at_unix == 0)
+        .or_else(|| rows.iter().find(same))
+        .cloned();
     let today = today(ctx);
     let before = load(ctx)?;
     let mut list = before.clone();
@@ -540,10 +654,17 @@ pub fn set(ctx: &WizardCtx, operator_id: i64, recipient: &str, on: bool) -> Resu
             return Err(coded(E_INBOX_NOT_CONNECTED, "connect the reports inbox first"));
         }
         crate::report_key::ensure_fieldtest_key(ctx)?;
+        // Only a slot made for this row: one left by an earlier person
+        // with the same address is not theirs (FT walk finding e).
         let current = list
             .iter()
             .rev()
-            .find(|e| e.op == operator_id && e.recipient == recipient && is_active(e, today))
+            .find(|e| {
+                e.op == operator_id
+                    && e.recipient == recipient
+                    && is_active(e, today)
+                    && holder(ctx, e).is_some_and(|h| h.id == person.id)
+            })
             .cloned();
         let slot = match current {
             Some(e) => {
@@ -569,6 +690,8 @@ pub fn set(ctx: &WizardCtx, operator_id: i64, recipient: &str, on: bool) -> Resu
                     until: until.clone(),
                     on: true,
                     off_pending: false,
+                    rid: person.id,
+                    made: (ctx.clock)(),
                 });
                 slot
             }
@@ -699,6 +822,8 @@ mod tests {
                 until: "2027-01-01".into(),
                 on: false,
                 off_pending: false,
+                rid: 0,
+                made: 0,
             });
         }
     }

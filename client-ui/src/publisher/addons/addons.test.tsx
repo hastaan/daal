@@ -8,6 +8,7 @@
 //   - there is no open-standby or plain-fallback control anywhere.
 // Driven through the real command wrappers against a fake shell.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { all, byAttr } from '../../test/miniDom';
 import type { FakeNode } from '../../test/miniDom';
 import { createRig } from '../../test/rig';
@@ -940,5 +941,68 @@ describe('the command surface', () => {
         }
         expect(cmds()).toEqual(cases.map(([, n]) => n));
         expect(calls[0].args).toEqual({ input: { token: 'x' } });
+    });
+});
+
+// FT walk 2026-12-14, finding a: «Turn on» under a test phone on a relay
+// with no update place bumps `turnOnUpdates`; the section turns on
+// Google when its account is connected, else GitHub when that one is,
+// else opens the Google sheet. The page hears the rows and the switch.
+describe('the page asks for an update place', () => {
+    function Host({ accounts, seen, switched }: { accounts: AccountsState; seen: AddonRow[][]; switched: { n: number } }) {
+        const [n, setN] = useState(0);
+        return (
+            <div>
+                <button type="button" data-button="ask-updates" onClick={() => setN((x) => x + 1)} />
+                <AddonsSection
+                    t={en}
+                    operatorId={1}
+                    accounts={accounts}
+                    turnOnUpdates={n}
+                    onRows={(r) => void seen.push(r)}
+                    onSwitched={() => void switched.n++}
+                />
+            </div>
+        );
+    }
+    const host = (accounts: AccountsState) => {
+        const seen: AddonRow[][] = [];
+        const switched = { n: 0 };
+        return { seen, switched, mount: () => rig.mount(<Host accounts={accounts} seen={seen} switched={switched} />) };
+    };
+
+    it('Google connected: Google goes on, the page hears the rows and the switch', async () => {
+        handlers.wizard_addon_google_on = () => row('google', 'ready');
+        const h = host(ALL);
+        const m = await h.mount();
+        expect(cmds()).not.toContain('wizard_addon_google_on');
+        expect(h.seen[h.seen.length - 1]).toEqual([]);
+        ledger = [row('google', 'ready')];
+        await rig.click(btn(m.container, 'ask-updates'));
+        expect(inputOf('wizard_addon_google_on')).toEqual({ operator_id: 1 });
+        expect(h.switched.n).toBe(1);
+        expect(h.seen[h.seen.length - 1]?.map((r: AddonRow) => r.kind)).toEqual(['google']);
+        // Already on: a second press turns nothing on again.
+        await rig.click(btn(m.container, 'ask-updates'));
+        expect(cmds().filter((c) => c === 'wizard_addon_google_on')).toHaveLength(1);
+    });
+
+    it('only GitHub connected: GitHub goes on', async () => {
+        handlers.wizard_addon_gittag_on = () => row('gittag', 'ready', { people_before: 0 });
+        const h = host({ ...NONE, github: { connected: true, login: 'me' } });
+        const m = await h.mount();
+        ledger = [row('gittag', 'ready', { people_before: 0 })];
+        await rig.click(btn(m.container, 'ask-updates'));
+        expect(inputOf('wizard_addon_gittag_on')).toEqual({ operator_id: 1 });
+        expect(cmds()).not.toContain('wizard_addon_google_on');
+    });
+
+    it('nothing connected: the Google sheet opens, nothing is turned on', async () => {
+        const h = host(NONE);
+        const m = await h.mount();
+        await rig.click(btn(m.container, 'ask-updates'));
+        expect(tid(m.container, 'google-sheet')).toBeTruthy();
+        expect(cmds()).not.toContain('wizard_addon_google_on');
+        expect(h.switched.n).toBe(0);
     });
 });

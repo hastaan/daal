@@ -142,6 +142,16 @@ describe('connected', () => {
         for (const r of rows) expect(r.textContent).toContain(t('pub.ft.inbox.unverified'));
     });
 
+    // FT walk finding d: «1 new reports».
+    it('one new report is singular, in English and Persian', async () => {
+        shell([item(FULL_ID, 'Sara')], 1);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        expect(tid(m.container, 'inbox-result')?.textContent).toBe('1 new report');
+        expect(translate('fa', 'pub.ft.inbox.got.one')).toBe('۱ گزارش تازه');
+        expect(translate('fa', 'pub.ft.inbox.got')).toBe('{n} گزارش تازه');
+    });
+
     it('nothing new says so', async () => {
         shell([], 0);
         const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
@@ -637,5 +647,73 @@ describe("a person's Test phone switch", () => {
         await rig.click(btn(m.container, 'tester-toggle'));
         expect(tid(m.container, 'tester-switch')?.getAttribute('data-on')).toBe('1');
         expect(m.container.textContent).toContain(t('pub.ft.inbox.err.unreachable'));
+    });
+
+    // FT walk 2026-12-14, finding a: a relay with no update place leaves a
+    // held test phone without a recovery window. One line under the test
+    // phone, with a button that turns one on; nothing while one is on.
+    it('a test phone on a relay with no update place: one line and Turn on', async () => {
+        const on: Tester = { operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false };
+        shell({ inbox: true, testers: [on] });
+        let asked = 0;
+        const place = (missing: boolean) =>
+            rig.mount(
+                <PeopleSection
+                    t={t}
+                    action={{ busy: null, outcome: null }}
+                    loading={false}
+                    people={joinPeople([person(), person({ id: 4, name: 'r4', display_name: 'Ali', fingerprint_hex: 'cd'.repeat(32) })], [file])}
+                    onAdd={() => {}}
+                    onSend={() => {}}
+                    onRemake={() => {}}
+                    onReplace={() => {}}
+                    onRemoveAccess={() => {}}
+                    onRemoveFromList={() => {}}
+                    updatePlace={{ missing, onTurnOn: () => void asked++ }}
+                />,
+            );
+        const m = await place(true);
+        expect(all(m.container, (n) => n.getAttribute('data-testid') === 'tester-needs-place')).toHaveLength(1);
+        expect(tid(m.container, 'tester-needs-place')?.textContent).toContain(t('pub.ft.tester.needs_place'));
+        await rig.click(btn(m.container, 'tester-place-on'));
+        expect(asked).toBe(1);
+        await rig.unmountAll();
+        expect(tid((await place(false)).container, 'tester-needs-place')).toBeNull();
+        // Nobody is a test phone: nothing.
+        await rig.unmountAll();
+        shell({ inbox: true, testers: [] });
+        expect(tid((await place(true)).container, 'tester-needs-place')).toBeNull();
+    });
+
+    // Finding c: for a person just switched to a test phone, «Give a new
+    // file» says it is the new file that turns test mode on.
+    it('a test phone whose file lacks the slot: the new-file step says it is for test mode', async () => {
+        const on: Tester = { operator_id: 7, recipient: FP, name: 'Sara', slot_ref: 'a1b2c3d4', until: '2027-02-11', on: true, ended: false };
+        shell({ inbox: true, testers: [on] });
+        const why: (string | undefined)[] = [];
+        const view = (r: RecipientSummary) =>
+            rig.mount(
+                <PeopleSection
+                    t={t}
+                    action={{ busy: null, outcome: null }}
+                    loading={false}
+                    people={joinPeople([r], [file])}
+                    onAdd={() => {}}
+                    onSend={() => {}}
+                    onRemake={() => {}}
+                    onReplace={(_r, w) => void why.push(w)}
+                    onRemoveAccess={() => {}}
+                    onRemoveFromList={() => {}}
+                />,
+            );
+        const m = await view(person({ file_behind: true, file_needs_test: true }));
+        await rig.click(btn(m.container, 'person-replace'));
+        expect(why).toEqual(['test']);
+        await rig.unmountAll();
+        // Behind for another reason (an update place went on): the plain step.
+        const m2 = await view(person({ file_behind: true, file_needs_test: false }));
+        await rig.click(btn(m2.container, 'person-replace'));
+        expect(why).toEqual(['test', undefined]);
+        expect(t('pub.recipients.rotate.body_test')).not.toBe('pub.recipients.rotate.body_test');
     });
 });

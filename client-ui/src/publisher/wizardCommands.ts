@@ -93,8 +93,14 @@ export interface RecipientSummary {
     sbpx_path: string;
     /** PERSON-READY-AFTER-CHANGE: their file on this phone names an
      *  address or disguise the relay has left and cannot learn the new
-     *  one: they need a new file. Absent from an older shell. */
+     *  one: they need a new file. Also true while a note switch counts
+     *  them among the people who need a new file. Absent from an older
+     *  shell. */
     file_behind?: boolean;
+    /** Field test: a test phone whose file here lacks their test slot:
+     *  the new file is what turns test mode on. Absent from an older
+     *  shell. */
+    file_needs_test?: boolean;
 }
 
 /** F10: "Compare the list with the relay", by relay name (`r<n>`).

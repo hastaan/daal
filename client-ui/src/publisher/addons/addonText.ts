@@ -125,6 +125,7 @@ export function addonKeys(): string[] {
     }
     for (const k of NOTE_KINDS) for (const n of noteKeys(k)) keys.add(n);
     keys.add('pub.addons.gittag.repo_left');
+    keys.add('pub.addons.gittag.repo_delete');
     return [...keys];
 }
 

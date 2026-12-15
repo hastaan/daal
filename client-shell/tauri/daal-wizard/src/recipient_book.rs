@@ -66,6 +66,11 @@ pub struct RecipientSummary {
     /// known (a file made by an older build), and when there is no file.
     #[serde(default)]
     pub file_behind: bool,
+    /// Field test: they are a test phone now and their file here does not
+    /// carry their test slot: the new file is what turns test mode on.
+    /// The «Give a new file» sheet says so (FT walk 2026-12-14, finding c).
+    #[serde(default)]
+    pub file_needs_test: bool,
 }
 
 impl From<RecipientRow> for RecipientSummary {
@@ -81,6 +86,7 @@ impl From<RecipientRow> for RecipientSummary {
             revoked_at_unix: r.revoked_at_unix,
             sbpx_path: String::new(),
             file_behind: false,
+            file_needs_test: false,
         }
     }
 }
@@ -733,6 +739,8 @@ pub fn recipient_delete(
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<(), WizardError> {
+    // The test phone switch changes the tester list under this lock.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let r = ctx
         .db
         .get_recipient(operator_id, recipient_id)
@@ -743,6 +751,9 @@ pub fn recipient_delete(
             "revoke this recipient before removing it from the roster".into(),
         ));
     }
+    // Its test-phone slots first: the row's id is given to the next
+    // person added, who must not get this one's reports (FT walk e).
+    crate::fieldtest_testers::forget_row(ctx, &r)?;
 
     ctx.db
         .delete_recipient(operator_id, recipient_id)
@@ -782,6 +793,10 @@ pub fn recipient_list(
         .as_ref()
         .map(|r| !crate::commands::pack_mirror_urls(&r.freshness_mirrors_in_pack).is_empty())
         .unwrap_or(true);
+    // The same, without the guess: the pack names an update address now.
+    let pack_mirrors_now = op_row
+        .as_ref()
+        .is_some_and(|r| !crate::commands::pack_mirror_urls(&r.freshness_mirrors_in_pack).is_empty());
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -810,6 +825,12 @@ pub fn recipient_list(
                             crate::addon_notes::note_reaches_person(ctx, operator_id, &fp),
                         ),
                     };
+                    // A note switch went on after this file was made:
+                    // the file lacks the update place, and the switch's
+                    // «N people need a new file» counts them (finding b).
+                    if crate::addon_notes::person_before_switch(ctx, operator_id, &fp) {
+                        s.file_behind = true;
+                    }
                     // Field test (§1.4): the file carries exactly the
                     // person's current slot, or none. On: a file without
                     // it needs a new one. Off: a file that still carries
@@ -819,11 +840,25 @@ pub fn recipient_list(
                     // (finding j). An ended test's slot cannot.
                     let active = crate::fieldtest_testers::active_slot(ctx, operator_id, &fp);
                     let carried = file_field_test_slot(ctx, operator_id, &name);
+                    s.file_needs_test = active.is_some() && carried != active;
                     if carried != active
                         && (active.is_some()
                             || carried.as_deref().is_some_and(|c| {
                                 crate::fieldtest_testers::slot_can_send(ctx, operator_id, &fp, c)
                             }))
+                    {
+                        s.file_behind = true;
+                    }
+                    // A test phone whose file names no update address
+                    // while the relay's pack now does (Updates through
+                    // Google turned on after the file was made): the
+                    // phone never learns it, so a held phone gets no
+                    // recovery window (FT walk 2026-12-14, finding a).
+                    // Test phones only: other people's rows keep the
+                    // relay-wide line (FreshnessPanel).
+                    if active.is_some()
+                        && pack_mirrors_now
+                        && read_file_made(ctx, operator_id, &name).is_some_and(|m| !m.mirrors)
                     {
                         s.file_behind = true;
                     }
@@ -2449,5 +2484,37 @@ mod tests {
         assert!(!reaches("aa"), "no epoch: cannot tell");
         with("epoch", serde_json::json!(crate::addon_notes::epoch_at(now) - 1));
         assert!(reaches("aa"), "last week's note is still read");
+    }
+
+    /// FT walk 2026-12-14, finding b: a person counted in a note switch's
+    /// «N people need a new file» (`before_fps`) is «Needs a new file» on
+    /// their row too, so «Send» does not hand out the file without the
+    /// update place. Off again, or a switch still turning on: not.
+    #[test]
+    fn a_person_who_had_a_file_before_a_switch_went_on_needs_a_new_one() {
+        use crate::addons::{AddonKind, AddonState, NewAddon};
+        let (ctx, _mock, op) = mk_ctx();
+        std::fs::write(ctx.staging_dir.join(format!("{op}.sbp")), b"signed-bundle").unwrap();
+        let r = recipient_provision(&ctx, op, &sample_address(), "Alice").unwrap();
+        let row = || recipient_list(&ctx, op).unwrap()[0].clone();
+        assert!(!row().file_behind);
+        let id = crate::addons::insert(
+            &ctx,
+            &NewAddon {
+                operator_id: op,
+                kind: Some(AddonKind::Gittag),
+                state: Some(AddonState::Building),
+                detail: Some(serde_json::json!({ "people_before": 1, "before_fps": [r.fingerprint_hex] })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!row().file_behind, "still turning on");
+        crate::addons::set_state(&ctx, id, AddonState::Ready).unwrap();
+        assert!(row().file_behind, "counted on the switch: needs a new file");
+        assert!(!row().file_needs_test);
+        // Someone else counted: not this person.
+        crate::addons::set_detail(&ctx, id, &serde_json::json!({ "people_before": 1, "before_fps": ["bb"] })).unwrap();
+        assert!(!row().file_behind);
     }
 }

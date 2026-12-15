@@ -1752,13 +1752,14 @@ Google can show.
 
 Found on the 2026-12-14/15 FT walk (0.3.0-f7eae68-ft, test relay FT-D), to fix:
 
-- a. A relay built with the defaults has no update places, so a held phone gets no recovery window and its failure report waits until the relay is back. Field-test relays need Updates through Google or GitHub on; say so where the test phone is switched on, or turn one on by default for them.
-- b. After an update place is turned on, the relay says «1 person needs a new file» but the person row still says «Ready» and «Send» gives the old file (byte-identical). Only «Give a new file» gives one with the update places.
-- c. For a person just switched to a test phone, «Send» asks «Give Sony4 a new file? Sony4's current file stops working.», which reads oddly when the point is to add test mode.
-- d. The inbox says «1 new reports».
-- e. Reports from an earlier person with the same tester address now show under the new person's name.
-- f. «Copy a report» on the phone gives no visible sign that it copied.
-- g. Turning off Updates through GitHub leaves the public repository in the GitHub account («Repository … stays in your GitHub account.»); there is no way to delete it from Daal.
+- a. A relay built with the defaults has no update places, so a held phone gets no recovery window and its failure report waits until the relay is back. Field-test relays need Updates through Google or GitHub on; say so where the test phone is switched on, or turn one on by default for them. Fixed on fix/walk-findings (3f52a1c4): a test phone on a relay with neither update place gets one line under its switch and «Turn on» (Google when connected, else GitHub), and a test phone whose file predates Google is «Needs a new file». Fixed on fix/walk-findings (cffefc76): the Persian line names the row in guillemets, «به‌روزرسانی از راه Google», so it does not read as updating the phone.
+- b. After an update place is turned on, the relay says «1 person needs a new file» but the person row still says «Ready» and «Send» gives the old file (byte-identical). Only «Give a new file» gives one with the update places. Fixed on fix/walk-findings (3f52a1c4): a person the note switch counts is «Needs a new file» on their row, so the row's step is «Give a new file», not «Send».
+- c. For a person just switched to a test phone, «Send» asks «Give Sony4 a new file? Sony4's current file stops working.», which reads oddly when the point is to add test mode. Fixed on fix/walk-findings (3f52a1c4): for a test phone whose file lacks the slot the sheet says «The new file turns on test mode. The old one stops working.»
+- d. The inbox says «1 new reports». Fixed on fix/walk-findings (d539bfbc): one report reads «1 new report»; Persian keeps «۱ گزارش تازه».
+- e. Reports from an earlier person with the same tester address now show under the new person's name. Fixed on fix/walk-findings (340e5952): a report is named after the person row its slot was made for; older slots name the person live that day, or no name when unsure. Fixed on fix/walk-findings (cffefc76): a removed person's slot is no longer given to the next person with the same address (file, gate, People row), and «Remove from list» stops a reused row id from taking the earlier person's reports.
+- f. «Copy a report» on the phone gives no visible sign that it copied. Fixed on fix/walk-findings (696734db): the Status button itself turns to «Copied» with a tick for 4 s (and is off while the report is made); the toast stays.
+- g. Turning off Updates through GitHub leaves the public repository in the GitHub account («Repository … stays in your GitHub account.»); there is no way to delete it from Daal. Fixed on fix/walk-findings (453a68e4): a «Delete on GitHub» button under that line opens github.com/<owner>/<repo>/settings; Daal's key still cannot delete it.
+- h. The build wizard's wait line read «تلاش ۱ از ۶۰ ۰:۰۰:» in Persian. Fixed on fix/walk-findings (425decca): the m:ss is isolated and Persian takes «،» instead of the middle dot.
 
 ## Server visibility (SV)
 
