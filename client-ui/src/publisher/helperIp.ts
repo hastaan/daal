@@ -130,9 +130,25 @@ async function fetchIp(url: string, timeoutMs: number): Promise<DetectedIp> {
  * Never throws.
  */
 export function detectPublicIp(timeoutMs = 4000): Promise<DetectedIp | null> {
-    return Promise.any(SOURCES.map((u) => fetchIp(u, timeoutMs))).catch(
+    return firstFulfilled(SOURCES.map((u) => fetchIp(u, timeoutMs))).catch(
         () => null,
     );
+}
+
+/** The first of `ps` to succeed; fails only once every one has failed.
+ *  What `Promise.any` does, written out because web views older than
+ *  Chrome 85 lack it (the app is built for Chrome 83, vite.config.ts). */
+export function firstFulfilled<T>(ps: Promise<T>[]): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        let left = ps.length;
+        if (left === 0) reject(new Error('nothing to wait for'));
+        for (const p of ps) {
+            p.then(resolve, () => {
+                left -= 1;
+                if (left === 0) reject(new Error('every source failed'));
+            });
+        }
+    });
 }
 
 // One in-flight detection per operator. Not a cache of the *result* —

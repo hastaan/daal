@@ -381,7 +381,7 @@ describe('Cloudflare on a zone without ECH, and on a relay with nobody yet', () 
             onState: (_k, st) => states.push(st),
             run: async () => row('cdn', 'ready', { door_waits: true }),
         });
-        expect(states.at(-1)).toEqual({ k: 'on', waitsForPerson: true });
+        expect(states.slice(-1)[0]).toEqual({ k: 'on', waitsForPerson: true });
         const m = await rig.mount(<WizardAddonsProgress t={en} progress={{ cdn: { k: 'on', waitsForPerson: true } }} onRetry={() => {}} />);
         expect(tid(m.container, 'wizard-addon-cdn-status')?.textContent).toBe(en('pub.addons.cdn.waits_person'));
         const fm = await rig.mount(<WizardAddonsProgress t={fa} progress={{ cdn: { k: 'on', waitsForPerson: true } }} onRetry={() => {}} />);

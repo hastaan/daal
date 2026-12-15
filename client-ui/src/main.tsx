@@ -6,6 +6,7 @@ import { DevPicker } from './harness/DevPicker';
 import { isHarnessActive, scenarioFromUrl } from './harness/scenarios';
 import { DensityProvider } from './design/DensityProvider';
 import { secureScreenClearAtStart } from './publisher/useSecureScreen';
+import { installOldWebViewFallbacks, markAppStarted } from './lib/oldWebView';
 import './design/tokens.css';
 import './styles.css';
 
@@ -29,6 +30,10 @@ function bootstrapTheme() {
     }
 }
 bootstrapTheme();
+// A web view from Chrome 83 to 87 lacks flex `gap` and the logical
+// inset/margin shorthands the screens use; this fills them in there and
+// does nothing on a newer one.
+installOldWebViewFallbacks();
 // PB-20: a page that reloads in the same window starts with the
 // screenshot block off; screens showing the recovery words turn it on.
 secureScreenClearAtStart();
@@ -71,3 +76,7 @@ if (isHarnessActive()) {
 } else {
     render();
 }
+
+// The bundle ran: the guard in index.html must not say the web view is
+// too old, and takes its line down if a slow start already showed it.
+markAppStarted();

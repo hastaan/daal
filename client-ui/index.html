@@ -17,6 +17,52 @@
          Avoids a white flash before the bundle mounts. */
       html, body { background: #033E51; margin: 0; }
     </style>
+    <script>
+      // Old web view guard. Plain ES5 on purpose: it must run on a web
+      // view too old for the app itself. The screens need Chrome 83 or
+      // newer (vite.config.ts); a phone that was never updated can have
+      // an older one and would show only this teal page. So on Android,
+      // when the bundle cannot run (no ES modules, a syntax error) or has
+      // not started within 8 s, one line says what to update, in Persian
+      // and English, since the app's language is not known yet. Android
+      // 7-9 draw web pages with Chrome, 10 and later with Android System
+      // WebView. src/main.tsx sets __daalStarted and removes the line if
+      // the app does start after all.
+      (function () {
+        var m = /Android (\d+)/.exec(navigator.userAgent || '');
+        if (!m) return;
+        function show() {
+          if (window.__daalStarted || document.getElementById('daal-old-webview') || !document.body) return;
+          var what = +m[1] < 10 ? 'Chrome' : 'Android System WebView';
+          var box = document.createElement('div');
+          box.id = 'daal-old-webview';
+          box.setAttribute('style', 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;' +
+            'display:-webkit-box;display:flex;-webkit-box-orient:vertical;flex-direction:column;' +
+            '-webkit-box-pack:center;justify-content:center;padding:24px;background:#033E51;' +
+            'color:#f6f1e9;font:16px/1.7 sans-serif;text-align:center');
+          var lines = [['fa', 'rtl', 'برای استفاده از دال، ' + what + ' را به‌روز کنید.'],
+            ['en', 'ltr', 'To use Daal, update ' + what + '.']];
+          for (var i = 0; i < lines.length; i++) {
+            var p = document.createElement('p');
+            p.lang = lines[i][0];
+            p.dir = lines[i][1];
+            p.setAttribute('style', 'margin:8px 0');
+            p.appendChild(document.createTextNode(lines[i][2]));
+            box.appendChild(p);
+          }
+          document.body.appendChild(box);
+        }
+        function soon() {
+          if (document.body) show();
+          else document.addEventListener('DOMContentLoaded', show);
+        }
+        if (!('noModule' in document.createElement('script'))) soon();
+        window.addEventListener('error', function (e) {
+          if (/SyntaxError/.test(String(e && e.message))) soon();
+        });
+        setTimeout(show, 8000);
+      })();
+    </script>
   </head>
   <body class="bg-bg text-fg">
     <div id="root"></div>
