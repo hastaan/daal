@@ -142,6 +142,16 @@ describe('connected', () => {
         for (const r of rows) expect(r.textContent).toContain(t('pub.ft.inbox.unverified'));
     });
 
+    // FT walk finding d: «1 new reports».
+    it('one new report is singular, in English and Persian', async () => {
+        shell([item(FULL_ID, 'Sara')], 1);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        expect(tid(m.container, 'inbox-result')?.textContent).toBe('1 new report');
+        expect(translate('fa', 'pub.ft.inbox.got.one')).toBe('۱ گزارش تازه');
+        expect(translate('fa', 'pub.ft.inbox.got')).toBe('{n} گزارش تازه');
+    });
+
     it('nothing new says so', async () => {
         shell([], 0);
         const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);

@@ -135,7 +135,7 @@ export function ReportsInbox({ t, onClose, api = inboxApi }: { t: (k: string) =>
                 got += r.new_reports;
                 if (!r.more) break;
             }
-            setResult(got > 0 ? t('pub.ft.inbox.got').replace('{n}', num(locale, got)) : t('pub.ft.inbox.none'));
+            setResult(got > 0 ? t(got === 1 ? 'pub.ft.inbox.got.one' : 'pub.ft.inbox.got').replace('{n}', num(locale, got)) : t('pub.ft.inbox.none'));
         } catch (e) {
             setFailure(t(inboxFailureKey(e)));
         } finally {
