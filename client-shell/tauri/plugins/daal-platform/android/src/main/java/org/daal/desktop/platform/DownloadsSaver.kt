@@ -15,6 +15,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.tauri.Logger
 import org.daal.desktop.vpn.freeName
 import org.daal.desktop.vpn.savedName
@@ -154,6 +156,11 @@ object DownloadsSaver {
    * answer; called on the main thread it cannot wait (the answer comes
    * on that thread), so it asks and answers false, and the next save
    * finds the permission given.
+   *
+   * The wait also ends when the activity is destroyed (memory pressure
+   * while the dialog is up): its answer would go to the new activity,
+   * never to this callback, and the saves run on the web view's bridge
+   * thread, so every screen would hang until the timeout.
    */
   private fun mayWrite(ctx: Context): Boolean {
     if (granted(ctx)) return true
@@ -166,9 +173,19 @@ object DownloadsSaver {
     synchronized(askLock) {
       if (granted(ctx)) return true
       val answered = CountDownLatch(1)
-      activity.runOnUiThread { ask(activity) { answered.countDown() } }
-      if (!answered.await(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return false
-      return granted(ctx)
+      val gone = LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_DESTROY) answered.countDown()
+      }
+      activity.runOnUiThread {
+        activity.lifecycle.addObserver(gone)
+        if (activity.isDestroyed) answered.countDown() else ask(activity) { answered.countDown() }
+      }
+      try {
+        if (!answered.await(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return false
+        return granted(ctx)
+      } finally {
+        activity.runOnUiThread { activity.lifecycle.removeObserver(gone) }
+      }
     }
   }
 
