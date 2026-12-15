@@ -86,3 +86,44 @@ tao = { path = "../vendor/tao-0.34.8" }
 # significantly. Build it on its own with `cargo build --manifest-path
 # tauri/src-tauri/Cargo.toml`.
 [workspace]
+
+# Release profile of the app library (the APK's libdaal_desktop_tauri_lib.so
+# and the desktop app). This file is its own workspace root, so cargo
+# never reads the profile in ../Cargo.toml for it; until 2026-12-15 the
+# APK shipped cargo's defaults with the whole symbol table.
+#
+#   strip = "symbols"   no symbol table in the library: 6.3 MB of the 21.8
+#                       MB arm64 library was names. Rust crash reports in
+#                       logcat then show offsets only; rebuild the same
+#                       commit with strip = false to put names to them.
+#   opt-level = "s"     optimise for size. Nothing speed-critical runs in
+#                       Rust except the Argon2 key derivation (below); the
+#                       traffic path is in Go.
+#   codegen-units = 1   one unit per crate: smaller code.
+#   lto = false         NO link-time optimisation, on purpose: LTO
+#                       re-optimises every crate at the profile's level and
+#                       the overrides below would be lost (measured: the
+#                       backup key derivation 1.6x slower with fat or thin
+#                       LTO, unchanged without).
+#   panic stays "unwind": the VPN service started from boot (F17) catches
+#                       a panic on purpose (src/lib.rs live_android_context).
+#
+# argon2 and blake2 (the publisher backup and restore key derivation,
+# 64 MiB / 3 passes, daal-wizard publisher_backup.rs, and the one-time
+# legacy migration) stay at opt-level 3, so a backup takes as long as
+# before. Measured on x86-64: 0.134 s with this profile, 0.134 s with
+# cargo's defaults, 0.22 s with "s" everywhere.
+#
+# Measured: arm64 library 21.76 -> 11.54 MB on the phone, 7.43 -> 5.05 MB in
+# the APK; arm32 15.58 -> 8.34 MB, 6.79 -> 4.74 MB.
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = false
+strip = "symbols"
+
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3
