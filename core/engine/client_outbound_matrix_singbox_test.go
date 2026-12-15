@@ -8,6 +8,8 @@ import (
 	"os"
 	"testing"
 
+	"daal/core/desync"
+
 	"github.com/sagernet/sing-box/include"
 	boxoption "github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
@@ -121,4 +123,62 @@ func loadFamilyMatrix(t *testing.T) map[string]familyMatrixEntry {
 		t.Fatalf("%s lists no families", familyMatrixFile)
 	}
 	return doc.Families
+}
+
+// TestEveryMintedConfigParsesInEngineContext is TestEveryMintedOutboundParses
+// in the context the shipped engine really builds its instances in
+// (desync.BoxContext), with the inbounds singBox.Start really hands it:
+// the TUN in front of the config's own (the refresh inlet's socks). That
+// context registers only those two inbound types and no services, so a
+// config that grew a third inbound type would pass the test above and
+// fail on the phone; here it fails.
+func TestEveryMintedConfigParsesInEngineContext(t *testing.T) {
+	families := loadFamilyMatrix(t)
+	ctx := desync.BoxContext(context.Background())
+	for family, e := range families {
+		t.Run(family, func(t *testing.T) {
+			cfg, err := BuildSingBoxConfig(sampleRowForFamily(family), []byte(e.Outbound))
+			if err != nil {
+				t.Fatalf("BuildSingBoxConfig: %v", err)
+			}
+			delete(cfg.Route, "udp_gated")
+			body, err := MarshalSingBox(cfg)
+			if err != nil {
+				t.Fatalf("MarshalSingBox: %v", err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Fatal(err)
+			}
+			inbounds, _ := raw["inbounds"].([]any)
+			if len(inbounds) == 0 {
+				t.Fatal("no refresh inlet in the config: the socks half of the engine context is untested")
+			}
+			raw["inbounds"] = append([]any{tunInbound()}, inbounds...)
+			blob, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options, err := singjson.UnmarshalExtendedContext[boxoption.Options](ctx, blob)
+			if err != nil {
+				t.Fatalf("%s does not parse in the engine context: %v", family, err)
+			}
+			for _, in := range options.Inbounds {
+				if in.Type != "tun" && in.Type != "socks" {
+					t.Errorf("inbound type %q: the engine context has only tun and socks", in.Type)
+				}
+			}
+			if len(options.Services) != 0 {
+				t.Errorf("%d services: the engine context has none", len(options.Services))
+			}
+			// And the side instance's view of it (side_singbox.go).
+			merged, _, err := sideConfig(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := singjson.UnmarshalExtendedContext[boxoption.Options](ctx, merged); err != nil {
+				t.Fatalf("side config: %v", err)
+			}
+		})
+	}
 }

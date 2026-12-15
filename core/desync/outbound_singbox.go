@@ -9,11 +9,15 @@ import (
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/adapter/outbound"
+	"github.com/sagernet/sing-box/adapter/service"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/socks"
+	"github.com/sagernet/sing-box/protocol/tun"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -45,14 +49,29 @@ func Register(registry *outbound.Registry) {
 	outbound.Register[OutboundOptions](registry, Type, newOutbound)
 }
 
-// BoxContext is include.Context with the `daal-desync` outbound type
-// registered: the engine's two box-building call sites use it instead
-// (core/engine engine_singbox.go and side_singbox.go). Every other
-// registry is sing-box's own, built exactly as include.Context builds it.
+// BoxContext is the context the engine's two box-building call sites
+// use (core/engine engine_singbox.go and side_singbox.go) instead of
+// include.Context.
+//
+// Outbounds, endpoints and DNS transports are sing-box's own registries,
+// built exactly as include.Context builds them, plus the `daal-desync`
+// outbound type: every client transport family stays.
+//
+// Inbounds are only the two the engine ever creates: `tun` (the
+// VpnService / tun-helper fd, engine_singbox.go tunInbound) and `socks`
+// (the loopback refresh inlet, inlet.go). There are no services. The
+// server halves of every protocol are then left out of the library
+// (about 2.5 MB on the phone). A config with any other inbound type, or
+// a `services` entry, fails the parse with "unknown inbound type",
+// loudly. Tests that stand up a local relay server build that box with
+// include.Context, not with this.
 func BoxContext(ctx context.Context) context.Context {
 	reg := include.OutboundRegistry()
 	Register(reg)
-	return box.Context(ctx, include.InboundRegistry(), reg, include.EndpointRegistry(), include.DNSTransportRegistry(), include.ServiceRegistry())
+	in := inbound.NewRegistry()
+	tun.RegisterInbound(in)
+	socks.RegisterInbound(in)
+	return box.Context(ctx, in, reg, include.EndpointRegistry(), include.DNSTransportRegistry(), service.NewRegistry())
 }
 
 func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, options OutboundOptions) (adapter.Outbound, error) {
