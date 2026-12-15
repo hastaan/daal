@@ -596,6 +596,7 @@ fn turning_a_tester_on_signs_the_gate_and_the_next_file_carries_the_member() {
     // The person needs a new file; the new file carries the member.
     let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
     assert!(row.file_behind, "needs a new file");
+    assert!(row.file_needs_test, "the new file is what turns test mode on");
     // The page's switch finds the relay from the row itself.
     assert_eq!(row.operator_id, id);
     recipient_repack_sbpx(&f.ctx, id, p.id).unwrap();
@@ -610,6 +611,20 @@ fn turning_a_tester_on_signs_the_gate_and_the_next_file_carries_the_member() {
     assert_eq!(member["report_to"], gate["report_to"]);
     let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
     assert!(!row.file_behind, "the new file carries the slot");
+    assert!(!row.file_needs_test);
+    // Updates through Google goes on after the file was made: the pack
+    // names an update address the test phone's file does not, so it gets
+    // no recovery window until a new file (FT walk 2026-12-14, finding a).
+    f.ctx
+        .db
+        .set_freshness_mirrors_in_pack(id, r#"["appsscript=https://script.google.com/macros/s/x/exec"]"#)
+        .unwrap();
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
+    assert!(row.file_behind, "a test phone's file without the update place");
+    assert!(!row.file_needs_test, "the file carries the slot");
+    recipient_repack_sbpx(&f.ctx, id, p.id).unwrap();
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == p.id).unwrap();
+    assert!(!row.file_behind, "the new file names the update place");
 
     let list = testers::list(&f.ctx).unwrap();
     assert_eq!(list.len(), 1);

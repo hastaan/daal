@@ -74,6 +74,16 @@ export interface AddonsSectionProps {
      *  new address, and the files were signed again): the page reads the
      *  relay and its files again. */
     onRelayChanged?: () => void;
+    /** The rows as read from the shell, after each read that went
+     *  through (the page's test-phone line asks for an update place). */
+    onRows?: (rows: AddonRow[]) => void;
+    /** A switch was turned on or off here: who needs a new file changed,
+     *  so the page reads its people again. */
+    onSwitched?: () => void;
+    /** Bumped by the page's «Turn on» under a test phone: open the section
+     *  and turn on an update place, Google when its account is connected,
+     *  else GitHub when that one is, else Google (its sheet opens). */
+    turnOnUpdates?: number;
 }
 
 /** What a row is doing now, beyond what the ledger says. */
@@ -163,6 +173,9 @@ export function AddonsSection({
     everyoneFile = false,
     people = 0,
     onRelayChanged,
+    onRows,
+    onSwitched,
+    turnOnUpdates = 0,
 }: AddonsSectionProps) {
     const [rows, setRows] = useState<AddonRow[]>([]);
     const [generation, setGeneration] = useState(0);
@@ -198,7 +211,10 @@ export function AddonsSection({
         // off. Never an error on a section about extras.
         Addons.list(operatorId)
             .then((r) => {
-                if (!gone) setRows(Array.isArray(r) ? r : []);
+                if (gone) return;
+                const list = Array.isArray(r) ? r : [];
+                setRows(list);
+                onRows?.(list);
             })
             .catch(() => {
                 if (!gone) setRows([]);
@@ -265,6 +281,7 @@ export function AddonsSection({
             }
         }
         reload();
+        onSwitched?.();
     };
 
     const turnOff = async (kind: AddonKind, ask: boolean) => {
@@ -294,6 +311,7 @@ export function AddonsSection({
             setPhase(kind, { k: 'failed', op: 'off', error: e });
         }
         reload();
+        onSwitched?.();
     };
 
     const retry = (kind: AddonKind) => {
@@ -375,6 +393,24 @@ export function AddonsSection({
     useEffect(() => {
         if (!atRest) setOpened(true);
     }, [atRest]);
+
+    // The page's «Turn on» under a test phone (FT walk 2026-12-14,
+    // finding a): bring the section into view and turn on an update
+    // place, unless one is on or turning on already.
+    const sectionRef = useRef<HTMLElement | null>(null);
+    const askedUpdates = useRef(turnOnUpdates);
+    useEffect(() => {
+        if (turnOnUpdates === askedUpdates.current) return;
+        askedUpdates.current = turnOnUpdates;
+        setOpened(true);
+        sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        const kinds: AddonKind[] = ['google', 'gittag'];
+        if (kinds.some((k) => liveRow(rows, k) != null || phases[k]?.k === 'running')) return;
+        const kind: AddonKind = accounts.google.connected ? 'google' : accounts.github?.connected === true ? 'gittag' : 'google';
+        void turnOn(kind);
+        // Only a new press acts; the rest is read as it is then.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [turnOnUpdates]);
 
     // The two standby buttons and a failed press's line sit on the
     // Standby address row (L7), under the same conditions as before.
@@ -470,7 +506,7 @@ export function AddonsSection({
     );
 
     return (
-        <section data-testid={`addons-${variant}`} style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
+        <section ref={sectionRef} data-testid={`addons-${variant}`} style={{ width: '100%', textAlign: 'start', display: 'grid', gap: 8 }}>
             {/* One card holds the rows in both states, so a switch keeps
                 its focus when the first one turns on (review CR-7): at rest
                 the card's header is the drawer, otherwise the title sits
