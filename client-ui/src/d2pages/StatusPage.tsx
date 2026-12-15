@@ -116,6 +116,9 @@ export function healthRollup(
     return { total: all.length, measured: measured.length, ok, warn, bad, avg };
 }
 
+/** How long the report button says "Copied". */
+const COPIED_MS = 4000;
+
 export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     const contract = useContract();
     const dev = useDeveloperMode();
@@ -174,20 +177,34 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     // Persian writes the percent sign after the digits as ٪.
     const pct = (n: number) => (locale === 'fa' ? `${toFaDigits(String(n))}٪` : `${n}%`);
 
+    // The button itself answers too (FT walk 2026-12-14, finding f: the
+    // toast alone went unseen on the phone): off while the report is made,
+    // then "Copied" with a tick for a few seconds. "Copied" is all it
+    // claims: in test mode the same report may still wait in the queue.
+    const [copy, setCopy] = useState<'idle' | 'busy' | 'done'>('idle');
+    useEffect(() => {
+        if (copy !== 'done') return;
+        const h = setTimeout(() => setCopy('idle'), COPIED_MS);
+        return () => clearTimeout(h);
+    }, [copy]);
     const onReport = async () => {
+        if (copy === 'busy') return;
+        setCopy('busy');
+        let ok = false;
         if (ft.on) {
-            const r = await copySealedReport(contract, writeClipboardText);
-            if (r === 'done') toast.show('good', t('status.report.done'), 6000);
-            else toast.show('bad', t('status.report.failed'));
-            return;
+            ok = (await copySealedReport(contract, writeClipboardText)) === 'done';
+        } else {
+            try {
+                const json = await contract.exportDiagnostics();
+                await writeClipboardText(json);
+                ok = true;
+            } catch {
+                ok = false;
+            }
         }
-        try {
-            const json = await contract.exportDiagnostics();
-            await writeClipboardText(json);
-            toast.show('good', t('status.report.done'), 6000);
-        } catch {
-            toast.show('bad', t('status.report.failed'));
-        }
+        setCopy(ok ? 'done' : 'idle');
+        if (ok) toast.show('good', t('status.report.done'), 6000);
+        else toast.show('bad', t('status.report.failed'));
     };
 
     // While connected, a weak way elsewhere is a warning, not trouble.
@@ -278,8 +295,14 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
             </Card>
 
             <div style={{ marginBlock: '16px' }}>
-                <Button variant="primary" dataButton="export" leading="copy" onClick={() => void onReport()}>
-                    {t(ft.on ? 'ft.report' : 'status.report')}
+                <Button
+                    variant="primary"
+                    dataButton="export"
+                    leading={copy === 'done' ? 'check' : 'copy'}
+                    disabled={copy === 'busy'}
+                    onClick={() => void onReport()}
+                >
+                    {copy === 'done' ? t('ui.copied') : t(ft.on ? 'ft.report' : 'status.report')}
                 </Button>
             </div>
 
