@@ -22,18 +22,26 @@
       // view too old for the app itself. The screens need Chrome 83 or
       // newer (vite.config.ts); a phone that was never updated can have
       // an older one and would show only this teal page. So on Android,
-      // when the bundle cannot run (no ES modules, a syntax error) or has
-      // not started within 8 s, one line says what to update, in Persian
-      // and English, since the app's language is not known yet. Android
-      // 7-9 draw web pages with Chrome, 10 and later with Android System
-      // WebView. src/main.tsx sets __daalStarted and removes the line if
-      // the app does start after all.
+      // when the web view says it is older than Chrome 83 (or does not
+      // say) and the bundle cannot run (no ES modules, a syntax error) or
+      // has not started within 8 s, one line says what to update, in
+      // Persian and English, since the app's language is not known yet.
+      // A current web view never sees it, however slow the start. Android
+      // 10 and later draw web pages with Android System WebView; 7-9 with
+      // Chrome, or with Android System WebView when Chrome is off, so
+      // there both are named. src/main.tsx sets __daalStarted and removes
+      // the line if the app does start after all.
       (function () {
-        var m = /Android (\d+)/.exec(navigator.userAgent || '');
+        var ua = navigator.userAgent || '';
+        var m = /Android (\d+)/.exec(ua);
         if (!m) return;
+        var c = /Chrome\/(\d+)/.exec(ua);
+        if (c && +c[1] >= 83) return;
         function show() {
           if (window.__daalStarted || document.getElementById('daal-old-webview') || !document.body) return;
-          var what = +m[1] < 10 ? 'Chrome' : 'Android System WebView';
+          var newer = +m[1] >= 10;
+          var what = newer ? 'Android System WebView' : 'Chrome و Android System WebView';
+          var whatEn = newer ? 'Android System WebView' : 'Chrome and Android System WebView';
           var box = document.createElement('div');
           box.id = 'daal-old-webview';
           box.setAttribute('style', 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;' +
@@ -41,7 +49,7 @@
             '-webkit-box-pack:center;justify-content:center;padding:24px;background:#033E51;' +
             'color:#f6f1e9;font:16px/1.7 sans-serif;text-align:center');
           var lines = [['fa', 'rtl', 'برای استفاده از دال، ' + what + ' را به‌روز کنید.'],
-            ['en', 'ltr', 'To use Daal, update ' + what + '.']];
+            ['en', 'ltr', 'To use Daal, update ' + whatEn + '.']];
           for (var i = 0; i < lines.length; i++) {
             var p = document.createElement('p');
             p.lang = lines[i][0];

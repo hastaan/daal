@@ -169,3 +169,64 @@ describe('inline styles an old web view can read', () => {
         expect(bad).toEqual([]);
     });
 });
+
+describe('the guard in index.html', () => {
+    const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8') as string;
+    const vite = readFileSync(fileURLToPath(new URL('../../vite.config.ts', import.meta.url)), 'utf8') as string;
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+
+    /** Run the guard with a given user agent; returns the lines it shows after every timer fired. */
+    function run(ua: string, started = false): string[] {
+        const timers: Array<() => void> = [];
+        const shown: string[] = [];
+        const el = (): Record<string, unknown> => {
+            const kids: Array<Record<string, unknown>> = [];
+            return {
+                setAttribute: () => undefined,
+                appendChild: (k: Record<string, unknown>) => kids.push(k),
+                kids,
+            };
+        };
+        const body = {
+            appendChild: (box: { kids: Array<{ kids: Array<{ t: string }> }> }) =>
+                box.kids.forEach((p) => shown.push(p.kids[0].t)),
+        };
+        const document = {
+            body,
+            getElementById: () => null,
+            createElement: (tag: string) => (tag === 'script' ? { noModule: false } : el()),
+            createTextNode: (t: string) => ({ t }),
+            addEventListener: () => undefined,
+        };
+        const window = { __daalStarted: started, addEventListener: () => undefined };
+        new Function('navigator', 'document', 'window', 'setTimeout', script)(
+            { userAgent: ua },
+            document,
+            window,
+            (f: () => void) => timers.push(f),
+        );
+        timers.forEach((f) => f());
+        return shown;
+    }
+
+    it('uses the same Chrome floor as the build', () => {
+        const target = /'chrome(\d+)'/.exec(vite)?.[1];
+        expect(target).toBeDefined();
+        expect(script).toContain(`+c[1] >= ${target}`);
+    });
+    it('never shows on a current web view, however slow the start', () => {
+        expect(run('Mozilla/5.0 (Linux; Android 8.1.0; SM-A530F; wv) Chrome/120.0.6099.230 Mobile')).toEqual([]);
+        expect(run('Mozilla/5.0 (Linux; Android 11; SM-A125F; wv) Chrome/83.0.4103.106 Mobile')).toEqual([]);
+    });
+    it('names both apps on Android 7-9, the web view app on 10 and later', () => {
+        expect(run('Mozilla/5.0 (Linux; Android 9; SM-A505F; wv) Chrome/69.0.3497.100 Mobile')[1]).toBe(
+            'To use Daal, update Chrome and Android System WebView.',
+        );
+        expect(run('Mozilla/5.0 (Linux; Android 10; SM-A105F; wv) Chrome/74.0.3729.186 Mobile')[1]).toBe(
+            'To use Daal, update Android System WebView.',
+        );
+    });
+    it('stays down once the app started', () => {
+        expect(run('Mozilla/5.0 (Linux; Android 9; wv) Chrome/69.0 Mobile', true)).toEqual([]);
+    });
+});
