@@ -2139,6 +2139,7 @@
   "pub.ft.inbox.fetch": "Get new reports",
   "pub.ft.inbox.fetching": "Getting reports…",
   "pub.ft.inbox.got": "{n} new reports",
+  "pub.ft.inbox.got.one": "1 new report",
   "pub.ft.inbox.none": "No new reports.",
   "pub.ft.inbox.unverified": "Sender not verified",
   "pub.ft.inbox.paste": "Paste a report",

@@ -2139,6 +2139,7 @@
   "pub.ft.inbox.fetch": "دریافت گزارش‌های تازه",
   "pub.ft.inbox.fetching": "در حال دریافت گزارش‌ها…",
   "pub.ft.inbox.got": "{n} گزارش تازه",
+  "pub.ft.inbox.got.one": "۱ گزارش تازه",
   "pub.ft.inbox.none": "گزارش تازه‌ای نیست.",
   "pub.ft.inbox.unverified": "فرستنده تأیید نشده",
   "pub.ft.inbox.paste": "چسباندن گزارش",
