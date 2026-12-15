@@ -75,6 +75,9 @@ fine on desktop Linux, macOS and Windows.
 package linked into the Android engine for arm, arm64 and amd64 and fails
 on a raw legacy system call, or a call to an `x/sys/unix` / `syscall`
 wrapper that makes one on that arch, that is not on its reviewed list.
+`core/routestore/seccomp_android_linux_amd64_test.go` opens the real store
+under a seccomp filter that traps the legacy x86_64 calls, as Android
+does; with upstream libc it dies in `Xlstat64`.
 
 ## To drop the copy
 
