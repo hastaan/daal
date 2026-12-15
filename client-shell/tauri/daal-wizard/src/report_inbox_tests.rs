@@ -703,6 +703,73 @@ fn off_marks_a_file_that_carries_the_slot_as_needing_a_new_file() {
     assert!(!row.file_behind, "an ended test's file is not behind");
 }
 
+/// FT walk finding e (2026-12-14/15): a person removed and the same
+/// phone added again (same address, a new row) made the earlier person's
+/// reports show under the new name. A report stays with the person its
+/// slot was made for; the new person gets a slot of their own.
+#[test]
+fn reports_stay_with_the_person_the_slot_was_made_for_when_the_address_is_added_again() {
+    let f = fx();
+    let (id, p) = with_person(&f);
+    testers::set(&f.ctx, id, &p.fingerprint_hex, true).unwrap();
+    let old_slot = testers::active_slot(&f.ctx, id, &p.fingerprint_hex).unwrap();
+    put_key(&f, FIELDTEST_KEY_ALIAS, 3);
+    *f.mock.report_open_ok_key.lock().unwrap() = None;
+    upload(&f, &old_slot, RID_A, &bundle("8888888888888888", "daily"), 1, &[1]);
+    inbox::fetch(&f.ctx).unwrap();
+
+    // Removed while still a test phone; the same phone added again.
+    f.clock.store(T0 + 3_600, Ordering::SeqCst);
+    f.ctx.db.mark_recipient_revoked(p.id, T0 + 3_600).unwrap();
+    let b = recipient_provision(&f.ctx, id, &daal_recipient_addr::encode(&[1u8; 32]), "Baba").unwrap();
+    assert_ne!(b.id, p.id);
+    assert_eq!(b.fingerprint_hex, p.fingerprint_hex, "the same address");
+    assert_eq!(inbox::list(&f.ctx).unwrap()[0].tester, "Maman");
+    assert_eq!(testers::name_of_slot(&f.ctx, &old_slot), "Maman");
+
+    // Switched on, the new person gets a new slot, never the earlier one's.
+    testers::set(&f.ctx, id, &b.fingerprint_hex, true).unwrap();
+    let new_slot = testers::active_slot(&f.ctx, id, &b.fingerprint_hex).unwrap();
+    assert_ne!(new_slot, old_slot);
+    upload(&f, &new_slot, RID_B, &bundle("9999999999999999", "person"), 1, &[1]);
+    inbox::fetch(&f.ctx).unwrap();
+    let list = inbox::list(&f.ctx).unwrap();
+    let who = |rid: &str| list.iter().find(|i| i.id == rid).unwrap().tester.clone();
+    assert_eq!(who("8888888888888888"), "Maman");
+    assert_eq!(who("9999999999999999"), "Baba");
+}
+
+/// Finding e for entries made before the row id was kept: only the day
+/// the slot was made is known. The row live that day gets the report;
+/// when that is not sure, no name rather than a wrong one.
+#[test]
+fn an_older_entry_names_the_person_live_on_the_day_its_slot_was_made_or_nobody() {
+    let f = fx();
+    let (id, p) = with_person(&f);
+    let day = |unix: i64| testers::day_of(unix);
+    let until = |made: time::Date| testers::ymd(made + time::Duration::days(testers::TESTER_DAYS));
+    let entry = |slot: &str, made: time::Date| {
+        serde_json::json!({"op": id, "recipient": p.fingerprint_hex, "slot": slot, "until": until(made), "on": false})
+    };
+    let removed = T0 + 2 * 86_400;
+    let put = |list: serde_json::Value| f.ctx.custody.put(testers::TESTERS_ALIAS, list.to_string().as_bytes()).unwrap();
+    put(serde_json::json!([
+        entry("OldSlotAAA1", day(T0)),
+        entry("OldSlotAAA2", day(removed)),
+        entry("OldSlotAAA3", day(T0) - time::Duration::days(5)),
+    ]));
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA1"), "Maman", "one person with that address");
+
+    f.clock.store(removed, Ordering::SeqCst);
+    f.ctx.db.mark_recipient_revoked(p.id, removed).unwrap();
+    recipient_provision(&f.ctx, id, &daal_recipient_addr::encode(&[1u8; 32]), "Baba").unwrap();
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA1"), "Maman", "made before Baba was added");
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA2"), "", "the day of the removal and the re-add: not sure");
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA3"), "", "made before this relay existed");
+    let ref8 = &testers::slot_ref("OldSlotAAA1")[..8];
+    assert_eq!(testers::name_of_slot_ref8(&f.ctx, ref8), "Maman");
+}
+
 /// Repair 1, SEC-1: the decoys are the same on every signature, so two
 /// public packs compared do not show which refs are real; a second
 /// tester swaps exactly one decoy.
