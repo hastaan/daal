@@ -361,6 +361,8 @@ cat > "$PROGUARD_KEEP" <<'PROGUARD'
 # java.beans), so on Android 7 that check itself threw and the app closed
 # before any screen. Jackson then treats the error as not fatal, which is
 # what it does on Android 8 and later anyway.
+# Trade-off, on every Android version: at those few catch sites Jackson
+# no longer rethrows a VM-fatal error such as out of memory.
 -assumenosideeffects class com.fasterxml.jackson.databind.util.ExceptionUtil {
     private static boolean isFatal(java.lang.Throwable) return false;
 }
