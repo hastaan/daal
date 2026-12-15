@@ -741,6 +741,15 @@ fn reports_stay_with_the_person_the_slot_was_made_for_when_the_address_is_added_
     assert_eq!(b.fingerprint_hex, p.fingerprint_hex, "the same address");
     assert_eq!(inbox::list(&f.ctx).unwrap()[0].tester, "Maman");
     assert_eq!(testers::name_of_slot(&f.ctx, &old_slot), "Maman");
+    // Not a test phone yet: Maman's slot is not Baba's, in his file, on
+    // his row or in the gate.
+    assert!(testers::active_slot(&f.ctx, id, &b.fingerprint_hex).is_none());
+    assert!(crate::recipient_book::file_field_test_slot(&f.ctx, id, &b.name).is_none(), "Baba's file has no slot");
+    assert!(f.mock.pack_sbpx_field_test.lock().unwrap().last().unwrap().is_none(), "no member in Baba's file");
+    assert!(testers::list(&f.ctx).unwrap().is_empty(), "the People row shows no test phone");
+    assert!(testers::active_on_relay(&f.ctx, id).unwrap().is_empty(), "no gate for a removed person");
+    let row = recipient_list(&f.ctx, id).unwrap().into_iter().find(|r| r.id == b.id).unwrap();
+    assert!(!row.file_needs_test);
 
     // Switched on, the new person gets a new slot, never the earlier one's.
     testers::set(&f.ctx, id, &b.fingerprint_hex, true).unwrap();
@@ -752,6 +761,49 @@ fn reports_stay_with_the_person_the_slot_was_made_for_when_the_address_is_added_
     let who = |rid: &str| list.iter().find(|i| i.id == rid).unwrap().tester.clone();
     assert_eq!(who("8888888888888888"), "Maman");
     assert_eq!(who("9999999999999999"), "Baba");
+    let shown = testers::list(&f.ctx).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].on && shown[0].name == "Baba");
+}
+
+/// Review of finding e: "Remove from list" deletes the row, and SQLite
+/// gives its id to the next person added. Slots made for the deleted
+/// row, with a row id or (older entries) only a day, name nobody then,
+/// never the next person with the same address.
+#[test]
+fn a_deleted_persons_slots_name_nobody_when_the_address_is_added_again() {
+    let f = fx();
+    let (id, p) = with_person(&f);
+    testers::set(&f.ctx, id, &p.fingerprint_hex, true).unwrap();
+    let slot = testers::active_slot(&f.ctx, id, &p.fingerprint_hex).unwrap();
+    // An older entry too (no row id), made the same day.
+    let mut list = testers::load(&f.ctx).unwrap();
+    let mut old = list[0].clone();
+    old.slot = "OldSlotAAA1".into();
+    old.rid = 0;
+    old.made = 0;
+    old.on = false;
+    list.insert(0, old);
+    f.ctx.custody.put(testers::TESTERS_ALIAS, serde_json::to_vec(&list).unwrap().as_slice()).unwrap();
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA1"), "Maman");
+
+    f.clock.store(T0 + 3 * 86_400, Ordering::SeqCst);
+    f.ctx.db.mark_recipient_revoked(p.id, T0 + 3 * 86_400).unwrap();
+    crate::recipient_book::recipient_delete(&f.ctx, id, p.id).unwrap();
+    f.clock.store(T0 + 10 * 86_400, Ordering::SeqCst);
+    let b = recipient_provision(&f.ctx, id, &daal_recipient_addr::encode(&[1u8; 32]), "Baba").unwrap();
+    assert_eq!(b.id, p.id, "SQLite gave the deleted row's id again");
+    assert_eq!(testers::name_of_slot(&f.ctx, &slot), "");
+    assert_eq!(testers::name_of_slot(&f.ctx, "OldSlotAAA1"), "");
+    assert!(testers::active_slot(&f.ctx, id, &b.fingerprint_hex).is_none());
+    assert!(crate::recipient_book::file_field_test_slot(&f.ctx, id, &b.name).is_none());
+    assert!(testers::list(&f.ctx).unwrap().is_empty());
+
+    testers::set(&f.ctx, id, &b.fingerprint_hex, true).unwrap();
+    let new_slot = testers::active_slot(&f.ctx, id, &b.fingerprint_hex).unwrap();
+    assert_ne!(new_slot, slot, "a slot of his own");
+    assert_eq!(testers::name_of_slot(&f.ctx, &new_slot), "Baba");
+    assert_eq!(testers::name_of_slot(&f.ctx, &slot), "");
 }
 
 /// Finding e for entries made before the row id was kept: only the day

@@ -2164,7 +2164,7 @@
   "pub.ft.tester.off_unfinished": "هنوز کامل خاموش نشده.",
   "pub.ft.tester.err.limit": "هر رله حداکثر ۱۶ گوشی تست می‌تواند داشته باشد.",
   "pub.ft.tester.err.no_inbox": "اول صندوق گزارش‌ها را وصل کنید.",
-  "pub.ft.tester.needs_place": "گوشی تست به‌روزرسانی از راه Google یا GitHub لازم دارد.",
+  "pub.ft.tester.needs_place": "گوشی تست «به‌روزرسانی از راه Google» یا GitHub را لازم دارد.",
   "pub.ft.tester.place_on": "روشن کردن",
   "pub.ft.view.copy_json": "کپی به‌صورت JSON",
   "pub.servers.title": "سرورها",

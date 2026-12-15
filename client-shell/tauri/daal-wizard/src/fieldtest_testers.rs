@@ -85,7 +85,8 @@ pub(crate) struct Entry {
     /// The person row the slot was made for (`recipients.id`). A person
     /// removed and added again with the same address is a new row:
     /// reports under this slot stay with the earlier one (FT walk
-    /// finding e). 0 in entries made before this was kept.
+    /// finding e). 0 in entries made before this was kept;
+    /// [`ROW_GONE`] once that row was removed from the list.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rid: i64,
     /// When the slot was made (unix seconds); 0 in older entries.
@@ -96,6 +97,12 @@ pub(crate) struct Entry {
 fn is_zero(v: &i64) -> bool {
     *v == 0
 }
+
+/// `rid` of an entry whose person row was removed from the list ("Remove
+/// from list"): it matches no row, so its reports keep no name. Row ids
+/// are used again after a delete, so the old id would name whoever is
+/// added next (review of finding e).
+pub(crate) const ROW_GONE: i64 = -1;
 
 /// A person's test-phone state, as the People section shows it: the
 /// newest entry of each (relay, person).
@@ -253,12 +260,21 @@ fn is_active(e: &Entry, today: time::Date) -> bool {
     e.on && parse_ymd(&e.until).is_some_and(|u| u >= today)
 }
 
-/// The active testers of a relay (switched on, not past `until`).
+/// Whether the entry's slot belongs to the person on the relay now: its
+/// holder is the live row for that address. A slot of a person since
+/// removed is not handed to whoever has the same address now, in a file,
+/// in the gate or on the People row (review of FT walk finding e).
+fn for_live_row(ctx: &WizardCtx, e: &Entry) -> bool {
+    holder(ctx, e).is_some_and(|h| h.revoked_at_unix == 0)
+}
+
+/// The active testers of a relay (switched on, not past `until`, and
+/// made for a person still on it).
 pub(crate) fn active_on_relay(ctx: &WizardCtx, operator_id: i64) -> Result<Vec<Entry>> {
     let today = today(ctx);
     Ok(load(ctx)?
         .into_iter()
-        .filter(|e| e.op == operator_id && is_active(e, today))
+        .filter(|e| e.op == operator_id && is_active(e, today) && for_live_row(ctx, e))
         .collect())
 }
 
@@ -322,15 +338,6 @@ fn row_name(r: RecipientRow) -> String {
     }
 }
 
-fn person_name(ctx: &WizardCtx, op: i64, fp: &str) -> String {
-    ctx.db
-        .list_recipients(op)
-        .ok()
-        .and_then(|rows| rows.into_iter().find(|r| r.fingerprint_hex == fp))
-        .map(row_name)
-        .unwrap_or_default()
-}
-
 /// The person row a slot was made for: the one live on its relay then,
 /// not whoever has that address now. `None` when that is not known for
 /// sure (then no name is shown rather than a wrong one).
@@ -377,6 +384,32 @@ pub(crate) fn holder(ctx: &WizardCtx, e: &Entry) -> Option<RecipientRow> {
         }
     }
     found
+}
+
+/// Before a removed person's row is deleted ("Remove from list"): the
+/// slots made for it are marked [`ROW_GONE`]. The deleted row's id is
+/// given to the next person added, and an older entry (no `rid`) would
+/// find no earlier row to tell the two apart; either way the next person
+/// with the same address would get this one's reports and slot.
+pub(crate) fn forget_row(ctx: &WizardCtx, row: &RecipientRow) -> Result<()> {
+    let mut list = load(ctx)?;
+    let mut changed = false;
+    for i in 0..list.len() {
+        let e = &list[i];
+        if e.op != row.operator_id || e.rid == ROW_GONE || !e.recipient.eq_ignore_ascii_case(&row.fingerprint_hex) {
+            continue;
+        }
+        // An older entry that could be this row's (not sure whose it is
+        // counts): with the row gone, the next one would look certain.
+        if e.rid == row.id || (e.rid == 0 && holder(ctx, e).is_none_or(|h| h.id == row.id)) {
+            list[i].rid = ROW_GONE;
+            changed = true;
+        }
+    }
+    if changed {
+        save(ctx, &list)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------
@@ -492,7 +525,7 @@ pub(crate) fn member_for_file(ctx: &WizardCtx, operator_id: i64, recipient: &str
         .ok()?
         .into_iter()
         .rev()
-        .find(|e| e.op == operator_id && e.recipient == recipient && is_active(e, today))?;
+        .find(|e| e.op == operator_id && e.recipient == recipient && is_active(e, today) && for_live_row(ctx, e))?;
     if !slot_ok(&e.slot) || e.slot == RESERVED_SLOT {
         return None;
     }
@@ -522,10 +555,13 @@ pub fn list(ctx: &WizardCtx) -> Result<Vec<Tester>> {
         if out.iter().any(|t| t.operator_id == e.op && t.recipient == e.recipient) {
             continue;
         }
+        // The People row is found by address: an entry of a person
+        // since removed must not show on whoever has it now.
+        let Some(h) = holder(ctx, &e).filter(|h| h.revoked_at_unix == 0) else { continue };
         let on = is_active(&e, today);
         out.push(Tester {
             operator_id: e.op,
-            name: person_name(ctx, e.op, &e.recipient),
+            name: row_name(h),
             recipient: e.recipient,
             slot_ref: slot_ref(&e.slot)[..8].to_string(),
             until: e.until,

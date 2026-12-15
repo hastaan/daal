@@ -739,6 +739,8 @@ pub fn recipient_delete(
     operator_id: i64,
     recipient_id: i64,
 ) -> Result<(), WizardError> {
+    // The test phone switch changes the tester list under this lock.
+    let _relay = crate::relay_lock::hold(ctx, operator_id);
     let r = ctx
         .db
         .get_recipient(operator_id, recipient_id)
@@ -749,6 +751,9 @@ pub fn recipient_delete(
             "revoke this recipient before removing it from the roster".into(),
         ));
     }
+    // Its test-phone slots first: the row's id is given to the next
+    // person added, who must not get this one's reports (FT walk e).
+    crate::fieldtest_testers::forget_row(ctx, &r)?;
 
     ctx.db
         .delete_recipient(operator_id, recipient_id)
