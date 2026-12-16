@@ -31,6 +31,12 @@ What exists today (read from the tree at c78502a7):
 | Desktop connect = `set_route` + `set_tunnel_refresh` | `commands.rs:186`, `connect_auto` `commands.rs:204`, `lib.rs:675-690` |
 | Downloads falls back to `"."` | `src-tauri/src/lib.rs:4610` |
 | Prebuilt Cronet at the pinned version | Go module cache: `cronet-go/lib/linux_amd64@v0.0.0-20260912104006-c10c03c318db/libcronet.so` (11.9 MB), `lib/windows_amd64@…/libcronet.dll` (9.5 MB) |
+| `commands::disconnect` is shared with Android: the page calls `disconnect` after `vpn_stop` | `client-ui/src/lib/bridge.ts` `disconnect()`, `commands.rs:225` |
+| sing-box logs `open connection to <destination>` at **error**; the engine's level is `warn`, output is the process's stderr | sing-box `route/conn.go:116`, `core/engine/config.go:120` |
+| The relay forwards to **any** destination: one `direct` outbound, no route rules (loopback, its LAN, `169.254.169.254` metadata included) | `publisher/deploy/relayconf/relayconf.go:240`, `cmd/daal-relay-mgmt/singbox_users.go:978` |
+| sing's HTTP handler: origin-form non-Upgrade → `400`; origin-form **with `Connection: Upgrade` is not refused**, it is routed with an empty host | `sing@v0.8.10/protocol/http/handshake.go:105-162` |
+| Standby treats "host holds a TUN, nothing running" as "the person wants a connection" | `core/abi/standby.go:238` |
+| No single-instance guard on desktop | `src-tauri/src/lib.rs` (no single-instance plugin) |
 
 ## 1. Desktop engine build
 
@@ -41,21 +47,30 @@ One place, `tools/build-engine-desktop.sh`, the desktop twin of
 
 ```
 cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,
-with_naive_outbound,with_purego,daal_proxy[,nofieldtest]
+with_naive_outbound,with_purego[,nofieldtest]
 ```
 
-- This is Android's set. Nothing Android-only is a tag: the Android
-  differences (`androidlog`, the soname branch of the Cronet loader, NDK
-  flags, 16 KB pages, packed relocs) are chosen by `GOOS=android` or by
-  the Android script's linker flags. They do not apply here.
+- This is **exactly** Android's set. Nothing Android-only is a tag: the
+  Android differences (`androidlog`, the soname branch of the Cronet
+  loader, NDK flags, 16 KB pages, packed relocs) are chosen by
+  `GOOS=android` or by the Android script's linker flags. They do not
+  apply here.
 - `with_gvisor` stays. Proxy mode does not need a netstack, but the
   WireGuard endpoint does, and TUN mode will later.
 - `with_purego` stays on desktop too: Windows has only `libcronet.dll`
   (no `.a`), so purego is the one loading path for both OSes, and the
   Linux build matches Android's.
-- **New tag `daal_proxy`**: links the `mixed` inbound (§2) and sets
-  `engine.HasProxyInbound`. Android does not get it. The Android engine
-  stays byte-for-byte the same in behaviour and does not grow.
+- **No new tag.** (Review 2026-12-16 dropped the draft's `daal_proxy`.)
+  `desync.BoxContext` registers the `mixed` inbound in every `singbox`
+  build (§2.1). Registering a type changes no behaviour: no Android
+  config ever names `mixed`, and `SetProxyMode` refuses on
+  `android`/`ios` by GOOS (§2.6). The mixed inbound is a thin layer over
+  code Android already links (`sing/protocol/socks`, `net/http`), so the
+  expected growth is tens of KB. P1 measures the arm64 engine before and
+  after and records it here; over 150 KB is a finding, and only then
+  does a tag come back. What this buys: one tag list for every engine,
+  the rig engine (`run.sh` `ENGINE_TAGS`) unchanged, and no third
+  "sing-box but no proxy" build state for the D0 guard to describe.
 - `nofieldtest` unless `DAAL_FIELD_TEST=1`, exactly as today.
 - Flags: `-trimpath -buildvcs=false -ldflags "-s -w"` (Android's, minus
   the Android linker flags).
@@ -68,13 +83,18 @@ with_naive_outbound,with_purego,daal_proxy[,nofieldtest]
 exactly the version `core/go.mod` resolves:
 
 ```
-dir=$(cd core && GOFLAGS=-mod=mod GOPROXY=off go list -m -f '{{.Dir}}' \
+dir=$(cd core && GOFLAGS=-mod=readonly GOPROXY=off go list -m -f '{{.Dir}}' \
       github.com/sagernet/cronet-go/lib/linux_amd64)
 install -m 0755 "$dir/libcronet.so" "$OUT/libcronet.so"
 ```
 
-This is what worldbox `run.sh` already does. There is no network; a
-missing module is a hard error that names `go mod download`. Android
+This is what worldbox `run.sh` already does, except for `-mod=readonly`:
+the rig's `-mod=mod` may rewrite the module's `go.mod`/`go.sum`, and a
+build script must never edit `core/go.mod`. There is no network; a
+missing module is a hard error that names `go mod download`. (The
+pairing check below works because sing-box's naive outbound imports
+`cronet-go/all`, which imports `cronet-go/lib/linux_amd64` on
+linux/amd64, so the module is in the engine's build info.) Android
 relinks its own library from the `.a` (16 KB pages, API level). Desktop
 does not need that: the module's `.so` is used as shipped, and the Go
 module checksum (go.sum) is what pins it.
@@ -101,7 +121,9 @@ package the executable is `/usr/bin/daal-desktop` and the engine is in
   `GetModuleHandleExW(FROM_ADDRESS)` + `GetModuleFileNameW` on Windows.
   In `libdaalcore.so` that is the library's directory. In the rig's
   `wb-client` it is the executable's directory, where `run.sh` already
-  stages the library. One rule covers both.
+  stages the library. One rule covers both. A `!cgo` build gets
+  `selfDir == ""` from a twin file, so the argument is `""` (cronet-go's
+  own search), as today.
 - The AST test in `cronet_state_test.go` that pins the
   `LoadLibrary(cronetLibraryArg(runtime.GOOS))` call shape is updated to
   the new signature. It still forbids any other argument.
@@ -139,20 +161,31 @@ is a finding, not a silent change.
 Any build without the data plane still refuses, and so does a desktop
 build that has sing-box but no way in for traffic:
 
-- `engine.HasRealDataPlane` keeps its meaning (sing-box is linked).
-- New `engine.HasProxyInbound`: true only under `singbox && daal_proxy`.
+- `engine.HasRealDataPlane` keeps its meaning (sing-box is linked), and
+  `DataPlaneKind()` is unchanged: every `singbox` build has the proxy
+  inbound (§1.1), so "sing-box linked" already means "can carry on
+  desktop once proxy mode is on". The UI's `no_data_plane` notice keeps
+  firing for the stub only. No UI change.
 - New ABI predicate `canCarry()`:
-  `dataPlaneLinked && (mobileGOOS || proxyModeOn() || CurrentTunFD() >= 0)`.
-  `mobileGOOS` is `android` or `ios`, so **Android behaviour is
-  unchanged by construction**. It replaces `dataPlaneLinked` at the
-  refusal sites: `SetRoute` and `ConnectAuto` refuse, and the
-  precheck/standby skip. A sing-box build with neither
-  returns `ErrNoInlet` (`result=no_inlet`). The stub still returns
-  `ErrNoDataPlane`.
-- `DataPlaneKind()` on a desktop GOOS reports `"singbox"` only when
-  `dataPlaneLinked && proxyInboundLinked`; otherwise `"none"`. The UI's
-  existing `no_data_plane` notice then fires for the stub and for a
-  sing-box build without `daal_proxy`. No UI change is needed for that.
+  `dataPlaneLinked && (inletOptional || proxyModeOn() || CurrentTunFD() >= 0)`.
+  `inletOptional` is a var initialised to `GOOS == android || ios`, so
+  **Android behaviour is unchanged by construction**. It replaces
+  `dataPlaneLinked` at the refusal sites: `SetRoute` refuses with
+  `ErrNoInlet` (`result=no_inlet`), `ConnectAuto` answers verdict
+  `no_inlet` (the page shows its generic "could not connect"; the shell
+  never reaches it, §4.1), and the precheck/standby skip. The stub still
+  returns `ErrNoDataPlane` first.
+- **Existing tests.** The ABI tests drive `engine.Stub` on linux with no
+  TUN fd. `dataplane_testhook_test.go` already pins `dataPlaneLinked =
+  true` for the test binary; it now also pins `inletOptional = true`,
+  or every SetRoute/ConnectAuto test turns into `no_inlet`. Only the
+  `canCarry` tests (§6.1 #7) flip it off.
+- **Standby.** `standby.go:238` (`CurrentTunFD() >= 0`: the host holds
+  its TUN with nothing behind it, so a new standby code starts a pass)
+  becomes `CurrentTunFD() >= 0 || proxyModeOn()`. Proxy mode is on from
+  the shell's connect to its disconnect, which is the desktop's "the
+  person wants a connection". Without this a standby code that arrives
+  after the route was lost does nothing on desktop.
 - gate.yml keeps building the stub (`release.so`) and gains a desktop
   job (§6.1) that builds the real engine. Both are checked: the stub
   must report `data_plane: none`, the desktop engine `singbox` with
@@ -178,30 +211,58 @@ The same `singBox` driver and the same `BuildSingBoxConfig` output. In
   `P` in a race;
 - the authenticated refresh inlet (`inlet.go`) stays as it is, separate.
   The proxy port is **never** handed to `set_tunnel_socks`;
-- one route rule goes before everything else:
-  `{"inbound":["daal-proxy-in"],"ip_cidr":[127.0.0.0/8, ::1/128,
-  0.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16,
-  fc00::/7, fe80::/10],"domain":["localhost"],"domain_suffix":[".localhost"],
-  "action":"reject"}`.
-  The reason: on Android loopback never enters the TUN. Through a proxy,
-  an app that ignores the bypass list would send `127.0.0.1:…` **to the
-  relay**, which would reach the relay's own loopback (its management
-  daemon) and its LAN. Rejecting is the safe answer. The bypass list
-  (§3.3) means browsers never send these anyway;
+- two route rules go before everything else, both `"action":"reject"`
+  and both limited to `"inbound":["daal-proxy-in"]`:
+  1. private and loopback **literals**:
+     `"ip_cidr":[127.0.0.0/8, ::1/128, 0.0.0.0/8, 10.0.0.0/8,
+     172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10,
+     ::ffff:0:0/96]`, `"domain":["localhost"]`,
+     `"domain_suffix":[".localhost"]`. `::ffff:0:0/96` is there because
+     an IPv4-mapped literal (`[::ffff:127.0.0.1]`) does not match the
+     IPv4 prefixes, and only the HTTP path is known to unmap it;
+  2. **an empty host**:
+     `{"type":"logical","mode":"and","rules":[{"inbound":["daal-proxy-in"]},
+     {"domain_regex":["."],"ip_cidr":["0.0.0.0/0","::/0"],"invert":true}],
+     "action":"reject"}`. The `invert` must sit on the inner rule only: on
+     a default rule it would invert the `inbound` match too. sing's
+     HTTP handler answers `400` to an origin-form request but routes an
+     origin-form `Connection: Upgrade` request with an empty host (table
+     above), which would reach the relay as a junk dial. This rule ends
+     it at the PC.
+
+  The reason for rule 1: on Android loopback never enters the TUN.
+  Through a proxy, an app that ignores the bypass list would send
+  `127.0.0.1:…` **to the relay**, which would reach the relay's own
+  loopback and its LAN. **What it does not cover, stated:** names are
+  resolved at the relay (§2.4), so a name that resolves to
+  `127.0.0.1` or `169.254.169.254` *at the relay* (any rebinding domain)
+  passes this rule. Only the relay can refuse that (§2.7). The bypass
+  list (§3.3) means browsers never send private literals anyway;
 - `route.final` stays `active`. The PlatformInterface stays as it is
   (static interface monitor, no `auto_detect_interface`). The protect
   callback is unset on desktop, so `UsePlatformAutoDetectInterfaceControl`
-  is false.
+  is false;
+- **sing-box's own log is off on desktop:** off `android`/`ios`, `Start`
+  sets `"log":{"disabled":true}`. sing-box writes
+  `open connection to <destination>` at error level, which passes the
+  engine's `warn`, and its output is the process's stderr. On Android
+  that goes nowhere. On a Linux desktop, an app started from the menu has
+  its stderr in the systemd journal, on disk, so every site that failed
+  to load would be written there. The engine's own `LogError` lines (an
+  error class, never a value) are unchanged. `DAAL_SINGBOX_LOG=1` in a
+  debug build turns it back on.
 
-`desync.BoxContext` registers `mixed` only under `daal_proxy`, through a
-tagged file (`desync/inbound_proxy_singbox.go`). A non-`daal_proxy` build
-still fails a `mixed` config at parse, loudly. The test that every
-minted config parses in the engine context gains the proxy-mode config.
+`desync.BoxContext` registers `mixed` in every `singbox` build (the
+`inbound.Registry` gains `mixed.RegisterInbound`), and its doc comment
+says three inbounds. The test that every minted config parses in the
+engine context gains the proxy-mode config.
 
 ### 2.2 Port
 
-**One stable port per install, drawn at random from 20000-39999 the
-first time, kept, and moved only if it is taken.**
+**One stable port per install, drawn at random from 20000-32767 the
+first time, kept, and moved only if it is taken.** (The upper bound is
+below Linux's ephemeral range, 32768-60999, so an outgoing connection
+never holds it, and well below Windows' dynamic range, 49152-65535.)
 
 - Stable, because the address is shown to people who set it by hand
   (Telegram Desktop, a browser profile, §5) and must not change under
@@ -222,7 +283,7 @@ first time, kept, and moved only if it is taken.**
 
 No per-session auth on `daal-proxy-in`. Reasons:
 
-- Neither OS system proxy can carry credentials. GNOME/KDE have no
+- Neither OS system proxy can carry credentials. GNOME and KDE have no
   SOCKS auth, and Windows WinINet has no stored proxy password. Chrome
   and Edge prompt for HTTP Basic on every start. An authenticated port
   is therefore a port browsers cannot use, which defeats proxy mode.
@@ -239,10 +300,11 @@ Residual risks, stated:
    there.
 
 Mitigations: loopback only; a random per-install port; and the proxy
-must not serve **origin-form** requests. sing's HTTP handler answers
-`400` when the request URL has no scheme or host, which is what a
-DNS-rebinding page can send. A test pins this (§6.1), including the
-`Connection: Upgrade` path.
+must not serve **origin-form** requests, which is all a DNS-rebinding
+page can send. sing's HTTP handler answers `400` when the request URL
+has no scheme or host, **except** on the `Connection: Upgrade` path,
+which it routes with an empty host: the second reject rule (§2.1)
+covers that. A test pins both (§6.1 #3).
 
 The refresh inlet keeps its own RFC 1929 credential. Nothing changes
 there.
@@ -278,16 +340,20 @@ None of these look at the inbound:
 
 - **Proof.** `proveInstance` dials `inst.Outbound().Outbound("active")`
   directly, so the connection check is the same in both modes.
-- **Auto-selection and racing** (`connect_auto`, `connect_race`) start
-  instances through the same `Start`, which reads the proxy mode for
-  each one. **Side probes** (`side_singbox.go`) strip every inbound and
-  prove through the outbound, so they are unchanged.
+- **Auto-selection and racing** (`connect_auto`, `connect_race`): a
+  race proves its candidates in **side instances** (`side_singbox.go`),
+  which strip every inbound, and then starts the winner through the same
+  `Start` as every connect. Only one instance ever holds the proxy
+  inbound, so the port is never bound twice.
 - **Route moves and fall-over** call `Start` again. It closes the old
   instance and binds the same `127.0.0.1:P`. While that happens,
   connections are refused (about 1 s, logged by `logSlow`). Browsers
   retry. The system proxy is not touched (§4.3). If another program
   takes the port in that gap, the move fails like any start failure and
-  the engine's own fall-over takes it from there.
+  the engine's own fall-over takes it from there. (Go sets
+  `SO_REUSEADDR` on Linux listeners, so the rebind is immediate. On
+  Windows Go does not; whether connections in TIME_WAIT on `P` delay the
+  rebind is a P2 check.)
 - **Standby, the update ladder, refresh** are unchanged. Refresh rides
   the refresh inlet.
 - **Stall watch** (`stall.go`) is a router tracker, so it sees proxy
@@ -312,18 +378,24 @@ engine_set_proxy_mode(const char *req_json, void *out, int out_len) -> int
   resp: {"capable": true, "enabled": true,
          "listen": "127.0.0.1:34567", "port_moved": false}
   errors (export_errors.go codes):
-        result=no_proxy_mode  build lacks daal_proxy (or is the stub)
-        result=busy           a route is running; change modes only while disconnected
+        result=no_proxy_mode  the stub, or GOOS android/ios
+        result=busy           a route is running AND the request changes
+                              the mode or the port
         result=bad_request    port outside 1024-65535, unknown field
 ```
 
+- **Idempotent.** A request equal to the current state (enabled, same
+  port) succeeds even while a route runs, and changes nothing. The shell
+  calls it before every connect, and a connect while connected is a
+  route switch (`SetRoute` handles it). Without this rule a switch from
+  the route list would fail `busy`.
 - Go: `abi.SetProxyMode(req) (ProxyModeStatus, error)` in
   `abi/proxymode.go`, the export in `abi/proxymode_export.go`
   (`//go:build cshared`), and engine state in `engine/proxymode.go`
   (untagged: `SetProxyInbound(port)`, `ClearProxyInbound()`,
   `CurrentProxyInbound() (port int, on bool)`).
-- `proxyInboundLinked = engine.HasProxyInbound`, a var only so tests can
-  pin it (like `dataPlaneLinked`).
+- `capable` is `dataPlaneLinked && !inletOptional`: a real engine on a
+  desktop GOOS.
 - Diagnostics gain
   `"proxy_mode": {"capable": bool, "enabled": bool, "listen": "127.0.0.1:P"|""}`.
   The listen address is a loopback port and no secret, so it may appear.
@@ -333,10 +405,33 @@ engine_set_proxy_mode(const char *req_json, void *out, int out_len) -> int
 - `engine_clear_route` does not turn proxy mode off. The shell does that
   on disconnect, so a later connect cannot inherit a stale mode.
 
+### 2.7 The relay must refuse its own private ranges (separate work item)
+
+Found in this review, and **not new with proxy mode**: the relay's
+sing-box has one `direct` outbound and no route rules (status table).
+Any client holding a route can make the relay connect to its own
+loopback, its private network, and `169.254.169.254`, the cloud
+metadata service, which serves the cloud-init user-data (it carries the
+relay's health token, `cloudinit/template.go`). Android already allows
+this: its VpnService routes `0.0.0.0/0` (`DaalVpnService.kt:632`), so a
+page that rebinds a name to `169.254.169.254` sends that connection to
+the relay today. Proxy mode keeps the same exposure and moves the name
+lookup to the relay, so no client-side rule can close it (§2.1).
+
+Decision: the fix belongs on the relay. Before the route rules, add a
+`resolve` action, then a reject of `ip_is_private` and `169.254.0.0/16`
+(or the same as an nftables rule on the sing-box user). It goes in
+`relayconf.go` and `daal-relay-mgmt`'s scaffold and reaches existing
+relays through the mgmt config rewrite. It has its own spec and rig
+test (the `whoami`-style probe against the rig relay's loopback).
+It is not a P1 blocker, because Android has the same exposure today. It
+should land before the desktop build goes to the family.
+
 ## 3. System proxy
 
 Owned by the **shell**, in a new module `daal-desktop-core/src/sysproxy/`
-(`mod.rs`, `gnome.rs`, `kde.rs`, `windows.rs`, `marker.rs`). It is not
+(`mod.rs`, `gnome.rs`, `windows.rs`, `marker.rs`), compiled and called
+only under `#[cfg(desktop)]`. Android's shell does not contain it. It is not
 owned by sing-box: sing-box's `set_system_proxy` (`common/settings`)
 sets GNOME *and* KDE blindly, "disables" by writing `mode none` rather
 than restoring, and would flap on every route move because it lives and
@@ -347,12 +442,22 @@ dies with the instance. Rejected.
 The backend is chosen once per apply from `XDG_CURRENT_DESKTOP` (Linux)
 or the OS:
 
-| Backend | When | Writes (HTTP and HTTPS only; SOCKS left empty) |
+| Backend | When | Writes (HTTP and HTTPS only) |
 |---|---|---|
-| `gnome` | GNOME, Unity, Cinnamon, Budgie, MATE, and `gsettings list-keys org.gnome.system.proxy` works | `org.gnome.system.proxy` `mode='manual'`, `ignore-hosts`, `use-same-proxy=false`, `autoconfig-url=''`; `.http host/port`, `.https host/port` |
-| `kde` | `XDG_CURRENT_DESKTOP` contains KDE and `kwriteconfig6`/`kwriteconfig5` exists | `kioslaverc [Proxy Settings]`: `ProxyType=1`, `httpProxy`, `httpsProxy`, `NoProxyFor`, `ReversedException=false`; then `dbus-send … org.kde.KIO.Scheduler.reparseSlaveConfiguration`. **Also** the gnome writes if the schema exists, because GTK apps (Firefox) on Plasma read gsettings |
-| `windows` | Windows | WinINet per-connection options for the LAN connection (`InternetSetOptionW(INTERNET_OPTION_PER_CONNECTION_OPTION)`): `FLAGS = PROXY_TYPE_DIRECT\|PROXY_TYPE_PROXY` (auto-detect and PAC off while on), `PROXY_SERVER = 127.0.0.1:P`, `PROXY_BYPASS`; then `INTERNET_OPTION_SETTINGS_CHANGED`, `PROXY_SETTINGS_CHANGED`, `REFRESH`. HKCU only, no admin. WinINet writes `ProxyEnable/ProxyServer/ProxyOverride` and `DefaultConnectionSettings` consistently, which direct registry writes do not |
-| `none` | XFCE, LXQt, a bare WM, a failed backend | nothing; the UI shows the address to enter by hand (§5) |
+| `gnome` | GNOME, Unity, Cinnamon, Budgie, MATE, and `gsettings list-keys org.gnome.system.proxy` works | `org.gnome.system.proxy` `mode='manual'`, `ignore-hosts`, `use-same-proxy=false`, `autoconfig-url=''`; `.http host/port`, `.https host/port`; **`.socks` and `.ftp` host set to `''` while on** (saved and restored like the rest), because a SOCKS host left over from another tool (another VPN's `127.0.0.1:10808`) would otherwise be used by apps that prefer SOCKS, past Daal |
+| `windows` | Windows | WinINet per-connection options for the LAN connection (`InternetSetOptionW(INTERNET_OPTION_PER_CONNECTION_OPTION)`): `FLAGS = PROXY_TYPE_DIRECT\|PROXY_TYPE_PROXY` (auto-detect and PAC off while on), `PROXY_SERVER = http=127.0.0.1:P;https=127.0.0.1:P` (per scheme: a bare `host:port` means "all protocols"), `PROXY_BYPASS`; then `INTERNET_OPTION_SETTINGS_CHANGED`, `PROXY_SETTINGS_CHANGED`, `REFRESH`. HKCU only, no admin. WinINet writes `ProxyEnable/ProxyServer/ProxyOverride` and `DefaultConnectionSettings` consistently, which direct registry writes do not. A PC that dials PPPoE itself has a RAS entry with its own settings; P2 checks whether those entries need the same write |
+| `none` | KDE Plasma, XFCE, LXQt, a bare WM, a failed backend | nothing; the UI shows the address to enter by hand (§5) |
+
+**KDE is cut from P1** (review 2026-12-16). The family's PCs are
+Windows; the Linux PC in hand runs GNOME. A KDE backend writes a second
+config format (`kioslaverc`), needs a D-Bus reparse and a combined
+"gnome+kde" state, and none of it can be tested here. On Plasma, P1
+shows the address to set by hand. KDE comes back when a family PC
+runs it.
+
+Every `gsettings` call runs with `GSETTINGS_BACKEND=dconf`. Without a
+reachable dconf (no session bus, as at logout) `gsettings` otherwise
+falls back to an in-memory backend: it "succeeds" and writes nothing.
 
 Linux backends run the tools with `std::process::Command` through a
 `Runner` trait (faked in tests). No new crates are needed. Windows uses
@@ -373,12 +478,20 @@ Linux backends run the tools with `std::process::Command` through a
 - **Never save our own address as "previous".** If the current settings
   already point at `127.0.0.1:<our port>` (a crash left them), take the
   previous values from the existing marker. With no marker, save
-  `direct` (GNOME `mode='none'`, KDE `ProxyType=0`, Windows
+  `direct` (GNOME `mode='none'`, Windows
   `PROXY_TYPE_DIRECT|AUTO_DETECT`).
-- **Restore** writes the saved values back, then deletes the marker.
-  It is idempotent. If the settings no longer point at our address (the
-  person changed them while Daal was on), restore does **not** overwrite
-  them. It only deletes the marker.
+- **Restore** writes the saved values back, **reads them back**, and
+  only then deletes the marker and the login entry (§3.4). A restore
+  whose readback still shows our address keeps the marker, so the next
+  start or login tries again. It is idempotent. If the settings no
+  longer point at our address (the person changed them while Daal was
+  on), restore does **not** overwrite them. It only deletes the marker.
+- **One writer.** Every apply and restore goes through one owner (§4.3)
+  under one mutex, and the owner holds an exclusive lock on
+  `<state_dir>/sysproxy.lock` (flock / `LockFileEx`) for the life of the
+  process. There is no single-instance guard on desktop: a second Daal
+  window that cannot take the lock never touches the system proxy, and
+  `--restore-proxy` (§3.4) does nothing while a running Daal holds it.
 - Logs: backend, outcome and error class only. Never the saved values:
   a corporate proxy host is the person's data.
 
@@ -401,8 +514,8 @@ localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
   it (Android parity). Iranian services on non-`.ir` names (`.com`) are
   not covered; that needs geo data (Q1).
 - Windows form: `localhost;127.*;10.*;172.16.*;…;172.31.*;192.168.*;169.254.*;[::1];*.local;*.ir;<local>`.
-  GNOME takes CIDR and `*.suffix` in `ignore-hosts`. KDE `NoProxyFor`
-  takes `.ir`, `.local` and CIDR.
+  GNOME takes CIDR and `*.suffix` in `ignore-hosts` (GLib and Chrome
+  both match `*.ir` against `bank.ir` as well as `www.bank.ir`).
 
 ### 3.4 Restore on disconnect, quit and crash
 
@@ -410,11 +523,13 @@ localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
 |---|---|
 | Disconnect (button) | `commands::disconnect`: restore **first**, then `clear_route`, so the browser is never pointed at a closed port |
 | Engine gives up | the watcher (§4.3) |
-| Quit / window closed | `RunEvent::ExitRequested` and `RunEvent::Exit` (desktop) → disconnect path |
-| SIGTERM / SIGINT / SIGHUP (Linux logout, `kill`) | a signal thread (`nix` `sigwait` on a blocked set, feature `signal` added to the existing `nix` dependency) → restore, then exit |
-| Panic | `std::panic::set_hook` → best-effort restore |
+| Quit / window closed | `RunEvent::ExitRequested` and `RunEvent::Exit` (desktop) → disconnect path, synchronously (tao calls `process::exit` after `Exit`, so no destructor runs) |
+| SIGTERM / SIGINT / SIGHUP (Linux logout, `kill`) | `glib::unix_signal_add_local` on the GTK main loop (`glib` 0.18 is already in `src-tauri/Cargo.lock`; it becomes a direct Linux dependency, no new crate) → `AppHandle::exit(0)` → the quit row above. No `sigwait` thread: blocking the signals would have to happen before Tauri, tokio, GTK and the Go runtime start their threads, which the shell does not control |
+| Panic | `std::panic::set_hook` → best-effort restore. A Go panic inside the engine kills the process without it: the next two rows |
 | Hard crash, SIGKILL, power loss | **marker check at next start**: before anything else, `sysproxy::recover()` restores if the marker exists (§3.2 rules) |
-| Crash, and the person does not open Daal again | a **restore-at-login entry** written with the marker and removed with it: Linux `~/.config/autostart/daal-proxy-restore.desktop` (`Exec=<exe> --restore-proxy`); Windows `HKCU\…\RunOnce\DaalProxyRestore` (P2). `--restore-proxy` runs `recover()` with no window and exits |
+| Crash, and the person does not open Daal again | a **restore-at-login entry** written with the marker and removed with it: Linux `~/.config/autostart/daal-proxy-restore.desktop`, Windows `HKCU\…\RunOnce\DaalProxyRestore` (P2). It runs `<exe> --restore-proxy`, which runs `recover()` with no window, loads no engine, and exits. On Linux the `Exec` line also works **without Daal installed**: `sh -c '[ -x EXE ] && exec EXE --restore-proxy; <inline gsettings reset of mode to the saved mode, only if .http host/port are still 127.0.0.1/P>; rm -f "$0"'` with the entry's own path. `EXE` is `$APPIMAGE` when set, else `current_exe()` |
+| Panic wipe (desktop) | restore **first**, then remove the login entry, then the wipe. The marker, `desktop-proxy.json` and the lock live in the state directory the wipe deletes, so a restore after the wipe could never happen. If the restore fails, write "direct" for the backend (GNOME `mode='none'`, Windows `PROXY_TYPE_DIRECT`) and wipe anyway: a proxy setting pointing at a dead port is both a broken PC and a trace |
+| Uninstall | Linux packages cannot reach a user's settings; the inline fallback above covers them. The Windows uninstaller (P2) runs `--restore-proxy` for the installing user before removing files |
 
 Net effect: the PC is never left pointing at a dead port past the next
 login, and normally not past the next second.
@@ -423,26 +538,38 @@ login, and normally not past the next second.
 
 ### 4.1 Connect and connect_auto (`daal-desktop-core/src/commands.rs`)
 
+Everything below is `#[cfg(desktop)]`. On Android `connect`,
+`connect_auto` and `disconnect` stay exactly as they are; the page calls
+`disconnect` there too (after `vpn_stop`), so the desktop additions must
+not compile into it.
+
 ```
 connect(route_id) / connect_auto():
   1. ensure_proxy_mode(): engine_set_proxy_mode({enabled, port: saved})
+       (idempotent: a connect while connected is a route switch, §2.6)
        missing symbol | no_proxy_mode  → refuse like the stub:
          connect      → Err(result=no_data_plane)
          connect_auto → {"connected":false,"verdict":"no_data_plane"}
        port_moved → save the new port
-  2. engine set_route / connect_auto (blocking, unchanged)
-  3. on carried: sysproxy::apply(listen) → SysproxyState
-       (set | not_set{code} | none)
-     set_tunnel_refresh(true)                       (unchanged)
-  4. on not carried: no system proxy is touched; proxy mode stays on
-     for the next try
+  2. owner.set_intent(On)
+  3. engine set_route / connect_auto (blocking, unchanged)
+  4. on carried: set_tunnel_refresh(true)           (unchanged)
+     The system proxy is NOT applied here: the owner (§4.3) applies it
+     on its next tick that sees the route carrying, or at once when
+     poked by this call.
 disconnect():
-  set_tunnel_refresh(false); sysproxy::restore(); clear_route();
+  owner.set_intent(Off)      → restores at once, under the owner's mutex
+  set_tunnel_refresh(false); clear_route();
   engine_set_proxy_mode({enabled:false})
 ```
 
 The system proxy is set only once a route **carries**. Before that,
-nothing changes on the PC.
+nothing changes on the PC. Only the owner writes it. Why not apply in
+`connect`: `connect_auto` blocks for as long as the tries take, and
+`disconnect` may run while it blocks. A connect thread that applied the
+proxy when its call returned could do so **after** disconnect had
+restored it, leaving the PC pointed at a closed port with nobody to
+restore it.
 
 ### 4.2 Delete the old sidecar (P0)
 
@@ -457,7 +584,9 @@ code stays for TUN mode later.
 
 ### 4.3 The watcher
 
-A desktop-only thread (2 s tick, no UI dependency) holds
+A desktop-only thread (2 s tick, no UI dependency), the **owner** of the
+system proxy: the only code that calls `sysproxy::apply` / `restore`,
+under one mutex that `set_intent` also takes. It holds
 `intent: on|off` and reads the engine's diagnostics
 (`route_running`, `auto.state`, the connection check state):
 
@@ -475,7 +604,7 @@ A desktop-only thread (2 s tick, no UI dependency) holds
 ### 4.4 Status and diagnostics
 
 - New command `proxy_status` →
-  `{mode:"proxy", capable, listen, system:"set"|"not_set"|"held"|"off", backend:"gnome"|"kde"|"gnome+kde"|"windows"|"none", code?}`.
+  `{mode:"proxy", capable, listen, system:"set"|"not_set"|"held"|"off", backend:"gnome"|"windows"|"none", code?}`.
   `code` is one of `no_backend`, `write_failed`, `readback_mismatch`.
   `tauri.ts` merges it into the connection object
   (`conn.proxy`). On desktop, `dataPlane` is `none` when
@@ -503,12 +632,15 @@ only, in the existing one-notice slot of `ConnectionPage.tsx` (after
 
 | Key | en | fa |
 |---|---|---|
-| `conn.proxy.on` (Details fold of the connected state) | Browsers and apps that use the system proxy go through Daal. | مرورگرها و برنامه‌هایی که از پروکسی سیستم استفاده می‌کنند، از دال رد می‌شوند. |
+| `conn.proxy.on` (Details fold of the connected state) | Browsers and apps that use the system proxy go through Daal. | مرورگرها و برنامه‌هایی که از پروکسی سیستم استفاده می‌کنند، با دال وصل می‌شوند. |
 | `conn.proxy.address` (label, Details) | Proxy address | آدرس پروکسی |
 | `conn.proxy.not_set` (notice, connected and `system != set`) | Set the proxy by hand: {address} | پروکسی را دستی تنظیم کنید: {address} |
 | `conn.proxy.copy` (button) | Copy | کپی |
 | `conn.proxy.not_set.more` (fold) | Daal could not change this computer's proxy settings. In your browser or app, set an HTTP proxy to {address}. | دال نتوانست تنظیمات پروکسی این کامپیوتر را عوض کند. در مرورگر یا برنامه، پروکسی HTTP را روی {address} بگذارید. |
 
+- `conn.proxy.on` fa: the draft's «از دال رد می‌شوند» was changed in
+  review. «رد می‌شوند» also reads as "are rejected", the opposite of
+  what the line means.
 - `{address}` is `127.0.0.1:P`, in Latin digits and LTR inside the
   Persian line (`<bdi>`), because it is typed into another app.
 - The `none` backend (XFCE and others) shows the same `not_set` line.
@@ -524,55 +656,85 @@ Everything runs through `tools/heavy.sh`, one job at a time.
 
 ### 6.1 Go and Rust tests
 
-`core/engine`, `-tags singbox,…,daal_proxy` (the desktop set minus
-`cshared`):
+`core/engine`, `-tags singbox,…` (the desktop set minus `cshared`):
 
 1. The proxy-mode config has `daal-proxy-in` (`mixed`, `127.0.0.1:P`,
-   no users) plus the refresh inlet, and no `tun`. The reject rule comes
-   first. It parses in `desync.BoxContext`. Without `daal_proxy` the
-   same config fails at parse, and `HasProxyInbound` is false.
+   no users) plus the refresh inlet, and no `tun`. The two reject rules
+   come first. `log.disabled` is true. It parses in `desync.BoxContext`.
+   A config with any inbound type other than `tun`, `socks`, `mixed`
+   still fails at parse.
 2. `Start` with **no TUN fd** succeeds against an in-process relay
    (vless-reality, websocket-tls, and naive when Cronet is present;
    patterned on `client_outbound_singbox_test.go`). A fetch through
    HTTP CONNECT and through SOCKS5 with a domain reaches a target whose
    name **only the relay side can resolve**. That proves remote DNS.
-3. Origin-form `GET /` and origin-form `Connection: Upgrade` to the
-   proxy port get `400`, and a counting outbound sees no dial.
-4. `127.0.0.1`, `::1`, `192.168.1.1`, `169.254.169.254` and `localhost`
-   through the proxy are rejected, and the relay sees nothing.
+3. Origin-form `GET /` gets `400`. Origin-form `GET /` with
+   `Connection: Upgrade` and `Upgrade: websocket` is closed without a
+   response (the empty-host rule). A counting outbound sees no dial for
+   either.
+4. `127.0.0.1`, `::1`, `[::ffff:127.0.0.1]`, `192.168.1.1`,
+   `169.254.169.254` and `localhost`, by CONNECT and by SOCKS5, are
+   rejected, and the relay sees nothing.
+4a. **No destination in the logs.** With stderr captured, a CONNECT to a
+   unique name that fails at the relay leaves that name nowhere in the
+   output.
 5. Two `Start`s in a row (a move) bind the same port. `Stop` frees it.
    The proof still runs (`StateVerifying` then `Connected` through the
    ABI).
 
 `core/abi`:
 
-6. `SetProxyMode`: `no_proxy_mode` when `proxyInboundLinked` is false;
-   `busy` while a route runs; port draw and `port_moved` when the port is
-   held; `bad_request`.
+6. `SetProxyMode` (with `inletOptional` flipped off): `no_proxy_mode`
+   on the stub and with `inletOptional` on; the same request while a
+   route runs succeeds and changes nothing; a different port while a
+   route runs is `busy`; port draw (inside 20000-32767) and `port_moved`
+   when the port is held; `bad_request`.
 7. `canCarry`: the desktop GOOS with neither inlet gives `ErrNoInlet`
-   and `connect_auto` refuses; the stub still gives `no_data_plane`; a
-   test hook forcing `mobileGOOS` shows the Android path unchanged.
-   `DataPlaneKind` follows §1.5. The diagnostics `proxy_mode` block is
-   present.
+   and `connect_auto` answers `no_inlet`; the stub still gives
+   `no_data_plane`; with `inletOptional` on (Android) nothing changes.
+   Standby: with proxy mode on and nothing running, a new standby code
+   starts a pass (`standby.go:238`). The diagnostics `proxy_mode` block
+   is present. The existing ABI suite passes unchanged under the test
+   hook.
 8. Cronet: `cronetLibraryArg` table (android soname; desktop path when
    the file exists, `""` when not); the updated AST test.
 
 Build and vet (gate.yml desktop job, and run locally):
 
 - `tools/build-engine-desktop.sh` builds `libdaalcore.so`, stages and
-  pair-checks `libcronet.so`, and prints both sizes. `nm -D` export
-  count equals the stub's plus `engine_set_proxy_mode`. The field-test
-  sentinel is absent.
-- `GOOS=windows CGO_ENABLED=0 go vet -tags singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,daal_proxy,nofieldtest ./engine/ ./desync/`
+  pair-checks `libcronet.so`, and prints both sizes. The `nm -D`
+  export list equals the stub's (both have `engine_set_proxy_mode`, it
+  is untagged). The field-test sentinel is absent.
+- Android: the arm64 engine size before and after the `mixed`
+  registration, recorded in §1.1.
+- `GOOS=windows CGO_ENABLED=0 go vet -tags singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest ./engine/ ./desync/`
   (pure Go. The cgo self-dir helper and the c-shared ABI are review-only
-  until P2.)
+  until P2.) **This does not load today**, run in review on 2026-12-16:
+  `core/go.mod` replaces `modernc.org/libc` with
+  `third_party/modernc-libc` (the Android seccomp patch), and that copy
+  left out every Windows file (`DAAL-PATCH.md`: "Building `core` for one
+  of those fails at compile time"). `engine` → `routestore` →
+  `modernc.org/sqlite` → `libc/errno`, `pthread`, `stdio`, … have no
+  Windows files. So the Windows engine cannot be built at all until the
+  upstream v1.22.4 `*_windows_amd64.go` and `*_windows.go` files (in the
+  module cache, unmodified: the patch is Linux-only) are copied back
+  into the copy and `DAAL-PATCH.md` says so. That copy is a P1 task,
+  because the vet is how P1 keeps Windows code honest.
+  `tools/check-android-syscalls.sh` is unaffected (it lists Android
+  arches only).
 
 Rust (`cargo test -p daal-desktop-core`), with a fake `Runner` and a
 temp state dir:
 
-9. GNOME: save → apply → read back → restore round trip, with the exact
-   argv; `ignore-hosts` holds the §3.3 list; SOCKS untouched.
-10. KDE (+gnome on Plasma): the same, plus the `dbus-send` reparse.
+9. GNOME: save → apply → read back → restore → read back round trip,
+   with the exact argv and `GSETTINGS_BACKEND=dconf` on every call;
+   `ignore-hosts` holds the §3.3 list; `.socks`/`.ftp` hosts cleared
+   while on and restored after.
+10. Restore whose readback still shows our address keeps the marker and
+    the login entry. Panic wipe order: restore, login entry removed,
+    then the wipe; a failing restore writes "direct" and the wipe goes
+    on. A second owner that cannot take `sysproxy.lock` writes nothing;
+    `--restore-proxy` with the lock held does nothing.
 11. The marker is written before the first write (the fake fails the
     first write: the marker is there, and restore brings it back).
 12. Crash recovery: marker plus settings still ours → restored; marker
@@ -584,18 +746,24 @@ temp state dir:
 16. Windows pure logic, compiled on Linux: the bypass string, the flags
     mask, the saved-state serde. The FFI is review-only.
 17. Watcher state machine as a pure function: (intent, engine state,
-    ticks) → set | hold | restore.
-18. The autostart entry is written with the marker and removed with it.
+    ticks) → set | hold | restore. Intent off while a connect is still
+    blocking: the connect's return never applies anything.
+18. The autostart entry is written with the marker and removed with it;
+    its `Exec` line, run by `sh` with the binary missing, resets the
+    fake's mode only while the host/port are still ours.
+18a. On Android (`cfg(mobile)`) `disconnect` makes the same engine calls
+    as before, and nothing else (a build check: the sysproxy module is
+    not compiled).
 19. `download_dir` fallback never returns `"."`.
 
 ### 6.2 worldbox: the real engine in proxy mode
 
 - `labclient --proxy` (P1): no TUN, no uid routing. It calls
   `abi.SetProxyMode` then `connect <family>` or `auto` (the existing
-  verbs), and emits `proxy_listen`. The rig's `ENGINE_TAGS` gain
-  `daal_proxy` (so the rig engine is the desktop engine, and TUN worlds
-  are unaffected). `driver/isolation_test.go` still holds:
-  nothing lab-only enters `core/`.
+  verbs), and emits `proxy_listen`. The rig's `ENGINE_TAGS` do not
+  change (every `singbox` build has the proxy inbound, §1.1).
+  `driver/isolation_test.go` still holds: nothing lab-only enters
+  `core/`.
 - `wb probe --via-proxy http://127.0.0.1:P | socks5h://127.0.0.1:P`,
   run in the client namespace (loopback is per-netns): the TCP round
   trip, `whoami` (the target must see the **relay's** address), and a
@@ -607,11 +775,12 @@ temp state dir:
   - `ispdns` saw **zero** queries for the probe names (no local DNS
     leak);
   - origin-form gets `400`; a loopback target is rejected;
-  - **loop check:** `wb-client` is started with
-    `http_proxy`, `https_proxy` and `all_proxy` set to its own
-    `127.0.0.1:P`. naive must still connect, and the proxy inbound must
-    see no connection from the engine's own dials (Cronet or Go honouring
-    env proxy would show up here);
+  - **loop check:** the op picks `P` and starts `wb-client --proxy-port P`
+    with `http_proxy`, `https_proxy` and `all_proxy` already set to
+    `127.0.0.1:P` in its environment (Cronet and Go read it once, at
+    start). naive must still connect, and the proxy inbound must see no
+    connection from the engine's own dials (Cronet or Go honouring env
+    proxy would show up here);
   - disconnect frees the port.
 - New op **`proxy-auto`** (in `full`, and in quick if under 60 s): proxy
   mode plus `auto`:
@@ -628,19 +797,25 @@ temp state dir:
 Run `npm run dev` against a staged engine and a rig relay reachable from
 the host (or a real relay, with the owner's go-ahead). In a GNOME
 session: Connect → `gsettings get org.gnome.system.proxy mode` is
-`manual`; Firefox and Chromium load through the relay (check the
-address the site sees); a `.ir` name goes direct. Disconnect → the
-previous values are back. Then `kill -9` the app → start it → restored;
-`kill -9` and log out/in → the autostart entry restored it.
+`manual`; Firefox (Ubuntu's snap, which reads the setting through its
+own confinement) and Chromium load through the relay (check the address
+the site sees); a `.ir` name goes direct. Disconnect → the previous
+values are back. Then `kill -9` the app → start it → restored; `kill -9`
+and log out/in → the autostart entry restored it. `journalctl --user`
+holds no site name from the session.
 
 ## 7. Out of scope
 
 - **TUN / full-device mode** on desktop (helper, WinTUN, routes) is
   later and opt-in. `tun_helper.rs` stays dormant.
 - **P2:** Windows build pipeline (mingw/zig `c-shared`, `libcronet.dll`
-  staging, signing) and installer, plus the Windows hand test (WinINet
-  apply/restore, RunOnce, firewall prompt on loopback bind, excluded
-  port ranges, Cronet and WinINet: Q3).
+  staging, signing) and installer (its uninstaller runs
+  `--restore-proxy`), plus the Windows hand test (WinINet apply/restore,
+  RunOnce, logoff and shutdown while connected, PPPoE/RAS entries,
+  rebind of `P` after a move, excluded port ranges, Cronet and WinINet:
+  Q3).
+- **KDE Plasma backend** (§3.1): P1 shows the address to set by hand.
+- **The relay-side private-range filter** (§2.7): its own spec.
 - **P3:** tray icon, close-to-tray, file association for `.sbp`/`.sbpx`.
 - **P4:** the host network-change loop (`engine_network_changed` from
   NetworkManager or Windows NLM). Until then desktop network memory is
@@ -658,16 +833,23 @@ previous values are back. Then `kill -9` the app → start it → restored;
 2. **Hold vs. release** while the engine is trying (§4.3 holds). Is a
    few seconds of "nothing loads" acceptable to the family, or should
    the proxy be released at once whenever nothing carries?
-3. **Does Cronet read the system proxy?** The env path is tested in
-   §6.2. GNOME gsettings is checked by hand in §6.3. WinINet can only be
-   checked in P2 on Windows. If it does, naive needs
-   `cronet` proxy config forced to direct (an engine param), not a
-   bypass entry.
+3. **Does Cronet read the system proxy?** cronet-go's naive client sets
+   a Go dialer (`engine.SetDialer`) and no proxy option, so Cronet's
+   own proxy service decides. The env path is tested in §6.2. GNOME
+   gsettings is checked by hand in §6.3. WinINet can only be checked in
+   P2 on Windows, and it must be **before** a Windows build reaches the
+   family: if Cronet reads WinINet, naive dials its relay through
+   `127.0.0.1:P`, a loop. The fix then is a forced-direct proxy config
+   in the engine params, not a bypass entry.
 4. **Multi-user Linux PCs:** another local account can use the
-   unauthenticated port while Daal is on. Accept, or offer an
-   authenticated "advanced" SOCKS port for hand setup only?
+   unauthenticated port while Daal is on. sing-box can close this on
+   Linux: `route.find_process: true` plus a reject rule on
+   `daal-proxy-in` for `user_id` not equal to our uid (`invert`). The
+   cost is a netlink lookup per connection, and a failed lookup rejects
+   the connection (browsing breaks rather than leaks). Take it in P1,
+   or accept the risk for a family PC with one account?
 5. **Firefox** set to "No proxy" or its own manual proxy ignores us.
    Detect and say so, or leave it to Details?
-6. **Port 20000-39999** on Windows can fall in Hyper-V excluded ranges.
+6. **Port 20000-32767** on Windows can fall in Hyper-V excluded ranges.
    The fallback handles it. Should P2 read
    `netsh int ipv4 show excludedportrange` once and draw outside it?
