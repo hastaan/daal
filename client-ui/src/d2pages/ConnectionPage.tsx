@@ -607,9 +607,11 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     const proxyAddr = proxyAddress(conn, isAndroid());
     const copyProxyAddress = () => {
         if (!proxyAddr) return;
+        // A failed copy says so: the person would otherwise paste stale
+        // clipboard text into a browser's proxy field.
         void writeClipboardText(proxyAddr).then(
             () => toast.show('good', t('ui.copied')),
-            () => {},
+            () => toast.show('bad', t('pub.links.copy_failed')),
         );
     };
     const details =

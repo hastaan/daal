@@ -22,9 +22,11 @@ let android = false;
 let vpnOpens = true;
 const opened: string[] = [];
 const copied: string[] = [];
+let copyFails = false;
 vi.mock('../lib/clipboard', async (orig) => ({
     ...(await orig<typeof import('../lib/clipboard')>()),
     writeClipboardText: async (s: string) => {
+        if (copyFails) throw new Error('refused');
         copied.push(s);
     },
 }));
@@ -325,6 +327,23 @@ describe('desktop proxy mode', () => {
         expect(copied).toEqual(['127.0.0.1:23456']);
         // The main line is unchanged.
         expect(byAttr(body, 'data-testid', 'home-headline')?.textContent).toBe(t('conn.headline_connected'));
+    });
+
+    it('a Copy the webview refuses says so', async () => {
+        copied.length = 0;
+        copyFails = true;
+        try {
+            const e = home();
+            e.set({ state: 'connected', activeRoute: ROUTES[0], proxy: { ...PROXY, system: 'not_set', code: 'no_backend' } });
+            const body = await mount();
+            await rig.click(btn(body, 'proxy-copy'));
+            await rig.settle();
+            const toast = byAttr(body, 'data-toast', 'bad');
+            expect(toast?.textContent).toContain(t('pub.links.copy_failed'));
+            expect(copied).toEqual([]);
+        } finally {
+            copyFails = false;
+        }
     });
 
     it('set: no notice; the address and the line are in Details', async () => {
