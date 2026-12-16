@@ -761,11 +761,11 @@ impl Owner {
         }
     }
 
-    /// Quit, a signal, a panic: put the setting back without waiting.
-    /// A panic may come while the mutex is held (by the panicking thread
-    /// itself): then nothing is done here, and the marker check at the
-    /// next start restores.
-    pub fn restore_on_exit(&self) {
+    /// A panic: put the setting back without waiting (quit and signals
+    /// take the disconnect path, which waits). The panic may come while
+    /// the mutex is held, by the panicking thread itself: then nothing is
+    /// done here, and the marker check at the next start restores.
+    pub fn restore_on_panic(&self) {
         let mut st = match self.st.try_lock() {
             Ok(g) => g,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),

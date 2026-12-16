@@ -14,6 +14,9 @@ pub struct AppState {
     pub heartbeat: Arc<HeartbeatSupervisor>,
     /// Per-process state directory; passed to engine_init.
     pub state_dir: PathBuf,
+    /// Desktop: the one writer of the OS system proxy (proxy mode).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub sysproxy: Arc<crate::sysproxy::Owner>,
 }
 
 impl AppState {
@@ -21,6 +24,10 @@ impl AppState {
         Self {
             engine,
             heartbeat: Arc::new(HeartbeatSupervisor::new()),
+            // The process's owner: made before the engine was loaded
+            // (the shell's start calls sysproxy::global first), or here.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            sysproxy: crate::sysproxy::global(&state_dir),
             state_dir,
         }
     }

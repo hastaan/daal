@@ -170,21 +170,36 @@ pub struct ConnectRequest {
 /// Connect: tell the engine which route to activate, then turn on
 /// tunnelled refresh if this build can provide it.
 ///
-/// The route → outbound translation for the SIDECAR still does not
-/// exist; the sidecar is legacy topology that `deliver_tun_fd` replaces
-/// on builds carrying `-tags singbox`. So refresh is pointed at the
-/// engine's OWN in-process loopback inlet (core/engine/inlet.go), the
-/// same mechanism Android uses, and never at the sidecar — which routes
-/// `final: direct`.
+/// Refresh is pointed at the engine's OWN in-process loopback inlet
+/// (core/engine/inlet.go), the same mechanism Android uses.
 ///
 /// Best-effort by design: `set_tunnel_refresh` returns an error when no
 /// inlet is live (a build whose driver does not host sing-box
 /// in-process, or a race with instance start). That failure leaves
 /// refresh FAIL-CLOSED while the route is up, which is the safe
 /// direction. Never substitute a direct dialer here.
+///
+/// Desktop (proxy mode, specs/desktop-proxy-mode-v1.md §4.1): proxy mode
+/// is turned on first (an engine that cannot is refused like the stub,
+/// `result=no_data_plane`), and the person's intent is handed to the
+/// system-proxy owner. This call never writes the system proxy: the
+/// owner's watcher does, once the route carries, so a connect that
+/// returns after a disconnect cannot leave the PC pointing at a closed
+/// port.
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn connect(state: &AppState, req: ConnectRequest) -> Result<()> {
     state.engine.set_route(&req.route_id)?;
     let _ = state.engine.set_tunnel_refresh(true);
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn connect(state: &AppState, req: ConnectRequest) -> Result<()> {
+    let l = ensure_proxy_mode(state)?;
+    state.sysproxy.set_intent_on(l);
+    state.engine.set_route(&req.route_id)?;
+    let _ = state.engine.set_tunnel_refresh(true);
+    state.sysproxy.poke();
     Ok(())
 }
 
@@ -200,7 +215,25 @@ pub fn connect(state: &AppState, req: ConnectRequest) -> Result<()> {
 /// An engine library that predates the call is an error the caller can
 /// tell apart ([`DesktopError::EngineSymbol`] naming the symbol): the
 /// page then offers the list of routes instead.
+///
+/// Desktop: proxy mode first, as in [`connect`]; an engine without it
+/// answers `{"connected":false,"verdict":"no_data_plane"}`.
 pub fn connect_auto(state: &AppState) -> Result<String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if !state.engine.has_connect_auto() {
+            return Err(crate::DesktopError::EngineSymbol(
+                "engine_connect_auto: not in this engine library".into(),
+            ));
+        }
+        match ensure_proxy_mode(state) {
+            Ok(l) => state.sysproxy.set_intent_on(l),
+            Err(e) if is_no_data_plane(&e) => {
+                return Ok(serde_json::json!({"connected": false, "verdict": "no_data_plane"}).to_string());
+            }
+            Err(e) => return Err(e),
+        }
+    }
     let Some(body) = state.engine.connect_auto()? else {
         return Err(crate::DesktopError::EngineSymbol(
             "engine_connect_auto: not in this engine library".into(),
@@ -208,6 +241,8 @@ pub fn connect_auto(state: &AppState) -> Result<String> {
     };
     if auto_connected(&body) {
         let _ = state.engine.set_tunnel_refresh(true);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        state.sysproxy.poke();
     }
     Ok(body)
 }
@@ -221,12 +256,171 @@ fn auto_connected(body: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn disconnect(state: &AppState) -> Result<()> {
     // Retract the dialer BEFORE the route goes away, so no refresh can
     // be handed an inlet whose listener is already gone.
     let _ = state.engine.set_tunnel_refresh(false);
     state.engine.clear_route()?;
     Ok(())
+}
+
+/// Desktop: the system proxy is put back FIRST (under the owner's
+/// mutex), so a browser is never pointed at a closed port; then the
+/// route goes, and proxy mode is turned off so a later connect cannot
+/// inherit a stale mode (§4.1). Also the quit and signal path.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn disconnect(state: &AppState) -> Result<()> {
+    state.sysproxy.set_intent_off();
+    let _ = state.engine.set_tunnel_refresh(false);
+    let r = state.engine.clear_route();
+    match state.engine.set_proxy_mode(r#"{"enabled":false}"#) {
+        Ok(Some(body)) => {
+            let res = proxy_answer_result(&body);
+            if res != "ok" {
+                log::info!("disconnect: proxy mode stays on: result={res}");
+            }
+        }
+        Ok(None) | Err(_) => {}
+    }
+    r
+}
+
+// ---- proxy mode (desktop) ---------------------------------------------
+
+/// The refusal the page knows for "this engine cannot carry here".
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn no_data_plane() -> DesktopError {
+    DesktopError::EngineFailed { code: -1, detail: "result=no_data_plane".into() }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn is_no_data_plane(e: &DesktopError) -> bool {
+    matches!(e, DesktopError::EngineFailed { detail, .. } if detail == "result=no_data_plane")
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn proxy_answer_result(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("result").and_then(|r| r.as_str()).map(String::from))
+        .unwrap_or_else(|| "unreadable".into())
+}
+
+/// Read `engine_set_proxy_mode`'s answer to an "on" request: the address
+/// and whether the engine moved the port. `None` = the library has no
+/// such call. `no_proxy_mode` (the stub, a build without the proxy
+/// inbound) is refused like the stub; other refusals by their code.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn read_proxy_on(body: Option<&str>) -> Result<(crate::sysproxy::Listen, bool)> {
+    let Some(body) = body else { return Err(no_data_plane()) };
+    let v: serde_json::Value = serde_json::from_str(body)?;
+    let result = v.get("result").and_then(|r| r.as_str()).unwrap_or("");
+    match result {
+        "ok" => {}
+        "no_proxy_mode" => return Err(no_data_plane()),
+        other => {
+            return Err(DesktopError::EngineFailed { code: -1, detail: format!("result={other}") });
+        }
+    }
+    let listen = v.get("listen").and_then(|l| l.as_str()).unwrap_or("");
+    let l = crate::sysproxy::Listen::parse(listen)
+        .ok_or_else(|| DesktopError::EngineFailed { code: -1, detail: "result=bad_listen".into() })?;
+    let moved = v.get("port_moved").and_then(|m| m.as_bool()).unwrap_or(false);
+    Ok((l, moved))
+}
+
+/// Turn proxy mode on with this install's port (drawn by the engine the
+/// first time, kept in `<state_dir>/desktop-proxy.json`). Idempotent: a
+/// connect while connected is a route switch, and the same request then
+/// changes nothing.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn ensure_proxy_mode(state: &AppState) -> Result<crate::sysproxy::Listen> {
+    use crate::sysproxy::marker;
+    let saved = marker::read_port(&state.state_dir);
+    let req = serde_json::json!({ "enabled": true, "port": saved.unwrap_or(0) }).to_string();
+    let body = state.engine.set_proxy_mode(&req)?;
+    let (l, moved) = read_proxy_on(body.as_deref())?;
+    if moved || saved != Some(l.port) {
+        if marker::write_port(&state.state_dir, l.port).is_err() {
+            log::warn!("proxy mode: the port was not stored");
+        } else if moved {
+            log::info!("proxy mode: the stored port was taken; a new one is stored");
+        }
+    }
+    Ok(l)
+}
+
+/// `proxy_status` (§4.4): `{mode:"proxy", capable, listen,
+/// system:"set"|"not_set"|"held"|"off", backend:"gnome"|"windows"|"none",
+/// code?}`. Reads the engine's `proxy_mode` block and the owner.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn proxy_status(state: &AppState) -> Result<String> {
+    let diag: serde_json::Value = state
+        .engine
+        .export_diagnostics()
+        .ok()
+        .and_then(|b| serde_json::from_str(&b).ok())
+        .unwrap_or(serde_json::Value::Null);
+    Ok(proxy_status_json(diag.get("proxy_mode"), &state.sysproxy.status()).to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn proxy_status_json(pm: Option<&serde_json::Value>, o: &crate::sysproxy::OwnerStatus) -> serde_json::Value {
+    let capable = pm.and_then(|p| p.get("capable")).and_then(|c| c.as_bool()).unwrap_or(false);
+    let listen = pm
+        .and_then(|p| p.get("listen"))
+        .and_then(|l| l.as_str())
+        .filter(|l| crate::sysproxy::Listen::parse(l).is_some())
+        .unwrap_or("");
+    let mut v = serde_json::json!({
+        "mode": "proxy",
+        "capable": capable,
+        "listen": listen,
+        "system": o.system.as_str(),
+        "backend": o.backend.map(|b| b.as_str()).unwrap_or("none"),
+    });
+    if let Some(c) = o.code {
+        v["code"] = serde_json::Value::String(c.as_str().into());
+    }
+    v
+}
+
+/// The desktop's block in an exported report: what the system proxy is,
+/// never a saved value.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn desktop_proxy_block(o: &crate::sysproxy::OwnerStatus) -> serde_json::Value {
+    serde_json::json!({
+        "backend": o.backend.map(|b| b.as_str()).unwrap_or("none"),
+        "system": o.system.as_str(),
+        "code": o.code.map(|c| c.as_str()),
+        "recovered_at_start": o.recovered_at_start,
+    })
+}
+
+/// The watcher (§4.3): every 2 s, or when a connect pokes it, read what
+/// the engine does and let the owner set, hold or restore.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn start_proxy_watcher(state: &AppState) {
+    let engine = state.engine.clone();
+    crate::sysproxy::spawn_watcher(state.sysproxy.clone(), move || {
+        engine
+            .export_diagnostics()
+            .ok()
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+            .map(|v| crate::sysproxy::engine_view(&v))
+            .unwrap_or(crate::sysproxy::EngineView::Idle)
+    });
+}
+
+/// The panic wipe's first step on desktop (§3.4): the system proxy put
+/// back (or "direct"), the login entry removed, the connection stopped.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn sysproxy_for_wipe(state: &AppState) {
+    let r = state.sysproxy.restore_for_wipe();
+    log::info!("panic_wipe: system proxy: {r:?}");
+    let _ = state.engine.set_tunnel_refresh(false);
+    let _ = state.engine.clear_route();
 }
 
 pub fn diagnostics_explain(state: &AppState) -> Result<String> {
@@ -252,7 +446,15 @@ pub fn panic_wipe(state: &AppState) -> Result<()> {
 }
 
 pub fn export_diagnostics(state: &AppState) -> Result<String> {
-    state.engine.export_diagnostics()
+    let body = state.engine.export_diagnostics()?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Ok(serde_json::Value::Object(mut m)) = serde_json::from_str::<serde_json::Value>(&body) {
+            m.insert("desktop_proxy".into(), desktop_proxy_block(&state.sysproxy.status()));
+            return Ok(serde_json::Value::Object(m).to_string());
+        }
+    }
+    Ok(body)
 }
 
 /// Phase 2B: set the V2.2 budget mode dial. Mode is one of
@@ -626,5 +828,62 @@ mod fieldtest_missing_tests {
             assert!(e.contains(call), "{e}");
             assert!(e.contains("not in this engine library"), "{e}");
         }
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod proxy_mode_tests {
+    use super::*;
+    use crate::sysproxy::{BackendKind, Code, Listen, OwnerStatus, System};
+
+    #[test]
+    fn an_on_answer_gives_the_address() {
+        let (l, moved) = read_proxy_on(Some(
+            r#"{"result":"ok","capable":true,"enabled":true,"listen":"127.0.0.1:23456","port_moved":true}"#,
+        ))
+        .unwrap();
+        assert_eq!(l, Listen { port: 23456 });
+        assert!(moved);
+    }
+
+    #[test]
+    fn no_proxy_mode_and_a_missing_call_are_refused_like_the_stub() {
+        for body in [None, Some(r#"{"result":"no_proxy_mode","capable":false,"enabled":false,"listen":""}"#)] {
+            let e = read_proxy_on(body).unwrap_err();
+            assert!(is_no_data_plane(&e), "{e}");
+            assert!(e.to_string().contains("result=no_data_plane"), "{e}");
+        }
+        let e = read_proxy_on(Some(r#"{"result":"busy","capable":true}"#)).unwrap_err();
+        assert!(!is_no_data_plane(&e));
+        assert!(e.to_string().contains("result=busy"), "{e}");
+        // An address that is not loopback is never used.
+        let e = read_proxy_on(Some(r#"{"result":"ok","listen":"0.0.0.0:23456"}"#)).unwrap_err();
+        assert!(e.to_string().contains("bad_listen"), "{e}");
+    }
+
+    #[test]
+    fn status_shape() {
+        let o = OwnerStatus {
+            system: System::NotSet,
+            backend: Some(BackendKind::Gnome),
+            code: Some(Code::ReadbackMismatch),
+            recovered_at_start: true,
+        };
+        let pm: serde_json::Value =
+            serde_json::from_str(r#"{"capable":true,"enabled":true,"listen":"127.0.0.1:23456"}"#).unwrap();
+        let v = proxy_status_json(Some(&pm), &o);
+        assert_eq!(
+            v,
+            serde_json::json!({"mode":"proxy","capable":true,"listen":"127.0.0.1:23456",
+                "system":"not_set","backend":"gnome","code":"readback_mismatch"})
+        );
+        let off = OwnerStatus { system: System::Off, backend: None, code: None, recovered_at_start: false };
+        let v = proxy_status_json(None, &off);
+        assert_eq!(v, serde_json::json!({"mode":"proxy","capable":false,"listen":"","system":"off","backend":"none"}));
+        let d = desktop_proxy_block(&o);
+        assert_eq!(
+            d,
+            serde_json::json!({"backend":"gnome","system":"not_set","code":"readback_mismatch","recovered_at_start":true})
+        );
     }
 }

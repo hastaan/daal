@@ -528,10 +528,10 @@ fn exit_restore_skips_a_held_mutex() {
     o.tick(EngineView::Carrying);
     {
         let _held = o.st.lock().unwrap();
-        o.restore_on_exit(); // would deadlock if it waited
+        o.restore_on_panic(); // would deadlock if it waited
     }
     assert!(marker::exists(&r.paths.state_dir), "left for the start check");
-    o.restore_on_exit();
+    o.restore_on_panic();
     assert!(!marker::exists(&r.paths.state_dir));
 }
 
