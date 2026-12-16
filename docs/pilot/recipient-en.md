@@ -141,7 +141,11 @@ The address is not a password. Nobody can connect in your place with it.
    a few words. ‹relay name› is the name ‹name› gave the server, and
    ‹name› wrote the same words in the chat. If the words are the same,
    choose "Yes, I know them". If not, choose "No" and tell ‹name›.
-4. Choose "Connect". The first time, Android asks for permission to set
+4. If another VPN app (Psiphon, for example) is on, turn it off. If it is
+   set to "Always-on VPN", switch that off too, or Android will not let
+   Daal connect. On Samsung: phone Settings → Connections → More
+   connection settings → VPN → the gear next to that app.
+5. Choose "Connect". The first time, Android asks for permission to set
    up a VPN. Accept. When Daal says "Connected", you are done.
 
 ## The battery setting (important)
@@ -226,6 +230,7 @@ from this phone".)
 | The file opens only on that phone | `specs/sbpx-envelope-v1.md`; `network.badge.sealed` |
 | "Add my file", "Choose a file", "Paste text", "I was sent a code" | `auto.add_file`, `add.choose.file`, `add.choose.paste`, `add.choose.code` |
 | "Is this file from {name}?", "Yes, I know them", "No" | `trust.title`, `trust.trust`, `trust.cancel` |
+| Another app's "Always-on VPN" keeps Daal from connecting | field finding 2026-12-15 (Psiphon set always on; Android's permission screen closed unseen); `docs/phone-checklist.md`, Field test, "Found in the field 2026-12-15"; Daal then says so: `vpn.consent.other_vpn` |
 | Daal asks once to run in the background, and cannot change "Never sleeping apps" itself | `home.always_on.battery`, `home.battery.allow`; `client-ui/src/lib/alwaysOnNudge.ts` (asked once, not again after an answer) |
 | Daal tries several ways and then says what to do | `auto.verdict.*` strings |
 | "Check for a new address" is in the ⋯ of the "Files" page | `files.refresh.action`; `client-ui/src/d2pages/NetworkPage.tsx`, `moreItems`; `docs/phone-checklist.md` step 7 |
