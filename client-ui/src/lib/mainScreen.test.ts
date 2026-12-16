@@ -17,6 +17,7 @@ import type { AutoStatus, ConnState, ConnectionSummary, RouteDisplayRow } from '
 import { startConnect } from './autoConnect';
 import { failureDetailsShown, homeBadges, mainScreenView, retryTarget, runMainTap, usingName, type MainScreenInput } from './mainScreen';
 import type { Scenario } from '../harness/scenarios';
+import { handoffShown } from '../components/connection/HandoffCard';
 import legacyEn from '../i18n/en.json';
 import en from '../i18n/d2/d2-extra.en.json';
 import desktopEn from '../i18n/d2/desktop.en.json';
@@ -266,6 +267,32 @@ describe('the main screen: no dead ends', () => {
             connect: (w) => calls.push(w.kind === 'pinned' ? `connect:${w.routeId}` : 'auto'),
         });
         expect(calls).toEqual(['connect:r2']);
+    });
+
+    // Field finding 2026-12-15: another VPN app set to always on closed
+    // Android's permission screen unseen; Home said only "Daal could not
+    // connect." Now the page's notice says why; under the headline there
+    // is nothing more, "Try again" stays on, and an older engine failure
+    // (with its "other apps" card) is not this tap's answer.
+    it("Android's VPN permission step refused the tap: its own failure, Try again on, no old verdict, no other apps", () => {
+        const resting = routes.map((r, i) => ({ ...r, inCooldown: true, cooldownUntilUnixMs: 1_000_000 + (i + 3) * 60_000 }));
+        const disconnected: ConnectionSummary = { state: 'disconnected', mode: 'normal', auto: auto({ state: 'failed', verdict: 'all_failed' }) };
+        for (const consent of ['blocked', 'denied'] as const) {
+            const v = view({ conn: disconnected, consent, routes: resting });
+            expect(v.failure).toMatchObject({ verdict: '', tried: [], consent, retryOff: false, restText: undefined });
+            expect(handoffShown(v.failure!.verdict)).toBe(false);
+            expect(v.headline).toBe("Couldn't connect");
+            expect(v.line).toBeUndefined();
+            expect(v.primary).toBe('try_again');
+            expect(v.tone).toBe('bad');
+        }
+        // Without it, the same summary shows the engine's failure.
+        expect(view({ conn: disconnected }).failure!.verdict).toBe('all_failed');
+        // Not while a connection is up or coming up, nor over the page's
+        // own optimistic state.
+        const up: ConnectionSummary = { state: 'connected', mode: 'normal' };
+        expect(view({ conn: up, consent: 'blocked' }).failure).toBeUndefined();
+        expect(view({ conn: disconnected, consent: 'blocked', optimistic: 'connecting' }).failure).toBeUndefined();
     });
 
     it('the ways are resting: the sentence of the pass that tried stays, with the wait, and Try again is off', () => {

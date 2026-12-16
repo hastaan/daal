@@ -277,6 +277,14 @@ function listBlocks(b: Record<string, unknown>, key: string, head: (o: Record<st
     return out;
 }
 
+/** A life entry's heading: when and what kind, and for a `vpn` entry
+ *  its step, so the VPN permission step (consent_blocked: another app's
+ *  Always-on VPN, field finding 2026-12-15) reads at a glance. */
+function lifeHead(o: Record<string, unknown>, p: string): string {
+    const head = `${s(o, 'at', p)} ${s(o, 'kind', p)}`;
+    return o.kind === 'vpn' && typeof o.what === 'string' ? `${head} ${s(o, 'what', p)}` : head;
+}
+
 /** Read a field-test bundle (or a v2 network test report on its own),
  *  or null for anything else. */
 export function parseFieldTest(raw: string): FieldTestView | null {
@@ -327,7 +335,7 @@ export function parseFieldTest(raw: string): FieldTestView | null {
         {
             id: 'life',
             titleKey: 'pub.ft.view.life',
-            blocks: [...listBlocks(b, 'life', (o, p) => `${s(o, 'at', p)} ${s(o, 'kind', p)}`), ...lifeExtra],
+            blocks: [...listBlocks(b, 'life', lifeHead), ...lifeExtra],
         },
         {
             id: 'ladder',

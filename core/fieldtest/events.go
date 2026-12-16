@@ -29,7 +29,7 @@ type Event struct {
 	Kind string
 	// Life is set for process_start, vpn, watchdog and power.
 	Life *ftr.Life
-	// Device is set for process_start.
+	// Device is set for process_start (and is all a resent one carries).
 	Device *ftr.Device
 	// Net is set for net (At, Src, NetRef, PublicIP, Colo, Loc are the
 	// recorder's).
@@ -111,6 +111,19 @@ func (o *evObj) optBool(k string, required bool) *bool {
 	var b bool
 	if json.Unmarshal(v, &b) != nil {
 		o.err = true
+		return nil
+	}
+	return &b
+}
+
+// presentBool reads an optional member that is never null: nil when
+// absent, an error when null or not a bool.
+func (o *evObj) presentBool(k string) *bool {
+	if _, has := o.m[k]; !has {
+		return nil
+	}
+	b := o.boolean(k)
+	if o.err {
 		return nil
 	}
 	return &b
@@ -246,11 +259,26 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		ps.Maker = o.label("maker", 24)
 		ps.Model = o.label("model", 40)
 		ps.LowRAM = o.optBool("low_ram", false)
+		// `resent`: optional, never null. The same process's event sent
+		// again because test mode came on after it started (field finding
+		// 2026-12-15: an empty device block): its device facts only.
+		resent := false
+		if _, has := o.m["resent"]; has {
+			if b := o.optBool("resent", true); b != nil {
+				resent = *b
+			} else {
+				o.err = true
+			}
+		}
 		if !o.done() {
 			return Event{}, ErrEvent
 		}
-		ev.Life = &ftr.Life{At: at, Kind: ev.Kind, ProcessStart: ps}
 		ev.Device = &ftr.Device{Platform: "android", SDK: ps.SDK, Release: ps.Release, Maker: ps.Maker, Model: ps.Model, LowRAM: ps.LowRAM}
+		if resent {
+			// The process did not start now: no Life entry, no restart.
+			return ev, nil
+		}
+		ev.Life = &ftr.Life{At: at, Kind: ev.Kind, ProcessStart: ps}
 		ev.Restart = !restartQuiet[ex.Reason] || (ps.VPNWanted && !ps.VPNRunning)
 	case ftr.LifeKindVPN:
 		v := &ftr.LifeVPN{}
@@ -259,6 +287,14 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		v.Origin = o.word("origin", ftr.VPNOrigins, false)
 		v.Why = o.word("why", nil, false)
 		v.Retry, _ = o.num("retry", 0, 1<<31-1, false)
+		// The plugin's VPN permission step only; absent elsewhere.
+		// Optional, never null (§11.3, as the desktop checker reads it).
+		if _, has := o.m["elapsed_ms"]; has {
+			if n, ok := o.num("elapsed_ms", 0, 1<<31-1, false); ok {
+				v.ElapsedMS = &n
+			}
+		}
+		v.OtherVPN = o.presentBool("other_vpn")
 		if !o.done() {
 			return Event{}, ErrEvent
 		}
@@ -295,6 +331,7 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		n.Roaming = o.optBool("roaming", false)
 		n.Captive = o.optBool("captive", false)
 		n.IPv6 = o.optBool("ipv6", false)
+		n.OtherVPN = o.presentBool("other_vpn")
 		n.SimMCCMNC = o.str("sim_mccmnc", false)
 		if !reEvMCCMNC.MatchString(n.SimMCCMNC) {
 			return Event{}, ErrEvent

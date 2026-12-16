@@ -26,6 +26,7 @@ import org.json.JSONObject
 import org.daal.desktop.vpn.DaalVpnService
 import org.daal.desktop.vpn.LastExit
 import org.daal.desktop.vpn.NetResend
+import org.daal.desktop.vpn.StartResend
 import org.daal.desktop.vpn.StartSequence
 import org.daal.desktop.vpn.StayOnStore
 
@@ -44,8 +45,11 @@ import org.daal.desktop.vpn.StayOnStore
  *
  *  - `process_start`: whenever the engine is a field-test build, on or
  *    off, once per process (the plugin's load, or the VPN service's
- *    engine start in a process no activity ran in);
- *  - `vpn`, `watchdog`, `power`, `net`: only while test mode is on (the
+ *    engine start in a process no activity ran in); and again, marked
+ *    `resent` (device facts only), each time test mode comes on after
+ *    that, with a `power` record (StartResend);
+ *  - `vpn` (the service's, and the plugin's VPN permission step),
+ *    `watchdog`, `power`, `net`: only while test mode is on (the
  *    engine's answer, cached for [STATUS_TTL_MS], asked again at every
  *    VPN start and every [STATUS_TTL_MS] while a field-test engine runs).
  *    `net` is sent again (for the network the VPN service watches) when
@@ -96,8 +100,7 @@ object FieldTestFacts {
   private var app: Context? = null
   private var status: Status? = null
   private var statusAt = 0L
-  private var processStartBody: String? = null
-  private var processStartSent = false
+  private val starts = StartResend()
   private val pending = ArrayDeque<Pending>()
   private var retryIdx = 0
   private var retry: ScheduledFuture<*>? = null
@@ -116,7 +119,10 @@ object FieldTestFacts {
    * `process_start` event; every call asks the engine's status afresh.
    */
   fun processStart(ctx: Context) = post(ctx) { c ->
-    if (processStartBody == null) processStartBody = processStartJson(c)
+    if (!starts.built) {
+      val body = processStartJson(c)
+      starts.built(body, try { JSONObject(body).put("resent", true).toString() } catch (_: Throwable) { null })
+    }
     status(force = true)
     settle(c)
     // Every engine start (the process's, or ensureEngine's at a VPN
@@ -144,6 +150,30 @@ object FieldTestFacts {
     val start = what == "start"
     send(c, json, force = start)
     if (start && status?.let { it.compiled && it.on } == true) deliver(powerJson(c))
+  }
+
+  /**
+   * The plugin's VPN permission step (DaalPlatformPlugin.vpnStart): [what]
+   * is consent_asked | consent_blocked | consent_denied | start_failed;
+   * [why] a code word (ConsentVerdict's, or the exception's class name,
+   * never its message); [elapsedMs] from asking to the answer (null:
+   * none); [otherVpn] whether another app's VPN is up (null: not known).
+   * No other app's name or address. The person asked to connect, so
+   * origin is `user`; the service's own `start` follows a granted one.
+   */
+  fun consent(ctx: Context, what: String, why: String, elapsedMs: Long?, otherVpn: Boolean?) = post(ctx) { c ->
+    val json = JSONObject().apply {
+      put("kind", "vpn")
+      put("what", what)
+      put("gen", 0)
+      put("origin", "user")
+      put("why", word(why))
+      put("retry", 0)
+      if (elapsedMs != null && elapsedMs >= 0) put("elapsed_ms", elapsedMs.coerceAtMost(Int.MAX_VALUE.toLong()))
+      if (otherVpn != null) put("other_vpn", otherVpn)
+    }.toString()
+    // Asking is a VPN start as far as the status goes (§11.3).
+    send(c, json, force = what == "consent_asked")
   }
 
   /**
@@ -248,9 +278,22 @@ object FieldTestFacts {
     }
     if (netSent.status(s.on)) {
       // Test mode came on in a running process: the new session has no
-      // phone facts. Not from here (a send asks the status itself).
+      // phone facts. Decided now (before a first process_start send that
+      // may follow in this same task, which covers it); sent not from
+      // here (a send asks the status itself).
+      val again = starts.turnedOn()
       try {
-        worker.execute { guarded { app?.let { sendNet(it, watched) } } }
+        worker.execute {
+          guarded {
+            app?.let { c ->
+              if (again != null) {
+                deliver(again)
+                deliver(powerJson(c))
+              }
+              sendNet(c, watched)
+            }
+          }
+        }
       } catch (_: Throwable) {}
     }
     if (poll == null) {
@@ -269,7 +312,7 @@ object FieldTestFacts {
   private fun stand() {
     notCompiled = true
     pending.clear()
-    processStartBody = null
+    starts.clear()
     retry?.cancel(false)
     netTask?.cancel(false)
     poll?.cancel(false)
@@ -306,18 +349,19 @@ object FieldTestFacts {
   private fun settle(c: Context) {
     val s = status(force = false)
     if (s == null) {
-      if (processStartBody != null && !processStartSent || pending.isNotEmpty()) scheduleRetry()
+      if (starts.due() != null || pending.isNotEmpty()) scheduleRetry()
       return
     }
     retry?.cancel(false)
     retry = null
     retryIdx = 0
     if (!s.compiled) return
-    val ps = processStartBody
-    if (ps != null && !processStartSent) {
-      if (deliver(ps) >= 0) {
-        processStartSent = true
-        processStartBody = null
+    val ps = starts.due()
+    if (ps != null) {
+      val rc = deliver(ps)
+      starts.answered(rc)
+      // 1 (ignored, test mode off): kept, and sent again when it comes on.
+      if (rc >= 0) {
         if (s.on) {
           deliver(powerJson(c))
           sendNet(c, watched, settled = false)
@@ -491,6 +535,8 @@ object FieldTestFacts {
       for (k in listOf("validated", "metered", "roaming", "captive")) o.put(k, JSONObject.NULL)
     }
     o.put("ipv6", if (link != null) globalIpv6(link) else JSONObject.NULL)
+    // Another app's VPN up beside (or instead of) Daal's: yes / no only.
+    OtherVpn.up(c)?.let { o.put("other_vpn", it) }
     val tm = telephony(c)
     o.put("sim_mccmnc", (try { tm?.simOperator } catch (_: Throwable) { null }).orEmpty().takeIf { mccMnc(it) } ?: "")
     o.put("sim_operator", label(try { tm?.simOperatorName } catch (_: Throwable) { null }, 32))

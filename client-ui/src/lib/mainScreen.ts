@@ -10,6 +10,7 @@
 // what it shows and `runMainTap` for what a tap does, and both are
 // driven end to end by lib/mainScreen.test.ts against the harness
 // contract.
+import type { VpnConsentRefusal } from './vpnConsent';
 import type {
     AutoStatus,
     AutoTried,
@@ -78,6 +79,9 @@ export interface MainScreenInput {
     intent: 'auto' | 'pinned' | null;
     /** An automatic connect whose call itself failed. */
     hostFailed: boolean;
+    /** The last connect from this page stopped at Android's VPN
+     *  permission step (lib/vpnConsent.ts): why, in its own line. */
+    consent?: VpnConsentRefusal;
     /** The stored pin, before it is checked against the route list. */
     pinnedRaw: string | null;
     /** The device's routes read strictly; `undefined` = not known. */
@@ -107,6 +111,10 @@ export interface FailurePanel {
     noRetry: boolean;
     wantsFile: boolean;
     wantsChooser: boolean;
+    /** Android's VPN permission step refused it: the page's notice says
+     *  why (and nothing points to other apps: the way out is the
+     *  phone's VPN settings). */
+    consent?: VpnConsentRefusal;
 }
 
 /** How the bird is drawn (spec C2): grey with nothing to connect with,
@@ -193,10 +201,18 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
     );
     const plan = mainTapPlan({ action, auto, pinnedRouteId: pinnedId, routes, holding });
 
+    // The last tap stopped at Android's VPN permission step: nothing
+    // reached the engine, so a failure the engine still shows is not
+    // this tap's answer. Only while nothing runs.
+    const consent =
+        !optimistic && input.consent && (polled === 'disconnected' || polled === 'error') ? input.consent : undefined;
     // An automatic connect that found no way that works, while that is
     // still the latest news. Not over the page's own optimistic state.
+    // (Verdict '' names no verdict: no "other apps" card under it.)
     const rawFailure: PassFailure | undefined = optimistic
         ? undefined
+        : consent
+        ? { verdict: '', tried: [] }
         : autoFailure(conn) ??
           (input.hostFailed && polled !== 'connected' ? { verdict: '', tried: [] } : undefined);
     let failure: FailurePanel | undefined;
@@ -209,11 +225,13 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
             verdict: shown.verdict,
             tried: shown.tried,
             actionText: autoVerdictActionText(t, locale, shown.verdict, routes, nowMs),
-            restText: shown.verdict === 'all_cooling_down' ? undefined : rest,
-            retryOff: !pinnedId && shown.retryOff,
+            restText: shown.verdict === 'all_cooling_down' || consent ? undefined : rest,
+            // Resting ways do not matter: the engine was never asked.
+            retryOff: !pinnedId && !consent && shown.retryOff,
             noRetry: !pinnedId && verdictWantsChooser(shown.verdict),
             wantsFile: verdictWantsFile(shown.verdict),
             wantsChooser: verdictWantsChooser(shown.verdict),
+            consent,
         };
     }
 
@@ -289,7 +307,9 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
             lineNoInternet = true;
         } else {
             headline = t('conn.headline_error');
-            line = failure.restText ?? failure.actionText;
+            // The VPN permission step: the notice above the bird is the
+            // one line that says why; nothing more under the headline.
+            line = failure.consent ? undefined : failure.restText ?? failure.actionText;
             // Never both: a file when there is nothing to connect with,
             // else choosing by hand when that is the way forward.
             link = failure.wantsFile || noRoutes ? 'add_new_file' : failure.wantsChooser ? 'choose' : undefined;

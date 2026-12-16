@@ -193,6 +193,9 @@ type Net struct {
 	PublicIP       string   `json:"public_ip"`
 	Colo           string   `json:"colo"`
 	Loc            string   `json:"loc"`
+	// OtherVPN: another app's VPN was up (host rows from a phone that
+	// says; yes or no, never its name). Absent when not said.
+	OtherVPN *bool `json:"other_vpn,omitempty"`
 }
 
 // Pass is one connect pass, recorded at its end.
@@ -356,13 +359,19 @@ type LifeProcessStart struct {
 	LowRAM     *bool  `json:"low_ram"`
 }
 
-// LifeVPN is a vpn event.
+// LifeVPN is a vpn event: the VPN service's steps, or the plugin's VPN
+// permission step (consent_*, start_failed), which alone carries
+// ElapsedMS (asking to answer) and OtherVPN (another app's VPN up; yes
+// or no, never its name). Both are absent from the wire when nil, so a
+// bundle from an older phone still parses.
 type LifeVPN struct {
-	What   string `json:"what"`
-	Gen    int    `json:"gen"`
-	Origin string `json:"origin"`
-	Why    string `json:"why"`
-	Retry  int    `json:"retry"`
+	What      string `json:"what"`
+	Gen       int    `json:"gen"`
+	Origin    string `json:"origin"`
+	Why       string `json:"why"`
+	Retry     int    `json:"retry"`
+	ElapsedMS *int   `json:"elapsed_ms,omitempty"`
+	OtherVPN  *bool  `json:"other_vpn,omitempty"`
 }
 
 // LifeWatchdog is a watchdog event.
@@ -518,7 +527,7 @@ func (l *Life) UnmarshalJSON(raw []byte) error {
 	default:
 		return bad
 	}
-	if !sameKeys(top, jsonFieldNames(dst)) {
+	if !sameKeys(top, jsonFieldNames(dst), optionalFieldNames(dst)) {
 		return bad
 	}
 	rest, err := json.Marshal(top)
@@ -534,8 +543,14 @@ func (l *Life) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// jsonFieldNames lists the JSON member names of a struct (pointer).
-func jsonFieldNames(v any) []string {
+// jsonFieldNames lists the members a kind must have (every field
+// without omitempty).
+func jsonFieldNames(v any) []string { return fieldNames(v, false) }
+
+// optionalFieldNames lists the members a kind may have (omitempty).
+func optionalFieldNames(v any) []string { return fieldNames(v, true) }
+
+func fieldNames(v any, optional bool) []string {
 	t := reflect.TypeOf(v)
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -543,24 +558,31 @@ func jsonFieldNames(v any) []string {
 	var out []string
 	for i := 0; i < t.NumField(); i++ {
 		tag := t.Field(i).Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name != "" && name != "-" {
+		name, opts, _ := strings.Cut(tag, ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		if strings.Contains(","+opts+",", ",omitempty,") == optional {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-func sameKeys(m map[string]json.RawMessage, names []string) bool {
-	if len(m) != len(names) {
-		return false
-	}
+// sameKeys: m has every one of names, and nothing beyond names and optional.
+func sameKeys(m map[string]json.RawMessage, names, optional []string) bool {
 	for _, n := range names {
 		if _, ok := m[n]; !ok {
 			return false
 		}
 	}
-	return true
+	extra := 0
+	for _, n := range optional {
+		if _, ok := m[n]; ok {
+			extra++
+		}
+	}
+	return len(m) == len(names)+extra
 }
 
 // jsonString decodes a JSON string member (never null or another type).

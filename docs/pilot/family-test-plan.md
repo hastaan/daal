@@ -70,7 +70,9 @@ pass at all, before everything else is built on them.
    was chosen first, so the file offers the test).
 3. The person runs "Network test" (Settings → Advanced) once on mobile
    data and, if they agree, once on home internet. Every VPN is off for
-   those minutes. They press "Send report" and send the file in the chat.
+   those minutes, and no other VPN app is set to "Always-on VPN" (Android's
+   VPN settings, the gear next to it): with one on, Daal cannot connect.
+   They press "Send report" and send the file in the chat.
 4. At most one connect: "Connect", wait for "Connected" or for the
    sentence that says why not, open one page, "Disconnect".
 5. The publisher opens the report ("Open a network test report") and
