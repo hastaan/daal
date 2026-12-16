@@ -32,8 +32,8 @@ func NewDefaultDriver() Driver {
 
 // HasRealDataPlane — see the twin in engine_default.go. TRUE here: this
 // build links the in-process sing-box driver, whose Start() refuses to
-// run without a TUN fd and returns a real error when the instance
-// cannot be brought up. The ABI's fail-closed guard in
+// run without a TUN fd (or proxy mode, proxymode.go) and returns a real
+// error when the instance cannot be brought up. The ABI's fail-closed guard in
 // core/abi/dataplane.go is therefore inert on singbox builds.
 const HasRealDataPlane = true
 
@@ -114,8 +114,9 @@ func defaultDNSBlock() map[string]any {
 
 // Start parses the engine-side config produced by BuildSingBoxConfig,
 // rewrites it into sing-box's option.Options, attaches a TUN inbound
-// from the file descriptor the Android VpnService handed to the ABI,
-// and boots a *box.Box. The route's "udp_gated" flag is honored by the
+// from the file descriptor the Android VpnService handed to the ABI —
+// or, in proxy mode (desktop, proxymode.go), a loopback proxy inbound
+// and no TUN — and boots a *box.Box. The route's "udp_gated" flag is honored by the
 // caller's path manager (engine doesn't activate the route unless the
 // UDP probe passed); when Start is reached the route is considered
 // activatable.
@@ -150,52 +151,22 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 		return fmt.Errorf("engine: parse config: %w", err)
 	}
 
+	// Proxy mode (proxymode.go; desktop only, the ABI decides): no TUN
+	// at all. The way in for app traffic is a loopback proxy inbound
+	// instead, and everything else below is the same.
+	proxyPort, proxyMode := CurrentProxyInbound()
+
 	// The fd itself is NOT written into the config — sing-box v1.13's
 	// TUN options have no file_descriptor field. It travels through
 	// androidPlatform.OpenInterface, which sing-tun consults because a
 	// PlatformInterface is present in the box context. We only refuse
 	// early here so the error names the actual contract violation.
-	if CurrentTunFD() < 0 {
+	if !proxyMode && CurrentTunFD() < 0 {
 		LogError("start: TUN fd not set before set_route")
 		return errors.New("engine: TUN fd not set; VpnService must call engine_set_tun_fd before engine_set_route")
 	}
 
-	// The TUN first (see tunInbound), then the config's own inbounds:
-	// only the refresh inlet's socks (BuildSingBoxConfig).
-	inbounds, _ := raw["inbounds"].([]any)
-	raw["inbounds"] = append([]any{tunInbound()}, inbounds...)
-
-	// route.udp_gated is daal's marker (BuildSingBoxConfig), not
-	// sing-box schema — the path manager already enforced the gate
-	// before this route reached Start, so strip it.
-	//
-	// We deliberately do NOT set auto_detect_interface. On Android that
-	// flag makes the dialer bind every upstream socket to an auto-
-	// detected underlying interface, which requires enumerating
-	// interfaces — impossible in the app sandbox (netlink RTM_GETLINK,
-	// /proc/net/*, and /sys/class/net are all SELinux-denied), so it
-	// fails every dial with "no available network interface". Instead
-	// the VpnService excludes our own package (addDisallowedApplication),
-	// so the engine's upstream sockets bypass the TUN at the routing
-	// layer and can dial normally without binding to an interface.
-	route, _ := raw["route"].(map[string]any)
-	if route == nil {
-		route = map[string]any{}
-	}
-	delete(route, "udp_gated")
-	raw["route"] = route
-
-	// DNS must resolve THROUGH the tunnel (detour=active) or the whole
-	// point is defeated (and, more immediately, name lookups fail so no
-	// connection starts). Use DNS-over-TCP (tcp://): the active outbound
-	// may be a TCP-only transport (naive is an HTTP proxy) that cannot
-	// carry UDP, so plain UDP DNS fails "UDP is not supported by
-	// outbound". TCP DNS works over every transport. Only add a default
-	// if the profile didn't bring its own dns block. Legacy server shape —
-	// still accepted in v1.13.
-	if _, ok := raw["dns"]; !ok {
-		raw["dns"] = defaultDNSBlock()
-	}
+	shapeStartConfig(raw, proxyPort, proxyMode)
 
 	merged, err := json.Marshal(raw)
 	if err != nil {
@@ -300,6 +271,81 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	s.Stub.publishLocked(Event{Type: "state", State: StateVerifying, Bucket: hourBucket(time.Now())})
 	s.Stub.mu.Unlock()
 	return nil
+}
+
+// shapeStartConfig turns the config BuildSingBoxConfig produced into
+// what Start hands sing-box: the way in for app traffic first, the
+// daal-only route marker stripped, the proxy-mode rules and log, and
+// the default dns block. A function of its own so the tests parse
+// exactly what Start runs (TestEveryMintedConfigParsesInEngineContext,
+// the proxy-mode tests).
+func shapeStartConfig(raw map[string]any, proxyPort int, proxyMode bool) {
+	// The way in first — the TUN (see tunInbound) or, in proxy mode,
+	// the loopback proxy (proxyInboundJSON) — then the config's own
+	// inbounds: only the refresh inlet's socks (BuildSingBoxConfig).
+	inbounds, _ := raw["inbounds"].([]any)
+	wayIn := tunInbound()
+	if proxyMode {
+		wayIn = proxyInboundJSON(proxyPort)
+	}
+	raw["inbounds"] = append([]any{wayIn}, inbounds...)
+
+	// route.udp_gated is daal's marker (BuildSingBoxConfig), not
+	// sing-box schema — the path manager already enforced the gate
+	// before this route reached Start, so strip it.
+	//
+	// We deliberately do NOT set auto_detect_interface. On Android that
+	// flag makes the dialer bind every upstream socket to an auto-
+	// detected underlying interface, which requires enumerating
+	// interfaces — impossible in the app sandbox (netlink RTM_GETLINK,
+	// /proc/net/*, and /sys/class/net are all SELinux-denied), so it
+	// fails every dial with "no available network interface". Instead
+	// the VpnService excludes our own package (addDisallowedApplication),
+	// so the engine's upstream sockets bypass the TUN at the routing
+	// layer and can dial normally without binding to an interface.
+	route, _ := raw["route"].(map[string]any)
+	if route == nil {
+		route = map[string]any{}
+	}
+	delete(route, "udp_gated")
+	if proxyMode {
+		// The two reject rules go before every other rule (proxymode.go,
+		// proxyRejectRules): private and loopback literals, and an empty
+		// host, through the proxy inbound only.
+		rules, _ := route["rules"].([]any)
+		route["rules"] = append(proxyRejectRules(), rules...)
+		// sing-box's own log off. It writes "open connection to
+		// <destination>" at error level, which passes the engine's
+		// `warn`; on a Linux desktop an app started from the menu has
+		// its stderr in the systemd journal, on disk, so every site
+		// that failed to load could be written there. Today that output
+		// already goes nowhere — box.New gives an instance whose context
+		// holds a PlatformInterface (ours, always) io.Discard as its
+		// default writer — but that is a sing-box detail one config
+		// member (`output`) or one upgrade away from changing, and in
+		// proxy mode the destinations are the person's browsing. So it
+		// is off outright. The engine's own log lines (an error class,
+		// never a value) are unaffected. DAAL_SINGBOX_LOG=1 sends it to
+		// stderr instead, for a developer (singBoxLogOff).
+		if singBoxLogOff() {
+			raw["log"] = map[string]any{"disabled": true}
+		} else {
+			raw["log"] = map[string]any{"level": "warn", "output": "stderr"}
+		}
+	}
+	raw["route"] = route
+
+	// DNS must resolve THROUGH the tunnel (detour=active) or the whole
+	// point is defeated (and, more immediately, name lookups fail so no
+	// connection starts). Use DNS-over-TCP (tcp://): the active outbound
+	// may be a TCP-only transport (naive is an HTTP proxy) that cannot
+	// carry UDP, so plain UDP DNS fails "UDP is not supported by
+	// outbound". TCP DNS works over every transport. Only add a default
+	// if the profile didn't bring its own dns block. Legacy server shape —
+	// still accepted in v1.13.
+	if _, ok := raw["dns"]; !ok {
+		raw["dns"] = defaultDNSBlock()
+	}
 }
 
 // errorClass is the Go type of the innermost error in err's chain: a
