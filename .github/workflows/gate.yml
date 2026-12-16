@@ -195,6 +195,9 @@ jobs:
             exit 1
           fi
           echo "desktop engine: $(echo "$d" | wc -l) engine_* exports, the same as the stub's"
+          # No Windows toolchain here: the Windows half of the engine gets
+          # its compiler pass from vet (pure Go, no cgo).
+          (cd core && GOOS=windows CGO_ENABLED=0 go vet -tags singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest ./engine/ ./desync/)
       # The release tools (REL-CLOBBER) and the landing page's download
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate

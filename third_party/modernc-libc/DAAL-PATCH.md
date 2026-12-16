@@ -56,9 +56,16 @@ code and on this copy).
 
 New: `daal_seccomp_linux.go` (`atFdcwd`, `utimensatAt`) and the test.
 
+Windows amd64 (`*_windows.go`, `*_windows_amd64.go`, in the root and the
+subpackages) is in the copy UNCHANGED from upstream: the desktop engine is
+built from `core` for Windows (specs/desktop-proxy-mode-v1.md), and
+`GOOS=windows go vet` in the gate is how its Windows code gets a compiler
+pass on a machine with no Windows toolchain. `dirent/` and `locale/` are
+not needed: nothing on Windows imports them.
+
 Left out of the copy: the files of the systems and architectures the
-`core` module is never built for (Windows, the BSDs, illumos, 386, ppc64le,
-riscv64, s390x, mips64le, loong64), the C sources under `musl/` (its
+`core` module is never built for (Windows on 386 and arm64, the BSDs,
+illumos, 386, ppc64le, riscv64, s390x, mips64le, loong64), the C sources under `musl/` (its
 `COPYRIGHT` is kept), the upstream tests and generators. Building `core` for one of those fails at
 compile time, not at run time.
 
