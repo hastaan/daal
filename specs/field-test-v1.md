@@ -470,7 +470,11 @@ without `record`):
 is the verdict the pass itself came to, the one the walk gives back if
 it finds nothing. Absent otherwise. The other optional members (since
 2026-12-16, the VPN permission step) are `life[].elapsed_ms` and
-`life[].other_vpn` on a `vpn` entry, and `networks[].other_vpn`. EV-8: origin `route` is a connect to a route picked by hand,
+`life[].other_vpn` on a `vpn` entry, and `networks[].other_vpn`. An older
+phone's bundle still parses; the other way does not: a Publisher built
+before 2026-12-16 refuses the whole bundle once it holds a `consent_*`
+entry or one of these members, so the Publisher phone is updated with
+the testers. EV-8: origin `route` is a connect to a route picked by hand,
 `engine_set_route`, recorded as a pass of one try (`why: picked`), plus
 a `switch_back` try when the engine went back to the route that was
 carrying; its verdict is `connected`, `cancelled`, `refused` or the

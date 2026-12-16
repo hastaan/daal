@@ -186,6 +186,8 @@ describe('the VPN permission step (field finding 2026-12-15)', () => {
     });
 
     it('the net record says another VPN was up, and the text keeps the rule', () => {
+        const nets = v.sections.find((x) => x.id === 'networks')!;
+        expect(nets.blocks[0].rows).toEqual(expect.arrayContaining([{ k: 'other_vpn', v: 'yes' }]));
         const text = fieldTestText(t, v, '');
         expect(text).toContain('other_vpn: yes');
         expect(text).toContain('elapsed_ms: 180');
