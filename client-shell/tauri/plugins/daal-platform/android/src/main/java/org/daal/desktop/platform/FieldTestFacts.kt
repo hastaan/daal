@@ -26,6 +26,7 @@ import org.json.JSONObject
 import org.daal.desktop.vpn.DaalVpnService
 import org.daal.desktop.vpn.LastExit
 import org.daal.desktop.vpn.NetResend
+import org.daal.desktop.vpn.StartResend
 import org.daal.desktop.vpn.StartSequence
 import org.daal.desktop.vpn.StayOnStore
 
@@ -44,7 +45,9 @@ import org.daal.desktop.vpn.StayOnStore
  *
  *  - `process_start`: whenever the engine is a field-test build, on or
  *    off, once per process (the plugin's load, or the VPN service's
- *    engine start in a process no activity ran in);
+ *    engine start in a process no activity ran in); and again, marked
+ *    `resent` (device facts only), each time test mode comes on after
+ *    that, with a `power` record (StartResend);
  *  - `vpn` (the service's, and the plugin's VPN permission step),
  *    `watchdog`, `power`, `net`: only while test mode is on (the
  *    engine's answer, cached for [STATUS_TTL_MS], asked again at every
@@ -97,8 +100,7 @@ object FieldTestFacts {
   private var app: Context? = null
   private var status: Status? = null
   private var statusAt = 0L
-  private var processStartBody: String? = null
-  private var processStartSent = false
+  private val starts = StartResend()
   private val pending = ArrayDeque<Pending>()
   private var retryIdx = 0
   private var retry: ScheduledFuture<*>? = null
@@ -117,7 +119,10 @@ object FieldTestFacts {
    * `process_start` event; every call asks the engine's status afresh.
    */
   fun processStart(ctx: Context) = post(ctx) { c ->
-    if (processStartBody == null) processStartBody = processStartJson(c)
+    if (!starts.built) {
+      val body = processStartJson(c)
+      starts.built(body, try { JSONObject(body).put("resent", true).toString() } catch (_: Throwable) { null })
+    }
     status(force = true)
     settle(c)
     // Every engine start (the process's, or ensureEngine's at a VPN
@@ -273,9 +278,22 @@ object FieldTestFacts {
     }
     if (netSent.status(s.on)) {
       // Test mode came on in a running process: the new session has no
-      // phone facts. Not from here (a send asks the status itself).
+      // phone facts. Decided now (before a first process_start send that
+      // may follow in this same task, which covers it); sent not from
+      // here (a send asks the status itself).
+      val again = starts.turnedOn()
       try {
-        worker.execute { guarded { app?.let { sendNet(it, watched) } } }
+        worker.execute {
+          guarded {
+            app?.let { c ->
+              if (again != null) {
+                deliver(again)
+                deliver(powerJson(c))
+              }
+              sendNet(c, watched)
+            }
+          }
+        }
       } catch (_: Throwable) {}
     }
     if (poll == null) {
@@ -294,7 +312,7 @@ object FieldTestFacts {
   private fun stand() {
     notCompiled = true
     pending.clear()
-    processStartBody = null
+    starts.clear()
     retry?.cancel(false)
     netTask?.cancel(false)
     poll?.cancel(false)
@@ -331,18 +349,19 @@ object FieldTestFacts {
   private fun settle(c: Context) {
     val s = status(force = false)
     if (s == null) {
-      if (processStartBody != null && !processStartSent || pending.isNotEmpty()) scheduleRetry()
+      if (starts.due() != null || pending.isNotEmpty()) scheduleRetry()
       return
     }
     retry?.cancel(false)
     retry = null
     retryIdx = 0
     if (!s.compiled) return
-    val ps = processStartBody
-    if (ps != null && !processStartSent) {
-      if (deliver(ps) >= 0) {
-        processStartSent = true
-        processStartBody = null
+    val ps = starts.due()
+    if (ps != null) {
+      val rc = deliver(ps)
+      starts.answered(rc)
+      // 1 (ignored, test mode off): kept, and sent again when it comes on.
+      if (rc >= 0) {
         if (s.on) {
           deliver(powerJson(c))
           sendNet(c, watched, settled = false)

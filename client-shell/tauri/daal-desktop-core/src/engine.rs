@@ -2184,7 +2184,7 @@ pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str
 
     match kind {
         "process_start" => {
-            only(o, &["exit", "vpn_wanted", "vpn_running", "sdk", "release", "maker", "model", "low_ram"])?;
+            only(o, &["exit", "vpn_wanted", "vpn_running", "sdk", "release", "maker", "model", "low_ram", "resent"])?;
             let exit = o.get("exit").and_then(|e| e.as_object()).ok_or("exit")?;
             if !exit.keys().all(|k| k == "reason" || k == "status" || k == "at") {
                 return Err("member");
@@ -2206,6 +2206,11 @@ pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str
             label(o, "maker", 24, true)?;
             label(o, "model", 40, true)?;
             boolean(o, "low_ram", true)?;
+            // Sent again when test mode came on after the process started
+            // (field finding 2026-12-15): optional, never null.
+            if o.contains_key("resent") {
+                boolean(o, "resent", false)?;
+            }
         }
         "vpn" => {
             only(o, &["what", "gen", "origin", "why", "retry", "elapsed_ms", "other_vpn"])?;
@@ -2744,6 +2749,23 @@ mod fieldtest_event_tests {
         }
         bad(serde_json::json!({"kind": "net", "type": "wifi", "other_vpn": null}), "bool");
         bad(serde_json::json!({"kind": "vpn", "what": "consent", "gen": 0, "origin": "user", "why": "", "retry": 0}), "word");
+    }
+
+    /// process_start sent again when test mode came on mid-process (field
+    /// finding 2026-12-15: an empty device block). Optional, never null.
+    #[test]
+    fn a_resent_process_start_passes() {
+        let mut e = process_start();
+        e["resent"] = serde_json::json!(true);
+        ok(e);
+        let mut e = process_start();
+        e["resent"] = serde_json::json!(false);
+        ok(e);
+        for v in [serde_json::Value::Null, serde_json::json!(1), serde_json::json!("yes")] {
+            let mut e = process_start();
+            e["resent"] = v;
+            bad(e, "bool");
+        }
     }
 
     #[test]

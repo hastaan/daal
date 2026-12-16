@@ -12,8 +12,9 @@
 # PB-3) and which shared or opened files Daal takes (vpn/OpenedIntent.kt,
 # "Open with Daal" / "Share to Daal"), and keeping the tunnel on after a
 # kill (vpn/StayOn.kt: the wanted flag, the watchdog, TunCheck; F17),
-# and two field-test choices (vpn/LastExit.kt: which exit record is the
-# app's own; vpn/NetResend.kt: when the `net` event is sent again),
+# and three field-test choices (vpn/LastExit.kt: which exit record is the
+# app's own; vpn/NetResend.kt: when the `net` event is sent again;
+# vpn/StartResend.kt: when `process_start` is sent again),
 # and why the VPN permission step failed (vpn/ConsentVerdict.kt).
 # Until this script existed nothing ran those tests: the Gradle task
 # (`:tauri-plugin-daal-platform:testDebugUnitTest`) needs the generated
@@ -49,7 +50,7 @@ MAIN="$SRC/main/java/org/daal/desktop/vpn"
 TEST="$SRC/test/java/org/daal/desktop/vpn"
 
 # Pure sources only. A file that imports android.* does not belong here.
-SOURCES=("$MAIN/SwitchPolicy.kt" "$MAIN/StartSequence.kt" "$MAIN/StayOn.kt" "$MAIN/NetworkWatch.kt" "$MAIN/BackAnswer.kt" "$MAIN/SecureScreen.kt" "$MAIN/SavedName.kt" "$MAIN/OpenedIntent.kt" "$MAIN/StopWait.kt" "$MAIN/LastExit.kt" "$MAIN/NetResend.kt" "$MAIN/ConsentVerdict.kt")
+SOURCES=("$MAIN/SwitchPolicy.kt" "$MAIN/StartSequence.kt" "$MAIN/StayOn.kt" "$MAIN/NetworkWatch.kt" "$MAIN/BackAnswer.kt" "$MAIN/SecureScreen.kt" "$MAIN/SavedName.kt" "$MAIN/OpenedIntent.kt" "$MAIN/StopWait.kt" "$MAIN/LastExit.kt" "$MAIN/NetResend.kt" "$MAIN/StartResend.kt" "$MAIN/ConsentVerdict.kt")
 TESTS=()
 CLASSES=()
 for f in "$TEST"/*Test.kt; do

@@ -1690,7 +1690,7 @@ bounded number, or a bounded label; unknown kinds or words → -1.
 
 | kind | fields |
 |---|---|
-| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from the newest record whose `processName` is the package name among `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 16)` (API ≥ 30; else, or when no record is the app's own, `{"reason":"unknown"}`; WebView's sandboxed renderer dies just after the app and is never taken: `vpn/LastExit.kt`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
+| `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from the newest record whose `processName` is the package name among `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 16)` (API ≥ 30; else, or when no record is the app's own, `{"reason":"unknown"}`; WebView's sandboxed renderer dies just after the app and is never taken: `vpn/LastExit.kt`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3); `resent`: bool, optional, never null (2026-12-15: the same process's event sent again when test mode comes on after it started; the engine takes `device` from it and nothing else: no Life entry, no `restart`) |
 | `vpn` | `what`: start\|established\|stop\|revoke\|establish_failed (the service), consent_asked\|consent_blocked\|consent_denied\|start_failed (the plugin's VPN permission step, 2026-12-15: another app's Always-on VPN closes Android's permission screen unseen; `vpn/ConsentVerdict.kt` judges blocked vs denied; gen 0, origin user); `gen`: int; `origin`: user\|stay_on\|boot\|always_on\|watchdog\|reconnect\|other; `why`: word ≤ 32; `retry`: int; permission step only, optional and never null: `elapsed_ms`: int ≥ 0 (asking to answer), `other_vpn`: bool (another app's VPN up; never its name) |
 | `watchdog` | `decision`: restart\|skip\|ok; `why`: word ≤ 32 |
 | `power` | `power_save`, `idle`, `battery_exempt`: bool; `data_saver`: enabled\|whitelisted\|disabled; `always_on`, `lockdown`: bool? (VpnService, API ≥ 29); `charging`: bool?; `battery_pct`: int? |
@@ -1718,8 +1718,12 @@ else the best usable one, validated first: `NetResend.pick`), when test mode
 comes on in a running process (seen at a status ask, including the
 10-min one) and at every engine start (`process_start`, `ensureEngine`):
 the engine's session may be new and hold none (`vpn/NetResend.kt`; the
-engine drops a repeat). `power` goes with
-`process_start` and with every `vpn` `start`, only while on. `vpn`
+engine drops a repeat). `process_start` is built once per process
+and kept: each time test mode comes on after its first send was answered
+(0, or 1 = ignored while off), it is sent again with `"resent": true`,
+then a `power` record (`vpn/StartResend.kt`; field finding 2026-12-15:
+a session that began mid-process had an empty device block). `power`
+goes with `process_start` and with every `vpn` `start`, only while on. `vpn`
 `origin`: a service retry → `reconnect`, the person → `user`, a restore
 (boot/update receiver or watchdog job) → `stay_on`, a system start →
 `always_on` when Daal is the Always-on VPN else `other`; a stop by the
