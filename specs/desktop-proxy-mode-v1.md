@@ -2,7 +2,7 @@
 
 ## Status
 
-**Built 2026-12-16 on feat/desktop-proxy (engine, shell, UI, rig worlds); the by-hand GNOME check (§6.3) is still to do.** Owner decision of 2026-12-16: the
+**Built 2026-12-16 on feat/desktop-proxy (engine, shell, UI, rig worlds); the by-hand GNOME check (§6.3) passed the same day, with one gap noted there.** Owner decision of 2026-12-16: the
 desktop (Linux now, Windows 10/11 next) ships **proxy mode first**. No
 admin rights, no driver, no TUN. The engine runs a local proxy on
 loopback and Daal sets the user's system proxy. Full-device (TUN) mode
@@ -860,6 +860,37 @@ the site sees); a `.ir` name goes direct. Disconnect → the previous
 values are back. Then `kill -9` the app → start it → restored; `kill -9`
 and log out/in → the autostart entry restored it. `journalctl --user`
 holds no site name from the session.
+
+**Walked 2026-12-16** (Ubuntu GNOME on Wayland, debug build bd6904c, a
+throwaway Hetzner relay DT1, deleted afterwards):
+
+- Connect sets `mode 'manual'`, HTTP and HTTPS at `127.0.0.1:<port>`
+  (the same port on each connect), and the bypass list from §3.3 added
+  to the person's own entries.
+- Google Chrome and Ubuntu's Firefox snap (a fresh profile, "use system
+  proxy") both reach an address-echo site as the relay's address. In
+  Chrome's net log a `.ir` site resolves `DIRECT` and everything else
+  `PROXY 127.0.0.1:<port>`.
+- Disconnect, and `kill -9` then start again, each give back every key
+  exactly as it was before, and the login entry goes away.
+- The login entry run through GNOME's own launcher (`gio launch`) after
+  a `kill -9` sets the mode back and deletes itself. **Gap:** in its
+  fallback branch (the Daal binary gone) it puts back only the *mode*;
+  the HTTP/HTTPS host and port, `use-same-proxy` and the longer bypass
+  list stay as Daal set them. They do nothing while the mode is
+  `'none'`, but a person who later chooses "Manual" sees Daal's dead
+  address. The next start then calls it "changed by the person" and
+  leaves it. Fix later: the fallback writes every saved key, or the
+  restore also cleans keys still pointing at our address when the mode
+  is already back. Not hit when the binary is there (it runs
+  `--restore-proxy`, the full restore).
+- Naive (Cronet), chosen by hand: 15 of 15 fetches through the proxy
+  reached the relay, and the app's only outbound connection went
+  straight to the relay, never to its own port (§8 Q3: on GNOME Cronet
+  does not follow the system proxy). The Cronet session was opened just
+  before the proxy was set.
+- `journalctl --user` and the app's own log hold no site name.
+- Not walked: a real log out and in (covered by `gio launch` above).
 
 ## 7. Out of scope
 
