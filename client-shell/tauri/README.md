@@ -54,8 +54,12 @@ See `specs/` and `development-phases/` for full architecture notes.
 The four locked choices remain:
 
 1. Engine load: **dlopen** `libdaalcore` from Rust via `libloading`.
-2. sing-box: **long-lived** sidecar with Clash REST control.
-3. Linux TUN: **setuid helper** with `SCM_RIGHTS` fd passing.
+2. sing-box: **in-process**, inside `libdaalcore` (the sidecar is gone,
+   2026-12-16). The desktop runs **proxy mode**: the engine listens on
+   `127.0.0.1:<port>` and the shell sets the OS system proxy
+   (`specs/desktop-proxy-mode-v1.md`).
+3. Linux TUN: **setuid helper** with `SCM_RIGHTS` fd passing (dormant
+   until a later, opt-in full-device mode).
 4. `bundle-rs`: **pure-Rust port**, verify-only.
 
 ## CC.6 telemetry posture

@@ -8,6 +8,23 @@ admin rights, no driver, no TUN. The engine runs a local proxy on
 loopback and Daal sets the user's system proxy. Full-device (TUN) mode
 comes later and will be opt-in.
 
+**Shell and UI half built 2026-12-16** (branch `feat/desktop-proxy`), with
+these differences from the text below:
+
+- WinINet is declared in `sysproxy/windows.rs` itself (four calls, two
+  structures from `wininet.h`), not taken from `windows-sys`: the crate's
+  source is not on this machine, so its signatures could not be checked,
+  and a declaration written here does not move with a crate version.
+- The process lock is `std::fs::File::try_lock` (Rust 1.89, the CI
+  toolchain): flock on Linux, `LockFileEx` on Windows, no unsafe.
+- The page shows the `not_set` notice for `system == "not_set"` only.
+  `off` while connected lasts until the watcher's first tick (it is
+  poked when the connect returns), and would flash the notice.
+- A second Daal that cannot take `sysproxy.lock` reports
+  `not_set` / `no_backend`.
+- Desktop `disconnect` runs on the blocking pool (the restore runs
+  gsettings), Android's stays as it was.
+
 Phases used below: **P1** = this spec on Linux/amd64. **P2** = Windows
 build pipeline and installer. **P3** = tray and file association.
 **P4** = the host network-change loop. Code for Windows is written in P1
