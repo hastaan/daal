@@ -314,8 +314,9 @@ func proxyDesktop(rc *RunCtx, f Family, resolv string) {
 	pc := RunProxyCheck(rc.Ctx, rc.P, d.listen)
 	d.add("origin_form", "400", strconv.Itoa(pc.OriginFormStatus), pc.OriginFormLine+" "+pc.OriginFormError,
 		map[string]any{"line": pc.OriginFormLine}, t0)
-	d.add("origin_upgrade_reaches_nothing", Pass, got(!pc.OriginUpgradeNonce, Pass, Fail),
-		got(!pc.OriginUpgradeNonce, "", "the target's answer came back through an Upgrade request with no destination"),
+	upOK := !pc.OriginUpgradeNonce && pc.OriginUpgradeError == ""
+	d.add("origin_upgrade_reaches_nothing", Pass, got(upOK, Pass, Fail),
+		got(upOK, "", got(pc.OriginUpgradeNonce, "the target's answer came back through an Upgrade request with no destination", "the proxy was not reachable to ask: "+pc.OriginUpgradeError)),
 		map[string]any{"bytes_back": pc.OriginUpgradeBytes, "held_ms": pc.OriginUpgradeMs}, t0)
 	var leaked []string
 	results := map[string]int{}
@@ -361,6 +362,22 @@ func proxyDesktop(rc *RunCtx, f Family, resolv string) {
 		}
 		d.add("no_local_dns", "0", strconv.Itoa(n), got(n == 0, "", "this machine's resolver was asked during the session"),
 			map[string]any{"resolver": ISPResolverIP}, t0)
+		// The control: a lookup the engine's process does make on this
+		// machine IS seen there. Without it, zero above could mean the
+		// resolver was never reachable.
+		t0 = time.Now()
+		if ev := d.ask("lookup "+BlockedName, "lookup", 20*time.Second, t0); ev != nil {
+			after := 0
+			for _, q := range ISPDNSRequests(rc.P.Run) {
+				ts, err := time.Parse(time.RFC3339Nano, q.TS)
+				if err == nil && !ts.Before(start) && strings.HasPrefix(q.From, ClientIP) {
+					after++
+				}
+			}
+			d.add("no_local_dns.control", Pass, got(after > n, Pass, Fail),
+				got(after > n, "", "a lookup made in the engine's process did not reach this machine's resolver: the zero above proves nothing"),
+				map[string]any{"questions_after_lookup": after, "lookup": ev["addrs"], "lookup_error": ev["error"]}, t0)
+		}
 	}
 	t0 = time.Now()
 	if ev := d.ask("proxy off", "proxy", 20*time.Second, t0); ev != nil {

@@ -4,9 +4,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -71,6 +73,8 @@ import (
 //	                    network under the VPN, as Android's NetworkWatch
 //	                    reports them (core/abi/link_resolvers.go); the DNS
 //	                    reader of the update ladder asks only these
+//	lookup <name>       a name looked up by this process (the rig's
+//	                    control for this machine's resolver)
 //	proxy on|off [port] engine_set_proxy_mode (desktop, --proxy): the
 //	                    answer as the engine gives it, with the
 //	                    diagnostics' proxy_mode block
@@ -464,6 +468,17 @@ loop:
 			arg := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "link-dns"))
 			n, err := abi.SetLinkResolvers(arg)
 			emit("link-dns", map[string]any{"usable": n, "error": errString(err)})
+		case "lookup":
+			// A name looked up by THIS process, on this machine: the
+			// rig's control for "the engine asked this machine's
+			// resolver nothing" (ops_proxy.go).
+			if len(f) < 2 {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			addrs, err := net.DefaultResolver.LookupHost(ctx, f[1])
+			cancel()
+			emit("lookup", map[string]any{"addrs": addrs, "error": errString(err)})
 		case "proxy":
 			// proxy on|off [port]: the desktop's switch
 			// (engine_set_proxy_mode), refusals included.

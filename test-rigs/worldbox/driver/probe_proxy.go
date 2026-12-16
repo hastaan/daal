@@ -184,9 +184,10 @@ type ProxyCheck struct {
 	// OriginUpgrade: the same with Connection: Upgrade, which the proxy
 	// routes with an empty destination; the engine's rule rejects that.
 	// NonceBack: the target's answer to it (carrying our nonce) came back.
-	OriginUpgradeBytes int   `json:"origin_upgrade_bytes"`
-	OriginUpgradeNonce bool  `json:"origin_upgrade_nonce_back"`
-	OriginUpgradeMs    int64 `json:"origin_upgrade_ms"`
+	OriginUpgradeBytes int    `json:"origin_upgrade_bytes"`
+	OriginUpgradeNonce bool   `json:"origin_upgrade_nonce_back"`
+	OriginUpgradeMs    int64  `json:"origin_upgrade_ms"`
+	OriginUpgradeError string `json:"origin_upgrade_error,omitempty"` // the proxy could not even be reached
 	// Loopback: every attempt to reach a service on this machine through
 	// the proxy. Accepted counts the connections that service saw; must
 	// be zero. Secret: its greeting came back through the proxy.
@@ -258,6 +259,7 @@ func runProxyCheck(proxy, target string) (res ProxyCheck) {
 		defer func() { res.OriginUpgradeMs = time.Since(t0).Milliseconds() }()
 		c, err := net.DialTimeout("tcp", proxy, 2*time.Second)
 		if err != nil {
+			res.OriginUpgradeError = err.Error()
 			return
 		}
 		defer c.Close()

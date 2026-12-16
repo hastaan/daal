@@ -153,7 +153,12 @@ func StartClient(p Paths, label string, o ClientOpts) (*Client, error) {
 		mounts = append(mounts, `mount --bind "$WB_HOSTS" /etc/hosts`)
 	}
 	if o.Resolv != "" {
-		mounts = append(mounts, `mount --bind "$WB_RESOLV" /etc/resolv.conf`)
+		// On a laptop /etc/resolv.conf is usually a link into /run
+		// (systemd-resolved), and the world's /run is its own: the link
+		// points nowhere and cannot be mounted over. Give its target a
+		// private tmpfs instead (the directory is made in the world's
+		// /run; what goes in it is seen by this process alone).
+		mounts = append(mounts, `if [ -L /etc/resolv.conf ]; then t="$(readlink -m /etc/resolv.conf)"; mkdir -p "$(dirname "$t")" && mount -t tmpfs tmpfs "$(dirname "$t")" && cp "$WB_RESOLV" "$t"; else mount --bind "$WB_RESOLV" /etc/resolv.conf; fi`)
 	}
 	if len(mounts) > 0 {
 		args = append([]string{"unshare", "--mount", "--propagation", "private", "sh", "-c",
