@@ -2101,7 +2101,19 @@ pub const FIELDTEST_EXIT_REASONS: &[&str] = &[
     "package_updated",
 ];
 
-const FT_VPN_WHATS: &[&str] = &["start", "established", "stop", "revoke", "establish_failed"];
+/// The service's steps, then the plugin's VPN permission step
+/// (field finding 2026-12-15: another app's Always-on VPN).
+const FT_VPN_WHATS: &[&str] = &[
+    "start",
+    "established",
+    "stop",
+    "revoke",
+    "establish_failed",
+    "consent_asked",
+    "consent_blocked",
+    "consent_denied",
+    "start_failed",
+];
 const FT_VPN_ORIGINS: &[&str] = &["user", "stay_on", "boot", "always_on", "watchdog", "reconnect", "other"];
 const FT_WATCH_DECISIONS: &[&str] = &["restart", "skip", "ok"];
 const FT_DATA_SAVERS: &[&str] = &["enabled", "whitelisted", "disabled"];
@@ -2196,12 +2208,19 @@ pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str
             boolean(o, "low_ram", true)?;
         }
         "vpn" => {
-            only(o, &["what", "gen", "origin", "why", "retry"])?;
+            only(o, &["what", "gen", "origin", "why", "retry", "elapsed_ms", "other_vpn"])?;
             closed(o, "what", FT_VPN_WHATS, true)?;
             int(o, "gen", 0, i32::MAX as i64, false)?;
             closed(o, "origin", FT_VPN_ORIGINS, true)?;
             word(o, "why")?;
             int(o, "retry", 0, i32::MAX as i64, false)?;
+            // Optional (the permission step's): absent, or a value; never null.
+            if o.contains_key("elapsed_ms") {
+                int(o, "elapsed_ms", 0, i32::MAX as i64, false)?;
+            }
+            if o.contains_key("other_vpn") {
+                boolean(o, "other_vpn", false)?;
+            }
         }
         "watchdog" => {
             only(o, &["decision", "why"])?;
@@ -2238,6 +2257,7 @@ pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str
                     "dns",
                     "private_dns",
                     "private_dns_name",
+                    "other_vpn",
                 ],
             )?;
             closed(o, "type", FT_NET_TYPES, true)?;
@@ -2260,6 +2280,9 @@ pub fn fieldtest_event_check(json: &str) -> std::result::Result<(), &'static str
                 _ => return Err("dns"),
             }
             closed(o, "private_dns", FT_PRIVATE_DNS, false)?;
+            if o.contains_key("other_vpn") {
+                boolean(o, "other_vpn", false)?;
+            }
             match o.get("private_dns_name") {
                 None => {}
                 Some(Value::String(s)) if s.is_empty() || ft_hostname_ok(s) => {}
@@ -2689,6 +2712,38 @@ mod fieldtest_event_tests {
             "private_dns": "strict", "private_dns_name": "dns.example.org"
         }));
         ok(serde_json::json!({"kind": "net", "type": "none", "sim_mccmnc": "", "dns": [], "private_dns": "off", "private_dns_name": ""}));
+    }
+
+    /// The plugin's VPN permission step (field finding 2026-12-15):
+    /// its four words, with the time it took and whether another app's
+    /// VPN is up; the net record's other_vpn. Optional, never null.
+    #[test]
+    fn the_vpn_permission_step_passes() {
+        for what in ["consent_asked", "consent_blocked", "consent_denied", "start_failed"] {
+            ok(serde_json::json!({"kind": "vpn", "what": what, "gen": 0, "origin": "user", "why": "fast_return", "retry": 0}));
+        }
+        ok(serde_json::json!({
+            "kind": "vpn", "what": "consent_blocked", "gen": 0, "origin": "user", "why": "fast_return", "retry": 0,
+            "elapsed_ms": 180, "other_vpn": true
+        }));
+        ok(serde_json::json!({"kind": "vpn", "what": "consent_asked", "gen": 0, "origin": "user", "why": "prepare", "retry": 0, "other_vpn": false}));
+        ok(serde_json::json!({"kind": "net", "type": "wifi", "other_vpn": true}));
+        let base = || serde_json::json!({"kind": "vpn", "what": "consent_denied", "gen": 0, "origin": "user", "why": "person", "retry": 0});
+        for (k, v, why) in [
+            ("elapsed_ms", serde_json::Value::Null, "number"),
+            ("elapsed_ms", serde_json::json!(-1), "number"),
+            ("elapsed_ms", serde_json::json!("180"), "number"),
+            ("other_vpn", serde_json::Value::Null, "bool"),
+            ("other_vpn", serde_json::json!("yes"), "bool"),
+            // Never another app's name.
+            ("other_vpn_app", serde_json::json!("com.psiphon3"), "member"),
+        ] {
+            let mut e = base();
+            e[k] = v;
+            bad(e, why);
+        }
+        bad(serde_json::json!({"kind": "net", "type": "wifi", "other_vpn": null}), "bool");
+        bad(serde_json::json!({"kind": "vpn", "what": "consent", "gen": 0, "origin": "user", "why": "", "retry": 0}), "word");
     }
 
     #[test]

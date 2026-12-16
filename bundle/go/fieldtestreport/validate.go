@@ -56,7 +56,7 @@ var (
 	LegTLSs        = set("ok", "alert", "eof", "reset", "timeout", "cert", "alpn", "")
 	LegRedirects   = set("ok", "refused", "none")
 	ExitReasons    = set("unknown", "exit_self", "signaled", "low_memory", "crash", "crash_native", "anr", "init_failure", "permission_change", "excessive_resource", "user_requested", "user_stopped", "dependency_died", "other", "freezer", "package_state_change", "package_updated")
-	VPNWhats       = set("start", "established", "stop", "revoke", "establish_failed")
+	VPNWhats       = set("start", "established", "stop", "revoke", "establish_failed", "consent_asked", "consent_blocked", "consent_denied", "start_failed")
 	VPNOrigins     = set("user", "stay_on", "boot", "always_on", "watchdog", "reconnect", "other")
 	WatchDecisions = set("restart", "skip", "ok")
 	DataSavers     = set("enabled", "whitelisted", "disabled")
@@ -530,6 +530,8 @@ func (l *Life) schema(p string) error {
 			return schemaErr(p + ".why")
 		case v.Gen < 0 || v.Retry < 0:
 			return schemaErr(p)
+		case v.ElapsedMS != nil && *v.ElapsedMS < 0:
+			return schemaErr(p + ".elapsed_ms")
 		}
 	case LifeKindWatchdog:
 		if !WatchDecisions[l.Watchdog.Decision] || !reWord.MatchString(l.Watchdog.Why) {

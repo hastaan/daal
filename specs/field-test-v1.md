@@ -442,7 +442,7 @@ most N; `word` = closed vocabulary from the named Go enum, `[a-z0-9_:#.-]`
 **device** `{"platform": android|linux|windows|macos|ios, "sdk": int (Android API level, 0 elsewhere), "release": ≤8 [0-9.], "maker": ≤24 label, "model": ≤40 label, "low_ram": bool?}` — from the last `process_start` event (§11.3).
 
 **Net** (one snapshot per change of the host facts, and one per trace):
-`{"at": time, "src": host|trace, "kind": wifi|cellular|ethernet|vpn|none|unknown, "validated": bool?, "metered": bool?, "net_ref": ref8 (first 8 hex of SHA-256 of the engine's hashed network id), "sim_mccmnc": "" or [0-9]{5,6}, "sim_operator": ≤32 label, "net_operator": ≤32 label, "roaming": bool?, "dns_servers": []≤4 IP, "private_dns": off|opportunistic|strict|unknown, "private_dns_name": "" or hostname ≤64, "ipv6": bool?, "captive": bool?, "public_ip": "" or IP, "colo": "" or [A-Z]{3,4}, "loc": "" or [A-Z]{2}}`.
+`{"at": time, "src": host|trace, "kind": wifi|cellular|ethernet|vpn|none|unknown, "validated": bool?, "metered": bool?, "net_ref": ref8 (first 8 hex of SHA-256 of the engine's hashed network id), "sim_mccmnc": "" or [0-9]{5,6}, "sim_operator": ≤32 label, "net_operator": ≤32 label, "roaming": bool?, "dns_servers": []≤4 IP, "private_dns": off|opportunistic|strict|unknown, "private_dns_name": "" or hostname ≤64, "ipv6": bool?, "captive": bool?, "public_ip": "" or IP, "colo": "" or [A-Z]{3,4}, "loc": "" or [A-Z]{2}, "other_vpn": bool (host rows only; absent when the phone did not say; added 2026-12-16)}`.
 `public_ip`/`colo`/`loc` are set only on `src: trace` rows, from the
 Cloudflare trace the network test's B7/B8 already fetch (§3.9).
 A host row keeps the phone's facts (the `net` event, §11.3: operators,
@@ -468,8 +468,9 @@ without `record`):
 (Repair 1, EV-2: `derived` is present only when `verdict` is
 `looking_for_address` — the engine's walk for a new address began — and
 is the verdict the pass itself came to, the one the walk gives back if
-it finds nothing. It is the one optional member of the bundle; absent
-otherwise. EV-8: origin `route` is a connect to a route picked by hand,
+it finds nothing. Absent otherwise. The other optional members (since
+2026-12-16, the VPN permission step) are `life[].elapsed_ms` and
+`life[].other_vpn` on a `vpn` entry, and `networks[].other_vpn`. EV-8: origin `route` is a connect to a route picked by hand,
 `engine_set_route`, recorded as a pass of one try (`why: picked`), plus
 a `switch_back` try when the engine went back to the route that was
 carrying; its verdict is `connected`, `cancelled`, `refused` or the
@@ -1690,10 +1691,10 @@ bounded number, or a bounded label; unknown kinds or words → -1.
 | kind | fields |
 |---|---|
 | `process_start` | (the app is ONE process: no `android:process` in the manifest, so there is no `process` field) `exit`: `{"reason": word, "status": int, "at": time}` from the newest record whose `processName` is the package name among `ActivityManager.getHistoricalProcessExitReasons(pkg, 0, 16)` (API ≥ 30; else, or when no record is the app's own, `{"reason":"unknown"}`; WebView's sandboxed renderer dies just after the app and is never taken: `vpn/LastExit.kt`); reason words: unknown, exit_self, signaled, low_memory, crash, crash_native, anr, init_failure, permission_change, excessive_resource, user_requested, user_stopped, dependency_died, other, freezer, package_state_change, package_updated; the free-text description is NOT sent; `vpn_wanted`: bool (StayOnStore); `vpn_running`: bool; `sdk`, `release`, `maker`, `model`, `low_ram` (§3.3) |
-| `vpn` | `what`: start\|established\|stop\|revoke\|establish_failed; `gen`: int; `origin`: user\|stay_on\|boot\|always_on\|watchdog\|reconnect\|other; `why`: word ≤ 32; `retry`: int |
+| `vpn` | `what`: start\|established\|stop\|revoke\|establish_failed (the service), consent_asked\|consent_blocked\|consent_denied\|start_failed (the plugin's VPN permission step, 2026-12-15: another app's Always-on VPN closes Android's permission screen unseen; `vpn/ConsentVerdict.kt` judges blocked vs denied; gen 0, origin user); `gen`: int; `origin`: user\|stay_on\|boot\|always_on\|watchdog\|reconnect\|other; `why`: word ≤ 32; `retry`: int; permission step only, optional and never null: `elapsed_ms`: int ≥ 0 (asking to answer), `other_vpn`: bool (another app's VPN up; never its name) |
 | `watchdog` | `decision`: restart\|skip\|ok; `why`: word ≤ 32 |
 | `power` | `power_save`, `idle`, `battery_exempt`: bool; `data_saver`: enabled\|whitelisted\|disabled; `always_on`, `lockdown`: bool? (VpnService, API ≥ 29); `charging`: bool?; `battery_pct`: int? |
-| `net` | `type`: wifi\|cellular\|ethernet\|vpn\|none; `validated`, `metered`, `roaming`, `captive`, `ipv6`: bool?; `sim_mccmnc`; `sim_operator`, `net_operator` (≤ 32 labels; `TelephonyManager.getSimOperatorName`/`getNetworkOperatorName`, no new permission); `dns`: ≤ 4 IP literals (`LinkProperties.getDnsServers`); `private_dns`: off\|opportunistic\|strict; `private_dns_name`: hostname ≤ 64 |
+| `net` | `type`: wifi\|cellular\|ethernet\|vpn\|none; `validated`, `metered`, `roaming`, `captive`, `ipv6`: bool?; `sim_mccmnc`; `sim_operator`, `net_operator` (≤ 32 labels; `TelephonyManager.getSimOperatorName`/`getNetworkOperatorName`, no new permission); `dns`: ≤ 4 IP literals (`LinkProperties.getDnsServers`); `private_dns`: off\|opportunistic\|strict; `private_dns_name`: hostname ≤ 64; `other_vpn`: bool, optional, never null (a VPN network that is not Daal's is up; never its name or address) |
 
 Sent from: `DaalVpnService`/`StartSequence` (vpn), `StayOnJob` (watchdog),
 `NetworkWatch` (net, on every capability/link change), the plugin's

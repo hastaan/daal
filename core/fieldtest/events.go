@@ -259,6 +259,11 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		v.Origin = o.word("origin", ftr.VPNOrigins, false)
 		v.Why = o.word("why", nil, false)
 		v.Retry, _ = o.num("retry", 0, 1<<31-1, false)
+		// The plugin's VPN permission step only; absent elsewhere.
+		if n, ok := o.num("elapsed_ms", 0, 1<<31-1, true); ok {
+			v.ElapsedMS = &n
+		}
+		v.OtherVPN = o.optBool("other_vpn", false)
 		if !o.done() {
 			return Event{}, ErrEvent
 		}
@@ -295,6 +300,7 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		n.Roaming = o.optBool("roaming", false)
 		n.Captive = o.optBool("captive", false)
 		n.IPv6 = o.optBool("ipv6", false)
+		n.OtherVPN = o.optBool("other_vpn", false)
 		n.SimMCCMNC = o.str("sim_mccmnc", false)
 		if !reEvMCCMNC.MatchString(n.SimMCCMNC) {
 			return Event{}, ErrEvent
