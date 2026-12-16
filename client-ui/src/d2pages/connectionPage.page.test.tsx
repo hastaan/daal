@@ -21,6 +21,13 @@ vi.mock('../contract/ContractProvider', () => ({ useContract: () => fake }));
 let android = false;
 let vpnOpens = true;
 const opened: string[] = [];
+const copied: string[] = [];
+vi.mock('../lib/clipboard', async (orig) => ({
+    ...(await orig<typeof import('../lib/clipboard')>()),
+    writeClipboardText: async (s: string) => {
+        copied.push(s);
+    },
+}));
 vi.mock('../lib/bridge', async (orig) => ({
     ...(await orig<typeof import('../lib/bridge')>()),
     isAndroid: () => android,
@@ -300,5 +307,46 @@ describe('a way picked by hand that did not work (F9)', () => {
         await rig.mount(<RecoverySheet {...props} onRetryWay={() => retried++} />);
         await rig.click(btn(rig.win.document.body, 'retry-way'));
         expect(retried).toBe(1);
+    });
+});
+
+describe('desktop proxy mode', () => {
+    const PROXY = { capable: true, listen: '127.0.0.1:23456', backend: 'none' as const };
+
+    it('connected, and the system proxy could not be set: the notice with the address and Copy', async () => {
+        copied.length = 0;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], proxy: { ...PROXY, system: 'not_set', code: 'no_backend' } });
+        const body = await mount();
+        const n = byAttr(body, 'data-testid', 'proxy-not-set');
+        expect(n).toBeTruthy();
+        expect(n?.textContent).toContain('Set the proxy by hand: 127.0.0.1:23456');
+        await rig.click(btn(body, 'proxy-copy'));
+        expect(copied).toEqual(['127.0.0.1:23456']);
+        // The main line is unchanged.
+        expect(byAttr(body, 'data-testid', 'home-headline')?.textContent).toBe(t('conn.headline_connected'));
+    });
+
+    it('set: no notice; the address and the line are in Details', async () => {
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], proxy: { ...PROXY, backend: 'gnome', system: 'set' } } as Partial<ConnectionSummary>);
+        const body = await mount();
+        expect(byAttr(body, 'data-testid', 'proxy-not-set')).toBeFalsy();
+        await rig.click(btn(body, 'home-details'));
+        expect(byAttr(body, 'data-testid', 'proxy-address')?.textContent).toBe('127.0.0.1:23456');
+        expect(byAttr(body, 'data-testid', 'proxy-details')?.textContent).toContain(t('conn.proxy.on'));
+    });
+
+    it('not connected, or on Android: nothing about the proxy', async () => {
+        const e = home();
+        e.set({ state: 'disconnected', proxy: { ...PROXY, system: 'not_set', code: 'no_backend' } });
+        let body = await mount();
+        expect(byAttr(body, 'data-testid', 'proxy-not-set')).toBeFalsy();
+        await rig.unmountAll();
+        android = true;
+        e.set({ state: 'connected', activeRoute: ROUTES[0] });
+        body = await mount();
+        expect(byAttr(body, 'data-testid', 'proxy-not-set')).toBeFalsy();
+        expect(byAttr(body, 'data-testid', 'proxy-details')).toBeFalsy();
     });
 });

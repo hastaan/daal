@@ -173,6 +173,19 @@ export interface LastSwitch {
     reason: string;
 }
 
+/** specs/desktop-proxy-mode-v1.md §4.4. */
+export interface ProxyStatus {
+  capable: boolean;
+  /** `127.0.0.1:<port>`, or '' when proxy mode is off. */
+  listen: string;
+  /** set: points at Daal; held: set, kept while the engine tries
+   *  again; not_set: Daal could not set it (`code` says why); off: Daal
+   *  has not touched it. */
+  system: 'set' | 'not_set' | 'held' | 'off';
+  backend: 'gnome' | 'windows' | 'none';
+  code?: 'no_backend' | 'write_failed' | 'readback_mismatch';
+}
+
 export interface ConnectionSummary {
   state: ConnState;
   mode: ConnMode;
@@ -197,6 +210,11 @@ export interface ConnectionSummary {
    *  work. `undefined` = the engine said nothing (older build) — treat as
    *  unknown and claim nothing, the engine-side guard still holds. */
   dataPlane?: 'singbox' | 'none';
+  /** Desktop proxy mode (the shell's `proxy_status`): the loopback
+   *  address the engine listens on and whether Daal could point the
+   *  computer's system proxy at it. `undefined` on Android and with an
+   *  older shell. */
+  proxy?: ProxyStatus;
   /** What the engine's connection check says about the active route
    *  (lib/routeCheck.ts). `state` already takes it into account — a
    *  route still being checked is 'connecting', never 'connected' —

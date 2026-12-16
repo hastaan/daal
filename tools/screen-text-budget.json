@@ -3,6 +3,7 @@
   "visible_max": 14,
   "fold_max": 30,
   "fold": [
+    "conn.proxy.not_set.more",
     "home.always_on.more",
     "pub.backup.has",
     "pub.backup.warning.why",

@@ -67,6 +67,7 @@ import type {
     WhyThisRouteSummary,
 } from '../contract/D2Contract';
 import { buildPublisherTree, deriveBurnpressureVerdict } from '../contract/derive_tree';
+import { dataPlaneOf, parseProxyStatus } from '../lib/proxyMode';
 
 // Bridge to the legacy lib/bridge.ts file. The plan is to fold those
 // invoke() wrappers into this backend file once the legacy code paths
@@ -74,6 +75,7 @@ import { buildPublisherTree, deriveBurnpressureVerdict } from '../contract/deriv
 import {
     diagnostics as bridgeDiagnostics,
     vpnServiceStatus as bridgeVpnServiceStatus,
+    proxyStatus as bridgeProxyStatus,
     isAndroid as bridgeIsAndroid,
     diagnosticsExplain,
     pointerRotationStatus,
@@ -460,6 +462,8 @@ export class TauriContract implements D2Contract {
         const d = await bridgeDiagnostics();
         // Android only (null elsewhere). Never throws.
         const vpnStatus = await bridgeVpnServiceStatus();
+        // Desktop only (undefined elsewhere). Never throws.
+        const proxy = parseProxyStatus(await bridgeProxyStatus());
         const here = await this.knowsHere(d, vpnStatus);
         // The posture does not advance until the engine has PROVED the
         // route; `route_check` says what is happening meanwhile.
@@ -570,10 +574,11 @@ export class TauriContract implements D2Contract {
             // including the absent field an older engine emits — stays
             // undefined so the UI claims nothing rather than accusing a
             // working engine of being a stub.
-            dataPlane:
-                d.data_plane === 'none' || d.data_plane === 'singbox'
-                    ? d.data_plane
-                    : undefined,
+            //
+            // On a desktop, a sing-box engine without proxy mode cannot
+            // carry either (lib/proxyMode.ts dataPlaneOf).
+            dataPlane: dataPlaneOf(d as unknown as Record<string, unknown>, bridgeIsAndroid()),
+            ...(proxy ? { proxy } : {}),
         };
     }
 

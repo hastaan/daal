@@ -463,16 +463,39 @@ interface DetailsProps {
     /** "Ways on this phone" / "Ways on this device". */
     title: string;
     check?: WayCheck;
+    /** Desktop proxy mode: the address apps can be pointed at by hand,
+     *  and whether the system proxy already points there. */
+    proxy?: { address: string; systemSet: boolean; onCopy: () => void };
+}
+
+/** Desktop proxy mode, inside Details: what goes through Daal (only
+ *  when the system proxy points at it) and the address with Copy. */
+function ProxyDetails({ t, proxy }: { t: T; proxy: NonNullable<DetailsProps['proxy']> }) {
+    return (
+        <div data-testid="proxy-details" style={{ display: 'grid', gap: 6, padding: '4px 0 12px', fontSize: 14, lineHeight: 1.45 }}>
+            {proxy.systemSet && <div style={{ color: 'var(--fg)' }}>{t('conn.proxy.on')}</div>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ color: 'var(--muted)' }}>{t('conn.proxy.address')}</span>
+                <bdi dir="ltr" data-testid="proxy-address" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
+                    {proxy.address}
+                </bdi>
+                <Button size="sm" variant="link" onClick={proxy.onCopy} dataButton="proxy-details-copy">
+                    {t('conn.proxy.copy')}
+                </Button>
+            </div>
+        </div>
+    );
 }
 
 /** The fold at the bottom of the card: why this way, then the ways.
  *  Not drawn when it would be empty. */
-export function HomeDetails({ t, locale, ways, why, title, check }: DetailsProps) {
-    if (ways.length === 0 && !why) return null;
+export function HomeDetails({ t, locale, ways, why, title, check, proxy }: DetailsProps) {
+    if (ways.length === 0 && !why && !proxy) return null;
     return (
         <div style={{ borderBlockStart: '1px solid var(--line-soft)' }}>
             <Disclosure summary={t('ui.details')} dataButton="home-details">
                 <div style={{ paddingBlockEnd: 12, textAlign: 'start' }}>
+                    {proxy && <ProxyDetails t={t} proxy={proxy} />}
                     {why && (
                         <div
                             data-testid="fact-why"
