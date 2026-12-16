@@ -19,6 +19,10 @@ struct Dconf {
     sets: usize,
     /// Accept `set` and change nothing (in-memory gsettings).
     sticky: bool,
+    /// Fail every `set` from the n-th on (1-based); 0 = never.
+    fail_sets_from: usize,
+    /// Fail every `get` once this many `set`s have run; 0 = never.
+    fail_gets_after_sets: usize,
     /// At each `set`: was the marker on disk?
     marker_seen_at_set: Vec<bool>,
     state_dir: Option<PathBuf>,
@@ -60,12 +64,17 @@ impl Runner for FakeRunner {
         assert_eq!(cmd.env, vec![("GSETTINGS_BACKEND", "dconf")], "every call runs with dconf");
         let a: Vec<&str> = cmd.args.iter().map(|s| s.as_str()).collect();
         match a.as_slice() {
-            ["get", s, k] => Ok(format!("{}\n", d.get(s, k))),
+            ["get", s, k] => {
+                if d.fail_gets_after_sets != 0 && d.sets >= d.fail_gets_after_sets {
+                    return Err(Fail);
+                }
+                Ok(format!("{}\n", d.get(s, k)))
+            }
             ["set", s, k, v] => {
                 d.sets += 1;
                 let seen = d.state_dir.as_ref().map(|p| marker::exists(p)).unwrap_or(false);
                 d.marker_seen_at_set.push(seen);
-                if d.fail_set_at == d.sets {
+                if d.fail_set_at == d.sets || (d.fail_sets_from != 0 && d.sets >= d.fail_sets_from) {
                     return Err(Fail);
                 }
                 if !d.sticky {
@@ -533,6 +542,135 @@ fn exit_restore_skips_a_held_mutex() {
     assert!(marker::exists(&r.paths.state_dir), "left for the start check");
     o.restore_on_panic();
     assert!(!marker::exists(&r.paths.state_dir));
+}
+
+/// An apply whose readback failed and whose undo failed too keeps the
+/// marker, and the setting may still point at Daal. The state says
+/// not_set; a disconnect must still put it back.
+fn half_applied() -> (Rig, Vec<String>, Owner) {
+    let r = rig();
+    let before = r.snapshot();
+    {
+        let mut d = r.d.lock().unwrap();
+        // Our ten writes land; the readback after them fails, and so
+        // does every write of the undo.
+        d.fail_gets_after_sets = 10;
+        d.fail_sets_from = 11;
+    }
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::NotSet);
+    assert!(marker::exists(&r.paths.state_dir), "premise: the marker is kept");
+    assert_ne!(r.snapshot(), before, "premise: the setting still points at Daal");
+    {
+        let mut d = r.d.lock().unwrap();
+        d.fail_gets_after_sets = 0;
+        d.fail_sets_from = 0;
+    }
+    (r, before, o)
+}
+
+#[test]
+fn disconnect_restores_a_half_applied_setting() {
+    let (r, before, o) = half_applied();
+    o.set_intent_off();
+    assert_eq!(r.snapshot(), before, "write_saved ran on disconnect");
+    assert!(!marker::exists(&r.paths.state_dir) && !r.entry_exists());
+    assert_eq!(o.status().system, System::Off);
+}
+
+#[test]
+fn a_failed_leftover_restore_is_retried_by_the_watcher_not_every_tick() {
+    let (r, before, o) = half_applied();
+    // dconf is still broken for the disconnect: kept, still not_set.
+    r.d.lock().unwrap().fail_sets_from = 1;
+    o.set_intent_off();
+    assert!(marker::exists(&r.paths.state_dir));
+    assert_eq!(o.status().system, System::NotSet);
+    let calls = r.d.lock().unwrap().calls.len();
+    // The next Restore ticks wait; they run nothing.
+    for _ in 0..LEFTOVER_RETRY_TICKS - 1 {
+        o.tick(EngineView::Idle);
+    }
+    assert_eq!(r.d.lock().unwrap().calls.len(), calls, "no gsettings while waiting");
+    // dconf is back; the next tick tries again and restores.
+    r.d.lock().unwrap().fail_sets_from = 0;
+    o.tick(EngineView::Idle);
+    assert_eq!(r.snapshot(), before);
+    assert!(!marker::exists(&r.paths.state_dir));
+    assert_eq!(o.status().system, System::Off);
+}
+
+#[test]
+fn a_failed_recover_at_start_is_retried_by_the_watcher() {
+    let r = rig();
+    let before = r.snapshot();
+    apply(&mut r.backend(), &r.paths, L).unwrap();
+    r.d.lock().unwrap().fail_sets_from = 1; // dconf not up yet at login
+    let o = r.owner();
+    assert_eq!(o.recover(), Restored::Failed);
+    assert_eq!(o.status().system, System::Off);
+    r.d.lock().unwrap().fail_sets_from = 0;
+    o.tick(EngineView::Idle);
+    assert_eq!(r.snapshot(), before);
+    assert!(!marker::exists(&r.paths.state_dir));
+}
+
+#[test]
+fn a_panic_restores_but_keeps_the_intent() {
+    let r = rig();
+    let before = r.snapshot();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::Set);
+    o.restore_on_panic();
+    assert_eq!(r.snapshot(), before, "put back at once");
+    // The process survived (a worker thread panicked) and the route
+    // still carries: the proxy is set again, not left direct.
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::Set);
+    o.set_intent_off();
+    assert_eq!(r.snapshot(), before);
+}
+
+#[test]
+fn a_new_port_while_still_set_is_put_back_and_applied_again() {
+    let r = rig();
+    let before = r.snapshot();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    // A disconnect whose restore failed: still set.
+    r.d.lock().unwrap().sticky = true;
+    o.set_intent_off();
+    assert_eq!(o.status().system, System::Set);
+    r.d.lock().unwrap().sticky = false;
+    // The next connect has another port: the old one is put back first.
+    let l2 = Listen { port: L.port + 1 };
+    o.set_intent_on(l2);
+    assert_eq!(r.snapshot(), before);
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::Set);
+    let d = r.d.lock().unwrap();
+    assert_eq!(d.get("org.gnome.system.proxy.http", "port"), (L.port + 1).to_string());
+}
+
+#[test]
+fn wipe_with_an_unreadable_marker_writes_direct() {
+    let r = rig();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    std::fs::write(r.paths.state_dir.join(marker::MARKER_FILE), b"not a marker").unwrap();
+    assert_eq!(o.restore_for_wipe(), Restored::Failed);
+    let d = r.d.lock().unwrap();
+    assert_eq!(d.get("org.gnome.system.proxy", "mode"), "'none'");
+    drop(d);
+    assert!(!o.is_owner(), "the lock is let go before the directory is deleted");
+    o.after_wipe();
+    assert!(o.is_owner());
 }
 
 // ---- 18: the restore-at-login entry --------------------------------------------

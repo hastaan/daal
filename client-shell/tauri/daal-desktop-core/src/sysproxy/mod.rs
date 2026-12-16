@@ -520,6 +520,9 @@ struct OwnerState {
     recovered_at_start: bool,
     /// The panic wipe ran: nothing is written after it.
     wiped: bool,
+    /// Restore ticks to skip before a leftover marker (an apply whose
+    /// undo failed, a recover at start that failed) is tried again.
+    leftover_wait: u32,
 }
 
 /// What `proxy_status` reports of the owner.
@@ -543,6 +546,12 @@ pub struct Owner {
 }
 
 pub const LOCK_FILE: &str = "sysproxy.lock";
+
+/// A leftover marker whose restore failed is tried again on every this
+/// many-th Restore tick (about every 10 s), not on each one: a broken
+/// dconf would otherwise start ~20 gsettings processes every 2 s. A
+/// disconnect, quit or panic tries at once.
+pub const LEFTOVER_RETRY_TICKS: u32 = 5;
 
 fn take_lock(state_dir: &Path) -> Option<File> {
     let _ = std::fs::create_dir_all(state_dir);
@@ -577,6 +586,7 @@ impl Owner {
                 gave_up: false,
                 recovered_at_start: false,
                 wiped: false,
+                leftover_wait: 0,
             }),
             paths,
             factory,
@@ -638,6 +648,13 @@ impl Owner {
     pub fn set_intent_on(&self, l: Listen) {
         {
             let mut st = self.state();
+            // Still set (or held) for another port, from a disconnect
+            // whose restore failed: put that back first, so the next
+            // carrying tick applies the new port instead of keeping a
+            // setting that points at the old, dead one.
+            if st.listen.is_some_and(|old| old != l) && matches!(st.system, System::Set | System::Held) {
+                self.release(&mut st, true);
+            }
             st.intent_on = true;
             st.listen = Some(l);
             st.idle_ticks = 0;
@@ -651,7 +668,7 @@ impl Owner {
         let mut st = self.state();
         st.intent_on = false;
         st.idle_ticks = 0;
-        self.release(&mut st);
+        self.release(&mut st, true);
     }
 
     /// Wake the watcher for a tick now (a connect returned).
@@ -691,7 +708,7 @@ impl Owner {
                 }
             }
             Decision::Restore => {
-                self.release(&mut st);
+                self.release(&mut st, false);
                 st.gave_up = false;
             }
         }
@@ -736,8 +753,18 @@ impl Owner {
 
     /// Put the setting back if Daal set it. A failed restore keeps the
     /// state "set" so the next tick (or start, or login) tries again.
-    fn release(&self, st: &mut OwnerState) {
+    ///
+    /// Not set (or off) is not "nothing to do": an apply whose undo
+    /// failed, or a recover at start that failed, leaves the marker and
+    /// possibly the setting pointing at Daal. That leftover is restored
+    /// here too, at once when `now` (disconnect, quit, panic), else on
+    /// every [`LEFTOVER_RETRY_TICKS`]-th tick; until it is, the state
+    /// stays as it was.
+    fn release(&self, st: &mut OwnerState, now: bool) {
         if !matches!(st.system, System::Set | System::Held) {
+            if self.restore_leftover(st, now) == Restored::Failed {
+                return;
+            }
             if st.system == System::NotSet {
                 st.system = System::Off;
                 st.code = None;
@@ -761,18 +788,49 @@ impl Owner {
         }
     }
 
+    /// A leftover marker while the state says not set or off: restore
+    /// it (see [`Owner::release`]). `Nothing` when there is none, after
+    /// the wipe, or without the lock (another Daal's marker is not ours).
+    fn restore_leftover(&self, st: &mut OwnerState, now: bool) -> Restored {
+        if st.wiped || !marker::exists(&self.paths.state_dir) || !self.is_owner() {
+            st.leftover_wait = 0;
+            return Restored::Nothing;
+        }
+        if !now && st.leftover_wait > 0 {
+            st.leftover_wait -= 1;
+            return Restored::Failed;
+        }
+        let r = self.restore_from_marker();
+        if r == Restored::Failed {
+            st.leftover_wait = LEFTOVER_RETRY_TICKS - 1;
+            log::warn!("sysproxy: a leftover setting was not restored; tried again later");
+        } else {
+            st.leftover_wait = 0;
+            st.applied = None;
+            log::info!("sysproxy: leftover restored: {r:?}");
+        }
+        r
+    }
+
     /// A panic: put the setting back without waiting (quit and signals
     /// take the disconnect path, which waits). The panic may come while
     /// the mutex is held, by the panicking thread itself: then nothing is
     /// done here, and the marker check at the next start restores.
+    ///
+    /// The intent is left as it was. A panic off the main thread (a
+    /// command on a worker) does not end the process: the route keeps
+    /// running and the page keeps saying connected, so the watcher must
+    /// set the proxy again on its next carrying tick. With the intent
+    /// turned off here, every browser would go direct, past the tunnel,
+    /// for the rest of the session.
     pub fn restore_on_panic(&self) {
         let mut st = match self.st.try_lock() {
             Ok(g) => g,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        st.intent_on = false;
-        self.release(&mut st);
+        self.release(&mut st, true);
+        st.gave_up = false;
     }
 
     /// The panic wipe's first step (§3.4): restore; if that fails, no
@@ -790,6 +848,16 @@ impl Owner {
             _ => None,
         };
         let r = match kind {
+            // No readable marker, yet Daal set it: there is no
+            // "previous" to put back, so no proxy at all (§3.4).
+            None if matches!(st.system, System::Set | System::Held) || st.applied.is_some() => {
+                let direct_ok = match st.applied.as_mut() {
+                    Some(b) => b.write_direct().is_ok(),
+                    None => self.factory.current().is_some_and(|mut b| b.write_direct().is_ok()),
+                };
+                log::warn!("sysproxy: wipe: no readable marker; direct written={direct_ok}");
+                Restored::Failed
+            }
             None => Restored::Nothing,
             Some(k) => match self.factory.for_kind(k) {
                 Some(mut b) => {
@@ -808,6 +876,11 @@ impl Owner {
         st.system = System::Off;
         st.code = None;
         st.applied = None;
+        // The lock file is in the state directory the wipe is about to
+        // delete: an open handle there can make that fail on Windows.
+        // `after_wipe` takes it again; nothing is written in between
+        // (`wiped`).
+        self.lock.lock().unwrap_or_else(|p| p.into_inner()).take();
         r
     }
 
