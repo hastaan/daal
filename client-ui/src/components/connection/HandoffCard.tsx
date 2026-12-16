@@ -53,7 +53,10 @@ export const HANDOFF_APPS: readonly HandoffApp[] = [
 /** Failed-connect verdicts after which another network is worth naming:
  *  Daal's own ways ran out. Not `network_down` (the phone has no
  *  internet, so no app helps), not `none_usable` (the person can still
- *  choose a way by hand), not `cancelled`. */
+ *  choose a way by hand), not `cancelled`, and not '' (no verdict: the
+ *  host's call failed, among them Android's VPN permission step, where
+ *  another VPN app set to always on is the very thing in the way:
+ *  lib/vpnConsent.ts, field finding 2026-12-15). */
 const NOT_AFTER = new Set(['network_down', 'none_usable', 'cancelled', 'moved_on', '']);
 
 export function handoffShown(verdict: string): boolean {

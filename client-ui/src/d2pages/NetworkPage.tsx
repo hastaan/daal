@@ -108,7 +108,8 @@ import {
     type RunningPhase,
 } from '../lib/networkRows';
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
-import { EngineStartNotice, FailureBox, NoticeRow, StoreResetNotice } from './PageNotices';
+import { EngineStartNotice, FailureBox, NoticeRow, StoreResetNotice, VpnSettingsButton } from './PageNotices';
+import { vpnConsentKey, vpnConsentRefusal, type VpnConsentRefusal } from '../lib/vpnConsent';
 import { useEngineStartProblem } from '../lib/engineStart';
 import { autoIsUsing, autoVerdictKey, effectivePin, getPinnedRoute, setPinnedRoute, startConnect } from '../lib/autoConnect';
 import { chipHereText, chipScoreText, localDigits } from '../lib/measured';
@@ -460,6 +461,14 @@ export default function NetworkPage({ t, onNavigate }: Props) {
             // Cancelled by the person, or the poll already reported how
             // it ended: nothing more to say.
             if (cancelledRef.current || !stillOurs()) return;
+            // Android's VPN permission step: the engine never saw this
+            // connect; the page says why, and how out.
+            const consent = vpnConsentRefusal(e);
+            if (consent) {
+                setPending(null);
+                setFailure({ key: vpnConsentKey(consent), detail: errorText(e), routeId, consent });
+                return;
+            }
             // A refusal the engine can name gets its own sentence, shown
             // whether or not another route is still connected. A route
             // that started and failed its connection check gets the
@@ -545,7 +554,15 @@ export default function NetworkPage({ t, onNavigate }: Props) {
             const mine = fileConnectRef.current;
             setFileConnect(null);
             if (mine && !cancelledRef.current) {
-                setFailure({ key: 'network.action_failed', detail: errorText(e), routeIds: [...routeIds] });
+                // Android's VPN permission step says why (another VPN app
+                // set to always on, or not allowed); anything else is the
+                // plain sentence.
+                const consent = vpnConsentRefusal(e);
+                setFailure(
+                    consent
+                        ? { key: vpnConsentKey(consent), detail: errorText(e), routeIds: [...routeIds], consent }
+                        : { key: 'network.action_failed', detail: errorText(e), routeIds: [...routeIds] },
+                );
             }
         }
     };
@@ -762,7 +779,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
 
             {refusedShown && !failure && <NoticeRow t={t} text={t(connectRefusedKey(refusedShown))} />}
 
-            {failure && <FailureBox t={t} text={t(failure.key)} detail={failure.detail} />}
+            {failure && <FailureBox t={t} text={t(failure.key)} detail={failure.detail} action={failureAction(t, failure)} />}
 
             {startProblem && <EngineStartNotice t={t} detail={startProblem.detail} />}
 
@@ -977,6 +994,14 @@ export interface ConnectFailure {
     detail?: string;
     routeId?: string;
     routeIds?: string[];
+    /** Android's VPN permission step refused it (lib/vpnConsent.ts). */
+    consent?: VpnConsentRefusal;
+}
+
+/** The way out beside a failure's line: Android's VPN settings when
+ *  another VPN app is set to always on. */
+function failureAction(t: (k: string) => string, f: ConnectFailure) {
+    return f.consent === 'blocked' ? <VpnSettingsButton t={t} /> : undefined;
 }
 
 export interface FileSheetProps {
@@ -1213,7 +1238,9 @@ export function FileSheet({
                     {(pendingHere || (connectingFile && !inUse)) && (
                         <div style={{ fontSize: 13, color: 'var(--muted)' }}>{t('conn.headline_connecting')}</div>
                     )}
-                    {failureHere && failure && <FailureBox t={t} text={t(failure.key)} detail={failure.detail} />}
+                    {failureHere && failure && (
+                        <FailureBox t={t} text={t(failure.key)} detail={failure.detail} action={failureAction(t, failure)} />
+                    )}
                     <div>
                         <div
                             style={{
