@@ -33,9 +33,11 @@ class ConsentVerdictTest {
 
   @Test
   fun anotherVpnUpWidensTheWindow() {
-    assertEquals("other_vpn_quick", ConsentVerdict.judge(2_000, true, null).why)
-    assertFalse(ConsentVerdict.judge(2_000, false, null).blocked)
+    assertEquals("other_vpn_quick", ConsentVerdict.judge(1_800, true, null).why)
+    assertFalse(ConsentVerdict.judge(1_800, false, null).blocked)
     assertFalse(ConsentVerdict.judge(ConsentVerdict.QUICK_WITH_VPN_MS, true, null).blocked)
+    // A person's quick Cancel with another (not always-on) VPN up.
+    assertFalse(ConsentVerdict.judge(2_500, true, null).blocked)
   }
 
   @Test

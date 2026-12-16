@@ -38,8 +38,12 @@ object ConsentVerdict {
   /** Back sooner than this: nobody read the screen. */
   const val FAST_MS = 1_500L
 
-  /** With another app's VPN up, back sooner than this counts too. */
-  const val QUICK_WITH_VPN_MS = 3_000L
+  /**
+   * With another app's VPN up, back sooner than this counts too. Kept
+   * near [FAST_MS]: a person can answer Android's OK/Cancel screen in
+   * 2–3 s, and a quick Cancel here would be reported as blocked.
+   */
+  const val QUICK_WITH_VPN_MS = 2_000L
 
   class Verdict(val blocked: Boolean, val why: String) {
     val code: String get() = if (blocked) CODE_BLOCKED else CODE_DENIED
