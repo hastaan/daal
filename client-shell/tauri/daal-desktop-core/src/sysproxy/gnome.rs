@@ -248,7 +248,8 @@ impl<R: Runner> Backend for GnomeBackend<R> {
 // ---- the restore-at-login entry (§3.4) -------------------------------
 
 /// `$XDG_CONFIG_HOME/autostart/daal-proxy-restore.desktop` (or
-/// `~/.config/autostart/…`). Linux only: Windows' RunOnce entry is P2.
+/// `~/.config/autostart/…`). Linux only: Windows has a RunOnce value
+/// instead (windows.rs).
 pub fn login_entry_path() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         return None;

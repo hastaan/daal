@@ -5351,11 +5351,18 @@ pub fn run() {
                         tauri::image::Image::new_owned(vec![0u8; 16 * 16 * 4], 16, 16)
                     }))
                     .on_menu_event(move |handle, event| {
-                        let state: State<AppState> = handle.state();
                         match event.id.as_ref() {
                             "tray.connect" => { /* picks default route via UI */ }
                             "tray.disconnect" => {
-                                let _ = cmd::disconnect(&state);
+                                // Off the GTK/Win32 thread, like the
+                                // `disconnect` command: on desktop it
+                                // puts the system proxy back first
+                                // (gsettings calls with timeouts).
+                                let handle = handle.clone();
+                                tauri::async_runtime::spawn_blocking(move || {
+                                    let state: State<AppState> = handle.state();
+                                    let _ = cmd::disconnect(&state);
+                                });
                             }
                             "tray.open" => {
                                 if let Some(w) = handle.get_webview_window("main") {

@@ -91,8 +91,32 @@ impl WinSaved {
     }
 }
 
+/// The restore-at-login entry on Windows (§3.4): a value under
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce`. Windows
+/// sends no exit to the app when it shuts down, restarts or logs off, so
+/// a PC switched off while connected would come back with every browser
+/// pointing at a closed port. The value runs `--restore-proxy` at the
+/// next logon of this user (Windows deletes it before it runs); it is
+/// written with the marker and deleted with it.
+pub const RUN_ONCE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+pub const RUN_ONCE_VALUE: &str = "DaalProxyRestore";
+
+/// RunOnce command lines longer than this are not run.
+pub const RUN_ONCE_MAX: usize = 260;
+
+/// The RunOnce command for `exe`, or `None` when it cannot be one (too
+/// long, or a path with a quote, which no Windows path has).
+pub fn run_once_command(exe: &std::path::Path) -> Option<String> {
+    let exe = exe.to_str()?;
+    if exe.is_empty() || exe.contains('"') {
+        return None;
+    }
+    let cmd = format!("\"{exe}\" --restore-proxy");
+    (cmd.encode_utf16().count() < RUN_ONCE_MAX).then_some(cmd)
+}
+
 #[cfg(windows)]
-pub use ffi::WindowsBackend;
+pub use ffi::{run_once_remove, run_once_set, WindowsBackend};
 
 #[cfg(windows)]
 mod ffi {
@@ -152,6 +176,67 @@ mod ffi {
     #[link(name = "kernel32")]
     extern "system" {
         fn GlobalFree(h: *mut c_void) -> *mut c_void;
+    }
+
+    // winreg.h / winerror.h
+    const REG_SZ: u32 = 1;
+    const ERROR_SUCCESS: i32 = 0;
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    /// `HKEY_CURRENT_USER`: `(HKEY)(ULONG_PTR)((LONG)0x80000001)`, sign
+    /// extended to the pointer's width.
+    fn hkey_current_user() -> *mut c_void {
+        (0x8000_0001u32 as i32) as isize as *mut c_void
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegSetKeyValueW(
+            hkey: *mut c_void,
+            sub_key: *const u16,
+            value_name: *const u16,
+            kind: u32,
+            data: *const c_void,
+            len: u32,
+        ) -> i32;
+        fn RegDeleteKeyValueW(hkey: *mut c_void, sub_key: *const u16, value_name: *const u16) -> i32;
+    }
+
+    /// Write the RunOnce value for `exe` (see [`super::RUN_ONCE_KEY`]).
+    pub fn run_once_set(exe: &std::path::Path) -> Result<(), Fail> {
+        let cmd = super::run_once_command(exe).ok_or(Fail)?;
+        let key = wide(super::RUN_ONCE_KEY);
+        let name = wide(super::RUN_ONCE_VALUE);
+        let data = wide(&cmd);
+        // SAFETY: three NUL-terminated wide strings that live across the
+        // call; the length is the data's own, in bytes, with its NUL.
+        let rc = unsafe {
+            RegSetKeyValueW(
+                hkey_current_user(),
+                key.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                data.as_ptr() as *const c_void,
+                (data.len() * 2) as u32,
+            )
+        };
+        if rc == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(Fail)
+        }
+    }
+
+    /// Delete the RunOnce value. Not there is fine.
+    pub fn run_once_remove() -> Result<(), Fail> {
+        let key = wide(super::RUN_ONCE_KEY);
+        let name = wide(super::RUN_ONCE_VALUE);
+        // SAFETY: two NUL-terminated wide strings that live across the call.
+        let rc = unsafe { RegDeleteKeyValueW(hkey_current_user(), key.as_ptr(), name.as_ptr()) };
+        if rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(Fail)
+        }
     }
 
     fn wide(s: &str) -> Vec<u16> {

@@ -121,6 +121,7 @@ fn rig() -> Rig {
         state_dir: state,
         login_entry: Some(tmp.path().join("autostart").join("daal-proxy-restore.desktop")),
         exe: Some(tmp.path().join("no-such-daal")),
+        run_once: false,
     };
     Rig { _tmp: tmp, paths, d: Arc::new(Mutex::new(dc)) }
 }
@@ -453,6 +454,19 @@ fn windows_strings_flags_and_saved_state() {
 }
 
 // ---- 17: the watcher ---------------------------------------------------------
+
+#[test]
+fn windows_run_once_command() {
+    use std::path::Path;
+    assert_eq!(
+        windows::run_once_command(Path::new(r"C:\Program Files\Daal\Daal.exe")).as_deref(),
+        Some(r#""C:\Program Files\Daal\Daal.exe" --restore-proxy"#)
+    );
+    assert_eq!(windows::run_once_command(Path::new("")), None);
+    assert_eq!(windows::run_once_command(Path::new("C:\\a\"b.exe")), None);
+    let long = format!("C:\\{}.exe", "a".repeat(windows::RUN_ONCE_MAX));
+    assert_eq!(windows::run_once_command(Path::new(&long)), None);
+}
 
 #[test]
 fn decide_table() {

@@ -200,6 +200,10 @@ pub struct Paths {
     pub login_entry: Option<PathBuf>,
     /// The program the login entry runs with `--restore-proxy`.
     pub exe: Option<PathBuf>,
+    /// Windows: write the RunOnce value (windows.rs) as the login entry.
+    /// Only the real paths of a Windows build set it; tests never touch
+    /// the registry.
+    pub run_once: bool,
 }
 
 impl Paths {
@@ -213,6 +217,7 @@ impl Paths {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
                 .or_else(|| std::env::current_exe().ok()),
+            run_once: cfg!(windows),
         }
     }
 }
@@ -337,6 +342,12 @@ pub fn restore(b: &mut dyn Backend, p: &Paths) -> Restored {
 }
 
 fn write_login_entry(p: &Paths, m: &Marker) {
+    if let Saved::Windows(_) = &m.saved {
+        if p.run_once {
+            write_run_once(p);
+        }
+        return;
+    }
     let (Some(entry), Some(exe)) = (&p.login_entry, &p.exe) else {
         return;
     };
@@ -358,7 +369,22 @@ fn write_login_entry(p: &Paths, m: &Marker) {
     }
 }
 
+#[cfg(windows)]
+fn write_run_once(p: &Paths) {
+    let ok = p.exe.as_deref().is_some_and(|exe| windows::run_once_set(exe).is_ok());
+    if !ok {
+        log::warn!("sysproxy: the restore-at-logon entry was not written");
+    }
+}
+
+#[cfg(not(windows))]
+fn write_run_once(_: &Paths) {}
+
 fn remove_login_entry(p: &Paths) {
+    #[cfg(windows)]
+    if p.run_once && windows::run_once_remove().is_err() {
+        log::warn!("sysproxy: the restore-at-logon entry was not removed");
+    }
     if let Some(entry) = &p.login_entry {
         match std::fs::remove_file(entry) {
             Ok(()) => {}
@@ -615,6 +641,13 @@ impl Owner {
         let r = self.restore_from_marker();
         if r == Restored::Restored {
             st.recovered_at_start = true;
+        }
+        if r == Restored::Failed {
+            // Windows deletes a RunOnce value before running it: the
+            // marker is kept, so arm the entry again for the next logon.
+            if let Ok(Some(m)) = marker::read(&self.paths.state_dir) {
+                write_login_entry(&self.paths, &m);
+            }
         }
         if r != Restored::Nothing {
             log::info!("sysproxy: recover at start: {r:?}");
