@@ -45,7 +45,8 @@ import org.daal.desktop.vpn.StayOnStore
  *  - `process_start`: whenever the engine is a field-test build, on or
  *    off, once per process (the plugin's load, or the VPN service's
  *    engine start in a process no activity ran in);
- *  - `vpn`, `watchdog`, `power`, `net`: only while test mode is on (the
+ *  - `vpn` (the service's, and the plugin's VPN permission step),
+ *    `watchdog`, `power`, `net`: only while test mode is on (the
  *    engine's answer, cached for [STATUS_TTL_MS], asked again at every
  *    VPN start and every [STATUS_TTL_MS] while a field-test engine runs).
  *    `net` is sent again (for the network the VPN service watches) when
@@ -144,6 +145,30 @@ object FieldTestFacts {
     val start = what == "start"
     send(c, json, force = start)
     if (start && status?.let { it.compiled && it.on } == true) deliver(powerJson(c))
+  }
+
+  /**
+   * The plugin's VPN permission step (DaalPlatformPlugin.vpnStart): [what]
+   * is consent_asked | consent_blocked | consent_denied | start_failed;
+   * [why] a code word (ConsentVerdict's, or the exception's class name,
+   * never its message); [elapsedMs] from asking to the answer (null:
+   * none); [otherVpn] whether another app's VPN is up (null: not known).
+   * No other app's name or address. The person asked to connect, so
+   * origin is `user`; the service's own `start` follows a granted one.
+   */
+  fun consent(ctx: Context, what: String, why: String, elapsedMs: Long?, otherVpn: Boolean?) = post(ctx) { c ->
+    val json = JSONObject().apply {
+      put("kind", "vpn")
+      put("what", what)
+      put("gen", 0)
+      put("origin", "user")
+      put("why", word(why))
+      put("retry", 0)
+      if (elapsedMs != null && elapsedMs >= 0) put("elapsed_ms", elapsedMs.coerceAtMost(Int.MAX_VALUE.toLong()))
+      if (otherVpn != null) put("other_vpn", otherVpn)
+    }.toString()
+    // Asking is a VPN start as far as the status goes (§11.3).
+    send(c, json, force = what == "consent_asked")
   }
 
   /**
@@ -491,6 +516,8 @@ object FieldTestFacts {
       for (k in listOf("validated", "metered", "roaming", "captive")) o.put(k, JSONObject.NULL)
     }
     o.put("ipv6", if (link != null) globalIpv6(link) else JSONObject.NULL)
+    // Another app's VPN up beside (or instead of) Daal's: yes / no only.
+    OtherVpn.up(c)?.let { o.put("other_vpn", it) }
     val tm = telephony(c)
     o.put("sim_mccmnc", (try { tm?.simOperator } catch (_: Throwable) { null }).orEmpty().takeIf { mccMnc(it) } ?: "")
     o.put("sim_operator", label(try { tm?.simOperatorName } catch (_: Throwable) { null }, 32))
