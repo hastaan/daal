@@ -1780,15 +1780,17 @@ reprovision: could not delete the old server'\''s firewall'
     env DAAL_NAIVE=0 bash -c "source <(sed -n '1,/^unset OUT_DIR/p' '$SELF' | sed 's/ DAAL_NAIVE//') && [ -n \"\${DAAL_NAIVE+x}\" ]"
   # A-05: a second run waits for no one: it stops with a clear line.
   mkdir -p "$tmp/lockroot"
+  # A pre-push hook in a git worktree exports an absolute GIT_DIR, which
+  # would point take_build_lock at the repository's lock, not lockroot's.
   expect fail "a second build while one holds the build lock: refused" \
-    flock -n "$tmp/lockroot/.build-apk.lock" bash -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
+    env -u GIT_DIR -u GIT_WORK_TREE flock -n "$tmp/lockroot/.build-apk.lock" bash -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
   expect ok   "  ... and it says why" grep -q "another run of tools/release/build-apk.sh is building now" "$tmp/out.txt"
   expect ok   "with the lock free: taken" \
-    bash -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
+    env -u GIT_DIR -u GIT_WORK_TREE bash -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
   # APK-SMALL: with no flock on the machine it says that, not "another run".
   mkdir -p "$tmp/noflock-bin"
   expect fail "no flock installed: refused" \
-    env PATH="$tmp/noflock-bin" "$BASH" -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
+    env -u GIT_DIR -u GIT_WORK_TREE PATH="$tmp/noflock-bin" "$BASH" -c "$(declare -f say die take_build_lock); TAG='$TAG'; ROOT='$tmp/lockroot'; take_build_lock"
   expect ok   "  ... and it says flock is missing, not that another run is building" \
     bash -c "grep -q 'flock is not installed' '$tmp/out.txt' && ! grep -q 'another run' '$tmp/out.txt'"
   # A-06: Gradle's APKs of this run are deleted, whatever happened.
