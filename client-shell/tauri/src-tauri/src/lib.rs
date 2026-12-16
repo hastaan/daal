@@ -743,7 +743,7 @@ fn proxy_status(state: State<'_, AppState>) -> Result<String, String> {
 #[cfg(mobile)]
 #[tauri::command]
 fn proxy_status() -> Result<String, String> {
-    Err("proxy_status: not on this platform".into())
+    cmdlog::logged("proxy_status", || Err("proxy_status: not on this platform".to_string()))
 }
 
 #[tauri::command]
