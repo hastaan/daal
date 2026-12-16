@@ -43,7 +43,7 @@ those other ways (ANDROID-DEV-NO-CHECKS).
 The script sets one writable default for Go build state:
 
 ```bash
-GOCACHE=/tmp/daal-go-build
+GOCACHE=~/.cache/daal-go-build
 ```
 
 Desktop packaging defaults to a Linux `.deb` bundle because AppImage packaging needs a less restricted host filesystem than the project sandbox provides. Override it on a full release host:

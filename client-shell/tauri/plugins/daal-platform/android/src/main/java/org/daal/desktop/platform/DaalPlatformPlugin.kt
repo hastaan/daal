@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.graphics.Color
 import android.os.PersistableBundle
@@ -29,6 +30,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.concurrent.TimeUnit
 import org.daal.desktop.vpn.BACK_JS
+import org.daal.desktop.vpn.ConsentVerdict
 import org.daal.desktop.vpn.StayOn
 import org.daal.desktop.vpn.StayOnStore
 import org.daal.desktop.vpn.DaalVpnService
@@ -396,7 +398,18 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
 
   private var pendingStartArgs: VpnStartArgs? = null
   private var pendingInvoke: Invoke? = null
+  /** When Android's VPN permission screen was asked for (elapsedRealtime). */
+  private var consentAskedAt = 0L
 
+  /**
+   * Rejects with a closed code the page reads (client-ui/src/lib/
+   * vpnConsent.ts), never Android's or Kotlin's own words, when the
+   * VPN permission step fails: ConsentVerdict.CODE_BLOCKED (another VPN
+   * app keeps Daal from it: field finding 2026-12-15, Psiphon as the
+   * Always-on VPN) or CODE_DENIED. Each step is also a field-test `vpn`
+   * event (consent_asked / consent_blocked / consent_denied /
+   * start_failed) on a test phone.
+   */
   @Command
   fun vpnStart(invoke: Invoke) {
     try {
@@ -408,6 +421,8 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
         // the system Activity returns.
         pendingStartArgs = args
         pendingInvoke = invoke
+        FieldTestFacts.consent(activity, "consent_asked", "prepare", null, OtherVpn.up(activity))
+        consentAskedAt = SystemClock.elapsedRealtime()
         startActivityForResult(invoke, consent, "vpnConsentResult")
         return
       }
@@ -420,12 +435,15 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(response)
     } catch (t: Throwable) {
       Logger.error("DaalPlatformPlugin.vpnStart failed: ${t.message}")
+      FieldTestFacts.consent(activity, "start_failed", t.javaClass.simpleName, null, null)
       invoke.reject(t.message ?: "vpnStart failed")
     }
   }
 
   @ActivityCallback
   fun vpnConsentResult(invoke: Invoke, result: ActivityResult) {
+    val elapsed = if (consentAskedAt > 0L) SystemClock.elapsedRealtime() - consentAskedAt else -1L
+    consentAskedAt = 0L
     val args = pendingStartArgs ?: run {
       invoke.reject("no pending start args")
       return
@@ -433,7 +451,11 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
     pendingStartArgs = null
     pendingInvoke = null
     if (result.resultCode != Activity.RESULT_OK) {
-      invoke.reject("VPN consent denied")
+      val otherVpn = OtherVpn.up(activity)
+      val v = ConsentVerdict.judge(elapsed, otherVpn, OtherVpn.alwaysOnOther(activity))
+      Logger.warn("DaalPlatformPlugin.vpnStart: VPN permission not given (${v.code}, ${v.why}, $elapsed ms)")
+      FieldTestFacts.consent(activity, v.what, v.why, elapsed, otherVpn)
+      invoke.reject(v.code)
       return
     }
     try {
@@ -446,6 +468,7 @@ class DaalPlatformPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(response)
     } catch (t: Throwable) {
       Logger.error("DaalPlatformPlugin.vpnStart (after consent) failed: ${t.message}")
+      FieldTestFacts.consent(activity, "start_failed", t.javaClass.simpleName, elapsed, null)
       invoke.reject(t.message ?: "vpnStart post-consent failed")
     }
   }

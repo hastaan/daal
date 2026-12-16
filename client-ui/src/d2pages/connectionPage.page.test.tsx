@@ -174,6 +174,54 @@ describe('Home, mounted', () => {
     });
 });
 
+// Field finding 2026-12-15: another app (Psiphon) as Android's
+// Always-on VPN closed the permission screen unseen, and Home said only
+// "Daal could not connect." The plugin's code now gets one line that
+// says why, the way out beside it, the code under Details; no card
+// pointing to other VPN apps, and an older engine failure is not shown
+// as this tap's answer.
+describe("Android's VPN permission step", () => {
+    it('another VPN app set to always on: its line, VPN settings, Try again', async () => {
+        android = true;
+        const e = home();
+        e.set({ state: 'disconnected', auto: { ...IDLE, state: 'failed', mode: true, verdict: 'all_failed', tried: [] } });
+        e.calls.connectAuto.mockImplementation(async () => {
+            throw 'daal-platform mobile plugin: consent_blocked_other_vpn';
+        });
+        const body = await mount();
+        await rig.click(btn(body, 'bird'));
+        const notice = byAttr(body, 'data-testid', 'vpn-consent');
+        expect(notice?.textContent).toContain(t('vpn.consent.other_vpn'));
+        expect(byAttr(body, 'data-testid', 'home-headline')?.textContent).toBe(t('conn.headline_error'));
+        expect(body.textContent).not.toContain(t('auto.verdict.all_failed.do'));
+        expect(body.textContent).not.toContain('consent_blocked_other_vpn');
+        await rig.click(btn(body, 'vpn-settings'));
+        expect(opened).toEqual(['vpn']);
+        await rig.click(byAttr(notice!, 'data-button', 'notice-details'));
+        expect(body.textContent).toContain('consent_blocked_other_vpn');
+        // Try again asks again; the line goes meanwhile.
+        e.calls.connectAuto.mockImplementation(async () => null);
+        await rig.click(btn(body, 'try-again'));
+        expect(e.calls.connectAuto).toHaveBeenCalledTimes(2);
+        expect(byAttr(body, 'data-testid', 'vpn-consent')).toBeFalsy();
+    });
+
+    it('not allowed: its line, no settings button; a picked way gets no sheet of other ways', async () => {
+        android = true;
+        setPinnedRoute('r2');
+        home({
+            connect: async () => {
+                throw 'daal-platform mobile plugin: consent_denied';
+            },
+        });
+        const body = await mount();
+        await rig.click(btn(body, 'bird'));
+        expect(byAttr(body, 'data-testid', 'vpn-consent')?.textContent).toContain(t('vpn.consent.denied'));
+        expect(btn(body, 'vpn-settings')).toBeFalsy();
+        expect(btn(body, 'retry-way')).toBeFalsy();
+    });
+});
+
 describe('one notice at most', () => {
     it('the store-reset notice is said, and once read stays away for that reset', async () => {
         const e = home();

@@ -323,8 +323,12 @@ describe('connectFailedKey', () => {
         expect(handler).not.toMatch(/String\(e\)/);
         // The caught error's text goes one place only: the `detail` that
         // the page folds under "Details". The sentence is always a key.
-        expect(handler.match(/errorText\(/g)).toHaveLength(1);
-        expect(handler).toMatch(/detail: errorText\(e\)/);
+        // (Twice: Android's VPN permission step has its own sentence,
+        // lib/vpnConsent.ts, before the engine's.)
+        const uses = handler.match(/errorText\(/g) ?? [];
+        expect(uses).toHaveLength(2);
+        expect(handler.match(/detail: errorText\(e\)/g)).toHaveLength(uses.length);
+        expect(handler).toMatch(/key: vpnConsentKey\(consent\), detail: errorText\(e\)/);
         // ...either the one for a switch that went back to the route
         // that was connected (a key too: lib/networkRows.ts), or the
         // engine's verdict.

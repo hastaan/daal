@@ -247,6 +247,7 @@ func TestFieldTestRedaction_RealBundlesCarryNoSecrets(t *testing.T) {
 	for _, ev := range []string{
 		`{"kind":"process_start","exit":{"reason":"low_memory","status":0,"at":"2026-12-13T08:00:00.000Z"},"vpn_wanted":true,"vpn_running":false,"sdk":30,"release":"11","maker":"samsung","model":"SM-A125F","low_ram":true}`,
 		`{"kind":"vpn","what":"start","gen":3,"origin":"stay_on","why":"restore","retry":0}`,
+		`{"kind":"vpn","what":"consent_blocked","gen":0,"origin":"user","why":"fast_return","retry":0,"elapsed_ms":180,"other_vpn":true}`,
 		`{"kind":"watchdog","decision":"restart","why":"start"}`,
 		`{"kind":"power","power_save":false,"idle":false,"battery_exempt":true,"data_saver":"disabled","always_on":null,"lockdown":null,"charging":true,"battery_pct":41}`,
 		`{"kind":"net","type":"wifi","validated":true,"metered":false,"roaming":false,"captive":false,"ipv6":true,"sim_mccmnc":"43211","sim_operator":"MCI","net_operator":"IR-MCI","dns":["` + ftlLinkDNS4 + `","` + ftlLinkDNS6 + `"],"private_dns":"strict","private_dns_name":"` + ftlPrivateDNS + `"}`,

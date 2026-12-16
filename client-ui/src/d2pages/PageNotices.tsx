@@ -12,9 +12,13 @@
 //   NoticeRow         the shape all of them share, for the page's own
 //                     notices ("this build cannot carry traffic", a
 //                     refused connect).
+//   VpnSettingsButton Android's VPN settings, beside "another VPN app is
+//                     set to always on" (lib/vpnConsent.ts).
 import type { CSSProperties, ReactNode } from 'react';
 import { Button, Disclosure, StateIcon } from '../design/primitives';
 import { mix } from '../design/mix';
+import { openVpnSettings } from '../lib/bridge';
+import { VPN_SETTINGS_KEY } from '../lib/vpnConsent';
 
 type T = (k: string) => string;
 
@@ -97,6 +101,7 @@ export function FailureBox({
     text,
     detail,
     onRetry,
+    action,
 }: {
     t: T;
     /** Already translated. */
@@ -104,6 +109,8 @@ export function FailureBox({
     /** Raw error text (lib/errorText.ts), or nothing. */
     detail?: string;
     onRetry?: () => void;
+    /** Another way out, when there is no Try again. */
+    action?: ReactNode;
 }) {
     return (
         <NoticeRow
@@ -111,13 +118,25 @@ export function FailureBox({
             text={text}
             detail={detail}
             action={
-                onRetry && (
+                onRetry ? (
                     <Button size="sm" variant="secondary" onClick={onRetry} dataButton="notice-retry">
                         {t('network.try_again')}
                     </Button>
+                ) : (
+                    action
                 )
             }
         />
+    );
+}
+
+/** Android's VPN settings, where another app's Always-on VPN is switched
+ *  off (field finding 2026-12-15). */
+export function VpnSettingsButton({ t }: { t: T }) {
+    return (
+        <Button size="sm" variant="secondary" onClick={() => void openVpnSettings()} dataButton="vpn-settings">
+            {t(VPN_SETTINGS_KEY)}
+        </Button>
     );
 }
 

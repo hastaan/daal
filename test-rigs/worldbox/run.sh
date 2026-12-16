@@ -44,7 +44,7 @@ ART="${WB_ARTIFACTS:-$REPO/dist-release/relay-v1.7.1}"
 # phone's does not: the loopback proxy inbound (ops proxy, proxy-auto).
 # It changes nothing for a phone session (no proxy mode, a TUN as ever).
 ENGINE_TAGS="singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego"
-export GOCACHE="${GOCACHE:-/tmp/daal-go-build}"
+export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/daal-go-build}"
 # WB_GO_MOD: the module mode of every build here. The default (-mod=mod)
 # is what the rig always used; -mod=readonly builds without touching any
 # go.mod / go.sum (what a shared working tree wants).

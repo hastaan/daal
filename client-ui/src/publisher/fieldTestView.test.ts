@@ -143,6 +143,58 @@ describe('a full bundle (L1 golden full.json)', () => {
     });
 });
 
+// Field finding 2026-12-15: another app's Always-on VPN closed Android's
+// permission screen unseen, and the report said nothing. The VPN
+// permission step's vpn entries show under App and phone, step in the
+// heading, with elapsed_ms and other_vpn; the net record's other_vpn too.
+describe('the VPN permission step (field finding 2026-12-15)', () => {
+    const b = JSON.parse(FULL);
+    b.life.push(
+        { at: '2026-12-15T09:00:00.000Z', kind: 'vpn', what: 'consent_asked', gen: 0, origin: 'user', why: 'prepare', retry: 0, other_vpn: true },
+        {
+            at: '2026-12-15T09:00:00.180Z',
+            kind: 'vpn',
+            what: 'consent_blocked',
+            gen: 0,
+            origin: 'user',
+            why: 'fast_return',
+            retry: 0,
+            elapsed_ms: 180,
+            other_vpn: true,
+        },
+    );
+    b.networks[0].other_vpn = true;
+    const raw = JSON.stringify(b);
+    const v = parseFieldTest(raw)!;
+
+    it('shows each step under App and phone, its word in the heading', () => {
+        const life = v.sections.find((x) => x.id === 'life')!;
+        expect(en[life.titleKey]).toBe('App and phone');
+        const blocked = life.blocks.find((x) => x.head.endsWith('vpn consent_blocked'))!;
+        expect(blocked).toBeTruthy();
+        expect(blocked.rows).toEqual(
+            expect.arrayContaining([
+                { k: 'what', v: 'consent_blocked' },
+                { k: 'why', v: 'fast_return' },
+                { k: 'elapsed_ms', v: '180' },
+                { k: 'other_vpn', v: 'yes' },
+            ]),
+        );
+        expect(life.blocks.some((x) => x.head.endsWith('vpn consent_asked'))).toBe(true);
+        // A vpn entry from the service keeps its step in the heading too.
+        expect(life.blocks.some((x) => / vpn start$/.test(x.head))).toBe(true);
+    });
+
+    it('the net record says another VPN was up, and the text keeps the rule', () => {
+        const nets = v.sections.find((x) => x.id === 'networks')!;
+        expect(nets.blocks[0].rows).toEqual(expect.arrayContaining([{ k: 'other_vpn', v: 'yes' }]));
+        const text = fieldTestText(t, v, '');
+        expect(text).toContain('other_vpn: yes');
+        expect(text).toContain('elapsed_ms: 180');
+        checkRule(raw, text);
+    });
+});
+
 describe('a short bundle (L1 golden short.json)', () => {
     it('is read, short, with what it carries', () => {
         const v = parseFieldTest(SHORT)!;

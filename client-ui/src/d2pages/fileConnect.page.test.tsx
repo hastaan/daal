@@ -159,6 +159,39 @@ describe('Connect with this file, Android shape', () => {
     });
 });
 
+// Field finding 2026-12-15: another app (Psiphon) as Android's
+// Always-on VPN closed the permission screen unseen; the sheet said only
+// "Something went wrong.". The plugin now rejects with a code, and the
+// sheet says why in one line, with Android's VPN settings beside it and
+// the raw code under Details.
+describe("Connect with this file, Android's VPN permission step", () => {
+    it('another VPN app set to always on: its line and the VPN settings button', async () => {
+        androidLike(async () => {
+            throw 'daal-platform mobile plugin: consent_blocked_other_vpn';
+        });
+        const body = await openFile('Test');
+        await rig.click(button(body));
+        expect(body.textContent).toContain(t('vpn.consent.other_vpn'));
+        expect(body.textContent).not.toContain(t('network.action_failed'));
+        expect(byAttr(body, 'data-button', 'vpn-settings')?.textContent).toBe(t('vpn.consent.settings'));
+        // The raw code only under Details.
+        expect(body.textContent).not.toContain('consent_blocked_other_vpn');
+        await rig.click(byAttr(body, 'data-button', 'notice-details'));
+        expect(body.textContent).toContain('consent_blocked_other_vpn');
+        expect(button(body)?.textContent).toBe(t('network.connect_file'));
+    });
+
+    it('not allowed: its line, no settings button', async () => {
+        androidLike(async () => {
+            throw 'daal-platform mobile plugin: consent_denied';
+        });
+        const body = await openFile('Test');
+        await rig.click(button(body));
+        expect(body.textContent).toContain(t('vpn.consent.denied'));
+        expect(byAttr(body, 'data-button', 'vpn-settings')).toBeFalsy();
+    });
+});
+
 describe("the person's pin", () => {
     it('stays when the file connect fails', async () => {
         setPinnedRoute('o1');

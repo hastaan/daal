@@ -70,7 +70,9 @@ import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotic
 import { alwaysOnNudgeDue, batteryNudgeDue, markAlwaysOnNudgeDone, markBatteryNudgeDone } from '../lib/alwaysOnNudge';
 import { isAndroid, openBatterySettings, openVpnSettings } from '../lib/bridge';
 import { aroundAddress, proxyAddress, proxyNotSet } from '../lib/proxyMode';
-import { EngineStartNotice, NoticeRow, StoreResetNotice } from './PageNotices';
+import { EngineStartNotice, NoticeRow, StoreResetNotice, VpnSettingsButton } from './PageNotices';
+import { vpnConsentKey, vpnConsentRefusal, type VpnConsentRefusal } from '../lib/vpnConsent';
+import { errorText } from '../lib/errorText';
 import { tapAllowedWithStartProblem, useEngineStartProblem } from '../lib/engineStart';
 import RecoverySheet from '../components/RecoverySheet';
 import { useDeveloperMode } from '../lib/devMode';
@@ -175,6 +177,10 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     // An automatic connect whose call itself failed (the host could not
     // start it): the generic sentence, never the caught text.
     const [hostFailed, setHostFailed] = useState(false);
+    // The last connect stopped at Android's VPN permission step (another
+    // VPN app set to always on, or not allowed): why, in one line, with
+    // the raw code under Details (lib/vpnConsent.ts).
+    const [consent, setConsent] = useState<{ kind: VpnConsentRefusal; detail: string } | null>(null);
     // True once this page has seen a connection up: when the engine
     // then moves to another route by itself the words are "that way
     // stopped working", not a first-time "trying way 2 of 4".
@@ -318,6 +324,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         connectInFlight,
         intent,
         hostFailed,
+        consent: consent?.kind,
         pinnedRaw,
         routes,
         wasConnected: wasConnectedRef.current,
@@ -365,6 +372,12 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         return () => clearTimeout(id);
     }, [optimistic]);
 
+    // A connection that came up (or is coming up) after all, however it
+    // started: the permission line is old news.
+    useEffect(() => {
+        if (conn?.state === 'connected' || conn?.state === 'connecting') setConsent(null);
+    }, [conn?.state]);
+
     const disconnectNow = async () => {
         // Whatever is running stops: a connected route, a route the
         // engine is still checking (this cancels the check — the
@@ -373,6 +386,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         // on `busy`: the connect in flight is exactly what this is for.
         if (connectInFlight) cancelledRef.current = true;
         setHostFailed(false);
+        setConsent(null);
         // Optimistic: immediately render disconnected so the eagle
         // greys out the moment the user taps; the next poll confirms.
         setOptimistic('disconnected');
@@ -401,6 +415,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         // in <50 ms or after trying every route.
         setIntent(what.kind);
         setHostFailed(false);
+        setConsent(null);
         setImportedOver(undefined);
         setOptimistic('connecting');
         setBusy(true);
@@ -428,9 +443,15 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 if (!stale) applyConn(c);
                 if (c.state !== 'disconnected' && !stale) setOptimistic(null);
             } catch { /* the poll will catch up */ }
-        } catch {
+        } catch (e) {
             setOptimistic(null);
-            if (!cancelledRef.current) {
+            const refusal = vpnConsentRefusal(e);
+            if (refusal && !cancelledRef.current) {
+                // Android's VPN permission step: the engine never saw
+                // this tap. Its own line says why; no sheet of other ways
+                // (none of them would get past it either).
+                setConsent({ kind: refusal, detail: errorText(e) });
+            } else if (!cancelledRef.current) {
                 // What happened is in the engine's own account: a
                 // connect it REFUSED (an old file, a route still
                 // cooling down) and an automatic connect that found
@@ -655,12 +676,22 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         markBatteryNudgeDone();
         setBatteryAnswered(true);
     };
-    // One notice at most: Daal did not start > the saved files were
-    // reset > this build cannot carry traffic > the system proxy could
-    // not be set (desktop) > the engine refused >
-    // the Always-on nudge > the battery line.
+    // One notice at most: Daal did not start > Android's VPN permission
+    // step refused the last tap > the saved files were reset > this
+    // build cannot carry traffic > the system proxy could not be set
+    // (desktop) > the engine refused > the Always-on nudge > the
+    // battery line.
     const notice = startProblem ? (
         <EngineStartNotice t={t} detail={startProblem.detail} />
+    ) : failure?.consent && consent ? (
+        <NoticeRow
+            t={t}
+            tone="warn"
+            dataTestId="vpn-consent"
+            text={t(vpnConsentKey(failure.consent))}
+            action={failure.consent === 'blocked' ? <VpnSettingsButton t={t} /> : undefined}
+            detail={consent.detail}
+        />
     ) : storeReset ? (
         <StoreResetNotice
             t={t}
