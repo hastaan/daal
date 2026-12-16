@@ -3,6 +3,9 @@
 //!
 //! * `engine` — the dlopen wrapper around `libdaalcore.{so,dll,dylib}`
 //!   and the typed Rust API over the engine_* C ABI.
+//! * `sysproxy` — desktop only: the OS system proxy pointed at the
+//!   engine's loopback proxy (proxy mode), saved before, restored after,
+//!   and after a crash (specs/desktop-proxy-mode-v1.md §3, §4).
 //! * `tun_helper` — IPC with the privileged TUN helper (Linux) or
 //!   Windows service.
 //! * `commands` — the typed Tauri command surface (each command has a
@@ -28,6 +31,8 @@ pub mod engine_boot;
 pub mod errors;
 pub mod wipe;
 pub mod state;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod sysproxy;
 pub mod tun_helper;
 pub mod ui_life;
 
