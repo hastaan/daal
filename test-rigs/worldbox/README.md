@@ -37,11 +37,13 @@ No sudo, no network, no VPS, no phone.
 | **quick** (~4 min at 2 worlds at a time) | `clean` | no censor × all 7 families on the tree's mgmt daemon, plus the ops `switch` (a live route switch, TCP family ↔ QUIC family), `revoke`, `l1`, `mgmtauth`, `tamper` |
 | | `auto` | the **automatic connect** — the main screen's one button, no route named — on the four routes a default relay serves: op `auto` (see "Client-side ops") |
 | | `release` | the **pinned release artefacts** (what a relay provisioned today really downloads) × the default families, plus `revoke`, `mgmtauth` |
+| | `desktop` | the **desktop engine's way in** (specs/desktop-proxy-mode-v1.md): no TUN, a loopback HTTP/SOCKS proxy — ops `proxy` and `proxy-auto` on vless-reality, websocket-tls and naive (see "Client-side ops `proxy`, `proxy-auto`") |
 | | one per censor scenario (15) | the scenario's raw proofs, and its verdict for one TCP family (vless-reality) and one QUIC family (hysteria2) |
 | **full** (~35 min at 2 worlds at a time) | one per censor scenario (15) | every scenario × all 7 families; under `sni-rst-stateless` and `sni-rst-first-two` also op `desync` (the engine's ClientHello split, see "Client-side op `desync`") |
 | | `clean.recipients`, `clean.rotation` | the whole lifecycle on the tree daemon × all 7 families: recipients, revoke, wrong credentials, tamper, mgmt-auth, repeated relay restarts; then L1, **L2 then L3** (the cover host moves, then the address — the order in which naive's certificate matters), freshness, capability honesty |
 | | `clean.switch` | one phone, many routes: `switch`, then `switch-all` — a live switch between **every ordered pair** of the 7 families (42) in one session |
 | | `clean.auto` | op `auto` with all 7 families' routes on the phone (three of them behind the experimental gate, which the op leaves off) |
+| | `desktop`, `desktop.sni-drop` | ops `proxy`, `proxy-auto` as in quick; then the desktop's one button where the censor swallows the REALITY hello |
 | | `auto-deep` | op `auto-deep`: what the automatic connect does on its own clock or at the cost of a whole failed pass — grades a slow route, moves off one for speed and holds, stays put on a metered network, keeps each network's memory apart, says `network_down` on the host's word, leaves nothing of a side instance behind |
 | | `relay-ip-block`, `total-blackout`, `quic-drop` (+`auto`) | one press of the button **under the scenario**, the phone reporting the network as Android would: nothing can carry (and the verdict that must come back), or only the QUIC routes are stopped |
 | | `release.lifecycle` | the whole lifecycle again on the pinned release artefacts × the default families |
@@ -846,6 +848,34 @@ which the engine can say because it was told — FINDINGS AUTO-1) and
 `nothing_left_running`. Under `total-blackout` a second phone,
 `scenario-untold`, presses with no report: `relay_unreachable`, what a
 host with no network observer still gets.
+
+**Client-side ops `proxy`, `proxy-auto`** (`driver/ops_proxy.go`) are
+the desktop. Its engine is the phone's with one more inbound (`mixed`,
+tag `daal_proxy`, which run.sh builds the lab engine with): no TUN, no
+routing, an HTTP/SOCKS proxy on 127.0.0.1 that the person's apps are
+pointed at. `wb-client --proxy` drives it as the desktop shell does
+(`engine_set_proxy_mode` on first, no protect callback, no TUN);
+`wb probe --via-proxy` is the app (CONNECT, SOCKS5 with the name sent as
+a name, or absolute form), and `wb proxycheck` asks what the proxy must
+refuse. The lab internet's resolver answers `blocked.example` with the
+target, so a fetch by name works only if the relay resolved it. Op
+`proxy`, per family: fetches by name through all three kinds and by
+address, the target seeing the relay; the name asked for by the relay
+and never by this machine (`no_local_dns`, with a control lookup that
+is seen); origin form answered 400; an Upgrade request with no
+destination reaching nothing; loopback (by address, `localhost`,
+`*.localhost`, 127/8, the proxy's own port) refused by every kind;
+`proxy off` refused while connected; nothing listening before connect
+or after disconnect, the port kept; and a second desktop whose
+environment points every proxy variable at its own port, which must
+still carry. With `WB_DESKTOP_SO=<dir>` (the directory
+`tools/build-engine-desktop.sh` wrote) a third desktop per family runs
+the **shipped** `libdaalcore.so` through its C ABI (`desktop-so.py`),
+and for naive checks that the Cronet mapped is the one beside the
+library. Op `proxy-auto` is op `auto`'s phones (`first`, `blocked`,
+`all-blocked`, `fall-over`, or one press under a scenario that blocks
+something) as desktops: every carry is checked through the proxy and on
+the wire, and after the fall-over the proxy's address is the same.
 
 `auto-deep` (`driver/ops_auto_deep.go`; full only, its own world) is the
 slow half of the same button. Five phones:

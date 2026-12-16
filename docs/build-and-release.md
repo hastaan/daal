@@ -18,7 +18,7 @@ is retired (owner's decision 6, finish plan wave 2).
 ./daal test            # run all Go + Rust test suites
 ./daal build           # build engine + CLIs + Tauri desktop (slow)
 ./daal package         # collect artifacts under build/release/
-./daal release-check   # verify ABI=75, engine version, no bad imports, no field-test engine
+./daal release-check   # verify ABI=76, engine version, no bad imports, no field-test engine
 ./daal manifest        # print build/release/manifest.json
 ```
 
@@ -142,7 +142,7 @@ person's decision, made when a release is ready.
 - **Locked invariant 52.** No `daal/publisher/directory` references anywhere (FRP-13 closure).
 - **Locked invariant 47.** No `CellAdminScreen` / `ModifierAdminScreen` / `publisherAdmin` references anywhere in the tree. This was Android-specific when written; since the Compose tree was removed (`daal:405-407`) it greps every `.kt` / `.java` / `.ts` / `.tsx` / `.rs` source file.
 - **`spec_version=4`** pinned in specs / bundle.
-- **ABI symbol count.** `nm -D --defined-only` must show 75 `engine_*` exported symbols (the same in both builds: the three `engine_fieldtest_*` exports exist under `nofieldtest` too) in each engine `.so` it counts — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. It never reads the tracked copy under `client-shell/tauri/src-tauri/resources/`. In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only `build/test/libdaalcore.so`, the engine `./daal test` just built, and fails when that engine is missing. Run by hand, it counts every engine present (`build/libdaalcore.so` and `build/test/libdaalcore.so`), and with none it warns, which is not a pass (`DAAL_RELEASE_STRICT=1` makes that a failure). A missing `nm` with an engine present always fails.
+- **ABI symbol count.** `nm -D --defined-only` must show 76 `engine_*` exported symbols (the same in both builds: the three `engine_fieldtest_*` exports exist under `nofieldtest` too) in each engine `.so` it counts — the authoritative ledger is at the end of `specs/engine-abi-v1.md`. It never reads the tracked copy under `client-shell/tauri/src-tauri/resources/`. In the pre-push hook (`DAAL_GATE=1`) and in CI it counts only `build/test/libdaalcore.so`, the engine `./daal test` just built, and fails when that engine is missing. Run by hand, it counts every engine present (`build/libdaalcore.so` and `build/test/libdaalcore.so`), and with none it warns, which is not a pass (`DAAL_RELEASE_STRICT=1` makes that a failure). A missing `nm` with an engine present always fails.
 - **No field-test engine where a release engine belongs.** The sentinel `daal-fieldtest-compiled-v1` must not be in `build/libdaalcore.so`, the desktop `resources/libdaalcore.so` or any Android `jniLibs` engine; `build/test/` is exempt; `DAAL_FIELD_TEST=1` turns the failure into a list (see "The field-test build").
 - **Working tree clean.** A dirty tree is a warn, not a fail — but a dirty tree on a release tag is a problem you should fix.
 

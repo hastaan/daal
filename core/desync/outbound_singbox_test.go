@@ -224,10 +224,12 @@ func TestStockContextRejectsDesyncOutbound(t *testing.T) {
 	}
 }
 
-// The engine's context knows only the two inbounds the engine creates
-// (tun, socks) and no services. Any other inbound type, or a service,
-// fails the parse loudly instead of starting a listener nobody asked for.
-func TestBoxContextInboundsAreTunAndSocksOnly(t *testing.T) {
+// The engine's context knows only the inbounds the engine creates (tun,
+// socks, and in a daal_proxy build the desktop's mixed loopback proxy)
+// and no services.
+// Any other inbound type, or a service, fails the parse loudly instead
+// of starting a listener nobody asked for.
+func TestBoxContextInboundsAreTunSocksAndMixedOnly(t *testing.T) {
 	ctx := BoxContext(context.Background())
 	ok, _ := json.Marshal(map[string]any{"inbounds": []any{
 		map[string]any{"type": "tun", "tag": "tun-in", "address": []any{"10.20.30.40/30"}, "stack": "gvisor"},
@@ -236,7 +238,18 @@ func TestBoxContextInboundsAreTunAndSocksOnly(t *testing.T) {
 	if _, err := singjson.UnmarshalExtendedContext[option.Options](ctx, ok); err != nil {
 		t.Fatalf("tun + socks: %v", err)
 	}
-	for _, typ := range []string{"mixed", "http", "vless", "shadowsocks", "hysteria2", "redirect"} {
+	// mixed: in a daal_proxy build (the desktop) and nowhere else.
+	mixedCfg, _ := json.Marshal(map[string]any{"inbounds": []any{
+		map[string]any{"type": "mixed", "tag": "daal-proxy-in", "listen": "127.0.0.1", "listen_port": 23456},
+	}})
+	_, merr := singjson.UnmarshalExtendedContext[option.Options](ctx, mixedCfg)
+	if proxyInboundTag && merr != nil {
+		t.Errorf("a daal_proxy build does not parse the mixed inbound: %v", merr)
+	}
+	if !proxyInboundTag && merr == nil {
+		t.Error("a build without daal_proxy parsed a mixed inbound (Android would carry the proxy code)")
+	}
+	for _, typ := range []string{"http", "vless", "shadowsocks", "hysteria2", "redirect", "tproxy", "naive"} {
 		blob, _ := json.Marshal(map[string]any{"inbounds": []any{map[string]any{"type": typ, "tag": "x"}}})
 		if _, err := singjson.UnmarshalExtendedContext[option.Options](ctx, blob); err == nil {
 			t.Errorf("BoxContext parsed a %s inbound", typ)

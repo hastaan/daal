@@ -100,6 +100,8 @@ func main() {
 	recheckS := flag.Int("recheck-s", 0, "connection_check.recheck_interval_s in the engine's configuration file. 0 leaves the production default (30 s)")
 	desyncJSON := flag.String("desync", "", "a core/desync strategy (JSON, e.g. {\"preset\":\"sni-cut\"}) turned on for the route before it connects — what the selection ladder does for a network (engine.SetRouteDesync). Empty: off")
 	classify := flag.Bool("classify", false, "read error texts on stdin, one per line; print the product classifier's category for each (core/diagnostics.Classify) and exit")
+	proxyMode := flag.Bool("proxy", false, "with --auto: the DESKTOP's way in, not the phone's (specs/desktop-proxy-mode-v1.md). engine_set_proxy_mode turns proxy mode on before the first command and the engine serves a loopback HTTP/SOCKS proxy in place of the TUN: no TUN is built, no protect callback is registered (a desktop has no VpnService), and nothing on this host is routed into the engine. The listen address is in the `proxy` event; `proxy on|off [port]` changes it later")
+	proxyPort := flag.Int("proxy-port", 0, "with --proxy: the port the person chose (0: the engine draws one)")
 	features := flag.Bool("features", false, "print the build-tag-gated host calls this binary has (standby_key.go) and exit")
 	flag.Parse()
 	if *features {
@@ -200,10 +202,23 @@ func main() {
 	}
 
 	if *auto {
-		if _, err := abi.RegisterProtectCallback(uintptr(C.wb_protect_ptr())); err != nil {
+		if *proxyMode {
+			// The desktop: no protect callback, no TUN. Proxy mode is
+			// switched on the way the desktop shell does it, before any
+			// connect, and its answer is the event the driver waits for.
+			on := []string{"on"}
+			if *proxyPort > 0 {
+				on = append(on, fmt.Sprint(*proxyPort))
+			}
+			st := proxyCmd(on)
+			emit("proxy", st)
+			if st["result"] != abi.ProxyModeOK {
+				fatal("proxy", fmt.Errorf("engine_set_proxy_mode: %v %v", st["result"], st["error"]))
+			}
+		} else if _, err := abi.RegisterProtectCallback(uintptr(C.wb_protect_ptr())); err != nil {
 			fatal("protect", err)
 		}
-		autoLoop(ftFilter(stdin), *stateDir, *tunName, func() int { return int(C.wb_protect_count()) })
+		autoLoop(ftFilter(stdin), *stateDir, *tunName, *proxyMode, func() int { return int(C.wb_protect_count()) })
 		return
 	}
 

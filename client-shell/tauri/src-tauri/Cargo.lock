@@ -911,6 +911,7 @@ dependencies = [
  "daal-desktop-core",
  "daal-wizard",
  "dirs-next",
+ "glib",
  "hex",
  "jni",
  "keyring 2.3.3",

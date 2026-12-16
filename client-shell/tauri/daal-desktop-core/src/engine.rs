@@ -255,6 +255,12 @@ pub struct Engine {
     fieldtest_status: Option<extern "C" fn(*mut c_void, c_int) -> c_int>,
     fieldtest_event: Option<extern "C" fn(*const c_char) -> c_int>,
     fieldtest_report: Option<extern "C" fn(*const c_char, *mut c_void, c_int) -> c_int>,
+
+    /// `engine_set_proxy_mode` (core/abi/proxymode_export.go,
+    /// specs/desktop-proxy-mode-v1.md §2.6): the desktop's way in for
+    /// traffic, a loopback proxy instead of a TUN. Optional: Android
+    /// never calls it, and an older library loads and is "not capable".
+    set_proxy_mode: Option<extern "C" fn(*const c_char, *mut c_void, c_int) -> c_int>,
 }
 
 impl Engine {
@@ -539,6 +545,11 @@ impl Engine {
                 lookup::<unsafe extern "C" fn(*mut c_void, c_int) -> c_int>(&lib, b"engine_connect_auto")
                     .ok()
                     .map(|sym| *sym);
+            let set_proxy_mode = lookup::<
+                unsafe extern "C" fn(*const c_char, *mut c_void, c_int) -> c_int,
+            >(&lib, b"engine_set_proxy_mode")
+            .ok()
+            .map(|sym| *sym);
             let network_facts = lookup::<
                 unsafe extern "C" fn(
                     *const c_char,
@@ -692,6 +703,7 @@ impl Engine {
                 fieldtest_status: fieldtest_status.map(|f| std::mem::transmute(f)),
                 fieldtest_event: fieldtest_event.map(|f| std::mem::transmute(f)),
                 fieldtest_report: fieldtest_report.map(|f| std::mem::transmute(f)),
+                set_proxy_mode: set_proxy_mode.map(|f| std::mem::transmute(f)),
             };
 
             // Verify ABI version BEFORE returning the handle.
@@ -1628,6 +1640,20 @@ impl Engine {
         let id = CString::new(relay_pack_id).map_err(|_| DesktopError::EngineSymbol("relay_pack_id NUL".into()))?;
         self.call_buf("engine_relaypack_refresh", |buf, len| (f)(id.as_ptr(), buf, len))
             .map(Some)
+    }
+
+    /// `engine_set_proxy_mode`: `req_json` is `{"enabled":bool,"port":int?}`.
+    /// Returns the engine's answer, refusals included
+    /// (`{"result":"ok|no_proxy_mode|busy|bad_request","capable",
+    /// "enabled","listen","port_moved"}`), or `Ok(None)` when this
+    /// library has no such call (an older engine: not capable).
+    pub fn set_proxy_mode(&self, req_json: &str) -> Result<Option<String>> {
+        self.ensure_ready()?;
+        let Some(f) = self.set_proxy_mode else {
+            return Ok(None);
+        };
+        let r = CString::new(req_json).map_err(|_| DesktopError::EngineSymbol("proxy mode request NUL".into()))?;
+        self.call_buf("engine_set_proxy_mode", |buf, len| (f)(r.as_ptr(), buf, len)).map(Some)
     }
 
     /// `engine_survey_routes`: `start` true checks every route of the

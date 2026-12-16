@@ -688,3 +688,25 @@ describe('the measuring wave, through the Tauri backend', () => {
         });
     });
 });
+
+describe('connectionSummary: desktop proxy mode', () => {
+    it('merges proxy_status into the connection', async () => {
+        handlers.set(
+            'export_diagnostics',
+            diag({ route_check: 'ok', route_running: true, data_plane: 'singbox', proxy_mode: { capable: true, enabled: true, listen: '127.0.0.1:23456' } }),
+        );
+        handlers.set('proxy_status', () =>
+            JSON.stringify({ mode: 'proxy', capable: true, listen: '127.0.0.1:23456', system: 'not_set', backend: 'none', code: 'no_backend' }),
+        );
+        const s = await new TauriContract().connectionSummary();
+        expect(s.dataPlane).toBe('singbox');
+        expect(s.proxy).toEqual({ capable: true, listen: '127.0.0.1:23456', system: 'not_set', backend: 'none', code: 'no_backend' });
+    });
+
+    it('a sing-box engine without proxy mode is "none" on a desktop; a shell without proxy_status claims nothing', async () => {
+        handlers.set('export_diagnostics', diag({ data_plane: 'singbox', proxy_mode: { capable: false, enabled: false, listen: '' } }));
+        const s = await new TauriContract().connectionSummary();
+        expect(s.dataPlane).toBe('none');
+        expect(s.proxy).toBeUndefined();
+    });
+});

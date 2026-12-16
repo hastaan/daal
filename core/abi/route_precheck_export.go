@@ -14,7 +14,7 @@ import "unsafe"
 // `out` (caller-owned buffer, same convention as
 // engine_export_diagnostics). `refused` is "" when the route would be
 // attempted, else one of "needs_new_file", "cooldown", "revoked",
-// "expired", "other", "no_data_plane". A refusal is also recorded in
+// "expired", "other", "no_data_plane", "no_inlet". A refusal is also recorded in
 // the diagnostics blob (connect_refused / connect_refused_route)
 // exactly as a refused engine_set_route records it.
 //

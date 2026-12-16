@@ -129,10 +129,8 @@ engine calls are reached — `backends/tauri.ts` uses `rawAvailableRoutes` /
 `rawRouteSummary` internally to build `whyThisRoute` and `routeHealth`, and
 skipped families render through `WhyThisRoute`. These three are contract
 surface for a second platform implementer, not dead capability.
-`bridge.startSidecar` / `stopSidecar` likewise have no UI caller because
-`src-tauri/src/lib.rs:2670` starts the sidecar at app launch; the TS wrappers
-are vestigial. Removing them would turn `check-plumbing` rule 3 red, so they
-stay until the sidecar topology itself is retired.
+The sidecar and its `bridge.startSidecar` / `stopSidecar` wrappers were
+deleted with desktop proxy mode (2026-12-16).
 
 ---
 

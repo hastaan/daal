@@ -198,6 +198,8 @@ func routeErrorSummary(err error) string {
 	switch {
 	case errors.Is(err, ErrNoDataPlane):
 		return "result=no_data_plane"
+	case errors.Is(err, ErrNoInlet):
+		return "result=no_inlet"
 	case errors.Is(err, ErrConnectCancelled):
 		return "result=cancelled"
 	case errors.As(err, &refusal):

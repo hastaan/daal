@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Tauri-agnostic Rust core for the Daal desktop GUI: dlopen engine bindings, sing-box sidecar control, TUN-helper IPC, command surface."
+description = "Tauri-agnostic Rust core for the Daal desktop GUI: dlopen engine bindings, system proxy (desktop proxy mode), TUN-helper IPC, command surface."
 
 [lib]
 path = "src/lib.rs"

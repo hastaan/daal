@@ -47,6 +47,14 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 
+# Git runs a hook with GIT_DIR (and in a linked worktree an ABSOLUTE one)
+# in the environment. Every git command a test runs in a fixture folder
+# would then act on THIS repository: on 2026-12-16 the release-tool tests,
+# pushed from a worktree, committed their "fixture" tree onto the branch
+# being pushed. Plain git finds the repository from REPO_ROOT on its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+      GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX
+
 # Tell ./daal this is a gate run: a missing tool that would drop a whole
 # group of tests (cargo, the Android JVM script, the engine for the ABI
 # count) is then a failure, not a warning.

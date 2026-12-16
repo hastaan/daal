@@ -69,6 +69,7 @@ import { idOnlyRoute, routeForDisplay, summaryExtras } from '../lib/activeRoute'
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
 import { alwaysOnNudgeDue, batteryNudgeDue, markAlwaysOnNudgeDone, markBatteryNudgeDone } from '../lib/alwaysOnNudge';
 import { isAndroid, openBatterySettings, openVpnSettings } from '../lib/bridge';
+import { aroundAddress, proxyAddress, proxyNotSet } from '../lib/proxyMode';
 import { EngineStartNotice, NoticeRow, StoreResetNotice, VpnSettingsButton } from './PageNotices';
 import { vpnConsentKey, vpnConsentRefusal, type VpnConsentRefusal } from '../lib/vpnConsent';
 import { errorText } from '../lib/errorText';
@@ -621,9 +622,38 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     const waysTitle = t(isPhone ? 'home.details.ways' : 'home.details.ways_device');
     // No fold that opens onto nothing. Why Daal uses this way is the
     // fold's first line, not a line on the card's face.
+    // Desktop proxy mode: the address apps can be set to by hand, in
+    // Details; and when Daal could not set the system proxy, the one
+    // notice says so with the address (specs/desktop-proxy-mode-v1.md §5).
+    const proxyAddr = proxyAddress(conn, isAndroid());
+    const copyProxyAddress = () => {
+        if (!proxyAddr) return;
+        // A failed copy says so: the person would otherwise paste stale
+        // clipboard text into a browser's proxy field.
+        void writeClipboardText(proxyAddr).then(
+            () => toast.show('good', t('ui.copied')),
+            () => toast.show('bad', t('pub.links.copy_failed')),
+        );
+    };
     const details =
-        showFacts && (allWays.length > 0 || facts.why) ? (
-            <HomeDetails t={t} locale={locale} ways={allWays} why={facts.why} title={waysTitle} check={wayCheck} />
+        showFacts && (allWays.length > 0 || facts.why || proxyAddr) ? (
+            <HomeDetails
+                t={t}
+                locale={locale}
+                ways={allWays}
+                why={facts.why}
+                title={waysTitle}
+                check={wayCheck}
+                proxy={
+                    proxyAddr
+                        ? {
+                              address: proxyAddr,
+                              systemSet: conn?.proxy?.system === 'set' || conn?.proxy?.system === 'held',
+                              onCopy: copyProxyAddress,
+                          }
+                        : undefined
+                }
+            />
         ) : null;
     const failureRows = failure ? triedRows(t, failure.tried, routes) : [];
 
@@ -648,8 +678,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
     };
     // One notice at most: Daal did not start > Android's VPN permission
     // step refused the last tap > the saved files were reset > this
-    // build cannot carry traffic > the engine refused > the Always-on
-    // nudge > the battery line.
+    // build cannot carry traffic > the system proxy could not be set
+    // (desktop) > the engine refused > the Always-on nudge > the
+    // battery line.
     const notice = startProblem ? (
         <EngineStartNotice t={t} detail={startProblem.detail} />
     ) : failure?.consent && consent ? (
@@ -671,6 +702,19 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         />
     ) : noDataPlane ? (
         <NoticeRow t={t} text={t('conn.no_data_plane.title')} more={t('conn.no_data_plane.body')} />
+    ) : proxyNotSet(conn, isAndroid()) && proxyAddr ? (
+        <NoticeRow
+            t={t}
+            tone="warn"
+            dataTestId="proxy-not-set"
+            text={withAddress(t('conn.proxy.not_set'), proxyAddr)}
+            action={
+                <Button size="sm" variant="secondary" onClick={copyProxyAddress} dataButton="proxy-copy">
+                    {t('conn.proxy.copy')}
+                </Button>
+            }
+            more={withAddress(t('conn.proxy.not_set.more'), proxyAddr)}
+        />
     ) : refusedKey ? (
         <NoticeRow t={t} text={t(refusedKey)} />
     ) : alwaysOnNudge ? (
@@ -1158,5 +1202,21 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
             )}
             {toast.node}
         </div>
+    );
+}
+
+/** A translated line with its `{address}`: the address left-to-right
+ *  (it is typed into another app), in Latin digits, inside a Persian
+ *  line too. */
+function withAddress(text: string, address: string) {
+    const [before, after] = aroundAddress(text);
+    return (
+        <>
+            {before}
+            <bdi dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>
+                {address}
+            </bdi>
+            {after}
+        </>
     );
 }

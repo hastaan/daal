@@ -23,13 +23,18 @@ import (
 //
 // Which name to load depends on the platform (cronetLibraryArg): the
 // soname is right ONLY on Android. Everywhere else the library ships
-// beside the binary, which dlopen() does not search — and because
-// LoadLibrary is a sync.Once, a failed soname attempt here would be the
-// cached answer for sing-box's own later LoadLibrary(""), the one call
-// that WOULD have found it. So off Android we make that call ourselves.
+// beside the engine module (engineSelfDir: the desktop's libdaalcore.so,
+// or an executable the engine is linked into), which dlopen() does not
+// search by soname — and
+// because LoadLibrary is a sync.Once, a failed soname attempt here would
+// be the cached answer for sing-box's own later LoadLibrary(""). So off
+// Android the full path is passed, or "" (cronet-go's own search) when
+// there is no library beside the module.
 //
 // The result is RECORDED (see cronet_state.go) rather than discarded.
 // It used to be `_ =`, which meant a build missing libcronet.so was
 // indistinguishable at runtime from a working one — and the UI went on
 // grading naive routes "stable" until the user pressed Connect.
-func loadCronet() { markCronet(cronet.LoadLibrary(cronetLibraryArg(runtime.GOOS)) == nil) }
+func loadCronet() {
+	markCronet(cronet.LoadLibrary(cronetLibraryArg(runtime.GOOS, engineSelfDir())) == nil)
+}

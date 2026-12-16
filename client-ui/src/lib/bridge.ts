@@ -165,6 +165,18 @@ export async function vpnServiceStatus(): Promise<unknown> {
     }
 }
 
+/** Desktop proxy mode: the shell's `proxy_status` as received, or null
+ *  (Android, an older shell, anything unreadable). Never throws; read by
+ *  lib/proxyMode.ts parseProxyStatus. */
+export async function proxyStatus(): Promise<unknown> {
+    if (isAndroid()) return null;
+    try {
+        return JSON.parse(await invoke<string>('proxy_status')) as unknown;
+    } catch (_) {
+        return null;
+    }
+}
+
 export async function diagnosticsExplain(): Promise<unknown> {
     const body = await invoke<string>('diagnostics_explain');
     return JSON.parse(body);
@@ -369,14 +381,6 @@ export async function subscriptionList(): Promise<SubscriptionRow[]> {
     const body = await invoke<string>('subscription_list');
     const parsed = JSON.parse(body) as { subscriptions?: SubscriptionRow[] };
     return parsed.subscriptions ?? [];
-}
-
-export async function startSidecar(): Promise<void> {
-    return invoke<void>('start_sidecar');
-}
-
-export async function stopSidecar(): Promise<void> {
-    return invoke<void>('stop_sidecar');
 }
 
 export async function heartbeatTick(): Promise<boolean> {

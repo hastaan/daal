@@ -57,9 +57,12 @@ func Register(registry *outbound.Registry) {
 // built exactly as include.Context builds them, plus the `daal-desync`
 // outbound type: every client transport family stays.
 //
-// Inbounds are only the two the engine ever creates: `tun` (the
-// VpnService / tun-helper fd, engine_singbox.go tunInbound) and `socks`
-// (the loopback refresh inlet, inlet.go). There are no services. The
+// Inbounds are only the ones the engine ever creates: `tun` (the
+// VpnService / tun-helper fd, engine_singbox.go tunInbound), `socks`
+// (the loopback refresh inlet, inlet.go) and, in a `daal_proxy` build
+// only, `mixed` (the desktop's loopback proxy, core/engine
+// proxymode.go; see proxy_inbound_on.go for why it is a tag). There are
+// no services. The
 // server halves of every protocol are then left out of the library
 // (about 2.5 MB on the phone). A config with any other inbound type, or
 // a `services` entry, fails the parse with "unknown inbound type",
@@ -71,6 +74,7 @@ func BoxContext(ctx context.Context) context.Context {
 	in := inbound.NewRegistry()
 	tun.RegisterInbound(in)
 	socks.RegisterInbound(in)
+	registerProxyInbound(in)
 	return box.Context(ctx, in, reg, include.EndpointRegistry(), include.DNSTransportRegistry(), service.NewRegistry())
 }
 

@@ -70,7 +70,7 @@ const (
 	// Routes were tried, none carried, and nothing narrower is proved.
 	AutoVerdictAllFailed = "all_failed"
 
-	// Four codes beyond the contract's set, for outcomes it has no
+	// Five codes beyond the contract's set, for outcomes it has no
 	// word for (a UI that does not know them shows its generic line):
 	//
 	// No route could be tried and none of the reasons above covers them
@@ -82,6 +82,11 @@ const (
 	AutoVerdictCancelled = "cancelled"
 	// This build cannot tunnel.
 	AutoVerdictNoDataPlane = "no_data_plane"
+	// This engine can tunnel but has no way in for traffic: a desktop
+	// engine with proxy mode off and no TUN (canCarry, dataplane.go).
+	// Nothing was tried. The desktop shell turns proxy mode on before
+	// every connect, so a page should never see it.
+	AutoVerdictNoInlet = "no_inlet"
 	// The list of routes could not be read (a store that is locked,
 	// busy or damaged). Nothing was tried and nothing is known about
 	// what the person holds — in particular NOT that they hold nothing.

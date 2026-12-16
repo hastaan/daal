@@ -31,61 +31,52 @@ the shipping targets; macOS was a CI-matrix entry only.
 
 ## Process model
 
+> **2026-12-16, proxy mode (`specs/desktop-proxy-mode-v1.md`).** The
+> sing-box sidecar is gone (`singbox.rs`, `start_sidecar` /
+> `stop_sidecar` and its launch call deleted, with its `PATH` lookup for
+> any `sing-box`). sing-box runs **inside** `libdaalcore`, as on
+> Android. On desktop the engine's instance listens on
+> `127.0.0.1:<port>` (proxy mode, no TUN, no admin rights) and the shell
+> points the OS system proxy at it (`daal-desktop-core/src/sysproxy/`).
+> The TUN helper below stays dormant for a later, opt-in full-device
+> mode.
+
 ```
-+-----------------------------------+      +---------------------+
-|  unprivileged GUI process         |      | privileged TUN      |
-|                                   |      | helper (Linux:      |
-|  React UI (Tauri webview)         |      | setuid; Windows:    |
-|  +-------------------------+      |      | service)            |
-|  | typed bridge.ts ── Tauri |      |      |                    |
-|  | command handlers        |<-IPC-+----->|  daal-tun-helper /  |
-|  +-------------------------+      |      |  daal-win-service   |
-|             |                     |      |                     |
-|             v                     |      |  opens TUN fd /     |
-|  daal-desktop-core (Rust)        |      |  WinTUN handle and  |
-|  • engine.rs (dlopen libdaalcore) |      |  hands it back via  |
-|  • singbox.rs (spawn + Clash REST) |      |  SCM_RIGHTS / pipe   |
-|  • tun_helper.rs (IPC client)     |      +---------------------+
-|  • commands.rs (command surface)  |
-|  • bundle-rs (verify-only)        |
-|             |                     |
-|             v dlopen              |
-|  libdaalcore.{so,dll,dylib}      |      +---------------------+
-|  (Go c-shared from core/abi)      |      | sing-box sidecar    |
-|                                   |      | (long-lived child   |
-|             |                     |<-spawn| of GUI; Clash REST  |
-|             |                     |  +-->| on 127.0.0.1;       |
-|             |                     |  |   | route.final=direct  |
-|             |                     |  |   | — carries NO tunnel |
-|             v                     |  |   +---------------------+
-+-----------------------------------+  |
-                                       +- Clash REST control plane
++-------------------------------------------+      +---------------------+
+|  unprivileged GUI process                 |      | privileged TUN      |
+|                                           |      | helper (dormant:    |
+|  React UI (Tauri webview)                 |      | TUN mode is later)  |
+|  typed bridge.ts -> Tauri command handlers|      +---------------------+
+|             |                             |
+|             v                             |
+|  daal-desktop-core (Rust)                 |
+|  - engine.rs (dlopen libdaalcore)         |
+|  - sysproxy/ (system proxy owner:         |
+|    save, apply, restore, crash marker)    |
+|  - commands.rs (command surface)          |
+|  - tun_helper.rs (IPC client, dormant)    |
+|             |                             |
+|             v dlopen                      |
+|  libdaalcore.{so,dll} + libcronet beside  |
+|  it (Go c-shared, sing-box in-process;    |
+|  proxy mode: mixed inbound on 127.0.0.1)  |
++-------------------------------------------+
 ```
 
-What the diagram does NOT show, because it does not happen:
-
-- The sidecar never receives a TUN fd. `deliver_tun_fd` hands the fd
-  from the helper to **libdaalcore** (`engine_set_tun_fd`), the same
-  mechanism Android uses — never to the sidecar.
-- The sidecar's rendered config is `route.final = "direct"` with a
-  direct/block outbound pair. The route → outbound translation that
-  would make it carry a user's traffic was never written, so a running
-  sidecar egresses from the user's real address by construction.
-- No SOCKS5 inlet is installed. `commands::start_sidecar` deliberately
-  stopped calling `engine_set_tunnel_socks` in Wave 2: pointing refresh
-  at a `final: direct` listener sent every scheduled subscription,
-  revocation and bootstrap fetch out of the user's real address while
-  the Go core reported `via_tunnel: true`, which also suppressed the
-  fail-closed guard in `refresh.directFallback`. Desktop refresh now
-  rides the engine's own in-process inlet (`core/engine/inlet.go`) or
-  fails closed.
+- Connect turns proxy mode on (`engine_set_proxy_mode`), then connects
+  as before. The system proxy is set only once the route carries, by
+  one owner thread, and restored on disconnect, quit, a signal, a panic,
+  and at the next start or login after a crash.
+- Tunnelled refresh rides the engine's own in-process inlet
+  (`core/engine/inlet.go`), separate from the proxy port, or fails
+  closed.
 
 ## Boundaries
 
 | Boundary | Direction | Protocol | Notes |
 |---|---|---|---|
 | GUI ↔ engine | in-process | C ABI via libloading | dlopen at startup; ABI version asserted. Liveness: the GUI POLLS `heartbeat_tick` every 2s (App.tsx owns the cadence; there is no supervisor thread). A `true` means `engine_version` returned non-NULL — the library answered — and says nothing about the network or the data plane. |
-| GUI ↔ sing-box | sibling process | Clash REST API on `127.0.0.1:<random>` with random secret | *(not implemented)* No SOCKS5 inlet is installed — see above. The sidecar is legacy topology that `deliver_tun_fd` replaces on builds carrying `-tags singbox`. |
+| apps ↔ engine | loopback | the OS system proxy (HTTP/HTTPS) or a hand-set proxy to `127.0.0.1:<port>` | proxy mode, `specs/desktop-proxy-mode-v1.md`. The port is drawn once per install and kept. |
 | GUI ↔ TUN helper | sibling process | Unix abstract socket (Linux: `\0daal/tun-helper`) / named pipe (Windows: `\\.\pipe\daal-engine`) | helper passes raw fd / handle via SCM_RIGHTS / DuplicateHandle |
 | engine ↔ TUN | in-process | TUN fd handed to `libdaalcore` via `engine_set_tun_fd` at Connect | helper has no engine knowledge. *(Linux only)* The Windows WinTUN handoff is a stub — `daal-desktop-core/src/tun_helper.rs`. And the fd is only USABLE by a `-tags singbox` build; on the shipping desktop build the Stub ignores it. |
 
@@ -130,8 +121,8 @@ supervisor still upload nothing and import no SDK.
   `client-shell/tauri/` (see `core/opsec_test.go::TestNoTelemetryInDesktop`).
 - The Rust supervisor logs panics to a local file the user can review;
   it does not upload anything.
-- sing-box stderr goes to `/dev/null`; if the user wants engine logs
-  they re-run with `--log` (V2).
+- sing-box's own log is off on desktop (it would name every
+  destination); `DAAL_SINGBOX_LOG=1` turns it on for a debug run.
 - `engine_set_tunnel_socks` is the only ABI function that takes a host
   string from the GUI; it accepts loopback only by convention (the GUI
   never passes anything else) and never accepts URLs.

@@ -39,9 +39,6 @@ pub enum DesktopError {
     #[error("engine heartbeat timed out")]
     HeartbeatLost,
 
-    #[error("sing-box: {0}")]
-    Singbox(String),
-
     #[error("tun helper: {0}")]
     TunHelper(String),
 

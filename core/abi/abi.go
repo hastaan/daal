@@ -518,6 +518,7 @@ func Shutdown() error {
 	resetShareForShutdown()
 	resetTunnelForShutdown()
 	resetTunFDForShutdown()
+	resetProxyModeForShutdown()
 	resetClockForShutdown()
 	resetNetmemForShutdown()
 	resetPushQueueForShutdown()
@@ -581,6 +582,12 @@ func SetRoute(routeID string) error {
 	// artefact-by-artefact tag table.
 	if !dataPlaneLinked {
 		return ErrNoDataPlane
+	}
+	// A desktop engine with no way in for traffic (proxy mode off, no
+	// TUN): a route started now would be "connected" and carry nothing.
+	// See canCarry (dataplane.go).
+	if !canCarry() {
+		return ErrNoInlet
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1287,7 +1294,12 @@ func ExportDiagnostics() (string, error) {
 		// binary CANNOT tunnel and SetRoute refuses). A GUI reading
 		// "none" must not offer Connect as if it would work. Compile-
 		// time fact, never a probe. See core/abi/dataplane.go.
-		"data_plane":  DataPlaneKind(),
+		"data_plane": DataPlaneKind(),
+		// `proxy_mode`: the desktop's way in for traffic
+		// (proxymode.go) — {capable, enabled, listen}. capable is false
+		// on the stub and on android/ios; listen is "127.0.0.1:<port>"
+		// or "". Always present.
+		"proxy_mode":  proxyModeBlock(),
 		"route_count": len(routes),
 		"bucket":      routestore.HourBucket(nowUTC()),
 		// Phase 2B widens additively: route_health[] and

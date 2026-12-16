@@ -81,9 +81,7 @@ mapfile -t LIBS < <(find "$RES_DIR" -maxdepth 1 \
 
 if [ "${#LIBS[@]}" -eq 0 ]; then
     echo "[check-engine-so-manifest] no libdaalcore artefact under $RES_DIR — skipping"
-    echo "[check-engine-so-manifest] (build it with: cd core && CGO_ENABLED=1 go build \\"
-    echo "[check-engine-so-manifest]    -buildmode=c-shared -tags cshared,nofieldtest \\"
-    echo "[check-engine-so-manifest]    -o ../$RES_DIR/libdaalcore.so ./cmd/libdaalcore)"
+    echo "[check-engine-so-manifest] (build it with: tools/build-engine-desktop.sh)"
     exit 0
 fi
 
@@ -121,9 +119,8 @@ This is NOT a degraded feature. daal-desktop-core resolves every engine
 symbol eagerly in Engine::load, and src-tauri panics when load fails —
 so a single missing export means the desktop app does not start.
 
-Fix: cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared,nofieldtest \
-       -o ../client-shell/tauri/src-tauri/resources/libdaalcore.so \
-       ./cmd/libdaalcore
+Fix: tools/build-engine-desktop.sh (the desktop engine with proxy mode,
+     Cronet beside it)
 (`nofieldtest`: the release engine, specs/field-test-v1.md §9; drop it
 only for a field-test desktop engine, and never check that one in.)
 MSG

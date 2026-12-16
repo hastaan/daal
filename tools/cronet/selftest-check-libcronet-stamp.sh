@@ -149,6 +149,44 @@ expect pass "an engine built without naive needs no library" \
 expect pass "an engine built without naive ignores a stray library" \
                                                      "$CHECK" --pair "$T/engine-nonaive.so" "$T/old.so" arm64-v8a
 
+# --- the desktop pair: the module's library as shipped ----------------
+DMOD=github.com/sagernet/cronet-go/lib/linux_amd64
+dengine_with() { # <path> <lib version or ''>
+  {
+    printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\003\000'
+    printf "$X8664"
+    printf '\001\000\000\000\n'
+    if [ -n "$2" ]; then printf 'dep\t%s\t%s\th1:y=\n' "$DMOD" "$2"; fi
+  } > "$1"
+}
+dstamp() { # <so> <version>
+  printf 'module=%s\nversion=%s\nso_sha256=%s\nsource=gomodcache\n' "$DMOD" "$2" \
+    "$(sha256sum "$1" 2>/dev/null | awk '{print $1}' || shasum -a 256 "$1" | awk '{print $1}')" > "$1.stamp"
+}
+mkdir -p "$T/d" "$T/dcache/$DMOD@$NEW"
+printf 'the module library\n' > "$T/d/libcronet.so"; dstamp "$T/d/libcronet.so" "$NEW"
+cp "$T/d/libcronet.so" "$T/dcache/$DMOD@$NEW/libcronet.so"
+dengine_with "$T/d/engine-new.so" "$NEW"
+dengine_with "$T/d/engine-old.so" "$OLD"
+dengine_with "$T/d/engine-nonaive.so" ""
+expect pass "desktop: engine and the module's library, same version" \
+            env GOMODCACHE="$T/dcache" "$CHECK" --desktop-pair "$T/d/engine-new.so" "$T/d/libcronet.so" linux_amd64
+expect fail "desktop: engine built against the previous cronet-go" \
+            env GOMODCACHE="$T/dcache" "$CHECK" --desktop-pair "$T/d/engine-old.so" "$T/d/libcronet.so" linux_amd64
+expect fail "desktop: an engine with naive and no library" \
+            "$CHECK" --desktop-pair "$T/d/engine-new.so" "$T/d/absent.so" linux_amd64
+expect pass "desktop: an engine without naive needs no library" \
+            "$CHECK" --desktop-pair "$T/d/engine-nonaive.so" "$T/d/absent.so" linux_amd64
+mkdir -p "$T/d2"; cp "$T/d/libcronet.so" "$T/d2/libcronet.so"
+expect fail "desktop: a library with no stamp" \
+            "$CHECK" --desktop-pair "$T/d/engine-new.so" "$T/d2/libcronet.so" linux_amd64
+cp "$T/d/libcronet.so.stamp" "$T/d2/libcronet.so.stamp"; printf 'x' >> "$T/d2/libcronet.so"
+expect fail "desktop: a library changed after it was stamped" \
+            "$CHECK" --desktop-pair "$T/d/engine-new.so" "$T/d2/libcronet.so" linux_amd64
+mkdir -p "$T/d3"; printf 'some other bytes\n' > "$T/d3/libcronet.so"; dstamp "$T/d3/libcronet.so" "$NEW"
+expect fail "desktop: a stamped library that is not the module cache's file" \
+            env GOMODCACHE="$T/dcache" "$CHECK" --desktop-pair "$T/d/engine-new.so" "$T/d3/libcronet.so" linux_amd64
+
 # --- exported-symbol coverage (needs a real ELF, so needs the NDK) ------
 NDK_CC=""
 for h in linux-x86_64 darwin-x86_64; do

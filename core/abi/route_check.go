@@ -345,7 +345,8 @@ func logRouteRefused(routeID string, err error, active string) {
 //
 // Returns {"route_id", "refused": "" | code, "active_route"}; the codes
 // are the connect_refused vocabulary plus "no_data_plane" for a build
-// that cannot tunnel (which is not recorded). The error is non-nil only
+// that cannot tunnel and "no_inlet" for a desktop engine with no way in
+// for traffic yet (canCarry; neither is recorded). The error is non-nil only
 // when the engine is not initialised.
 func RouteConnectPrecheck(routeID string) (string, error) {
 	c := loadedCore()
@@ -355,6 +356,8 @@ func RouteConnectPrecheck(routeID string) (string, error) {
 	refused := ConnectRefusedNone
 	if !dataPlaneLinked {
 		refused = "no_data_plane"
+	} else if !canCarry() {
+		refused = "no_inlet"
 	}
 	c.mu.Lock()
 	active := c.activeRoute
