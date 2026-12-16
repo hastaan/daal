@@ -43,6 +43,12 @@ keyring = "2"
 base64 = "0.22"
 rand = "0.8"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# SIGTERM / SIGINT / SIGHUP on the GTK main loop, so a logout or a `kill`
+# puts the system proxy back (desktop proxy mode). Already in the tree
+# through gtk; the same version.
+glib = "0.18"
+
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.13"
 # share_file Tauri command calls MainActivity.shareFile via JNI;

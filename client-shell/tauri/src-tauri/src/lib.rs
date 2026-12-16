@@ -92,6 +92,16 @@ fn locate_engine_lib(state_dir: &PathBuf) -> Option<PathBuf> {
     if p.exists() {
         return Some(p);
     }
+    // Dev run (`npm run dev`): the library `./daal build` (or
+    // tools/build-engine-desktop.sh) staged in src-tauri/resources/, with
+    // Cronet beside it. Debug builds only.
+    #[cfg(debug_assertions)]
+    {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join(lib_filename());
+        if p.exists() {
+            return Some(p);
+        }
+    }
     None
 }
 
@@ -699,9 +709,41 @@ fn connect_auto_blocking(app: &tauri::AppHandle) -> Result<String, String> {
     .to_string())
 }
 
+#[cfg(mobile)]
 #[tauri::command]
 fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
     cmdlog::logged("disconnect", || cmd::disconnect(&state).map_err(|e| e.to_string()))
+}
+
+/// Desktop: the system proxy is put back first (gsettings calls, about a
+/// second at worst), so the work runs on the blocking pool rather than
+/// the window's thread. `engine_clear_route` still abandons a connect in
+/// flight at once.
+#[cfg(desktop)]
+#[tauri::command]
+async fn disconnect(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        cmdlog::logged("disconnect", || cmd::disconnect(&state).map_err(|e| e.to_string()))
+    })
+    .await
+    .map_err(|e| format!("disconnect: {e}"))?
+}
+
+/// Desktop proxy mode: `{mode, capable, listen, system, backend, code?}`
+/// (specs/desktop-proxy-mode-v1.md §4.4). The page merges it into the
+/// connection.
+#[cfg(desktop)]
+#[tauri::command]
+fn proxy_status(state: State<'_, AppState>) -> Result<String, String> {
+    cmdlog::logged("proxy_status", || cmd::proxy_status(&state).map_err(|e| e.to_string()))
+}
+
+/// Mobile: there is no proxy mode; the page never asks.
+#[cfg(mobile)]
+#[tauri::command]
+fn proxy_status() -> Result<String, String> {
+    Err("proxy_status: not on this platform".into())
 }
 
 #[tauri::command]
@@ -805,6 +847,11 @@ fn panic_wipe_blocking(app: &tauri::AppHandle) -> Result<(), String> {
 /// no-op on desktop.
 fn stop_vpn_for_wipe(app: &tauri::AppHandle) {
     use tauri_plugin_daal_platform::PlatformExt;
+    // Desktop: the system proxy put back (or "direct") and its login
+    // entry removed before anything is wiped: the marker that would let
+    // a later start restore it lives in the state directory.
+    #[cfg(desktop)]
+    cmd::sysproxy_for_wipe(&app.state::<AppState>());
     if let Err(e) = app.platform().stay_on_forget() {
         log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
     }
@@ -881,6 +928,11 @@ fn restart_after_wipe(state_dir: &Path, wizard: Option<&wcmd::WizardCtx>) {
         if let Err(e) = ctx.custody.reset_after_wipe() {
             log::error!("panic_wipe: custody was not reset: {}", cmdlog::scrub(&e.to_string()));
         }
+    }
+    // The lock file went with the state directory: take it again.
+    #[cfg(desktop)]
+    if let Some(o) = daal_desktop_core::sysproxy::installed() {
+        o.after_wipe();
     }
     let r = ensure_engine();
     let code = daal_desktop_core::engine_boot::boot_code(&r);
@@ -4852,6 +4904,20 @@ pub fn run() {
             let _ = APP_DIRS.set((files, cache));
         }
     }
+    // Desktop proxy mode (specs/desktop-proxy-mode-v1.md §3.4): before
+    // anything else, the system proxy's owner takes its lock and puts
+    // back a setting a crash left pointing at Daal. `--restore-proxy`
+    // (the restore-at-login entry, an uninstaller) does only that: no
+    // window, no engine.
+    #[cfg(desktop)]
+    {
+        let owner = daal_desktop_core::sysproxy::global(&default_state_dir());
+        if std::env::args().skip(1).any(|a| a == "--restore-proxy") {
+            drop(owner);
+            std::process::exit(0);
+        }
+        install_proxy_panic_hook();
+    }
     // F17 / PA-26: the engine is loaded and started once per process.
     // Only the first `run()` of a process gets here (a later activity
     // only re-attaches a page, above), but the VPN service may have
@@ -5135,6 +5201,7 @@ pub fn run() {
             fieldtest_report,
             // D-2.1 display-summary surface
             connect_auto,
+            proxy_status,
             route_summary,
             available_routes,
             throughput_snapshot,
@@ -5176,6 +5243,19 @@ pub fn run() {
             // daal://opened-file event and clear files an earlier run
             // staged for a page that is gone.
             opened::install(app.handle());
+
+            // Desktop proxy mode: the watcher that sets the system proxy
+            // once a route carries and puts it back when nothing does
+            // (§4.3); and on Linux, SIGTERM / SIGINT / SIGHUP (logout,
+            // `kill`) end the app through its normal exit, which puts
+            // the system proxy back (§3.4).
+            #[cfg(desktop)]
+            {
+                let state: State<AppState> = app.state();
+                cmd::start_proxy_watcher(&state);
+                #[cfg(target_os = "linux")]
+                install_exit_signals(app.handle());
+            }
 
             // Reap plaintext left in staging by a crash mid-import.
             // `recipient_sbpx::sweep_stale` has claimed since FRP-14
@@ -5319,6 +5399,16 @@ pub fn run() {
             // the engine and the tunnel with it. The process stays; a new
             // activity re-attaches a page (reattach_ui). An explicit exit
             // (a code) still exits; off Android nothing changes.
+            // Desktop: quitting (the window closed, Quit, a signal) puts
+            // the system proxy back and stops the connection, now: tao
+            // calls process::exit after `Exit`, so no destructor runs.
+            #[cfg(desktop)]
+            if matches!(event, tauri::RunEvent::Exit)
+                || matches!(&event, tauri::RunEvent::ExitRequested { code, .. }
+                    if !ui_life::keep_running(false, *code))
+            {
+                disconnect_for_exit(app);
+            }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 if ui_life::keep_running(cfg!(target_os = "android"), *code) {
                     api.prevent_exit();
@@ -5332,6 +5422,51 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// Quit on desktop: the disconnect path (system proxy back first), once.
+#[cfg(desktop)]
+fn disconnect_for_exit(app: &AppHandle) {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Err(e) = cmd::disconnect(&state) {
+                log::info!("quit: disconnect: {}", cmdlog::scrub(&e.to_string()));
+            }
+        }
+    });
+}
+
+/// A panic in the shell: put the system proxy back (best effort; a panic
+/// while its owner is busy leaves it to the marker check at the next
+/// start). A Go panic inside the engine ends the process without this.
+#[cfg(desktop)]
+fn install_proxy_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(o) = daal_desktop_core::sysproxy::installed() {
+            o.restore_on_panic();
+        }
+        previous(info);
+    }));
+}
+
+/// Linux: SIGTERM, SIGINT and SIGHUP handled on the GTK main loop (glib
+/// adds them as sources on the main context), each ending the app
+/// through `AppHandle::exit`, whose `Exit` event takes the disconnect
+/// path. No signal thread: blocking the signals would have to happen
+/// before Tauri, tokio, GTK and the Go runtime start theirs.
+#[cfg(all(desktop, target_os = "linux"))]
+fn install_exit_signals(app: &AppHandle) {
+    // Linux's numbers (every architecture): SIGHUP 1, SIGINT 2, SIGTERM 15.
+    for signum in [1, 2, 15] {
+        let handle = app.clone();
+        glib::source::unix_signal_add_local(signum, move || {
+            log::info!("signal {signum}: quitting");
+            handle.exit(0);
+            glib::ControlFlow::Break
+        });
+    }
 }
 
 /// Set by the first `run()` of the process (Android: tao calls `run()`
