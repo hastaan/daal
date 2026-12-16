@@ -23,7 +23,34 @@ these differences from the text below:
 - A second Daal that cannot take `sysproxy.lock` reports
   `not_set` / `no_backend`.
 - Desktop `disconnect` runs on the blocking pool (the restore runs
-  gsettings), Android's stays as it was.
+  gsettings), Android's stays as it was. So does the tray's Disconnect.
+- The Windows RunOnce restore-at-logon value (§3.4) is written in P1,
+  behind `cfg(windows)`: Windows sends the app no exit on shutdown,
+  restart or logoff, the most common way a family PC ends a session.
+  Untested until P2, like the rest of the Windows code.
+- A leftover marker (an apply whose undo failed, a recover at start
+  that failed) is restored by a disconnect, quit or panic at once, and
+  by the watcher on every fifth idle tick; the state stays `not_set`
+  until it is.
+- A panic restores but keeps the intent: a panic off the main thread
+  does not end the process, and the watcher sets the proxy again on its
+  next carrying tick instead of leaving every browser direct.
+
+**Engine half built 2026-12-16**, with these differences:
+
+- The `daal_proxy` tag is back (§1.1): registering `mixed` grew the
+  Android arm64 engine by 218 KB, over the 150 KB limit. So `capable`
+  also needs the tag (§1.5), and the rig's `ENGINE_TAGS` gain it (§6.2).
+- Rule 1 (§2.1) also rejects `::`, `100.64.0.0/10`, multicast,
+  broadcast, and `localhost.` / `*.localhost.` (sing keeps a trailing
+  dot; systemd-resolved answers it with loopback).
+- `engine_shutdown` turns proxy mode off, so an Init after a panic wipe
+  starts with it off.
+- `DAAL_SINGBOX_LOG=1` is read only outside a release build
+  (`nofieldtest`).
+- The Windows files of the patched modernc libc copy are back, so
+  `GOOS=windows go vet` of `core/engine` and `core/desync` runs, in the
+  gate's desktop step too.
 
 Phases used below: **P1** = this spec on Linux/amd64. **P2** = Windows
 build pipeline and installer. **P3** = tray and file association.
@@ -63,11 +90,11 @@ One place, `tools/build-engine-desktop.sh`, the desktop twin of
 `build-engine-android.sh` (same "one tag list" rule):
 
 ```
-cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls,
+cshared,singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,
 with_naive_outbound,with_purego[,nofieldtest]
 ```
 
-- This is **exactly** Android's set. Nothing Android-only is a tag: the
+- This is Android's set plus `daal_proxy`. Nothing Android-only is a tag: the
   Android differences (`androidlog`, the soname branch of the Cronet
   loader, NDK flags, 16 KB pages, packed relocs) are chosen by
   `GOOS=android` or by the Android script's linker flags. They do not
@@ -77,17 +104,16 @@ with_naive_outbound,with_purego[,nofieldtest]
 - `with_purego` stays on desktop too: Windows has only `libcronet.dll`
   (no `.a`), so purego is the one loading path for both OSes, and the
   Linux build matches Android's.
-- **No new tag.** (Review 2026-12-16 dropped the draft's `daal_proxy`.)
-  `desync.BoxContext` registers the `mixed` inbound in every `singbox`
-  build (§2.1). Registering a type changes no behaviour: no Android
-  config ever names `mixed`, and `SetProxyMode` refuses on
-  `android`/`ios` by GOOS (§2.6). The mixed inbound is a thin layer over
-  code Android already links (`sing/protocol/socks`, `net/http`), so the
-  expected growth is tens of KB. P1 measures the arm64 engine before and
-  after and records it here; over 150 KB is a finding, and only then
-  does a tag come back. What this buys: one tag list for every engine,
-  the rig engine (`run.sh` `ENGINE_TAGS`) unchanged, and no third
-  "sing-box but no proxy" build state for the D0 guard to describe.
+- **`daal_proxy`: the one new tag.** The review of 2026-12-16 first
+  dropped it, on the rule that the `mixed` inbound would stay in every
+  `singbox` build unless it grew the arm64 engine by more than 150 KB.
+  P1 measured it (stripped, packed relocs): 35,398,704 bytes without,
+  35,622,320 with, **+218 KB**. So the tag is back:
+  `desync.BoxContext` registers `mixed` only under `daal_proxy`
+  (`core/desync/proxy_inbound_on.go`), Android does not carry it,
+  `tools/build-engine-desktop.sh` and the rig's `ENGINE_TAGS` set it.
+  The cost is the third build state, "sing-box but no proxy inbound",
+  which §1.5 describes.
 - `nofieldtest` unless `DAAL_FIELD_TEST=1`, exactly as today.
 - Flags: `-trimpath -buildvcs=false -ldflags "-s -w"` (Android's, minus
   the Android linker flags).
@@ -179,10 +205,16 @@ Any build without the data plane still refuses, and so does a desktop
 build that has sing-box but no way in for traffic:
 
 - `engine.HasRealDataPlane` keeps its meaning (sing-box is linked), and
-  `DataPlaneKind()` is unchanged: every `singbox` build has the proxy
-  inbound (§1.1), so "sing-box linked" already means "can carry on
-  desktop once proxy mode is on". The UI's `no_data_plane` notice keeps
-  firing for the stub only. No UI change.
+  `DataPlaneKind()` is unchanged. Since the proxy inbound has its own
+  tag (§1.1), `proxy_mode.capable` is
+  `dataPlaneLinked && proxyInboundLinked && !inletOptional`
+  (`engine.HasProxyInbound`). On a desktop the UI's `no_data_plane`
+  notice fires for the stub AND for a sing-box engine whose
+  `proxy_mode.capable` is false (`client-ui/src/lib/proxyMode.ts`
+  `dataPlaneOf`), as the shell refuses that connect like the stub's.
+  The strings stay: no shipped desktop build reaches this path
+  (`tools/build-engine-desktop.sh` always sets `daal_proxy`), and the
+  title is true on every path.
 - New ABI predicate `canCarry()`:
   `dataPlaneLinked && (inletOptional || proxyModeOn() || CurrentTunFD() >= 0)`.
   `inletOptional` is a var initialised to `GOOS == android || ios`, so
@@ -231,12 +263,18 @@ The same `singBox` driver and the same `BuildSingBoxConfig` output. In
 - two route rules go before everything else, both `"action":"reject"`
   and both limited to `"inbound":["daal-proxy-in"]`:
   1. private and loopback **literals**:
-     `"ip_cidr":[127.0.0.0/8, ::1/128, 0.0.0.0/8, 10.0.0.0/8,
-     172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10,
-     ::ffff:0:0/96]`, `"domain":["localhost"]`,
-     `"domain_suffix":[".localhost"]`. `::ffff:0:0/96` is there because
-     an IPv4-mapped literal (`[::ffff:127.0.0.1]`) does not match the
-     IPv4 prefixes, and only the HTTP path is known to unmap it;
+     `"ip_cidr":[127.0.0.0/8, ::1/128, 0.0.0.0/8, ::/128, 10.0.0.0/8,
+     172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16,
+     fc00::/7, fe80::/10, 224.0.0.0/4, 255.255.255.255/32, ff00::/8,
+     ::ffff:0:0/96]`, `"domain":["localhost","localhost."]`,
+     `"domain_suffix":[".localhost",".localhost."]`. `::ffff:0:0/96` is
+     there because an IPv4-mapped literal (`[::ffff:127.0.0.1]`) does not
+     match the IPv4 prefixes, and only the HTTP path is known to unmap
+     it. `::` is the IPv6 twin of `0.0.0.0/8` (Linux connects it to
+     loopback). CGNAT, multicast and broadcast keep SOCKS5 UDP ASSOCIATE
+     off the relay's LAN. The absolute names are there because sing
+     keeps a trailing dot and sing-box matches the name as given, while
+     systemd-resolved on a relay answers `localhost.` with loopback;
   2. **an empty host**:
      `{"type":"logical","mode":"and","rules":[{"inbound":["daal-proxy-in"]},
      {"domain_regex":["."],"ip_cidr":["0.0.0.0/0","::/0"],"invert":true}],
@@ -266,12 +304,13 @@ The same `singBox` driver and the same `BuildSingBoxConfig` output. In
   that goes nowhere. On a Linux desktop, an app started from the menu has
   its stderr in the systemd journal, on disk, so every site that failed
   to load would be written there. The engine's own `LogError` lines (an
-  error class, never a value) are unchanged. `DAAL_SINGBOX_LOG=1` in a
-  debug build turns it back on.
+  error class, never a value) are unchanged. `DAAL_SINGBOX_LOG=1` turns
+  it back on in a development or field-test build only; a release build
+  (`nofieldtest`) never reads it.
 
-`desync.BoxContext` registers `mixed` in every `singbox` build (the
-`inbound.Registry` gains `mixed.RegisterInbound`), and its doc comment
-says three inbounds. The test that every minted config parses in the
+`desync.BoxContext` registers `mixed` in every `daal_proxy` build (the
+`inbound.Registry` gains `mixed.RegisterInbound`, §1.1), and its doc
+comment says three inbounds. The test that every minted config parses in the
 engine context gains the proxy-mode config.
 
 ### 2.2 Port
@@ -544,7 +583,7 @@ localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
 | SIGTERM / SIGINT / SIGHUP (Linux logout, `kill`) | `glib::unix_signal_add_local` on the GTK main loop (`glib` 0.18 is already in `src-tauri/Cargo.lock`; it becomes a direct Linux dependency, no new crate) → `AppHandle::exit(0)` → the quit row above. No `sigwait` thread: blocking the signals would have to happen before Tauri, tokio, GTK and the Go runtime start their threads, which the shell does not control |
 | Panic | `std::panic::set_hook` → best-effort restore. A Go panic inside the engine kills the process without it: the next two rows |
 | Hard crash, SIGKILL, power loss | **marker check at next start**: before anything else, `sysproxy::recover()` restores if the marker exists (§3.2 rules) |
-| Crash, and the person does not open Daal again | a **restore-at-login entry** written with the marker and removed with it: Linux `~/.config/autostart/daal-proxy-restore.desktop`, Windows `HKCU\…\RunOnce\DaalProxyRestore` (P2). It runs `<exe> --restore-proxy`, which runs `recover()` with no window, loads no engine, and exits. On Linux the `Exec` line also works **without Daal installed**: `sh -c '[ -x EXE ] && exec EXE --restore-proxy; <inline gsettings reset of mode to the saved mode, only if .http host/port are still 127.0.0.1/P>; rm -f "$0"'` with the entry's own path. `EXE` is `$APPIMAGE` when set, else `current_exe()` |
+| Crash, and the person does not open Daal again | a **restore-at-login entry** written with the marker and removed with it: Linux `~/.config/autostart/daal-proxy-restore.desktop`, Windows `HKCU\…\RunOnce\DaalProxyRestore` (written in P1 behind `cfg(windows)`, run in P2's hand test; Windows deletes the value before it runs, so a failed recover arms it again). It runs `<exe> --restore-proxy`, which runs `recover()` with no window, loads no engine, and exits. On Linux the `Exec` line also works **without Daal installed**: `sh -c '[ -x EXE ] && exec EXE --restore-proxy; <inline gsettings reset of mode to the saved mode, only if .http host/port are still 127.0.0.1/P>; rm -f "$0"'` with the entry's own path. `EXE` is `$APPIMAGE` when set, else `current_exe()` |
 | Panic wipe (desktop) | restore **first**, then remove the login entry, then the wipe. The marker, `desktop-proxy.json` and the lock live in the state directory the wipe deletes, so a restore after the wipe could never happen. If the restore fails, write "direct" for the backend (GNOME `mode='none'`, Windows `PROXY_TYPE_DIRECT`) and wipe anyway: a proxy setting pointing at a dead port is both a broken PC and a trace |
 | Uninstall | Linux packages cannot reach a user's settings; the inline fallback above covers them. The Windows uninstaller (P2) runs `--restore-proxy` for the installing user before removing files |
 
@@ -690,8 +729,9 @@ Everything runs through `tools/heavy.sh`, one job at a time.
    response (the empty-host rule). A counting outbound sees no dial for
    either.
 4. `127.0.0.1`, `::1`, `[::ffff:127.0.0.1]`, `192.168.1.1`,
-   `169.254.169.254` and `localhost`, by CONNECT and by SOCKS5, are
-   rejected, and the relay sees nothing.
+   `169.254.169.254`, `0.0.0.0`, `::`, `100.64.0.1`, multicast,
+   broadcast, `localhost` and `localhost.`, by CONNECT and by SOCKS5,
+   are rejected, and the relay sees nothing.
 4a. **No destination in the logs.** With stderr captured, a CONNECT to a
    unique name that fails at the relay leaves that name nowhere in the
    output.
@@ -777,8 +817,8 @@ temp state dir:
 
 - `labclient --proxy` (P1): no TUN, no uid routing. It calls
   `abi.SetProxyMode` then `connect <family>` or `auto` (the existing
-  verbs), and emits `proxy_listen`. The rig's `ENGINE_TAGS` do not
-  change (every `singbox` build has the proxy inbound, §1.1).
+  verbs), and emits `proxy_listen`. The rig's `ENGINE_TAGS` gain
+  `daal_proxy` (§1.1).
   `driver/isolation_test.go` still holds: nothing lab-only enters
   `core/`.
 - `wb probe --via-proxy http://127.0.0.1:P | socks5h://127.0.0.1:P`,
