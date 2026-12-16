@@ -216,6 +216,17 @@ export class FakeDocument extends FakeNode {
     get activeElement() {
         return this.body;
     }
+    getElementById(id: string): FakeNode | null {
+        const find = (n: FakeNode): FakeNode | null => {
+            if (n.nodeType === 1 && n.getAttribute('id') === id) return n;
+            for (const c of n.childNodes) {
+                const hit = find(c);
+                if (hit) return hit;
+            }
+            return null;
+        };
+        return find(this);
+    }
     createElement(tag: string) {
         return new FakeNode(1, tag, this);
     }

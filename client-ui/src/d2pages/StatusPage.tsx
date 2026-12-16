@@ -19,6 +19,7 @@ import { sep } from '../lib/format';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useContract } from '../contract/ContractProvider';
+import { useDensity } from '../design/DensityProvider';
 import type {
     AutoTried,
     BootstrapStatus,
@@ -121,6 +122,8 @@ const COPIED_MS = 4000;
 
 export default function StatusPage({ t, locale = 'en', onBack }: Props) {
     const contract = useContract();
+    // A computer shows the test-mode marker in its sidebar on every page.
+    const { density } = useDensity();
     const dev = useDeveloperMode();
     const toast = useToast();
     // Test mode on a test phone (specs/field-test-v1.md §10): a marker in
@@ -233,7 +236,7 @@ export default function StatusPage({ t, locale = 'en', onBack }: Props) {
                 title={t('page.status.title')}
                 back={onBack ? { label: t('settings.title'), onClick: onBack } : undefined}
                 badge={
-                    ft.on ? (
+                    ft.on && density !== 'desktop' ? (
                         <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0 }}>
                             <Badge tone="info" size="sm" wrap>
                                 {markerText(t, locale, ft)}

@@ -145,13 +145,20 @@ export default function SettingsPage({
     const wrap = (children: ReactNode) => (
         <div
             data-settings-page={page}
-            style={{
-                width: '100%',
-                maxWidth: isPhone ? '100%' : 'calc(var(--content-max) + 64px)',
-                // Phone and tablet shells already give the gutter.
-                padding: isPhone ? '0 0 24px' : density === 'tablet' ? '0 0 24px' : '24px 32px 32px',
-                color: 'var(--fg)',
-            }}
+            // A computer: the centred column every desktop page uses
+            // (layout B, styles.d2.css).
+            className={density === 'desktop' ? 'd2-col d2-col--list' : undefined}
+            style={
+                density === 'desktop'
+                    ? { color: 'var(--fg)' }
+                    : {
+                          width: '100%',
+                          maxWidth: isPhone ? '100%' : 'calc(var(--content-max) + 64px)',
+                          // Phone and tablet shells already give the gutter.
+                          padding: '0 0 24px',
+                          color: 'var(--fg)',
+                      }
+            }
         >
             {children}
             {toast.node}

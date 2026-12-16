@@ -1,4 +1,6 @@
-// StatusStrip — what the desktop and tablet title bar says (spec C9).
+// StatusStrip — what the tablet title bar says (spec C9). The desktop has
+// no strip (layout B): its dot, time and warning live in the sidebar and
+// under the headline.
 //
 //   inline-start: one Badge for the connection — "Connected · 01:02:03"
 //                 (live), "Connecting…" or "Not connected"; it opens
@@ -30,11 +32,13 @@ export function formatElapsed(sinceMs: number | null, nowMs: number): string {
     return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`;
 }
 
-export default function StatusStrip({ t, locale, engineHealthy, onOpenConnection, onOpenStatus }: Props) {
+/** The connection's state as the engine reports it, polled every 2 s,
+ *  and when it came up (null when the engine does not say). Shared by
+ *  the tablet's strip and the desktop sidebar's dot. */
+export function useConnStatus(): { state: ConnState; since: number | null } {
     const contract = useContract();
     const [state, setState] = useState<ConnState>('disconnected');
     const [since, setSince] = useState<number | null>(null);
-    const [now, setNow] = useState(() => Date.now());
 
     useEffect(() => {
         let cancelled = false;
@@ -57,6 +61,12 @@ export default function StatusStrip({ t, locale, engineHealthy, onOpenConnection
             clearInterval(id);
         };
     }, [contract]);
+    return { state, since };
+}
+
+export default function StatusStrip({ t, locale, engineHealthy, onOpenConnection, onOpenStatus }: Props) {
+    const { state, since } = useConnStatus();
+    const [now, setNow] = useState(() => Date.now());
 
     // The elapsed time counts every second, only while connected.
     useEffect(() => {

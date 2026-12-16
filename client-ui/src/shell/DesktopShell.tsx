@@ -1,24 +1,31 @@
 // DesktopShell.tsx — the computer host (≥1024 px), spec C9.
 //
-// A calm desktop window, not a stretched phone or a cockpit:
-//   - a thin status strip on top: one connection badge, and a warning
-//     only when the engine stops answering (StatusStrip);
-//   - a 220 px sidebar with the same places as the phone tabs and no
-//     section labels; shortcut hints show on hover/focus only; at the
-//     bottom a quiet "Erase Daal…" row and the version;
-//   - the page. Status is an inner page of Settings, as on the phone.
+// A calm desktop window, not a stretched phone or a cockpit (layout B,
+// "one centred column", 2026-12-16):
+//   - a 200 px sidebar: the mark and name on top (and the test-mode
+//     marker under them while test mode is on); the same places as the
+//     phone tabs, no section labels, shortcut hints on hover/focus only,
+//     and a dot on Connection for the connection's state; a warning
+//     only when the engine stops answering; at the bottom a quiet
+//     "Erase Daal…" row and the version;
+//   - the page, one centred column. No status strip on top: the dot,
+//     the time under the headline and the sidebar warning do its jobs.
+//     Status is an inner page of Settings, as on the phone.
 
 import { useEffect, useState } from 'react';
 import type { Locale } from '../lib/i18n';
 import { Prefs } from '../lib/prefs';
-import { SidebarFull, Icon, shortcutLabel } from '../design/primitives';
+import { Badge, DaalGlyph, SidebarFull, Icon, shortcutLabel } from '../design/primitives';
+import type { ConnState } from '../contract/D2Contract';
+import { useContract } from '../contract/ContractProvider';
+import { markerText, useFieldTestStatus } from '../lib/fieldTest';
 import ConnectionPage from '../d2pages/ConnectionPage';
 import NetworkPage from '../d2pages/NetworkPage';
 import SettingsPage, { VersionText } from '../d2pages/SettingsPage';
 import PublisherPage from '../d2pages/PublisherPage';
 import PanicWipeDialog from '../components/PanicWipeDialog';
 import OpenedFileToast from './OpenedFileToast';
-import StatusStrip from './StatusStrip';
+import { useConnStatus } from './StatusStrip';
 import { useShellNav, visibleSections, type ShellSection } from './useShellNav';
 
 interface Props {
@@ -53,12 +60,24 @@ export function useNavShortcuts(order: ShellSection[], pick: (s: ShellSection) =
     }, [key, pick]);
 }
 
+/** The dot on "Connection": the state the old strip's badge showed, in
+ *  its words. */
+export function connDot(state: ConnState, t: (k: string) => string) {
+    if (state === 'connected') return { tone: 'good' as const, label: t('connection.connected') };
+    if (state === 'connecting') return { tone: 'gold' as const, label: t('status.badge.connecting') };
+    if (state === 'error') return { tone: 'bad' as const, label: t('connection.disconnected') };
+    return { tone: 'none' as const, label: t('connection.disconnected') };
+}
+
 export default function DesktopShell({ locale, onLocaleChange, engineHealthy, appVersion, t }: Props) {
     const [publisherEnabled, setPublisherEnabled] = useState(Prefs.publisherEnabled());
     const nav = useShellNav(publisherEnabled);
     const order = visibleSections(publisherEnabled);
     useNavShortcuts(order, nav.pick);
-
+    const { state } = useConnStatus();
+    // Test mode (specs/field-test-v1.md §10): the marker stays in sight
+    // on every page, under the name.
+    const ft = useFieldTestStatus(useContract());
 
     return (
         <div
@@ -71,23 +90,26 @@ export default function DesktopShell({ locale, onLocaleChange, engineHealthy, ap
                 minHeight: 0,
             }}
         >
-            <StatusStrip
-                t={t}
-                locale={locale}
-                engineHealthy={engineHealthy}
-                onOpenConnection={() => nav.pick('connection')}
-                onOpenStatus={() => nav.navigate('status')}
-            />
             <div
                 style={{
                     flex: 1,
                     minHeight: 0,
                     display: 'grid',
-                    gridTemplateColumns: '220px minmax(0, 1fr)',
+                    gridTemplateColumns: '200px minmax(0, 1fr)',
                 }}
             >
                 <SidebarFull
-                    width={220}
+                    width={200}
+                    header={<SidebarHeader t={t} marker={ft.on ? markerText(t, locale, ft) : null} />}
+                    afterNav={
+                        engineHealthy ? null : (
+                            <div style={{ padding: '12px 16px 0' }}>
+                                <Badge tone="warn" size="sm" wrap onClick={() => nav.navigate('status')} dataButton="engine-warning">
+                                    {t('engine.degraded')}
+                                </Badge>
+                            </div>
+                        )
+                    }
                     active={nav.section}
                     onChange={(id) => nav.pick(id as ShellSection)}
                     sections={[
@@ -97,6 +119,7 @@ export default function DesktopShell({ locale, onLocaleChange, engineHealthy, ap
                                 id,
                                 label: t(NAV_LABEL_KEY[id]),
                                 shortcut: shortcutLabel(i + 1),
+                                dot: id === 'connection' ? connDot(state, t) : undefined,
                             })),
                         },
                     ]}
@@ -142,6 +165,28 @@ export default function DesktopShell({ locale, onLocaleChange, engineHealthy, ap
     );
 }
 
+/** The sidebar's top: the eagle and the name; under them, while test
+ *  mode is on, its marker. */
+function SidebarHeader({ t, marker }: { t: (k: string) => string; marker: string | null }) {
+    return (
+        <div style={{ paddingInline: 16, paddingBlockEnd: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 64 }}>
+                <DaalGlyph variant="raster" size={38} />
+                <span style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 600, lineHeight: 1, color: 'var(--fg)' }}>
+                    {t('app.title')}
+                </span>
+            </div>
+            {marker && (
+                <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0, maxWidth: '100%' }}>
+                    <Badge tone="info" size="sm" wrap>
+                        {marker}
+                    </Badge>
+                </span>
+            )}
+        </div>
+    );
+}
+
 /** The sidebar's foot: a quiet erase row (red only on hover or focus,
  *  never a filled red button) and the version. */
 export function SidebarFooter({ t, appVersion, onErase }: { t: (k: string) => string; appVersion: string; onErase: () => void }) {
@@ -160,8 +205,8 @@ export function SidebarFooter({ t, appVersion, onErase }: { t: (k: string) => st
                     appearance: 'none',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 10,
-                    minHeight: 44,
+                    gap: 8,
+                    minHeight: 36,
                     width: '100%',
                     paddingInline: 10,
                     background: 'transparent',
@@ -169,13 +214,13 @@ export function SidebarFooter({ t, appVersion, onErase }: { t: (k: string) => st
                     borderRadius: 8,
                     color: hot ? 'var(--red)' : 'var(--muted)',
                     fontFamily: 'var(--font-body)',
-                    fontSize: 13,
+                    fontSize: 12,
                     textAlign: 'start',
                     cursor: 'pointer',
                     transition: 'color var(--t-fast)',
                 }}
             >
-                <Icon name="erase" size={18} />
+                <Icon name="erase" size={16} />
                 <span>{t('nav.erase')}</span>
             </button>
             {appVersion && (

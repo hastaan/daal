@@ -43,7 +43,7 @@ import type { BackupRoute } from '../contract/D2Contract';
 import { sep } from '../lib/format';
 import { removeFile } from '../lib/removeFile';
 import { followOpenFile } from '../contract/derive_tree';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import AddSheet from '../components/AddSheet';
 import MyAddressSheet from '../components/MyAddressSheet';
 import RouteBudgetModal from '../components/RouteBudgetModal';
@@ -152,6 +152,10 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // The file whose sheet is open, by its fileKey (publisher id and
     // name: two relays' files can share a name).
     const [openName, setOpenName] = useState<string | null>(null);
+    // A computer: the one file whose details are open in place, its row
+    // and the details tied together for screen readers.
+    const detailBase = useId();
+    const detailIds = { row: `${detailBase}-row`, detail: `${detailBase}-detail` };
     // A file Android handed to Daal while this page is open.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
     // UX-16: the staged copy goes as soon as the add sheet is done with it.
@@ -743,15 +747,58 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     }
 
     const isPhone = density === 'phone';
+    // A computer (layout B): the page is the centred column, and a file's
+    // details open in place under its row, one at a time, not in a sheet.
+    const isDesktop = density === 'desktop';
+    const fileSheetProps = (f: PublisherTreeRow) => ({
+        t,
+        p: f,
+        dev,
+        nowMs,
+        pendingId,
+        verifying,
+        activeRouteId,
+        autoRouteId,
+        pinnedId,
+        locale,
+        onBackToAuto,
+        onClose: () => setOpenName(null),
+        onConnectRoute,
+        onConnectFile,
+        connectingFile: connectingOpenFile(f),
+        failure,
+        backupRoutes: backupRoutesOf(f),
+        canCheck: canOfferCheck(f, summaryNow, activeRouteId, pendingId) && fileConnect === null,
+        onCheck: () => void onCheckBackup(f),
+        onDisconnect,
+        onRefresh: () => void onRefreshFile(f),
+        onStopUpdates: () => void onStopUpdates(f),
+        onRemove: () => void onRemoveFile(f),
+        onRemoveFailing: (ids: string[]) => void onRemoveFailing(ids),
+        onCool: async (routeId: string) => {
+            try {
+                await contract.applyCooldown(routeId, 15 * 60 * 1000, 'manual');
+                await load();
+            } catch (e) {
+                setFailure({ key: 'network.action_failed', detail: errorText(e) });
+            }
+        },
+        onBudget: (r: RouteDisplayRow) => setBudgetFor(r),
+    });
 
     return (
         <div
-            style={{
-                padding: isPhone ? '4px var(--gutter) 24px' : '16px 32px 32px',
-                width: '100%',
-                maxWidth: 'calc(var(--content-max) + 64px)',
-                marginInline: isPhone ? 'auto' : undefined,
-            }}
+            className={isDesktop ? 'd2-col d2-col--list' : undefined}
+            style={
+                isDesktop
+                    ? undefined
+                    : {
+                          padding: isPhone ? '4px var(--gutter) 24px' : '16px 32px 32px',
+                          width: '100%',
+                          maxWidth: 'calc(var(--content-max) + 64px)',
+                          marginInline: isPhone ? 'auto' : undefined,
+                      }
+            }
         >
             <PageHeader
                 title={t('network.title')}
@@ -856,22 +903,49 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                         ]
                             .filter(Boolean)
                             .join(sep());
+                        const last = i === tree.length - 1;
+                        const here = isDesktop && openFile !== null && openFile.fileKey === p.fileKey;
                         return (
-                            <FileCard
-                                // fileKey: publisher id and name together.
-                                // A name alone is not unique (two relays'
-                                // files can share it) and publisherId is
-                                // empty for a subscription whose first
-                                // refresh has not landed.
-                                key={p.fileKey}
-                                t={t}
-                                p={p}
-                                state={state}
-                                summary={summary}
-                                restingUntil={until !== undefined ? formatTime(locale, new Date(until)) : undefined}
-                                last={i === tree.length - 1}
-                                onOpen={() => setOpenName(p.fileKey)}
-                            />
+                            // fileKey: publisher id and name together. A
+                            // name alone is not unique (two relays' files
+                            // can share it) and publisherId is empty for a
+                            // subscription whose first refresh has not
+                            // landed.
+                            <Fragment key={p.fileKey}>
+                                <FileCard
+                                    t={t}
+                                    p={p}
+                                    state={state}
+                                    summary={summary}
+                                    restingUntil={until !== undefined ? formatTime(locale, new Date(until)) : undefined}
+                                    last={last && !here}
+                                    onOpen={() => setOpenName((o) => (isDesktop && o === p.fileKey ? null : p.fileKey))}
+                                    expanded={isDesktop ? here : undefined}
+                                    id={here ? detailIds.row : undefined}
+                                    controls={detailIds.detail}
+                                />
+                                {here && openFile && (
+                                    <div
+                                        id={detailIds.detail}
+                                        role="region"
+                                        aria-labelledby={detailIds.row}
+                                        // Escape folds it, as it closed the
+                                        // old sheet, and gives focus back to
+                                        // its row. Not from a menu or sheet
+                                        // opened over it (they take theirs).
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Escape' || e.defaultPrevented) return;
+                                            if (!e.currentTarget.contains(e.target as Node)) return;
+                                            e.preventDefault();
+                                            setOpenName(null);
+                                            document.getElementById(detailIds.row)?.focus();
+                                        }}
+                                        style={{ borderBlockEnd: last ? 'none' : '1px solid var(--line-soft)' }}
+                                    >
+                                        <FileSheet {...fileSheetProps(openFile)} inline />
+                                    </div>
+                                )}
+                            </Fragment>
                         );
                     })}
                 </Card>
@@ -889,43 +963,7 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                 />
             )}
 
-            {openFile && !check?.open && (
-                <FileSheet
-                    t={t}
-                    p={openFile}
-                    dev={dev}
-                    nowMs={nowMs}
-                    pendingId={pendingId}
-                    verifying={verifying}
-                    activeRouteId={activeRouteId}
-                    autoRouteId={autoRouteId}
-                    pinnedId={pinnedId}
-                    locale={locale}
-                    onBackToAuto={onBackToAuto}
-                    onClose={() => setOpenName(null)}
-                    onConnectRoute={onConnectRoute}
-                    onConnectFile={onConnectFile}
-                    connectingFile={connectingOpenFile(openFile)}
-                    failure={failure}
-                    backupRoutes={backupRoutesOf(openFile)}
-                    canCheck={canOfferCheck(openFile, summaryNow, activeRouteId, pendingId) && fileConnect === null}
-                    onCheck={() => void onCheckBackup(openFile)}
-                    onDisconnect={onDisconnect}
-                    onRefresh={() => void onRefreshFile(openFile)}
-                    onStopUpdates={() => void onStopUpdates(openFile)}
-                    onRemove={() => void onRemoveFile(openFile)}
-                    onRemoveFailing={(ids) => void onRemoveFailing(ids)}
-                    onCool={async (routeId) => {
-                        try {
-                            await contract.applyCooldown(routeId, 15 * 60 * 1000, 'manual');
-                            await load();
-                        } catch (e) {
-                            setFailure({ key: 'network.action_failed', detail: errorText(e) });
-                        }
-                    }}
-                    onBudget={(r) => setBudgetFor(r)}
-                />
-            )}
+            {openFile && !check?.open && !isDesktop && <FileSheet {...fileSheetProps(openFile)} />}
 
             {addStep && (
                 <AddSheet
@@ -1044,6 +1082,9 @@ export interface FileSheetProps {
     onRemoveFailing?: (routeIds: string[]) => void;
     onCool: (routeId: string) => void | Promise<void>;
     onBudget: (r: RouteDisplayRow) => void;
+    /** A computer: the details in place under the file's row (its name
+     *  is the row), not a sheet. */
+    inline?: boolean;
 }
 
 /** One file (spec C4.3): who it is from, the one connect action, the
@@ -1075,6 +1116,7 @@ export function FileSheet({
     onRemoveFailing,
     onCool,
     onBudget,
+    inline,
 }: FileSheetProps) {
     const [confirmRemove, setConfirmRemove] = useState(false);
     const [confirmBulk, setConfirmBulk] = useState<string[] | null>(null);
@@ -1136,22 +1178,12 @@ export function FileSheet({
         items.push({ id: 'remove', label: t('network.remove_file'), icon: 'trash', tone: 'danger', onSelect: () => setConfirmRemove(true) });
     }
 
-    return (
-        <Sheet
-            title={
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <bdi>{fileTitle(t, p)}</bdi>
-                    {verified && (
-                        <Badge tone="neutral" icon="lock" size="sm">
-                            {t('network.verified')}
-                        </Badge>
-                    )}
-                </span>
-            }
-            onClose={onClose}
-            width={520}
-        >
-            {confirmBulk ? (
+    const verifiedBadge = verified && (
+        <Badge tone="neutral" icon="lock" size="sm">
+            {t('network.verified')}
+        </Badge>
+    );
+    const body = confirmBulk ? (
                 <div role="alert" style={{ display: 'grid', gap: 14 }}>
                     <p style={{ margin: 0, fontSize: 15, color: 'var(--fg)' }}>
                         {(confirmBulk.length === 1 ? t('files.bulk.confirm_one') : t('files.bulk.confirm')).replace('{n}', localDigits(confirmBulk.length, locale))}
@@ -1327,7 +1359,28 @@ export function FileSheet({
                         </div>
                     )}
                 </div>
-            )}
+            );
+
+    if (inline) {
+        return (
+            <div data-file-detail style={{ display: 'grid', gap: 12, paddingBlockStart: 4, paddingBlockEnd: 16, paddingInlineStart: 34 }}>
+                {verifiedBadge && <span style={{ display: 'flex' }}>{verifiedBadge}</span>}
+                {body}
+            </div>
+        );
+    }
+    return (
+        <Sheet
+            title={
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <bdi>{fileTitle(t, p)}</bdi>
+                    {verifiedBadge}
+                </span>
+            }
+            onClose={onClose}
+            width={520}
+        >
+            {body}
         </Sheet>
     );
 }

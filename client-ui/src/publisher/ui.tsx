@@ -53,15 +53,23 @@ export function num(locale: Locale, n: number): string {
 export function PageColumn({ children, gap = 16 }: { children: ReactNode; gap?: number }) {
     const { density } = useDensity();
     const phone = density === 'phone';
+    // A computer: the centred column every desktop page uses (layout B,
+    // styles.d2.css).
+    const desktop = density === 'desktop';
     return (
         <div
+            className={desktop ? 'd2-col d2-col--list' : undefined}
             style={{
-                // On a phone the shell's own gutter is the side margin.
-                padding: phone ? '0 0 24px' : '16px 32px 32px',
-                // The same column as Settings and Files: --content-max of
-                // text plus the 32 px padding on each side.
-                maxWidth: phone ? undefined : 'calc(var(--content-max) + 64px)',
-                width: '100%',
+                ...(desktop
+                    ? null
+                    : {
+                          // On a phone the shell's own gutter is the side margin.
+                          padding: phone ? '0 0 24px' : '16px 32px 32px',
+                          // The same column as Settings and Files: --content-max of
+                          // text plus the 32 px padding on each side.
+                          maxWidth: phone ? undefined : 'calc(var(--content-max) + 64px)',
+                          width: '100%',
+                      }),
                 boxSizing: 'border-box',
                 display: 'grid',
                 gap,

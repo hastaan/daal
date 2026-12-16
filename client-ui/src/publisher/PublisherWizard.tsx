@@ -417,6 +417,7 @@ export default function PublisherWizard({
     const locale = useLocale();
     const confirm = useConfirm();
     const isPhone = density === 'phone';
+    const isDesktop = density === 'desktop';
     const dt = useDeviceT(t);
     // Numbers in the reader's digits: Persian digits and the Persian
     // decimal sign (۱۴٫۳۶) in Persian prose, so one card never mixes two.
@@ -1582,16 +1583,22 @@ export default function PublisherWizard({
 
     return (
         <div
-            style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                // A --content-max column on desktop, like every page.
-                maxWidth: isPhone ? undefined : 'calc(var(--content-max) + 64px)',
-                // On phones the MobileShell <main> already provides the
-                // horizontal gutter; doubling it crushes the content.
-                padding: isPhone ? '0 0 16px' : '16px 32px 32px',
-                color: 'var(--fg)',
-            }}
+            // A computer: the centred column every desktop page uses.
+            className={isDesktop ? 'd2-col d2-col--list' : undefined}
+            style={
+                isDesktop
+                    ? { color: 'var(--fg)' }
+                    : {
+                          width: '100%',
+                          boxSizing: 'border-box',
+                          // A --content-max column on a tablet.
+                          maxWidth: isPhone ? undefined : 'calc(var(--content-max) + 64px)',
+                          // On phones the MobileShell <main> already provides the
+                          // horizontal gutter; doubling it crushes the content.
+                          padding: isPhone ? '0 0 16px' : '16px 32px 32px',
+                          color: 'var(--fg)',
+                      }
+            }
         >
             <PageHeader
                 title={t('wiz.heading')}
