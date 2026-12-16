@@ -67,6 +67,7 @@ import { HomeDetails, HomeFactsCard, TriedList, TryingSteps, WayList } from '../
 import WhyThisRoute from '../components/connection/WhyThisRoute';
 import RouteHealthBars from '../components/connection/RouteHealthBars';
 import PointerBanner from '../components/connection/PointerBanner';
+import { ScrollFade } from '../components/connection/ScrollFade';
 import ModePickerSheet from '../components/connection/ModePickerSheet';
 import { idOnlyRoute, routeForDisplay, summaryExtras } from '../lib/activeRoute';
 import { markStoreResetNoticeSeen, storeResetNoticeDue } from '../lib/storeNotice';
@@ -853,10 +854,11 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
             : null;
     const moreMenu = <OverflowMenu label={t('ui.more')} items={moreItems} dataButton="home-more" />;
     // The column's card: as wide as the column, and never pushing the
-    // bird off the window: it shrinks to the room left and scrolls inside.
-    const panelScroll = { flex: '0 1 auto', minHeight: 0, overflowY: 'auto' as const };
+    // bird off the window: it shrinks to the room left, and what is under
+    // its title row scrolls inside (ScrollFade), the ⋯ staying put.
+    const panelScroll = { flex: '0 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' as const };
     const cardHead = (title: string) => (
-        <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8 }}>
+        <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8, flexShrink: 0 }}>
             <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--fs-lg)', fontWeight: 600, margin: 0, flex: 1, minWidth: 0 }}>
                 {title}
             </h2>
@@ -923,7 +925,9 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                     fontWeight: 600,
                     lineHeight: 1.2,
                     color: 'var(--fg)',
-                    margin: '20px 0 0',
+                    // A computer: the mockup's tighter rhythm, so more of
+                    // the card under the hero fits a 700 px window.
+                    margin: isDesktop ? '16px 0 0' : '20px 0 0',
                 }}
             >
                 {view.headline}
@@ -936,7 +940,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 6,
-                        margin: '8px 0 0',
+                        margin: isDesktop ? '6px 0 0' : '8px 0 0',
                         fontSize: isPhone ? 'var(--fs-sm)' : 'var(--fs-md)',
                         color: 'var(--muted)',
                         lineHeight: 1.45,
@@ -951,13 +955,22 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                     {/* Translated copy, not user data: laid out in the page's
                         direction. A <bdi> would take its direction from the
                         first strong letter («Wi-Fi …» → LTR in Farsi). */}
-                    {view.line && <span dir={locale === 'fa' ? 'rtl' : 'ltr'}>{view.line}</span>}
                     {/* Desktop: how long it has been up, as the old title
-                        strip said it ("Connected · 01:02:03"). */}
-                    {elapsedSince !== null && (
-                        <span data-testid="home-elapsed" style={{ whiteSpace: 'nowrap' }}>
-                            {view.line ? sep() : null}
-                            <Elapsed since={elapsedSince} locale={locale} />
+                        strip said it ("Connected · 01:02:03"), in the
+                        same run of text as the line, so it follows the
+                        line's last word even when the line wraps, with
+                        the separator's own spacing and no flex gap. */}
+                    {(view.line || elapsedSince !== null) && (
+                        <span dir={locale === 'fa' ? 'rtl' : 'ltr'}>
+                            {view.line}
+                            {elapsedSince !== null && (
+                                <>
+                                    {view.line ? sep() : null}
+                                    <span data-testid="home-elapsed" style={{ whiteSpace: 'nowrap' }}>
+                                        <Elapsed since={elapsedSince} locale={locale} />
+                                    </span>
+                                </>
+                            )}
                         </span>
                     )}
                 </p>
@@ -990,7 +1003,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 </div>
             )}
             {(primaryButton || link) && (
-                <div style={{ display: 'grid', justifyItems: 'center', gap: 4, marginBlockStart: 20 }}>
+                <div style={{ display: 'grid', justifyItems: 'center', gap: 4, marginBlockStart: isDesktop && !primaryButton ? 8 : 20 }}>
                     {primaryButton}
                     {link}
                 </div>
@@ -1043,7 +1056,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 data-testid="home-panel"
                 style={{ inlineSize: '100%', display: 'flex', flexDirection: 'column', flex: '0 1 auto', minHeight: 0 }}
             >
-                <HomeFactsCard t={t} facts={facts} showWay title={t('conn.panel.title')} titleEnd={moreMenu} style={panelScroll}>
+                <HomeFactsCard t={t} facts={facts} showWay title={t('conn.panel.title')} titleEnd={moreMenu} style={panelScroll} scrollBody>
                     {routes && routes.length >= 2 && (
                         <div style={{ borderBlockStart: '1px solid var(--line-soft)' }}>
                             <Button variant="link" onClick={() => setChooserOpen(true)} dataButton="panel-choose">
@@ -1069,23 +1082,25 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 }}
             >
                 {cardHead(t('conn.panel.tried'))}
-                {failureRows.length > 0 ? (
-                    <TriedList rows={failureRows.slice(0, 6)} />
-                ) : (
-                    <div style={{ fontSize: 14, color: 'var(--muted)' }}>{t('auto.details.none')}</div>
-                )}
-                {dev && failure && (
-                    <div style={{ marginBlockStart: 8 }}>
-                        <AutoFailure t={t} locale={locale} tried={failure.tried} verdict={failure.verdict} dev handoff={false} />
-                    </div>
-                )}
-                {/* For everyone, not only developer mode: other apps that
-                    may work right now, once Daal's own ways ran out. */}
-                {failure && handoffShown(failure.verdict) && (
-                    <div style={{ marginBlockStart: 12 }}>
-                        <HandoffCard t={t} />
-                    </div>
-                )}
+                <ScrollFade>
+                    {failureRows.length > 0 ? (
+                        <TriedList rows={failureRows.slice(0, 6)} />
+                    ) : (
+                        <div style={{ fontSize: 14, color: 'var(--muted)' }}>{t('auto.details.none')}</div>
+                    )}
+                    {dev && failure && (
+                        <div style={{ marginBlockStart: 8 }}>
+                            <AutoFailure t={t} locale={locale} tried={failure.tried} verdict={failure.verdict} dev handoff={false} />
+                        </div>
+                    )}
+                    {/* For everyone, not only developer mode: other apps that
+                        may work right now, once Daal's own ways ran out. */}
+                    {failure && handoffShown(failure.verdict) && (
+                        <div style={{ marginBlockStart: 12 }}>
+                            <HandoffCard t={t} />
+                        </div>
+                    )}
+                </ScrollFade>
             </aside>
         ) : panel === 'ways' ? (
             <aside
@@ -1103,12 +1118,23 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 }}
             >
                 {cardHead(waysTitle)}
-                <WayList t={t} locale={locale} ways={allWays} check={wayCheck} />
+                <ScrollFade>
+                    <WayList t={t} locale={locale} ways={allWays} check={wayCheck} />
+                </ScrollFade>
             </aside>
         ) : panel === 'empty' ? (
             // No card: the ⋯ at the column's top end, in the room above
-            // the bird, so the bird stays where it is in every state.
-            <div data-home-more-top style={{ position: 'absolute', insetBlockStart: 12, insetInlineEnd: 0 }}>
+            // the bird, so the bird stays where it is in every state. It
+            // keeps the same distance to the bird whatever the window's
+            // height (the column's top is clamp(24px, 10vh, 120px)).
+            <div
+                data-home-more-top
+                style={{
+                    position: 'absolute',
+                    insetBlockStart: 'max(8px, calc(clamp(24px, 10vh, 120px) - 56px))',
+                    insetInlineEnd: 0,
+                }}
+            >
                 {moreMenu}
             </div>
         ) : null;
@@ -1169,8 +1195,11 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                           }
                 }
             >
+                {/* The ⋯ drawn above the bird comes first in the tab
+                    order too; a card comes after the hero. */}
+                {panel === 'empty' && sidePanel}
                 {hero}
-                {sidePanel}
+                {panel !== 'empty' && sidePanel}
             </div>
             {helperFold && <div style={{ display: 'flex', justifyContent: 'center' }}>{helperFold}</div>}
 

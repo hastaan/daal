@@ -476,6 +476,90 @@ describe('Home on a computer (layout B)', () => {
         expect(top!.style.position).toBe('absolute');
     });
 
+    it('the time is in the same run of text as the line, and the card head stays out of the scrolling part', async () => {
+        win().innerWidth = 1280;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], connectedSinceUnixMs: Date.now() - 3_723_000 });
+        const body = await mount();
+        await rig.settle(2);
+        const line = byAttr(body, 'data-testid', 'home-line')!;
+        const elapsed = byAttr(body, 'data-testid', 'home-elapsed')!;
+        // One text span holds the line, the separator and the time: no
+        // flex gap between them.
+        const run = elapsed.parentNode as unknown as FakeNode;
+        expect(run.parentNode).toBe(line);
+        expect(run.textContent).toMatch(/ · 01:02:0\d$/);
+        const panel = byAttr(body, 'data-testid', 'home-panel')!;
+        const scroller = all(panel, (n) => /\bd2-scroll-fade\b/.test(n.getAttribute?.('class') ?? ''))[0];
+        expect(scroller).toBeTruthy();
+        expect(inside(scroller, byAttr(panel, 'data-card-head'))).toBe(false);
+        expect(inside(scroller, byAttr(panel, 'data-testid', 'fact-way'))).toBe(true);
+    });
+
+    it('Persian: the time in Persian digits, after the Persian comma', async () => {
+        win().innerWidth = 1280;
+        store.set('daal.locale_pref', 'fa');
+        const doc = rig.win.document.documentElement as unknown as { setAttribute: (k: string, v: string) => void };
+        doc.setAttribute('lang', 'fa');
+        doc.setAttribute('dir', 'rtl');
+        try {
+            const e = home();
+            e.set({ state: 'connected', activeRoute: ROUTES[0], connectedSinceUnixMs: Date.now() - 3_723_000 });
+            const body = await mount();
+            await rig.settle(2);
+            const elapsed = byAttr(body, 'data-testid', 'home-elapsed')!;
+            expect(elapsed.textContent).toContain('۰۱:۰۲:۰');
+            expect((elapsed.parentNode as unknown as FakeNode).textContent).toContain('، ۰۱:۰۲:۰');
+        } finally {
+            doc.setAttribute('lang', 'en');
+            doc.setAttribute('dir', 'ltr');
+        }
+    });
+
+    it('ways here, not connected: the ⋯ in the ways card\'s title row', async () => {
+        win().innerWidth = 1280;
+        home();
+        const body = await mount();
+        await rig.settle(2);
+        const panel = byAttr(body, 'data-testid', 'home-panel')!;
+        expect(panel.getAttribute('data-panel')).toBe('ways');
+        expect(inside(byAttr(panel, 'data-card-head'), btn(body, 'home-more'))).toBe(true);
+        expect(all(body, (n) => n.getAttribute?.('data-button') === 'home-more')).toHaveLength(1);
+    });
+
+    it('a pass that failed: the ⋯ in the tried card\'s title row', async () => {
+        win().innerWidth = 1280;
+        const e = home();
+        e.set({
+            state: 'disconnected',
+            auto: {
+                ...IDLE,
+                state: 'failed',
+                mode: true,
+                verdict: 'all_failed',
+                tried: [{ routeId: 'r2', family: 'hysteria2', result: 'not_carrying', category: 'udp_no_reply' }],
+            } as AutoStatus,
+        });
+        const body = await mount();
+        await rig.settle(2);
+        const panel = byAttr(body, 'data-testid', 'home-panel')!;
+        expect(panel.textContent).toContain(t('conn.panel.tried'));
+        expect(inside(byAttr(panel, 'data-card-head'), btn(body, 'home-more'))).toBe(true);
+        expect(all(body, (n) => n.getAttribute?.('data-button') === 'home-more')).toHaveLength(1);
+    });
+
+    it('no card: the ⋯ comes before the bird in the tab order', async () => {
+        win().innerWidth = 1280;
+        home();
+        (fake as Record<string, unknown>).routesStrict = async () => [];
+        const body = await mount();
+        await rig.settle(2);
+        const order = all(body, (n) => ['home-more', 'bird'].includes(n.getAttribute?.('data-button') ?? '')).map((n) =>
+            n.getAttribute('data-button'),
+        );
+        expect(order).toEqual(['home-more', 'bird']);
+    });
+
     it('a phone is as it was: the ⋯ on the top line, no column, no card, no time', async () => {
         const e = home();
         e.set({ state: 'connected', activeRoute: ROUTES[0], connectedSinceUnixMs: Date.now() - 3_723_000 });

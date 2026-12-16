@@ -15,6 +15,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { Badge, Button, Disclosure, Icon, StateIcon } from '../../design/primitives';
 import type { IconName } from '../../design/primitives';
 import type { ConnectedFacts, TriedRow, TryingFact, WayRow } from '../../lib/homeFacts';
+import { ScrollFade } from './ScrollFade';
 
 type T = (k: string) => string;
 
@@ -182,11 +183,14 @@ interface CardProps {
     /** The Details fold, and anything else, at the bottom. */
     children?: ReactNode;
     style?: CSSProperties;
+    /** A computer: the rows and Details scroll inside the card, under a
+     *  fixed title row (the caller gives the card its room). */
+    scrollBody?: boolean;
 }
 
 /** The card of facts while connected. Nothing at all when the engine
  *  sent none of them. */
-export function HomeFactsCard({ t, facts, showWay, title, titleEnd, children, style }: CardProps) {
+export function HomeFactsCard({ t, facts, showWay, title, titleEnd, children, style, scrollBody }: CardProps) {
     const { way, network, speed, quality } = facts;
     const rows: { id: string; node: (first: boolean) => ReactNode }[] = [];
     if (showWay && way && (way.family || way.routeName)) {
@@ -269,19 +273,29 @@ export function HomeFactsCard({ t, facts, showWay, title, titleEnd, children, st
                 inlineSize: '100%',
                 boxSizing: 'border-box',
                 textAlign: 'start',
+                ...(scrollBody ? { display: 'flex', flexDirection: 'column' as const } : null),
                 ...style,
             }}
         >
             {titleEnd ? (
-                <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8 }}>
+                <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8, flexShrink: 0 }}>
                     {heading}
                     {titleEnd}
                 </div>
             ) : (
                 heading
             )}
-            {rows.map((r, i) => r.node(i === 0))}
-            {children}
+            {scrollBody ? (
+                <ScrollFade>
+                    {rows.map((r, i) => r.node(i === 0))}
+                    {children}
+                </ScrollFade>
+            ) : (
+                <>
+                    {rows.map((r, i) => r.node(i === 0))}
+                    {children}
+                </>
+            )}
         </section>
     );
 }

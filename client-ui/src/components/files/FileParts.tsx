@@ -48,12 +48,15 @@ interface FileCardProps {
     /** A computer opens the file's details in place under its row:
      *  whether they are open now. Undefined: the details are a sheet. */
     expanded?: boolean;
+    /** With `expanded`: the row's id, and the id of the details it opens. */
+    id?: string;
+    controls?: string;
 }
 
 /** One file in the list: state disc, name and state badge, and one line
  *  of facts. The kinds of connection it holds are on its sheet, not on
  *  the card (CALM-TEXT, L14: a name, a state word, nothing else). */
-export function FileCard({ t, p, state, summary, restingUntil, last, onOpen, expanded }: FileCardProps) {
+export function FileCard({ t, p, state, summary, restingUntil, last, onOpen, expanded, id, controls }: FileCardProps) {
     const badge = fileBadge(state);
     const badgeText = badge
         ? state === 'resting' && restingUntil
@@ -67,7 +70,9 @@ export function FileCard({ t, p, state, summary, restingUntil, last, onOpen, exp
             data-file-state={state}
             className="daal-hover"
             onClick={onOpen}
+            id={id}
             aria-expanded={expanded}
+            aria-controls={expanded ? controls : undefined}
             style={{
                 appearance: 'none',
                 display: 'flex',

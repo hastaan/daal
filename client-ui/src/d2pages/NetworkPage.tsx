@@ -43,7 +43,7 @@ import type { BackupRoute } from '../contract/D2Contract';
 import { sep } from '../lib/format';
 import { removeFile } from '../lib/removeFile';
 import { followOpenFile } from '../contract/derive_tree';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import AddSheet from '../components/AddSheet';
 import MyAddressSheet from '../components/MyAddressSheet';
 import RouteBudgetModal from '../components/RouteBudgetModal';
@@ -152,6 +152,10 @@ export default function NetworkPage({ t, onNavigate }: Props) {
     // The file whose sheet is open, by its fileKey (publisher id and
     // name: two relays' files can share a name).
     const [openName, setOpenName] = useState<string | null>(null);
+    // A computer: the one file whose details are open in place, its row
+    // and the details tied together for screen readers.
+    const detailBase = useId();
+    const detailIds = { row: `${detailBase}-row`, detail: `${detailBase}-detail` };
     // A file Android handed to Daal while this page is open.
     const [openedPath, setOpenedPath] = useState<string | undefined>(undefined);
     // UX-16: the staged copy goes as soon as the add sheet is done with it.
@@ -917,9 +921,27 @@ export default function NetworkPage({ t, onNavigate }: Props) {
                                     last={last && !here}
                                     onOpen={() => setOpenName((o) => (isDesktop && o === p.fileKey ? null : p.fileKey))}
                                     expanded={isDesktop ? here : undefined}
+                                    id={here ? detailIds.row : undefined}
+                                    controls={detailIds.detail}
                                 />
                                 {here && openFile && (
-                                    <div style={{ borderBlockEnd: last ? 'none' : '1px solid var(--line-soft)' }}>
+                                    <div
+                                        id={detailIds.detail}
+                                        role="region"
+                                        aria-labelledby={detailIds.row}
+                                        // Escape folds it, as it closed the
+                                        // old sheet, and gives focus back to
+                                        // its row. Not from a menu or sheet
+                                        // opened over it (they take theirs).
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Escape' || e.defaultPrevented) return;
+                                            if (!e.currentTarget.contains(e.target as Node)) return;
+                                            e.preventDefault();
+                                            setOpenName(null);
+                                            document.getElementById(detailIds.row)?.focus();
+                                        }}
+                                        style={{ borderBlockEnd: last ? 'none' : '1px solid var(--line-soft)' }}
+                                    >
                                         <FileSheet {...fileSheetProps(openFile)} inline />
                                     </div>
                                 )}

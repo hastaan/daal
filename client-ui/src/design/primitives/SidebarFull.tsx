@@ -108,6 +108,7 @@ export function SidebarFull({
                                     style={{
                                         width: '100%',
                                         minHeight: 44,
+                                        position: 'relative',
                                         display: 'flex',
                                         alignItems: 'center',
                                         gap: 12,
@@ -145,21 +146,6 @@ export function SidebarFull({
                                         {cloneElement(SECTION_ICONS[it.id], { width: 20, height: 20, 'aria-hidden': true })}
                                     </span>
                                     <span style={{ flex: 1 }}>{it.label}</span>
-                                    {it.dot && (
-                                        <span
-                                            role="img"
-                                            aria-label={it.dot.label}
-                                            title={it.dot.label}
-                                            data-dot={it.dot.tone}
-                                            style={{
-                                                width: 8,
-                                                height: 8,
-                                                borderRadius: '50%',
-                                                flexShrink: 0,
-                                                background: DOT_COLOR[it.dot.tone],
-                                            }}
-                                        />
-                                    )}
                                     {it.badge ? (
                                         <span
                                             style={{
@@ -175,19 +161,47 @@ export function SidebarFull({
                                             {it.badge}
                                         </span>
                                     ) : it.shortcut ? (
+                                        // Out of the row's flow, at its inline end:
+                                        // it shows only on hover, in the state
+                                        // dot's place (the dot steps aside, see
+                                        // styles.css), so the dot stays at the
+                                        // row's end at rest. Its own direction
+                                        // stays the page's, so the inline end is
+                                        // the left in Persian; the text is LTR.
                                         <span
                                             className="daal-nav-shortcut"
                                             aria-hidden
                                             style={{
+                                                position: 'absolute',
+                                                insetInlineEnd: 18,
+                                                top: '50%',
+                                                transform: 'translateY(-50%)',
+                                                pointerEvents: 'none',
                                                 fontFamily: 'var(--font-body)',
                                                 fontSize: 11,
                                                 color: 'var(--muted)',
-                                                direction: 'ltr',
                                             }}
                                         >
-                                            {it.shortcut}
+                                            <bdi dir="ltr">{it.shortcut}</bdi>
                                         </span>
                                     ) : null}
+                                    {/* The row's state at its inline end. */}
+                                    {it.dot && (
+                                        <span
+                                            role="img"
+                                            aria-label={it.dot.label}
+                                            title={it.dot.label}
+                                            data-dot={it.dot.tone}
+                                            className={!it.badge && it.shortcut ? 'daal-nav-dot' : undefined}
+                                            style={{
+                                                width: 8,
+                                                height: 8,
+                                                borderRadius: '50%',
+                                                flexShrink: 0,
+                                                background: DOT_COLOR[it.dot.tone],
+                                            }}
+                                        />
+                                    )}
                                 </button>
                             );
                         })}

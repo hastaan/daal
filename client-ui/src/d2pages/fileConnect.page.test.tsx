@@ -8,7 +8,7 @@
 //   * the person's pin (a way chosen by hand) is let go only once the
 //     file has connected: a failed or refused connect leaves it.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { all, byAttr, type FakeNode } from '../test/miniDom';
+import { all, byAttr, FakeEvent, type FakeNode } from '../test/miniDom';
 import { createRig, type Rig } from '../test/rig';
 import type { AutoStatus, ConnectionSummary, RouteDisplayRow } from '../contract/D2Contract';
 import type { Scenario } from '../harness/scenarios';
@@ -23,6 +23,7 @@ const en = (await import('../i18n/d2/d2-extra.en.json')).default as Record<strin
 const legacyEn = (await import('../i18n/en.json')).default as Record<string, string>;
 const EN = { ...legacyEn, ...en };
 const t = (k: string) => EN[k] ?? k;
+const React = await import('react');
 const { default: NetworkPage } = await import('./NetworkPage');
 const { HarnessContract } = await import('../backends/harness');
 const { getPinnedRoute, setPinnedRoute } = await import('../lib/autoConnect');
@@ -276,6 +277,11 @@ describe('Files on a computer: details in place', () => {
         const next = kids[kids.indexOf(row) + 1];
         expect(all(next, (n) => n.getAttribute?.('data-file-detail') !== null && n.getAttribute?.('data-file-detail') !== undefined)).toHaveLength(1);
         expect(byAttr(next, 'data-button', 'file-connect')).toBeTruthy();
+        // Tied to its row for screen readers.
+        const region = next.getAttribute('role') === 'region' ? next : null;
+        expect(region).toBeTruthy();
+        expect(row.getAttribute('aria-controls')).toBe(region!.getAttribute('id'));
+        expect(region!.getAttribute('aria-labelledby')).toBe(row.getAttribute('id'));
         // One at a time.
         await rig.click(rowOf(body, 'Other'));
         expect(details(body)).toHaveLength(1);
@@ -283,6 +289,25 @@ describe('Files on a computer: details in place', () => {
         expect(rowOf(body, 'Other').getAttribute('aria-expanded')).toBe('true');
         await rig.click(rowOf(body, 'Other'));
         expect(details(body)).toHaveLength(0);
+    });
+
+    it('Escape inside the details folds them, as it closed the sheet', async () => {
+        win().innerWidth = 1280;
+        androidLike(async () => null);
+        await rig.mount(<NetworkPage t={t} onNavigate={() => {}} />);
+        const body = rig.win.document.body;
+        await rig.click(rowOf(body, 'Test'));
+        expect(details(body)).toHaveLength(1);
+        const inner = byAttr(details(body)[0], 'data-button', 'file-connect')!;
+        await React.act(async () => {
+            const e = new FakeEvent('keydown') as FakeEvent & { key: string };
+            e.key = 'Escape';
+            inner.dispatchEvent(e);
+        });
+        await rig.settle();
+        expect(details(body)).toHaveLength(0);
+        expect(rowOf(body, 'Test').getAttribute('aria-expanded')).toBe('false');
+        expect(rowOf(body, 'Test').getAttribute('aria-controls')).toBeNull();
     });
 
     it('a phone still opens the sheet', async () => {

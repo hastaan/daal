@@ -911,9 +911,11 @@
   padding-top: clamp(24px, 10vh, 120px);
   padding-bottom: 24px;
 }
-/* List pages (Files, Settings, Publisher): their title is the anchor. */
+/* List pages (Files, Settings, Publisher): the same top as the
+ * Connection page, so switching pages does not move what is on top. */
 .d2-col--list {
-  padding-top: 32px;
+  padding-top: 10vh;
+  padding-top: clamp(24px, 10vh, 120px);
   padding-bottom: 32px;
 }
 .d2-col .d2-bird {
@@ -928,6 +930,13 @@
 }
 .d2-col .d2-bird > svg { width: 100%; height: 100%; }
 .d2-col .d2-bird > img { width: 84%; height: 84%; }
+
+/* A desktop card that scrolls inside itself: while there is more
+ * below, its bottom edge fades out (components/connection/ScrollFade). */
+.d2-scroll-fade[data-scroll-more] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .d2-bird-breathe, .d2-step-now { animation: none; }

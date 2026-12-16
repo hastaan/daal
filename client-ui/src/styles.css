@@ -143,6 +143,16 @@ button {
 .daal-nav-item:focus-visible .daal-nav-shortcut {
     opacity: 1;
 }
+/* A row's state dot (Connection, layout B) gives the shortcut its
+ * place at the row's end while the shortcut shows; the state stays in
+ * the row's name for screen readers. */
+.daal-nav-item .daal-nav-dot {
+    transition: opacity var(--t-fast);
+}
+.daal-nav-item:hover .daal-nav-dot,
+.daal-nav-item:focus-visible .daal-nav-dot {
+    opacity: 0;
+}
 
 /* Hover tints for rows and menu items (touch has no hover; nothing
  * depends on it). */
