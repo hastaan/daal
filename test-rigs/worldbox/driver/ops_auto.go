@@ -134,6 +134,10 @@ type autoOp struct {
 	phase string
 	// tapOK: the censor's packet log is running (flowtap.go).
 	tapOK bool
+	// proxy: every phone of the op is the DESKTOP (op proxy-auto,
+	// ops_proxy.go): wb-client --proxy, no TUN, the app's connections
+	// through the engine's loopback proxy.
+	proxy bool
 }
 
 // autoRoute is one route of the pack as the engine lists it.
@@ -149,6 +153,8 @@ type autoPhone struct {
 	c      *Client
 	routes []autoRoute // route-id order: the ranking's order on a fresh phone
 	sw     *switchSession
+	// listen: the desktop's proxy address (autoOp.proxy), "" on a phone.
+	listen string
 }
 
 func (a *autoOp) scenarioBlocks() bool {
@@ -188,7 +194,7 @@ func (a *autoOp) start(label string, o ClientOpts) *autoPhone {
 	rc := a.rc
 	p := &autoPhone{op: a, label: label}
 	t0 := time.Now()
-	o.Pack, o.Auto = rc.Pack, true
+	o.Pack, o.Auto, o.Proxy = rc.Pack, true, a.proxy
 	c, err := StartClient(rc.P, "auto-"+label, o)
 	if err != nil {
 		p.add("phone", "", "ready", Pass, Fail, err.Error(), nil, t0)
@@ -216,6 +222,16 @@ func (a *autoOp) start(label string, o ClientOpts) *autoPhone {
 	}
 	sort.Slice(p.routes, func(i, j int) bool { return p.routes[i].ID < p.routes[j].ID })
 	p.sw = &switchSession{rc: rc, phase: a.phase, label: label, c: c}
+	if a.proxy {
+		ev := c.Event("proxy")
+		p.listen = str(ev, "listen")
+		p.sw.via = p.listen
+		ok := str(ev, "result") == "ok" && ev["enabled"] == true && p.listen != ""
+		if !p.add("phone", "", "proxy_on", Pass, got(ok, Pass, Fail), got(ok, "", fmt.Sprintf("engine_set_proxy_mode: %v", ev)), ev, t0) {
+			c.Stop()
+			return nil
+		}
+	}
 	pre := Probe(rc.Ctx, rc.P, false, 2*time.Second)
 	p.add("phone", "", "control.before", Blocked, got(pre.OK, Pass, Blocked), pre.Error,
 		map[string]any{"routes": len(p.routes), "candidates": len(p.candidates()), "client_dir": c.Dir}, t0)
@@ -409,6 +425,7 @@ func (p *autoPhone) disconnect(step, family string, t0 time.Time) {
 		map[string]any{"auto_state": blk["state"], "auto_mode": blk["mode"], "active_route": diag["active_route"]}, t0)
 	post := Probe(rc.Ctx, rc.P, false, 2*time.Second)
 	p.add(step, family, "control.after", Blocked, got(post.OK, Pass, Blocked), post.Error, nil, t0)
+	p.proxyClosed(step, t0)
 }
 
 // stop ends the phone. Its last store and fd checks are recorded.
@@ -939,6 +956,7 @@ func (p *autoPhone) nothingRunning(step string, x *autoAnswer, verdictKept strin
 	}
 	post := Probe(rc.Ctx, rc.P, false, 2*time.Second)
 	p.add(step, "", "control.after", Blocked, got(post.OK, Pass, Blocked), post.Error, nil, t0)
+	p.proxyClosed(step, t0)
 }
 
 // ---- fall-over: the running route stops carrying ----------------------------
@@ -1025,9 +1043,18 @@ func (a *autoOp) fallOver() {
 		wrong = append(wrong, fmt.Sprintf("active_route_family=%q route_running=%v", diag["active_route_family"], diag["route_running"]))
 	}
 	p.add("moved", nowFam, "says_what_happened", Pass, got(len(wrong) == 0, Pass, Fail), strings.Join(wrong, "; "), ev, t0)
-	sameTun := d["tun"] == tun && tun != ""
-	p.add("moved", nowFam, "same_tun", Pass, got(sameTun, Pass, Fail),
-		got(sameTun, "", fmt.Sprintf("the phone held %q before and %q after", tun, d["tun"])), map[string]any{"tun": tun}, t0)
+	if p.listen != "" {
+		// The desktop: no TUN to keep. What the apps were told is the
+		// proxy's address, and it must be the same after the engine moved.
+		pm, _ := diag["proxy_mode"].(map[string]any)
+		same := pm["listen"] == p.listen && pm["enabled"] == true
+		p.add("moved", nowFam, "same_listen", Pass, got(same, Pass, Fail),
+			got(same, "", fmt.Sprintf("the apps were told %s; after the move the engine says %v", p.listen, pm)), map[string]any{"listen": p.listen, "proxy_mode": pm}, t0)
+	} else {
+		sameTun := d["tun"] == tun && tun != ""
+		p.add("moved", nowFam, "same_tun", Pass, got(sameTun, Pass, Fail),
+			got(sameTun, "", fmt.Sprintf("the phone held %q before and %q after", tun, d["tun"])), map[string]any{"tun": tun}, t0)
+	}
 	bad := anyStrings(d["sentinels_bad"])
 	p.add("moved", nowFam, "fds_intact", Pass, got(len(bad) == 0, Pass, Fail), strings.Join(bad, "; "), nil, t0)
 	if f, known := rc.Fams[nowFam]; known {

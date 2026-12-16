@@ -64,6 +64,18 @@ type ClientOpts struct {
 	// the engine (engine.SetRouteDesync) before SetRoute, which is all
 	// the ladder will do. Empty: off, as on every phone today.
 	Desync string
+	// Proxy: the DESKTOP, not a phone (specs/desktop-proxy-mode-v1.md):
+	// wb-client --proxy, the engine's loopback proxy in place of the TUN.
+	// Only with Auto. ProxyPort: the port the person chose (0: the
+	// engine draws one). The listen address is in the `proxy` event.
+	Proxy     bool
+	ProxyPort int
+	// Env: extra environment for the engine's process (the desktop's
+	// system proxy settings, say).
+	Env []string
+	// Resolv: a resolv.conf the engine's process sees in place of the
+	// laptop's: which resolver a lookup made ON this machine would ask.
+	Resolv string
 }
 
 var clientSeq int
@@ -130,19 +142,35 @@ func StartClient(p Paths, label string, o ClientOpts) (*Client, error) {
 	if o.Desync != "" {
 		args = append(args, "--desync", o.Desync)
 	}
+	if o.Proxy {
+		args = append(args, "--proxy")
+		if o.ProxyPort > 0 {
+			args = append(args, "--proxy-port", strconv.Itoa(o.ProxyPort))
+		}
+	}
+	var mounts []string
 	if o.Hosts != "" {
+		mounts = append(mounts, `mount --bind "$WB_HOSTS" /etc/hosts`)
+	}
+	if o.Resolv != "" {
+		mounts = append(mounts, `mount --bind "$WB_RESOLV" /etc/resolv.conf`)
+	}
+	if len(mounts) > 0 {
 		args = append([]string{"unshare", "--mount", "--propagation", "private", "sh", "-c",
-			`mount --bind "$WB_HOSTS" /etc/hosts && exec "$@"`, "sh"}, args...)
+			strings.Join(mounts, " && ") + ` && exec "$@"`, "sh"}, args...)
 	}
 	argv := inNS(NSClient, args...)
 	cmd := exec.Command(argv[0], argv[1:]...)
-	if o.Hosts != "" || o.CAFile != "" || o.EngineLog {
-		cmd.Env = os.Environ()
+	if o.Hosts != "" || o.CAFile != "" || o.EngineLog || o.Resolv != "" || len(o.Env) > 0 {
+		cmd.Env = append(os.Environ(), o.Env...)
 		if o.EngineLog {
 			cmd.Env = append(cmd.Env, "DAAL_ENGINE_LOG=1")
 		}
 		if o.Hosts != "" {
 			cmd.Env = append(cmd.Env, "WB_HOSTS="+o.Hosts)
+		}
+		if o.Resolv != "" {
+			cmd.Env = append(cmd.Env, "WB_RESOLV="+o.Resolv)
 		}
 		if o.CAFile != "" {
 			cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+o.CAFile)
@@ -409,6 +437,33 @@ func ProbeApp(ctx context.Context, p Paths, udp, dns bool, burst int, timeout ti
 func ProbeWhoami(ctx context.Context, p Paths, timeout time.Duration) ProbeResult {
 	return runProbeCmd(ctx, inNS(NSClient, filepath.Join(p.Bin, "wb"), "probe", "--uid", strconv.Itoa(AppUID),
 		"--whoami-only", "--timeout", timeout.String()))
+}
+
+// ProbeVia is the app on the DESKTOP: the same probe as ProbeApp, every
+// connection made through the engine's loopback proxy (kind connect |
+// absolute | socks5) to target, an address or a name the relay resolves.
+func ProbeVia(ctx context.Context, p Paths, proxy, kind, target string, burst int, whoamiOnly bool, timeout time.Duration) ProbeResult {
+	args := []string{filepath.Join(p.Bin, "wb"), "probe", "--uid", strconv.Itoa(AppUID), "--timeout", timeout.String(),
+		"--via-proxy", proxy, "--proxy-kind", kind, "--target", target}
+	if burst > 0 {
+		args = append(args, "--burst", strconv.Itoa(burst))
+	}
+	if whoamiOnly {
+		args = append(args, "--whoami-only")
+	}
+	return runProbeCmd(ctx, inNS(NSClient, args...))
+}
+
+// RunProxyCheck asks the desktop engine's proxy what it must refuse
+// (probe_proxy.go), as an app.
+func RunProxyCheck(ctx context.Context, p Paths, proxy string) ProxyCheck {
+	argv := inNS(NSClient, filepath.Join(p.Bin, "wb"), "proxycheck", "--uid", strconv.Itoa(AppUID), "--proxy", proxy)
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+	var res ProxyCheck
+	if jerr := json.Unmarshal(out, &res); jerr != nil {
+		res.Error = fmt.Sprintf("proxycheck produced no result: %v / %v", err, jerr)
+	}
+	return res
 }
 
 func parseProbe(out []byte, err error) ProbeResult {

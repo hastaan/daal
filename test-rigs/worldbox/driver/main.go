@@ -4,7 +4,8 @@
 //	wb fakecloud …                the cloud provider + release mirror (internet ns)
 //	wb target …                   the "blocked site" (internet ns)
 //	wb inet …                     DNS + every other website (internet ns)
-//	wb probe …                    an app on the phone (client ns)
+//	wb probe …                    an app on the phone (client ns); --via-proxy: an app on the desktop
+//	wb proxycheck …               what the desktop engine's proxy must refuse (probe_proxy.go)
 //	wb storage …                  static hosting the insider can reach without a tunnel (ops_freshness.go)
 //	wb mgmtprobe …                hand-built requests to a relay's mgmt API (ops_mgmtauth.go)
 //	wb dpi | rawprobe | elsewhere the censor's payload box and its Daal-free probes (censor_*.go)
@@ -41,6 +42,8 @@ func main() {
 		os.Exit(cmdTarget(os.Args[2:]))
 	case "probe":
 		os.Exit(cmdProbe(os.Args[2:]))
+	case "proxycheck": // what the desktop engine's proxy must refuse (probe_proxy.go)
+		os.Exit(cmdProxyCheck(os.Args[2:]))
 	case "mgmtprobe":
 		os.Exit(cmdMgmtProbe(os.Args[2:]))
 	case "storage":

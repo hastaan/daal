@@ -203,6 +203,10 @@ type switchSession struct {
 	// the tap watches. Its wire check is that the relay's endpoints saw
 	// nothing from the client (the edge's own log proves the carry).
 	viaEdge bool
+	// via: the desktop (ops_proxy.go). The app reaches the far side
+	// through the engine's loopback proxy at this address, by CONNECT,
+	// instead of being routed into a TUN. Empty: a phone.
+	via string
 }
 
 // add records one check of this session: ids are "<label>.<step>.<id>".
@@ -219,6 +223,9 @@ func (s *switchSession) carries(step string, f Family, t0 time.Time) bool {
 	rc := s.rc
 	_, _ = WireReset(rc.Ctx) // what the engine's own connection check sent is not this fetch
 	pr := ProbeApp(rc.Ctx, rc.P, false, false, 0, 10*time.Second)
+	if s.via != "" {
+		pr = ProbeVia(rc.Ctx, rc.P, s.via, "connect", TargetIP, 0, false, 10*time.Second)
+	}
 	wire, werr := WireReset(rc.Ctx)
 	outcome, detail := got(pr.OK, Pass, Blocked), pr.Error
 	if pr.OK && pr.Remote != Relay1EgressIP {
@@ -233,6 +240,9 @@ func (s *switchSession) carries(step string, f Family, t0 time.Time) bool {
 	lost, firstLost := 0, ""
 	for i := 0; i < SwitchRoundTrips && rc.Ctx.Err() == nil; i++ {
 		q := ProbeWhoami(rc.Ctx, rc.P, 5*time.Second)
+		if s.via != "" {
+			q = ProbeVia(rc.Ctx, rc.P, s.via, "connect", TargetIP, 0, true, 5*time.Second)
+		}
 		if !q.NonceOK || q.Remote != Relay1EgressIP {
 			lost++
 			if firstLost == "" {

@@ -29,7 +29,9 @@
 #         (TCP family ↔ QUIC family), revoke, L1 rotation, mgmt-auth and
 #         tamper; the automatic connect (the one button: pick, try two at
 #         a time, move on, remember, measure, explain, fall over) on a
-#         default relay's four routes; the pinned RELEASE artefacts × the default
+#         default relay's four routes; the desktop engine's proxy mode
+#         (desktop: no TUN, a loopback proxy, three families, the one
+#         button); the pinned RELEASE artefacts × the default
 #         families; and every censor scenario × one TCP and one QUIC family.
 # full    every censor scenario × all 7 families; the whole lifecycle
 #         (recipients, revoke, L1, L2, L3, freshness, mgmt-auth, capability
@@ -171,6 +173,7 @@ elif [[ "$mode" == quick ]]; then
   plan+=("clean"$'\t'"--mgmt=tree --ops switch,revoke,l1,mgmtauth,tamper clean")   # switch first: it uses r1's pack as minted
   plan+=("release"$'\t'"--ops revoke,mgmtauth clean @default")
   plan+=("gate.moves"$'\t'"--mgmt=tree --ops release,standby-promote,l3,renew,reboot,journal clean vless-reality websocket-tls")   # wave 3 gate lines: the tree daemon states relay_release "tree" (the switch every new behaviour is keyed on); phones follow a switch to the standby and an address move on the same server (hello on); a short-life certificate is renewed by itself; a rebooted box brings its standby back; the journal holds no client address after a connect
+  plan+=("desktop"$'\t'"--mgmt=tree --ops proxy,proxy-auto clean vless-reality websocket-tls naive")   # the desktop engine's way in (specs/desktop-proxy-mode-v1.md): no TUN, a loopback HTTP/SOCKS proxy; fetches by name through CONNECT, SOCKS5 and absolute form, what it must refuse, and the one button with its fall-over
   for s in "${scenarios[@]}"; do plan+=("$s"$'\t'"--mgmt=tree $s vless-reality hysteria2"); done
 else
   plan+=("release.lifecycle"$'\t'"--ops lifecycle,tamper,wrongcreds clean @default")
@@ -180,6 +183,8 @@ else
   plan+=("clean.auto"$'\t'"--mgmt=tree --ops auto clean")   # the one button: pick, try, move on, remember, explain, fall over
   plan+=("blocked-while-connected"$'\t'"--mgmt=tree --ops blocked-while-connected clean vless-reality hysteria2")   # blackout plan C0: the relay's address is null-routed UNDER a connected phone; the engine finds the publisher's new address by itself (one direct walk with the instance stopped) and reconnects; a phone that cannot see the mirrors says so
   plan+=("report-drop"$'\t'"--mgmt=tree --ops report-drop,report-drop-blackout,report-drop-guard clean vless-reality")   # test mode's report delivery (specs/field-test-v1.md §5-§7): a tester's phone uploads through the tunnel while connected, direct through the Google front with no route, and in the recovery window's one slot when failed-but-running; the publisher pulls, joins, opens and acks from the lab's report inbox (Drop.gs); no direct dial to Google while a route is active and not carrying, none at all in lifeline-strict
+  plan+=("desktop"$'\t'"--mgmt=tree --ops proxy,proxy-auto clean vless-reality websocket-tls naive")   # the desktop engine's way in (specs/desktop-proxy-mode-v1.md), as in quick
+  plan+=("desktop.sni-drop"$'\t'"--mgmt=tree --ops proxy-auto sni-drop vless-reality websocket-tls naive")   # the desktop's one button where the censor swallows the REALITY hello: it moves on (or cuts the hello) and the proxy carries
   plan+=("auto-deep"$'\t'"--mgmt=tree --ops auto-deep clean vless-reality hysteria2")   # …and what it does on its own clock or at the cost of a whole failed pass: grade a slow route, move off one for speed and hold, stay put on a metered network, keep each network's memory apart, say network_down when the host says so, leave nothing of a side instance behind
   for s in "${scenarios[@]}"; do
     if [[ "$s" == udp-blackhole ]]; then

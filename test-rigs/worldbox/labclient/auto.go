@@ -71,6 +71,9 @@ import (
 //	                    network under the VPN, as Android's NetworkWatch
 //	                    reports them (core/abi/link_resolvers.go); the DNS
 //	                    reader of the update ladder asks only these
+//	proxy on|off [port] engine_set_proxy_mode (desktop, --proxy): the
+//	                    answer as the engine gives it, with the
+//	                    diagnostics' proxy_mode block
 //	stop                disconnect if up, and exit
 //
 // Every answer carries the same store and fd checks a switch does
@@ -78,6 +81,9 @@ import (
 // route on one TUN, which is the SW-0 situation several times over.
 
 type phone struct {
+	// proxy: the desktop (--proxy). The engine's way in is its own
+	// loopback proxy, so no TUN is built and none is handed over.
+	proxy   bool
 	tunBase string
 	tunSeq  int
 	vpn     *vpn // nil: no TUN held
@@ -87,7 +93,7 @@ type phone struct {
 
 // tun builds the TUN if none is held and hands it to the engine.
 func (p *phone) tun() (built bool, err error) {
-	if p.vpn != nil {
+	if p.vpn != nil || p.proxy {
 		return false, nil
 	}
 	p.tunSeq++
@@ -402,8 +408,8 @@ func (p *phone) byHand(family string) {
 	emit("set", ev)
 }
 
-func autoLoop(sc *bufio.Scanner, stateDir, tunBase string, protectCalls func() int) {
-	p := &phone{tunBase: tunBase, sent: newSentinels(stateDir)}
+func autoLoop(sc *bufio.Scanner, stateDir, tunBase string, proxy bool, protectCalls func() int) {
+	p := &phone{proxy: proxy, tunBase: tunBase, sent: newSentinels(stateDir)}
 	emit("ready", nil)
 	why := "eof"
 loop:
@@ -458,6 +464,10 @@ loop:
 			arg := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "link-dns"))
 			n, err := abi.SetLinkResolvers(arg)
 			emit("link-dns", map[string]any{"usable": n, "error": errString(err)})
+		case "proxy":
+			// proxy on|off [port]: the desktop's switch
+			// (engine_set_proxy_mode), refusals included.
+			emit("proxy", proxyCmd(f[1:]))
 		case "standby-key":
 			// The person types the 26 characters they were sent
 			// (engine_standby_key; standby_key.go). "-" = every held file.

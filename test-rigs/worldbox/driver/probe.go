@@ -83,7 +83,15 @@ func cmdProbe(args []string) int {
 	dns := fs.Bool("dns", false, "also resolve names the way the phone does (UDP/53 to the VPN's resolvers) and fetch by name")
 	uid := fs.Int("uid", 0, "drop to this uid before opening any socket (an app's uid; 0 = stay as is)")
 	whoamiOnly := fs.Bool("whoami-only", false, "stop after the nonce round trip: is there a path at all, and from which address")
+	via := fs.String("via-proxy", "", "make every connection through the desktop engine's proxy at this address (probe_proxy.go); empty: the kernel routes it")
+	kind := fs.String("proxy-kind", "connect", "with --via-proxy: connect | absolute | socks5")
 	_ = fs.Parse(args)
+	if *via != "" {
+		if err := viaProxy(*via, *kind); err != nil {
+			fmt.Fprintln(os.Stderr, "probe:", err)
+			return 2
+		}
+	}
 	if *uid != 0 {
 		// Become "some other app" for real: per-uid policy routing is how
 		// a VPN captures traffic, on the phone and here.
@@ -119,7 +127,7 @@ func runProbe(target string, size int, timeout time.Duration, udp, dns bool, bur
 	defer cancel()
 	// A fresh transport per probe: no connection reuse can make a dead
 	// path look alive.
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}}
+	client := &http.Client{Transport: probeTransport()}
 
 	var nb [16]byte
 	_, _ = rand.Read(nb[:])
@@ -189,7 +197,7 @@ func runProbe(target string, size int, timeout time.Duration, udp, dns bool, bur
 		for i := 0; i < burst; i++ {
 			go func(i int) {
 				n := fmt.Sprintf("%s-%d", nonce, i)
-				c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}}
+				c := &http.Client{Transport: probeTransport()}
 				body, err := get(ctx, c, fmt.Sprintf("http://%s/whoami?nonce=%s", target, n))
 				var w struct{ Nonce, Remote string }
 				if err == nil {

@@ -126,7 +126,7 @@ func mintLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, name string) (*tls.
 	return &tls.Certificate{Certificate: [][]byte{der, ca.Raw}, PrivateKey: key}, nil
 }
 
-// serveDNS answers A queries: the lab's own two names get their lab
+// serveDNS answers A queries: the lab's own three names get their lab
 // addresses, everything else is "some website" at CoverIP. AAAA and
 // every other type get an empty NOERROR answer (this world is IPv4-only).
 func serveDNS() {
@@ -134,7 +134,10 @@ func serveDNS() {
 	if err != nil {
 		log.Fatalf("inet: dns: %v", err)
 	}
-	special := map[string]string{"api.hetzner.cloud.": CloudIP, "github.com.": MirrorIP}
+	// blocked.example: the blocked site by name, as the desktop's apps
+	// ask the engine's proxy for it (ops_proxy.go). The name is resolved
+	// here, on the relay's side, or not at all.
+	special := map[string]string{"api.hetzner.cloud.": CloudIP, "github.com.": MirrorIP, BlockedName + ".": TargetIP}
 	buf := make([]byte, 1500)
 	for {
 		n, from, err := pc.ReadFrom(buf)
