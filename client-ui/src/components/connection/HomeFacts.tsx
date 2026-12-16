@@ -177,6 +177,8 @@ interface CardProps {
     showWay?: boolean;
     /** A title on top ("This connection"). */
     title?: string;
+    /** At the title row's end (the page's ⋯ on a computer). */
+    titleEnd?: ReactNode;
     /** The Details fold, and anything else, at the bottom. */
     children?: ReactNode;
     style?: CSSProperties;
@@ -184,7 +186,7 @@ interface CardProps {
 
 /** The card of facts while connected. Nothing at all when the engine
  *  sent none of them. */
-export function HomeFactsCard({ t, facts, showWay, title, children, style }: CardProps) {
+export function HomeFactsCard({ t, facts, showWay, title, titleEnd, children, style }: CardProps) {
     const { way, network, speed, quality } = facts;
     const rows: { id: string; node: (first: boolean) => ReactNode }[] = [];
     if (showWay && way && (way.family || way.routeName)) {
@@ -241,7 +243,21 @@ export function HomeFactsCard({ t, facts, showWay, title, children, style }: Car
             ),
         });
     }
-    if (rows.length === 0 && !children) return null;
+    if (rows.length === 0 && !children && !titleEnd) return null;
+    const heading = title && (
+        <h2
+            style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: 'var(--fs-lg)',
+                fontWeight: 600,
+                margin: titleEnd ? 0 : '10px 0 4px',
+                flex: titleEnd ? 1 : undefined,
+                minWidth: 0,
+            }}
+        >
+            {title}
+        </h2>
+    );
     return (
         <section
             className="d2-home-facts"
@@ -256,17 +272,13 @@ export function HomeFactsCard({ t, facts, showWay, title, children, style }: Car
                 ...style,
             }}
         >
-            {title && (
-                <h2
-                    style={{
-                        fontFamily: 'var(--font-display)',
-                        fontSize: 'var(--fs-lg)',
-                        fontWeight: 600,
-                        margin: '10px 0 4px',
-                    }}
-                >
-                    {title}
-                </h2>
+            {titleEnd ? (
+                <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8 }}>
+                    {heading}
+                    {titleEnd}
+                </div>
+            ) : (
+                heading
             )}
             {rows.map((r, i) => r.node(i === 0))}
             {children}

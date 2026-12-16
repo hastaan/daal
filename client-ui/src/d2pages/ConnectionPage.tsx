@@ -11,9 +11,12 @@
 // every way once, with its state here and its score. Developer mode
 // adds the raw engine detail (ids, decision id, scores) in its own fold.
 //
-// Desktop: two columns in every state, so the bird never moves: the
-// card is the right column while connected ("This connection"), "What
-// Daal tried" after a failure, and the ways on this computer otherwise.
+// Desktop (layout B, 2026-12-16): one centred column whose top never
+// moves, so the bird stays under the cursor. Under the bird a card:
+// "This connection" while connected, "What Daal tried" after a
+// failure, the ways on this computer otherwise; the ⋯ sits in the
+// card's title row (at the column's top end when there is no card).
+// The card scrolls inside itself, never the bird off the screen.
 //
 // What is shown and what a tap does is decided in lib/mainScreen.ts;
 // this file draws it and runs the actions. Data contract:
@@ -76,7 +79,8 @@ import { errorText } from '../lib/errorText';
 import { tapAllowedWithStartProblem, useEngineStartProblem } from '../lib/engineStart';
 import RecoverySheet from '../components/RecoverySheet';
 import { useDeveloperMode } from '../lib/devMode';
-import { isolate } from '../lib/format';
+import { isolate, sep } from '../lib/format';
+import { formatElapsed } from '../shell/StatusStrip';
 import { useOpenedFileSheet, useReleaseOpenedFile } from '../recipient/openedFile';
 import type { SectionId } from '../shell/Sidebar';
 import { writeClipboardText } from '../lib/clipboard';
@@ -90,8 +94,7 @@ interface Props {
 /** How often the route list is re-read while it could not be read. */
 const ROUTES_RETRY_MS = 10_000;
 
-/** "01:02:03" in the page's digits. (The desktop panel no longer
- *  repeats the elapsed time; the title bar shows it.) */
+/** "01:02:03" in the page's digits. */
 export function elapsedText(locale: string, ms: number): string {
     const s = Math.floor(Math.max(0, ms) / 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -842,6 +845,25 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         ? 'ways'
         : 'empty';
 
+    // The desktop's time connected: only while the engine says the
+    // connection is up and when it began (no made-up start time).
+    const elapsedSince =
+        isDesktop && !optimistic && conn?.state === 'connected' && typeof conn.connectedSinceUnixMs === 'number'
+            ? conn.connectedSinceUnixMs
+            : null;
+    const moreMenu = <OverflowMenu label={t('ui.more')} items={moreItems} dataButton="home-more" />;
+    // The column's card: as wide as the column, and never pushing the
+    // bird off the window: it shrinks to the room left and scrolls inside.
+    const panelScroll = { flex: '0 1 auto', minHeight: 0, overflowY: 'auto' as const };
+    const cardHead = (title: string) => (
+        <div data-card-head style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48, marginInlineEnd: -8 }}>
+            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--fs-lg)', fontWeight: 600, margin: 0, flex: 1, minWidth: 0 }}>
+                {title}
+            </h2>
+            {moreMenu}
+        </div>
+    );
+
     const helperFold = dev ? (
         <div data-dev style={{ inlineSize: '100%', maxWidth: 'var(--content-max)', marginBlockStart: 24 }}>
             <Disclosure summary={t('settings.dev.title')} variant="card" icon="help" dataButton="helper-fold">
@@ -887,6 +909,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 inlineSize: '100%',
                 maxWidth: 'var(--hero-max)',
                 marginInline: 'auto',
+                flexShrink: 0,
             }}
         >
             {notice}
@@ -905,7 +928,7 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
             >
                 {view.headline}
             </h1>
-            {view.line && (
+            {(view.line || elapsedSince !== null) && (
                 <p
                     data-testid="home-line"
                     style={{
@@ -928,7 +951,15 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                     {/* Translated copy, not user data: laid out in the page's
                         direction. A <bdi> would take its direction from the
                         first strong letter («Wi-Fi …» → LTR in Farsi). */}
-                    <span dir={locale === 'fa' ? 'rtl' : 'ltr'}>{view.line}</span>
+                    {view.line && <span dir={locale === 'fa' ? 'rtl' : 'ltr'}>{view.line}</span>}
+                    {/* Desktop: how long it has been up, as the old title
+                        strip said it ("Connected · 01:02:03"). */}
+                    {elapsedSince !== null && (
+                        <span data-testid="home-elapsed" style={{ whiteSpace: 'nowrap' }}>
+                            {view.line ? sep() : null}
+                            <Elapsed since={elapsedSince} locale={locale} />
+                        </span>
+                    )}
                 </p>
             )}
             {view.trying && !view.holding && <TryingSteps fact={view.trying} />}
@@ -1005,17 +1036,14 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         </section>
     );
 
-    // The column's card: top-aligned with the ring, and never taller than
-    // the window — Details scrolls inside it rather than scrolling the
-    // bird out of view.
-    const panelCard = {
-        maxHeight: 'calc(100vh - 140px)',
-        overflowY: 'auto' as const,
-    };
     const sidePanel =
         panel === 'connected' ? (
-            <aside className="d2-home-panel" data-testid="home-panel" style={{ inlineSize: '100%', maxWidth: 340, alignSelf: 'start' }}>
-                <HomeFactsCard t={t} facts={facts} showWay title={t('conn.panel.title')} style={panelCard}>
+            <aside
+                className="d2-home-panel"
+                data-testid="home-panel"
+                style={{ inlineSize: '100%', display: 'flex', flexDirection: 'column', flex: '0 1 auto', minHeight: 0 }}
+            >
+                <HomeFactsCard t={t} facts={facts} showWay title={t('conn.panel.title')} titleEnd={moreMenu} style={panelScroll}>
                     {routes && routes.length >= 2 && (
                         <div style={{ borderBlockStart: '1px solid var(--line-soft)' }}>
                             <Button variant="link" onClick={() => setChooserOpen(true)} dataButton="panel-choose">
@@ -1033,18 +1061,14 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 style={{
                     background: 'var(--surface)',
                     borderRadius: 'var(--r-card)',
-                    padding: '16px 18px',
+                    padding: '6px 16px 16px',
                     inlineSize: '100%',
-                    maxWidth: 340,
                     textAlign: 'start',
-                    alignSelf: 'start',
                     boxSizing: 'border-box',
-                    ...panelCard,
+                    ...panelScroll,
                 }}
             >
-                <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--fs-lg)', fontWeight: 600, margin: '0 0 12px' }}>
-                    {t('conn.panel.tried')}
-                </h2>
+                {cardHead(t('conn.panel.tried'))}
                 {failureRows.length > 0 ? (
                     <TriedList rows={failureRows.slice(0, 6)} />
                 ) : (
@@ -1071,22 +1095,22 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 style={{
                     background: 'var(--surface)',
                     borderRadius: 'var(--r-card)',
-                    padding: '16px 18px',
+                    padding: '6px 16px 12px',
                     inlineSize: '100%',
-                    maxWidth: 340,
-                    alignSelf: 'start',
                     textAlign: 'start',
                     boxSizing: 'border-box',
-                    ...panelCard,
+                    ...panelScroll,
                 }}
             >
-                <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--fs-lg)', fontWeight: 600, margin: '0 0 8px' }}>
-                    {waysTitle}
-                </h2>
+                {cardHead(waysTitle)}
                 <WayList t={t} locale={locale} ways={allWays} check={wayCheck} />
             </aside>
         ) : panel === 'empty' ? (
-            <aside className="d2-home-panel" aria-hidden style={{ inlineSize: '100%', maxWidth: 340 }} />
+            // No card: the ⋯ at the column's top end, in the room above
+            // the bird, so the bird stays where it is in every state.
+            <div data-home-more-top style={{ position: 'absolute', insetBlockStart: 12, insetInlineEnd: 0 }}>
+                {moreMenu}
+            </div>
         ) : null;
 
     return (
@@ -1099,33 +1123,51 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
                 display: 'flex',
                 flexDirection: 'column',
                 boxSizing: 'border-box',
-                padding: isPhone ? '4px var(--gutter) 24px' : '16px 32px 32px',
+                padding: isPhone ? '4px var(--gutter) 24px' : isDesktop ? 0 : '16px 32px 32px',
             }}
         >
-            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', minHeight: 48 }}>
-                {ft.on && (
-                    <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0, marginInlineEnd: 'auto' }}>
-                        <Badge tone="info" size="sm" wrap>
-                            {markerText(t, locale, ft)}
-                        </Badge>
-                    </span>
-                )}
-                <OverflowMenu label={t('ui.more')} items={moreItems} dataButton="home-more" />
-            </div>
+            {/* Phone and tablet: the top line, the test-mode marker and the
+                ⋯. A computer shows the marker in its sidebar and the ⋯ on
+                the card. */}
+            {!isDesktop && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', minHeight: 48 }}>
+                    {ft.on && (
+                        <span data-fieldtest-marker style={{ display: 'inline-flex', minWidth: 0, marginInlineEnd: 'auto' }}>
+                            <Badge tone="info" size="sm" wrap>
+                                {markerText(t, locale, ft)}
+                            </Badge>
+                        </span>
+                    )}
+                    {moreMenu}
+                </div>
+            )}
             <div
-                className={panel ? 'd2-home-body d2-home-body--panel' : 'd2-home-body'}
+                className={isDesktop ? 'd2-home-body d2-col d2-col--top' : 'd2-home-body'}
                 // The bird sits at a fixed height (about a fifth of the way
                 // down), and what is under it grows downward: centring the
                 // whole block moved the button the person had just tapped
-                // whenever a state added or dropped a line.
-                style={{
-                    flex: 1,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'flex-start',
-                    paddingBlockStart: isPhone ? 'max(12px, calc(16vh - 56px))' : 'max(24px, calc(20vh - 64px))',
-                    gap: 24,
-                }}
+                // whenever a state added or dropped a line. On a computer
+                // the column's class sets that top (styles.d2.css).
+                style={
+                    isDesktop
+                        ? {
+                              flex: '1 1 0',
+                              minHeight: 0,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'flex-start',
+                              position: 'relative',
+                              gap: 24,
+                          }
+                        : {
+                              flex: 1,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'flex-start',
+                              paddingBlockStart: isPhone ? 'max(12px, calc(16vh - 56px))' : 'max(24px, calc(20vh - 64px))',
+                              gap: 24,
+                          }
+                }
             >
                 {hero}
                 {sidePanel}
@@ -1203,6 +1245,18 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
             {toast.node}
         </div>
     );
+}
+
+/** The time connected, counting every second on its own (the page
+ *  around it is not drawn again each second). */
+function Elapsed({ since, locale }: { since: number; locale: string }) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+    const text = formatElapsed(since, now);
+    return <bdi dir="ltr">{locale === 'fa' ? toFaDigits(text) : text}</bdi>;
 }
 
 /** A translated line with its `{address}`: the address left-to-right

@@ -5,7 +5,7 @@
 // hovered or focused; a disabled item is not drawn at all (a feature
 // that is off is hidden, not shown as "OFF").
 
-import type { ReactNode } from 'react';
+import { cloneElement, type ReactNode } from 'react';
 import type { SectionId } from './icons';
 import { SECTION_ICONS } from './icons';
 import { mix } from '../mix';
@@ -16,7 +16,18 @@ interface Item {
     shortcut?: string;
     badge?: string;
     disabled?: boolean;
+    /** A small coloured dot at the row's end (the connection's state on
+     *  "Connection"), named for screen readers and on hover. */
+    dot?: { tone: 'good' | 'gold' | 'warn' | 'bad' | 'none'; label: string };
 }
+
+const DOT_COLOR = {
+    good: 'var(--green)',
+    gold: 'var(--gold)',
+    warn: 'var(--amber)',
+    bad: 'var(--red)',
+    none: 'var(--line)',
+} as const;
 
 interface Props {
     active: SectionId;
@@ -24,6 +35,10 @@ interface Props {
     onChange: (id: SectionId) => void;
     footer?: ReactNode;
     width?: number;
+    /** Above the places (the mark and name). */
+    header?: ReactNode;
+    /** Between the places and the foot (a warning). */
+    afterNav?: ReactNode;
 }
 
 /** The shortcut hint for the n-th item: "⌘1" on a Mac, "Ctrl+1" elsewhere. */
@@ -45,6 +60,8 @@ export function SidebarFull({
     onChange,
     footer,
     width = 240,
+    header,
+    afterNav,
 }: Props) {
     return (
         <aside
@@ -54,13 +71,11 @@ export function SidebarFull({
                 borderInlineEnd: '1px solid var(--line-soft)',
                 display: 'flex',
                 flexDirection: 'column',
-                padding: '18px 0',
+                padding: header ? 0 : '18px 0',
                 minHeight: 0,
             }}
         >
-            {/* Sidebar header intentionally empty — no logo at the top
-                of the desktop sidebar. The brand mark lives on the
-                Connection page. */}
+            {header}
 
             {sections.map((sec, si) => {
                 const items = sec.items.filter((it) => !it.disabled);
@@ -125,9 +140,26 @@ export function SidebarFull({
                                             color: on ? 'var(--gold-warm)' : undefined,
                                         }}
                                     >
-                                        {SECTION_ICONS[it.id]}
+                                        {/* An explicit size: a bare <svg> collapses
+                                            to nothing in WebKitGTK. */}
+                                        {cloneElement(SECTION_ICONS[it.id], { width: 20, height: 20, 'aria-hidden': true })}
                                     </span>
                                     <span style={{ flex: 1 }}>{it.label}</span>
+                                    {it.dot && (
+                                        <span
+                                            role="img"
+                                            aria-label={it.dot.label}
+                                            title={it.dot.label}
+                                            data-dot={it.dot.tone}
+                                            style={{
+                                                width: 8,
+                                                height: 8,
+                                                borderRadius: '50%',
+                                                flexShrink: 0,
+                                                background: DOT_COLOR[it.dot.tone],
+                                            }}
+                                        />
+                                    )}
                                     {it.badge ? (
                                         <span
                                             style={{
@@ -162,6 +194,8 @@ export function SidebarFull({
                     </div>
                 );
             })}
+
+            {afterNav}
 
             <div
                 style={{

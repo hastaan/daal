@@ -55,6 +55,9 @@ export default function DaalButton({ tone, onClick, label, size = 168 }: Props) 
         <button
             type="button"
             onClick={onClick}
+            // A click does not leave focus on the bird: its focus halo is
+            // for the keyboard only (styles.d2.css).
+            onMouseDown={(e) => e.preventDefault()}
             aria-label={label}
             data-button="bird"
             data-tone={tone}

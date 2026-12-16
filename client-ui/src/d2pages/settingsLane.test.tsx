@@ -748,10 +748,15 @@ describe('Shells (C8, C9)', () => {
         expect(btn(m.container, 'tab-settings')!.getAttribute('aria-selected')).toBe('true');
     });
 
-    it('desktop: when the engine stops answering, one warning opens Status; Ctrl+3 picks the third place', async () => {
+    it('desktop: when the engine stops answering, one warning in the sidebar opens Status; Ctrl+3 picks the third place', async () => {
         win.innerWidth = 1280;
         const m = await rig.mount(<DesktopShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy={false} appVersion="0.9.0" />);
-        await rig.click(btn(m.container, 'title-engine'));
+        const warning = btn(m.container, 'engine-warning')!;
+        expect(text(warning)).toContain(t('engine.degraded'));
+        // Between the places and the foot, inside the sidebar.
+        const aside = all(m.container, (n) => n.nodeType === 1 && n.tagName?.toLowerCase() === 'aside')[0];
+        expect(all(aside, (n) => n === warning)).toHaveLength(1);
+        await rig.click(warning);
         expect(byAttr(m.container, 'data-status-page')).toBeTruthy();
         await rig.click(btn(m.container, 'nav-connection'));
         expect(byAttr(m.container, 'data-page', 'connection')).toBeTruthy();
@@ -763,6 +768,61 @@ describe('Shells (C8, C9)', () => {
         });
         await rig.settle();
         expect(btn(m.container, 'status-row')).toBeTruthy();
+    });
+
+    it('desktop (layout B): no strip on top; the name and mark in the sidebar; icons with a size; a dot on Connection says the state', async () => {
+        win.innerWidth = 1280;
+        let state = 'disconnected';
+        engine({ connectionSummary: async () => ({ state, mode: 'normal', connectedSinceUnixMs: 1 }) });
+        const m = await rig.mount(<DesktopShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy appVersion="0.9.0" />);
+        await rig.settle(2);
+        // The old title strip is gone.
+        expect(btn(m.container, 'title-connection')).toBeNull();
+        expect(btn(m.container, 'title-engine')).toBeNull();
+        expect(btn(m.container, 'engine-warning')).toBeNull();
+        const aside = all(m.container, (n) => n.nodeType === 1 && n.tagName?.toLowerCase() === 'aside')[0];
+        expect(text(aside)).toContain(t('app.title'));
+        expect(all(aside, (n) => n.nodeType === 1 && n.tagName?.toLowerCase() === 'img')).toHaveLength(1);
+        // Every place's icon has its own size (WebKitGTK drew bare ones as nothing).
+        for (const id of ['nav-connection', 'nav-network', 'nav-settings']) {
+            const svg = all(btn(m.container, id)!, (n) => n.nodeType === 1 && n.tagName?.toLowerCase() === 'svg')[0];
+            expect(svg.getAttribute('width')).toBe('20');
+            expect(svg.getAttribute('height')).toBe('20');
+        }
+        const dot = () => byAttr(btn(m.container, 'nav-connection')!, 'data-dot');
+        expect(dot()!.getAttribute('data-dot')).toBe('none');
+        expect(dot()!.getAttribute('aria-label')).toBe(t('connection.disconnected'));
+        // Only Connection carries it.
+        expect(byAttr(btn(m.container, 'nav-network')!, 'data-dot')).toBeNull();
+        state = 'connecting';
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 2100));
+        });
+        await rig.settle();
+        expect(dot()!.getAttribute('data-dot')).toBe('gold');
+        expect(dot()!.getAttribute('title')).toBe(t('status.badge.connecting'));
+        state = 'connected';
+        await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 2100));
+        });
+        await rig.settle();
+        expect(dot()!.getAttribute('data-dot')).toBe('good');
+        expect(dot()!.getAttribute('aria-label')).toBe(t('connection.connected'));
+        // The erase row is still there, quieter: 12 px.
+        expect(btn(m.container, 'erase')!.style.fontSize).toBe('12px');
+    }, 10000);
+
+    it('desktop: test mode puts its marker in the sidebar, under the name, on every page', async () => {
+        win.innerWidth = 1280;
+        engine({
+            fieldTestStatus: async () => ({ compiled: true, on: true, until: '2027-02-10', queued: 0, sent: 0, lastSent: '', lastTry: '' }),
+        });
+        const m = await rig.mount(<DesktopShell t={t} locale="en" onLocaleChange={() => {}} engineHealthy appVersion="0.9.0" />);
+        await rig.settle(2);
+        await rig.click(btn(m.container, 'nav-settings'));
+        const aside = all(m.container, (n) => n.nodeType === 1 && n.tagName?.toLowerCase() === 'aside')[0];
+        const marker = byAttr(aside, 'data-fieldtest-marker');
+        expect(marker?.textContent).toContain('Test mode until');
     });
 
     it('a file opened with Daal while the person is in Settings waits: "Open" brings them to Home', async () => {

@@ -247,3 +247,49 @@ describe('a pin on a way that now needs a new file', () => {
         expect(getPinnedRoute()).toBe('r1');
     });
 });
+
+// Layout B (2026-12-16): on a computer a file's details open in place
+// under its row, one at a time; a phone keeps its sheet.
+describe('Files on a computer: details in place', () => {
+    const win = () => rig.win as unknown as { innerWidth: number };
+    afterEach(() => {
+        win().innerWidth = 400;
+    });
+    const rows = (body: FakeNode) => all(body, (n) => n.getAttribute?.('data-button') === 'file-row');
+    const rowOf = (body: FakeNode, name: string) => rows(body).find((n) => (n.textContent ?? '').includes(name))!;
+    const dialogs = (body: FakeNode) => all(body, (n) => n.getAttribute?.('role') === 'dialog');
+    const details = (body: FakeNode) => all(body, (n) => n.getAttribute?.('data-file-detail') !== null && n.getAttribute?.('data-file-detail') !== undefined);
+
+    it('a click opens the file under its row (no sheet); another file closes it; a second click folds it', async () => {
+        win().innerWidth = 1280;
+        androidLike(async () => null);
+        await rig.mount(<NetworkPage t={t} onNavigate={() => {}} />);
+        const body = rig.win.document.body;
+        expect(rowOf(body, 'Test').getAttribute('aria-expanded')).toBe('false');
+        await rig.click(rowOf(body, 'Test'));
+        expect(dialogs(body)).toHaveLength(0);
+        expect(details(body)).toHaveLength(1);
+        expect(rowOf(body, 'Test').getAttribute('aria-expanded')).toBe('true');
+        // Right under its row, in the same card.
+        const row = rowOf(body, 'Test');
+        const kids = row.parentNode!.childNodes as FakeNode[];
+        const next = kids[kids.indexOf(row) + 1];
+        expect(all(next, (n) => n.getAttribute?.('data-file-detail') !== null && n.getAttribute?.('data-file-detail') !== undefined)).toHaveLength(1);
+        expect(byAttr(next, 'data-button', 'file-connect')).toBeTruthy();
+        // One at a time.
+        await rig.click(rowOf(body, 'Other'));
+        expect(details(body)).toHaveLength(1);
+        expect(rowOf(body, 'Test').getAttribute('aria-expanded')).toBe('false');
+        expect(rowOf(body, 'Other').getAttribute('aria-expanded')).toBe('true');
+        await rig.click(rowOf(body, 'Other'));
+        expect(details(body)).toHaveLength(0);
+    });
+
+    it('a phone still opens the sheet', async () => {
+        androidLike(async () => null);
+        const body = await openFile('Test');
+        expect(dialogs(body).length).toBeGreaterThan(0);
+        expect(details(body)).toHaveLength(0);
+        expect(rowOf(body, 'Test').getAttribute('aria-expanded')).toBeNull();
+    });
+});

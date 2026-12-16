@@ -417,3 +417,75 @@ describe('desktop proxy mode', () => {
         expect(byAttr(body, 'data-testid', 'proxy-details')).toBeFalsy();
     });
 });
+
+// Layout B (2026-12-16): on a computer the page is one centred column;
+// the ⋯ sits in the card's title row, or at the column's top end when
+// there is no card; the time connected follows the line under the
+// headline; the test-mode marker is the sidebar's, not the page's. A
+// phone keeps its top line.
+describe('Home on a computer (layout B)', () => {
+    const win = () => rig.win as unknown as { innerWidth: number };
+    afterEach(() => {
+        win().innerWidth = 400;
+    });
+    const inside = (outer: FakeNode | null | undefined, inner: FakeNode | null | undefined) =>
+        !!outer && !!inner && all(outer, (n) => n === inner).length === 1;
+
+    it('connected: bird, headline, line with the time, then the card with the ⋯ in its title row', async () => {
+        win().innerWidth = 1280;
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], connectedSinceUnixMs: Date.now() - 3_723_000 });
+        (fake as Record<string, unknown>).fieldTestStatus = async () => ({
+            compiled: true,
+            on: true,
+            until: '2027-02-10',
+            queued: 0,
+            sent: 0,
+            lastSent: '',
+            lastTry: '',
+        });
+        const body = await mount();
+        await rig.settle(2);
+        const col = all(body, (n) => /\bd2-col\b/.test(n.getAttribute?.('class') ?? ''))[0];
+        const panel = byAttr(body, 'data-testid', 'home-panel');
+        expect(inside(col, btn(body, 'bird'))).toBe(true);
+        expect(inside(col, panel)).toBe(true);
+        expect(byAttr(panel!, 'data-card-head')).toBeTruthy();
+        expect(inside(byAttr(panel!, 'data-card-head'), btn(body, 'home-more'))).toBe(true);
+        expect(all(body, (n) => n.getAttribute?.('data-button') === 'home-more')).toHaveLength(1);
+        expect(byAttr(body, 'data-testid', 'home-elapsed')?.textContent).toContain('01:02:0');
+        expect(inside(byAttr(body, 'data-testid', 'home-line'), byAttr(body, 'data-testid', 'home-elapsed'))).toBe(true);
+        // The marker lives in the sidebar on a computer.
+        expect(byAttr(body, 'data-fieldtest-marker')).toBeNull();
+        // The bird: a click does not focus it.
+        const ev = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+        const props = Object.entries(btn(body, 'bird') as unknown as Record<string, unknown>).find(([k]) => k.startsWith('__reactProps'));
+        (props?.[1] as { onMouseDown?: (e: typeof ev) => void } | undefined)?.onMouseDown?.(ev);
+        expect(ev.defaultPrevented).toBe(true);
+    });
+
+    it('no ways at all: no card, and the ⋯ at the column\'s top end', async () => {
+        win().innerWidth = 1280;
+        home();
+        (fake as Record<string, unknown>).routesStrict = async () => [];
+        const body = await mount();
+        await rig.settle(2);
+        expect(byAttr(body, 'data-testid', 'home-panel')).toBeNull();
+        const top = byAttr(body, 'data-home-more-top');
+        expect(inside(top, btn(body, 'home-more'))).toBe(true);
+        expect(top!.style.position).toBe('absolute');
+    });
+
+    it('a phone is as it was: the ⋯ on the top line, no column, no card, no time', async () => {
+        const e = home();
+        e.set({ state: 'connected', activeRoute: ROUTES[0], connectedSinceUnixMs: Date.now() - 3_723_000 });
+        const body = await mount();
+        await rig.settle(2);
+        expect(all(body, (n) => /\bd2-col\b/.test(n.getAttribute?.('class') ?? ''))).toHaveLength(0);
+        expect(byAttr(body, 'data-testid', 'home-panel')).toBeNull();
+        expect(byAttr(body, 'data-card-head')).toBeNull();
+        expect(byAttr(body, 'data-home-more-top')).toBeNull();
+        expect(byAttr(body, 'data-testid', 'home-elapsed')).toBeNull();
+        expect(btn(body, 'home-more')).toBeTruthy();
+    });
+});
