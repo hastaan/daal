@@ -1,3 +1,5 @@
+//go:build !nofieldtest
+
 package fieldtest
 
 import (
