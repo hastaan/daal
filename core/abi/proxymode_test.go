@@ -196,6 +196,39 @@ func TestSetProxyMode(t *testing.T) {
 	}
 }
 
+// Shutdown ends proxy mode: a later Init in the same process (a panic
+// wipe, then a fresh start) begins with it off, not on a dead port.
+func TestShutdown_EndsProxyMode(t *testing.T) {
+	desktopEngine(t)
+	if err := Init(t.TempDir(), "warn"); err != nil {
+		t.Fatal(err)
+	}
+	if st := setProxy(t, `{"enabled":true}`); st.Result != ProxyModeOK || !st.Enabled {
+		t.Fatalf("enable: %+v", st)
+	}
+	Shutdown()
+	if err := Init(t.TempDir(), "warn"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Shutdown() })
+	body, err := ExportDiagnostics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		ProxyMode map[string]any `json:"proxy_mode"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.ProxyMode["enabled"] != false || doc.ProxyMode["listen"] != "" {
+		t.Errorf("after Shutdown and Init, proxy_mode = %v, want off", doc.ProxyMode)
+	}
+	if engine.ProxyModeOn() {
+		t.Error("engine.ProxyModeOn after Shutdown")
+	}
+}
+
 // #7: canCarry. A desktop engine with neither a TUN nor proxy mode
 // refuses every way a route can be started, and says no_inlet; the stub
 // still says no_data_plane first; a mobile OS is unchanged.

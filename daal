@@ -21,7 +21,7 @@
 #                    default tags; then core/engine with -tags singbox).
 #                    Heavy: well over 10 minutes alone; the nightly CI
 #                    job runs it.
-#   release-check  — verify ABI=75 (EXPECTED_ABI), engine version unchanged, spec_version=4,
+#   release-check  — verify ABI=76 (EXPECTED_ABI), engine version unchanged, spec_version=4,
 #                    no forbidden imports, working tree clean, no field-test
 #                    engine where a release engine belongs. A wrong
 #                    engine symbol count is a failure.

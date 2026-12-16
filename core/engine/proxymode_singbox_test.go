@@ -430,7 +430,8 @@ func TestProxyMode_PrivateDestinationsAreRejected(t *testing.T) {
 	_, proxy := proxyModeDriver(t, relay.port)
 
 	targets := []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "192.168.1.1", "10.1.2.3", "172.20.0.1",
-		"169.254.169.254", "0.0.0.0", "fe80::1", "fd00::1", "localhost", "a.localhost"}
+		"169.254.169.254", "0.0.0.0", "::", "100.64.0.1", "224.0.0.1", "255.255.255.255", "ff02::1",
+		"fe80::1", "fd00::1", "localhost", "a.localhost", "localhost.", "a.localhost."}
 	for _, h := range targets {
 		hp := net.JoinHostPort(h, fmt.Sprint(echo.Port))
 		c, status := httpConnect(t, proxy, hp)
@@ -460,7 +461,9 @@ func TestProxyMode_PrivateDestinationsAreRejected(t *testing.T) {
 // #4a: no destination in the output. sing-box writes "open connection to
 // <destination>" at error level when the outbound's dial fails; in proxy
 // mode its log is off. The control run (DAAL_SINGBOX_LOG=1, which sends
-// it to stderr) shows the capture would see it.
+// it to stderr in a development build) shows the capture would see it.
+// In a release build (`nofieldtest`) the variable is ignored, so the same
+// run must show NO destination.
 func TestProxyMode_NoDestinationInTheLogs(t *testing.T) {
 	for _, logOn := range []bool{false, true} {
 		t.Run(fmt.Sprintf("singbox_log=%t", logOn), func(t *testing.T) {
@@ -510,10 +513,11 @@ func TestProxyMode_NoDestinationInTheLogs(t *testing.T) {
 			out := captured.String() + engineLines.String()
 			elMu.Unlock()
 			has := strings.Contains(out, name)
-			if !logOn && has {
-				t.Errorf("the destination %q is in the output with sing-box's log off", name)
+			logShown := logOn && singBoxLogEnvHonoured
+			if !logShown && has {
+				t.Errorf("the destination %q is in the output with sing-box's log off (DAAL_SINGBOX_LOG=1: %t)", name, logOn)
 			}
-			if logOn && !has {
+			if logShown && !has {
 				t.Errorf("control: with DAAL_SINGBOX_LOG=1 the destination is NOT in the output — the capture sees nothing, so the off case proves nothing; captured: %q", out)
 			}
 		})

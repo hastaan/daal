@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"os"
 	"strconv"
 	"sync"
 )
@@ -166,10 +165,16 @@ func proxyInboundJSON(port int) map[string]any {
 // would reach the relay's own loopback and its LAN. What this does NOT
 // cover: names are resolved at the relay, so a name that resolves to a
 // private address there passes. Only the relay can refuse that (§2.7).
+//
+// `::` is listed beside 0.0.0.0/8: Linux connects an all-zero IPv6
+// destination to its own loopback. CGNAT (100.64.0.0/10, tailnets too),
+// multicast and broadcast are listed so SOCKS5 UDP ASSOCIATE cannot reach
+// the relay's LAN either.
 var proxyRejectCIDRs = []string{
-	"127.0.0.0/8", "::1/128", "0.0.0.0/8",
-	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+	"127.0.0.0/8", "::1/128", "0.0.0.0/8", "::/128",
+	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
 	"169.254.0.0/16", "fc00::/7", "fe80::/10",
+	"224.0.0.0/4", "255.255.255.255/32", "ff00::/8",
 	"::ffff:0:0/96",
 }
 
@@ -177,7 +182,9 @@ var proxyRejectCIDRs = []string{
 // rule in proxy mode, both limited to the proxy inbound:
 //
 //  1. private and loopback literals, and the name `localhost` (and
-//     anything under `.localhost`);
+//     anything under `.localhost`), also in the absolute form with a
+//     trailing dot: sing keeps a name as given, and systemd-resolved on
+//     a relay answers `localhost.` with loopback;
 //  2. an EMPTY host. sing's HTTP handler answers 400 to an origin-form
 //     request (`GET /`), but routes an origin-form request that carries
 //     `Connection: Upgrade` with an empty host — which would reach the
@@ -193,8 +200,8 @@ func proxyRejectRules() []any {
 		map[string]any{
 			"inbound":       []any{ProxyInboundTag},
 			"ip_cidr":       cidrs,
-			"domain":        []any{"localhost"},
-			"domain_suffix": []any{".localhost"},
+			"domain":        []any{"localhost", "localhost."},
+			"domain_suffix": []any{".localhost", ".localhost."},
 			"action":        "reject",
 		},
 		map[string]any{
@@ -212,9 +219,3 @@ func proxyRejectRules() []any {
 		},
 	}
 }
-
-// singBoxLogOff reports whether Start turns sing-box's own log off in
-// proxy mode (engine_singbox.go shapeStartConfig). DAAL_SINGBOX_LOG=1 in
-// the engine's environment sends it to stderr instead, for a developer
-// reading a session by hand; nothing the product ships sets it.
-func singBoxLogOff() bool { return os.Getenv("DAAL_SINGBOX_LOG") != "1" }

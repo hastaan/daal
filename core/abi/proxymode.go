@@ -208,6 +208,13 @@ func currentProxyModeStatus() ProxyModeStatus {
 
 // proxyModeBlock is the diagnostics' `proxy_mode`: {capable, enabled,
 // listen}. The listen address is a loopback port and no secret.
+// resetProxyModeForShutdown is called from Shutdown, beside the TUN fd's
+// reset: proxy mode is the desktop's way in, and a later Init in the same
+// process (a panic wipe, then a fresh start) must not inherit it. A kept
+// "on" would report a dead port and count as a wish to connect (canCarry,
+// standby).
+func resetProxyModeForShutdown() { engine.ClearProxyInbound() }
+
 func proxyModeBlock() map[string]any {
 	st := currentProxyModeStatus()
 	return map[string]any{"capable": st.Capable, "enabled": st.Enabled, "listen": st.Listen}

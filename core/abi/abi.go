@@ -518,6 +518,7 @@ func Shutdown() error {
 	resetShareForShutdown()
 	resetTunnelForShutdown()
 	resetTunFDForShutdown()
+	resetProxyModeForShutdown()
 	resetClockForShutdown()
 	resetNetmemForShutdown()
 	resetPushQueueForShutdown()
