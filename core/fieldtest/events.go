@@ -116,6 +116,19 @@ func (o *evObj) optBool(k string, required bool) *bool {
 	return &b
 }
 
+// presentBool reads an optional member that is never null: nil when
+// absent, an error when null or not a bool.
+func (o *evObj) presentBool(k string) *bool {
+	if _, has := o.m[k]; !has {
+		return nil
+	}
+	b := o.boolean(k)
+	if o.err {
+		return nil
+	}
+	return &b
+}
+
 func (o *evObj) num(k string, lo, hi int, optional bool) (int, bool) {
 	v, ok := o.raw(k, optional)
 	if !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
@@ -275,10 +288,13 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		v.Why = o.word("why", nil, false)
 		v.Retry, _ = o.num("retry", 0, 1<<31-1, false)
 		// The plugin's VPN permission step only; absent elsewhere.
-		if n, ok := o.num("elapsed_ms", 0, 1<<31-1, true); ok {
-			v.ElapsedMS = &n
+		// Optional, never null (§11.3, as the desktop checker reads it).
+		if _, has := o.m["elapsed_ms"]; has {
+			if n, ok := o.num("elapsed_ms", 0, 1<<31-1, false); ok {
+				v.ElapsedMS = &n
+			}
 		}
-		v.OtherVPN = o.optBool("other_vpn", false)
+		v.OtherVPN = o.presentBool("other_vpn")
 		if !o.done() {
 			return Event{}, ErrEvent
 		}
@@ -315,7 +331,7 @@ func ParseEvent(raw []byte, now time.Time) (Event, error) {
 		n.Roaming = o.optBool("roaming", false)
 		n.Captive = o.optBool("captive", false)
 		n.IPv6 = o.optBool("ipv6", false)
-		n.OtherVPN = o.optBool("other_vpn", false)
+		n.OtherVPN = o.presentBool("other_vpn")
 		n.SimMCCMNC = o.str("sim_mccmnc", false)
 		if !reEvMCCMNC.MatchString(n.SimMCCMNC) {
 			return Event{}, ErrEvent

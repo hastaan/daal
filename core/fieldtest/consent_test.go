@@ -67,6 +67,10 @@ func TestEvent_VPNPermissionStepShapes(t *testing.T) {
 		`{"kind":"vpn","what":"consent_denied","gen":0,"origin":"user","why":"person","retry":0,"other_vpn":"yes"}`,
 		`{"kind":"vpn","what":"consent_denied","gen":0,"origin":"user","why":"person","retry":0,"other_vpn_app":"com.psiphon3"}`,
 		`{"kind":"net","type":"wifi","sim_mccmnc":"","sim_operator":"","net_operator":"","other_vpn":1}`,
+		// Optional, never null: the desktop checker refuses these too.
+		`{"kind":"vpn","what":"consent_denied","gen":0,"origin":"user","why":"person","retry":0,"elapsed_ms":null}`,
+		`{"kind":"vpn","what":"consent_denied","gen":0,"origin":"user","why":"person","retry":0,"other_vpn":null}`,
+		`{"kind":"net","type":"wifi","sim_mccmnc":"","sim_operator":"","net_operator":"","other_vpn":null}`,
 	} {
 		if _, err := ParseEvent([]byte(bad), r.clk.now()); err == nil {
 			t.Fatalf("accepted %s", bad)
