@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design, 2026-12-16. Not built.** Owner decision of 2026-12-16: the
+**Built 2026-12-16 on feat/desktop-proxy (engine, shell, UI, rig worlds); the by-hand GNOME check (§6.3) is still to do.** Owner decision of 2026-12-16: the
 desktop (Linux now, Windows 10/11 next) ships **proxy mode first**. No
 admin rights, no driver, no TUN. The engine runs a local proxy on
 loopback and Daal sets the user's system proxy. Full-device (TUN) mode
