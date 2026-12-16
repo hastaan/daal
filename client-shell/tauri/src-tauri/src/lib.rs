@@ -4580,7 +4580,7 @@ fn save_path_to_downloads(src: &str, display_name: &str) -> Result<String, Strin
     {
         // Copy beside the target and rename over it: a copy that fails
         // half way (disk full) leaves the earlier file of that name whole.
-        let dl = dirs_downloads();
+        let dl = dirs_downloads()?;
         std::fs::create_dir_all(&dl).map_err(|e| format!("mkdir downloads: {e}"))?;
         let dst = dl.join(display_name);
         let tmp = dl.join(format!(".{display_name}.part"));
@@ -4596,12 +4596,51 @@ fn save_path_to_downloads(src: &str, display_name: &str) -> Result<String, Strin
     }
 }
 
+/// The person's Downloads folder: the OS's own answer (XDG user dirs on
+/// Linux, FOLDERID_Downloads on Windows), else `<home>/Downloads` when
+/// it exists. Never `"."`: on Windows the working directory is often
+/// `C:\Windows\System32` or the install directory.
 #[cfg(not(target_os = "android"))]
-fn dirs_downloads() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .map(|h| h.join("Downloads"))
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
+fn dirs_downloads() -> Result<std::path::PathBuf, String> {
+    downloads_from(dirs_next::download_dir(), dirs_next::home_dir())
+}
+
+#[cfg(not(target_os = "android"))]
+fn downloads_from(
+    os: Option<std::path::PathBuf>,
+    home: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, String> {
+    if let Some(d) = os.filter(|d| d.is_absolute()) {
+        return Ok(d);
+    }
+    match home.map(|h| h.join("Downloads")) {
+        Some(d) if d.is_absolute() && d.is_dir() => Ok(d),
+        _ => Err("no Downloads folder".into()),
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod downloads_tests {
+    use super::downloads_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn never_the_working_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let os = tmp.path().join("Dl");
+        assert_eq!(downloads_from(Some(os.clone()), None).unwrap(), os);
+        // A relative answer is not used.
+        assert!(downloads_from(Some(PathBuf::from(".")), None).is_err());
+        // No OS answer: <home>/Downloads only when it is there.
+        assert!(downloads_from(None, Some(tmp.path().to_path_buf())).is_err());
+        std::fs::create_dir(tmp.path().join("Downloads")).unwrap();
+        assert_eq!(
+            downloads_from(None, Some(tmp.path().to_path_buf())).unwrap(),
+            tmp.path().join("Downloads")
+        );
+        assert!(downloads_from(None, None).is_err());
+        assert!(downloads_from(None, Some(PathBuf::from("."))).is_err());
+    }
 }
 
 /// Save the operator's shared `.sbp` (produced by wizard_produce_shared_sbp)
