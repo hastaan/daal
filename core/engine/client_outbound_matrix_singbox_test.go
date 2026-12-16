@@ -131,14 +131,17 @@ func loadFamilyMatrix(t *testing.T) map[string]familyMatrixEntry {
 // (shapeStartConfig): the TUN in front of the config's own inbounds (the
 // refresh inlet's socks) — and, for the desktop, the same in proxy mode
 // (the `mixed` loopback proxy instead of the TUN, the two reject rules
-// first, sing-box's log off). That context registers only those three
-// inbound types and no services, so a config that grew a fourth inbound
+// first, sing-box's log off; `daal_proxy` builds only). That context
+// registers only those inbound types and no services, so a config that grew a fourth inbound
 // type would pass the test above and fail on the phone; here it fails.
 func TestEveryMintedConfigParsesInEngineContext(t *testing.T) {
 	families := loadFamilyMatrix(t)
 	ctx := desync.BoxContext(context.Background())
 	for family, e := range families {
 		for _, proxyMode := range []bool{false, true} {
+			if proxyMode && !HasProxyInbound {
+				continue // not a daal_proxy build: no proxy inbound to parse
+			}
 			name := family + "/tun"
 			if proxyMode {
 				name = family + "/proxy"

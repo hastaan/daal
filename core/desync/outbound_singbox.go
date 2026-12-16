@@ -16,7 +16,6 @@ import (
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing-box/protocol/mixed"
 	"github.com/sagernet/sing-box/protocol/socks"
 	"github.com/sagernet/sing-box/protocol/tun"
 	M "github.com/sagernet/sing/common/metadata"
@@ -58,12 +57,12 @@ func Register(registry *outbound.Registry) {
 // built exactly as include.Context builds them, plus the `daal-desync`
 // outbound type: every client transport family stays.
 //
-// Inbounds are only the three the engine ever creates: `tun` (the
+// Inbounds are only the ones the engine ever creates: `tun` (the
 // VpnService / tun-helper fd, engine_singbox.go tunInbound), `socks`
-// (the loopback refresh inlet, inlet.go) and `mixed` (the desktop's
-// loopback proxy, core/engine proxymode.go — registered in every build
-// so there is one tag list; no Android config ever names it, and the
-// ABI refuses proxy mode on android/ios). There are no services. The
+// (the loopback refresh inlet, inlet.go) and, in a `daal_proxy` build
+// only, `mixed` (the desktop's loopback proxy, core/engine
+// proxymode.go; see proxy_inbound_on.go for why it is a tag). There are
+// no services. The
 // server halves of every protocol are then left out of the library
 // (about 2.5 MB on the phone). A config with any other inbound type, or
 // a `services` entry, fails the parse with "unknown inbound type",
@@ -75,7 +74,7 @@ func BoxContext(ctx context.Context) context.Context {
 	in := inbound.NewRegistry()
 	tun.RegisterInbound(in)
 	socks.RegisterInbound(in)
-	mixed.RegisterInbound(in)
+	registerProxyInbound(in)
 	return box.Context(ctx, in, reg, include.EndpointRegistry(), include.DNSTransportRegistry(), service.NewRegistry())
 }
 

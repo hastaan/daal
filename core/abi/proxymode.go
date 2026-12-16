@@ -18,8 +18,9 @@ import (
 // file is the ABI's half — who may turn it on, when, and what a host
 // is told.
 //
-// Only a real engine on a desktop OS is capable: never the stub (no data
-// plane), never android/ios (their host always hands the engine a TUN,
+// Only a real engine built with the proxy inbound (`daal_proxy`) on a
+// desktop OS is capable: never the stub (no data plane), never a build
+// without the tag, never android/ios (their host always hands the engine a TUN,
 // inletOptional). Android never calls this; its Rust host loads the
 // export as an optional symbol.
 
@@ -68,8 +69,13 @@ type ProxyModeStatus struct {
 	PortMoved bool `json:"port_moved"`
 }
 
-// proxyModeCapable: a real engine on a desktop OS.
-func proxyModeCapable() bool { return dataPlaneLinked && !inletOptional }
+// proxyInboundLinked mirrors engine.HasProxyInbound (a `daal_proxy`
+// build). A var only so the package's tests can pin it.
+var proxyInboundLinked = engine.HasProxyInbound
+
+// proxyModeCapable: a real engine, with the proxy inbound, on a desktop
+// OS.
+func proxyModeCapable() bool { return dataPlaneLinked && proxyInboundLinked && !inletOptional }
 
 // proxyModeMu serialises SetProxyMode calls with each other.
 var proxyModeMu sync.Mutex

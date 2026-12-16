@@ -161,6 +161,12 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	// androidPlatform.OpenInterface, which sing-tun consults because a
 	// PlatformInterface is present in the box context. We only refuse
 	// early here so the error names the actual contract violation.
+	if proxyMode && !HasProxyInbound {
+		// The ABI never turns it on in such a build (proxyModeCapable);
+		// a config naming `mixed` would fail the parse anyway. Say so.
+		LogError("start: proxy mode on in a build without the proxy inbound")
+		return errors.New("engine: proxy mode is not in this build (no daal_proxy tag)")
+	}
 	if !proxyMode && CurrentTunFD() < 0 {
 		LogError("start: TUN fd not set before set_route")
 		return errors.New("engine: TUN fd not set; VpnService must call engine_set_tun_fd before engine_set_route")

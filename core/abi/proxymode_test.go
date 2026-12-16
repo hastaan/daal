@@ -18,9 +18,10 @@ import (
 // is the opposite, so every other test keeps testing routes.
 func desktopEngine(t *testing.T) {
 	t.Helper()
-	dataPlaneLinked, inletOptional = true, false
+	saved := proxyInboundLinked
+	dataPlaneLinked, inletOptional, proxyInboundLinked = true, false, true
 	t.Cleanup(func() {
-		dataPlaneLinked, inletOptional = true, true
+		dataPlaneLinked, inletOptional, proxyInboundLinked = true, true, saved
 		engine.ClearProxyInbound()
 	})
 	engine.ClearProxyInbound()
@@ -76,12 +77,19 @@ func TestSetProxyMode(t *testing.T) {
 	if st := setProxy(t, `{"enabled":true}`); st.Result != ProxyModeNoProxyMode || st.Capable || st.Enabled {
 		t.Fatalf("inletOptional (mobile): %+v, want no_proxy_mode", st)
 	}
+	desktopEngine(t)
 	// The stub on a desktop OS: no proxy mode.
-	dataPlaneLinked, inletOptional = false, false
+	dataPlaneLinked = false
 	if st := setProxy(t, `{"enabled":true}`); st.Result != ProxyModeNoProxyMode || st.Capable {
 		t.Fatalf("stub: %+v, want no_proxy_mode", st)
 	}
-	desktopEngine(t)
+	// A real engine without the proxy inbound (no daal_proxy): no proxy
+	// mode either.
+	dataPlaneLinked, proxyInboundLinked = true, false
+	if st := setProxy(t, `{"enabled":true}`); st.Result != ProxyModeNoProxyMode || st.Capable {
+		t.Fatalf("no daal_proxy: %+v, want no_proxy_mode", st)
+	}
+	proxyInboundLinked = true
 
 	for _, bad := range []string{`{}`, `{"enabled":true,"port":80}`, `{"enabled":true,"port":70000}`,
 		`{"enabled":true,"listen":"0.0.0.0"}`, `not json`, `{"enabled":true}{"enabled":false}`} {

@@ -1,4 +1,4 @@
-//go:build singbox
+//go:build singbox && daal_proxy
 
 package engine
 
