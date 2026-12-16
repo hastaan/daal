@@ -3,8 +3,6 @@
 //!
 //! * `engine` — the dlopen wrapper around `libdaalcore.{so,dll,dylib}`
 //!   and the typed Rust API over the engine_* C ABI.
-//! * `singbox` — sing-box sidecar lifecycle (spawn, Clash REST control,
-//!   shutdown) and the small SOCKS5 inlet the engine refresher targets.
 //! * `tun_helper` — IPC with the privileged TUN helper (Linux) or
 //!   Windows service.
 //! * `commands` — the typed Tauri command surface (each command has a
@@ -28,7 +26,6 @@ pub mod commands;
 pub mod engine;
 pub mod engine_boot;
 pub mod errors;
-pub mod singbox;
 pub mod wipe;
 pub mod state;
 pub mod tun_helper;

@@ -1261,16 +1261,6 @@ fn subscription_list(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn start_sidecar(state: State<'_, AppState>) -> Result<(), String> {
-    cmdlog::logged("start_sidecar", || cmd::start_sidecar(&state).map_err(|e| e.to_string()))
-}
-
-#[tauri::command]
-fn stop_sidecar(state: State<'_, AppState>) -> Result<(), String> {
-    cmdlog::logged("stop_sidecar", || cmd::stop_sidecar(&state).map_err(|e| e.to_string()))
-}
-
-#[tauri::command]
 fn heartbeat_tick(state: State<'_, AppState>) -> bool {
     cmd::heartbeat_tick(&state)
 }
@@ -4924,8 +4914,6 @@ pub fn run() {
             route_delete,
             publisher_delete,
             subscription_list,
-            start_sidecar,
-            stop_sidecar,
             heartbeat_tick,
             wizard_store_cloud_token,
             wizard_saved_cloud_token,
@@ -5149,12 +5137,6 @@ pub fn run() {
             // daal://opened-file event and clear files an earlier run
             // staged for a page that is gone.
             opened::install(app.handle());
-
-            // Best-effort: spawn sing-box on launch so the SOCKS5 inlet
-            // is up by the time the user clicks Connect. Errors are
-            // swallowed; the user can retry from Subscriptions.
-            let state: State<AppState> = app.state();
-            let _ = cmd::start_sidecar(&state);
 
             // Reap plaintext left in staging by a crash mid-import.
             // `recipient_sbpx::sweep_stale` has claimed since FRP-14

@@ -371,14 +371,6 @@ export async function subscriptionList(): Promise<SubscriptionRow[]> {
     return parsed.subscriptions ?? [];
 }
 
-export async function startSidecar(): Promise<void> {
-    return invoke<void>('start_sidecar');
-}
-
-export async function stopSidecar(): Promise<void> {
-    return invoke<void>('stop_sidecar');
-}
-
 export async function heartbeatTick(): Promise<boolean> {
     return invoke<boolean>('heartbeat_tick');
 }

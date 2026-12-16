@@ -137,7 +137,10 @@ wave of its own (see §5). What landed is the refusal:
 
 The desktop now says what is missing and refuses, on every desktop OS.
 
-### The sidecar and Clash REST path: dead, and already known to be
+### The sidecar and Clash REST path: deleted
+
+> 2026-12-16: deleted with desktop proxy mode
+> (`specs/desktop-proxy-mode-v1.md` §4.2). What follows is history.
 
 `daal-desktop-core/src/singbox.rs` still spawns a real `sing-box` child
 process at app launch, but it is inert as a tunnel:

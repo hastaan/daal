@@ -102,7 +102,7 @@ CRONET_LIB_DIR="${CRONET_LIB_DIR:-$ROOT/vendor/cronet}"
 # (Stats() reads the platform's own byte counters), so the clash REST
 # server, its tracker and go-chi were dead weight (about 0.3 MB on the
 # phone). A config that asked for it would fail at start, loudly.
-# The desktop sidecar's own sing-box is a different binary.
+# (The desktop sidecar and its own sing-box binary are gone.)
 TAGS="cshared,singbox,with_gvisor,with_quic,with_wireguard,with_utls"
 if [ "$DAAL_NAIVE" != "0" ]; then
   TAGS="$TAGS,with_naive_outbound,with_purego"

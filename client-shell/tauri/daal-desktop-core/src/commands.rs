@@ -13,7 +13,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::{DesktopError, Result};
-use crate::singbox::{self, Singbox, SingboxConfig};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -336,70 +335,6 @@ pub fn subscription_list(state: &AppState) -> Result<String> {
     state.engine.subscription_list()
 }
 
-
-/// Spawn the sing-box sidecar (if not yet running).
-///
-/// WHAT THIS DELIBERATELY NO LONGER DOES: install a refresh dialer.
-///
-/// Until the Wave 2 repair pass this called
-/// `engine_set_tunnel_socks(127.0.0.1, socks_port, "", "")` on the
-/// sidecar's inlet, and the Tauri setup hook calls start_sidecar
-/// unconditionally at app launch. But the sidecar's config is
-/// `route.final = "direct"` with a direct/block outbound pair, and the
-/// route → outbound translation that was supposed to replace it never
-/// landed (see `connect` below). So the installed "tunnel" dialer sent
-/// every scheduled subscription / revocation / bootstrap fetch out of
-/// the user's real address — and, worse, did so INVISIBLY: the Go core
-/// reports `via_tunnel: true` for anything that goes through a global
-/// dialer, and a non-nil global dialer takes precedence over the
-/// fail-closed check in `refresh.directFallback`, so Wave 1's guard was
-/// not merely absent on desktop, it was suppressed.
-///
-/// Desktop gets tunnelled refresh the same way Android does — through
-/// the engine's own in-process inlet — which `connect` turns on once a
-/// route is actually up. Builds whose driver does not host sing-box
-/// in-process simply stay fail-closed while connected, which is the
-/// correct direction.
-pub fn start_sidecar(state: &AppState) -> Result<()> {
-    let mut guard = state.singbox.write().expect("singbox poisoned");
-    if guard.is_some() {
-        return Ok(());
-    }
-    let bin = singbox::resolve_singbox_binary(&state.state_dir)
-        .ok_or_else(|| DesktopError::Singbox("sing-box binary not found".into()))?;
-    let socks_port = singbox::pick_loopback_port()?;
-    let clash_port = singbox::pick_loopback_port()?;
-    let secret = singbox::random_secret()?;
-    let cfg = SingboxConfig {
-        binary: bin,
-        config_path: state.state_dir.join("singbox.json"),
-        socks_port,
-        clash_port,
-        clash_secret: secret,
-        // Per-spawn credential. Never leaves this process today; if a
-        // caller ever needs the inlet it must take the pair with it,
-        // because an unauthenticated loopback SOCKS on a desktop is an
-        // open proxy for every other program on the machine.
-        socks_user: singbox::random_secret()?,
-        socks_pass: singbox::random_secret()?,
-    };
-    let sb = Singbox::spawn(cfg)?;
-    *guard = Some(sb);
-    Ok(())
-}
-
-pub fn stop_sidecar(state: &AppState) -> Result<()> {
-    // Clear any dialer the engine may still hold. start_sidecar no
-    // longer installs one, but a route that was up when the sidecar
-    // stops did (via set_tunnel_refresh), and pointing a refresh at a
-    // dead listener is worse than not refreshing.
-    let _ = state.engine.set_tunnel_socks("", 0, "", "");
-    let mut guard = state.singbox.write().expect("singbox poisoned");
-    if let Some(sb) = guard.take() {
-        sb.stop()?;
-    }
-    Ok(())
-}
 
 /// Phase 45 Part 4 (desktop convergence): ask the privileged
 /// `daal-tun-helper` for a TUN fd over SCM_RIGHTS and hand it to the
