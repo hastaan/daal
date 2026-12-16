@@ -76,6 +76,11 @@ type ClientOpts struct {
 	// Resolv: a resolv.conf the engine's process sees in place of the
 	// laptop's: which resolver a lookup made ON this machine would ask.
 	Resolv string
+	// SO: a directory holding the SHIPPED desktop engine
+	// (tools/build-engine-desktop.sh: libdaalcore.so, libcronet.so beside
+	// it). The session is then desktop-so.py driving that library
+	// through its C ABI, not wb-client; only op proxy's commands exist.
+	SO string
 }
 
 var clientSeq int
@@ -144,6 +149,16 @@ func StartClient(p Paths, label string, o ClientOpts) (*Client, error) {
 	}
 	if o.Proxy {
 		args = append(args, "--proxy")
+		if o.ProxyPort > 0 {
+			args = append(args, "--proxy-port", strconv.Itoa(o.ProxyPort))
+		}
+	}
+	if o.SO != "" {
+		args = []string{"python3", filepath.Join(p.Rig, "desktop-so.py"), "--so", o.SO, "--state-dir", state,
+			"--pack", o.Pack, "--proof-targets", ProofTargets}
+		if o.Experimental {
+			args = append(args, "--experimental")
+		}
 		if o.ProxyPort > 0 {
 			args = append(args, "--proxy-port", strconv.Itoa(o.ProxyPort))
 		}

@@ -56,6 +56,11 @@ import (
 //	            system proxy is the engine): it must connect and carry —
 //	            an engine that honoured the variables would loop into
 //	            itself.
+//	proxy (so)  with WB_DESKTOP_SO set, a third desktop per family whose
+//	            engine is the SHIPPED libdaalcore.so (and the libcronet.so
+//	            beside it), driven through its C ABI by desktop-so.py:
+//	            proxy on, connect, the three kinds by name, closed after.
+//	            Unset: one skipped check that says so.
 //	proxy-auto  the automatic connect's phones (ops_auto.go) as desktops:
 //	            first, blocked first route, all blocked, fall-over (the
 //	            proxy's address unchanged across the engine's own move);
@@ -152,6 +157,48 @@ func opProxy(rc *RunCtx) {
 		}
 		proxyDesktop(rc, f, resolv)
 		proxyEnvLoop(rc, f)
+		proxyShipped(rc, f)
+	}
+}
+
+// proxyShipped: the same desktop, but the engine is the SHIPPED library
+// (WB_DESKTOP_SO: the directory tools/build-engine-desktop.sh wrote),
+// dlopen()ed and called through its C ABI by desktop-so.py. What only the
+// library can get wrong is here: its exports, and Cronet found beside
+// the library rather than beside an executable.
+func proxyShipped(rc *RunCtx, f Family) {
+	dir := os.Getenv("WB_DESKTOP_SO")
+	if dir == "" {
+		rc.R.Add(f.Name, proxyPhase, "so", Skipped, Skipped, "WB_DESKTOP_SO is not set: the shipped libdaalcore.so was not driven in this world (tools/build-engine-desktop.sh <dir>, then WB_DESKTOP_SO=<dir>)", nil, time.Now())
+		return
+	}
+	d := startDesk(rc, f, "so", ClientOpts{SO: dir})
+	if d == nil {
+		return
+	}
+	defer d.stop()
+	t0 := time.Now()
+	d.closed("closed_before_connect", t0)
+	if !d.connect(time.Now()) {
+		return
+	}
+	if f.Needs == "cronet" {
+		t0 = time.Now()
+		mapped := anyStrings(d.c.Event("set")["cronet_mapped"])
+		want := filepath.Join(dir, "libcronet.so")
+		if w, err := filepath.EvalSymlinks(want); err == nil {
+			want = w
+		}
+		ok := len(mapped) == 1 && mapped[0] == want
+		d.add("cronet_beside_the_library", Pass, got(ok, Pass, Fail), got(ok, "", fmt.Sprintf("mapped %v, want %s", mapped, want)),
+			map[string]any{"mapped": mapped}, t0)
+	}
+	d.fetch("connect.by_name", "connect", BlockedName, SessionBurst, time.Now())
+	d.fetch("socks5.by_name", "socks5", BlockedName, 0, time.Now())
+	d.fetch("absolute.by_name", "absolute", BlockedName, 0, time.Now())
+	t0 = time.Now()
+	if ev := d.ask("disconnect", "down", 20*time.Second, t0); ev != nil {
+		d.closed("closed_after_disconnect", t0)
 	}
 }
 
