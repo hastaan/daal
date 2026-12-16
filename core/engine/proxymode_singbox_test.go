@@ -28,8 +28,8 @@ import (
 // Proxy mode on the REAL embedded sing-box (specs/desktop-proxy-mode-v1.md
 // §6.1 #1-5). The relay is a local HTTP CONNECT proxy (mappingRelay) that
 // knows names nobody else does, the far side local echo / HTTP servers:
-// everything a desktop session does except leave the machine. The rig
-// (test-rigs/worldbox op `proxy`) runs the shipped families end to end.
+// everything a desktop session does except leave the machine. The
+// shipped families end to end are the end-to-end rig's business.
 
 // mappingRelay is an HTTP CONNECT relay. A name in `names` is dialled at
 // the address it maps to — only the relay can resolve it, so a fetch

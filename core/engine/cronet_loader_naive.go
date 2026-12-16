@@ -24,7 +24,8 @@ import (
 // Which name to load depends on the platform (cronetLibraryArg): the
 // soname is right ONLY on Android. Everywhere else the library ships
 // beside the engine module (engineSelfDir: the desktop's libdaalcore.so,
-// the rig's wb-client), which dlopen() does not search by soname — and
+// or an executable the engine is linked into), which dlopen() does not
+// search by soname — and
 // because LoadLibrary is a sync.Once, a failed soname attempt here would
 // be the cached answer for sing-box's own later LoadLibrary(""). So off
 // Android the full path is passed, or "" (cronet-go's own search) when

@@ -68,9 +68,9 @@ func CronetStatus() (attempted bool, ok bool) {
 //     app's resources directory, which is NOT the executable's
 //     (/usr/bin/daal-desktop beside /usr/lib/<product>/resources/), so
 //     cronet-go's own search would miss it and naive would die at
-//     connect. In the rig's wb-client the module IS the executable, and
-//     its directory is where run.sh stages the library: one rule for
-//     both.
+//     connect. When the engine is linked into an executable instead,
+//     the module IS the executable, and the same rule finds a library
+//     staged beside it.
 //   - otherwise "": cronet-go's own search, whose first stop is the
 //     executable's directory (a raw `go test` binary, a !cgo build with
 //     no selfDir). Never the bare soname off Android: dlopen("libcronet.so")

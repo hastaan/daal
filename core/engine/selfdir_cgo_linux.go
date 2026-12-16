@@ -9,8 +9,8 @@ package engine
 #include <stddef.h>
 
 // The path of the module (shared library or executable) this function
-// was linked into: libdaalcore.so on the desktop, the executable in the
-// rig's wb-client. NULL when the loader cannot say.
+// was linked into: libdaalcore.so on the desktop, the executable when
+// the engine is linked into one. NULL when the loader cannot say.
 static const char *daal_self_module_path(void) {
 	Dl_info info;
 	if (dladdr((void *)&daal_self_module_path, &info) == 0 || info.dli_fname == NULL) {
