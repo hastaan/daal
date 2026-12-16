@@ -1,6 +1,10 @@
 package engine
 
-import "sync/atomic"
+import (
+	"os"
+	"path/filepath"
+	"sync/atomic"
+)
 
 // Cronet availability, recorded rather than discarded.
 //
@@ -57,17 +61,38 @@ func CronetStatus() (attempted bool, ok bool) {
 //     app's linker namespace (jniLibs/<abi>/); cronet-go's own search
 //     (executable directory, LD_LIBRARY_PATH, /usr/local/lib, /usr/lib)
 //     never looks there.
-//   - everywhere else: "" — cronet-go's own search, whose first stop is
-//     the executable's directory, where a desktop build ships the
-//     library. dlopen("libcronet.so") does NOT search that directory, so
-//     the soname fails there and the Once caches the failure: the
-//     library sits beside the binary and every naive route dies at
-//     connect with "cannot open shared object file".
+//   - everywhere else: the full path of libcronet.so (libcronet.dll on
+//     Windows) in selfDir — the directory of the module that holds the
+//     engine code (selfdir_*.go) — when that file exists. On a desktop
+//     package the engine library and Cronet ship side by side in the
+//     app's resources directory, which is NOT the executable's
+//     (/usr/bin/daal-desktop beside /usr/lib/<product>/resources/), so
+//     cronet-go's own search would miss it and naive would die at
+//     connect. In the rig's wb-client the module IS the executable, and
+//     its directory is where run.sh stages the library: one rule for
+//     both.
+//   - otherwise "": cronet-go's own search, whose first stop is the
+//     executable's directory (a raw `go test` binary, a !cgo build with
+//     no selfDir). Never the bare soname off Android: dlopen("libcronet.so")
+//     does NOT search the executable's directory, so the soname fails
+//     there and the Once caches the failure — every naive route then
+//     dies at connect with "cannot open shared object file".
 //
 // Lives in this untagged file so the default test build covers it.
-func cronetLibraryArg(goos string) string {
+func cronetLibraryArg(goos, selfDir string) string {
 	if goos == "android" {
 		return "libcronet.so"
 	}
-	return ""
+	if selfDir == "" {
+		return ""
+	}
+	name := "libcronet.so"
+	if goos == "windows" {
+		name = "libcronet.dll"
+	}
+	p := filepath.Join(selfDir, name)
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return p
 }

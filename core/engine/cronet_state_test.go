@@ -20,13 +20,39 @@ import (
 // answer. Found end to end on headless Linux: libcronet.so beside the binary,
 // naive refused with "cannot open shared object file".
 func TestCronetLibraryArg(t *testing.T) {
-	if got := cronetLibraryArg("android"); got != "libcronet.so" {
-		t.Errorf("android: got %q, want the soname (resolved via the app linker namespace)", got)
+	dir := t.TempDir()
+	for _, f := range []string{"libcronet.so", "libcronet.dll"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := t.TempDir()
+	for _, sd := range []string{"", dir, empty} {
+		if got := cronetLibraryArg("android", sd); got != "libcronet.so" {
+			t.Errorf("android, selfDir %q: got %q, want the soname (resolved via the app linker namespace)", sd, got)
+		}
 	}
 	for _, goos := range []string{"linux", "darwin", "windows", "ios"} {
-		if got := cronetLibraryArg(goos); got != "" {
-			t.Errorf("%s: got %q, want \"\" (cronet-go's own search: executable dir first)", goos, got)
+		if got := cronetLibraryArg(goos, ""); got != "" {
+			t.Errorf("%s, no selfDir: got %q, want \"\" (cronet-go's own search: executable dir first)", goos, got)
 		}
+		if got := cronetLibraryArg(goos, empty); got != "" {
+			t.Errorf("%s, no library beside the module: got %q, want \"\"", goos, got)
+		}
+	}
+	if got, want := cronetLibraryArg("linux", dir), filepath.Join(dir, "libcronet.so"); got != want {
+		t.Errorf("linux, library beside the module: got %q, want %q", got, want)
+	}
+	if got, want := cronetLibraryArg("windows", dir), filepath.Join(dir, "libcronet.dll"); got != want {
+		t.Errorf("windows, library beside the module: got %q, want %q", got, want)
+	}
+	// A directory of that name is not a library.
+	odd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(odd, "libcronet.so"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := cronetLibraryArg("linux", odd); got != "" {
+		t.Errorf("a directory named libcronet.so: got %q, want \"\"", got)
 	}
 }
 
@@ -36,8 +62,9 @@ func TestCronetLibraryArg(t *testing.T) {
 // a later edit putting the literal soname back would leave the suite
 // green and break naive off Android only. The source is parsed instead
 // (build tags do not apply to the parser): every cronet LoadLibrary call
-// in this package must pass exactly cronetLibraryArg(runtime.GOOS), and
-// there must be one.
+// in this package must pass exactly
+// cronetLibraryArg(runtime.GOOS, engineSelfDir()), and there must be
+// one.
 func TestLoadCronetUsesCronetLibraryArg(t *testing.T) {
 	const cronetPath = "github.com/sagernet/cronet-go"
 	files, err := filepath.Glob("*.go")
@@ -99,7 +126,7 @@ func TestLoadCronetUsesCronetLibraryArg(t *testing.T) {
 			}
 			calls++
 			if len(call.Args) != 1 || !isCronetLibraryArgOfGOOS(call.Args[0]) {
-				t.Errorf("%s: %s.LoadLibrary must be called with cronetLibraryArg(runtime.GOOS) — "+
+				t.Errorf("%s: %s.LoadLibrary must be called with cronetLibraryArg(runtime.GOOS, engineSelfDir()) — "+
 					"the first call is cached for the process, and a literal soname is unloadable off Android",
 					fset.Position(call.Pos()), local)
 			}
@@ -118,7 +145,7 @@ func TestLoadCronetUsesCronetLibraryArg(t *testing.T) {
 
 func isCronetLibraryArgOfGOOS(e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 {
+	if !ok || len(call.Args) != 2 {
 		return false
 	}
 	if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "cronetLibraryArg" {
@@ -128,6 +155,13 @@ func isCronetLibraryArgOfGOOS(e ast.Expr) bool {
 	if !ok || arg.Sel.Name != "GOOS" {
 		return false
 	}
-	pkg, ok := arg.X.(*ast.Ident)
-	return ok && pkg.Name == "runtime"
+	if pkg, ok := arg.X.(*ast.Ident); !ok || pkg.Name != "runtime" {
+		return false
+	}
+	sd, ok := call.Args[1].(*ast.CallExpr)
+	if !ok || len(sd.Args) != 0 {
+		return false
+	}
+	fn, ok := sd.Fun.(*ast.Ident)
+	return ok && fn.Name == "engineSelfDir"
 }
