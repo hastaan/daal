@@ -235,9 +235,12 @@ func (c *Core) standbyKickLocked(decided func(string)) string {
 		// Being checked right now (a connect, or a hand-over): its own
 		// answer comes first; a fall-over from it takes the note.
 		return say(standbyKickInPass)
-	case engine.CurrentTunFD() >= 0:
+	case engine.CurrentTunFD() >= 0 || engine.ProxyModeOn():
 		// The host holds its TUN with nothing behind it (Android's
-		// "Reconnecting…" after the route was lost).
+		// "Reconnecting…" after the route was lost) — or, on the
+		// desktop, proxy mode is on: the shell keeps it on from its
+		// connect to its disconnect, which is the desktop's "the person
+		// wants a connection".
 		return pass(nil)
 	}
 	return say(standbyKickNone)

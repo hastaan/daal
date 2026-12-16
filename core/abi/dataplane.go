@@ -2,6 +2,7 @@ package abi
 
 import (
 	"errors"
+	"runtime"
 
 	"daal/core/engine"
 )
@@ -57,4 +58,34 @@ func DataPlaneKind() string {
 		return "singbox"
 	}
 	return "none"
+}
+
+// inletOptional: does a route on this OS need no way in set up by the
+// ABI's caller beyond what the host always provides? TRUE on Android
+// and iOS, where the host's VPN service hands the engine a TUN before
+// every connect, and where nothing below changes anything. FALSE on a
+// desktop OS, where the engine has no TUN (proxy mode first,
+// specs/desktop-proxy-mode-v1.md) and a route can carry only once the
+// host turned proxy mode on (engine_set_proxy_mode) or handed it a TUN.
+//
+// A var only so the package's tests can pin it: the ABI suite drives the
+// engine on Linux with no TUN fd, and pins it true
+// (dataplane_testhook_test.go) so its route tests keep testing routes.
+var inletOptional = runtime.GOOS == "android" || runtime.GOOS == "ios"
+
+// ErrNoInlet is returned by SetRoute when this build links a data plane
+// but nothing would let traffic into it: a desktop engine with proxy
+// mode off and no TUN fd. The host turns proxy mode on first
+// (engine_set_proxy_mode). Reported as result=no_inlet.
+var ErrNoInlet = errors.New(
+	"abi: no way in for traffic — this engine has neither proxy mode on nor a TUN, " +
+		"so a route started now would carry nothing (call engine_set_proxy_mode first)")
+
+// canCarry: can a route started now carry an app's traffic? The data
+// plane is linked, AND traffic has a way in: always on Android/iOS (the
+// host's TUN, inletOptional), else proxy mode on or a TUN fd held. It
+// replaces dataPlaneLinked at the refusal sites (SetRoute, ConnectAuto,
+// RouteConnectPrecheck); the stub still answers ErrNoDataPlane first.
+func canCarry() bool {
+	return dataPlaneLinked && (inletOptional || engine.ProxyModeOn() || engine.CurrentTunFD() >= 0)
 }

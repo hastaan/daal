@@ -12,4 +12,9 @@ package abi
 // Deliberately untagged so it applies to both `go test ./...` and
 // `go test -tags singbox ./...` (the latter also pins the driver back
 // to the Stub — see driver_singbox_stub_test.go).
-func init() { dataPlaneLinked = true }
+//
+// inletOptional is pinned true for the same reason: the suite runs on
+// Linux with no TUN fd and no proxy mode, where canCarry would turn
+// every SetRoute and ConnectAuto into no_inlet. Only the canCarry and
+// proxy-mode tests (proxymode_test.go) turn it off around their calls.
+func init() { dataPlaneLinked, inletOptional = true, true }

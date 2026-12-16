@@ -333,6 +333,36 @@ func TestStandbyKey_NothingRunningNeedsTheHostsTUN(t *testing.T) {
 	}
 }
 
+// The desktop's twin of the case above: no TUN ever, but proxy mode on —
+// the shell keeps it on from its connect to its disconnect, which is the
+// desktop's "the person wants a connection". A code then starts the
+// pass exactly as the held TUN does on Android (standby.go).
+func TestStandbyKey_NothingRunningWithProxyModeOnStartsAPass(t *testing.T) {
+	rig := kickRig(t)
+	rig.setAlive(sbAddr)
+	engine.SetCurrentTunFD(-1)
+	engine.ClearProxyInbound()
+	t.Cleanup(engine.ClearProxyInbound)
+	if res := rig.connectAuto(); res.Connected {
+		t.Fatalf("premise: nothing carries: %+v", res)
+	}
+	rig.c.mu.Lock()
+	w := rig.c.standbyKickLocked(nil)
+	rig.c.mu.Unlock()
+	if w == standbyKickPass {
+		t.Fatal("a pass started with neither a TUN nor proxy mode")
+	}
+	if err := engine.SetProxyInbound(23456); err != nil {
+		t.Fatal(err)
+	}
+	if got := standbyKeyCall(t, "p1", sbKeyText); got.Outcome != StandbyKeyAccepted {
+		t.Fatalf("key: %+v", got)
+	}
+	if got := variants(autoTried(rig.c)); len(got) == 0 || got[0] != "r1/a:standby/carried" {
+		t.Fatalf("with proxy mode on the code did not start the pass: tried %v", got)
+	}
+}
+
 // A pass scoped to another file (the person tapped Connect on file B's
 // card) takes only the opened standbys within its scope: the others stay
 // noted for the pass that may try them (review finding engine-A-2).

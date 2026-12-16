@@ -476,6 +476,10 @@ func ConnectAuto() (string, error) {
 		// The build that cannot tunnel: say so, start nothing (see
 		// SetRoute for why this is the only honest answer).
 		res = AutoResult{Verdict: AutoVerdictNoDataPlane}
+	} else if !canCarry() {
+		// A desktop engine the host has not given a way in (canCarry,
+		// dataplane.go): nothing is tried.
+		res = AutoResult{Verdict: AutoVerdictNoInlet}
 	} else {
 		c.mu.Lock()
 		st, cat, running := c.check.snapshot()
