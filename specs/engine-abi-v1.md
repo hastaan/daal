@@ -8,17 +8,19 @@ Surface MAY grow (new functions); existing function signatures and
 semantics MAY NOT change. Per V0.4 / V1.1, ABI stability is a
 contract.
 
-Current surface count: **75 release symbols** (61 verified 2026-11-19
+Current surface count: **76 release symbols** (61 verified 2026-11-19
 with `nm` against a library built from the tree; `engine_network_facts`
 added the same day, `engine_relaypack_refresh`, the five
 `engine_field_probe_*`, `engine_survey_routes` and `engine_standby_key`
 on 2026-11-20, `engine_set_link_resolvers` on 2026-11-22, `engine_set_auto_scope`
 on 2026-11-23 (72 verified with `nm` the same day), the three
 `engine_fieldtest_*` on 2026-12-13 (75 verified with `nm` against a
-`nofieldtest` library the same day) — see
+`nofieldtest` library the same day), `engine_set_proxy_mode` on
+2026-12-16 (76 verified with `nm` against both the stub and the desktop
+engine the same day) — see
 the ABI ledger at the end of this document, which is the authoritative
 count). The source
-tree carries **78** `//export engine_*` declarations; the extra three
+tree carries **79** `//export engine_*` declarations; the extra three
 are `//go:build cshared && soak` and are never present in a release
 build.
 
@@ -1734,6 +1736,7 @@ Added after that pass (append-only, no existing signature changed):
 | `engine_set_auto_scope` | `(const char *route_ids_json) -> int` | arms the route ids of one file for the next `engine_connect_auto` (2 min); `"[]"` disarms; returns how many ids the store holds, -1 when not initialised or the input is not a JSON list of strings; the ids are never stored or logged. Optional for the hosts; see "One file's routes" under "Automatic connect" above and the comment in `core/abi/connect_auto_scope_export.go` |
 | `engine_set_link_resolvers` | `(const char *servers_json) -> int` | the DNS servers of the network under any VPN, a JSON list of `"addr"` / `"addr:port"`, `"[]"` when that network is lost; once the host has spoken its list is final (no fallback to resolv.conf). 1 when the update ladder's DNS reader has a resolver to ask, 0 none, -1 input that is not a JSON list of strings; never stored or logged. Optional for the hosts (`Engine::set_link_resolvers`); comment above its export in `core/abi/link_resolvers_export.go` |
 
+| `engine_set_proxy_mode` | `(const char *req_json, void *out, int out_len) -> int` | the desktop's proxy mode (specs/desktop-proxy-mode-v1.md §2.6): `{"enabled":true,"port":P}` (port 0 or absent = draw one in 20000-32767) or `{"enabled":false}`. Answer via `copyOut`, refusals included: `{"result":"ok\|no_proxy_mode\|busy\|bad_request","capable":bool,"enabled":bool,"listen":"127.0.0.1:P"\|"","port_moved":bool}`. Idempotent: the current state again succeeds even while a route runs; a change while a route runs, a connect holds the engine or a pass is trying is `busy`. `no_proxy_mode` on the stub, on a build without `daal_proxy`, and on android/ios. A port another program holds is redrawn (`port_moved`). A refusal is also kept in `recent_errors` as `result=<code>`. -1 only when the engine is not initialised, -2 for a buffer too small. Takes effect at the next instance start; `engine_clear_route` does not turn it off. Untagged: every build exports it. Optional for the hosts (Android never calls it) |
 The TUN triplet was specified only in
 `development-phases/45-gap-dataplane-and-delivery.md` and never merged
 here; `engine_route_delete` / `engine_publisher_delete` (commit
@@ -1761,7 +1764,8 @@ of 2026-11-19; `engine_connect_auto` made it 61 and
 they were written with). On 2026-11-20 (70, after `engine_standby_key`), on 2026-11-22 (71, after
 `engine_set_link_resolvers`), on 2026-11-23 (72, after `engine_set_auto_scope`) and on
 2026-12-13 (75, after the three `engine_fieldtest_*`; `EXPECTED_ABI` is L9's) the live
-ones were brought up together: `daal` `EXPECTED_ABI`, `specs/frp-track-v1.md`,
+ones were brought up together (on 2026-12-16, 76 after `engine_set_proxy_mode`: `daal`
+`EXPECTED_ABI`, this document and `docs/build-and-release.md` only): `daal` `EXPECTED_ABI`, `specs/frp-track-v1.md`,
 `development-phases/README.md`, `docs/build-and-release.md` and the unreleased
 section of `CHANGELOG.md`:
 

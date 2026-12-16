@@ -78,7 +78,7 @@ cd "$REPO_ROOT"
 
 # --- Engine line constants. These MUST match the source of truth.
 EXPECTED_ENGINE_VERSION="daal-core 0.9.0+v3-share"
-EXPECTED_ABI=75
+EXPECTED_ABI=76
 # The string a field-test engine carries (core/fieldtest.Sentinel,
 # specs/field-test-v1.md §9). A release engine must not.
 FIELD_TEST_SENTINEL="daal-fieldtest-compiled-v1"
@@ -369,6 +369,17 @@ cmd_test() {
         err "$m: a REALITY route no longer connects through the desync split"
         fail=1
       fi
+      # The desktop's proxy mode (specs/desktop-proxy-mode-v1.md): the
+      # `mixed` loopback inbound is linked only under `daal_proxy`, which
+      # the desktop engine has and no run above does. Its tests start the
+      # real sing-box with no TUN and fetch through the proxy.
+      log "go test -tags singbox,daal_proxy ./engine ./desync -run 'Proxy|BoxContext|EveryMinted' ($m)"
+      if go_test_named "$REPO_ROOT/$m" -tags singbox,daal_proxy ./engine ./desync -run 'Proxy|BoxContext|EveryMinted' -count=1; then
+        ok "$m (desktop proxy mode)"
+      else
+        err "$m: the desktop proxy mode tests failed"
+        fail=1
+      fi
     fi
   done
 
@@ -571,25 +582,45 @@ cmd_build() {
   local fail=0
 
   # 1. Engine C-shared library.
+  #
+  # On Linux this is the DESKTOP engine: the real in-process data plane,
+  # run in proxy mode (specs/desktop-proxy-mode-v1.md), built by
+  # tools/build-engine-desktop.sh (one tag list, the Android one plus
+  # daal_proxy) together with the libcronet.so the naive family loads
+  # from beside it. Other OSes still get the stub (no data plane; the
+  # engine refuses to connect and the page says so) until their build
+  # pipeline exists (Windows is P2).
   log "building libdaalcore (engine)"
-  local engine_out
+  local engine_out cronet_out=""
   case "$(uname -s)" in
     Linux*)   engine_out="$BUILD_DIR/libdaalcore.so" ;;
     Darwin*)  engine_out="$BUILD_DIR/libdaalcore.dylib" ;;
     MINGW*|MSYS*|CYGWIN*) engine_out="$BUILD_DIR/libdaalcore.dll" ;;
     *)        engine_out="$BUILD_DIR/libdaalcore.so" ;;
   esac
-  # `nofieldtest` unless DAAL_FIELD_TEST=1 (specs/field-test-v1.md §9):
-  # this engine is copied into the desktop app's resources/.
-  local engine_tags="cshared,nofieldtest"
-  if [[ "${DAAL_FIELD_TEST:-}" == "1" ]]; then
-    engine_tags="cshared"
-    warn "DAAL_FIELD_TEST=1: building the FIELD-TEST engine (test mode compiled in). Never ship it."
+  if [[ "$(uname -s)" == Linux* && "$(cd "$REPO_ROOT/core" && "$GO_BIN" env GOARCH)" == amd64 ]]; then
+    # DAAL_FIELD_TEST=1 is read by the script itself (nofieldtest otherwise).
+    if [[ "${DAAL_FIELD_TEST:-}" == "1" ]]; then
+      warn "DAAL_FIELD_TEST=1: building the FIELD-TEST engine (test mode compiled in). Never ship it."
+    fi
+    if ! bash "$REPO_ROOT/tools/build-engine-desktop.sh" "$BUILD_DIR"; then
+      err "desktop engine build failed (tools/build-engine-desktop.sh)"
+      return 1
+    fi
+    [[ -f "$BUILD_DIR/libcronet.so" ]] && cronet_out="$BUILD_DIR/libcronet.so"
+    ok "engine: $engine_out (desktop engine, proxy mode)${cronet_out:+ + $cronet_out}"
+  else
+    # `nofieldtest` unless DAAL_FIELD_TEST=1 (specs/field-test-v1.md §9).
+    local engine_tags="cshared,nofieldtest"
+    if [[ "${DAAL_FIELD_TEST:-}" == "1" ]]; then
+      engine_tags="cshared"
+      warn "DAAL_FIELD_TEST=1: building the FIELD-TEST engine (test mode compiled in). Never ship it."
+    fi
+    ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" build \
+        -buildmode=c-shared -tags "$engine_tags" \
+        -o "$engine_out" ./cmd/libdaalcore )
+    warn "engine: $engine_out is the STUB (tags $engine_tags): no data plane on this OS yet"
   fi
-  ( cd "$REPO_ROOT/core" && CGO_ENABLED=1 "$GO_BIN" build \
-      -buildmode=c-shared -tags "$engine_tags" \
-      -o "$engine_out" ./cmd/libdaalcore )
-  ok "engine: $engine_out (tags $engine_tags)"
 
   # 2. Publisher CLIs.
   log "building daal-deploy"
@@ -605,6 +636,11 @@ cmd_build() {
     log "building Tauri desktop (this is slow; ~minutes)"
     mkdir -p "$REPO_ROOT/client-shell/tauri/src-tauri/resources"
     cp "$engine_out" "$REPO_ROOT/client-shell/tauri/src-tauri/resources/" || true
+    # Cronet beside the engine: the engine loads it from its own
+    # directory (core/engine cronetLibraryArg), so they ship side by side.
+    if [[ -n "$cronet_out" ]]; then
+      cp "$cronet_out" "$cronet_out.stamp" "$REPO_ROOT/client-shell/tauri/src-tauri/resources/" || true
+    fi
     ( cd "$REPO_ROOT/client-ui" && "$NPM_BIN" install --no-fund --no-audit )
     ( cd "$REPO_ROOT/client-ui" && "$NPM_BIN" run build )
     if ( cd "$REPO_ROOT/client-ui" \
@@ -648,7 +684,7 @@ cmd_package() {
   mkdir -p "$RELEASE_DIR"
 
   # Engine + CLIs.
-  for f in libdaalcore.so libdaalcore.dylib libdaalcore.dll \
+  for f in libdaalcore.so libdaalcore.dylib libdaalcore.dll libcronet.so libcronet.so.stamp \
            daal-deploy daal-gate-eval daal-deploy.exe daal-gate-eval.exe; do
     if [[ -f "$BUILD_DIR/$f" ]]; then
       cp "$BUILD_DIR/$f" "$RELEASE_DIR/"

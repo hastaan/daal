@@ -177,6 +177,24 @@ jobs:
           f="$(nm -D --defined-only "$out/fieldtest.so" | grep -c ' T engine_')"
           if [[ "$r" != "$f" ]]; then echo "::error::the two builds export different calls ($r vs $f)"; exit 1; fi
           echo "both builds: $r engine_* exports; sentinel absent from the release, present in the field test"
+      # The desktop engine (specs/desktop-proxy-mode-v1.md §1): the real
+      # data plane, run in proxy mode, built by the same script `./daal
+      # build` uses. The script stages libcronet.so beside it and checks
+      # the pair, the field-test sentinel, the proxy export and the size
+      # budget. Here: it exports exactly the calls the stub exports.
+      - name: Desktop engine (proxy mode)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/desktop-engine"
+          bash tools/build-engine-desktop.sh "$out"
+          r="$(nm -D --defined-only "$RUNNER_TEMP/ft-flag/release.so" | awk '/ T engine_/{print $3}' | sort)"
+          d="$(nm -D --defined-only "$out/libdaalcore.so" | awk '/ T engine_/{print $3}' | sort)"
+          if [[ "$r" != "$d" ]]; then
+            echo "::error::the desktop engine and the stub export different calls"
+            diff <(echo "$r") <(echo "$d") || true
+            exit 1
+          fi
+          echo "desktop engine: $(echo "$d" | wc -l) engine_* exports, the same as the stub's"
       # The release tools (REL-CLOBBER) and the landing page's download
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate

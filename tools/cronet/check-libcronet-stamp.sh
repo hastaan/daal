@@ -8,6 +8,18 @@
 #                                                            library that does not verify)
 #   check-libcronet-stamp.sh --want <abi>                    print the pinned lib version
 #   check-libcronet-stamp.sh --id-prefix <abi>               print "<module>@<version>"
+#   check-libcronet-stamp.sh --desktop-pair <libdaalcore.so> <libcronet.so> <goos_goarch>
+#                                                            verify a DESKTOP pair
+#                                                            (tools/build-engine-desktop.sh)
+#
+# DESKTOP. The desktop does not relink: it ships the libcronet.so that is
+# inside the Go module github.com/sagernet/cronet-go/lib/<goos_goarch>, as
+# shipped, so there is no embedded daal-cronet-lib-id. There the proof is
+# the version plus the sha256: the engine's Go build info names the lib
+# module version it was compiled against, the stamp
+# (module= version= so_sha256= source=gomodcache) must name the same, its
+# so_sha256 must be the file's, and — when the module is in the cache —
+# the cache's copy must be the same bytes.
 #
 # <abi> is an Android ABI directory name (arm64-v8a | armeabi-v7a |
 # x86_64 | x86) or the short form build-libcronet-android.sh takes
@@ -268,7 +280,59 @@ engine_lib_version() { # <libdaalcore.so> <abi>
     | head -n 1 | sed 's/.*[^0-9A-Za-z.+-]\(v[0-9A-Za-z.+-]*\)$/\1/'
 }
 
+# desktop_engine_lib_version <libdaalcore.so> <module>: the version of
+# <module> in the engine's Go build info, or nothing.
+desktop_engine_lib_version() {
+  { grep -a -o "dep.$2.v[0-9A-Za-z.+-]*" "$1" || true; } \
+    | head -n 1 | sed 's/.*[^0-9A-Za-z.+-]\(v[0-9A-Za-z.+-]*\)$/\1/'
+}
+
 case "${1:-}" in
+  --desktop-pair)
+    engine="${2:?path to libdaalcore.so}"
+    so="${3:?path to libcronet.so}"
+    plat="${4:?goos_goarch, e.g. linux_amd64}"
+    mod="github.com/sagernet/cronet-go/lib/$plat"
+    if [ ! -f "$engine" ]; then say "$engine does not exist."; exit 1; fi
+    ever="$(desktop_engine_lib_version "$engine" "$mod")"
+    if [ -z "$ever" ]; then
+      if [ -f "$so" ]; then
+        say "note: $engine was built without the naive outbound; $so beside it is never loaded."
+      fi
+      exit 0
+    fi
+    if [ ! -f "$so" ]; then
+      say "$engine has the naive outbound ($mod $ever), and there is no $so beside it:"
+      say "  every naive route would fail at connect."
+      exit 1
+    fi
+    stamp="$so.stamp"
+    if [ ! -f "$stamp" ]; then say "$so has no stamp ($stamp)."; exit 1; fi
+    if [ "$(stamp_field "$stamp" module)" != "$mod" ] || [ "$(stamp_field "$stamp" version)" != "$ever" ]; then
+      say "$so is stamped $(stamp_field "$stamp" module)@$(stamp_field "$stamp" version),"
+      say "  but $engine was built against $mod@$ever."
+      say "  The Go wrapper and this library do not share a C ABI."
+      exit 1
+    fi
+    k="$(sha256_of "$so")"
+    if [ "$(stamp_field "$stamp" so_sha256)" != "$k" ]; then
+      say "$so is not the file its stamp was written for (so_sha256 $(stamp_field "$stamp" so_sha256), file $k)."
+      exit 1
+    fi
+    cache="$(gomodcache)"
+    base="$(basename "$so")"
+    if [ -n "$cache" ] && [ -f "$cache/$mod@$ever/$base" ]; then
+      if [ "$(sha256_of "$cache/$mod@$ever/$base")" != "$k" ]; then
+        say "$so is not the $base of $mod@$ever in the module cache:"
+        say "    cache $(sha256_of "$cache/$mod@$ever/$base")"
+        say "    file  $k"
+        say "  Run 'cd core && go mod verify'."
+        exit 1
+      fi
+    else
+      say "note: $mod@$ever is not in the Go module cache; the bytes were not compared with it."
+    fi
+    ;;
   --want)
     want_version "${2:?abi}"
     ;;

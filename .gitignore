@@ -82,6 +82,9 @@ tools/vendor/
 # never existed in this repo (`git log --all -- client-desktop` is empty),
 # so the rule matched nothing and the 16 MB engine ended up tracked.
 client-shell/tauri/src-tauri/resources/libdaalcore.*
+# Cronet for the naive family, staged beside the engine by ./daal build
+# (tools/build-engine-desktop.sh), untracked for the same reasons.
+client-shell/tauri/src-tauri/resources/libcronet.*
 
 # FRP-7 pilot artefacts: filled evidence templates, signed consent
 # forms, and any private aggregate roll-ups. Templates committed;
