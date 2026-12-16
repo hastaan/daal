@@ -98,7 +98,7 @@ ALLOW_BUNDLE_RS_WARN="${DAAL_ALLOW_BUNDLE_RS_WARN:-0}"
 ALLOW_PARTIAL_BUILD="${DAAL_ALLOW_PARTIAL_BUILD:-0}"
 RELEASE_STRICT="${DAAL_RELEASE_STRICT:-0}"
 TEST_SOAK="${DAAL_TEST_SOAK:-0}"
-export GOCACHE="${GOCACHE:-/tmp/daal-go-build}"
+export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/daal-go-build}"
 mkdir -p "$GOCACHE"
 if [[ -x "$CARGO_BIN" ]]; then
   export PATH="$(dirname "$CARGO_BIN"):$PATH"

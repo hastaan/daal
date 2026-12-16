@@ -41,7 +41,7 @@ ART="${WB_ARTIFACTS:-$REPO/dist-release/relay-v1.7.1}"
 # The tag set tools/build-engine-android.sh ships (minus cshared): naive is
 # part of the phone's engine, so it is part of the lab's.
 ENGINE_TAGS="singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego"
-export GOCACHE="${GOCACHE:-/tmp/daal-go-build}"
+export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/daal-go-build}"
 # WB_GO_MOD: the module mode of every build here. The default (-mod=mod)
 # is what the rig always used; -mod=readonly builds without touching any
 # go.mod / go.sum (what a shared working tree wants).
