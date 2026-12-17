@@ -158,7 +158,7 @@ if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then COMMIT="$COMMIT-dirty";
 check_version_and_tree() {
   local v tv cv
   v="$(tr -d '[:space:]' < "$ROOT/VERSION")"
-  tv="$(sed -n 's/^    "version": "\(.*\)",$/\1/p' "$SRC_TAURI/tauri.conf.json" | head -n1)"
+  tv="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$SRC_TAURI/tauri.conf.json")"
   cv="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC_TAURI/Cargo.toml" | head -n1)"
   [[ "$v" == "$tv" ]] || die "VERSION ($v) and tauri.conf.json ($tv) differ"
   [[ "$v" == "$cv" ]] || die "VERSION ($v) and src-tauri/Cargo.toml ($cv) differ"
