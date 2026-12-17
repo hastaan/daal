@@ -57,7 +57,7 @@ The mark exists in two background flavours. Pick by surface:
 | iOS app icon (Springboard) | **bg** (white opaque) | Apple rejects transparency. Springboard masks corners itself. |
 | Android launcher icon — legacy (Android ≤7) | **bg** | Same reason as desktop. |
 | Android launcher icon — adaptive foreground (Android 8+) | **nobg** (transparent) | Background is a separate layer (solid `#033E51`). |
-| System tray / menubar | **nobg** | Sits on the OS bar; transparency is required. |
+| System tray / menubar | eagle on a rounded **tile**: teal (on) / grey (off), `tools/gen-tray-icons.py` | The bare mark is mid-tone and faint on both dark bars and Windows 11's light one (desktop packaging spec D19). |
 | In-app sidebar / Welcome screen / hero | **nobg** (or SVG) | Sits on the app's teal canvas. |
 | Web favicon | as-supplied | Browsers handle both. |
 

@@ -297,7 +297,7 @@
   "settings.panic_wipe.erasing": "در حال پاک کردن…",
   "settings.panic_wipe.failed": "دال از پاک شدن مطمئن نشد.",
   "settings.panic_wipe.failed_next": "برای اطمینان، دال را از تنظیمات گوشی حذف کنید.",
-  "settings.panic_wipe.failed_next_desktop": "برای اطمینان، دال و داده‌هایش را حذف کنید.",
+  "settings.panic_wipe.failed_next_desktop": "از دال خارج شوید و دوباره بازش کنید تا پاک شدن تمام شود.",
   "settings.failed": "تغییر نکرد.",
   "settings.advanced.title": "پیشرفته",
   "settings.dev.title": "ابزارهای توسعه‌دهنده",

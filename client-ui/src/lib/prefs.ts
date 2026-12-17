@@ -34,6 +34,14 @@ export const Prefs = {
         if (v != null) localStorage.removeItem(NS + 'onboarding.first_section');
         return v === 'publisher' ? 'publisher' : null;
     },
+    /** Panic wipe (lib/localTraces.ts): forget the answer to "Who is
+     *  this for?" and the Publisher tab it turned on. A computer that
+     *  shows a Publisher tab after an erase says it ran relays. */
+    forgetLane(): void {
+        for (const k of ['onboarding.lane', 'onboarding.first_section', 'publisher.enabled']) {
+            try { localStorage.removeItem(NS + k); } catch { /* storage unavailable */ }
+        }
+    },
     publisherEnabled(): boolean {
         return localStorage.getItem(NS + 'publisher.enabled') === '1';
     },

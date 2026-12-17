@@ -149,10 +149,40 @@ pub fn remove_state_dir(state_dir: &Path) -> io::Result<()> {
     if !state_dir_is_ours(state_dir) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "not a daal state directory"));
     }
-    match fs::remove_dir_all(state_dir) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+    with_retries(|| fs::remove_dir_all(state_dir), REMOVE_RETRY_WAITS, std::thread::sleep)
+}
+
+/// Windows: waits before each new try at removing the state. A file
+/// another program has open for a moment (an antivirus scan of a file
+/// the engine just wrote, the search indexer) makes a delete fail there;
+/// it is let go of within a second or so. Elsewhere an open file never
+/// stops a delete, so one try is all.
+#[cfg(windows)]
+const REMOVE_RETRY_WAITS: &[std::time::Duration] = &[
+    std::time::Duration::from_millis(100),
+    std::time::Duration::from_millis(250),
+    std::time::Duration::from_millis(500),
+    std::time::Duration::from_millis(1000),
+];
+#[cfg(not(windows))]
+const REMOVE_RETRY_WAITS: &[std::time::Duration] = &[];
+
+/// `remove` until it works or the waits run out; gone already is done.
+fn with_retries(
+    mut remove: impl FnMut() -> io::Result<()>,
+    waits: &[std::time::Duration],
+    mut sleep: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    let mut waits = waits.iter();
+    loop {
+        match remove() {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => match waits.next() {
+                Some(w) => sleep(*w),
+                None => return Err(e),
+            },
+        }
     }
 }
 
@@ -222,17 +252,24 @@ impl Outcome {
 ///    its teardown, so nothing calls into the engine while it is wiped;
 /// 3. `forget_secrets` — the shell's keys, custody blobs, staging and
 ///    journals (best effort, as before);
-/// 4. `engine_wipe` — the engine shuts down and removes the state;
+/// 4. `release_files` — the shell lets go of every file it keeps open
+///    under the state directory (the operator database and its -wal /
+///    -shm). Windows refuses to delete an open file, so with the
+///    database still open the directory stayed and the person was told
+///    the erase was not confirmed (Windows VM, 2026-12-17). After
+///    `forget_secrets`, which still reads the database;
+/// 5. `engine_wipe` — the engine shuts down and removes the state;
 ///    the marker is written again after it (the shell's own steps are
 ///    not over);
-/// 5. the state directory and its earlier copies removed by the shell;
-/// 6. only if the state is gone: the marker removed, then `restart`.
+/// 6. the state directory and its earlier copies removed by the shell;
+/// 7. only if the state is gone: the marker removed, then `restart`.
 ///
 /// Every step runs whatever the one before it answered.
 pub fn run(
     state_dir: &Path,
     stop_vpn: impl FnOnce(),
     forget_secrets: impl FnOnce(),
+    release_files: impl FnOnce(),
     engine_wipe: impl FnOnce() -> Result<(), String>,
     restart: impl FnOnce(),
 ) -> Outcome {
@@ -249,6 +286,7 @@ pub fn run(
     }
     stop_vpn();
     forget_secrets();
+    release_files();
     let engine_ok = match engine_wipe() {
         Ok(()) => true,
         Err(e) => {
@@ -362,6 +400,10 @@ mod tests {
                 steps.borrow_mut().push("forget".into());
             },
             || {
+                assert!(d.exists(), "files are let go of before anything removes the state");
+                steps.borrow_mut().push("release".into());
+            },
+            || {
                 steps.borrow_mut().push("engine".into());
                 fs::remove_dir_all(&d).map_err(|e| e.to_string())
             },
@@ -371,7 +413,7 @@ mod tests {
                 steps.borrow_mut().push("restart".into());
             },
         );
-        assert_eq!(*steps.borrow(), ["stop_vpn", "forget", "engine", "restart"]);
+        assert_eq!(*steps.borrow(), ["stop_vpn", "forget", "release", "engine", "restart"]);
         assert_eq!(out, Outcome { state_gone: true, engine_ok: true, marked: true, restarted: true });
         assert!(out.result().is_ok());
         assert!(!is_pending(&d));
@@ -405,6 +447,7 @@ mod tests {
         }
         let out = run(
             &d,
+            || {},
             || {},
             || {},
             || {
@@ -451,7 +494,7 @@ mod tests {
         let other = t.path().join("daalnotes");
         fs::create_dir_all(&other).unwrap();
         assert_eq!(superseded_siblings(&d), vec![old.clone()]);
-        let out = run(&d, || {}, || {}, || Ok(()), || {});
+        let out = run(&d, || {}, || {}, || {}, || Ok(()), || {});
         assert!(out.state_gone);
         assert!(!old.exists(), "the earlier copy outlived the wipe");
         assert!(other.exists(), "a directory that is not a copy of the state was touched");
@@ -469,7 +512,7 @@ mod tests {
     fn an_engine_that_cannot_wipe_still_ends_wiped() {
         let t = tempfile::tempdir().unwrap();
         let d = state(&t);
-        let out = run(&d, || {}, || {}, || Err("engine_unavailable: not started".into()), || {});
+        let out = run(&d, || {}, || {}, || {}, || Err("engine_unavailable: not started".into()), || {});
         assert!(out.state_gone && !out.engine_ok && out.restarted);
         assert!(out.result().is_ok());
         assert!(!d.exists());
@@ -488,7 +531,7 @@ mod tests {
         let d = t.path().join("notours");
         fs::create_dir_all(&d).unwrap();
         let mut restarted = false;
-        let out = run(&d, || {}, || {}, || Err("refused".into()), || restarted = true);
+        let out = run(&d, || {}, || {}, || {}, || Err("refused".into()), || restarted = true);
         assert!(!out.state_gone && !out.restarted && !restarted);
         assert!(out.result().is_err());
         assert!(is_pending(&d), "the next start must finish it");
@@ -515,6 +558,55 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         assert_eq!(finish_pending(&d, || panic!("nothing is pending")), AtStart::Nothing);
         assert!(d.exists());
+    }
+
+    /// Windows: a delete that fails while another program has a file
+    /// open is tried again after each wait, and stops at the last one.
+    #[test]
+    fn removing_the_state_is_tried_again_after_each_wait() {
+        use std::time::Duration;
+        let waits = [Duration::from_millis(1), Duration::from_millis(2), Duration::from_millis(3)];
+        let busy = || io::Error::new(io::ErrorKind::PermissionDenied, "in use");
+        // Fails twice, then works.
+        let (mut tries, mut slept) = (0, Vec::new());
+        let r = with_retries(
+            || {
+                tries += 1;
+                if tries < 3 { Err(busy()) } else { Ok(()) }
+            },
+            &waits,
+            |d| slept.push(d),
+        );
+        assert!(r.is_ok());
+        assert_eq!(tries, 3);
+        assert_eq!(slept, waits[..2]);
+        // Never works: one try per wait plus the first, then the error.
+        let (mut tries, mut slept) = (0, 0);
+        let r = with_retries(
+            || {
+                tries += 1;
+                Err(busy())
+            },
+            &waits,
+            |_| slept += 1,
+        );
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!((tries, slept), (4, 3));
+        // Gone already: done, no wait.
+        let r = with_retries(|| Err(io::Error::from(io::ErrorKind::NotFound)), &waits, |_| panic!("no wait"));
+        assert!(r.is_ok());
+        // No waits (Linux): one try.
+        let mut tries = 0;
+        let r = with_retries(
+            || {
+                tries += 1;
+                Err(busy())
+            },
+            &[],
+            |_| panic!("no wait"),
+        );
+        assert!(r.is_err());
+        assert_eq!(tries, 1);
     }
 
     #[test]

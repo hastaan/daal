@@ -297,7 +297,7 @@
   "settings.panic_wipe.erasing": "Erasing…",
   "settings.panic_wipe.failed": "Daal could not confirm the erase.",
   "settings.panic_wipe.failed_next": "To be sure, uninstall Daal in the phone's settings.",
-  "settings.panic_wipe.failed_next_desktop": "To be sure, uninstall Daal and delete its data.",
+  "settings.panic_wipe.failed_next_desktop": "Quit Daal and open it again to finish.",
   "settings.failed": "Could not change this.",
   "settings.advanced.title": "Advanced",
   "settings.dev.title": "Developer tools",

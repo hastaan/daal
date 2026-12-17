@@ -32,6 +32,8 @@ mod jni_class;
 mod shell;
 #[cfg(desktop)]
 mod tray;
+#[cfg(windows)]
+mod win_ui;
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -847,12 +849,14 @@ fn throughput_snapshot(state: State<'_, AppState>) -> Result<String, String> {
 ///      `<state>/keyblobs/` on Android), every custody blob, the
 ///      in-memory DWK, the staging dir (outside state_dir on desktop),
 ///      the setup journals. An audit event is appended first.
-///   3. `engine.panic_wipe()`: the engine shuts down and removes
+///   3. The files the shell keeps open under `state_dir` let go of
+///      (`release_state_files`): Windows cannot delete an open file.
+///   4. `engine.panic_wipe()`: the engine shuts down and removes
 ///      `state_dir` (wizard.db, custody/, keyblobs/, engine routestore,
 ///      vault, logs).
-///   4. `state_dir` removed by the shell as well: an engine that was not
+///   5. `state_dir` removed by the shell as well: an engine that was not
 ///      running cannot wipe it.
-///   5. Only once the state is gone: the marker cleared, then a fresh
+///   6. Only once the state is gone: the marker cleared, then a fresh
 ///      start in place (`restart_after_wipe`: an empty operator database,
 ///      a fresh engine) so the app lands on its first screen rather than
 ///      "Daal did not start" (WIPE-AFTER-CARD).
@@ -887,6 +891,7 @@ fn panic_wipe_blocking(app: &tauri::AppHandle) -> Result<(), String> {
                 forget_secrets_without_db(&state_dir);
             }
         },
+        || release_state_files(wstate.as_ref().map(|w| &w.0)),
         || cmd::panic_wipe(&state).map_err(|e| e.to_string()),
         || restart_after_wipe(&state_dir, wstate.as_ref().map(|w| &w.0)),
     );
@@ -949,6 +954,29 @@ fn forget_wizard_secrets(ctx: &wcmd::WizardCtx) {
     let _ = std::fs::remove_dir_all(&ctx.journal_dir);
 }
 
+/// Step 3 of a wipe: every file the shell keeps open under the state
+/// directory is let go of, or Windows refuses to delete the directory
+/// (Windows VM, 2026-12-17: "Daal could not confirm the erase").
+///
+/// - the operator database (wizard.db, -wal, -shm): moved to an empty
+///   in-memory database until `restart_after_wipe` reopens the file;
+/// - `sysproxy.lock`: already let go of in step 1 (`restore_for_wipe`).
+///
+/// Nothing else stays open there: the engine closes its own store in
+/// its wipe, the shell prefs, the connect wish and the markers are
+/// written and closed at once, custody blobs and keys are read on
+/// demand, the instance lock sits beside the state directory, and the
+/// control channel is a named pipe on Windows (a socket under the
+/// runtime directory on Linux, where an open file never stops a
+/// delete).
+fn release_state_files(wizard: Option<&wcmd::WizardCtx>) {
+    if let Some(ctx) = wizard {
+        if let Err(e) = ctx.db.release_for_wipe() {
+            log::warn!("panic_wipe: the operator database was not let go of: {}", cmdlog::scrub(&e.to_string()));
+        }
+    }
+}
+
 /// Step 2 when the operator database was never opened (it failed at
 /// start), and the first half of finishing a wipe at start: what can be
 /// reached without the running wizard. The database file, if any, is
@@ -972,7 +1000,7 @@ fn forget_secrets_without_db(state_dir: &Path) {
     }
 }
 
-/// Step 5 of a wipe, once the state is gone: the operator database
+/// Step 6 of a wipe, once the state is gone: the operator database
 /// reopened empty in place (its old handle read the deleted file) and a
 /// fresh engine started on the same directory through the same path as
 /// every start (`ensure_engine`).
@@ -1013,7 +1041,25 @@ static WIPE_AT_START: std::sync::OnceLock<daal_desktop_core::wipe::AtStart> = st
 /// A panic wipe that was cut off (the app was killed in the middle):
 /// finished before the engine is loaded or the operator database opened.
 fn finish_interrupted_wipe(state_dir: &Path) {
+    // Desktop: the system proxy's owner was made first thing at this
+    // start and holds `sysproxy.lock` inside the state directory. On
+    // Windows that open file kept the directory from being removed, so a
+    // cut-off wipe was never finished by a restart. Its part of a wipe
+    // runs as in a whole one (proxy back, marker and login entry gone,
+    // lock let go of), and the lock is taken again afterwards.
+    #[cfg(desktop)]
+    let owner = daal_desktop_core::wipe::is_pending(state_dir)
+        .then(daal_desktop_core::sysproxy::installed)
+        .flatten();
+    #[cfg(desktop)]
+    if let Some(o) = &owner {
+        let _ = o.restore_for_wipe();
+    }
     let at = daal_desktop_core::wipe::finish_pending(state_dir, || forget_secrets_without_db(state_dir));
+    #[cfg(desktop)]
+    if let Some(o) = &owner {
+        o.after_wipe();
+    }
     #[cfg(target_os = "android")]
     if at == daal_desktop_core::wipe::AtStart::Finished {
         // As after any wipe: this is still the state home.

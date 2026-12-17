@@ -38,7 +38,8 @@ pub enum Key {
     Quit,
     /// "Daal"
     AppName,
-    /// "Daal is still running." — the first Close that hides (D17).
+    /// "Daal is still running. Its icon is by the clock." — the first
+    /// Close that hides (D17).
     StillRunning,
 }
 

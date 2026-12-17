@@ -13,12 +13,18 @@
 //! first, in the crate's order, and the tray is built only when one
 //! loads; `catch_unwind` stays as a backstop. An AppIndicator gets no
 //! click events (any click opens the menu), so Open is the way in.
+//!
+//! Direction: on Windows the menu is laid out right to left in Persian
+//! (`win_ui::menu_right_to_left`; Tauri and muda have no setting for it).
+//! On Linux the panel (GNOME Shell's AppIndicator extension, KDE's
+//! system tray) draws the menu from a D-Bus description that carries no
+//! direction, in the desktop's own language: nothing the app can set.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use daal_desktop_core::shell_prefs::Locale;
-use daal_desktop_core::shell_tray::{tray_model, Icon, Toggle, TrayModel};
+use daal_desktop_core::shell_tray::{self, tray_model, Icon, Toggle, TrayModel};
 use daal_desktop_core::sysproxy::EngineView;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -37,6 +43,7 @@ pub fn tray_ok() -> bool {
 
 struct Items {
     tray: TrayIcon,
+    menu: Menu<tauri::Wry>,
     status: MenuItem<tauri::Wry>,
     toggle: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
@@ -51,11 +58,49 @@ static SHOWN: Mutex<Option<(EngineView, Locale)>> = Mutex::new(None);
 /// The toggle's current meaning, for a click.
 static TOGGLE: Mutex<Toggle> = Mutex::new(Toggle::Connect);
 
-const ICON_ON: &[u8] = include_bytes!("../icons/tray-on.png");
-const ICON_OFF: &[u8] = include_bytes!("../icons/tray-off.png");
+/// The tray icons at every drawn size (`tools/gen-tray-icons.py`, D19):
+/// the teal tile while a route carries, a grey tile otherwise.
+const ICONS: [(u32, &[u8], &[u8]); 5] = [
+    (16, include_bytes!("../icons/tray-on-16.png"), include_bytes!("../icons/tray-off-16.png")),
+    (20, include_bytes!("../icons/tray-on-20.png"), include_bytes!("../icons/tray-off-20.png")),
+    (24, include_bytes!("../icons/tray-on-24.png"), include_bytes!("../icons/tray-off-24.png")),
+    (32, include_bytes!("../icons/tray-on-32.png"), include_bytes!("../icons/tray-off-32.png")),
+    (48, include_bytes!("../icons/tray-on-48.png"), include_bytes!("../icons/tray-off-48.png")),
+];
+
+/// The size this desktop's tray wants: Windows says (the small-icon
+/// width, which follows the display scale); Linux panels scale a 32 px
+/// image to their height (M1.2).
+fn icon_px() -> u32 {
+    #[cfg(windows)]
+    {
+        shell_tray::icon_size_for(crate::win_ui::small_icon_px())
+    }
+    #[cfg(not(windows))]
+    {
+        shell_tray::LINUX_ICON_SIZE
+    }
+}
 
 fn icon(i: Icon) -> Option<tauri::image::Image<'static>> {
-    tauri::image::Image::from_bytes(if i == Icon::On { ICON_ON } else { ICON_OFF }).ok()
+    let px = icon_px();
+    let (_, on, off) = ICONS.iter().find(|(s, _, _)| *s == px).unwrap_or(&ICONS[0]);
+    tauri::image::Image::from_bytes(if i == Icon::On { on } else { off }).ok()
+}
+
+/// Windows: the menu right to left in Persian (the VM showed it left
+/// aligned). Linux: the panel draws the menu from its own language.
+fn lay_out(menu: &Menu<tauri::Wry>, locale: Locale) {
+    #[cfg(windows)]
+    {
+        use tauri::menu::ContextMenu;
+        match menu.hpopupmenu() {
+            Ok(h) => crate::win_ui::menu_right_to_left(h, locale == Locale::Fa),
+            Err(e) => log::warn!("tray: menu direction not set: {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (menu, locale);
 }
 
 /// Linux: can an AppIndicator library be loaded? The same two names, in
@@ -129,9 +174,10 @@ fn build_inner(app: &AppHandle, view: EngineView, locale: Locale) -> tauri::Resu
         b = b.icon(i);
     }
     let tray = b.build(app)?;
+    lay_out(&menu, locale);
     *TOGGLE.lock().unwrap_or_else(|p| p.into_inner()) = m.toggle;
     *SHOWN.lock().unwrap_or_else(|p| p.into_inner()) = Some((view, locale));
-    let _ = ITEMS.set(Items { tray, status, toggle, open, quit });
+    let _ = ITEMS.set(Items { tray, menu, status, toggle, open, quit });
     Ok(())
 }
 
@@ -178,6 +224,9 @@ pub fn refresh(view: EngineView, locale: Locale) -> bool {
         let m = tray_model(view, locale);
         *TOGGLE.lock().unwrap_or_else(|p| p.into_inner()) = m.toggle;
         apply(items, &m);
+        if before.map(|(_, l)| l) != Some(locale) {
+            lay_out(&items.menu, locale);
+        }
     }
     before.map(|(v, _)| v) != Some(view)
 }

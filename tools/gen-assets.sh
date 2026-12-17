@@ -170,10 +170,11 @@ else
     cp -f "$TAURI_ICONS/icon.png" "$TAURI_ICONS/icon.icns"
 fi
 
-# Desktop tray icons (these keep transparency — the system tray bg is
-# themed by the OS so we must NOT bake white in here).
-det_png "$EAGLE_T" -resize 32x32 "$TAURI_ICONS/tray-on.png"
-det_png "$EAGLE_T" -resize 32x32 -modulate 100,0,100 "$TAURI_ICONS/tray-off.png"
+# Desktop tray icons (desktop packaging spec D19): the eagle on the teal
+# tile for "on", on a grey tile for "off", at 16/20/24/32/48 px, readable
+# on light and dark bars. Drawn by their own script (Pillow), which also
+# writes a preview sheet on request.
+python3 "$ROOT/tools/gen-tray-icons.py"
 
 # ---------- Android (Tauri scaffold) ----------
 ANDROID_RES="$ROOT/client-shell/tauri/src-tauri/gen/android/app/src/main/res"

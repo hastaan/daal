@@ -184,6 +184,7 @@ fn a_wipe_survives_late_teardown_calls_and_lands_on_a_fresh_engine() {
         &dir,
         || order.borrow_mut().push("stop_vpn"),
         || order.borrow_mut().push("forget"),
+        || order.borrow_mut().push("release"),
         || {
             let r = engine.panic_wipe().map_err(|e| e.to_string());
             // The shell still has steps (earlier copies beside the
@@ -197,7 +198,7 @@ fn a_wipe_survives_late_teardown_calls_and_lands_on_a_fresh_engine() {
             assert_eq!(boot_code(&r), 0, "the restart starts a fresh engine");
         },
     );
-    assert_eq!(*order.borrow(), ["stop_vpn", "forget"]);
+    assert_eq!(*order.borrow(), ["stop_vpn", "forget", "release"]);
     assert!(out.state_gone && out.engine_ok && out.restarted, "{out:?}");
     assert!(engine.is_ready(), "ready after the wipe: no 'Daal did not start'");
     assert!(engine.unavailable_reason().is_none());

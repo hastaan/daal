@@ -17,14 +17,23 @@
 // setup must be asked again) and the id of a store reset already read
 // (lib/storeNotice.ts).
 //
+// The answer to "Who is this for?" goes too, with the Publisher tab it
+// turned on (lib/prefs.ts forgetLane): like the check words above, a
+// Publisher tab after an erase says this device ran relays. The app
+// still lands on Home after an erase (WIPE-AFTER-CARD), so the first-run
+// screens are not shown again; a helper turns the Publisher tab back on
+// in Settings.
+//
 // Language, theme and the other display preferences (lib/prefs.ts) say
-// nothing about routes and are left alone.
+// nothing about routes and are left alone (decided with WIPE-AFTER-CARD,
+// docs/backlog-post-45.md: "language and theme are kept").
 import { forgetNudges } from './alwaysOnNudge';
 import { forgetPinnedRoute, setPinnedRoute } from './autoConnect';
 import { clearCheckWordsSeen } from './checkWordsSeen';
 import { clearAllDisguiseMaybeSent } from './disguiseMaybeSent';
 import { clearImportOrigins, forgetImportOrigin } from './importOrigin';
 import { forgetStoreResetNotice } from './storeNotice';
+import { Prefs } from './prefs';
 
 /** Panic wipe. Called BEFORE the engine is asked: if that call fails, or
  *  the app is killed half-way, this side is already clean. */
@@ -35,6 +44,7 @@ export function clearLocalTraces(): void {
     clearAllDisguiseMaybeSent();
     forgetNudges();
     forgetStoreResetNotice();
+    Prefs.forgetLane();
 }
 
 /** How long the page waits after its clear before it tells the shell

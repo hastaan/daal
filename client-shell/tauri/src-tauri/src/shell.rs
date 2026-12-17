@@ -211,13 +211,58 @@ fn ensure_window(app: &AppHandle, how: Build) -> Result<tauri::WebviewWindow, St
         .find(|w| w.label == "main")
         .cloned()
         .ok_or("no main window in the config")?;
-    let b = tauri::WebviewWindowBuilder::from_config(app, &cfg).map_err(|e| e.to_string())?;
-    let b = if how == Build::Hidden { b.visible(false) } else { b };
-    let w = b.build().map_err(|e| e.to_string())?;
-    if how == Build::Minimized {
-        let _ = w.minimize();
+    // Built hidden, fitted to its screen, then shown: a window taller
+    // than the screen opened with its bottom under the taskbar.
+    let w = tauri::WebviewWindowBuilder::from_config(app, &cfg)
+        .map_err(|e| e.to_string())?
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    fit_to_screen(&w, (cfg.width, cfg.height), (cfg.min_width, cfg.min_height));
+    match how {
+        Build::Hidden => {}
+        Build::Shown => {
+            let _ = w.show();
+        }
+        Build::Minimized => {
+            let _ = w.show();
+            let _ = w.minimize();
+        }
     }
     Ok(w)
+}
+
+/// Cuts the first window to its screen's work area (`ui_life::fit_window`);
+/// leaves it alone when it fits or the screen is not known.
+fn fit_to_screen(w: &tauri::WebviewWindow, size: (f64, f64), min: (Option<f64>, Option<f64>)) {
+    let Some(m) = w.current_monitor().ok().flatten().or_else(|| w.primary_monitor().ok().flatten()) else {
+        return;
+    };
+    let scale = m.scale_factor();
+    let px = |logical: f64| (logical * scale).round().max(0.0) as u32;
+    let (inner, outer) = match (w.inner_size(), w.outer_size()) {
+        (Ok(i), Ok(o)) => (i, o),
+        _ => return,
+    };
+    let frame = (
+        outer.width.saturating_sub(inner.width).max(px(ui_life::FRAME_AT_LEAST.0)),
+        outer.height.saturating_sub(inner.height).max(px(ui_life::FRAME_AT_LEAST.1)),
+    );
+    let wa = m.work_area();
+    let area = ui_life::ScreenRect {
+        x: wa.position.x,
+        y: wa.position.y,
+        width: wa.size.width,
+        height: wa.size.height,
+    };
+    let want = (px(size.0), px(size.1));
+    let least = (min.0.map(px).unwrap_or(0), min.1.map(px).unwrap_or(0));
+    if let Some(f) = ui_life::fit_window(want, least, frame, area) {
+        log::info!("window: fitted to a work area of {}x{}", area.width, area.height);
+        let _ = w.set_min_size(Some(tauri::PhysicalSize::new(f.min_width, f.min_height)));
+        let _ = w.set_size(tauri::PhysicalSize::new(f.width, f.height));
+        let _ = w.set_position(tauri::PhysicalPosition::new(f.x, f.y));
+    }
 }
 
 /// Show the window, making it first if a hidden start made none. Not
@@ -320,20 +365,43 @@ pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
             let _ = w.hide();
         }
         ui_life::CloseAction::HideWithHint => {
-            let _ = w.hide();
             update_prefs(&dir, |p| p.close_hint_shown = true);
-            first_close_hint(app, locale_now(&dir));
+            match app.get_webview_window("main") {
+                Some(main) => first_close_hint(app, main, locale_now(&dir)),
+                None => {
+                    let _ = w.hide();
+                }
+            }
         }
     }
 }
 
-/// D17: once, a native message that Daal did not quit.
-fn first_close_hint(app: &AppHandle, l: Locale) {
-    use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .message(shell_i18n::text(l, Key::StillRunning))
-        .title(shell_i18n::text(l, Key::AppName))
-        .show(|_| {});
+/// D17: once, a native message that Daal did not quit and where it went.
+/// It sits over the window, which hides when the message is closed: the
+/// person reads it where they were looking, and the message is plainly
+/// Daal's (Windows: Daal's icon, no taskbar button of its own; the VM
+/// showed an ownerless box with a generic icon after the window had
+/// gone).
+fn first_close_hint(app: &AppHandle, main: tauri::WebviewWindow, l: Locale) {
+    let (title, text) = (shell_i18n::text(l, Key::AppName), shell_i18n::text(l, Key::StillRunning));
+    #[cfg(windows)]
+    {
+        let _ = app;
+        let owner = main.hwnd().ok().map(|h| h.0 as isize);
+        // The message box blocks until it is closed: not on the main
+        // thread, which runs the event loop this handler came from.
+        std::thread::spawn(move || {
+            crate::win_ui::message(owner, &title, &text, l == Locale::Fa);
+            let _ = main.hide();
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog().message(text).title(title).parent(&main).show(move |_| {
+            let _ = main.hide();
+        });
+    }
 }
 
 // ---- quit (M1.1) -----------------------------------------------------
