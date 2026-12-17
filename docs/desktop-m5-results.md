@@ -25,6 +25,11 @@ Result words: **pass**, **fail**, **skip** (not run; the reason is given),
 | | `Daal_0.3.0_amd64.AppImage` | `e994561ce35ae0b20fe28c64bbd73d23cd6e97753dd0a0fa713dcfc9667237d3` |
 | | `Daal_0.3.0_x64-setup-full.exe` | `be273ec1aaf4afef6d153606b6a666288d4caf12d1dc6174e57b1c1089022a57` |
 | | `Daal_0.3.0_x64-setup.exe` | `6f7c167ea822cca5f18bdbd93c51f40fa0b9af2d0abad52923d9d51edc476b0e` |
+| b8bf53f (M6 fixes; sizes below) | `Daal_0.3.0_amd64.deb` | `7964d05cc51b234dd1b59c8d7ffa2bd465de3ac5b6359a9e2ec59230540f6294` |
+| | `Daal-0.3.0-1.x86_64.rpm` | `5b9be890ea76dc726280586605cf8378d09aeb1f2d000c27693e45c7f974d471` |
+| | `Daal_0.3.0_amd64.AppImage` | `16f4b6a9506ec78aecd2e4d6a83483e4e13522303cf5afb6388ac1fc2f45c250` |
+| | `Daal_0.3.0_x64-setup-full.exe` | `0cf4697bcda600a950595537dc9bc81e20d04f78dbb0fb38796dd4df0b6fb286` |
+| | `Daal_0.3.0_x64-setup.exe` | `5c60aabc43850557c68b9e86f6078fc467ad3cf9bbcb0abdf86968c52fa545d8` |
 
 `SHA256SUMS` is unsigned in all three: no desktop release key exists yet
 (§5 item 4). Build 70c0e2d's `build-desktop.sh --linux` checks passed
@@ -166,3 +171,31 @@ on Windows (9a8fcf6d), the installer did not stop for a running
 `daal-deploy.exe` (158fc236), and `verify-windows` could compare the
 helper with itself (158fc236). Items 9 and 12 were not repeated with the
 helper in the folder; they are on the next VM run's list.
+
+## M6 build b8bf53f (2026-12-18): checks and an offline VM smoke
+
+Sizes: deb 35151918, rpm 35151642, AppImage 120919232,
+`setup-full.exe` 322840961, `setup.exe` 25429120 bytes (hashes in the
+Builds table). Both builds' checks passed; `install-test.sh … ubuntu:22.04`
+passed, now with `daal address` (3 with nothing running, 6 under `daal run`
+in a container that has no keyring).
+
+Win11 VM, offline, from the clean-install snapshot, reverted after. No
+relay, so no connected item could run.
+
+| Check | Result | Note |
+|---|---|---|
+| Full installer, silent | pass | `/S` exit 0; the guest's hash equals the built one |
+| `daal-deploy.exe` in `%LOCALAPPDATA%\Daal` | pass | the built helper (`c2c59f9c…5d6e`); `daal-desktop.exe` also matches the build |
+| Daal starts | pass | version line `0.3.0 (b8bf53f)` |
+| First-close hint, English | pass | "Daal is still running. Its icon is by the clock or under ^." (`w6-close-hint-en.png`) |
+| First-close hint, Persian | pass | Persian in the page, Daal quit, `close_hint_shown` reset in `%APPDATA%\daal\desktop-shell.json`: «دال هنوز باز است. آیکونش کنار ساعت یا پشت ^ است.», right to left (`w6-close-hint-fa.png`, `-crop`) |
+| `resources\libdaalcore.dll` removed | pass | "Daal could not start / Install Daal again."; details name the missing library (`w6-could-not-start.png`, `-details`) |
+| Defender (item 12, partial) | pass | nothing found in the installed folder (with `daal-deploy.exe`) or the full installer; signatures 1.437.1.0 of 2025-09 (the offline image's own, old) |
+| Uninstall with `daal-deploy.exe` (item 9, not connected) | pass | silent, exit 0, Daal running: no `daal-deploy.exe` left; folder, Run, RunOnce, StartupApproved, shortcuts, `.sbp`/`.sbpx` and the Uninstall key gone; `reg query HKCU /f Daal.File /s` 0 matches; `ProxyEnable=0`; `%APPDATA%\daal` kept |
+
+Not run here: every connected item; an upgrade from 09815cc; a networked
+helper verb's error (must not be 10106); the `.sbpx` round trip with the
+installed helper; the journal lock; the installer against a running
+`daal-deploy.exe`; the `#[cfg(windows)]` Rust tests and the Go provjournal
+test binary. Windows publisher verbs stay unverified.

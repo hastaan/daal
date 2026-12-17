@@ -732,6 +732,18 @@ Test relay: rented on Hetzner only after the owner says yes, and **deleted right
 - **Journal lock file test**: a real test that the backup lists `<id>.jsonl` alone and the running-setup check does not read `<id>.jsonl.lock` as a journal.
 - **Persian tray hint**: «دال هنوز باز است. آیکونش کنار ساعت یا پشت ^ است.»
 
+(M6 build 2026-12-18) **Packages of b8bf53f, and an offline VM smoke.** `build-desktop.sh --linux`, then `--windows` (one at a time, through `heavy.sh`), from a clean tree at b8bf53f: every check of both passed (deb/rpm highest GLIBC 2.34, AppImage 2.35; `daal` links only libc/libm/libgcc; `verify-windows` with the app folder's own `daal-deploy.exe` and `daalRelayBusy` after the lookup). `SHA256SUMS` unsigned (no release key yet). `install-test.sh … ubuntu:22.04`: pass, with the unseal round trip and, new in this run, `daal address` (3 with nothing running; 6 under `daal run` in the container, which has no keyring).
+
+| File | Bytes | sha256 |
+|---|---|---|
+| `Daal_0.3.0_amd64.deb` | 35151918 | `7964d05cc51b234dd1b59c8d7ffa2bd465de3ac5b6359a9e2ec59230540f6294` |
+| `Daal-0.3.0-1.x86_64.rpm` | 35151642 | `5b9be890ea76dc726280586605cf8378d09aeb1f2d000c27693e45c7f974d471` |
+| `Daal_0.3.0_amd64.AppImage` | 120919232 | `16f4b6a9506ec78aecd2e4d6a83483e4e13522303cf5afb6388ac1fc2f45c250` |
+| `Daal_0.3.0_x64-setup-full.exe` | 322840961 | `0cf4697bcda600a950595537dc9bc81e20d04f78dbb0fb38796dd4df0b6fb286` |
+| `Daal_0.3.0_x64-setup.exe` | 25429120 | `5c60aabc43850557c68b9e86f6078fc467ad3cf9bbcb0abdf86968c52fa545d8` |
+
+Win11 VM, offline, from the clean-install snapshot (reverted after): the full installer silently (`/S`, 0); `%LOCALAPPDATA%\Daal\daal-deploy.exe` = the built helper (`c2c59f9c…5d6e`); Daal starts (version line b8bf53f); first-close hint en "Daal is still running. Its icon is by the clock or under ^." and, after Persian in the page and `close_hint_shown` reset in `desktop-shell.json`, fa «دال هنوز باز است. آیکونش کنار ساعت یا پشت ^ است.», right to left; `resources\libdaalcore.dll` moved away → "Daal could not start / Install Daal again.", details name the missing library; Defender (signatures 1.437.1.0 of 2025-09, old: the image is offline) found nothing in the installed folder or the full installer; silent uninstall (0) with Daal running: no `daal-deploy.exe` anywhere under `%LOCALAPPDATA%`, folder, Run, RunOnce, StartupApproved, shortcuts, `.sbp`/`.sbpx` and the Uninstall key gone, `reg query HKCU /f Daal.File /s` 0 matches, `ProxyEnable=0`, `%APPDATA%\daal` kept (as designed). Shots `w6-*`. Not run (no relay, offline): every connected item, and the rest of the M6 fix note's VM list (an upgrade from 09815cc, a networked helper verb's error, the `.sbpx` round trip, the journal lock, the installer against a running `daal-deploy.exe`, the `#[cfg(windows)]` tests); Windows publisher verbs stay unverified.
+
 ### M6: Store and apt groundwork (metadata only; no accounts, no publishing)
 
 - **`packaging/store/README.md`** records:
