@@ -81,6 +81,10 @@ export function InstallWindows() {
                 en={<>With internet: <Sys>Windows protected your PC</Sys>. Choose <Sys>More info</Sys>, then <Sys>Run anyway</Sys>.</>}
               />
             </li>
+          </ul>
+          <Shot id="win-smartscreen-online-1" />
+          <Shot id="win-smartscreen-online-2" />
+          <ul className="pages">
             <li>
               <T
                 fa={<>بدون اینترنت: <Sys>SmartScreen can't be reached right now</Sys>. <Sys>Run</Sys> را انتخاب کنید.</>}

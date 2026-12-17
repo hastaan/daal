@@ -18,6 +18,24 @@ export interface ShotInfo {
 }
 
 export const SHOTS = {
+  'win-smartscreen-online-1': {
+    file: 'win-smartscreen-online-1.webp',
+    width: 534,
+    height: 499,
+    alt: [
+      'پنجرهٔ Windows protected your PC، با More info و دکمهٔ Don\'t run.',
+      'The “Windows protected your PC” window, with More info and Don\'t run.',
+    ],
+  },
+  'win-smartscreen-online-2': {
+    file: 'win-smartscreen-online-2.webp',
+    width: 534,
+    height: 499,
+    alt: [
+      'همان پنجره بعد از More info: ناشر Unknown publisher، با دکمه‌های Run anyway و Don\'t run.',
+      'The same window after More info: publisher “Unknown publisher”, with Run anyway and Don\'t run.',
+    ],
+  },
   'win-smartscreen-offline': {
     file: 'win-smartscreen-offline.webp',
     width: 534,

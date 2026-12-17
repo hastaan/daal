@@ -4,8 +4,8 @@
     python3 -I landing/shots/make-shots.py /path/to/daal-vm-shots
 
 The sources are the clean-VM runs of the real Windows installer (build
-09815cc, Windows 11, VM user "daal"; files w4-*) and of the app's tray
-(w2-*). Each image is cropped, reduced to a small palette and saved as
+09815cc, Windows 11, VM user "daal"; files w4-*, and the online
+SmartScreen run of M5, w5-*) and of the app's tray (w2-*). Each image is cropped, reduced to a small palette and saved as
 lossless WebP: dialogs are flat, so this keeps text sharp at a few KB.
 Needs Pillow with WebP. The page reads width and height from shots.ts;
 build.mjs checks they match these files.
@@ -17,6 +17,8 @@ from PIL import Image
 
 # out name: (source file, crop box or None, palette colours)
 SHOTS = {
+    'win-smartscreen-online-1': ('w5-smartscreen-online-1-crop.png', None, 32),
+    'win-smartscreen-online-2': ('w5-smartscreen-online-2-crop.png', None, 32),
     'win-smartscreen-offline': ('w4-smartscreen-offline-crop.png', None, 32),
     'win-finish-en': ('w4-en-06-finish-crop.png', None, 48),
     'win-finish-fa': ('w4-fa-05-finish-crop.png', None, 48),
