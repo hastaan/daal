@@ -87,3 +87,22 @@ export const WINDOWS_CONNECT_WALKED = '';
 export function windowsReady() {
   return WINDOWS_CONNECT_WALKED !== '';
 }
+
+/**
+ * The date the packaged Linux files (the deb, and the AppImage if it is
+ * offered) were walked through a relay and recorded (desktop packaging
+ * spec M2.3 accept run and the M5 Linux items). The GNOME walk of a
+ * development build does not count: the packages are what people get.
+ * Empty until then: Linux files are refused and the page offers none.
+ * Set it, with the record's place in the comment, only after that walk
+ * passed.
+ */
+export const LINUX_PACKAGE_WALKED = '';
+
+/** Whether Linux files may be offered. */
+export function linuxReady() {
+  return LINUX_PACKAGE_WALKED !== '';
+}
+
+/** Desktop kinds: their names carry no commit, so the catalog names it. */
+export const DESKTOP_KINDS = Object.keys(KINDS).filter((k) => KINDS[k].platform !== 'android');

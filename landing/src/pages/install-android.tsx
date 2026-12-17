@@ -71,7 +71,7 @@ export function InstallAndroid() {
       </Steps>
 
       <h2>
-        <T fa="بیشتر" en="More" />
+        <T fa="سؤال‌ها" en="Questions" />
       </h2>
 
       <Fold
@@ -90,8 +90,8 @@ export function InstallAndroid() {
         </p>
         <p>
           <T
-            fa="Google Play از داخل ایران اغلب به‌روزرسانی نمی‌دهد. این کار را پیش از آنکه به دال نیاز داشته باشید بکنید، یا از کسی که به شما کمک می‌کند کمک بگیرید. این‌ها را از سایت‌های دیگر دانلود نکنید."
-            en="From inside Iran, Google Play often refuses updates. Do it before you need Daal, or ask your helper. Do not get them from other sites."
+            fa="Google Play از داخل ایران اغلب به‌روزرسانی نمی‌دهد. این کار را پیش از آنکه به دال نیاز داشته باشید بکنید. این‌ها را از سایت‌های دیگر دانلود نکنید."
+            en="From inside Iran, Google Play often refuses updates. Do it before you need Daal. Do not get them from other sites."
           />
         </p>
       </Fold>

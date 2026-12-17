@@ -686,6 +686,8 @@ Source: packaging spec M2.2 and "M2 as built"; recheck after merge.
 | Version | `<ver>` in the name equals the tag without `v` | A file from another build cannot slip into the release's list. |
 | Field-test | Refuse `-ft` and `-test` in APK names | Field-test builds carry report sending; candidate-word builds are not for people. |
 | Fixture | Refuse a catalog with `"fixture": true` | A preview catalog can never be published. |
+| Linux walk | (review) Linux files only once `LINUX_PACKAGE_WALKED` is set in `kinds.mjs`, like Windows | The GNOME walk was of a development build; the packaged deb/AppImage have no recorded connect through a relay (packaging spec M2.3 accept, M5 Linux). |
+| Desktop commit | (review) Each desktop file names a clean `commit` | Desktop file names carry no commit, so the `-dirty` refusal could not reach them. |
 | One per kind | Refuse two files of the same kind | One main button per card. |
 
 Tests (`check-downloads.test.mjs`): the "carries no traffic" test covers
@@ -827,6 +829,11 @@ the download tests:
   ordinary Telegram chat is not end-to-end encrypted, and warn off
   Iranian messengers and SMS (pilot open question 7)? Without names the
   "encrypted chat" advice is not usable by the people it is for.
+  (review) The page no longer bans email outright: WhatsApp and Telegram
+  are observed blocked and email was the courier that got through
+  (`docs/update-ladder-v2.md` §4.9). It now says an encrypted chat is
+  best, and if none works, email is better than SMS or an Iranian
+  messenger. Owner to confirm before publishing.
 - (critic) Android signer certificate: publish its SHA-256 on the verify
   page for people who can run `apksigner`? It is a public value and
   checks every future APK, unlike a per-file hash. Owner decides.

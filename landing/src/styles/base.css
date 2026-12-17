@@ -82,12 +82,18 @@ a:hover { text-decoration-thickness: 2px; }
 
 .shell {
   max-width: var(--max);
+  /* Physical first, for browsers before Chrome 87 (old phones). */
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--gutter);
+  padding-right: var(--gutter);
   margin-inline: auto;
   padding-inline: var(--gutter);
 }
 
 .skip {
   position: absolute;
+  top: -60px; /* fallback before Chrome 87; no left/right: in RTL it would pin both sides */
   inset-inline-start: 8px;
   inset-block-start: -60px;
   padding: 8px 12px;
@@ -95,7 +101,7 @@ a:hover { text-decoration-thickness: 2px; }
   color: var(--fg);
   z-index: 10;
 }
-.skip:focus { inset-block-start: 8px; }
+.skip:focus { top: 8px; inset-block-start: 8px; }
 
 .preview-banner {
   margin: 0;
@@ -107,7 +113,7 @@ a:hover { text-decoration-thickness: 2px; }
 }
 
 /* header */
-.top { border-block-end: 1px solid var(--line-soft); }
+.top { border-bottom: 1px solid var(--line-soft); border-block-end: 1px solid var(--line-soft); }
 .top-row {
   display: flex;
   flex-wrap: wrap;
@@ -141,7 +147,7 @@ a:hover { text-decoration-thickness: 2px; }
 }
 .lang-switch { font-weight: 700; }
 
-main { padding-block: 24px 48px; }
+main { padding-top: 24px; padding-bottom: 48px; padding-block: 24px 48px; }
 
 h1 { font-size: 32px; line-height: 1.25; margin: 16px 0 8px; }
 h2 { font-size: 23px; line-height: 1.3; margin: 40px 0 12px; }
@@ -306,6 +312,9 @@ details > summary {
 
 /* footer */
 .foot {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 20px;
+  padding-bottom: 36px;
   border-block-start: 1px solid var(--line-soft);
   padding-block: 20px 36px;
   color: var(--muted);

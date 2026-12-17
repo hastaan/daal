@@ -25,18 +25,20 @@
       "kind": "win-full",
       "name": "Daal_0.3.0_x64-setup-full.exe",
       "label": "Windows 10/11 x64, WebView2 inside",
-      "bytes": 168000000,
+      "bytes": 318806914,
       "sha256": "2b312ce60e1861c7a0e07432617811cb787e9f402b450df23247d8623bc04144",
-      "built": "2026-12-17"
+      "built": "2026-12-17",
+      "commit": "1234abc"
     },
     {
       "platform": "windows",
       "kind": "win-small",
       "name": "Daal_0.3.0_x64-setup.exe",
       "label": "Windows 10/11 x64, WebView2 bootstrapper",
-      "bytes": 31000000,
+      "bytes": 21399001,
       "sha256": "7793cf456cd4701743ea8063ce167dae888476f3eb7451f79ee870c7749a9aad",
-      "built": "2026-12-17"
+      "built": "2026-12-17",
+      "commit": "1234abc"
     },
     {
       "platform": "linux",
@@ -45,7 +47,8 @@
       "label": "Linux x86_64 deb",
       "bytes": 29844412,
       "sha256": "bb98bb852f3d0cb1ea92bc7380913550541c15b4655e82dae62b145461d14f57",
-      "built": "2026-12-17"
+      "built": "2026-12-17",
+      "commit": "1234abc"
     },
     {
       "platform": "linux",
@@ -54,7 +57,8 @@
       "label": "Linux x86_64 rpm",
       "bytes": 29843749,
       "sha256": "1d284d349f8083162cd10e163611d0429dcce03dde358de5e841fdd34fd1e9db",
-      "built": "2026-12-17"
+      "built": "2026-12-17",
+      "commit": "1234abc"
     },
     {
       "platform": "linux",
@@ -63,7 +67,8 @@
       "label": "Linux x86_64 AppImage",
       "bytes": 115680448,
       "sha256": "04dde1d4c3cb14ff7729da6782bce8be806a53de8b53a305893ac65c89781e56",
-      "built": "2026-12-17"
+      "built": "2026-12-17",
+      "commit": "1234abc"
     }
   ]
 }

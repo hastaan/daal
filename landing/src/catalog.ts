@@ -13,7 +13,7 @@
 // time: the page must work where the GitHub API is blocked.
 
 import raw from '@catalog';
-import { KINDS, PLATFORM_ORDER, kindsOf, windowsReady, type Kind, type Platform } from './kinds.mjs';
+import { KINDS, PLATFORM_ORDER, kindsOf, linuxReady, windowsReady, type Kind, type Platform } from './kinds.mjs';
 import { faDigits, type Lang } from './lang';
 
 export interface DownloadFile {
@@ -28,6 +28,8 @@ export interface DownloadFile {
   sha256: string;
   /** Build date, YYYY-MM-DD. */
   built: string;
+  /** Desktop files: the commit they were built from. */
+  commit?: string;
 }
 
 interface Catalog {
@@ -55,6 +57,13 @@ export const VERSION = CATALOG.tag ? CATALOG.tag.replace(/^v/, '') : __TREE_VERS
  */
 export const WINDOWS_SHOWN = windowsReady() || FIXTURE;
 
+/**
+ * Linux files are offered only once the packaged files are walked through
+ * a relay (LINUX_PACKAGE_WALKED in kinds.mjs); the install guide is shown
+ * anyway and says to get the file from the person helping you.
+ */
+export const LINUX_FILES_SHOWN = linuxReady() || FIXTURE;
+
 export function downloadUrl(file: DownloadFile): string {
   return `${REPO_URL}/releases/download/${CATALOG.tag}/${file.name}`;
 }
@@ -62,6 +71,7 @@ export function downloadUrl(file: DownloadFile): string {
 /** The files of one platform, main file first; none for a platform not shown. */
 export function filesFor(platform: Platform): DownloadFile[] {
   if (platform === 'windows' && !WINDOWS_SHOWN) return [];
+  if (platform === 'linux' && !LINUX_FILES_SHOWN) return [];
   const order = kindsOf(platform);
   return CATALOG.files
     .filter((f) => f.platform === platform && KINDS[f.kind]?.platform === platform)

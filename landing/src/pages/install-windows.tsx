@@ -57,7 +57,7 @@ export function InstallWindows() {
       )}
       <p className="lede">
         <T
-          fa="ویندوز ۱۰ و ۱۱، فقط ۶۴بیتی. برای ویندوز ۳۲بیتی نسخه‌ای نیست."
+          fa="ویندوز ۱۰ و ۱۱، فقط ۶۴ بیتی. برای ویندوز ۳۲ بیتی نسخه‌ای نیست."
           en="Windows 10 and 11, 64-bit only. No 32-bit Windows."
         />
       </p>
@@ -81,15 +81,15 @@ export function InstallWindows() {
           </Note>
           <Warn>
             <T
-              fa="این کار را فقط برای فایلی بکنید که از این صفحه یا از کسی که به شما کمک می‌کند گرفته‌اید، و SHA-256 آن را بررسی کرده‌اید."
-              en="Do this only for a file from this page or from your helper, after checking its SHA-256."
+              fa="این کار را فقط وقتی بکنید که SHA-256 فایل را بررسی کرده‌اید."
+              en="Do this only after checking the file's SHA-256."
             />
           </Warn>
         </Step>
         <Step title={<T fa="نصب کنید." en="Install." />}>
           <p>
             <T
-              fa="رمز مدیر سیستم لازم نیست. دال فقط برای کاربر شما نصب می‌شود."
+              fa="رمز مدیر سیستم لازم نیست. دال فقط برای حساب کاربری شما نصب می‌شود."
               en="No admin password is needed. Daal installs for your user only."
             />
           </p>
@@ -107,7 +107,7 @@ export function InstallWindows() {
             </A>
           </p>
         </Step>
-        <Step title={<T fa="بستن پنجره دال را نمی‌بندد." en="Closing the window keeps Daal running." />}>
+        <Step title={<T fa="با بستن پنجره، دال بسته نمی‌شود." en="Closing the window keeps Daal running." />}>
           <p>
             <T
               fa={<>بار اول دال می‌گوید <L k="tray_still_running" /></>}
@@ -122,16 +122,16 @@ export function InstallWindows() {
           </p>
           <p>
             <T
-              fa={<>برای بستن واقعی: <L k="tray_quit" /> در منوی همین آیکون.</>}
-              en={<>To really close it: <L k="tray_quit" /> in that icon's menu.</>}
+              fa={<>برای بستن کامل: <L k="tray_quit" /> در منوی همین آیکون.</>}
+              en={<>To quit fully: <L k="tray_quit" /> in that icon's menu.</>}
             />
           </p>
         </Step>
         <Step title={<L k="settings.autostart" />}>
           <p>
             <T
-              fa={<>این گزینه در <L k="nav.settings" /> بعد از نصب روشن است. دال پنهان باز می‌شود و فقط اگر دفعهٔ قبل وصل بود، وصل می‌شود.</>}
-              en={<>This switch in <L k="nav.settings" /> is on after install. Daal starts hidden, and connects only if it was connected last time.</>}
+              fa={<>این گزینه در <L k="nav.settings" /> بعد از نصب روشن است. دال بدون پنجره باز می‌شود و فقط اگر دفعهٔ قبل وصل بود، وصل می‌شود.</>}
+              en={<>This switch in <L k="nav.settings" /> is on after install. Daal starts without a window, and connects only if it was connected last time.</>}
             />
           </p>
         </Step>
@@ -144,7 +144,7 @@ export function InstallWindows() {
       <Fold title={<T fa="آنتی‌ویروس فایلی را پاک کرد، یا دال باز نمی‌شود" en="The antivirus removed a file, or Daal does not open" />}>
         <p>
           <T
-            fa="ممکن است دال روی این کامپیوتر کار نکند. به کسی که به شما کمک می‌کند خبر بدهید."
+            fa="ممکن است دال روی این کامپیوتر کار نکند. به کسی که دال را برایتان فرستاده خبر بدهید."
             en="Daal may not work on this computer. Tell your helper."
           />
         </p>
@@ -174,7 +174,7 @@ export function InstallWindows() {
         </p>
       </Fold>
 
-      <Fold title={<T fa="یک برنامه از دال رد نمی‌شود" en="One app does not go through Daal" />}>
+      <Fold title={<T fa="یک برنامه با دال وصل نمی‌شود" en="One app does not go through Daal" />}>
         <p>
           <L k="conn.proxy.on" line />
         </p>
@@ -194,7 +194,7 @@ export function InstallWindows() {
       <Fold title={<T fa="نسخهٔ تازه" en="Updates" />}>
         <p>
           <T
-            fa="نسخهٔ تازه را روی همین نصب کنید. فایل‌ها و آدرستان سر جایش می‌ماند."
+            fa="نسخهٔ تازه را روی نسخهٔ قبلی نصب کنید. فایل‌ها و آدرستان سر جایشان می‌مانند."
             en="Install the new version over the old one. Your files and address stay."
           />
         </p>

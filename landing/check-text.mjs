@@ -178,7 +178,8 @@ export function checkBuilt(dist, { fixture = false, banner = PREVIEW_BANNER, bas
         problems.push(`${where}: ${attr}="${url}" is not under ${base} (it breaks on nested pages and on the 404 page)`);
       }
     }
-    if (lang === 'en' && /Vazirmatn|fa-[0-9a-f]{8}\.css/.test(html)) problems.push(`${where}: an English page loads the Persian font`);
+    // The 404 page holds a Persian line, so it loads the Persian stylesheet.
+    if (lang === 'en' && !is404 && /Vazirmatn|fa-[0-9a-f]{8}\.css/.test(html)) problems.push(`${where}: an English page loads the Persian font`);
     const hasBanner = html.includes(banner.fa) || html.includes(banner.en);
     if (fixture && !is404 && !hasBanner) problems.push(`${where}: the preview banner is missing`);
     if (!fixture && hasBanner) problems.push(`${where}: the preview banner is on a real page`);

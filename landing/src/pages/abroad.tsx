@@ -48,9 +48,17 @@ export function Abroad() {
           </Note>
         </Step>
 
+        <Step title={<L k="wiz.host.title" line />}>
+          <p>
+            <T
+              fa={<>Hetzner را انتخاب کنید و بعد <L k="common.continue" />. بقیه هنوز <L k="wiz.host.soon" /> هستند.</>}
+              en={<>Choose Hetzner, then <L k="common.continue" />. The others are still <L k="wiz.host.soon" />.</>}
+            />
+          </p>
+        </Step>
+
         <Step title={<L k="wiz.step.cloud.title" line />}>
           <p>
-            <T fa="فعلاً فقط Hetzner کار می‌کند. " en="Only Hetzner works today. " />
             <L k="wiz.step.cloud.line" line />
           </p>
           <p>
@@ -101,10 +109,16 @@ export function Abroad() {
         <Step title={<L k="wiz.step.extras.title" line />}>
           <p>
             <T
-              fa={<>فعلاً همه را خاموش بگذارید. بعد <L k="wiz.plan.next" />.</>}
-              en={<>Leave these off for now. Then <L k="wiz.plan.next" />.</>}
+              fa={<>همه را خاموش بگذارید. بعد <L k="wiz.plan.next" />.</>}
+              en={<>Leave these off. Then <L k="wiz.plan.next" />.</>}
             />
           </p>
+          <Note>
+            <T
+              fa="اگر بعداً روشنشان کنید، باید برای هر نفر فایل تازه بفرستید."
+              en="Turning them on later means sending each person a new file."
+            />
+          </Note>
           <p>
             <T
               fa={<><L k="wiz.build.hint" line /> چند دقیقه طول می‌کشد تا دال بنویسد <L k="wiz.build.done.eyebrow" />.</>}
@@ -134,9 +148,15 @@ export function Abroad() {
           </p>
           <p>
             <Path>
-              <L k="pub.people.add" />
-              <L k="pub.recipients.add.address" />
+              <L k="pub.people.title" />
+              <L k="pub.people.add_short" />
             </Path>
+          </p>
+          <p>
+            <T
+              fa={<><L k="pub.person.add.name" /> و <L k="pub.recipients.add.address" /> را پر کنید.</>}
+              en={<>Fill in <L k="pub.person.add.name" /> and <L k="pub.recipients.add.address" />.</>}
+            />
           </p>
           <Note>
             <A to="iran">
@@ -166,11 +186,11 @@ export function Abroad() {
           </Note>
         </Step>
 
-        <Step title={<T fa={<>کلمه‌ها را با هم بخوانید: <L k="pub.send.words" />.</>} en={<>Check words together: <L k="pub.send.words" />.</>} />}>
+        <Step title={<T fa="کلمه‌ها را با هم بررسی کنید." en="Check the words together." />}>
           <p>
             <T
-              fa={<>در تماس صوتی همان پیام‌رسان یا حضوری. اگر یکی بود، او <L k="trust.trust" /> را انتخاب می‌کند.</>}
-              en={<>In a voice call in that chat app, or in person. When they match, they choose <L k="trust.trust" />.</>}
+              fa={<><L k="pub.send.words" /> را باز کنید و کلمه‌ها را در تماس صوتی همان پیام‌رسان یا حضوری با هم مقایسه کنید. اگر یکی بود، او <L k="trust.trust" /> را انتخاب می‌کند.</>}
+              en={<>Open <L k="pub.send.words" /> and compare the words in a voice call in that chat app, or in person. When they match, they choose <L k="trust.trust" />.</>}
             />
           </p>
         </Step>
@@ -185,8 +205,8 @@ export function Abroad() {
           </p>
           <p>
             <T
-              fa="این صفحه همهٔ سرورها را با هزینهٔ ماهانه و جمعشان نشان می‌دهد."
-              en="This lists every server with its monthly price, and the total."
+              fa={<>صفحهٔ <L k="pub.servers.title" /> همهٔ سرورها را با هزینهٔ ماهانه و جمعشان نشان می‌دهد.</>}
+              en={<><L k="pub.servers.title" /> lists every server with its monthly price, and the total.</>}
             />{' '}
             <L k="pub.servers.not_counted" line />
           </p>
@@ -236,8 +256,8 @@ export function Abroad() {
       <Fold title={<T fa="برای آن‌ها دیگر کار نمی‌کند" en="It stopped working for them" />}>
         <p>
           <T
-            fa="اگر آدرس سرور مسدود شود، بدون گزینه‌های «محافظت بیشتر» خودبه‌خود درست نمی‌شود."
-            en="If the server's address is blocked, it does not heal by itself without the extra protection."
+            fa={<>اگر آدرس سرور مسدود شود و <L k="wiz.step.extras.title" /> روشن نبوده باشد، خودبه‌خود درست نمی‌شود.</>}
+            en={<>If the server's address is blocked, it will not come back by itself unless <L k="wiz.step.extras.title" /> was on.</>}
           />
         </p>
         <ol>
@@ -262,8 +282,8 @@ export function Abroad() {
       <Fold title={<T fa="روی کامپیوتر" en="On a computer" />}>
         <p>
           <T
-            fa="برنامهٔ کامپیوتر برای وصل شدن است. سرور را با برنامهٔ اندروید راه بیندازید."
-            en="The computer app is for connecting. Set up servers with the Android app."
+            fa="نسخهٔ کامپیوتر برای وصل شدن است. راه‌اندازی سرور فقط با برنامهٔ اندروید پشتیبانی می‌شود."
+            en="Use the computer version to connect. Setting up servers is supported on Android only."
           />
         </p>
       </Fold>

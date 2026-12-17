@@ -1,3 +1,4 @@
+import { filesFor } from '../catalog';
 import { T } from '../lang';
 import type { PageMeta } from '../layout';
 import { A, C, ChatAdvice, FakesLine, Fold, InstallLinks, L, Note, Path, Step, Steps } from '../ui';
@@ -9,6 +10,7 @@ export const iranMeta: PageMeta = {
 };
 
 export function Iran() {
+  const desktopFiles = filesFor('windows').length + filesFor('linux').length > 0;
   return (
     <>
       <h1>
@@ -26,21 +28,24 @@ export function Iran() {
               en="Get the app file from the person helping you, in an end-to-end encrypted chat."
             />
           </p>
-          <Note>
-            <T
-              fa="روی کامپیوتر می‌توانید از همین صفحه هم دانلود کنید؛ بعد "
-              en="On a computer you can also download it here; then "
-            />
-            <A to="verify">
-              <T fa="SHA-256 آن را بررسی کنید" en="check its SHA-256" />
-            </A>
-            <T fa="." en="." />
-          </Note>
+          {desktopFiles && (
+            <Note>
+              <T fa="روی کامپیوتر می‌توانید " en="On a computer you can also " />
+              <A to="" hash="downloads">
+                <T fa="از همین سایت دانلود کنید" en="download it from this site" />
+              </A>
+              <T fa="؛ بعد " en="; then " />
+              <A to="verify">
+                <T fa="SHA-256 آن را بررسی کنید" en="check its SHA-256" />
+              </A>
+              <T fa="." en="." />
+            </Note>
+          )}
         </Step>
         <Step
           title={
             <T
-              fa={<>دال را باز کنید، زبان را انتخاب کنید و بعد <L k="onboarding.branch.recipient" />.</>}
+              fa={<>دال را باز کنید و زبان را انتخاب کنید. بعد <L k="onboarding.branch.recipient" /> را انتخاب کنید.</>}
               en={<>Open Daal, choose your language, then <L k="onboarding.branch.recipient" />.</>}
             />
           }
@@ -55,7 +60,7 @@ export function Iran() {
           </p>
           <p>
             <T
-              fa="آدرس را در همان گفت‌وگو برای کسی بفرستید که به شما کمک می‌کند. او با آن فایل شما را می‌سازد."
+              fa="آدرس را در همان گفت‌وگو برای او بفرستید. او با همین آدرس، فایلتان را می‌سازد."
               en="Send it to your helper in the same chat. They make your file with it."
             />
           </p>
@@ -86,8 +91,8 @@ export function Iran() {
           </p>
           <p>
             <T
-              fa="این کلمه‌ها را با او مقایسه کنید: در تماس صوتی همان پیام‌رسان، یا حضوری."
-              en="Compare them with your helper: in a voice call in the same chat app, or in person."
+              fa="این کلمه‌ها را با کلمه‌هایی که او می‌بیند مقایسه کنید؛ در تماس صوتی همان پیام‌رسان یا حضوری."
+              en="Compare them with the words your helper sees: in a voice call in the same chat app, or in person."
             />
           </p>
           <p>
@@ -97,11 +102,11 @@ export function Iran() {
             />
           </p>
         </Step>
-        <Step title={<T fa={<>با <L k="conn.connect" /> وصل شوید.</>} en={<>Choose <L k="conn.connect" />.</>} />}>
+        <Step title={<T fa={<>با <L k="conn.headline_disconnected" /> وصل شوید.</>} en={<>Choose <L k="conn.headline_disconnected" />.</>} />}>
           <p>
             <T
-              fa={<>بار اول اندروید برای VPN اجازه می‌خواهد؛ قبول کنید. بعد دال می‌نویسد <L k="conn.connected" />.</>}
-              en={<>The first time, Android asks to allow a VPN: allow it. Then Daal shows <L k="conn.connected" />.</>}
+              fa={<>بار اول اندروید برای VPN اجازه می‌خواهد؛ قبول کنید. بعد دال می‌نویسد <L k="conn.headline_connected" />.</>}
+              en={<>The first time, Android asks to allow a VPN: allow it. Then Daal shows <L k="conn.headline_connected" />.</>}
             />
           </p>
           <Note>
@@ -133,27 +138,27 @@ export function Iran() {
       <Fold title={<L k="vpn.consent.denied" line />}>
         <p>
           <T
-            fa={<>دوباره <L k="conn.connect" /> را انتخاب کنید و وقتی اندروید اجازه خواست، قبول کنید.</>}
-            en={<>Choose <L k="conn.connect" /> again and allow Android's request.</>}
+            fa={<><L k="auto.try_again" /> را انتخاب کنید و وقتی اندروید اجازه خواست، قبول کنید.</>}
+            en={<>Choose <L k="auto.try_again" /> and allow Android's request.</>}
           />
         </p>
       </Fold>
 
       <Fold title={<L k="add.err.ErrExpiredBundle" line />}>
         <p>
-          <T fa="از کسی که به شما کمک می‌کند فایل تازه بخواهید." en="Ask your helper for a new file." />
+          <T fa="از کسی که دال را برایتان فرستاده، فایل تازه بخواهید." en="Ask your helper for a new file." />
         </p>
       </Fold>
 
       <Fold title={<L k="add.err.reason.publisher_revoked" line />}>
         <p>
-          <T fa="از کسی که به شما کمک می‌کند فایل تازه بخواهید." en="Ask your helper for a new file." />
+          <T fa="از فرستنده بپرسید چرا، و فایل تازه بخواهید." en="Ask your helper why, and for a new file." />
         </p>
       </Fold>
 
-      <Fold title={<L k="auto.verdict.network_down" line />}>
+      <Fold title={<L k="conn.headline_no_internet" line />}>
         <p>
-          <L k="auto.verdict.network_down.do" line />
+          <L k="conn.no_internet.line" line />
         </p>
       </Fold>
 
@@ -184,7 +189,8 @@ export function Iran() {
           <li>
             <T fa="فقط اگر کدی برایتان فرستاده‌اند: " en="Only if your helper sent you a code: " />
             <Path>
-              <L k="auto.add_file" />
+              <span>⋯</span>
+              <L k="conn.more.add" />
               <L k="add.choose.code" />
               <L k="add.code.go" />
             </Path>
@@ -213,8 +219,8 @@ export function Iran() {
       <Fold title={<T fa="روی کامپیوتر، یک برنامه وصل نمی‌شود" en="On a computer, one app does not connect" />}>
         <p>
           <T
-            fa="آن برنامه از پروکسی سیستم استفاده نمی‌کند؛ Telegram Desktop یکی از آن‌هاست. آدرس دال را در تنظیمات پروکسی خود آن برنامه بگذارید:"
-            en="That app ignores the system proxy; Telegram Desktop is one. Put Daal's address in that app's own proxy setting:"
+            fa="بعضی برنامه‌ها، مثل Telegram Desktop، از پروکسی سیستم استفاده نمی‌کنند. آدرس دال را در تنظیمات پروکسی خود آن برنامه بگذارید:"
+            en="Some apps, such as Telegram Desktop, ignore the system proxy. Put Daal's address in that app's own proxy setting:"
           />
         </p>
         <p>
@@ -237,26 +243,26 @@ export function Iran() {
           />
         </p>
         <Note>
-          <T fa="بازی‌ها و تماس‌های صوتی معمولاً از دال رد نمی‌شوند." en="Games and voice calls usually do not go through Daal." />
+          <T fa="بازی‌ها و تماس‌های صوتی معمولاً از راه دال نمی‌روند." en="Games and voice calls usually do not go through Daal." />
         </Note>
       </Fold>
 
       <Fold title={<T fa="یک سایت ایرانی باز نمی‌شود" en="An Iranian site does not open" />}>
         <p>
           <T
-            fa="بانک‌ها، درگاه‌های پرداخت و سایت‌های دولتی معمولاً آدرس خارجی را قبول نمی‌کنند."
-            en="Banks, payment pages and government sites often refuse foreign addresses."
+            fa="بانک‌ها، درگاه‌های پرداخت و سایت‌های دولتی معمولاً با آی‌پی خارج باز نمی‌شوند."
+            en="Banks, payment pages and government sites often do not open from a foreign IP."
           />
         </p>
         <p>
           <T
-            fa={<>روی کامپیوتر، سایت‌های <C>.ir</C> خودشان مستقیم باز می‌شوند. روی گوشی همه‌چیز از دال رد می‌شود: برای این سایت‌ها <L k="conn.disconnect" /> را انتخاب کنید و بعد دوباره وصل شوید.</>}
-            en={<>On a computer, <C>.ir</C> sites already go direct. On a phone everything goes through Daal: choose <L k="conn.disconnect" /> for those sites, then connect again.</>}
+            fa={<>روی کامپیوتر، سایت‌های <C>.ir</C> خودشان مستقیم باز می‌شوند. روی گوشی همه‌چیز از راه دال می‌رود: برای این سایت‌ها <L k="auto.holding.disconnect" /> را انتخاب کنید و بعد دوباره وصل شوید.</>}
+            en={<>On a computer, <C>.ir</C> sites already go direct. On a phone everything goes through Daal: choose <L k="auto.holding.disconnect" /> for those sites, then connect again.</>}
           />
         </p>
         <p>
           <T
-            fa="ورود به سایت ایرانی از راه سرور کسی که به شما کمک می‌کند، ممکن است آدرس آن سرور را لو بدهد."
+            fa="ورود به سایت ایرانی از راه این سرور ممکن است آدرس سرور را لو بدهد."
             en="Logging into an Iranian site through your helper's server can also give that server away."
           />
         </p>
@@ -274,16 +280,19 @@ export function Iran() {
       <Fold title={<T fa="اگر ممکن است گوشی‌تان را بگردند" en="If your phone may be checked" />}>
         <p>
           <T
-            fa="بعد از نصب، فایل نصب را از «دانلودها» و از گفت‌وگو پاک کنید."
-            en="After installing, delete the install file from Downloads and from the chat."
+            fa="بعد از نصب، فایل نصب را از «دانلودها» و از گفت‌وگو پاک کنید. فایل دال را هم بعد از افزودن، از همین دو جا پاک کنید."
+            en="After installing, delete the install file from Downloads and from the chat. After adding your Daal file, delete it from both places too."
           />
+        </p>
+        <p>
+          <T fa="این صفحه را هم از تاریخچهٔ مرورگر پاک کنید." en="Clear this page from the browser history too." />
         </p>
         <p>
           <T fa="هر کسی گوشی را باز کند، دال را می‌بیند." en="Anyone who opens the phone still sees Daal." />
         </p>
         <p>
           <T
-            fa="اگر خواستید کنار بگذارید، برنامه را حذف کنید و به کسی که به شما کمک می‌کند خبر بدهید تا دسترسی‌تان را ببندد."
+            fa="اگر دیگر دال را نمی‌خواهید، برنامه را حذف کنید و به کسی که دال را برایتان فرستاده خبر بدهید تا دسترسی‌تان را ببندد."
             en="To stop, remove the app and tell your helper, so they close your access."
           />
         </p>

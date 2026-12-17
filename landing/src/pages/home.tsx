@@ -89,8 +89,8 @@ export function Home() {
               </li>
               <li>
                 <T
-                  fa="شما را ناشناس نمی‌کند. سرور، کسی که آن را راه انداخته و شرکت میزبانی‌اش آدرس اینترنت شما و نام سایت‌هایی را که باز می‌کنید می‌بینند."
-                  en="It does not make you anonymous. The server, the person who runs it and its hosting company can see your address and the names of the sites you open."
+                  fa="شما را ناشناس نمی‌کند. سرور، کسی که آن را راه انداخته و شرکت میزبانی‌اش آی‌پی شما و نام سایت‌هایی را که باز می‌کنید می‌بینند."
+                  en="It does not make you anonymous. The server, the person who runs it and its hosting company can see your IP address and the names of the sites you open."
                 />
               </li>
               <li>
@@ -115,8 +115,14 @@ export function Home() {
           <ul>
             <li>
               <T
-                fa="روی کامپیوتر فقط مرورگرها و برنامه‌هایی که از پروکسی سیستم استفاده می‌کنند از دال رد می‌شوند. سایت‌های ‎.ir‎ و شبکهٔ خانه مستقیم وصل می‌شوند، نه از راه دال."
+                fa="روی کامپیوتر فقط مرورگرها و برنامه‌هایی که از پروکسی سیستم استفاده می‌کنند، با دال وصل می‌شوند. سایت‌های ‎.ir‎ و شبکهٔ خانه مستقیم وصل می‌شوند، نه از راه دال."
                 en="On a computer, only browsers and apps that use the system proxy go through Daal. Iranian sites (.ir) and your home network go direct, not through Daal."
+              />
+            </li>
+            <li>
+              <T
+                fa="اگر سرور راه‌های دیگری هم داشته باشد، شرکت‌های پشت آن‌ها (مثلاً Cloudflare) هم همین‌ها را می‌بینند."
+                en="If your helper set up extra ways in, the companies behind them (for example Cloudflare) can see the same."
               />
             </li>
             <li>
@@ -127,8 +133,8 @@ export function Home() {
             </li>
             <li>
               <T
-                fa="وقتی دال دنبال آدرس تازه می‌گردد، ممکن است مستقیم از جاهای عمومی مثل GitHub بپرسد."
-                en="When Daal looks for a new address, it may contact public places such as GitHub directly."
+                fa="وقتی دال دنبال آدرس تازه می‌گردد، ممکن است مستقیم سراغ سرویس‌های عمومی مثل GitHub برود."
+                en="When Daal looks for a new address, it may contact public services such as GitHub directly."
               />
             </li>
             <li>

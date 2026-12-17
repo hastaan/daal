@@ -111,7 +111,7 @@ function Footer({ lang, assets }: { lang: Lang; assets: Assets }) {
         </p>
         <p>
           <T
-            fa="این صفحه آمار و ردیاب ندارد. GitHub که میزبان آن است، مثل هر سایتی بازدیدها را می‌بیند."
+            fa="این صفحه ابزار آمارگیری و ردیاب ندارد. GitHub، که میزبان این صفحه است، مثل هر سایتی بازدیدها را می‌بیند."
             en="No analytics or trackers on this page. GitHub, which hosts it, sees visits like any website."
           />
         </p>

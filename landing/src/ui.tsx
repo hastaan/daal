@@ -114,8 +114,8 @@ export function ChatAdvice() {
       </p>
       <p>
         <T
-          fa="پیام‌رسانی که رمزگذاری سرتاسری دارد، مثل Signal یا WhatsApp. گفت‌وگوی معمولی Telegram این‌طور نیست. از پیامک، ایمیل و پیام‌رسان‌های ایرانی استفاده نکنید."
-          en="One with end-to-end encryption, such as Signal or WhatsApp. An ordinary Telegram chat is not. Never SMS, email or an Iranian messenger."
+          fa="بهتر از همه، پیام‌رسانی که رمزگذاری سرتاسری دارد، مثل سیگنال یا واتس‌اپ. گفت‌وگوی معمولی تلگرام این‌طور نیست. اگر هیچ‌کدام کار نکرد، از ایمیل استفاده کنید. از پیامک و پیام‌رسان‌های ایرانی استفاده نکنید."
+          en="Best: a chat with end-to-end encryption, such as Signal or WhatsApp. An ordinary Telegram chat is not one. If none of these works, use email. Never SMS or an Iranian messenger."
         />
       </p>
       <p>

@@ -750,12 +750,15 @@ release, v0.3.0, offered on the page with guides in Persian and English
   until the preview is approved.
 * **The page in the tree** offers only the files listed in
   `landing/src/published.json`, which stays empty until the release
-  exists. `landing/check-downloads.mjs` allows Android and Linux files,
-  and Windows files only once a connect through a relay on Windows is
-  recorded (`WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`). Each
+  exists. `landing/check-downloads.mjs` allows Android files, Windows
+  files only once a connect through a relay on Windows is recorded
+  (`WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`), and Linux files
+  only once the packaged deb (and AppImage) are walked through a relay
+  (`LINUX_PACKAGE_WALKED`, packaging spec M2.3 / M5 Linux). Each
   file has a kind that fixes its platform and exact name for the tag;
   never a desktop file built before 2026-12-16 (or 2026-08-18); never a
-  `-ft` or `-test` APK; size, SHA-256 and build date always.
+  `-ft` or `-test` APK; size, SHA-256 and build date always, and the
+  clean commit of each desktop file.
   `tools/deploy-landing.sh` checks that the listed release exists and
   holds every file before it publishes.
 * **Uploading the release.** Android, Linux and Windows each make a file
@@ -764,7 +767,8 @@ release, v0.3.0, offered on the page with guides in Persian and English
   APKs from `tools/release/build-apk.sh` without `-ft`/`-test`, the
   desktop files from `tools/release/build-desktop.sh` (branch
   `feat/desktop-packaging` until it merges). Then fill
-  `published.json` (kind, name, bytes, sha256, built) and deploy.
+  `published.json` (kind, name, bytes, sha256, built, and commit for
+  desktop files), commit it, and deploy.
 * The encrypted chat stays the first way for the family (decision 2): the
   guides start from "the file from the person helping you".
 * **Owner, at the move (queue step 19).** Check the public page and the

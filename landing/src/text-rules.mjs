@@ -51,6 +51,8 @@ export const PERSIAN_BANS = [
   [/(^|[\s«(])گردید/, 'bookish «گردید»'],
   [/(^|[\s«(])ن?می [آ-ی]/, '«می »/«نمی » with a space: write a ZWNJ (می‌، نمی‌)'],
   [/[آ-ی] (ها|های|هایی)([\s.،؛:)»]|$)/, '«ها» after a space: write a ZWNJ (فایل‌ها)'],
+  [/از (راه )?دال رد/, '«از دال رد می‌شوند» also reads as "are rejected": write «با دال وصل می‌شوند» or «از راه دال می‌روند»'],
+  [/[0-9۰-۹]بیتی/, 'a number run into «بیتی»: write «۶۴ بیتی»'],
 ];
 
 /** Personal data and server details that never go on the page. */

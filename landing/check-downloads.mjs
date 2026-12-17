@@ -10,9 +10,10 @@
 // publish the page when this check fails.
 //
 // The rules, and why:
-//   * Android and Linux files; Windows files only once a connect through
-//     a relay on Windows is recorded (WINDOWS_CONNECT_WALKED in
-//     src/kinds.mjs). Desktop proxy mode merged on 2026-12-16 (#55,
+//   * Android files; Windows files only once a connect through a relay
+//     on Windows is recorded (WINDOWS_CONNECT_WALKED in src/kinds.mjs);
+//     Linux files only once the packaged files are walked through a
+//     relay (LINUX_PACKAGE_WALKED, same file). Desktop proxy mode merged on 2026-12-16 (#55,
 //     specs/desktop-proxy-mode-v1.md): Linux and Windows carry traffic
 //     through the system proxy. macOS and iOS still have no data plane
 //     (docs/platform-reality.md), so offering them offers nothing that
@@ -28,7 +29,8 @@
 //     the page's advice (which file is the main button) follows the kind.
 //   * No field-test ("-ft") or candidate-word ("-test") APK: field-test
 //     builds carry report sending, candidate-word builds are not for
-//     people.
+//     people. Desktop file names carry no commit, so each desktop file
+//     names the commit it was built from ("commit"), never a dirty one.
 //   * One file per kind: one main button per card.
 //   * Never the preview catalog ("fixture": true): its hashes and sizes
 //     are made up.
@@ -42,19 +44,24 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KINDS, windowsReady } from './src/kinds.mjs';
+import { DESKTOP_KINDS, KINDS, linuxReady, windowsReady } from './src/kinds.mjs';
 
-export const WORKING_PLATFORMS = windowsReady() ? ['android', 'windows', 'linux'] : ['android', 'linux'];
+/** The platforms whose files may be offered today. */
+export function workingPlatforms({ windows = windowsReady(), linux = linuxReady() } = {}) {
+  return ['android', ...(windows ? ['windows'] : []), ...(linux ? ['linux'] : [])];
+}
+export const WORKING_PLATFORMS = workingPlatforms();
 export const DESKTOP_PLATFORMS = ['linux', 'windows', 'macos'];
 export const DESKTOP_FIX_DATE = '2026-08-18';
 export const DESKTOP_PROXY_DATE = '2026-12-16';
 
 /**
  * Returns a list of problems; empty means the catalog may be published.
- * `options.windows` overrides windowsReady() (for the tests only).
+ * `options.windows` and `options.linux` override windowsReady() and
+ * linuxReady() (for the tests only).
  */
 export function checkCatalog(catalog, published, options = {}) {
-  const working = (options.windows ?? windowsReady()) ? ['android', 'windows', 'linux'] : ['android', 'linux'];
+  const working = workingPlatforms({ windows: options.windows ?? windowsReady(), linux: options.linux ?? linuxReady() });
   const problems = [];
   if (typeof catalog !== 'object' || catalog === null) return ['the catalog is not an object'];
   if (catalog.fixture) problems.push('this is the preview catalog ("fixture"): its files are not real');
@@ -88,12 +95,19 @@ export function checkCatalog(catalog, published, options = {}) {
     if (!working.includes(f.platform)) {
       if (f.platform === 'windows') {
         problems.push(`${where}: no connect through a relay on Windows is recorded yet (WINDOWS_CONNECT_WALKED in landing/src/kinds.mjs)`);
+      } else if (f.platform === 'linux') {
+        problems.push(`${where}: the Linux packages are not walked through a relay yet (LINUX_PACKAGE_WALKED in landing/src/kinds.mjs)`);
       } else {
         problems.push(`${where}: platform ${JSON.stringify(f.platform)} carries no traffic today (docs/platform-reality.md)`);
       }
     }
     if (/-(ft|test)(-|\.)/.test(name) || /-dirty-/.test(name)) {
       problems.push(`${where}: a field-test, candidate-word or dirty build is never for people`);
+    }
+    if (DESKTOP_KINDS.includes(f.kind) || DESKTOP_PLATFORMS.includes(f.platform)) {
+      if (typeof f.commit !== 'string' || !/^[0-9a-f]{7,40}$/.test(f.commit)) {
+        problems.push(`${where}: "commit" must be the commit it was built from (7 to 40 hex characters, never a dirty tree)`);
+      }
     }
     const kind = KINDS[f.kind];
     if (!Object.hasOwn(KINDS, f.kind ?? '')) {

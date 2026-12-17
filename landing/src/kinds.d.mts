@@ -16,3 +16,6 @@ export const PLATFORM_ORDER: Platform[];
 export function kindsOf(platform: Platform): Kind[];
 export const WINDOWS_CONNECT_WALKED: string;
 export function windowsReady(): boolean;
+export const LINUX_PACKAGE_WALKED: string;
+export function linuxReady(): boolean;
+export const DESKTOP_KINDS: Kind[];

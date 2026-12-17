@@ -20,7 +20,7 @@ export function InstallLinux() {
         <T fa="نصب روی لینوکس" en="Install on Linux" />
       </h1>
       <p className="lede">
-        <T fa="۶۴بیتی، Ubuntu 22.04 یا Debian 12 یا جدیدتر." en="64-bit, Ubuntu 22.04 / Debian 12 or newer." />
+        <T fa="۶۴ بیتی، Ubuntu 22.04 یا Debian 12 یا جدیدتر." en="64-bit, Ubuntu 22.04 / Debian 12 or newer." />
       </p>
 
       <Steps>
@@ -63,23 +63,23 @@ export function InstallLinux() {
             </A>
           </p>
         </Step>
-        <Step title={<T fa="آیکون کنار ساعت" en="The tray icon" />}>
+        <Step title={<T fa="آیکون دال" en="The Daal icon" />}>
           <p>
             <T
-              fa={<>با آیکون، بستن پنجره دال را نمی‌بندد. بار اول دال می‌گوید <L k="tray_still_running_linux" /></>}
-              en={<>With a tray icon, closing the window keeps Daal running. The first time, Daal says <L k="tray_still_running_linux" /></>}
+              fa={<>اگر آیکون دیده شود، با بستن پنجره، دال بسته نمی‌شود. بار اول دال می‌گوید <L k="tray_still_running_linux" /></>}
+              en={<>If the icon shows, closing the window keeps Daal running. The first time, Daal says <L k="tray_still_running_linux" /></>}
             />
           </p>
           <p>
             <T
-              fa={<>برای بستن واقعی: <L k="tray_quit" /> در منوی آیکون.</>}
-              en={<>To really close it: <L k="tray_quit" /> in the icon's menu.</>}
+              fa={<>برای بستن کامل: <L k="tray_quit" /> در منوی آیکون.</>}
+              en={<>To quit fully: <L k="tray_quit" /> in the icon's menu.</>}
             />
           </p>
           <p>
             <T
-              fa="GNOME برای آیکون به افزونهٔ AppIndicator نیاز دارد (Ubuntu آن را دارد). بدون آیکون، بستن پنجره دال را می‌بندد و اتصال قطع می‌شود."
-              en="GNOME needs the AppIndicator extension for the icon (Ubuntu has it). Without a tray, closing the window quits Daal and disconnects."
+              fa="GNOME برای آیکون به افزونهٔ AppIndicator نیاز دارد (Ubuntu آن را دارد). بدون آیکون، با بستن پنجره دال هم بسته می‌شود و اتصال قطع می‌شود."
+              en="GNOME needs the AppIndicator extension for the icon (Ubuntu has it). Without the icon, closing the window quits Daal and disconnects."
             />
           </p>
         </Step>
@@ -97,8 +97,8 @@ export function InstallLinux() {
         <Step title={<L k="settings.autostart" />}>
           <p>
             <T
-              fa={<>این گزینه در <L k="nav.settings" /> بعد از نصب روشن است. دال پنهان باز می‌شود و فقط اگر دفعهٔ قبل وصل بود، وصل می‌شود.</>}
-              en={<>This switch in <L k="nav.settings" /> is on after install. Daal starts hidden, and connects only if it was connected last time.</>}
+              fa={<>این گزینه در <L k="nav.settings" /> بعد از نصب روشن است. دال بدون پنجره باز می‌شود و فقط اگر دفعهٔ قبل وصل بود، وصل می‌شود.</>}
+              en={<>This switch in <L k="nav.settings" /> is on after install. Daal starts without a window, and connects only if it was connected last time.</>}
             />
           </p>
         </Step>
@@ -153,13 +153,13 @@ export function InstallLinux() {
       <Fold title={<T fa="Fedora و GNOME ساده" en="Fedora and plain GNOME" />}>
         <p>
           <T
-            fa="بدون افزونهٔ AppIndicator آیکونی کنار ساعت نیست و بستن پنجره دال را می‌بندد. بستهٔ rpm هنوز روی Fedora امتحان نشده."
-            en="Without the AppIndicator extension there is no tray icon, and closing the window quits Daal. The rpm is not tested on Fedora yet."
+            fa="بدون افزونهٔ AppIndicator آیکون دال دیده نمی‌شود و با بستن پنجره، دال هم بسته می‌شود. بستهٔ rpm هنوز روی Fedora امتحان نشده."
+            en="Without the AppIndicator extension the Daal icon does not show, and closing the window quits Daal. The rpm is not tested on Fedora yet."
           />
         </p>
       </Fold>
 
-      <Fold title={<T fa="بعد از بسته شدن ناگهانی، اینترنت قطع شد" en="The internet stopped after a crash" />}>
+      <Fold title={<T fa="بعد از بسته شدن ناگهانی دال، اینترنت قطع شد" en="The internet stopped after Daal closed suddenly" />}>
         <p>
           <T fa="دال را یک بار باز کنید، یا:" en="Open Daal once, or run:" />
         </p>

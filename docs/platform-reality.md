@@ -17,7 +17,9 @@
 > GNOME-family Linux (GNOME, Unity, Cinnamon, Budgie, MATE) and on Windows
 > (WinINet, per user); KDE, XFCE, LXQt and bare window managers get the
 > address to set by hand. Checked by hand on Linux GNOME through a relay
-> (proxy mode §6.3). **Windows: no connect through a relay is recorded
+> (proxy mode §6.3), with a development build; the packaged Linux files
+> are not offered for download until they are walked through a relay too
+> (`LINUX_PACKAGE_WALKED`). **Windows: no connect through a relay is recorded
 > yet** (desktop packaging spec S3 / M5 item 2, proxy mode §8 Q3), so the
 > download page does not offer Windows files (`landing/src/kinds.mjs`,
 > `WINDOWS_CONNECT_WALKED`). macOS and iOS still carry nothing. The table
@@ -39,7 +41,7 @@ from built binaries, not from a device.
 | Platform | Can it carry traffic? | Could it *claim* to? | Status |
 |---|---|---|---|
 | **Android** | **Yes** — real in-process sing-box over a `VpnService` TUN fd | n/a | The whole device (TUN); tested on phones |
-| **Linux desktop** | **Yes, proxy mode** (since 2026-12-16): apps that use the system proxy, HTTP/HTTPS | It did, until 2026-08-18 | Automatic on GNOME-family desktops, by hand elsewhere; walked through a relay on GNOME |
+| **Linux desktop** | **Yes, proxy mode** (since 2026-12-16): apps that use the system proxy, HTTP/HTTPS | It did, until 2026-08-18 | Automatic on GNOME-family desktops, by hand elsewhere; a development build walked through a relay on GNOME. The packaged files (deb, AppImage) are not offered for download until they are walked too |
 | **Windows** | **Proxy mode in code** (since 2026-12-16), same scope as Linux | It did, until 2026-08-18 | No connect through a relay recorded yet; not offered for download until it is |
 | **macOS** | No | **It did, until this wave** | Stub driver; no helper path designed |
 | **iOS** | No | No (fails honestly) | Tauri app only; the native app + Network Extension referenced by the specs **does not exist in this repo** |

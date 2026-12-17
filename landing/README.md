@@ -82,7 +82,8 @@ DAAL_LANDING_FIXTURE=1 npm --prefix landing run preview   # dist-preview/
 The preview (`DAAL_LANDING_FIXTURE=1`) reads
 `fixtures/catalog.preview.json` instead of `src/published.json`, shows
 "Preview: these files are not real." on every page, shows the Windows
-guide (marked "Not ready yet"), and writes to `dist-preview/`, never
+guide (marked "Not ready yet") and the Linux files (offered only after
+the Linux walk), and writes to `dist-preview/`, never
 `dist/`. `published.json` stays empty in every commit;
 `tools/deploy-landing.sh` refuses to run with `DAAL_LANDING_FIXTURE` set.
 
@@ -115,11 +116,16 @@ get Daal from the person helping you.
 
 `node landing/check-downloads.mjs` checks it:
 
-* Android and Linux files. **Windows files only once a connect through a
-  relay on Windows is recorded**: set `WINDOWS_CONNECT_WALKED` in
-  `src/kinds.mjs` (and update its test) only then. Until then the Windows
-  install page says "Not ready yet" and no guide links to it. macOS and
-  iOS are refused: no data plane (`docs/platform-reality.md`).
+* Android files. **Windows files only once a connect through a relay on
+  Windows is recorded**: set `WINDOWS_CONNECT_WALKED` in `src/kinds.mjs`
+  (and update its test) only then. Until then the Windows install page
+  says "Not ready yet" and no guide links to it. **Linux files only once
+  the packaged files (the deb, and the AppImage if offered) are walked
+  through a relay** (desktop packaging spec M2.3 accept run and the M5
+  Linux items): set `LINUX_PACKAGE_WALKED` in the same file only then.
+  Until then the Linux guide says to get the file from the person
+  helping you. macOS and iOS are refused: no data plane
+  (`docs/platform-reality.md`).
 * Never a desktop file built before 2026-08-18 (those builds could say
   "Connected" while traffic went out in the clear), and never one built
   before 2026-12-16 (before desktop proxy mode, #55, desktop builds
@@ -130,7 +136,8 @@ get Daal from the person helping you.
   is the card's main button (arm64, the full Windows installer, the deb).
   One file per kind.
 * No `-ft` (field test) or `-test` (candidate words) APK, no `-dirty`
-  commit.
+  commit. Desktop file names carry no commit, so each desktop file names
+  it in `"commit"` (7 to 40 hex characters; a dirty tree has none).
 * Every file has its size, SHA-256 and build date; the page shows the
   SHA-256 under each file and on the check page.
 * The preview catalog (`"fixture": true`) is refused.
@@ -138,6 +145,8 @@ get Daal from the person helping you.
 `tools/deploy-landing.sh` also checks the real release (`gh release
 view`): the tag exists, is not a draft, and holds every listed file with
 the listed size. Add a file to the list only after it is published.
+The release commit fills `published.json`; its test only asks that the
+list passes this check and is never the preview catalog.
 
 Release notes for the files themselves: Android, Linux and Windows each
 make a file called `SHA256SUMS`; one release cannot hold three assets

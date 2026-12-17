@@ -51,15 +51,19 @@ function notFound(assets: Assets): string {
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <meta
             httpEquiv="Content-Security-Policy"
-            content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+            content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
           />
           <meta name="referrer" content="no-referrer" />
           <meta name="robots" content="noindex" />
           <title>Daal · 404</title>
           <link rel="stylesheet" href={assets.css} />
+          {/* The Persian line needs the Persian font; its unicode-range
+              keeps it from loading for the English line. */}
+          <link rel="stylesheet" href={assets.cssFa} />
         </head>
         <body>
           <main id="main" className="shell notfound">
+            <h1>404</h1>
             <p lang="fa" dir="rtl">
               این صفحه پیدا نشد. <a href={href('fa', '')}>صفحهٔ اول دال</a>
             </p>
