@@ -111,28 +111,58 @@ package. Without it a person's `.sbpx` could not be opened and every
 desktop publisher verb failed. See the "(M5 fix 2026-12-17)" note in the
 spec. Desktop publisher flows (renting from a PC) were not exercised.
 
-## Found, not fixed
+## Found in the run, and what became of it
+
+Fixed on `feat/desktop-packaging` on 2026-12-18 (spec: the "(M6 fix
+2026-12-18)" note). No package is rebuilt yet; the Windows parts wait for
+the next VM run, listed at the end of that note.
 
 - **RunOnce race at logon (Windows).** Run starts Daal before Explorer's
   RunOnce pass; if Daal reconnects and writes its restore entry first, the
-  pass deletes it, and that session has no restore at the next logon after
-  a crash. Fix idea: write the entry again when it is found missing.
+  pass deletes it, and that session had no restore at the next logon after
+  a crash. **Fixed** (388d609d): while the setting is Daal's, the watcher
+  writes the entry again on its next tick when it is missing.
 - **No log on Windows.** The desktop app installs no logger, so items 7 and
-  19 could not "read the log".
-- **`daal connect` returns about 0.25 s before the GNOME proxy is set**
-  (3 of 3 runs). A script that uses the system proxy right away can race it.
+  19 could not "read the log". **Decided, no log file** (a log of a
+  circumvention app on a family PC is a risk; Linux's window app has none
+  either). Items 7 and 19 now read Windows' Shell-Core events, as this run
+  did.
+- **`daal connect` returned about 0.25 s before the GNOME proxy was set**
+  (3 of 3 runs). **Fixed** (388d609d): a waited connect answers once the
+  watcher has set the proxy (at most 5 s) and says `"system"`.
 - **Wrong advice in two error texts.** ErrBridge and "Daal could not start"
-  both say to close and open Daal again; neither is fixed by a restart.
-- **First-close hint** says the icon is by the clock; on a default
-  Windows 11 it is in the hidden overflow (^).
+  both said to close and open Daal again; neither is fixed by a restart
+  when a file of the install is missing. **Fixed** (a2c696fd, d9f8d213):
+  "Install Daal again." when the engine library or the unseal helper is
+  missing (`ErrHelperMissing`); other failures keep the restart line.
+- **First-close hint** said the icon is by the clock; on a default
+  Windows 11 it is in the hidden overflow (^). **Fixed** (a2c696fd): "Its
+  icon is by the clock or under ^."
 - **Settings → Proxy → Edit** shows Daal's per-protocol value in the
-  address box with an empty port; saving that dialog may break it.
+  address box with an empty port. **Kept**: a single `127.0.0.1:P` would
+  send FTP to the HTTP proxy too; restore stays exact, and a setting the
+  person saves there is theirs.
 - **Changing the way while connected** applies only from the next connect;
-  the disconnected list marks no chosen way.
+  the disconnected list marks no chosen way. **Left** (design, the owner's
+  call).
 - **Reconnect after Quit.** After Quit while connected (or a kill) the next
   manual start reconnects, from the saved wish. Uninstall keeps that wish,
-  so a reinstall reconnects at its first start.
-- **Headless CLI cannot print the Daal address**, so a headless box can only
-  use a File for everyone (known, M2.3).
-- **S8+ (Android):** the add-person button shows «در حال افزودن… (2s)»,
-  Latin digits and an English "s" in Persian text.
+  so a reinstall reconnects at its first start. **Left** (design, the
+  owner's call).
+- **Headless CLI could not print the Daal address**, so a headless box could
+  only use a File for everyone (M2.3). **Fixed** (7399928a): `daal
+  address`. Without a keyring the box cannot keep the address's private
+  half, so the command says so and makes none.
+- **S8+ (Android):** the add-person button showed «در حال افزودن… (2s)»,
+  Latin digits and an English "s" in Persian text. **Fixed** (a2c696fd):
+  «در حال افزودن… (۲ ثانیه)».
+
+The review of the daal-deploy fix (61f53ac) found more, fixed in the same
+pass: the helper's environment lacked `SystemRoot` on Windows (its
+networked verbs would most likely fail there; d9f8d213), a release build
+fell back to a `daal-deploy` on PATH (d9f8d213), plaintext could stay in
+staging after a failed unseal (d9f8d213), the provision journal had no lock
+on Windows (9a8fcf6d), the installer did not stop for a running
+`daal-deploy.exe` (158fc236), and `verify-windows` could compare the
+helper with itself (158fc236). Items 9 and 12 were not repeated with the
+helper in the folder; they are on the next VM run's list.
