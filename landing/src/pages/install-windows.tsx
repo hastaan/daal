@@ -48,7 +48,7 @@ export function InstallWindows() {
         <T fa="نصب روی ویندوز" en="Install on Windows" />
       </h1>
       {!ready && (
-        <p className="preview-banner">
+        <p className="preview-banner in-page">
           <T
             fa="هنوز آماده نیست. این راهنما فقط در پیش‌نمایش دیده می‌شود."
             en="Not ready yet. This guide shows in the preview only."
@@ -150,7 +150,7 @@ export function InstallWindows() {
         </p>
       </Fold>
 
-      <Fold title={<T fa="ویندوز نصب را کاملاً مسدود کرد (Smart App Control)" en="Windows blocked it completely (Smart App Control)" />}>
+      <Fold title={<T fa={<>ویندوز نصب را کاملاً مسدود کرد <bdi dir="ltr">(Smart App Control)</bdi></>} en="Windows blocked it completely (Smart App Control)" />}>
         <p>
           <T
             fa="روی بعضی ویندوزهای ۱۱ تازه، Smart App Control برنامه‌های بدون امضا را مسدود می‌کند و راهی برای رد شدن ندارد. دال روی این کامپیوتر اجرا نمی‌شود."

@@ -112,6 +112,9 @@ a:hover { text-decoration-thickness: 2px; }
   text-align: center;
 }
 
+/* the same banner inside a page (a guide that is not ready yet) */
+.preview-banner.in-page { margin-block: 8px 14px; border-radius: 8px; }
+
 /* header */
 .top { border-bottom: 1px solid var(--line-soft); border-block-end: 1px solid var(--line-soft); }
 .top-row {
@@ -228,6 +231,9 @@ pre code { background: none; padding: 0; }
   border-radius: var(--r-card);
   margin-block-end: 12px;
 }
+.card > h2, .card > h3 { margin-block-start: 0; }
+/* On an install page the card's title is an h2 (its own section); it looks like the home page's h3. */
+.card > h2 { font-size: 19px; line-height: 1.35; margin-block-end: 8px; }
 .file { margin-block: 10px; }
 .btn {
   display: block;

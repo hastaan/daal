@@ -126,7 +126,7 @@ export function Iran() {
       <Fold title={<L k="vpn.consent.other_vpn" line />}>
         <p>
           <T
-            fa={<>در دال <L k="vpn.consent.settings" /> را انتخاب کنید. کنار آن برنامه، چرخ‌دنده را انتخاب کنید و «VPN همیشه روشن» (Always-on VPN) را خاموش کنید.</>}
+            fa={<>در دال <L k="vpn.consent.settings" /> را انتخاب کنید. کنار آن برنامه، چرخ‌دنده را انتخاب کنید و «VPN همیشه روشن» <bdi dir="ltr">(Always-on VPN)</bdi> را خاموش کنید.</>}
             en={<>In Daal choose <L k="vpn.consent.settings" />. Choose the gear next to that app and turn off Always-on VPN.</>}
           />
         </p>
