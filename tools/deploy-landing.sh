@@ -25,8 +25,16 @@
 #                     → Branch: gh-pages / (root) → Save
 #
 # After the first push the site goes live in about a minute.
+#
+# Run it through tools/heavy.sh (it runs npm install and the build).
 
 set -euo pipefail
+
+# The preview build (made-up files, landing/fixtures/) is never published.
+if [ -n "${DAAL_LANDING_FIXTURE:-}" ]; then
+  echo "FATAL: DAAL_LANDING_FIXTURE is set: that is the preview with made-up files. Unset it; the page is built from landing/src/published.json only." >&2
+  exit 1
+fi
 
 DRY_RUN=0
 if [ "${1:-}" = "--dry-run" ]; then

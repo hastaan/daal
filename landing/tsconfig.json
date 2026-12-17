@@ -16,7 +16,9 @@
     "allowSyntheticDefaultImports": true,
     "baseUrl": ".",
     "paths": {
-      "@branding/*": ["../client-shared/branding/*"]
+      "@branding/*": ["../client-shared/branding/*"],
+      "@app-i18n/*": ["../client-ui/src/i18n/*"],
+      "@catalog": ["./src/published.json"]
     }
   },
   "include": ["src/**/*", "vite.config.ts"]

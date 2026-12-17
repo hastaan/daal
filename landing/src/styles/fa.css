@@ -1,0 +1,32 @@
+/* landing/src/styles/fa.css: Persian pages only (after base.css).
+ *
+ * Vazirmatn 33.0.3 (SIL OFL 1.1), the variable build shipped inside the
+ * app (client-ui/src/assets/fonts/vazirmatn/), self-hosted: phones in
+ * Iran often have a poor Persian system font, and a font service may be
+ * blocked. build.mjs copies it with a hashed name and puts its address
+ * in place of __VAZIRMATN__, and copies OFL.txt next to it. The same
+ * unicode-range as the app: Latin falls through to the system font.
+ * No preload: on a slow link it would compete with the page itself, and
+ * font-display: swap shows the text first.
+ */
+
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('__VAZIRMATN__') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+066B-066C;
+}
+
+:root {
+  --font-body: 'Vazirmatn', Tahoma, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+/* Persian is a joined script: no letter spacing anywhere. */
+[dir='rtl'], [dir='rtl'] * { letter-spacing: 0 !important; }
+
+/* Numbered steps in Persian digits. */
+[dir='rtl'] ol { list-style-type: persian; }
+
+body { line-height: 1.85; }
