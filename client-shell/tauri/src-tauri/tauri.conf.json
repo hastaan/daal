@@ -33,7 +33,7 @@
     },
     "bundle": {
         "active": true,
-        "category": "Network",
+        "category": "Utility",
         "shortDescription": "Daal",
         "longDescription": "Daal desktop app.",
         "icon": [

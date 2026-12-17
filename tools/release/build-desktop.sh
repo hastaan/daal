@@ -108,7 +108,7 @@ case "$gd" in /*) ;; *) gd="$ROOT/$gd" ;; esac
 exec 8>>"$gd/daal-build-desktop.lock"
 flock -n 8 || die "another run of build-desktop.sh is building now (lock $gd/daal-build-desktop.lock)"
 
-mkdir -p "$CACHE"/{home,cargo,npm,gocache,ui,logs}
+mkdir -p "$CACHE"/{home,cargo,npm,gocache,ui-npm,logs}
 
 # ---- the container --------------------------------------------------------
 # run_in <net|offline> <step> [args...]: one in-container step.
@@ -118,7 +118,21 @@ run_in() {
   if [[ "$net" == net ]]; then netflag=(); fi
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
     || die "the image $IMAGE is missing: run tools/release/build-desktop.sh --image first"
-  docker run --rm "${netflag[@]}" \
+  # client-ui/node_modules. In a worktree it is an absolute link to
+  # another checkout's folder: the cache's folder $CACHE/ui-npm is mounted
+  # as the link target's parent, so npm ci installs there and never
+  # deletes through the link. In a plain checkout npm ci runs in client-ui.
+  local nm="$ROOT/client-ui/node_modules" ui_npm_dir=/src/client-ui ui_mount=() t
+  if [[ -L "$nm" ]]; then
+    t="$(readlink "$nm")"
+    [[ "$t" == /* && "$(basename "$t")" == node_modules ]] \
+      || die "client-ui/node_modules is a link this script does not handle ($t)"
+    ui_npm_dir="$(dirname "$t")"
+    mkdir -p "$CACHE/ui-npm"
+    ui_mount=(-v "$CACHE/ui-npm:$ui_npm_dir")
+  fi
+  docker run --rm "${netflag[@]}" "${ui_mount[@]}" "${RUN_EXTRA[@]}" \
+    -e DAAL_UI_NPM_DIR="$ui_npm_dir" \
     --memory 6g --memory-swap 6g \
     --user "$(id -u):$(id -g)" \
     -e HOME=/work/home -e CARGO_HOME=/work/cargo -e npm_config_cache=/work/npm \
@@ -132,6 +146,10 @@ run_in() {
     -v "$GOMOD_HOST:/gomod:$gomod_mode" -v "$GOROOT_HOST:$GOROOT_HOST:ro" -v "$GOSHARE_HOST:$GOSHARE_HOST:ro" \
     -w /src "$IMAGE" bash /src/tools/release/desktop/in-container.sh "$@"
 }
+
+# Extra docker arguments for one run_in call (the output folder to check:
+# dist-release may be a link out of the repository).
+RUN_EXTRA=()
 
 COMMIT="$(git -C "$ROOT" rev-parse --short=7 HEAD)"
 if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then COMMIT="$COMMIT-dirty"; fi
@@ -171,21 +189,24 @@ sign_sums() {
 
 write_meta() { # <dir> <os>
   local dir="$1" os="$2"
-  (cd "$dir" && sha256sum -- $(ls | grep -vE '^(SHA256SUMS|SHA256SUMS\.sig|SOURCE_COMMIT|toolchain\.txt)$') > SHA256SUMS)
+  local files
+  files="$(cd "$dir" && find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.sig ! -name SOURCE_COMMIT ! -name toolchain.txt | sed 's|^\./||' | sort)"
+  (cd "$dir" && printf '%s\n' "$files" | xargs -d '\n' sha256sum -- > SHA256SUMS)
   echo "$COMMIT" > "$dir/SOURCE_COMMIT"
   run_in offline toolchain > "$dir/toolchain.txt"
   {
     echo "image: $(docker image inspect --format '{{.Id}}' "$IMAGE")"
     echo "os: $os"
     echo "sizes:"
-    (cd "$dir" && for f in *; do case "$f" in SHA256SUMS*|SOURCE_COMMIT|toolchain.txt) ;; *) printf '  %s %s\n' "$f" "$(stat -c %s "$f")" ;; esac; done)
+    (cd "$dir" && printf '%s\n' "$files" | while IFS= read -r f; do printf '  %s %s\n' "$f" "$(stat -c %s "$f")"; done)
   } >> "$dir/toolchain.txt"
   sign_sums "$dir"
 }
 
 # ---- builds ---------------------------------------------------------------
 release_config() { # <os> <extra-json-or-empty> -> path of a merged config file under src-tauri/target-jammy
-  local os="$1" extra="$2" out="$SRC_TAURI/target-jammy/release-config-$os.json"
+  local os="$1" extra="$2" out
+  out="$SRC_TAURI/target-jammy/release-config-$os.json"
   mkdir -p "$SRC_TAURI/target-jammy"
   python3 - "$TAURI_DIR/packaging/tauri.release.$os.json" "$extra" "$out" <<'PY'
 import json, sys
@@ -212,22 +233,37 @@ build_windows() {
   if [[ -f "$SRC_TAURI/stage/linux-x64/libdaalcore.so" ]]; then
     run_in offline compare-exports
   fi
-  local nsis="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release/bundle/nsis"
+  local rel="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release"
+  local nsis="$rel/bundle/nsis"
   local out="$OUTDIR/windows"
   rm -rf "$out"; mkdir -p "$out"
-  local kind mode cfg name
+  local kind wvmode cfg name
   for kind in full small; do
     if [[ $kind == full ]]; then
-      mode='{"type":"offlineInstaller","silent":true}'; name="Daal_${VERSION}_x64-setup-full.exe"
+      wvmode='{"type":"offlineInstaller","silent":true}'; name="Daal_${VERSION}_x64-setup-full.exe"
     else
-      mode='{"type":"embedBootstrapper","silent":true}'; name="Daal_${VERSION}_x64-setup.exe"
+      wvmode='{"type":"embedBootstrapper","silent":true}'; name="Daal_${VERSION}_x64-setup.exe"
     fi
-    cfg="$(release_config windows "{\"bundle\":{\"windows\":{\"webviewInstallMode\":$mode}}}")"
+    cfg="$(release_config windows "{\"bundle\":{\"windows\":{\"webviewInstallMode\":$wvmode}}}")"
     rm -rf "$nsis"
-    if ! run_in offline tauri x86_64-pc-windows-gnu nsis "$cfg"; then
-      say "the NSIS bundling step failed (offline). If the log above shows a download"
-      say "(nsis_tauri_utils.dll or WebView2), the bundler cache is cold: those downloads"
-      say "need the owner's approval, then: tools/release/build-desktop.sh --fetch-windows-tools"
+    rm -f "$rel/daal-desktop.exe"   # so a failed run never leaves an old exe behind
+    if ! run_in offline tauri x86_64-pc-windows-gnu - "$cfg"; then
+      say "the Windows build or its NSIS bundling failed (offline). If the log above shows a"
+      say "download (nsis_tauri_utils.dll or WebView2), the bundler cache is cold: those"
+      say "downloads need the owner's approval, then: build-desktop.sh --fetch-windows-tools"
+      rm -rf "$out"
+      if [[ -f "$rel/daal-desktop.exe" && $compile_only -eq 0 ]]; then
+        # The app itself built: stage it unpackaged for the VM spike
+        # (S2/S3: copy the folder to the VM and run daal-desktop.exe).
+        # NOT an installer; never hand it to anyone.
+        local u="$OUTDIR/windows-unpackaged"
+        rm -rf "$u"; mkdir -p "$u/resources"
+        cp "$rel/daal-desktop.exe" "$rel/WebView2Loader.dll" "$u/"
+        cp "$SRC_TAURI"/stage/windows-x64/* "$u/resources/"
+        RUN_EXTRA=(-v "$u:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
+        write_meta "$u" windows-unpackaged
+        say "staged for the VM spike only (not an installer): $u"
+      fi
       exit 1
     fi
     local built; built="$(ls "$nsis"/*-setup.exe 2>/dev/null | head -n1)"
@@ -235,7 +271,7 @@ build_windows() {
     cp "$built" "$out/$name"
     cp "$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release/nsis/x64/installer.nsi" "$out/.installer-$kind.nsi"
   done
-  run_in offline verify-windows "/src/${out#"$ROOT"/}"
+  RUN_EXTRA=(-v "$out:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
   rm -f "$out"/.installer-*.nsi
   if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
   write_meta "$out" windows
@@ -252,7 +288,7 @@ build_linux() {
   local cfg; cfg="$(release_config linux "")"
   run_in offline tauri x86_64-unknown-linux-gnu deb,rpm "$cfg"
   cp "$bdir"/deb/*.deb "$bdir"/rpm/*.rpm "$out/"
-  run_in offline verify-linux "/src/${out#"$ROOT"/}"
+  RUN_EXTRA=(-v "$out:/out"); run_in offline verify-linux /out; RUN_EXTRA=()
   if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
   write_meta "$out" linux
   ls -l "$out" >&2

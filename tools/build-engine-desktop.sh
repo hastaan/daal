@@ -120,7 +120,7 @@ fi
 case "$LIB" in
   *.so)
     if command -v nm >/dev/null 2>&1; then
-      if ! nm -D --defined-only "$OUT/$LIB" | grep -q ' T engine_set_proxy_mode$'; then
+      if ! nm -D --defined-only "$OUT/$LIB" | grep ' T engine_set_proxy_mode$' >/dev/null; then
         echo "FATAL: $OUT/$LIB does not export engine_set_proxy_mode." >&2
         exit 1
       fi
@@ -133,7 +133,9 @@ case "$LIB" in
       exit 1
     fi
     pe="$("$PE_OBJDUMP" -p "$OUT/$LIB")"
-    if ! printf '%s\n' "$pe" | grep -qw engine_set_proxy_mode; then
+    # A here-string, not a pipe: grep -q stops reading at the first match
+    # and, under pipefail, the writer's SIGPIPE would read as "missing".
+    if ! grep -qw engine_set_proxy_mode <<<"$pe"; then
       rm -f "$OUT/$LIB"
       echo "FATAL: $OUT/$LIB does not export engine_set_proxy_mode." >&2
       exit 1
