@@ -1,7 +1,20 @@
 {
     "$schema": "https://schema.tauri.app/config/2",
     "bundle": {
-        "targets": ["deb", "rpm", "appimage"],
-        "resources": ["resources/*"]
+        "targets": [
+            "deb",
+            "rpm",
+            "appimage"
+        ],
+        "resources": [
+            "resources/*"
+        ],
+        "icon": [
+            "icons/512x512.png",
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.ico"
+        ]
     }
 }
