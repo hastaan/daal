@@ -22,8 +22,9 @@
 ;      Daal's is left set; anything else means it may be.
 ;   4b. The publisher helper `daal-deploy.exe` (beside the exe) can outlive
 ;      a killed or crashed Daal, possibly while renting a server. Wait up
-;      to 10 s for it to end; still running: show $(appRunning) and stop,
-;      as for exit 9. Never kill it (that strands a paid server), and never
+;      to 10 s for it to end; still running: show $(daalRelayBusy) ("Daal
+;      is setting up a relay", not $(appRunning): there is no Daal window
+;      left to close) and stop. Never kill it (that strands a paid server), and never
 ;      go on (its image is locked: the update's File would fail, the
 ;      uninstaller's Delete would leave the folder). After step 4, so the
 ;      proxy setting is back whatever happens.
@@ -108,8 +109,9 @@
       IntOp $R3 $R3 + 1
     ${Loop}
     ${If} $R0 = 0
-      nsis_tauri_utils::StrReplace "$(appRunning)" "{{product_name}}" "${PRODUCTNAME}"
-      Pop $R1
+      ; Not $(appRunning): Daal itself is gone by now and the helper has no
+      ; window, so there is nothing to close.
+      StrCpy $R1 "$(daalRelayBusy)"
       IfSilent +2
         MessageBox MB_ICONEXCLAMATION|MB_OK "$R1"
       Abort "$R1"

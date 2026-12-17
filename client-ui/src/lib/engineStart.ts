@@ -14,7 +14,7 @@
 // here is the raw reason for the Details fold". The sentence the person
 // reads is ours (`engine.start_failed.*`), never the reason.
 import { useCallback, useEffect, useState } from 'react';
-import { engineStatus } from './bridge';
+import { engineStatus, isAndroid } from './bridge';
 import { errorText } from './errorText';
 
 export interface EngineStart {
@@ -74,12 +74,18 @@ export function engineStartProblem(
 
 /** The what-to-do line under "Daal could not start", by the reason.
  *
- *  A part of Daal that is missing or cannot be loaded (the engine
- *  library not found, quarantined by an antivirus, from another build):
- *  opening Daal again cannot help, installing it again does. Anything
- *  else keeps the restart line (M5 found the restart advice shown for
- *  a missing library). */
-export function startFailedAdviceKey(detail?: string): string {
+ *  On a computer, a part of Daal that is missing or cannot be loaded
+ *  (the engine library not found, quarantined by an antivirus, from
+ *  another build): opening Daal again cannot help, installing it again
+ *  does. Anything else keeps the restart line (M5 found the restart
+ *  advice shown for a missing library).
+ *
+ *  Android always keeps the restart line. There "engine load failed" is
+ *  a dlopen failure that can pass (out of memory on a low-RAM phone), and
+ *  "install again" reads as "uninstall, then install", which deletes the
+ *  saved routes and a publisher's operator database for good. */
+export function startFailedAdviceKey(detail?: string, android: boolean = isAndroid()): string {
+    if (android) return 'engine.start_failed.body';
     return detail && /could not find libdaalcore|engine load failed/i.test(detail)
         ? 'engine.start_failed.reinstall'
         : 'engine.start_failed.body';

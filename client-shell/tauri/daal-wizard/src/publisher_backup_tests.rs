@@ -2446,3 +2446,48 @@ fn a_restore_forgets_the_servers_check() {
     assert!(backup_restore(&b.ctx, &path, &words, None).is_err());
     assert_eq!(cached(&b).map(|c| c.0), Some(0));
 }
+
+// ------------------------------------------------------ journal lock files
+
+/// On Windows a running setup locks `<id>.jsonl.lock` beside its journal
+/// (provision_journal::lock_path). That file is not a journal: the backup
+/// lists the journal alone, and the running-setup check reads each
+/// journal once, through the journal's own lock.
+#[test]
+fn a_journal_lock_file_is_not_a_journal() {
+    let p = phone();
+    let j = crate::provision_journal::prepare(&p.ctx.journal_dir, 7).unwrap();
+    std::fs::write(&j, JOURNAL).unwrap();
+    let beside = p.ctx.journal_dir.join("7.jsonl.lock");
+    std::fs::write(&beside, b"").unwrap();
+
+    let journals: Vec<String> = file_inventory(&p.ctx, &[7], &[])
+        .into_iter()
+        .filter(|(a, _, _)| *a == Area::Journal)
+        .map(|(_, rel, _)| rel)
+        .collect();
+    assert_eq!(journals, vec!["7.jsonl".to_string()]);
+
+    assert!(!any_journal_locked(&p.ctx), "nothing holds a lock");
+    // Held the way a running setup holds it on this system.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(crate::provision_journal::lock_path(&j))
+        .unwrap();
+    held.lock().unwrap();
+    assert!(any_journal_locked(&p.ctx), "the journal's own lock is seen");
+    held.unlock().unwrap();
+    assert!(!any_journal_locked(&p.ctx));
+
+    // On Unix the journal is its own lock, so a lock on the `.lock` file
+    // is no setup's: it counts only if the scan took that file for a
+    // journal.
+    #[cfg(unix)]
+    {
+        let f = std::fs::File::open(&beside).unwrap();
+        f.lock().unwrap();
+        assert!(!any_journal_locked(&p.ctx), "the .lock file was read as a journal");
+        f.unlock().unwrap();
+    }
+}

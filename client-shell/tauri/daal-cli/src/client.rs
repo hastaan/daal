@@ -166,8 +166,13 @@ fn status(link: &mut dyn Link, g: &Global, l: Locale, check: bool) -> Report {
 }
 
 fn connect(link: &mut dyn Link, g: &Global, l: Locale, way: Option<Way>, wait: bool, timeout_s: Option<u64>) -> Report {
+    // A waited connect that carries answers only once the system proxy is
+    // settled too (up to SETTLE_WAIT more, daal-host control.rs): that
+    // time is not the connect's, so a route that carries just before S
+    // is still answered "Connected".
     let within = match (wait, timeout_s) {
-        (_, Some(s)) => Some(Duration::from_secs(s)),
+        (true, Some(s)) => Some(Duration::from_secs(s) + daal_desktop_core::sysproxy::SETTLE_WAIT),
+        (false, Some(s)) => Some(Duration::from_secs(s)),
         (true, None) => None,
         (false, None) => Some(ASK),
     };
@@ -195,6 +200,11 @@ fn connect(link: &mut dyn Link, g: &Global, l: Locale, way: Option<Way>, wait: b
             let rep = Report::new(exit::OK);
             if g.json {
                 rep.out(v.to_string())
+            } else if v["system"].as_str() == Some("not_set") {
+                // Connected, but the system proxy this Daal manages is not
+                // in place: say so on stderr (exit 0: the connection is up;
+                // `--json` carries it as "system").
+                rep.out(t(l, "connection.connected")).err(t(l, "cli.system_proxy_not_set"))
             } else {
                 rep.out(t(l, "connection.connected"))
             }
@@ -601,6 +611,7 @@ mod tests {
     struct Fake {
         answers: VecDeque<Result<Response, ClientError>>,
         asked: Vec<Cmd>,
+        waits: Vec<Option<Duration>>,
         start: Start,
         started: bool,
         dir: tempfile::TempDir,
@@ -618,13 +629,14 @@ mod tests {
 
     impl Fake {
         fn new(answers: Vec<Result<Response, ClientError>>) -> Fake {
-            Fake { answers: answers.into(), asked: vec![], start: Start::NoDisplay, started: false, dir: tempfile::tempdir().unwrap() }
+            Fake { answers: answers.into(), asked: vec![], waits: vec![], start: Start::NoDisplay, started: false, dir: tempfile::tempdir().unwrap() }
         }
     }
 
     impl Link for Fake {
-        fn ask(&mut self, cmd: Cmd, _w: Option<Duration>) -> Result<Response, ClientError> {
+        fn ask(&mut self, cmd: Cmd, w: Option<Duration>) -> Result<Response, ClientError> {
             self.asked.push(cmd);
+            self.waits.push(w);
             self.answers.pop_front().unwrap_or(Err(ClientError::BadAnswer))
         }
         fn start(&mut self) -> Start {
@@ -704,6 +716,28 @@ mod tests {
         f.start = Start::Started;
         assert_eq!(run(&mut f, "connect").code, 0);
         assert_eq!(f.asked.len(), 2);
+    }
+
+    /// The system proxy's settle wait is added to --timeout S (it is
+    /// not the connect's time), and a text-mode "Connected" whose system
+    /// proxy was not set says so on stderr.
+    #[test]
+    fn connect_timeout_and_the_system_proxy() {
+        let settle = daal_desktop_core::sysproxy::SETTLE_WAIT;
+        let mut f = Fake::new(vec![ok(serde_json::json!({"connected":true}))]);
+        assert_eq!(run(&mut f, "connect --timeout 10").code, 0);
+        assert_eq!(f.waits, vec![Some(Duration::from_secs(10) + settle)]);
+        let mut f = Fake::new(vec![ok(serde_json::json!({"started":true}))]);
+        run(&mut f, "connect --no-wait --timeout 10");
+        assert_eq!(f.waits, vec![Some(Duration::from_secs(10))]);
+
+        let r = run(&mut Fake::new(vec![ok(serde_json::json!({"connected":true,"system":"not_set"}))]), "connect");
+        assert_eq!(r.code, 0);
+        assert_eq!(r.out, vec![t(Locale::En, "connection.connected")]);
+        assert_eq!(r.err, vec![t(Locale::En, "cli.system_proxy_not_set")]);
+        assert_ne!(r.err[0], "cli.system_proxy_not_set", "the key has words");
+        let r = run(&mut Fake::new(vec![ok(serde_json::json!({"connected":true,"system":"set"}))]), "connect");
+        assert!(r.err.is_empty());
     }
 
     #[test]

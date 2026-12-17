@@ -603,7 +603,7 @@ mod tests {
         } else {
             assert_eq!(lock_path(j), j);
         }
-        // The backup's scan of the journal folder counts journals only.
-        assert!(!"7.jsonl.lock".ends_with(".jsonl"));
+        // That the backup and its running-setup check skip the lock file:
+        // publisher_backup_tests.rs, a_journal_lock_file_is_not_a_journal.
     }
 }

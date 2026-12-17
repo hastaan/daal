@@ -341,44 +341,56 @@ pub fn restore(b: &mut dyn Backend, p: &Paths) -> Restored {
     }
 }
 
-fn write_login_entry(p: &Paths, m: &Marker) {
+/// Write the restore-at-login entry for this marker. `true` when it was
+/// written; `false` when it was not (no entry of this kind here, a path
+/// it cannot hold, a failed write).
+fn write_login_entry(p: &Paths, m: &Marker) -> bool {
     if let Saved::Windows(_) = &m.saved {
-        if p.run_once {
-            write_run_once(p);
-        }
-        return;
+        return p.run_once && write_run_once(p);
     }
-    let (Some(entry), Some(exe)) = (&p.login_entry, &p.exe) else {
-        return;
+    let Some(entry) = &p.login_entry else {
+        return false;
     };
-    let Saved::Gnome(g) = &m.saved else {
-        return;
-    };
-    let Some(l) = Listen::parse(&m.our_listen) else {
-        return;
-    };
-    let Some(text) = gnome::login_entry_text(exe, entry, &g.fallback_mode(), l.port) else {
-        log::warn!("sysproxy: no login entry (a path the entry cannot quote)");
-        return;
+    let Some(text) = gnome_entry_text(p, m) else {
+        if p.exe.is_some() {
+            log::warn!("sysproxy: no login entry (a path the entry cannot quote)");
+        }
+        return false;
     };
     if let Some(dir) = entry.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     if marker::write_atomic(entry, text.as_bytes()).is_err() {
         log::warn!("sysproxy: the restore-at-login entry was not written");
+        return false;
     }
+    true
+}
+
+/// The Linux entry's text for this marker, as [`write_login_entry`]
+/// writes it; `None` when there is none to write (not a GNOME marker, no
+/// entry path or program path, or a path the entry cannot quote).
+fn gnome_entry_text(p: &Paths, m: &Marker) -> Option<String> {
+    let (Some(entry), Some(exe), Saved::Gnome(g)) = (&p.login_entry, &p.exe, &m.saved) else {
+        return None;
+    };
+    let l = Listen::parse(&m.our_listen)?;
+    gnome::login_entry_text(exe, entry, &g.fallback_mode(), l.port)
 }
 
 #[cfg(windows)]
-fn write_run_once(p: &Paths) {
+fn write_run_once(p: &Paths) -> bool {
     let ok = p.exe.as_deref().is_some_and(|exe| windows::run_once_set(exe).is_ok());
     if !ok {
         log::warn!("sysproxy: the restore-at-logon entry was not written");
     }
+    ok
 }
 
 #[cfg(not(windows))]
-fn write_run_once(_: &Paths) {}
+fn write_run_once(_: &Paths) -> bool {
+    false
+}
 
 /// Is the restore-at-login entry in place, as [`write_login_entry`]
 /// writes it for this marker?
@@ -408,19 +420,26 @@ pub fn rearm_login_entry(system: System, marker_present: bool, entry: EntryState
     matches!(system, System::Set | System::Held) && marker_present && entry == EntryState::Missing
 }
 
+/// Present only when the entry is the one [`write_login_entry`] would
+/// write now for this program (Windows: the RunOnce command; Linux: the
+/// autostart file's whole text, so an older AppImage's path or another
+/// install's entry is rewritten). `Unknown` when no entry can be written
+/// here at all (a path the entry cannot hold): retrying every tick could
+/// never help.
 fn login_entry_state(p: &Paths, m: &Marker) -> EntryState {
     match &m.saved {
         Saved::Windows(_) => run_once_state(p),
-        Saved::Gnome(_) => match (&p.login_entry, &p.exe) {
-            (Some(entry), Some(_)) => {
-                if entry.is_file() {
-                    EntryState::Present
-                } else {
-                    EntryState::Missing
-                }
+        Saved::Gnome(_) => {
+            let (Some(entry), Some(want)) = (&p.login_entry, gnome_entry_text(p, m)) else {
+                return EntryState::Unknown;
+            };
+            match std::fs::read(entry) {
+                Ok(have) if have == want.as_bytes() => EntryState::Present,
+                Ok(_) => EntryState::Missing,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => EntryState::Missing,
+                Err(_) => EntryState::Unknown,
             }
-            _ => EntryState::Unknown,
-        },
+        }
     }
 }
 
@@ -429,6 +448,10 @@ fn run_once_state(p: &Paths) -> EntryState {
     let (true, Some(exe)) = (p.run_once, p.exe.as_deref()) else {
         return EntryState::Unknown;
     };
+    if windows::run_once_command(exe).is_none() {
+        // A path RunOnce cannot hold: never writable, so never "missing".
+        return EntryState::Unknown;
+    }
     match windows::run_once_get() {
         Ok(v) if windows::run_once_is_ours(v.as_deref(), exe) => EntryState::Present,
         Ok(_) => EntryState::Missing,
@@ -612,6 +635,9 @@ struct OwnerState {
     leftover_wait: u32,
     /// Apply attempts so far ([`Owner::wait_settled`] waits for a new one).
     set_attempts: u64,
+    /// Ticks to skip before a restore-at-login entry whose write failed
+    /// is tried again ([`Owner::keep_login_entry`]).
+    entry_retry_wait: u32,
 }
 
 /// What `proxy_status` reports of the owner.
@@ -714,6 +740,7 @@ impl Owner {
                 wiped: false,
                 leftover_wait: 0,
                 set_attempts: 0,
+                entry_retry_wait: 0,
             }),
             paths,
             factory,
@@ -837,10 +864,12 @@ impl Owner {
     /// away raced the watcher. The answer now waits for the setting.
     ///
     /// Returns at once when the setting is already Daal's (`Set`,
-    /// `Held`) or nothing is wanted (`intent` off). `NotSet` only from an
-    /// apply that ran after this call began (an older failure may be
-    /// retried by the tick this call wakes). `Off` after `within`: the
-    /// watcher has not seen the route carry yet.
+    /// `Held`) or nothing is wanted (`intent` off). `NotSet` from an
+    /// apply that ran after this call began, or one that failed for this
+    /// connect before it began (`gave_up`: [`Owner::set_intent_on`]
+    /// clears it at every connect, and no tick retries it, so waiting
+    /// would only sit out `within`). `Off` after `within`: the watcher
+    /// has not seen the route carry yet.
     pub fn wait_settled(&self, within: Duration) -> System {
         let start = self.state().set_attempts;
         self.poke();
@@ -851,7 +880,7 @@ impl Owner {
                 match st.system {
                     _ if !st.intent_on => return st.system,
                     System::Set | System::Held => return st.system,
-                    System::NotSet if st.set_attempts > start || st.wiped => return System::NotSet,
+                    System::NotSet if st.gave_up || st.set_attempts > start || st.wiped => return System::NotSet,
                     _ => {}
                 }
                 if std::time::Instant::now() >= end {
@@ -897,22 +926,32 @@ impl Owner {
                 st.gave_up = false;
             }
         }
-        self.keep_login_entry(&st);
+        self.keep_login_entry(&mut st);
         d
     }
 
     /// While the setting is Daal's, put the restore-at-login entry back
-    /// if something deleted it ([`rearm_login_entry`]).
-    fn keep_login_entry(&self, st: &OwnerState) {
+    /// if something deleted it ([`rearm_login_entry`]). A write that
+    /// failed is tried again only every [`LEFTOVER_RETRY_TICKS`]-th tick,
+    /// so a write that keeps failing does not fill the log.
+    fn keep_login_entry(&self, st: &mut OwnerState) {
         if st.wiped || !matches!(st.system, System::Set | System::Held) || !self.is_owner() {
+            st.entry_retry_wait = 0;
+            return;
+        }
+        if st.entry_retry_wait > 0 {
+            st.entry_retry_wait -= 1;
             return;
         }
         let Ok(Some(m)) = marker::read(&self.paths.state_dir) else {
             return;
         };
         if rearm_login_entry(st.system, true, login_entry_state(&self.paths, &m)) {
-            write_login_entry(&self.paths, &m);
-            log::info!("sysproxy: the restore-at-login entry was gone; written again");
+            if write_login_entry(&self.paths, &m) {
+                log::info!("sysproxy: the restore-at-login entry was gone or not this program's; written again");
+            } else {
+                st.entry_retry_wait = LEFTOVER_RETRY_TICKS - 1;
+            }
         }
     }
 

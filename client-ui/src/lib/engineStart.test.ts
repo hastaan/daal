@@ -1,13 +1,14 @@
 // A failed engine start keeps the app alive (first phone pass, lane C);
 // the pages must then SAY the app could not start instead of drawing an
 // ordinary "not connected".
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     engineStartProblem,
     isEngineUnavailable,
     isVersionMismatch,
     parseEngineStatus,
     publisherBootFailureKey,
+    startFailedAdviceKey,
     tapAllowedWithStartProblem,
 } from './engineStart';
 import en from '../i18n/en.json';
@@ -70,6 +71,35 @@ describe('the publisher tab when its list could not be read at start', () => {
     });
     it('keeps the ordinary sentence for anything else', () => {
         expect(publisherBootFailureKey('database is locked', parseEngineStatus(up))).toBe('pub.fail.generic');
+    });
+});
+
+describe('the what-to-do line under "Daal could not start"', () => {
+    const winMissing = 'engine load failed for C:\\Daal\\resources\\libdaalcore.dll: LoadLibraryExW failed';
+    const androidDlopen =
+        'engine load failed for /data/app/~~x/org.daal.desktop-y/lib/arm64/libdaalcore.so: dlopen failed: couldn\'t map "libdaalcore.so" segment 2: Out of memory';
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('says to install again on a computer when a part of Daal is missing', () => {
+        expect(startFailedAdviceKey(winMissing, false)).toBe('engine.start_failed.reinstall');
+        expect(startFailedAdviceKey('could not find libdaalcore — set $DAAL_ENGINE_LIB or install the engine library', false)).toBe(
+            'engine.start_failed.reinstall',
+        );
+        expect(startFailedAdviceKey('open secrets.key: permission denied', false)).toBe('engine.start_failed.body');
+    });
+
+    it('keeps the restart line on Android, even for a failed load (it can pass, and reinstalling can lose data)', () => {
+        expect(startFailedAdviceKey(androidDlopen, true)).toBe('engine.start_failed.body');
+        expect(startFailedAdviceKey('could not find libdaalcore — set $DAAL_ENGINE_LIB or install the engine library', true)).toBe(
+            'engine.start_failed.body',
+        );
+    });
+
+    it('knows it is on Android from the WebView by default', () => {
+        vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 11; SM-A125F) AppleWebKit/537.36' });
+        expect(startFailedAdviceKey(androidDlopen)).toBe('engine.start_failed.body');
+        vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0' });
+        expect(startFailedAdviceKey(winMissing)).toBe('engine.start_failed.reinstall');
     });
 });
 

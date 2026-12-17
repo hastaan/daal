@@ -20,6 +20,7 @@
 // reload, showing the user nothing and committing nothing.
 
 import type { PreviewedBundle, TrustDecision } from '../contract/D2Contract';
+import { isAndroid } from './bridge';
 
 /** Verdict shape returned by the engine's importer ABI. Mirrors
  *  `bundle/go/importer.Verdict`. */
@@ -224,12 +225,16 @@ export interface ErrorParts {
     raw: string | null;
 }
 
-export function errorParts(t: (k: string) => string, raw: string): ErrorParts {
+export function errorParts(t: (k: string) => string, raw: string, android: boolean = isAndroid()): ErrorParts {
     if (!raw) return { text: raw, raw: null };
     const known = (key: string): ErrorParts => ({ text: t(key), raw: null });
     const m = raw.match(/^(Err[A-Z][A-Za-z]+):\s*/);
     if (m) {
-        const key = `add.err.${m[1]}`;
+        // "Install Daal again" is a computer's line. On Android it reads as
+        // "uninstall, then install", which deletes the saved routes and a
+        // publisher's operator database for good: keep the restart line.
+        const code = android && m[1] === 'ErrHelperMissing' ? 'ErrBridge' : m[1];
+        const key = `add.err.${code}`;
         const copy = t(key);
         if (copy && copy !== key) return { text: copy, raw: null };
     }

@@ -782,6 +782,8 @@ EOF
     for f in English Farsi; do
       grep -q '^LangString ^Branding ' "$SRC/client-shell/tauri/packaging/windows/nsis/$f.nsh" \
         || bad "$f.nsh does not set the footer (^Branding): NSIS would show its own name"
+      grep -q '^LangString daalRelayBusy ' "$SRC/client-shell/tauri/packaging/windows/nsis/$f.nsh" \
+        || bad "$f.nsh lacks daalRelayBusy (hooks.nsh step 4b)"
     done
     # Where each piece sits in the hooks, not only that it is in the file
     # (hooks-structure, below): the update guard around all of
@@ -882,8 +884,9 @@ for name, body, l in [("PREINSTALL", pre_i, "!insertmacro DAAL_STATUS_LINE ${SW_
     need(at_top(body, l), "%s lacks (unconditionally): %s" % (name, l))
 
 # A running publisher helper (daal-deploy.exe, it can outlive a killed
-# Daal mid-rent) stops an update or an uninstall with $(appRunning): looked
-# for after the proxy restore (step 4), never killed (review of the
+# Daal mid-rent) stops an update or an uninstall with $(daalRelayBusy)
+# ("setting up a relay", not $(appRunning): no Daal is left to close):
+# looked for after the proxy restore (step 4), never killed (review of the
 # daal-deploy ship, M6).
 stop = block("!macro DAAL_STOP_AND_RESTORE", "!macroend")
 find_d = 'nsis_tauri_utils::FindProcessCurrentUser "daal-deploy.exe"'
@@ -895,6 +898,8 @@ need(not any("KillProcess" in l and "daal-deploy" in l for l in stop), "DAAL_STO
 if find_i:
     after = stop[min(find_i):]
     need('Abort "$R1"' in after, "DAAL_STOP_AND_RESTORE goes on while daal-deploy.exe runs")
+    need('StrCpy $R1 "$(daalRelayBusy)"' in after and not any("$(appRunning)" in l for l in after),
+         "DAAL_STOP_AND_RESTORE answers a running daal-deploy.exe with something other than $(daalRelayBusy)")
 need(at_top(pre_i, "!insertmacro DAAL_STOP_AND_RESTORE") and at_top(pre_u, "!insertmacro DAAL_STOP_AND_RESTORE"),
      "PREINSTALL or PREUNINSTALL does not run DAAL_STOP_AND_RESTORE unconditionally")
 PY

@@ -32,6 +32,11 @@ LangString webview2InstallError ${LANG_ENGLISH} "WebView2 was not installed (cod
 LangString webview2InstallSuccess ${LANG_ENGLISH} "WebView2 installed"
 LangString deleteAppData ${LANG_ENGLISH} "Also clear the app's page data (routes and keys stay)"
 
+; Daal's own (hooks.nsh step 4b): only the windowless publisher helper
+; daal-deploy.exe is left running, so there is no Daal to close. Same words
+; as the command line's busy answer (cli.busy).
+LangString daalRelayBusy ${LANG_ENGLISH} "Daal is setting up a relay. Try again when it ends."
+
 ; NSIS's own strings on the pages (its English.nlf and the Modern UI's
 ; English.nsh, both loaded by MUI_LANGUAGE before this file): shorter, and
 ; no footer "Nullsoft Install System". A later LangString replaces the

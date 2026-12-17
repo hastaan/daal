@@ -33,6 +33,9 @@ LangString webview2InstallError ${LANG_FARSI} "WebView2 نصب نشد (کد $1)"
 LangString webview2InstallSuccess ${LANG_FARSI} "WebView2 نصب شد"
 LangString deleteAppData ${LANG_FARSI} "اطلاعات صفحهٔ برنامه هم پاک شود (راه‌ها و کلیدها می‌مانند)"
 
+; Daal's own (hooks.nsh step 4b), as cli.busy.
+LangString daalRelayBusy ${LANG_FARSI} "دال در حال راه‌اندازی رله است. بعد از تمام شدنش دوباره امتحان کنید."
+
 ; NSIS's own strings on the pages (its Farsi.nlf and the Modern UI's
 ; Farsi.nsh, both loaded by MUI_LANGUAGE before this file). The stock ones
 ; are formal, translated and show the app's name in Latin ($(^NameDA) is

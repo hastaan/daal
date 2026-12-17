@@ -965,6 +965,77 @@ fn a_deleted_entry_comes_back_on_the_next_tick_while_connected() {
     assert!(!r.entry_exists(), "released: nothing to keep");
 }
 
+/// Linux checks the entry's text, as Windows checks the RunOnce command:
+/// an entry left by another install (an older AppImage's path) is not
+/// this program's, and the next tick writes this one.
+#[cfg(unix)]
+#[test]
+fn a_stale_entry_is_rewritten_while_connected() {
+    let r = rig();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    let path = r.paths.login_entry.clone().unwrap();
+    let ours = std::fs::read_to_string(&path).unwrap();
+    let m = marker::read(&r.paths.state_dir).unwrap().unwrap();
+    assert_eq!(login_entry_state(&r.paths, &m), EntryState::Present);
+
+    let stale = ours.replace("no-such-daal", "Daal-0.8.AppImage");
+    assert_ne!(stale, ours);
+    std::fs::write(&path, &stale).unwrap();
+    assert_eq!(login_entry_state(&r.paths, &m), EntryState::Missing, "another program's entry");
+    o.tick(EngineView::Carrying);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), ours, "this program's entry again");
+}
+
+/// A program path the entry cannot hold: there is never an entry to
+/// write, so it is not "missing" (no retry and no "written again" every
+/// tick).
+#[cfg(unix)]
+#[test]
+fn an_entry_that_cannot_be_written_is_not_missing() {
+    let mut r = rig();
+    r.paths.exe = Some(r._tmp.path().join("da\nal"));
+    let o = r.owner();
+    o.set_intent_on(L);
+    assert_eq!(o.tick(EngineView::Carrying), Decision::Set);
+    assert_eq!(o.status().system, System::Set);
+    assert!(!r.entry_exists());
+    let m = marker::read(&r.paths.state_dir).unwrap().unwrap();
+    assert_eq!(login_entry_state(&r.paths, &m), EntryState::Unknown);
+}
+
+/// A write that keeps failing is tried again every
+/// LEFTOVER_RETRY_TICKS-th tick, not on each one.
+#[cfg(unix)]
+#[test]
+fn a_failed_entry_write_waits_before_the_next_try() {
+    let r = rig();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = r.paths.login_entry.as_ref().unwrap().parent().unwrap().to_path_buf();
+    // A read-only autostart folder: the entry reads as missing and every
+    // write fails.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(dir.join("probe"), b"").is_ok() {
+        return; // root ignores the mode: nothing to test here
+    }
+    let o = r.owner();
+    o.set_intent_on(L);
+    // Applies (its own write fails), then the tick's check finds the
+    // entry missing and its rewrite fails too: wait.
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::Set);
+    assert!(!r.entry_exists());
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for i in 0..LEFTOVER_RETRY_TICKS - 1 {
+        o.tick(EngineView::Carrying);
+        assert!(!r.entry_exists(), "tick {i}: tried again too soon");
+    }
+    o.tick(EngineView::Carrying);
+    assert!(r.entry_exists(), "tried again after the wait");
+}
+
 /// A second Daal that does not hold the lock never writes the entry
 /// (a real `--restore-proxy` holds it, or the first Daal does).
 #[cfg(unix)]
@@ -1033,4 +1104,25 @@ fn wait_settled_reports_a_failed_apply_and_gives_up_after_its_time() {
     let r = rig();
     let o = r.owner();
     assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::Off);
+}
+
+/// The failing tick came before the wait began (the 2 s tick fired
+/// while the connect was still returning): answered at once, not after
+/// the whole wait, since nothing will try again for this connect.
+#[test]
+fn wait_settled_answers_at_once_for_an_apply_that_failed_before_it() {
+    let r = rig();
+    let o = Owner::new(r.paths.clone(), Box::new(FakeFactory { d: None }));
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::NotSet);
+    let t0 = std::time::Instant::now();
+    assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::NotSet);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(1), "sat out the wait: {:?}", t0.elapsed());
+
+    // A new connect clears it: the wait is for this connect's apply again.
+    o.set_intent_on(L);
+    let t0 = std::time::Instant::now();
+    assert_eq!(o.wait_settled(std::time::Duration::from_millis(200)), System::NotSet);
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(200));
 }

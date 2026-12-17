@@ -1,6 +1,6 @@
 {
   "cli.added": "Added.",
-  "cli.address_no_keyring": "This computer has no keyring, so it cannot have a Daal address.",
+  "cli.address_no_keyring": "Daal cannot reach this computer's keyring here, so it cannot show the address.",
   "cli.already_running": "Daal is already running.",
   "cli.busy": "Daal is setting up a relay. Try again when it ends.",
   "cli.engine_off": "Daal's engine did not start.",
@@ -33,6 +33,7 @@
   "cli.opened_in_window": "Opened in Daal's window.",
   "cli.run_hint": "There is no screen here. Start Daal with: daal run",
   "cli.start_failed": "Daal did not start.",
+  "cli.system_proxy_not_set": "Daal could not change this computer's proxy settings.",
   "cli.timeout": "No answer in time. Daal keeps trying.",
   "cli.too_large": "The file is too large.",
   "cli.trust_hint": "If they match: daal trust {fp}",
