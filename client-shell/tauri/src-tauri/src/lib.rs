@@ -4121,8 +4121,10 @@ fn recipient_qr_finalize(
 
 /// Resolve the `daal-deploy` binary path. On Android, it's bundled as
 /// `libdaal_deploy.so` in the native library directory (extracted from
-/// jniLibs/ at install time). On desktop, it's on PATH or next to the
-/// exe. Returns `None` to let SubprocessRunner fall back to PATH lookup.
+/// jniLibs/ at install time). On desktop, it is next to the exe.
+/// `None`: not found. A release build then runs no helper (every verb
+/// answers BinaryMissing); only a debug build looks it up on PATH
+/// (`SubprocessRunner::new`).
 fn resolve_deploy_binary() -> Option<PathBuf> {
     // Android: the binary sits next to libdaalcore.so in the
     // nativeLibraryDir. We find it by looking for the engine lib
@@ -4147,7 +4149,7 @@ fn resolve_deploy_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    None // SubprocessRunner falls back to PATH lookup
+    None
 }
 
 /// On Android, find the directory containing our native libraries by

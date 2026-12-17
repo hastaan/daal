@@ -47,6 +47,11 @@ pub enum SbpxImportError {
     Io(#[from] std::io::Error),
     #[error("bridge: {0}")]
     Bridge(String),
+    /// The helper that unseals (`daal-deploy`) is not there: a missing
+    /// or quarantined file of the install. Only installing Daal again
+    /// brings it back (M5: the add sheet said to reopen Daal).
+    #[error("the unseal helper is missing")]
+    HelperMissing,
 }
 
 impl SbpxImportError {
@@ -71,6 +76,7 @@ impl SbpxImportError {
             SbpxImportError::EnvelopeCorrupt(_) => "ErrEnvelopeCorrupt",
             SbpxImportError::Io(_) => "ErrIo",
             SbpxImportError::Bridge(_) => "ErrBridge",
+            SbpxImportError::HelperMissing => "ErrHelperMissing",
         }
     }
 }
@@ -130,19 +136,28 @@ pub fn import_sbpx(
         rand::rngs::OsRng.fill_bytes(&mut tag);
         let out_path = sbpx_dir.join(format!("{}.sbp", hex::encode(tag)));
 
-        match ctx.cli.run_users_unpack_sbpx(
+        let res = ctx.cli.run_users_unpack_sbpx(
             UsersUnpackSbpxArgs {
                 in_sbpx_path,
                 out_sbp_path: &out_path,
             },
             priv_hex.as_str(),
-        ) {
+        );
+        // Every failure removes this attempt's output: the helper may
+        // have written the person's plaintext before its answer went
+        // wrong (an unreadable JSON line after exit 0, a broken pipe),
+        // and the sweep at the next start may be weeks away for an app
+        // that lives in the tray.
+        if res.is_err() {
+            let _ = std::fs::remove_file(&out_path);
+        }
+        match res {
             Ok(_res) => return Ok(out_path),
             Err(BridgeError::SubprocessFailed { rc: _, stderr }) => {
-                let _ = std::fs::remove_file(&out_path);
                 last_stderr = format!("[{alias}] {stderr}");
                 continue;
             }
+            Err(BridgeError::BinaryMissing) => return Err(SbpxImportError::HelperMissing),
             Err(e) => return Err(SbpxImportError::Bridge(e.to_string())),
         }
     }
@@ -236,6 +251,62 @@ mod tests {
         let out = import_sbpx(&ctx, &in_path).expect("import_sbpx");
         let got = std::fs::read(&out).unwrap();
         assert_eq!(got, plaintext);
+    }
+
+    /// Review of the daal-deploy ship (M6): the helper wrote the
+    /// person's plaintext and exited 0, then its answer could not be
+    /// read. The plaintext must not stay in staging until the next
+    /// start's sweep.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_answer_after_the_plaintext_was_written_leaves_no_plaintext() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut ctx = make_ctx();
+        let _ = recipient_identity::get_or_create(&ctx).unwrap();
+        let bin_dir = tempfile::tempdir().unwrap();
+        let bin = bin_dir.path().join("daal-deploy");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=\"$2\"; shift; done\n\
+             cat >/dev/null\n[ -n \"$out\" ] && printf 'PLAINTEXT' > \"$out\"\necho 'not json'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY while another test thread's fork holds the write fd:
+        // wait it out (see cli_bridge's fake_deploy).
+        for _ in 0..200 {
+            match std::process::Command::new(&bin).output() {
+                Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                _ => break,
+            }
+        }
+        ctx.cli = Arc::new(crate::cli_bridge::SubprocessRunner::new(Some(bin)));
+        let mut sbpx = Vec::new();
+        sbpx.extend_from_slice(&SBPX_MAGIC);
+        sbpx.extend_from_slice(b"body");
+        let in_path = ctx.staging_dir.join("incoming.sbpx");
+        std::fs::write(&in_path, &sbpx).unwrap();
+        let err = import_sbpx(&ctx, &in_path).unwrap_err();
+        assert!(matches!(err, SbpxImportError::Bridge(_)), "got: {err:?}");
+        let left: Vec<_> = std::fs::read_dir(ctx.staging_dir.join("sbpx")).unwrap().collect();
+        assert!(left.is_empty(), "plaintext left in staging: {left:?}");
+    }
+
+    /// The bundled helper is missing (M5): its own code, whose sentence
+    /// says to install Daal again, not to reopen it.
+    #[test]
+    fn a_missing_helper_has_its_own_code() {
+        let mut ctx = make_ctx();
+        let _ = recipient_identity::get_or_create(&ctx).unwrap();
+        ctx.cli = Arc::new(crate::cli_bridge::SubprocessRunner::new(Some(ctx.staging_dir.join("no-such-daal-deploy"))));
+        let mut sbpx = Vec::new();
+        sbpx.extend_from_slice(&SBPX_MAGIC);
+        sbpx.extend_from_slice(b"body");
+        let in_path = ctx.staging_dir.join("incoming.sbpx");
+        std::fs::write(&in_path, &sbpx).unwrap();
+        let err = import_sbpx(&ctx, &in_path).unwrap_err();
+        assert!(matches!(err, SbpxImportError::HelperMissing), "got: {err:?}");
+        assert_eq!(err.code(), "ErrHelperMissing");
     }
 
     #[test]

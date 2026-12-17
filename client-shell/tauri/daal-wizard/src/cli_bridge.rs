@@ -42,7 +42,7 @@ where
 pub enum BridgeError {
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
-    #[error("daal-deploy not on PATH; install FRP-4a binary")]
+    #[error("daal-deploy is missing (it ships beside the app)")]
     BinaryMissing,
     #[error("daal-deploy failed: rc={rc} stderr={stderr}")]
     SubprocessFailed { rc: i32, stderr: String },
@@ -2501,19 +2501,57 @@ pub struct BindAndSignArgs<'a> {
 
 /// Extension trait so `.apply_env()` can be chained on `Command`.
 ///
-/// On desktop: `env_clear()` + re-add `PATH` (minimal attack surface).
+/// On desktop: `env_clear()`, then only the variables of
+/// [`child_env_names`] (minimal attack surface: no proxy variable ever
+/// reaches the helper's cloud calls).
 /// On Android: inherit the parent env (the CGO-built Go binary needs
 /// `LD_LIBRARY_PATH`, system DNS via Bionic's `getaddrinfo()`, etc.).
 trait CommandEnvExt {
     fn apply_env(&mut self) -> &mut Self;
 }
 
+/// The variables a desktop helper keeps after `env_clear()`.
+///
+/// Linux: `PATH` only. Windows also needs `SystemRoot` and `WINDIR`:
+/// Winsock does not start without them (WSAStartup fails with 10106,
+/// WSAEPROVIDERFAILEDINIT), so every networked verb (rent, audit,
+/// delete, health) would fail at its first socket. Go's own `os/exec`
+/// adds `SYSTEMROOT` for this reason; Rust's `Command` does not.
+/// `TEMP`, `TMP`, `USERPROFILE` and `LOCALAPPDATA` are kept for Go's
+/// `os.TempDir`, `UserHomeDir` and `UserCacheDir` (M6 fix, review of
+/// the daal-deploy ship).
+fn child_env_names(windows: bool) -> &'static [&'static str] {
+    if windows {
+        &["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA"]
+    } else {
+        &["PATH"]
+    }
+}
+
+/// The helper's environment: each of [`child_env_names`] that `get`
+/// has. `PATH` is always set (empty when the parent has none).
+fn child_env(
+    windows: bool,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    child_env_names(windows)
+        .iter()
+        .filter_map(|&n| match get(n) {
+            Some(v) => Some((n, v)),
+            None if n == "PATH" => Some((n, std::ffi::OsString::new())),
+            None => None,
+        })
+        .collect()
+}
+
 impl CommandEnvExt for Command {
     fn apply_env(&mut self) -> &mut Self {
         #[cfg(not(target_os = "android"))]
         {
-            self.env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+            self.env_clear();
+            for (k, v) in child_env(cfg!(windows), |n| std::env::var_os(n)) {
+                self.env(k, v);
+            }
         }
         self
     }
@@ -2555,14 +2593,37 @@ pub(crate) fn account_delete_server_argv(
 
 /// Production runner: spawns `daal-deploy`.
 pub struct SubprocessRunner {
-    binary: PathBuf,
+    /// `None`: no helper to run; every verb answers
+    /// [`BridgeError::BinaryMissing`] without spawning anything.
+    binary: Option<PathBuf>,
 }
 
 impl SubprocessRunner {
-    /// Locate `daal-deploy` via PATH or the explicit `bin` arg.
+    /// The runner for the helper at `bin` (the one bundled beside the
+    /// app, found by the caller).
+    ///
+    /// `None` (the bundled file is missing): a release build runs
+    /// nothing and every verb answers `BinaryMissing`. It never falls
+    /// back to a `daal-deploy` found on PATH: that file would be handed
+    /// the cloud token, the operator's and recipients' private keys and
+    /// the records, and on Windows PATH usually holds folders any
+    /// program of the user can write to; a publisher's own `go install`
+    /// copy would also run with stale pins. A debug build keeps the PATH
+    /// lookup for development.
     pub fn new(bin: Option<PathBuf>) -> Self {
-        let binary = bin.unwrap_or_else(|| PathBuf::from("daal-deploy"));
+        Self::with_path_lookup(bin, cfg!(debug_assertions))
+    }
+
+    /// [`SubprocessRunner::new`] with the PATH lookup chosen by the
+    /// caller (tests use it to check a release build's behaviour).
+    pub(crate) fn with_path_lookup(bin: Option<PathBuf>, path_lookup: bool) -> Self {
+        let binary = bin.or_else(|| path_lookup.then(|| PathBuf::from("daal-deploy")));
         Self { binary }
+    }
+
+    /// The helper to spawn, or `BinaryMissing`.
+    fn bin(&self) -> Result<&Path> {
+        self.binary.as_deref().ok_or(BridgeError::BinaryMissing)
     }
 
     /// One `account-audit --json` invocation, with or without
@@ -2577,7 +2638,7 @@ impl SubprocessRunner {
         let tmp = tempfile_with_secret(token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("account-audit")
             .arg("--provider")
             .arg(provider)
@@ -2628,7 +2689,7 @@ impl SubprocessRunner {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("decommission")
             .arg("--record-file")
             .arg(args.record_path)
@@ -2666,7 +2727,7 @@ impl SubprocessRunner {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("provision")
             .arg("--provider")
             .arg(args.provider)
@@ -2821,7 +2882,7 @@ impl CliRunner for SubprocessRunner {
     /// The binary's size and modification time: an app update replaces
     /// the file. '' when it cannot be read (a bare name found on PATH).
     fn helper_identity(&self) -> String {
-        let Ok(m) = std::fs::metadata(&self.binary) else {
+        let Ok(m) = self.bin().and_then(|b| Ok(std::fs::metadata(b)?)) else {
             return String::new();
         };
         let at = m
@@ -2839,7 +2900,7 @@ impl CliRunner for SubprocessRunner {
     ) -> Result<Zeroizing<Vec<u8>>> {
         // Token files live until the child has exited (dropped below).
         let mut secret_tmps = Vec::with_capacity(req.secret_files.len());
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.args(&req.args);
         for (flag, value) in &req.secret_files {
             let tmp = tempfile_with_secret(value)?;
@@ -2920,7 +2981,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("list-servers")
             .arg("--provider")
             .arg(provider)
@@ -2962,7 +3023,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let out = Command::new(&self.binary)
+        let out = Command::new(self.bin()?)
             .arg("list-server-types")
             .arg("--provider")
             .arg(provider)
@@ -3018,7 +3079,7 @@ impl CliRunner for SubprocessRunner {
     ) -> Result<AccountReclaimReport> {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.args(account_delete_server_argv(&args, &token_path));
         let out = cmd
             .apply_env()
@@ -3054,7 +3115,7 @@ impl CliRunner for SubprocessRunner {
         }
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("account-reclaim")
             .arg("--provider")
             .arg(args.provider)
@@ -3102,7 +3163,7 @@ impl CliRunner for SubprocessRunner {
     ) -> Result<UsersRenewResult> {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("users-renew")
             .arg("--record-file")
             .arg(args.record_path)
@@ -3177,7 +3238,7 @@ impl CliRunner for SubprocessRunner {
             Some(t) => Some(tempfile_with_secret(t)?),
             None => None,
         };
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("relay-health")
             .arg("--record-file")
             .arg(args.record_path)
@@ -3216,7 +3277,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let out = Command::new(&self.binary)
+        let out = Command::new(self.bin()?)
             .arg("pricing")
             .arg("--provider")
             .arg(provider)
@@ -3296,7 +3357,7 @@ impl CliRunner for SubprocessRunner {
         let cloud_tmp = tempfile_with_secret(args.cloud_token)?;
         let cloud_token_path = cloud_tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("cdn-provision")
             .arg("--origin-ip")
             .arg(args.origin_ip)
@@ -3355,7 +3416,7 @@ impl CliRunner for SubprocessRunner {
     fn run_cdn_rotate_path(&self, args: CdnRotatePathArgs<'_>) -> Result<CdnRotateResult> {
         let cf_tmp = tempfile_with_secret(args.cf_token)?;
         let cf_token_path = cf_tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("cdn-rotate-path")
             .arg("--hostname")
             .arg(args.hostname)
@@ -3397,7 +3458,7 @@ impl CliRunner for SubprocessRunner {
     fn run_cdn_rotate_hostname(&self, args: CdnRotateHostnameArgs<'_>) -> Result<CdnRotateResult> {
         let cf_tmp = tempfile_with_secret(args.cf_token)?;
         let cf_token_path = cf_tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("cdn-rotate-hostname")
             .arg("--old-hostname")
             .arg(args.old_hostname)
@@ -3442,7 +3503,7 @@ impl CliRunner for SubprocessRunner {
     fn run_cdn_rotate_origin(&self, args: CdnRotateOriginArgs<'_>) -> Result<CdnRotateResult> {
         let cf_tmp = tempfile_with_secret(args.cf_token)?;
         let cf_token_path = cf_tmp.path().to_path_buf();
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("cdn-rotate-origin")
             .arg("--hostname")
             .arg(args.hostname)
@@ -3482,7 +3543,7 @@ impl CliRunner for SubprocessRunner {
         &self,
         args: PublishFreshnessArgs<'_>,
     ) -> Result<PublishFreshnessResult> {
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("publish-freshness")
             .arg("--relay-pack-id")
             .arg(args.relay_pack_id)
@@ -3604,7 +3665,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("reprovision")
             .arg("--record-file")
             .arg(args.record_path)
@@ -3665,7 +3726,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("assign-fip")
             .arg("--record-file")
             .arg(args.record_path)
@@ -3702,7 +3763,7 @@ impl CliRunner for SubprocessRunner {
         let tmp = tempfile_with_secret(args.token)?;
         let token_path = tmp.path().to_path_buf();
 
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("floating-ip")
             .arg("release")
             .arg("--record-file")
@@ -3869,7 +3930,7 @@ impl CliRunner for SubprocessRunner {
 
     fn run_release_address(&self, args: ReleaseAddressArgs<'_>) -> Result<AddressOutcome> {
         let tmp = tempfile_with_secret(args.token)?;
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("release-address")
             .arg("--record-file")
             .arg(args.record_path)
@@ -3913,7 +3974,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
         on_progress: &mut dyn FnMut(ProgressEvent),
     ) -> Result<BindResult> {
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("bind-and-sign")
             .arg("--operator-record")
             .arg(args.operator_record_path)
@@ -4009,7 +4070,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<RelayIdentityFetch> {
         match run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "relay-identity",
             args.record_path,
             args.helper_ip,
@@ -4031,7 +4092,7 @@ impl CliRunner for SubprocessRunner {
         seed: i64,
         on_frame: &mut dyn FnMut(FountainFrame) -> bool,
     ) -> Result<()> {
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("qr-fountain")
             .arg("--sbp")
             .arg(sbp_path)
@@ -4093,7 +4154,7 @@ impl CliRunner for SubprocessRunner {
         &self,
         args: RotateRecommendArgs<'_>,
     ) -> Result<RotationRecommendation> {
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("rotate-recommend")
             .arg("--record-file")
             .arg(args.record_path);
@@ -4166,7 +4227,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<UserCredsResult> {
         let stdout = run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "users-provision",
             args.record_path,
             args.helper_ip,
@@ -4183,7 +4244,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<UsersRevokeResult> {
         let stdout = run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "users-revoke",
             args.record_path,
             args.helper_ip,
@@ -4200,7 +4261,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<RotateCredentialsResult> {
         let stdout = run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "rotate-credentials",
             args.record_path,
             args.helper_ip,
@@ -4217,7 +4278,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<RotateTlsResult> {
         let stdout = run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "rotate-tls",
             args.record_path,
             args.helper_ip,
@@ -4236,7 +4297,7 @@ impl CliRunner for SubprocessRunner {
         priv_key: &[u8],
     ) -> Result<Vec<UserMetaResult>> {
         let stdout = run_users_subprocess(
-            &self.binary,
+            self.bin()?,
             "users-list",
             args.record_path,
             args.helper_ip,
@@ -4254,7 +4315,7 @@ impl CliRunner for SubprocessRunner {
 
     fn run_users_pack_sbpx(&self, args: UsersPackSbpxArgs<'_>) -> Result<UsersPackSbpxResult> {
         // Local file I/O only — no priv-key, no token, no record.
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("users-pack-sbpx")
             .arg("--in")
             .arg(args.in_sbp_path)
@@ -4298,7 +4359,7 @@ impl CliRunner for SubprocessRunner {
 
     fn run_users_pack_sbp(&self, args: UsersPackSbpArgs<'_>) -> Result<UsersPackSbpResult> {
         // Local file I/O only — no priv-key, no token, no record.
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("users-pack-sbp")
             .arg("--in")
             .arg(args.in_sbp_path)
@@ -4344,7 +4405,7 @@ impl CliRunner for SubprocessRunner {
         args: UsersUnpackSbpxArgs<'_>,
         priv_key_hex: &str,
     ) -> Result<UsersUnpackSbpxResult> {
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = Command::new(self.bin()?);
         cmd.arg("users-unpack-sbpx")
             .arg("--in")
             .arg(args.in_sbpx_path)
@@ -4361,9 +4422,16 @@ impl CliRunner for SubprocessRunner {
                 _ => BridgeError::Io(e),
             })?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(priv_key_hex.as_bytes())
-                .map_err(BridgeError::Io)?;
+            if let Err(e) = stdin.write_all(priv_key_hex.as_bytes()) {
+                // The helper is not reading (it died, or hangs): stop it
+                // and reap it before answering, so it cannot go on to
+                // write the output after the caller removed it, and no
+                // zombie is left.
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(BridgeError::Io(e));
+            }
         }
         let mut stdout_text = String::new();
         let mut stderr_text = String::new();
@@ -4384,7 +4452,7 @@ impl CliRunner for SubprocessRunner {
     }
 
     fn run_report_keygen(&self) -> Result<ReportKeygenResult> {
-        let out = Command::new(&self.binary)
+        let out = Command::new(self.bin()?)
             .arg("report-keygen")
             .arg("--out")
             .arg("-")
@@ -4409,7 +4477,7 @@ impl CliRunner for SubprocessRunner {
     }
 
     fn run_report_open(&self, in_path: &Path, priv_key_hex: &str) -> Result<String> {
-        let mut child = Command::new(&self.binary)
+        let mut child = Command::new(self.bin()?)
             .arg("report-open")
             .arg("--in")
             .arg(in_path)
@@ -7355,6 +7423,75 @@ mod tests {
             BridgeError::BinaryMissing => (),
             e => panic!("wanted BinaryMissing, got {e:?}"),
         }
+    }
+
+    /// Review of the daal-deploy ship (M6): a release build whose bundled
+    /// helper is missing must not run a `daal-deploy` found on PATH (it
+    /// would be handed tokens and private keys). Nothing is spawned:
+    /// every verb answers BinaryMissing, the identity is empty.
+    #[test]
+    fn a_release_runner_without_its_helper_never_looks_on_path() {
+        let r = SubprocessRunner::with_path_lookup(None, false);
+        assert!(r.binary.is_none());
+        assert!(matches!(r.run_pricing("hetzner", "fsn1", "cx22", "t"), Err(BridgeError::BinaryMissing)));
+        assert!(matches!(r.run_report_keygen(), Err(BridgeError::BinaryMissing)));
+        assert_eq!(r.helper_identity(), "");
+        // A debug build keeps the bare name for development.
+        let dev = SubprocessRunner::with_path_lookup(None, true);
+        assert_eq!(dev.binary.as_deref(), Some(Path::new("daal-deploy")));
+        // An explicit helper is used as given in either build.
+        let given = SubprocessRunner::with_path_lookup(Some(PathBuf::from("/opt/x/daal-deploy")), false);
+        assert_eq!(given.binary.as_deref(), Some(Path::new("/opt/x/daal-deploy")));
+        assert_eq!(SubprocessRunner::new(None).binary.is_some(), cfg!(debug_assertions));
+    }
+
+    /// Windows' helper keeps SystemRoot and WINDIR (Winsock does not
+    /// start without them), and the temp and profile folders. No proxy
+    /// variable and nothing else ever passes, on either system.
+    #[test]
+    fn the_helper_env_is_path_and_on_windows_the_system_folders() {
+        let parent = |n: &str| -> Option<std::ffi::OsString> {
+            match n {
+                "PATH" => Some("/bin".into()),
+                "SystemRoot" => Some(r"C:\Windows".into()),
+                "WINDIR" => Some(r"C:\Windows".into()),
+                "TEMP" | "TMP" => Some(r"C:\Users\u\AppData\Local\Temp".into()),
+                "USERPROFILE" => Some(r"C:\Users\u".into()),
+                "LOCALAPPDATA" => Some(r"C:\Users\u\AppData\Local".into()),
+                "HTTPS_PROXY" | "HTTP_PROXY" | "ALL_PROXY" | "GODEBUG" => Some("x".into()),
+                _ => None,
+            }
+        };
+        let names = |w: bool| child_env(w, parent).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(names(false), vec!["PATH"]);
+        assert_eq!(
+            names(true),
+            vec!["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA"]
+        );
+        // PATH is always set; a missing system variable is left out.
+        assert_eq!(child_env(true, |_| None), vec![("PATH", std::ffi::OsString::new())]);
+    }
+
+    /// The real spawn: only PATH reaches the child on Linux (no proxy
+    /// variable of the parent's).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn apply_env_passes_only_path_on_linux() {
+        let out = Command::new("/usr/bin/env").apply_env().output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let keys: Vec<&str> = text.lines().filter_map(|l| l.split('=').next()).collect();
+        assert_eq!(keys, vec!["PATH"], "{text}");
+    }
+
+    /// The real spawn on Windows: the child sees SystemRoot (run in the
+    /// Windows VM with the cross-built test binary).
+    #[cfg(windows)]
+    #[test]
+    fn apply_env_keeps_systemroot_on_windows() {
+        let out = Command::new(r"C:\Windows\System32\cmd.exe").args(["/c", "set"]).apply_env().output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        assert!(text.contains("systemroot="), "{text}");
+        assert!(!text.contains("https_proxy="), "{text}");
     }
 
     /// Write an executable stand-in for `daal-deploy` and return its

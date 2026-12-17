@@ -53,7 +53,9 @@ pub fn ctx(
 pub const DEPLOY_FILE_NAME: &str = if cfg!(windows) { "daal-deploy.exe" } else { "daal-deploy" };
 
 /// `daal-deploy` beside this program, if it is there (desktop). None:
-/// the runner looks it up on PATH.
+/// a release build runs no helper at all (every verb answers
+/// BinaryMissing); it never looks one up on PATH
+/// (`SubprocessRunner::new`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn deploy_beside_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
