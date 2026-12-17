@@ -31,7 +31,7 @@ LangString webview2DownloadSuccess ${LANG_FARSI} "WebView2 دانلود شد"
 LangString webview2Downloading ${LANG_FARSI} "در حال دانلود WebView2…"
 LangString webview2InstallError ${LANG_FARSI} "WebView2 نصب نشد (کد $1)"
 LangString webview2InstallSuccess ${LANG_FARSI} "WebView2 نصب شد"
-LangString deleteAppData ${LANG_FARSI} "اطلاعات صفحهٔ برنامه هم پاک شود (مسیرها و کلیدها می‌مانند)"
+LangString deleteAppData ${LANG_FARSI} "اطلاعات صفحهٔ برنامه هم پاک شود (راه‌ها و کلیدها می‌مانند)"
 
 ; NSIS's own strings on the pages (its Farsi.nlf and the Modern UI's
 ; Farsi.nsh, both loaded by MUI_LANGUAGE before this file). The stock ones
@@ -86,6 +86,10 @@ LangString MUI_UNTEXT_ABORT_TITLE ${LANG_FARSI} "حذف نشد"
 LangString MUI_UNTEXT_ABORT_SUBTITLE ${LANG_FARSI} "حذف نیمه‌کاره ماند."
 ; The install details list ("جزئیات").
 LangString ^OutputFolder ${LANG_FARSI} "پوشه: "
+LangString ^CreateFolder ${LANG_FARSI} "ساخت پوشه: "
+LangString ^Extract ${LANG_FARSI} "کپی فایل: "
+LangString ^ErrorWriting ${LANG_FARSI} "فایل نوشته نشد: "
+LangString ^RemoveFolder ${LANG_FARSI} "حذف پوشه: "
 LangString ^CreateShortcut ${LANG_FARSI} "ساخت میان‌بر: "
 LangString ^CreatedUninstaller ${LANG_FARSI} "برنامهٔ حذف ساخته شد: "
 LangString ^Delete ${LANG_FARSI} "حذف فایل: "

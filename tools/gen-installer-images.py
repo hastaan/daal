@@ -10,10 +10,15 @@ into client-shell/tauri/packaging/windows/nsis/sidebar.bmp (24-bit BMP,
 the format NSIS loads).
 
   default   write the image
-  --check   write nothing; exit 1 if the file on disk differs from what
-            would be drawn
+  --check   write nothing; exit 1 if the file on disk is not what would be
+            drawn: not 164x314 24-bit, not edged in teal, or a pixel off by
+            more than TOLERANCE in a channel. The tolerance is there because
+            the host's Pillow is not pinned and another version may resample
+            the eagle's edge slightly differently (written with Pillow
+            12.1.1). Exit 2 if Pillow is missing.
 
-Pillow only. Output is deterministic (a BMP has no time stamps).
+Pillow only. Output is deterministic for one Pillow version (a BMP has no
+time stamps).
 """
 
 import argparse
@@ -21,7 +26,12 @@ import io
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops
+try:
+    import PIL
+    from PIL import Image, ImageChops
+except ImportError:
+    print("gen-installer-images: needs Pillow (python3-pil), which is not installed", file=sys.stderr)
+    sys.exit(2)
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "client-shared/branding/daal-app-icon-1024.png"
@@ -29,6 +39,7 @@ OUT = ROOT / "client-shell/tauri/packaging/windows/nsis/sidebar.bmp"
 TEAL = (0x0D, 0x2E, 0x35)
 W, H = 164, 314
 EAGLE_W = 112  # the mark's width on the sidebar
+TOLERANCE = 8  # --check: the most a channel of one pixel may differ
 
 
 def draw() -> bytes:
@@ -56,16 +67,38 @@ def draw() -> bytes:
     return b.getvalue()
 
 
+def check(want: bytes) -> str:
+    """Why the file on disk is not what draw() gives, or "" when it is."""
+    if not OUT.exists():
+        return "missing"
+    got = OUT.read_bytes()
+    if got == want:
+        return ""
+    img = Image.open(io.BytesIO(got))
+    if img.format != "BMP" or img.mode != "RGB" or img.size != (W, H):
+        return f"{img.format} {img.mode} {img.size[0]}x{img.size[1]}, want BMP RGB {W}x{H}"
+    edge = [(x, y) for x in range(W) for y in (0, H - 1)] + [(x, y) for x in (0, W - 1) for y in range(H)]
+    if any(img.getpixel(p) != TEAL for p in edge):
+        return "its edge is not the teal"
+    worst = max(hi for _, hi in ImageChops.difference(img, Image.open(io.BytesIO(want))).getextrema())
+    if worst > TOLERANCE:
+        return f"a pixel differs by {worst}, more than {TOLERANCE}"
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     data = draw()
     if args.check:
-        if not OUT.exists() or OUT.read_bytes() != data:
-            print(f"gen-installer-images: {OUT.relative_to(ROOT)} is not what the script draws", file=sys.stderr)
+        rel = OUT.relative_to(ROOT)
+        why = check(data)
+        if why:
+            print(f"gen-installer-images: {rel} is stale ({why}; Pillow {PIL.__version__}):"
+                  " run tools/gen-installer-images.py", file=sys.stderr)
             return 1
-        print(f"gen-installer-images: {OUT.relative_to(ROOT)} up to date")
+        print(f"gen-installer-images: {rel} up to date")
         return 0
     OUT.write_bytes(data)
     print(f"gen-installer-images: wrote {OUT.relative_to(ROOT)} ({len(data)} bytes)")

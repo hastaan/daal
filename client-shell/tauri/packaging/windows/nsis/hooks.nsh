@@ -120,6 +120,9 @@
       Abort "$(unableToUninstall)"
     ${EndIf}
   ${EndIf}
+  ; An update too: the template's APP_UNASSOCIATE comes next.
+  !insertmacro DAAL_UNASSOC_GUARD sbp
+  !insertmacro DAAL_UNASSOC_GUARD sbpx
 !macroend
 
 ; The uninstaller's icon: Daal's (the installer's, bundle.windows.nsis.
@@ -141,6 +144,8 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro DAAL_DELETE_WEBVIEW2_TEMP
+  !insertmacro DAAL_ASSOC_BACKUP sbp
+  !insertmacro DAAL_ASSOC_BACKUP sbpx
   !insertmacro UPDATEFILEASSOC
   !insertmacro DAAL_STATUS_LINE ${SW_SHOW}
 !macroend
@@ -174,26 +179,46 @@ FunctionEnd
 ; current class to "Daal.File_backup" before it writes Daal.File, and its
 ; APP_UNASSOCIATE writes the backup back and deletes only the Daal.File
 ; class. So a reinstall backs up Daal.File itself as "the previous class",
-; and an uninstall leaves HKCU\Software\Classes\.sbp with (default) =
+; an uninstall after another program took the type puts the class from
+; before Daal back over that program's, and an uninstall leaves HKCU\Software\Classes\.sbp with (default) =
 ; Daal.File or "" and the backup value, and Explorer's own record of the
 ; type (FileExts) still naming Daal.File. The two extensions are the ones in
 ; tauri.windows.conf.json bundle.fileAssociations (verify-windows checks
 ; both lists agree).
 
-; Before APP_ASSOCIATE: when the type already points at Daal.File (a
-; reinstall, an upgrade), put back what was there before Daal, so the
-; template's backup records that and not Daal.File.
+; The class that was there before Daal, for the template's backup value.
+; PREINSTALL only reads it: an install can still stop between this hook
+; and APP_ASSOCIATE (the "still open" box, a locked file), and then the
+; type must still open Daal. When the type already points at Daal.File (a
+; reinstall, an upgrade) the class before Daal is the backup value, unless
+; that is Daal.File too (an older installer backed up its own class).
 !macro DAAL_ASSOC_GUARD EXT
-  ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" ""
-  ${If} $R0 == "Daal.File"
-    ClearErrors
-    ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"
-    ${If} ${Errors}
-      StrCpy $R0 ""
-    ${ElseIf} $R0 == "Daal.File"
-      StrCpy $R0 ""
+  Var /GLOBAL DaalPrevClass_${EXT}
+  ReadRegStr $DaalPrevClass_${EXT} SHCTX "Software\Classes\.${EXT}" ""
+  ${If} $DaalPrevClass_${EXT} == "Daal.File"
+    ReadRegStr $DaalPrevClass_${EXT} SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"
+    ${If} $DaalPrevClass_${EXT} == "Daal.File"
+      StrCpy $DaalPrevClass_${EXT} ""
     ${EndIf}
-    WriteRegStr SHCTX "Software\Classes\.${EXT}" "" $R0
+  ${EndIf}
+!macroend
+
+; POSTINSTALL, after APP_ASSOCIATE (which backed up the type's class as it
+; was at that moment, Daal.File on a reinstall): the class from before Daal.
+!macro DAAL_ASSOC_BACKUP EXT
+  WriteRegStr SHCTX "Software\Classes\.${EXT}" "Daal.File_backup" $DaalPrevClass_${EXT}
+!macroend
+
+; PREUNINSTALL, both an uninstall and an update: the template's
+; APP_UNASSOCIATE writes the backup into the type's (default) without
+; looking. When another program has taken the type since Daal was
+; installed ((default) is its class now, or empty), that would put back
+; the class from before Daal over it. So the backup becomes the type's
+; current class, and APP_UNASSOCIATE writes back what is already there.
+!macro DAAL_UNASSOC_GUARD EXT
+  ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" ""
+  ${If} $R0 != "Daal.File"
+    WriteRegStr SHCTX "Software\Classes\.${EXT}" "Daal.File_backup" $R0
   ${EndIf}
 !macroend
 
@@ -213,7 +238,8 @@ FunctionEnd
 
 ; After APP_UNASSOCIATE, a real uninstall: remove what is Daal's and
 ; nothing else. The type's (default) goes only when it is Daal.File or
-; empty (another program's class, restored from the backup, stays); keys
+; empty (another program's class stays: the one there before Daal, or the
+; one that took the type since, DAAL_UNASSOC_GUARD); keys
 ; go only when nothing is left in them.
 !macro DAAL_UNASSOCIATE EXT
   !define /redef DAAL_FE "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.${EXT}"
@@ -278,7 +304,19 @@ FunctionEnd
   ${If} $R0 == "Daal.File"
     DeleteRegKey HKCU "${DAAL_FE}\UserChoice"
   ${EndIf}
+  ; Newer Windows 11 builds may also keep the choice in UserChoiceLatest
+  ; (its ProgId as a value, or in a ProgId subkey). Build 26300 in the VM
+  ; did not write one (2026-12-17); removed only when it names Daal.File.
+  ReadRegStr $R0 HKCU "${DAAL_FE}\UserChoiceLatest" "ProgId"
+  ReadRegStr $R1 HKCU "${DAAL_FE}\UserChoiceLatest\ProgId" "ProgId"
+  ${If} $R0 == "Daal.File"
+  ${OrIf} $R1 == "Daal.File"
+    DeleteRegKey HKCU "${DAAL_FE}\UserChoiceLatest"
+  ${EndIf}
   !insertmacro DAAL_DELETE_KEY_IF_EMPTY HKCU "${DAAL_FE}"
+  ; Windows' "new app can open this type" note, named after Daal's class
+  ; (seen in the VM: "Daal.File_.sbp" = 0 after the Open with dialog).
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts" "Daal.File_.${EXT}"
   !undef DAAL_FE
 !macroend
 

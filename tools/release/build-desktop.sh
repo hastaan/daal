@@ -289,9 +289,10 @@ stage_unpackaged() {
 build_windows() {
   check_version_and_tree
   # The installer's sidebar image is what tools/gen-installer-images.py
-  # draws from the app icon (host Pillow, like gen-desktop-icons.py).
+  # draws from the app icon (host Pillow, like gen-desktop-icons.py). The
+  # script says why on stderr: exit 1 stale, 2 no Pillow.
   python3 "$ROOT/tools/gen-installer-images.py" --check \
-    || die "client-shell/tauri/packaging/windows/nsis/sidebar.bmp is stale: run tools/gen-installer-images.py"
+    || die "the sidebar image check failed (tools/gen-installer-images.py, above)"
   run_in offline ui
   run_in offline engine windows
   if [[ -f "$SRC_TAURI/stage/linux-x64/libdaalcore.so" ]]; then

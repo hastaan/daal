@@ -709,9 +709,7 @@ EOF
     # Software\Daal key behind (VM run 2026-12-17, B1/B2), a reinstall does
     # not back up Daal.File as the previous class, the uninstaller has
     # Daal's icon, the confirm page's RTL fixes exist.
-    for want in '!macro NSIS_HOOK_POSTUNINSTALL' '${If} $UpdateMode <> 1' 'DeleteRegKey HKCU "${MANUPRODUCTKEY}"' \
-                'DeleteRegValue SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"' '!insertmacro UPDATEFILEASSOC' \
-                '!define MUI_UNICON "${__FILEDIR__}/../../../src-tauri/icons/icon.ico"' \
+    for want in '!define MUI_UNICON "${__FILEDIR__}/../../../src-tauri/icons/icon.ico"' \
                 'Function un.DaalConfirmShow' 'Call un.ConfirmShow'; do
       grep -qF -- "$want" "$hooks" || bad "hooks.nsh lacks: $want"
     done
@@ -719,45 +717,143 @@ EOF
       grep -q '^LangString ^Branding ' "$SRC/client-shell/tauri/packaging/windows/nsis/$f.nsh" \
         || bad "$f.nsh does not set the footer (^Branding): NSIS would show its own name"
     done
-    pu="$(sed -n '/^!macro NSIS_HOOK_POSTUNINSTALL/,/^!macroend/p' "$hooks")"
-    pi="$(sed -n '/^!macro NSIS_HOOK_PREINSTALL/,/^!macroend/p' "$hooks")"
+    # Where each piece sits in the hooks, not only that it is in the file
+    # (hooks-structure, below): the update guard around all of
+    # POSTUNINSTALL, the association guards for every associated type.
     for nsi in "$out"/.installer-small.nsi "$out"/.installer-full.nsi; do
       [ -f "$nsi" ] || continue
       want="$(sed -n 's/^!insertmacro APP_ASSOCIATE "\([^"]*\)" "Daal.File".*/\1/p' "$nsi" | sort | tr '\n' ' ')"
-      got="$(echo "$pu" | sed -n 's/^ *!insertmacro DAAL_UNASSOCIATE \([^ ]*\)$/\1/p' | sort | tr '\n' ' ')"
-      [ -n "$want" ] && [ "$want" = "$got" ] || bad "$(basename "$nsi"): associates [$want], POSTUNINSTALL cleans [$got]"
-      got="$(echo "$pi" | sed -n 's/^ *!insertmacro DAAL_ASSOC_GUARD \([^ ]*\)$/\1/p' | sort | tr '\n' ' ')"
-      [ "$want" = "$got" ] || bad "$(basename "$nsi"): associates [$want], PREINSTALL guards [$got]"
+      [ -n "$want" ] || bad "$(basename "$nsi") associates no type with Daal.File"
+      while IFS= read -r line; do
+        [ -n "$line" ] && bad "$(basename "$nsi"): hooks.nsh: $line"
+      done < <(python3 - "$hooks" $want <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8-sig").read()
+exts = sorted(sys.argv[2:])
+def block(start, end):
+    m = re.search(r"^%s[ \t]*$(.*?)^%s[ \t]*$" % (re.escape(start), re.escape(end)), src, re.S | re.M)
+    if not m:
+        print("no %s ... %s" % (start, end))
+        return []
+    out = []
+    for l in m.group(1).splitlines():
+        l = l.split(";", 1)[0].strip() if not l.strip().startswith(";") else ""
+        if l:
+            out.append(l)
+    return out
+OPEN = ("${If}", "${IfNot}", "${Unless}", "${Do}")
+CLOSE = ("${EndIf}", "${EndUnless}", "${Loop}")
+def depths(body):
+    d, out = 0, []
+    for l in body:
+        if l.startswith(CLOSE):
+            d -= 1
+        out.append(d)
+        if l.startswith(OPEN):
+            d += 1
+    return out
+def at_top(body, line):
+    return [d for l, d in zip(body, depths(body)) if l == line] == [0]
+def ext_list(body, macro):
+    return sorted(l.split()[2] for l in body if l.startswith("!insertmacro %s " % macro))
+def need(cond, msg):
+    if not cond:
+        print(msg)
+
+pre_i = block("!macro NSIS_HOOK_PREINSTALL", "!macroend")
+post_i = block("!macro NSIS_HOOK_POSTINSTALL", "!macroend")
+pre_u = block("!macro NSIS_HOOK_PREUNINSTALL", "!macroend")
+post_u = block("!macro NSIS_HOOK_POSTUNINSTALL", "!macroend")
+failed = block("Function .onInstFailed", "FunctionEnd")
+
+# A real uninstall only: every statement of POSTUNINSTALL inside one
+# ${If} $UpdateMode <> 1 ... ${EndIf}, so the uninstall an update runs
+# (/UPDATE /P) keeps Software\Daal\Daal and the associations.
+need(post_u[:1] == ["${If} $UpdateMode <> 1"], "POSTUNINSTALL does not start with ${If} $UpdateMode <> 1")
+d = depths(post_u)
+need(post_u[-1:] == ["${EndIf}"] and d[-1] == 0 and all(x >= 1 for x in d[1:-1]),
+     "POSTUNINSTALL has statements outside its ${If} $UpdateMode <> 1")
+for l in ['DeleteRegKey HKCU "${MANUPRODUCTKEY}"', 'DeleteRegKey SHCTX "Software\\Classes\\Applications\\${MAINBINARYNAME}.exe"',
+          "!insertmacro UPDATEFILEASSOC"]:
+    need(l in post_u[1:-1], "POSTUNINSTALL lacks, inside the update guard: " + l)
+need(ext_list(post_u, "DAAL_UNASSOCIATE") == exts,
+     "the installer associates %s, POSTUNINSTALL cleans %s" % (exts, ext_list(post_u, "DAAL_UNASSOCIATE")))
+un = block("!macro DAAL_UNASSOCIATE EXT", "!macroend")
+need('DeleteRegValue SHCTX "Software\\Classes\\.${EXT}" "Daal.File_backup"' in un, "DAAL_UNASSOCIATE does not delete the backup value")
+need('DeleteRegKey HKCU "${DAAL_FE}\\UserChoice"' in un, "DAAL_UNASSOCIATE does not delete a UserChoice of Daal's")
+need('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\ApplicationAssociationToasts" "Daal.File_.${EXT}"' in un,
+     "DAAL_UNASSOCIATE does not delete Windows' ApplicationAssociationToasts value for Daal.File")
+
+# Both an uninstall and an update: the backup becomes the type's current
+# class when that is not Daal.File, before the template's APP_UNASSOCIATE.
+need(ext_list(pre_u, "DAAL_UNASSOC_GUARD") == exts,
+     "the installer associates %s, PREUNINSTALL guards %s" % (exts, ext_list(pre_u, "DAAL_UNASSOC_GUARD")))
+for e in exts:
+    need(at_top(pre_u, "!insertmacro DAAL_UNASSOC_GUARD " + e), "PREUNINSTALL's DAAL_UNASSOC_GUARD %s is inside a condition" % e)
+ug = block("!macro DAAL_UNASSOC_GUARD EXT", "!macroend")
+need(ug == ['ReadRegStr $R0 SHCTX "Software\\Classes\\.${EXT}" ""', '${If} $R0 != "Daal.File"',
+            'WriteRegStr SHCTX "Software\\Classes\\.${EXT}" "Daal.File_backup" $R0', "${EndIf}"],
+     "DAAL_UNASSOC_GUARD is not the reviewed one")
+
+# Install: PREINSTALL only reads the previous class (an install can still
+# stop before APP_ASSOCIATE); POSTINSTALL writes it as the backup.
+need(ext_list(pre_i, "DAAL_ASSOC_GUARD") == exts,
+     "the installer associates %s, PREINSTALL guards %s" % (exts, ext_list(pre_i, "DAAL_ASSOC_GUARD")))
+ag = block("!macro DAAL_ASSOC_GUARD EXT", "!macroend")
+need(ag and not any(re.match(r"(Write|Delete)Reg", l) for l in ag + pre_i), "PREINSTALL or DAAL_ASSOC_GUARD writes the registry")
+need(ext_list(post_i, "DAAL_ASSOC_BACKUP") == exts,
+     "the installer associates %s, POSTINSTALL backs up %s" % (exts, ext_list(post_i, "DAAL_ASSOC_BACKUP")))
+for e in exts:
+    need(at_top(post_i, "!insertmacro DAAL_ASSOC_BACKUP " + e), "POSTINSTALL's DAAL_ASSOC_BACKUP %s is inside a condition" % e)
+need(block("!macro DAAL_ASSOC_BACKUP EXT", "!macroend") == ['WriteRegStr SHCTX "Software\\Classes\\.${EXT}" "Daal.File_backup" $DaalPrevClass_${EXT}'],
+     "DAAL_ASSOC_BACKUP is not the reviewed one")
+
+# The status line: hidden in PREINSTALL, shown again after the install and
+# after a failed one.
+for name, body, l in [("PREINSTALL", pre_i, "!insertmacro DAAL_STATUS_LINE ${SW_HIDE}"),
+                      ("POSTINSTALL", post_i, "!insertmacro DAAL_STATUS_LINE ${SW_SHOW}"),
+                      (".onInstFailed", failed, "!insertmacro DAAL_STATUS_LINE ${SW_SHOW}")]:
+    need(at_top(body, l), "%s lacks (unconditionally): %s" % (name, l))
+PY
+      )
       grep -qxF '!define INSTALLERICON "/src/client-shell/tauri/src-tauri/icons/icon.ico"' "$nsi" || bad "$(basename "$nsi"): the installer icon is not icons/icon.ico"
       grep -qxF '!define SIDEBARIMAGE "/src/client-shell/tauri/packaging/windows/nsis/sidebar.bmp"' "$nsi" || bad "$(basename "$nsi"): no Daal sidebar image"
     done
     # In each installer: the Welcome/Finish picture is Daal's, and the
-    # uninstaller it writes does not carry an NSIS stock icon. (MUI's
-    # default is modern-uninstall.ico; the uninstaller's icon data sits in
-    # the installer's LZMA stream, which 7z 16.02 does not show as a file,
-    # so the stream is decoded here and searched for every image of every
-    # stock .ico. Checked on 2026-12-17 against a test installer with the
-    # default icon: all 7 images of modern-uninstall.ico found.)
+    # uninstaller it writes carries Daal's icon, not an NSIS stock one.
+    # (MUI's default is modern-uninstall.ico; the uninstaller's icon data
+    # sits in the installer's LZMA stream, which 7z 16.02 does not show as
+    # a file, so the stream is decoded here. No image of any stock .ico may
+    # be in it: checked on 2026-12-17 against a test installer with the
+    # default icon, all 7 images of modern-uninstall.ico found. Every image
+    # of icons/icon.ico must be there as NSIS writes the uninstaller's
+    # icon, each one right after its size (DWORD) and an offset (DWORD);
+    # daal-desktop.exe's own copy of the icon in the same stream has no
+    # such frame, so it does not count.)
     for d in "$xt"/*/; do
       [ -d "$d" ] || continue
       n="$(basename "$d")"
       cmp -s "$d/\$PLUGINSDIR/modern-wizard.bmp" "$SRC/client-shell/tauri/packaging/windows/nsis/sidebar.bmp" \
         || bad "$n: its Welcome/Finish picture is not packaging/windows/nsis/sidebar.bmp"
-      if ! python3 - "$out/$n.exe" /usr/share/nsis/Contrib/Graphics/Icons/*.ico <<'PY'
+      if ! python3 - "$out/$n.exe" "$SRC_TAURI/icons/icon.ico" /usr/share/nsis/Contrib/Graphics/Icons/*.ico <<'PY'
 import lzma, struct, sys
 exe = open(sys.argv[1], "rb").read()
-imgs = []
-for f in sys.argv[2:]:
+def images(f):
     ico = open(f, "rb").read()
+    out = []
     for i in range(struct.unpack("<H", ico[4:6])[0]):
         size, off = struct.unpack("<II", ico[6 + 16 * i + 8:6 + 16 * i + 16])
-        imgs.append((f, ico[off:off + size]))
+        out.append(ico[off:off + size])
+    return out
+ours = images(sys.argv[2])
+imgs = [(f, x) for f in sys.argv[3:] for x in images(f)]
+framed = set()
 h = exe.find(b"\xef\xbe\xad\xdeNullsoftInst") - 4
 data = exe[h + 28:]
 p = data[0]
 dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1,
       "dict_size": int.from_bytes(data[1:5], "little"), "lc": p % 9, "lp": (p % 45) // 9, "pb": p // 45}])
-keep = max(len(x) for _, x in imgs)
+keep = max(len(x) for x in [x for _, x in imgs] + ours) + 8
 tail, pos, total, hits = b"", 5, 0, set()
 while pos < len(data):
     try:
@@ -768,13 +864,22 @@ while pos < len(data):
     total += len(out)
     buf = tail + out
     hits |= {f for f, x in imgs if x in buf}
+    for k, x in enumerate(ours):
+        i = buf.find(x)
+        while i >= 8:
+            if buf[i - 8:i - 4] == struct.pack("<I", len(x)):
+                framed.add(k)
+                break
+            i = buf.find(x, i + 1)
     tail = buf[-keep:]
-if h < 0 or total < 1000000 or hits:
-    print("decoded %d bytes; stock icons inside: %s" % (total, sorted(hits)), file=sys.stderr)
+missing = [len(ours[k]) for k in range(len(ours)) if k not in framed]
+if h < 0 or total < 1000000 or hits or missing:
+    print("decoded %d bytes; stock icons inside: %s; images of icon.ico (by size) not there as the uninstaller's icon: %s"
+          % (total, sorted(hits), missing), file=sys.stderr)
     sys.exit(1)
 PY
       then
-        bad "$n: its uninstaller's icon is an NSIS stock icon, or its data could not be decoded"
+        bad "$n: its uninstaller's icon is not icons/icon.ico (or an NSIS stock icon is inside, or its data could not be decoded)"
       fi
     done
     # ... and MUI reads hooks.nsh's MUI_UNICON: the include comes before the
