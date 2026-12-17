@@ -27,8 +27,17 @@ use proto::{code, Cmd, Request, Response};
 
 pub const MAX_CONNECTIONS: usize = 8;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a second start keeps trying while the first is still binding.
-pub const CONNECT_RETRY: Duration = Duration::from_secs(3);
+/// How long a second start (with a file), `--quit` and the CLI keep
+/// trying while the first Daal is still starting. The channel is bound in
+/// the app's setup, after the system proxy's lock (up to
+/// `sysproxy::START_LOCK_WAIT`, 5 s, at a login), the engine's load and
+/// init (seconds on an old PC) and the Tauri build: 30 s covers that, so
+/// a `.sbp` opened while Daal starts at login is not dropped and an
+/// installer's `--quit` does not take the kill path.
+pub const CONNECT_RETRY: Duration = Duration::from_secs(30);
+/// A bare second start (show the window): shorter, it only raises a
+/// window the first start shows or keeps in the tray anyway.
+pub const SHOW_RETRY: Duration = Duration::from_secs(10);
 
 /// A failed command's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,16 +210,44 @@ pub enum ClientError {
 }
 
 /// Send one request and read its answer. `connect_for`: how long to keep
-/// trying to reach a listener that is still binding.
+/// trying to reach a listener that is still binding. `answer_within`:
+/// how long to wait for the answer once connected (None: no limit); past
+/// it the call fails with `Io(TimedOut)`, so a wedged first instance
+/// never hangs a second start, `--quit` or the installer that waits on it.
 pub fn request(state_dir: &Path, cmd: Cmd, connect_for: Duration, answer_within: Option<Duration>) -> Result<Response, ClientError> {
+    let req = Request { v: proto::VERSION, id: 1, cmd };
     #[cfg(unix)]
-    let stream = unix::connect(state_dir, connect_for, answer_within)?;
+    {
+        let stream = unix::connect(state_dir, connect_for, answer_within)?;
+        exchange(stream, &req)
+    }
     #[cfg(windows)]
-    let stream = {
-        let _ = (state_dir, answer_within);
-        windows::connect(connect_for)?
-    };
-    exchange(stream, &Request { v: proto::VERSION, id: 1, cmd })
+    {
+        let _ = state_dir;
+        let stream = windows::connect(connect_for)?;
+        match answer_within {
+            None => exchange(stream, &req),
+            Some(limit) => exchange_within(stream, req, limit),
+        }
+    }
+}
+
+/// [`exchange`] on a thread of its own, given up after `limit`. Pipe reads
+/// on Windows are synchronous and have no timeout of their own. On a
+/// timeout the stuck thread is left blocked in its read: every caller
+/// (a second start, `--quit`, the CLI) exits right after the answer.
+pub fn exchange_within<S: Read + Write + Send + 'static>(stream: S, req: Request, limit: Duration) -> Result<Response, ClientError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("daal-ipc-client".into())
+        .spawn(move || {
+            let _ = tx.send(exchange(stream, &req));
+        })
+        .map_err(ClientError::Io)?;
+    match rx.recv_timeout(limit) {
+        Ok(r) => r,
+        Err(_) => Err(ClientError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer in time"))),
+    }
 }
 
 /// One request and its answer over an open stream.
@@ -316,6 +353,38 @@ mod tests {
         let mut r = BufReader::new(std::io::Cursor::new(line));
         assert!(read_line(&mut r, &limits).unwrap().unwrap().is_some());
         assert!(!limits.big_line.load(Ordering::SeqCst));
+    }
+
+    /// A server that never answers: the client gives up in time.
+    struct Mute;
+    impl Read for Mute {
+        fn read(&mut self, _b: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(3600));
+            Ok(0)
+        }
+    }
+    impl Write for Mute {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_wedged_server_does_not_hang_the_client() {
+        let t = std::time::Instant::now();
+        let req = Request { v: proto::VERSION, id: 1, cmd: Cmd::Quit };
+        match exchange_within(Mute, req, Duration::from_millis(200)) {
+            Err(ClientError::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::TimedOut),
+            other => panic!("{other:?}"),
+        }
+        assert!(t.elapsed() < Duration::from_secs(5));
+        // A server that answers is read as before.
+        let d = Duplex { input: std::io::Cursor::new(b"{\"v\":1,\"id\":1,\"ok\":true,\"result\":{}}\n".to_vec()), out: vec![] };
+        let req = Request { v: proto::VERSION, id: 1, cmd: Cmd::Status };
+        assert!(exchange_within(d, req, Duration::from_secs(5)).unwrap().ok);
     }
 
     #[test]

@@ -97,20 +97,34 @@ pub fn write_shortcut(desktop: &Path, exe: &Path) -> Option<PathBuf> {
     Some(p)
 }
 
-/// GNOME's desktop icons launch a `.desktop` file only once it is marked
-/// trusted. Best effort: no `gio` (another desktop) is fine.
-fn trust(p: &Path) {
+/// `gio set [extra…] <p> metadata::trusted [value…]`, quietly. Best
+/// effort: no `gio` (another desktop) is fine.
+fn gio_trusted(p: &Path, before: &[&str], after: &[&str]) -> bool {
     let r = std::process::Command::new("gio")
         .arg("set")
+        .args(before)
         .arg(p)
-        .args(["metadata::trusted", "true"])
+        .arg("metadata::trusted")
+        .args(after)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    if !matches!(r, Ok(s) if s.success()) {
+    matches!(r, Ok(s) if s.success())
+}
+
+/// GNOME's desktop icons launch a `.desktop` file only once it is marked
+/// trusted.
+fn trust(p: &Path) {
+    if !gio_trusted(p, &[], &["true"]) {
         log::info!("launcher: the shortcut was not marked trusted (no gio)");
     }
+}
+
+/// Drop the mark again before the file goes, so gvfs's metadata store
+/// (`~/.local/share/gvfs-metadata`) keeps no entry naming it.
+fn untrust(p: &Path) {
+    let _ = gio_trusted(p, &["-t", "unset"], &[]);
 }
 
 /// Where the AppImage's menu entry and icons go.
@@ -168,6 +182,7 @@ pub fn remove_all(desktop: Option<&Path>, home: Option<&DataHome>, icon_sizes: &
     if let Some(d) = desktop {
         let p = d.join(SHORTCUT_FILE);
         if ours(&p) {
+            untrust(&p);
             let _ = std::fs::remove_file(&p);
         }
     }

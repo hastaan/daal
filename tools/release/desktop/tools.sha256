@@ -1,0 +1,20 @@
+# tools/release/desktop/tools.sha256: pins for the files the Tauri bundler
+# downloads into its tool cache ($DAAL_DESKTOP_CACHE/home/.cache/tauri) and
+# then uses in every offline build. specs/desktop-packaging-v1.md M3.5, M4.4.
+#
+# Format: "<sha256>  <path below .cache/tauri>", one file per line; lines
+# starting with # are comments. `in-container.sh verify-tools` runs before
+# every offline `tauri build` and refuses a file that has no pin here or a
+# different hash. Copies of the image's own NSIS files are compared with
+# /usr/share/nsis instead.
+#
+# No pins yet: these downloads wait for the owner's approval (spec §5 item
+# 3), so the cache is empty and the check passes trivially. When they are
+# fetched (build-desktop.sh --fetch-windows-tools, or the AppImage tools),
+# the run lists every unpinned file; check each one, then pin it here:
+#   - NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
+#     (GitHub tauri-apps/nsis-tauri-utils v0.5.3; the bundler itself pins
+#     SHA1 75197FEE3C6A814FE035788D1C34EAD39349B860: compare that too)
+#   - the WebView2 bootstrapper and offline installer (Microsoft; also
+#     checked for Microsoft's Authenticode signature)
+#   - linuxdeploy, its plugins and AppRun (GitHub tauri-apps/binary-releases)

@@ -8,6 +8,7 @@
 #   in-container.sh check-windows       cargo check, x86_64-pc-windows-gnu (spike S1)
 #   in-container.sh go-vet-windows      GOOS=windows go vet with the release tags
 #   in-container.sh go-test <pkgs...>   go test (linux) for the given core packages
+#   in-container.sh verify-tools        the bundler's downloaded tools match tools.sha256
 #   in-container.sh tauri <target> <bundles|-> <config.json>
 #                                       npx tauri build; prints the bundle dir
 #
@@ -33,6 +34,58 @@ say() { echo "in-container: $*" >&2; }
 # home path into "not found".
 has() { grep "$@" >/dev/null; }
 die() { echo "in-container: FATAL: $*" >&2; exit 1; }
+
+# The ELF files under a folder, one per line.
+elf_files() {
+  find "$1" -type f -print0 | while IFS= read -r -d '' f; do
+    if file -b "$f" | has '^ELF'; then printf '%s\n' "$f"; fi
+  done
+}
+
+# no_build_traces <file> <login>: the build machine's paths and login are
+# not in the file (8-bit and UTF-16 strings). `/home/` counts only where
+# a path starts (a URL such as https://…/home/privacy in a third-party
+# library is no trace); our own binaries are held to any `/home/`.
+no_build_traces() {
+  local f="$1" user="$2" n enc pat
+  n="$(basename "$f")"
+  for enc in s l; do
+    for pat in /work/ /src/client-shell; do
+      if strings -a -e"$enc" "$f" | has -F -- "$pat"; then bad "$n contains '$pat' ($enc)"; fi
+    done
+    if strings -a -e"$enc" "$f" | has -E -- '(^|[[:space:]"'"'"'=:;(,])/home/'; then bad "$n contains a /home/ path ($enc)"; fi
+    case "$n" in
+      daal-desktop|daal-desktop.exe|daal|daal.exe|libdaalcore.so|libdaalcore.dll)
+        if strings -a -e"$enc" "$f" | has -F -- /home/; then bad "$n contains '/home/' ($enc)"; fi ;;
+    esac
+    # The login as a whole word ("animation" must not count).
+    if [ -n "$user" ] && strings -a -e"$enc" "$f" | has -wF -- "$user"; then bad "$n contains the build login ($enc)"; fi
+  done
+}
+
+# authenticode_microsoft <file>: an intact Authenticode signature whose
+# signer is Microsoft Corporation, issued by a Microsoft code-signing CA.
+# The image has no Microsoft root (it is not in the Mozilla bundle), so the
+# chain itself is not verified here: this catches an unsigned, altered or
+# re-signed file; the sha256 pin (tools.sha256) is the check that binds.
+authenticode_microsoft() {
+  local f="$1" out cur calc subj iss
+  out="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$f" 2>&1 || true)"
+  cur="$(printf '%s\n' "$out" | sed -n 's/^Current message digest *: *//p' | head -n1)"
+  calc="$(printf '%s\n' "$out" | sed -n 's/^Calculated message digest *: *//p' | head -n1)"
+  subj="$(printf '%s\n' "$out" | awk '/Signer #0:/{s=1} s && /Subject:/{sub(/^[[:space:]]*Subject:[[:space:]]*/,""); print; exit}')"
+  iss="$(printf '%s\n' "$out" | awk '/Signer #0:/{s=1} s && /Issuer :/{sub(/^[[:space:]]*Issuer :[[:space:]]*/,""); print; exit}')"
+  if [ -z "$cur" ] || [ "$cur" != "$calc" ]; then
+    bad "$(basename "$f"): no intact Authenticode signature"
+  elif [ "$subj" != "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation" ]; then
+    bad "$(basename "$f"): signed by '$subj', not Microsoft Corporation"
+  else
+    case "$iss" in
+      "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Code Signing PCA"*) ;;
+      *) bad "$(basename "$f"): signer issued by '$iss', not a Microsoft code-signing CA" ;;
+    esac
+  fi
+}
 
 step="${1:?step}"; shift
 
@@ -131,6 +184,7 @@ case "$step" in
   toolchain)
     echo "commit: ${DAAL_BUILD_COMMIT:-unknown}"
     echo "base: $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -n1)"
+    echo "base image pin: $(sed -n 's/^FROM[[:space:]]\{1,\}//p' "$SRC/tools/release/desktop/Dockerfile.jammy" | head -n1)"
     echo "rustc: $(rustc --version)"
     echo "cargo: $(cargo --version)"
     echo "go: $(go version)"
@@ -178,16 +232,15 @@ case "$step" in
     for d in $dimports; do
       case "$d" in KERNEL32.dll|msvcrt.dll) ;; *) bad "libdaalcore.dll imports $d" ;; esac
     done
-    # No build machine paths or names in any PE file.
-    for f in "$exe" "$stage/libdaalcore.dll"; do
-      for pat in /home/ /work/ /src/client-shell; do
-        if strings -a "$f" | has -F -- "$pat"; then bad "$(basename "$f") contains '$pat'"; fi
-        if strings -a -el "$f" | has -F -- "$pat"; then bad "$(basename "$f") contains '$pat' (UTF-16)"; fi
-      done
-      # The login as a whole word ("animation" must not count).
-      if [ -n "$user" ] && strings -a "$f" | has -wF -- "$user"; then bad "$(basename "$f") contains the build login"; fi
-      if [ -n "$user" ] && strings -a -el "$f" | has -wF -- "$user"; then bad "$(basename "$f") contains the build login (UTF-16)"; fi
+    # No build machine paths or names in any PE file (M4.7).
+    pes=("$exe" "$stage"/*.dll)
+    wv="$(dirname "$exe")/WebView2Loader.dll"
+    [ -f "$wv" ] && pes+=("$wv")
+    for f in "${pes[@]}"; do
+      no_build_traces "$f" "$user"
     done
+    # WebView2Loader.dll comes from Microsoft's SDK (a crate's copy).
+    [ -f "$wv" ] && authenticode_microsoft "$wv"
     if grep -aqF daal-fieldtest-compiled-v1 "$stage/libdaalcore.dll"; then bad "libdaalcore.dll carries the field-test sentinel"; fi
     # Version resource.
     strings -a -el "$exe" | has -x "$v" || bad "daal-desktop.exe has no version resource string $v"
@@ -216,6 +269,51 @@ case "$step" in
     say "Windows checks passed"
     ;;
 
+  verify-tools)
+    # M3.5, M4.4: the bundler's own downloads (nsis_tauri_utils.dll, the
+    # WebView2 bootstrapper and offline installer, linuxdeploy and its
+    # plugins) sit in its tool cache, $HOME/.cache/tauri, and are used by
+    # every offline build. Each file there must match its pin in
+    # tools/release/desktop/tools.sha256 ("<sha256>  <path below the
+    # cache>"); a missing pin or a mismatch refuses the build. Copies of
+    # the image's own NSIS files (apt) must equal them byte for byte.
+    # WebView2 files must also carry Microsoft's Authenticode signature.
+    tools="$HOME/.cache/tauri"
+    pins="$SRC/tools/release/desktop/tools.sha256"
+    fail=0
+    bad() { echo "in-container: CHECK FAILED: $*" >&2; fail=1; }
+    [ -f "$pins" ] || die "no $pins"
+    if [ ! -d "$tools" ]; then
+      say "the bundler's tool cache is empty; nothing to check (an offline build cannot download)"
+      exit 0
+    fi
+    n=0
+    while IFS= read -r -d '' f; do
+      rel="${f#"$tools"/}"
+      n=$((n + 1))
+      case "$rel" in
+        NSIS/*/additional/*) ;;
+        NSIS/*)
+          sys="/usr/share/nsis/${rel#NSIS/}"
+          if [ -f "$sys" ] && cmp -s "$f" "$sys"; then continue; fi
+          bad "$rel is not a copy of the image's NSIS file ${sys}"
+          continue ;;
+      esac
+      want="$(awk -v p="$rel" '$1 !~ /^#/ && $2 == p {print $1}' "$pins")"
+      if [ -z "$want" ]; then
+        bad "$rel has no pin in tools.sha256 (check where it came from, then pin its sha256)"
+        continue
+      fi
+      got="$(sha256sum "$f" | cut -d' ' -f1)"
+      [ "$got" = "$want" ] || bad "$rel: sha256 $got, pinned $want"
+      case "$rel" in
+        *[Ww]eb[Vv]iew2*.exe|*Webview2*/*.exe|*WebView2*/*.exe) authenticode_microsoft "$f" ;;
+      esac
+    done < <(find "$tools" -type f -print0)
+    [ "$fail" = 0 ] || die "the bundler's tool cache holds unpinned or changed files ($tools)"
+    say "bundler tools: $n files, every one pinned or the image's own"
+    ;;
+
   verify-linux)
     out="${1:?dir}"
     user="${DAAL_HOST_USER:-}"
@@ -228,12 +326,24 @@ case "$step" in
     dpkg-deb -x "$deb" "$tmp/deb"
     # rpm2cpio exits 1 here (no rpm database) after writing the archive.
     mkdir -p "$tmp/rpm" && (cd "$tmp/rpm" && { rpm2cpio "$rpmf" 2>/dev/null || true; } | cpio -idm --quiet)
-    # glibc floor: 2.35 (Ubuntu 22.04).
+    # glibc floor: 2.35 (Ubuntu 22.04). A root with no ELF, or no answer
+    # from objdump, is a failure, never a silent pass (an empty extract
+    # would otherwise sort below 2.35).
     for root in "$tmp/deb" "$tmp/rpm"; do
-      max="$(find "$root" -type f -exec sh -c 'file -b "$1" | grep -q ^ELF && objdump -T "$1"' _ {} \; 2>/dev/null \
+      elfs="$(elf_files "$root")"
+      n="$(printf '%s' "$elfs" | grep -c . || true)"
+      for want in daal-desktop libdaalcore.so libcronet.so; do
+        printf '%s\n' "$elfs" | has "/$want\$" || bad "$(basename "$root"): no $want among its ELF files"
+      done
+      max=""
+      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f"; done 2>/dev/null \
         | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n1)"
-      say "$(basename "$root"): highest GLIBC_ symbol version $max"
-      if [ "$(printf '%s\n2.35\n' "$max" | sort -V | tail -n1)" != "2.35" ]; then bad "$(basename "$root") needs GLIBC_$max (> 2.35)"; fi
+      say "$(basename "$root"): $n ELF files; highest GLIBC_ symbol version ${max:-none}"
+      if [ -z "$max" ]; then
+        bad "$(basename "$root"): no GLIBC_ symbol version found (empty or unreadable package)"
+      elif [ "$(printf '%s\n2.35\n' "$max" | sort -V | tail -n1)" != "2.35" ]; then
+        bad "$(basename "$root") needs GLIBC_$max (> 2.35)"
+      fi
     done
     dep="$(dpkg-deb -f "$deb" Depends)"
     say "Depends: $dep"
@@ -250,12 +360,15 @@ case "$step" in
     [ "$n_cronet" = 1 ] || bad "deb has $n_cronet libcronet.so"
     if find "$tmp/deb" -path '*resources*' -name 'README*' | has .; then bad "deb carries a README from resources/"; fi
     if find "$tmp/deb" -name '*.dll' | has .; then bad "deb carries a .dll"; fi
+    # Every ELF in both packages (M3.6): no build paths, no login.
+    for root in "$tmp/deb" "$tmp/rpm"; do
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        no_build_traces "$f" "$user"
+      done <<< "$(elf_files "$root")"
+    done
     for f in $(find "$tmp/deb" -type f -name 'daal-desktop' -o -type f -name 'libdaalcore.so'); do
       if grep -aqF daal-fieldtest-compiled-v1 "$f"; then bad "$(basename "$f") carries the field-test sentinel"; fi
-      for pat in /home/ /work/ /src/client-shell; do
-        if strings -a "$f" | has -F -- "$pat"; then bad "$(basename "$f") contains '$pat'"; fi
-      done
-      if [ -n "$user" ] && strings -a "$f" | has -wF -- "$user"; then bad "$(basename "$f") contains the build login"; fi
     done
     for d in $(find "$tmp/deb" -name '*.desktop'); do desktop-file-validate "$d" || bad "$(basename "$d") does not validate"; done
     say "deb contents:"; dpkg-deb -c "$deb" | awk '{print "  " $NF}' >&2

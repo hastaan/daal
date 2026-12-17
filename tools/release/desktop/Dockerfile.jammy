@@ -10,6 +10,7 @@
 # in `tools/release/build-desktop.sh --fetch`. Builds run offline.
 #
 # Pins:
+#   Base   ubuntu:22.04 by digest (FROM below).
 #   Rust   1.89.0 (the repo's pin: .github/workflows/gate.yml), installed
 #          by rustup-init RUSTUP_VERSION, checked against RUSTUP_SHA256.
 #   Node   22.22.1 (the host's), checked against NODE_SHA256 (from the
@@ -18,7 +19,9 @@
 #          read-only at run time (Go's own binaries are static).
 #
 # Build: tools/release/build-desktop.sh --image (through tools/heavy.sh).
-FROM ubuntu:22.04
+# The base is pinned by digest (the multi-arch index of ubuntu:22.04 as
+# pulled for this project); toolchain.txt records it with every build.
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \

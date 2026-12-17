@@ -53,6 +53,9 @@
 #   5. npx tauri build with --network none, CARGO_TARGET_DIR
 #      src-tauri/target-jammy, the release-only config in
 #      client-shell/tauri/packaging/tauri.release.<os>.json (spec D30).
+#   5a. Before each bundler run: every tool the bundler downloaded into its
+#      cache matches tools/release/desktop/tools.sha256 (M3.5, M4.4), or
+#      the run stops. The WebView2 files also need Microsoft's signature.
 #   6. Checks (M3.6, M4.7), then copies to dist-release/desktop/<v>/<os>/
 #      with SHA256SUMS, SOURCE_COMMIT and toolchain.txt.
 #   7. SHA256SUMS.sig with the desktop release key (spec D23) when
@@ -247,6 +250,7 @@ build_windows() {
     cfg="$(release_config windows "{\"bundle\":{\"windows\":{\"webviewInstallMode\":$wvmode}}}")"
     rm -rf "$nsis"
     rm -f "$rel/daal-desktop.exe"   # so a failed run never leaves an old exe behind
+    run_in offline verify-tools
     if ! run_in offline tauri x86_64-pc-windows-gnu - "$cfg"; then
       say "the Windows build or its NSIS bundling failed (offline). If the log above shows a"
       say "download (nsis_tauri_utils.dll or WebView2), the bundler cache is cold: those"
@@ -286,6 +290,7 @@ build_linux() {
   local out="$OUTDIR/linux"
   rm -rf "$out" "$bdir/deb" "$bdir/rpm"; mkdir -p "$out"
   local cfg; cfg="$(release_config linux "")"
+  run_in offline verify-tools
   run_in offline tauri x86_64-unknown-linux-gnu deb,rpm "$cfg"
   cp "$bdir"/deb/*.deb "$bdir"/rpm/*.rpm "$out/"
   RUN_EXTRA=(-v "$out:/out"); run_in offline verify-linux /out; RUN_EXTRA=()

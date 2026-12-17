@@ -1011,6 +1011,46 @@ pub fn global(state_dir: &Path) -> Arc<Owner> {
         .clone()
 }
 
+/// `--restore-proxy`: nothing of Daal's is left in the system proxy.
+pub const RESTORE_OK: i32 = 0;
+/// `--restore-proxy`: `sysproxy.lock` was not taken within
+/// [`START_LOCK_WAIT`] (another Daal holds the setting), so nothing was
+/// checked.
+pub const RESTORE_NO_LOCK: i32 = 2;
+/// `--restore-proxy`: a setting of Daal's may still be in place (the
+/// restore failed, or the marker names a backend this process cannot
+/// drive); the marker and the login entry are kept.
+pub const RESTORE_FAILED: i32 = 3;
+
+/// The exit code of `--restore-proxy` (desktop packaging spec M4.6). The
+/// uninstaller deletes the restore-at-logon entry only on
+/// [`RESTORE_OK`], so 0 means "nothing of ours is left set", never
+/// merely "ran". `marker_left`: the marker is still on disk afterwards.
+pub fn restore_exit_code(owner: bool, r: Restored, marker_left: bool) -> i32 {
+    if !owner {
+        return RESTORE_NO_LOCK;
+    }
+    match r {
+        Restored::Restored | Restored::LeftAlone => RESTORE_OK,
+        Restored::Nothing if !marker_left => RESTORE_OK,
+        Restored::Nothing | Restored::Failed | Restored::NoBackend => RESTORE_FAILED,
+    }
+}
+
+/// `daal-desktop --restore-proxy`: take the lock (waiting as a start
+/// does), put back what a crash left set, and answer with
+/// [`restore_exit_code`]. Makes no global owner: the process exits next.
+pub fn restore_for_exit(state_dir: &Path) -> i32 {
+    let o = Owner::new_waiting(Paths::for_state_dir(state_dir), Box::new(SystemFactory), START_LOCK_WAIT);
+    let owner = o.is_owner();
+    let r = o.recover();
+    let code = restore_exit_code(owner, r, marker::exists(state_dir));
+    if code != RESTORE_OK {
+        log::warn!("sysproxy: --restore-proxy did not finish ({r:?}, owner {owner}); exit {code}");
+    }
+    code
+}
+
 /// The owner, if [`global`] made one.
 pub fn installed() -> Option<Arc<Owner>> {
     GLOBAL.get().cloned()

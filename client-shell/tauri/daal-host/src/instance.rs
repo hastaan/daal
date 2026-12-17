@@ -8,7 +8,13 @@
 //! directory. The kernel drops the lock when the process ends, however it
 //! ends.
 //!
-//! Windows: a named mutex `Local\org.daal.desktop.instance` (no file).
+//! Windows: a named mutex `Global\org.daal.desktop.<SID>` (no file). Per
+//! user across every session, like the state directory (`%APPDATA%\daal`)
+//! and the control pipe (`\\.\pipe\daal-<SID>`): the same user signed in
+//! twice (console and Remote Desktop) runs one engine, and a second start
+//! in the other session hands its request to it. Creating a mutex in the
+//! Global namespace needs no privilege; its default DACL (the creator)
+//! keeps other users from opening it.
 //!
 //! Taken at the top of the app's start, after `--restore-proxy` (which
 //! only restores and exits) and before the system proxy's owner and the
@@ -78,7 +84,8 @@ pub fn acquire(state_dir: &Path) -> std::io::Result<Acquire> {
 
 #[cfg(windows)]
 pub fn acquire(_state_dir: &Path) -> std::io::Result<Acquire> {
-    match win::Mutex::create(win::MUTEX_NAME)? {
+    let name = win::mutex_name(&crate::ipc::windows::user_sid()?);
+    match win::Mutex::create(&name)? {
         Some(m) => Ok(Acquire::Primary(Guard { _mutex: m })),
         None => Ok(Acquire::Secondary),
     }
@@ -89,7 +96,10 @@ pub fn acquire(_state_dir: &Path) -> std::io::Result<Acquire> {
 mod win {
     use std::ffi::c_void;
 
-    pub const MUTEX_NAME: &str = r"Local\org.daal.desktop.instance";
+    /// `Global\org.daal.desktop.<SID>`.
+    pub fn mutex_name(sid: &str) -> String {
+        format!(r"Global\org.daal.desktop.{sid}")
+    }
     const ERROR_ALREADY_EXISTS: u32 = 183;
 
     #[link(name = "kernel32")]
@@ -119,8 +129,17 @@ mod win {
                 return Err(std::io::Error::from_raw_os_error(err as i32));
             }
             if err == ERROR_ALREADY_EXISTS {
+                // Global names are one namespace for every user: a mutex
+                // another user made under our name is not a Daal of ours.
+                let ours = crate::ipc::windows::kernel_object_is_ours(h);
                 // SAFETY: our own handle to the existing mutex.
                 unsafe { CloseHandle(h) };
+                if !ours {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "the instance mutex belongs to another user",
+                    ));
+                }
                 return Ok(None);
             }
             Ok(Some(Mutex(h)))

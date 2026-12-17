@@ -18,9 +18,13 @@
 //! one written here. Compiled for Windows only (spike S1 checks it with
 //! the x86_64-pc-windows-gnu target); exercised in the Windows VM.
 //!
+//! * The accept loop makes the next instance before it hands a connected
+//!   one to its thread, so the name is never released while Daal runs.
+//!
 //! Known limit: reads are synchronous, so there is no 10 s timeout for a
 //! request line here (a connected client of the same user that sends
-//! nothing holds one of the eight connection slots until it closes).
+//! nothing holds one of the eight connection slots until it closes). The
+//! client side bounds its wait for the answer (`ipc::exchange_within`).
 
 #![allow(unsafe_code)]
 
@@ -54,6 +58,11 @@ const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_USER_CLASS: u32 = 1;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const SDDL_REVISION_1: u32 = 1;
+/// `SE_KERNEL_OBJECT`
+const SE_KERNEL_OBJECT: u32 = 6;
+const OWNER_SECURITY_INFORMATION: u32 = 1;
+/// `WinBuiltinAdministratorsSid`
+const WIN_BUILTIN_ADMINISTRATORS_SID: u32 = 26;
 /// `ASFW_ANY`
 const ASFW_ANY: u32 = 0xFFFF_FFFF;
 
@@ -111,6 +120,17 @@ extern "system" {
         size: *mut u32,
     ) -> i32;
     fn EqualSid(a: *mut c_void, b: *mut c_void) -> i32;
+    fn GetSecurityInfo(
+        handle: Handle,
+        object_type: u32,
+        info: u32,
+        owner: *mut *mut c_void,
+        group: *mut *mut c_void,
+        dacl: *mut *mut c_void,
+        sacl: *mut *mut c_void,
+        sd: *mut *mut c_void,
+    ) -> u32;
+    fn IsWellKnownSid(sid: *mut c_void, kind: u32) -> i32;
 }
 
 #[link(name = "user32")]
@@ -200,6 +220,43 @@ impl TokenUser {
 fn own_user() -> std::io::Result<TokenUser> {
     // SAFETY: the pseudo-handle of this process needs no closing.
     TokenUser::of_process(unsafe { GetCurrentProcess() })
+}
+
+/// Is the kernel object behind `h` owned by this user? An elevated
+/// process of this user gives its objects to BUILTIN\Administrators,
+/// which counts too (an administrator can do anything here anyway).
+/// `h` needs READ_CONTROL. Any failure is "no".
+pub fn kernel_object_is_ours(h: Handle) -> bool {
+    let Ok(me) = own_user() else { return false };
+    let mut owner: *mut c_void = std::ptr::null_mut();
+    let mut sd: *mut c_void = std::ptr::null_mut();
+    // SAFETY: `owner` points into `sd`, a LocalAlloc'd descriptor freed
+    // below; the other outputs are not asked for.
+    let rc = unsafe {
+        GetSecurityInfo(
+            h,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != 0 || owner.is_null() {
+        return false;
+    }
+    // SAFETY: two valid SIDs (ours in `me`, the owner inside `sd`).
+    let ours = unsafe { EqualSid(me.sid(), owner) != 0 || IsWellKnownSid(owner, WIN_BUILTIN_ADMINISTRATORS_SID) != 0 };
+    // SAFETY: allocated by GetSecurityInfo.
+    unsafe { LocalFree(sd) };
+    ours
+}
+
+/// This user's SID as a string (`S-1-5-21-…`).
+pub fn user_sid() -> std::io::Result<String> {
+    own_user()?.sid_string()
 }
 
 /// `\\.\pipe\daal-<SID>` for this user.
@@ -329,29 +386,56 @@ pub fn serve(handler: Arc<dyn Handler>) -> std::io::Result<()> {
     let first = create_instance(&name, &dacl, true)?;
     let limits = Arc::new(Limits::default());
     let _ = std::thread::Builder::new().name("daal-ipc-accept".into()).spawn(move || {
-        let mut next = Some(first);
+        // One instance always waits for a client, and the next one is made
+        // BEFORE a connected one is handed off: the name is never released,
+        // so no other process can take it over in a gap.
+        let mut inst = first;
+        let mut failures = 0u32;
         loop {
-            let inst = match next.take() {
-                Some(i) => i,
-                None => match create_instance(&name, &dacl, false) {
-                    Ok(i) => i,
-                    Err(e) => {
-                        log::warn!("ipc: no new pipe instance: {}", e.raw_os_error().unwrap_or(0));
-                        std::thread::sleep(Duration::from_secs(1));
-                        continue;
-                    }
-                },
-            };
             // SAFETY: our pipe instance; blocks until a client connects.
             let ok = unsafe { ConnectNamedPipe(inst.0, std::ptr::null_mut()) };
             // SAFETY: right after the call.
             if ok == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
+                // A client that came and went (ERROR_NO_DATA) or another
+                // error: reset this same instance and wait again.
+                // SAFETY: our server end.
+                unsafe { DisconnectNamedPipe(inst.0) };
+                failures = failures.saturating_add(1);
+                if failures > 3 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
                 continue;
             }
+            failures = 0;
+            let next = next_instance(&name, &dacl);
             super::spawn_conn(Pipe { h: inst, server: true }, handler.clone(), limits.clone());
+            inst = match next {
+                Some(n) => n,
+                // Every try failed: the connected instance was handed off
+                // anyway (its client must not wait forever); keep trying.
+                None => loop {
+                    if let Some(n) = next_instance(&name, &dacl) {
+                        break n;
+                    }
+                },
+            };
         }
     });
     Ok(())
+}
+
+/// The next pipe instance of our name, tried for about 5 s.
+fn next_instance(name: &[u16], dacl: &Dacl) -> Option<Owned> {
+    for _ in 0..5 {
+        match create_instance(name, dacl, false) {
+            Ok(i) => return Some(i),
+            Err(e) => {
+                log::warn!("ipc: no new pipe instance: {}", e.raw_os_error().unwrap_or(0));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+    None
 }
 
 /// The server process runs as this same user.

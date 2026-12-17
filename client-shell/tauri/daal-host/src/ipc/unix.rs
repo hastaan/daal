@@ -9,9 +9,9 @@
 //! abstract namespace (which has no permissions at all).
 //!
 //! The directory is 0700 and must belong to this user with no group or
-//! other bits, or Daal refuses to use it. The socket is bound under umask
-//! 077 (0600), and a stale one is unlinked only by the instance that
-//! holds the instance lock. Both ends check the other's uid with
+//! other bits, or Daal refuses to use it. The socket is made 0600 right
+//! after the bind (the private folder covers the moment between), and a
+//! stale one is unlinked only by the instance that holds the instance lock. Both ends check the other's uid with
 //! SO_PEERCRED: the server drops a peer of another user, the client sends
 //! nothing to a listener of another user (a squatted path).
 
@@ -122,11 +122,10 @@ fn bind_in(dir: &Path) -> std::io::Result<UnixListener> {
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    // 0600 from the start: no moment in which another user could connect.
-    let old = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o077));
-    let l = UnixListener::bind(&p);
-    nix::sys::stat::umask(old);
-    let l = l?;
+    // No umask change (it is process-wide, and other threads already
+    // run): the 0700 folder checked above keeps every other user out from
+    // the moment of the bind, and the socket itself is made 0600 next.
+    let l = UnixListener::bind(&p)?;
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
     Ok(l)
 }

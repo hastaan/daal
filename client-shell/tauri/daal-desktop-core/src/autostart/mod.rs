@@ -55,13 +55,22 @@ pub fn entry_exe() -> Option<PathBuf> {
 }
 
 /// A build that must never write a login entry (D12 a): a debug build,
-/// or a program that runs from a cargo target directory.
+/// or a program that runs from a cargo target directory, recognised by
+/// cargo's own layout `…/target[-*]/[<triple>/]{debug,release}/…` (the
+/// binary itself or a bundle under it). A folder merely named `target`
+/// (an AppImage kept in `~/target/`) is not one.
 pub fn is_dev_exe(debug_build: bool, exe: &Path) -> bool {
-    debug_build
-        || exe.components().any(|c| {
-            let s = c.as_os_str().to_string_lossy();
-            s == "target" || s.starts_with("target-")
-        })
+    if debug_build {
+        return true;
+    }
+    let parts: Vec<String> = exe.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let is_target = |s: &str| s == "target" || s.starts_with("target-");
+    let is_profile = |s: Option<&String>| matches!(s.map(String::as_str), Some("debug" | "release"));
+    // Only folders count, never the program's own file name.
+    let dirs = parts.len().saturating_sub(1);
+    (0..dirs).any(|i| {
+        is_target(&parts[i]) && (is_profile(parts[..dirs].get(i + 1)) || is_profile(parts[..dirs].get(i + 2)))
+    })
 }
 
 /// This process may write login entries and launchers.
@@ -217,5 +226,12 @@ mod tests {
         assert!(!is_dev_exe(false, Path::new("/usr/bin/daal-desktop")));
         assert!(!is_dev_exe(false, Path::new("/home/u/Apps/Daal_0.3.0_amd64.AppImage")));
         assert!(!is_dev_exe(false, Path::new(r"C:\Users\u\AppData\Local\Daal\daal-desktop.exe")));
+        // A bundle under a target folder is a dev build too.
+        assert!(is_dev_exe(false, Path::new("/home/u/daal/target/release/bundle/appimage/Daal_0.3.0_amd64.AppImage")));
+        // Folders merely named like cargo's are not.
+        assert!(!is_dev_exe(false, Path::new("/home/u/target/Daal_0.3.0_amd64.AppImage")));
+        assert!(!is_dev_exe(false, Path::new("/home/u/target-apps/Daal_0.3.0_amd64.AppImage")));
+        assert!(!is_dev_exe(false, Path::new("/home/u/target/release")));
+        assert!(!is_dev_exe(false, Path::new("/home/u/target/apps/old/Daal.AppImage")));
     }
 }

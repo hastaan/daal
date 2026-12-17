@@ -890,3 +890,20 @@ fn a_non_owner_takes_the_lock_once_it_is_free_and_then_sets_the_proxy() {
     o.set_intent_off();
     assert_eq!(o.status().system, System::Off);
 }
+
+/// `--restore-proxy` answers 0 only when nothing of Daal's is left set:
+/// the uninstaller deletes the restore-at-logon entry on 0 alone.
+#[test]
+fn restore_proxy_exit_code_is_zero_only_when_nothing_is_left() {
+    assert_eq!(restore_exit_code(true, Restored::Restored, false), RESTORE_OK);
+    assert_eq!(restore_exit_code(true, Restored::LeftAlone, false), RESTORE_OK);
+    assert_eq!(restore_exit_code(true, Restored::Nothing, false), RESTORE_OK);
+    assert_eq!(restore_exit_code(true, Restored::Nothing, true), RESTORE_FAILED);
+    assert_eq!(restore_exit_code(true, Restored::Failed, true), RESTORE_FAILED);
+    assert_eq!(restore_exit_code(true, Restored::NoBackend, true), RESTORE_FAILED);
+    // An unreadable marker is removed but still a failure for this run.
+    assert_eq!(restore_exit_code(true, Restored::Failed, false), RESTORE_FAILED);
+    for r in [Restored::Nothing, Restored::Restored, Restored::LeftAlone, Restored::Failed, Restored::NoBackend] {
+        assert_eq!(restore_exit_code(false, r, false), RESTORE_NO_LOCK, "{r:?}");
+    }
+}

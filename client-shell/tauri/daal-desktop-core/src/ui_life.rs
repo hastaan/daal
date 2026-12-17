@@ -189,17 +189,23 @@ pub enum CloseAction {
     Hide,
     /// Hide, and say once that Daal is still running (D17).
     HideWithHint,
-    /// No tray to come back from: minimize instead, so the window is
-    /// never stranded (vanilla GNOME without the AppIndicator extension).
+    /// No tray, but publisher work runs: minimize, so the window (where
+    /// that work shows) is never stranded and the work is not cut off.
     Minimize,
+    /// No tray to come back from (vanilla GNOME without the AppIndicator
+    /// extension) and nothing in flight: Close quits, as before M1.1.
+    /// Without it such a desktop would have no way at all to end Daal.
+    Quit,
 }
 
 /// Close on the desktop. `tray_host`: a tray icon is there to come back
-/// from (Windows always; Linux when the tray was built and a
+/// from (Windows when the tray was built; Linux when it was built and a
 /// StatusNotifier host owns its bus name at this moment). `hint_shown`:
-/// the first-close line was already shown once.
-pub fn close_action(tray_host: bool, hint_shown: bool) -> CloseAction {
+/// the first-close line was already shown once. `work_in_flight`: see
+/// [`quit_allowed`].
+pub fn close_action(tray_host: bool, hint_shown: bool, work_in_flight: usize) -> CloseAction {
     match (tray_host, hint_shown) {
+        (false, _) if quit_allowed(work_in_flight) => CloseAction::Quit,
         (false, _) => CloseAction::Minimize,
         (true, false) => CloseAction::HideWithHint,
         (true, true) => CloseAction::Hide,
@@ -444,27 +450,36 @@ mod tests {
     }
 
     #[test]
-    fn close_hides_to_a_tray_and_minimizes_without_one() {
+    fn close_hides_to_a_tray_and_quits_without_one() {
         let table = [
-            (true, false, CloseAction::HideWithHint),
-            (true, true, CloseAction::Hide),
-            (false, false, CloseAction::Minimize),
-            (false, true, CloseAction::Minimize),
+            (true, false, 0, CloseAction::HideWithHint),
+            (true, true, 0, CloseAction::Hide),
+            (true, false, 1, CloseAction::HideWithHint),
+            (true, true, 2, CloseAction::Hide),
+            (false, false, 0, CloseAction::Quit),
+            (false, true, 0, CloseAction::Quit),
+            // Publisher work in flight: never a quit from Close.
+            (false, false, 1, CloseAction::Minimize),
+            (false, true, 3, CloseAction::Minimize),
         ];
-        for (tray, shown, want) in table {
-            assert_eq!(close_action(tray, shown), want, "tray={tray} hint_shown={shown}");
+        for (tray, shown, work, want) in table {
+            assert_eq!(close_action(tray, shown, work), want, "tray={tray} hint_shown={shown} work={work}");
         }
     }
 
     #[test]
     fn no_close_path_destroys_the_window() {
-        // Every Close outcome keeps `main` (hidden or minimized): a
-        // destroyed webview would lose the wizard's and the page's state,
-        // and Tauri would then ask to exit because no window is left.
+        // Every Close outcome keeps `main` (hidden or minimized) or quits
+        // the whole app through its normal exit: a destroyed webview
+        // would lose the wizard's and the page's state. A quit only with
+        // nothing in flight.
         for tray in [true, false] {
             for shown in [true, false] {
-                let a = close_action(tray, shown);
-                assert!(matches!(a, CloseAction::Hide | CloseAction::HideWithHint | CloseAction::Minimize));
+                for work in [0, 1] {
+                    let a = close_action(tray, shown, work);
+                    assert!(matches!(a, CloseAction::Hide | CloseAction::HideWithHint | CloseAction::Minimize | CloseAction::Quit));
+                    assert!(a != CloseAction::Quit || (work == 0 && !tray));
+                }
             }
         }
         // And with windows hidden, an exit request with no code is still

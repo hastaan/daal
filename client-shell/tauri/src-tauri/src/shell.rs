@@ -72,9 +72,9 @@ static INSTANCE: OnceLock<instance::Guard> = OnceLock::new();
 pub fn claim_instance(state_dir: &Path) {
     let a = Args::parse(std::env::args());
     if a.restore_proxy {
-        let owner = daal_desktop_core::sysproxy::global(state_dir);
-        drop(owner);
-        std::process::exit(0);
+        // 0 only when nothing of Daal's is left set: the uninstaller
+        // deletes the restore-at-logon entry on 0 alone (M4.6).
+        std::process::exit(daal_desktop_core::sysproxy::restore_for_exit(state_dir));
     }
     match instance::acquire(state_dir) {
         Ok(instance::Acquire::Primary(guard)) => {
@@ -128,14 +128,21 @@ fn forward(state_dir: &Path, a: &Args, lock_held: bool) -> i32 {
             _ => EXIT_NO_ANSWER,
         };
     }
+    let file = forwarded_file();
+    if a.hidden && file.is_none() {
+        // The login entry while Daal already runs: it stays in the tray.
+        return 0;
+    }
     #[cfg(windows)]
     ipc::windows::allow_foreground();
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty() && t.len() <= 512);
-    let req = match forwarded_file() {
-        Some(path) => Cmd::OpenFile { path, token },
-        None => Cmd::Show { token },
+    // A file is never dropped while the first Daal is still starting; a
+    // bare Show waits less (the first start shows its own window).
+    let (req, retry) = match file {
+        Some(path) => (Cmd::OpenFile { path, token }, ipc::CONNECT_RETRY),
+        None => (Cmd::Show { token }, ipc::SHOW_RETRY),
     };
-    match ipc::request(state_dir, req, ipc::CONNECT_RETRY, Some(Duration::from_secs(10))) {
+    match ipc::request(state_dir, req, retry, Some(Duration::from_secs(10))) {
         Ok(r) if r.ok => 0,
         _ => {
             eprintln!("daal-desktop: Daal is already running but did not answer");
@@ -287,7 +294,8 @@ fn tray_host() -> bool {
     }
 }
 
-/// Close hides (or minimizes with no tray); it never closes (M1.1).
+/// Close hides to the tray (M1.1). With no tray it quits, or minimizes
+/// while publisher work runs (the window is where that work shows).
 pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
     if w.label() != "main" {
         return;
@@ -297,7 +305,14 @@ pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
     let app = w.app_handle();
     let dir = state_dir(app);
     let hint_shown = shell_prefs::load(&dir).close_hint_shown;
-    match ui_life::close_action(tray_host(), hint_shown) {
+    match ui_life::close_action(tray_host(), hint_shown, ui_life::work_in_flight()) {
+        ui_life::CloseAction::Quit => {
+            // No tray to come back from and no Quit anywhere else
+            // (vanilla GNOME): Close is the way out, as before M1.1.
+            QUITTING.store(true, Ordering::SeqCst);
+            // The Exit event puts the system proxy back (disconnect_for_exit).
+            app.exit(0);
+        }
         ui_life::CloseAction::Minimize => {
             let _ = w.minimize();
         }
@@ -483,7 +498,8 @@ fn start_replay(app: &AppHandle) {
         log::info!("reconnect: skipped, the engine did not start");
         return;
     }
-    let mut env = Replay { app: app.clone(), gen: PERSON_GEN.load(Ordering::SeqCst) };
+    let gen = PERSON_GEN.load(Ordering::SeqCst);
+    let mut env = Replay { app: app.clone(), gen };
     let dir = state.state_dir.clone();
     let _ = std::thread::Builder::new().name("daal-reconnect".into()).spawn(move || {
         log::info!("reconnect: connecting as when Daal last ran");
@@ -492,7 +508,11 @@ fn start_replay(app: &AppHandle) {
             ReplayEnd::Interrupted => log::info!("reconnect: stopped"),
             ReplayEnd::GaveUp(v) => {
                 log::info!("reconnect: gave up ({v})");
-                if let Err(e) = connect_wish::record(&dir, &Event::ReplayGaveUp) {
+                // Only if no person connected or disconnected meanwhile:
+                // they bump PERSON_GEN before they record, under the same
+                // lock this check runs in.
+                let still = || PERSON_GEN.load(Ordering::SeqCst) == gen;
+                if let Err(e) = connect_wish::record_if(&dir, &Event::ReplayGaveUp, still) {
                     log::warn!("connect wish not saved: {:?}", e.kind());
                 }
             }
@@ -623,6 +643,13 @@ impl ipc::Handler for Control {
 
 fn start_control(app: &AppHandle, dir: &Path) {
     let handler: std::sync::Arc<dyn ipc::Handler> = std::sync::Arc::new(Control { app: app.clone() });
+    #[cfg(unix)]
+    if INSTANCE.get().is_none() {
+        // The lock could not be taken: a Daal that holds it may be
+        // serving ctl.sock, and bind would unlink its socket.
+        log::warn!("control channel: not started (no instance lock); a second start cannot reach this one");
+        return;
+    }
     #[cfg(unix)]
     match ipc::unix::bind(dir) {
         Ok(l) => ipc::unix::serve(l, handler),

@@ -18,7 +18,7 @@ LangString failedToKillApp ${LANG_FARSI} "دال بسته نشد. اول خود�
 LangString installingWebview2 ${LANG_FARSI} "در حال نصب WebView2…"
 LangString newerVersionInstalled ${LANG_FARSI} "نسخهٔ تازه‌تری از دال نصب است. نصب نسخهٔ قدیمی‌تر توصیه نمی‌شود؛ اگر لازم است، اول نسخهٔ فعلی را حذف کنید. کاری را که می‌خواهید انتخاب کنید و ادامه دهید."
 LangString older ${LANG_FARSI} "قدیمی‌تر"
-LangString olderOrUnknownVersionInstalled ${LANG_FARSI} "نسخهٔ $R4 دال روی این رایانه نصب است. بهتر است پیش از نصب، آن را حذف کنید. کاری را که می‌خواهید انتخاب کنید و ادامه دهید."
+LangString olderOrUnknownVersionInstalled ${LANG_FARSI} "نسخهٔ $R4 دال روی این کامپیوتر نصب است. بهتر است پیش از نصب، آن را حذف کنید. کاری را که می‌خواهید انتخاب کنید و ادامه دهید."
 LangString silentDowngrades ${LANG_FARSI} "نسخهٔ قدیمی‌تر را نمی‌شود بی‌صدا نصب کرد. نصب‌کننده را معمولی اجرا کنید.$\n"
 LangString unableToUninstall ${LANG_FARSI} "حذف نشد."
 LangString uninstallApp ${LANG_FARSI} "حذف دال"

@@ -95,8 +95,29 @@ pub fn load(state_dir: &Path) -> Wish {
         .unwrap_or_default()
 }
 
+/// Serialises [`record`]'s load-modify-write: the page's commands, the
+/// tray, the control channel and the replay thread all record.
+static RECORDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Apply `e` to the wish on disk. `Exit` writes nothing.
 pub fn record(state_dir: &Path, e: &Event) -> std::io::Result<Wish> {
+    let _g = RECORDING.lock().unwrap_or_else(|p| p.into_inner());
+    record_locked(state_dir, e)
+}
+
+/// [`record`], only if `still` holds once no other record runs (checked
+/// under the same lock). `Ok(None)`: not applied. The replay gives up this
+/// way only if no person connected or disconnected since it began, so a
+/// person's connect landing in between is never overwritten.
+pub fn record_if(state_dir: &Path, e: &Event, still: impl FnOnce() -> bool) -> std::io::Result<Option<Wish>> {
+    let _g = RECORDING.lock().unwrap_or_else(|p| p.into_inner());
+    if !still() {
+        return Ok(None);
+    }
+    record_locked(state_dir, e).map(Some)
+}
+
+fn record_locked(state_dir: &Path, e: &Event) -> std::io::Result<Wish> {
     let before = load(state_dir);
     let after = apply(&before, e);
     if after != before || !path(state_dir).exists() && after.want {
@@ -273,6 +294,34 @@ mod tests {
         assert_eq!(load(d.path()), Wish::default());
         std::fs::write(path(d.path()), br#"{"v":1,"want":true,"way":{"kind":"auto"}}"#).unwrap();
         assert_eq!(load(d.path()), Wish { v: 1, want: true, way: Way::Auto });
+    }
+
+    #[test]
+    fn a_give_up_never_overwrites_a_newer_connect() {
+        let d = tempfile::tempdir().unwrap();
+        record(d.path(), &Event::PersonConnect(Way::Auto)).unwrap();
+        // A person connected after the replay began: the give-up is dropped.
+        assert_eq!(record_if(d.path(), &Event::ReplayGaveUp, || false).unwrap(), None);
+        assert!(load(d.path()).want);
+        let w = record_if(d.path(), &Event::ReplayGaveUp, || true).unwrap().unwrap();
+        assert!(!w.want && !load(d.path()).want);
+    }
+
+    #[test]
+    fn concurrent_records_lose_no_update() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        record(&dir, &Event::PersonConnect(Way::Auto)).unwrap();
+        // A `daal use` and a disconnect at once: both land, in some order.
+        for _ in 0..50 {
+            let (a, b) = (dir.clone(), dir.clone());
+            let t1 = std::thread::spawn(move || record(&a, &Event::UseWay(route("r9"))).unwrap());
+            let t2 = std::thread::spawn(move || record(&b, &Event::PersonDisconnect).unwrap());
+            t1.join().unwrap();
+            t2.join().unwrap();
+            assert_eq!(load(&dir), Wish { v: 1, want: false, way: route("r9") });
+            record(&dir, &Event::PersonConnect(Way::Auto)).unwrap();
+        }
     }
 
     #[test]
