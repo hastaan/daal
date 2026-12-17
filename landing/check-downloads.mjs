@@ -11,7 +11,8 @@
 //
 // The rules, and why:
 //   * Android files; Windows files only once a connect through a relay
-//     on Windows is recorded (WINDOWS_CONNECT_WALKED in src/kinds.mjs);
+//     on Windows is recorded (WINDOWS_CONNECT_WALKED in src/kinds.mjs,
+//     recorded 2026-12-17);
 //     Linux files only once the packaged files are walked through a
 //     relay (LINUX_PACKAGE_WALKED, same file). Desktop proxy mode merged on 2026-12-16 (#55,
 //     specs/desktop-proxy-mode-v1.md): Linux and Windows carry traffic

@@ -14,9 +14,11 @@ Differences from the text below:
   the pages and hashed assets and checks them; `vite preview` serves the
   result. No MPA inputs and no `npm run dev` (no hot reload).
 - Windows: `windows` stays out of the allowed platforms until
-  `WINDOWS_CONNECT_WALKED` (`src/kinds.mjs`) is set. The real build's
-  Windows page says "Not ready yet" and no guide links to it; the preview
-  shows the Windows card and guide under a "Not ready yet" line.
+  `WINDOWS_CONNECT_WALKED` (`src/kinds.mjs`) is set; while it is empty the
+  real build's Windows page says "Not ready yet" and no guide links to it.
+  **Set 2026-12-17**: a connect through a relay on Windows is recorded
+  (`docs/desktop-m5-results.md` on `feat/desktop-packaging`, Windows 11
+  VM item 2), so the Windows card, guide and links show.
 - Android `.ir`: no bypass on Android (proxy mode §3.3, "Android
   parity"), so the Iran fold says to disconnect for Iranian sites.
 - Text checks: the source half runs in the pre-push hook; the built-HTML
@@ -164,7 +166,8 @@ app."
 
 ### What each file shows
 
-- Button: platform label + size («۳۰ مگابایت» / "30 MB") + version.
+- Button: platform label + size («۲۹ مگابایت» / "29 MB", binary megabytes
+  as Windows and browsers show them: bytes / 1024 / 1024) + version.
 - Under it a `<details>` «SHA-256»: the full 64-character hash in a
   monospace, `dir="ltr"`, selectable block that may wrap; the build date;
   a link to "Check a download". (critic) The build date stays in ISO form
@@ -205,7 +208,7 @@ channel or another site is not this one." / «دال در هیچ فروشگاه
   a new version (desktop names carry no commit id).
 - **Windows files go into the catalog only after a connect through a relay
   on Windows has passed** (packaging spec S3 / M5 item 2, proxy-mode §8
-  Q3). Today only window, tray, hint and wipe are recorded for Windows.
+  Q3). Recorded 2026-12-17 (`docs/desktop-m5-results.md`, Windows item 2).
   (critic) Make this a code rule, not a memory: keep `windows` out of
   `WORKING_PLATFORMS` (or gate it on a `WINDOWS_CONNECT_WALKED` date
   constant left empty) until the walk is recorded, with a test. And until
@@ -340,8 +343,9 @@ line. Problems are folds.
      (`recipient.address.send`, phone) or "Copy address" / «کپی آدرس»
      (`recipient.address.copy`, computer). Send it to your helper.
 4. **Check the words.** "Is this file from {name}?" / «این فایل را {name}
-   فرستاده؟» (`trust.title`). Compare the words with the sender in a call
-   in the same chat app, or in person. They match: "Yes, I know them" /
+   فرستاده؟» (`trust.title`). Compare the words with the sender in the
+   same chat app, by message or by a call in that app; never a plain phone
+   call. They match: "Yes, I know them" /
    «بله، او را می‌شناسم» (`trust.trust`). They don't: "No" / «نه»
    (`trust.cancel`).
 
@@ -494,7 +498,8 @@ cannot".
    file carries the server's address; once it leaks the address can be
    blocked.
 7. **Check words.** "Check words" / «کلمه‌های تأیید» (`pub.send.words`).
-   Read them together in a call in that chat app, or in person. They choose
+   Compare them together in the same chat app, by message or by a call in
+   that app; never a plain phone call. They choose
    "Yes, I know them" when the words match.
 8. **Cost and cleanup.** "Accounts" / «حساب‌ها» → "Servers" / «سرورها»
    lists each server with its monthly price, total "{money}/month" /
@@ -594,7 +599,7 @@ App Control off. Persian Windows labels (SmartScreen, «رایانه» in
 Windows' own Persian UI) are quoted as Windows shows them, English first;
 our own text still says «کامپیوتر».
 (critic) Until a Windows relay connect is recorded this whole page is
-"Not ready yet" (§3).
+"Not ready yet" (§3). Recorded 2026-12-17.
 
 ### 5.5 Install on Linux (`/install/linux/`)
 
@@ -825,10 +830,12 @@ the download tests:
 
 ## 11. Open points for the owner
 
-- Check words: the app says "by phone or in person"; decision 2 says a call
-  inside the encrypted messenger, never a plain call (RECIPE-WORDS-CALL).
-  The page follows decision 2 until this is settled.
-- Windows files wait for a recorded relay connect on Windows (§3).
+- Check words: settled 2026-12-17 (RECIPE-WORDS-CALL, #58). The app's
+  `trust.body` says in the same chat app, by message or call; the guides
+  say the same and never a plain phone call or in person
+  (LANDING-WORDS-CALL).
+- Windows files waited for a recorded relay connect on Windows (§3):
+  recorded 2026-12-17, `WINDOWS_CONNECT_WALKED` set.
 - Decision 2 and threat model §4.10 said no APK on a public page; the
   2026-12-17 decision changes that. The page keeps "from your helper in an
   encrypted chat" as the first choice.

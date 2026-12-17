@@ -91,8 +91,8 @@ export function Iran() {
           </p>
           <p>
             <T
-              fa="این کلمه‌ها را با کلمه‌هایی که او می‌بیند مقایسه کنید؛ در تماس صوتی همان پیام‌رسان یا حضوری."
-              en="Compare them with the words your helper sees: in a voice call in the same chat app, or in person."
+              fa="این کلمه‌ها را در همان پیام‌رسان، با پیام یا تماس صوتی، با کلمه‌هایی که او می‌بیند مقایسه کنید؛ نه با تلفن معمولی."
+              en="Compare them with the words your helper sees in the same chat app, by message or by a call in that app. Never a plain phone call."
             />
           </p>
           <p>

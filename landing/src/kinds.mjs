@@ -77,11 +77,17 @@ export function kindsOf(platform) {
 /**
  * The date a connect through a relay on Windows was walked and recorded
  * (desktop packaging spec S3 / M5 item 2, desktop proxy mode §8 Q3).
- * Empty until then: Windows files are refused and the Windows install
- * page says "Not ready yet". Set it, with the record's place in the
- * comment, only after that walk passed.
+ * Empty means: Windows files are refused and the Windows install page
+ * says "Not ready yet". Set it, with the record's place in the comment,
+ * only after that walk passed.
+ *
+ * Recorded 2026-12-17: docs/desktop-m5-results.md (branch
+ * feat/desktop-packaging), "Windows 11 VM", item 2: a `.sbp` by
+ * double-click, words matched, connected on VLESS Reality and on Naive,
+ * egress = relay IP; item 2 (`.sbpx`) passed on 61f53ac the same way,
+ * with the system proxy set and restored.
  */
-export const WINDOWS_CONNECT_WALKED = '';
+export const WINDOWS_CONNECT_WALKED = '2026-12-17';
 
 /** Whether Windows files may be offered. */
 export function windowsReady() {

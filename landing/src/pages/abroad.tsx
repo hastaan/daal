@@ -189,8 +189,8 @@ export function Abroad() {
         <Step title={<T fa="کلمه‌ها را با هم بررسی کنید." en="Check the words together." />}>
           <p>
             <T
-              fa={<><L k="pub.send.words" /> را باز کنید و کلمه‌ها را در تماس صوتی همان پیام‌رسان یا حضوری با هم مقایسه کنید. اگر یکی بود، او <L k="trust.trust" /> را انتخاب می‌کند.</>}
-              en={<>Open <L k="pub.send.words" /> and compare the words in a voice call in that chat app, or in person. When they match, they choose <L k="trust.trust" />.</>}
+              fa={<><L k="pub.send.words" /> را باز کنید و کلمه‌ها را در همان پیام‌رسان، با پیام یا تماس صوتی، با هم مقایسه کنید؛ نه با تلفن معمولی. اگر یکی بود، او <L k="trust.trust" /> را انتخاب می‌کند.</>}
+              en={<>Open <L k="pub.send.words" /> and compare the words in the same chat app, by message or by a call in that app. Never a plain phone call. When they match, they choose <L k="trust.trust" />.</>}
             />
           </p>
         </Step>

@@ -19,9 +19,10 @@
 > address to set by hand. Checked by hand on Linux GNOME through a relay
 > (proxy mode §6.3), with a development build; the packaged Linux files
 > are not offered for download until they are walked through a relay too
-> (`LINUX_PACKAGE_WALKED`). **Windows: no connect through a relay is recorded
-> yet** (desktop packaging spec S3 / M5 item 2, proxy mode §8 Q3), so the
-> download page does not offer Windows files (`landing/src/kinds.mjs`,
+> (`LINUX_PACKAGE_WALKED`). **Windows: a connect through a relay is recorded
+> on 2026-12-17** (desktop packaging spec S3 / M5 item 2, proxy mode §8 Q3;
+> `docs/desktop-m5-results.md` on `feat/desktop-packaging`), so the
+> download page may offer Windows files (`landing/src/kinds.mjs`,
 > `WINDOWS_CONNECT_WALKED`). macOS and iOS still carry nothing. The table
 > below is updated; §1 to §5 are history from 2026-08-18.
 Scope: the OWNER PLATFORM lane. This is a self-contained section the
@@ -42,7 +43,7 @@ from built binaries, not from a device.
 |---|---|---|---|
 | **Android** | **Yes** — real in-process sing-box over a `VpnService` TUN fd | n/a | The whole device (TUN); tested on phones |
 | **Linux desktop** | **Yes, proxy mode** (since 2026-12-16): apps that use the system proxy, HTTP/HTTPS | It did, until 2026-08-18 | Automatic on GNOME-family desktops, by hand elsewhere; a development build walked through a relay on GNOME. The packaged files (deb, AppImage) are not offered for download until they are walked too |
-| **Windows** | **Proxy mode in code** (since 2026-12-16), same scope as Linux | It did, until 2026-08-18 | No connect through a relay recorded yet; not offered for download until it is |
+| **Windows** | **Yes, proxy mode** (since 2026-12-16), same scope as Linux | It did, until 2026-08-18 | Automatic (WinINet, per user); the packaged installer walked through a relay on a Windows 11 VM on 2026-12-17 |
 | **macOS** | No | **It did, until this wave** | Stub driver; no helper path designed |
 | **iOS** | No | No (fails honestly) | Tauri app only; the native app + Network Extension referenced by the specs **does not exist in this repo** |
 

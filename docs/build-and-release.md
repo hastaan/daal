@@ -128,7 +128,8 @@ desktop app carries traffic through the system proxy
 v0.3.0 with the Android files (owner decision of 2026-12-17); their
 packaging is `specs/desktop-packaging-v1.md` (branch
 `feat/desktop-packaging`). The download page offers Windows files only
-after a connect through a relay on Windows is recorded.
+after a connect through a relay on Windows is recorded (recorded
+2026-12-17, `WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`).
 
 For the app version: raise `VERSION` and the `version` in
 `client-shell/tauri/src-tauri/tauri.conf.json` together, write the

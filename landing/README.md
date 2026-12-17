@@ -60,6 +60,7 @@ landing/
     shots.tsx             # the screenshots: size, alt text, the <Shot> image
     catalog.ts            # reads the catalog, download addresses
     kinds.mjs             # the kinds of file and their exact names (one place)
+    size.mjs              # a file size as the page shows it (binary MB)
     labels.ts             # the app's labels by key
     labels-pending.json   # desktop labels not merged yet
     text-rules.mjs        # banned words and claims, the preview banner
@@ -83,8 +84,7 @@ DAAL_LANDING_FIXTURE=1 npm --prefix landing run preview   # dist-preview/
 
 The preview (`DAAL_LANDING_FIXTURE=1`) reads
 `fixtures/catalog.preview.json` instead of `src/published.json`, shows
-"Preview: these files are not real." on every page, shows the Windows
-guide (marked "Not ready yet") and the Linux files (offered only after
+"Preview: these files are not real." on every page, shows the Linux files (offered only after
 the Linux walk), and writes to `dist-preview/`, never
 `dist/`. `published.json` stays empty in every commit;
 `tools/deploy-landing.sh` refuses to run with `DAAL_LANDING_FIXTURE` set.
@@ -121,9 +121,10 @@ get Daal from the person helping you.
 `node landing/check-downloads.mjs` checks it:
 
 * Android files. **Windows files only once a connect through a relay on
-  Windows is recorded**: set `WINDOWS_CONNECT_WALKED` in `src/kinds.mjs`
-  (and update its test) only then. Until then the Windows install page
-  says "Not ready yet" and no guide links to it. **Linux files only once
+  Windows is recorded** (`WINDOWS_CONNECT_WALKED` in `src/kinds.mjs`; set
+  2026-12-17 from `docs/desktop-m5-results.md`, Windows item 2). With it
+  empty the Windows install page says "Not ready yet" and no guide links
+  to it. **Linux files only once
   the packaged files (the deb, and the AppImage if offered) are walked
   through a relay** (desktop packaging spec M2.3 accept run and the M5
   Linux items): set `LINUX_PACKAGE_WALKED` in the same file only then.

@@ -14,7 +14,8 @@
 
 import raw from '@catalog';
 import { KINDS, PLATFORM_ORDER, kindsOf, linuxReady, windowsReady, type Kind, type Platform } from './kinds.mjs';
-import { faDigits, type Lang } from './lang';
+import { type Lang } from './lang';
+import { formatSize as sizeText } from './size.mjs';
 
 export interface DownloadFile {
   platform: Platform;
@@ -96,8 +97,10 @@ export function nameOfKind(kind: Kind): string {
   return fileOfKind(kind)?.name ?? KINDS[kind].example(VERSION);
 }
 
-/** "30 MB" / «۳۰ مگابایت» (decimal megabytes, as phones show them). */
+/**
+ * "29 MB" / «۲۹ مگابایت»: binary megabytes, as Windows and browsers show
+ * them (src/size.mjs, tested in check-downloads.test.mjs).
+ */
 export function formatSize(bytes: number, lang: Lang): string {
-  const mb = Math.max(1, Math.round(bytes / 1_000_000));
-  return lang === 'fa' ? `${faDigits(mb)} مگابایت` : `${mb} MB`;
+  return sizeText(bytes, lang);
 }

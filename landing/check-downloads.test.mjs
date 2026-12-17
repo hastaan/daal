@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkCatalog, WORKING_PLATFORMS } from './check-downloads.mjs';
 import { KINDS, linuxReady, windowsReady } from './src/kinds.mjs';
+import { formatSize, megabytes } from './src/size.mjs';
 
 const apk = {
   platform: 'android',
@@ -94,14 +95,14 @@ test('a desktop file names a clean commit', () => {
   assert.deepEqual(checkCatalog({ tag: 'v0.3.0', files: [apk] }), [], 'an APK name carries its commit already');
 });
 
-test('Windows waits for a recorded relay connect on Windows', () => {
-  assert.equal(windowsReady(), false, 'set WINDOWS_CONNECT_WALKED only with the walk recorded; then update this test');
-  assert.ok(!WORKING_PLATFORMS.includes('windows'));
-  const p = checkCatalog({ tag: 'v0.3.0', files: [win] });
-  assert.ok(has(p, 'no connect through a relay on Windows'), p.join('\n'));
-  // Once it is recorded, both Windows installers pass.
+test('Windows: a relay connect on Windows is recorded, so both installers pass', () => {
+  assert.equal(windowsReady(), true, 'WINDOWS_CONNECT_WALKED holds the date of the recorded walk');
+  assert.ok(WORKING_PLATFORMS.includes('windows'));
   const small = { ...win, kind: 'win-small', name: 'Daal_0.3.0_x64-setup.exe', sha256: 'f'.repeat(64) };
-  assert.deepEqual(checkCatalog({ tag: 'v0.3.0', files: [win, small] }, undefined, both), []);
+  assert.deepEqual(checkCatalog({ tag: 'v0.3.0', files: [win, small] }), []);
+  // The gate itself still holds: without the walk, Windows files are refused.
+  const p = checkCatalog({ tag: 'v0.3.0', files: [win] }, undefined, { windows: false });
+  assert.ok(has(p, 'no connect through a relay on Windows'), p.join('\n'));
 });
 
 test('an Android file with size, hash and date passes', () => {
@@ -169,4 +170,22 @@ test('the linked release must exist, be public and hold every file', () => {
   assert.ok(
     checkCatalog({ tag: 'v0.3.0', files: [apk] }, { ...release, assets: [{ name: apk.name, size: 1 }] }).some((s) => s.includes('bytes published')),
   );
+});
+
+test('sizes are binary megabytes, as Windows and browsers show them', () => {
+  const MiB = 1024 * 1024;
+  // 30,313,455 bytes is "30 MB" in decimal units but 28.9 MiB: Windows and
+  // a browser's download list say 28.9 MB, so the card says 29.
+  assert.equal(megabytes(30313455), 29);
+  assert.equal(formatSize(30313455, 'en'), '29 MB');
+  assert.equal(formatSize(30313455, 'fa'), '۲۹ مگابایت');
+  assert.equal(formatSize(318815215, 'en'), '304 MB');
+  assert.equal(formatSize(318815215, 'fa'), '۳۰۴ مگابایت');
+  // Whole megabytes, rounded half up, never 0.
+  assert.equal(megabytes(100 * MiB), 100);
+  assert.equal(megabytes(100.5 * MiB), 101);
+  assert.equal(megabytes(100.49 * MiB), 100);
+  assert.equal(formatSize(1, 'en'), '1 MB');
+  assert.equal(formatSize(0, 'fa'), '۱ مگابایت');
+  assert.equal(formatSize(1000 * MiB, 'fa'), '۱۰۰۰ مگابایت');
 });
