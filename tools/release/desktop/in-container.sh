@@ -2,7 +2,12 @@
 # tools/release/desktop/in-container.sh: the steps tools/release/build-desktop.sh
 # runs INSIDE daal-desktop-build:jammy. Not meant to be run by hand.
 #
-#   in-container.sh fetch               network: cargo fetch (both targets), npm ci
+#   in-container.sh fetch [--update-pins]
+#                                       network: cargo fetch (both targets), npm ci,
+#                                       then fetch-appimage-tools
+#   in-container.sh fetch-appimage-tools [--update-pins]
+#                                       network: the AppImage bundler's tools into
+#                                       its cache, checked against tools.sha256
 #   in-container.sh ui                  client-ui/dist, offline
 #   in-container.sh engine <goos>       libdaalcore + libcronet into src-tauri/stage/<plat>/
 #   in-container.sh cli                 the `daal` command (release) into src-tauri/binaries/
@@ -10,6 +15,8 @@
 #   in-container.sh go-vet-windows      GOOS=windows go vet with the release tags
 #   in-container.sh go-test <pkgs...>   go test (linux) for the given core packages
 #   in-container.sh verify-tools        the bundler's downloaded tools match tools.sha256
+#   in-container.sh appimage-repack     the AppImage again with the engine as built (M3.5)
+#   in-container.sh verify-linux <dir>  the deb, rpm and AppImage checks (M3.4-M3.6)
 #   in-container.sh tauri <target> <bundles|-> <config.json>
 #                                       npx tauri build; prints the bundle dir
 #
@@ -100,6 +107,82 @@ case "$step" in
     say "npm ci (Tauri CLI)"
     (cd "$TAURI" && npm ci --no-audit --no-fund)
     "$0" ui-deps net
+    "$0" fetch-appimage-tools "$@"
+    ;;
+
+  fetch-appimage-tools)
+    # Network. The files the Tauri 2.10.1 AppImage bundler downloads into
+    # its tool cache when they are missing (names and URLs as in its
+    # tauri-bundler linuxdeploy.rs, read from the CLI binary): fetched here,
+    # once, so every build runs offline. Each one must match its pin in
+    # tools.sha256; a new or changed file is refused unless --update-pins
+    # (which writes the pin and prints the change). M3.5.
+    #
+    # Not fetched: linuxdeploy-plugin-appimage.AppImage ("continuous").
+    # Its appimagetool (2026) downloads the AppImage runtime from GitHub
+    # (AppImage/type2-runtime) while it packs, which an offline build
+    # cannot, and that download is not approved. Without the file the
+    # bundler's own download fails offline and linuxdeploy uses the
+    # appimage plugin built into it (appimagetool of 2023-03 with its
+    # runtime embedded). That runtime needs libfuse2 on the PC to mount
+    # the image; without it the AppImage runs with
+    # --appimage-extract-and-run (packaging README).
+    tools="$HOME/.cache/tauri"
+    pins="$SRC/tools/release/desktop/tools.sha256"
+    update=0
+    [ "${1:-}" = --update-pins ] && update=1
+    mkdir -p "$tools"
+    stage="$(mktemp -d "$HOME/appimage-tools.XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    fail=0
+    while read -r name url; do
+      [ -n "$name" ] || continue
+      want="$(awk -v p="$name" '$1 !~ /^#/ && $2 == p {print $1}' "$pins")"
+      if [ -f "$tools/$name" ] && [ -n "$want" ] && [ "$(sha256sum "$tools/$name" | cut -d' ' -f1)" = "$want" ]; then
+        say "$name: cached, matches its pin"
+        continue
+      fi
+      say "$name: downloading"
+      curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$stage/$name" "$url"
+      case "$name" in
+        linuxdeploy-*.AppImage)
+          # The bundler clears the AppImage magic bytes (offset 8, 3 bytes)
+          # of linuxdeploy so it runs in a container with no AppImage
+          # binfmt handler; done here too, so the pinned file is the one
+          # the bundler uses.
+          dd if=/dev/zero bs=1 count=3 seek=8 conv=notrunc of="$stage/$name" 2>/dev/null ;;
+      esac
+      chmod 0755 "$stage/$name"
+      got="$(sha256sum "$stage/$name" | cut -d' ' -f1)"
+      if [ "$got" = "$want" ]; then
+        :
+      elif [ "$update" = 1 ]; then
+        if [ -n "$want" ]; then
+          say "PIN CHANGED: $name: $want -> $got"
+          awk -v p="$name" -v h="$got" '$1 !~ /^#/ && $2 == p {print h "  " p; next} {print}' "$pins" > "$stage/pins" \
+            && cat "$stage/pins" > "$pins"
+        else
+          say "PIN ADDED: $got  $name"
+          printf '%s  %s\n' "$got" "$name" >> "$pins"
+        fi
+      else
+        if [ -n "$want" ]; then
+          echo "in-container: CHECK FAILED: $name: downloaded sha256 $got, pinned $want" >&2
+        else
+          echo "in-container: CHECK FAILED: $name has no pin (sha256 $got); check it, then rerun with --update-pins" >&2
+        fi
+        fail=1
+        continue
+      fi
+      mv -f "$stage/$name" "$tools/$name"
+    done <<'EOF'
+AppRun-x86_64 https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+linuxdeploy-x86_64.AppImage https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
+linuxdeploy-plugin-gtk.sh https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
+linuxdeploy-plugin-gstreamer.sh https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh
+EOF
+    [ "$fail" = 0 ] || die "AppImage tools: not cached (see above)"
+    say "AppImage tools: cached in $tools, every one pinned"
     ;;
 
   ui-deps)
@@ -199,6 +282,49 @@ case "$step" in
     else
       npx --no-install tauri build --ci --target "$target" --bundles "$bundles" --config "$config"
     fi
+    ;;
+
+  appimage-repack)
+    # M3.5. The Tauri bundler builds the AppDir with linuxdeploy, and
+    # linuxdeploy rewrites every ELF file it finds there: it strips them
+    # and sets an rpath with patchelf. For the engine and Cronet that is
+    # wrong: libcronet.so no longer matches the so_sha256 in its stamp, and
+    # neither library is the file the engine checks staged. So the AppDir
+    # gets them back byte for byte (and `daal`, which links only libc), the
+    # icon links are made relative (the bundler writes an absolute
+    # .DirIcon link with this container's path in it, and linuxdeploy picks
+    # the 24 px icon for the root), and the image is packed again with the
+    # appimagetool built into the pinned linuxdeploy (no download).
+    bdir="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/bundle/appimage"
+    appdir="$bdir/Daal.AppDir"
+    img="$(ls "$bdir"/*.AppImage 2>/dev/null | head -n1)"
+    [ -d "$appdir" ] && [ -n "$img" ] || die "appimage-repack: no AppDir or AppImage in $bdir"
+    res="$appdir/usr/lib/Daal/resources"
+    for f in libdaalcore.so libcronet.so libcronet.so.stamp; do
+      [ -f "$res/$f" ] || die "appimage-repack: the AppDir has no $f"
+      cp -f "$SRC_TAURI/stage/linux-x64/$f" "$res/$f"
+    done
+    cp -f "$SRC_TAURI/binaries/daal-x86_64-unknown-linux-gnu" "$appdir/usr/bin/daal"
+    big="usr/share/icons/hicolor/512x512/apps/daal-desktop.png"
+    [ -f "$appdir/$big" ] || die "appimage-repack: no $big"
+    (cd "$appdir" && rm -f .DirIcon daal-desktop.png Daal.png \
+      && ln -s "$big" daal-desktop.png && ln -s daal-desktop.png .DirIcon)
+    if find "$appdir" -type l -lname '/*' | has .; then
+      find "$appdir" -type l -lname '/*' >&2
+      die "appimage-repack: absolute links in the AppDir"
+    fi
+    t="$(mktemp -d /work/appimagetool.XXXXXX)"
+    trap 'rm -rf "$t"' EXIT
+    cp "$HOME/.cache/tauri/linuxdeploy-x86_64.AppImage" "$t/linuxdeploy"
+    chmod +x "$t/linuxdeploy"
+    (cd "$t" && ./linuxdeploy --appimage-extract >/dev/null)
+    tool="$t/squashfs-root/plugins/linuxdeploy-plugin-appimage/usr/bin/appimagetool"
+    [ -x "$tool" ] || die "appimage-repack: no appimagetool inside linuxdeploy"
+    say "appimage-repack: $("$tool" --version 2>&1 | head -n1)"
+    rm -f "$img.new"
+    ARCH=x86_64 VERSION="$(tr -d '[:space:]' < "$SRC/VERSION")" "$tool" --no-appstream "$appdir" "$img.new" >&2
+    mv -f "$img.new" "$img"
+    say "appimage-repack: $(basename "$img"), $(stat -c %s "$img") bytes"
     ;;
 
   toolchain)
@@ -403,6 +529,120 @@ case "$step" in
       if grep -aqF daal-fieldtest-compiled-v1 "$f"; then bad "$(basename "$f") carries the field-test sentinel"; fi
     done
     for d in $(find "$tmp/deb" -name '*.desktop'); do desktop-file-validate "$d" || bad "$(basename "$d") does not validate"; done
+    # The menu entry, the icons and the MIME types (M3.4).
+    de="$tmp/deb/usr/share/applications/Daal.desktop"
+    for want in 'Categories=Network;' 'StartupWMClass=daal-desktop' 'Exec=daal-desktop %f' 'Icon=daal-desktop' \
+                'MimeType=application/vnd.daal.sbp;application/vnd.daal.sbpx;'; do
+      grep -qxF -- "$want" "$de" 2>/dev/null || bad "Daal.desktop lacks the line '$want'"
+    done
+    if grep -q '^Comment' "$de" 2>/dev/null; then bad "Daal.desktop has a Comment (spec D20)"; fi
+    for s in 16 24 32 48 64 128 256 512; do
+      [ -f "$tmp/deb/usr/share/icons/hicolor/${s}x${s}/apps/daal-desktop.png" ] || bad "deb: no ${s}x${s} icon"
+      if [ -f "$tmp/deb/usr/share/icons/hicolor/${s}x${s}/apps/daal-desktop.png" ]; then
+        got="$(file -b "$tmp/deb/usr/share/icons/hicolor/${s}x${s}/apps/daal-desktop.png" | grep -o '[0-9]* x [0-9]*')"
+        [ "$got" = "$s x $s" ] || bad "deb: the ${s}x${s} icon is $got"
+      fi
+    done
+    [ -f "$tmp/deb/usr/share/icons/hicolor/scalable/apps/daal-desktop.svg" ] || bad "deb: no scalable icon"
+    if find "$tmp/deb/usr/share/icons" -path '*@2*' | has .; then bad "deb: an @2 icon folder (a 2x icon filed under a wrong size)"; fi
+    mx="$tmp/deb/usr/share/mime/packages/org.daal.desktop.xml"
+    if [ -f "$mx" ]; then
+      # The file-type name is desktop.file_type in the shared strings.
+      for l in en fa; do
+        s="$(jq -r .file_type "$SRC/client-shared/i18n/desktop.$l.json")"
+        if [ "$l" = en ]; then pat="<comment>$s</comment>"; else pat="<comment xml:lang=\"fa\">$s</comment>"; fi
+        [ "$(grep -cF -- "$pat" "$mx")" = 2 ] || bad "org.daal.desktop.xml: the $l comment is not desktop.file_type ('$s') for both types"
+      done
+      mdb="$tmp/mime"; mkdir -p "$mdb/packages"; cp "$mx" "$mdb/packages/"
+      update-mime-database "$mdb" >/dev/null 2>&1 || bad "update-mime-database rejects org.daal.desktop.xml"
+      grep -q 'application/vnd.daal.sbpx' "$mdb/magic" 2>/dev/null || bad "the .sbpx magic did not reach the MIME database"
+    else
+      bad "deb: no /usr/share/mime/packages/org.daal.desktop.xml"
+    fi
+    for root in "$tmp/rpm"; do
+      [ -f "$root/usr/share/mime/packages/org.daal.desktop.xml" ] || bad "rpm: no MIME XML"
+      [ -f "$root/usr/share/icons/hicolor/scalable/apps/daal-desktop.svg" ] || bad "rpm: no scalable icon"
+      cmp -s "$root/usr/share/applications/Daal.desktop" "$de" || bad "rpm: Daal.desktop differs from the deb's"
+    done
+    # Maintainer scripts: none (the distributions' triggers rebuild the
+    # MIME, menu and icon caches; proxy mode needs no privileges).
+    mkdir -p "$tmp/ctl" && dpkg-deb -e "$deb" "$tmp/ctl"
+    for s in preinst postinst prerm postrm; do [ -e "$tmp/ctl/$s" ] && bad "deb has a $s script"; done
+    if rpm -qp --scripts "$rpmf" 2>/dev/null | has -E 'scriptlet'; then bad "rpm has scriptlets"; fi
+
+    # The AppImage (M3.5): extracted, held to the same rules.
+    img="$(ls "$out"/*.AppImage 2>/dev/null | head -n1)"
+    if [ -z "$img" ]; then
+      bad "no AppImage in $out"
+    else
+      cp "$img" "$tmp/Daal.AppImage" && chmod +x "$tmp/Daal.AppImage"
+      (cd "$tmp" && ./Daal.AppImage --appimage-extract >/dev/null 2>&1) || bad "AppImage: --appimage-extract failed"
+      ai="$tmp/squashfs-root"
+      elfs="$(elf_files "$ai")"
+      n="$(printf '%s' "$elfs" | grep -c . || true)"
+      for want in usr/bin/daal-desktop usr/bin/daal usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so; do
+        printf '%s\n' "$elfs" | has -x "$ai/$want" || bad "AppImage: no $want"
+      done
+      max=""
+      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f"; done 2>/dev/null \
+        | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n1)"
+      say "AppImage: $n ELF files; highest GLIBC_ symbol version ${max:-none}; $(stat -c %s "$img") bytes"
+      if [ -z "$max" ]; then
+        bad "AppImage: no GLIBC_ symbol version found"
+      elif [ "$(printf '%s\n2.35\n' "$max" | sort -V | tail -n1)" != "2.35" ]; then
+        bad "AppImage needs GLIBC_$max (> 2.35)"
+        printf '%s\n' "$elfs" | while IFS= read -r f; do
+          objdump -T "$f" 2>/dev/null | grep -q "GLIBC_$max" && echo "  needs GLIBC_$max: ${f#"$ai"/}" >&2
+        done
+      fi
+      [ "$(find "$ai" -name libdaalcore.so | wc -l)" = 1 ] || bad "AppImage: libdaalcore.so is not there exactly once"
+      [ "$(find "$ai" -name libcronet.so | wc -l)" = 1 ] || bad "AppImage: libcronet.so is not there exactly once"
+      if find "$ai" -name '*.dll' | has .; then bad "AppImage carries a .dll"; fi
+      if find "$ai" -path '*resources*' -name 'README*' | has .; then bad "AppImage carries a README from resources/"; fi
+      [ -e "$ai/usr/lib/libayatana-appindicator3.so.1" ] || bad "AppImage: no usr/lib/libayatana-appindicator3.so.1 (tray)"
+      # Our files are the deb's, byte for byte: linuxdeploy neither
+      # stripped nor patched the engine, Cronet or the daal command.
+      for f in usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so usr/lib/Daal/resources/libcronet.so.stamp usr/bin/daal; do
+        cmp -s "$ai/$f" "$tmp/deb/$f" || bad "AppImage: $f differs from the deb's"
+      done
+      bash "$SRC/tools/check-cli-linkage.sh" "$ai/usr/bin/daal" || bad "AppImage: usr/bin/daal links a window library"
+      if grep -aqF daal-fieldtest-compiled-v1 "$ai/usr/lib/Daal/resources/libdaalcore.so" "$ai/usr/bin/daal-desktop"; then
+        bad "AppImage: the field-test sentinel"
+      fi
+      # Build traces: our programs in full; the libraries linuxdeploy
+      # copied from Ubuntu's packages for the build login and this
+      # container's paths.
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        case "${f#"$ai"/}" in
+          usr/bin/daal-desktop|usr/bin/daal|usr/lib/Daal/resources/*) no_build_traces "$f" "$user" ;;
+          *)
+            # Ubuntu's own binaries: only this build's paths count (the
+            # login as a bare word occurs in ICU's and WebKit's data).
+            for enc in s l; do
+              for pat in /work/home /src/client-shell ${user:+/home/$user}; do
+                if strings -a -e"$enc" "$f" | has -F -- "$pat"; then bad "AppImage: ${f#"$ai"/} contains '$pat'"; fi
+              done
+            done ;;
+        esac
+      done <<< "$elfs"
+      if find "$ai" -type l -lname '/*' | has .; then bad "AppImage: absolute links: $(find "$ai" -type l -lname '/*' | sed "s|$ai/||" | tr '\n' ' ')"; fi
+      got="$(file -bL "$ai/.DirIcon" | grep -o '[0-9]* x [0-9]*')"
+      [ "$got" = "512 x 512" ] || bad "AppImage: .DirIcon is '$got', want the 512 px icon"
+      ad="$(ls "$ai"/*.desktop 2>/dev/null | head -n1)"
+      if [ -n "$ad" ]; then
+        desktop-file-validate "$ad" || bad "AppImage: $(basename "$ad") does not validate"
+        # appimagetool adds X-AppImage-Version; nothing else may differ.
+        grep -v '^X-AppImage-Version=' "$ad" | cmp -s - "$de" || bad "AppImage: $(basename "$ad") differs from the deb's menu entry"
+      else
+        bad "AppImage: no .desktop at its root"
+      fi
+      if grep -rqs 'GDK_BACKEND' "$ai/apprun-hooks" 2>/dev/null; then say "AppImage: an AppRun hook sets GDK_BACKEND: $(grep -rhs 'GDK_BACKEND' "$ai/apprun-hooks" | head -n1)"; fi
+      # `Daal.AppImage status` reaches `daal` (D6): nothing runs, exit 3.
+      r=0; o="$(cd "$tmp" && HOME="$tmp/h" XDG_RUNTIME_DIR= ./Daal.AppImage --appimage-extract-and-run status 2>&1)" || r=$?
+      [ "$r" = 3 ] || bad "AppImage: 'status' exit $r, want 3 (not running): $o"
+      say "AppImage: 'status' -> exit $r: $(printf '%s' "$o" | head -n1)"
+    fi
     say "deb contents:"; dpkg-deb -c "$deb" | awk '{print "  " $NF}' >&2
     [ "$fail" = 0 ] || die "Linux checks failed"
     say "Linux checks passed"

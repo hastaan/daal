@@ -9,9 +9,10 @@ use daal_desktop_core::shell_prefs::{self, Locale};
 use daal_desktop_core::wipe::AtStart;
 use daal_desktop_core::{autostart, sysproxy, wipe};
 
-/// The icon sizes an AppImage writes beside its menu entry (the app's
-/// `shell.rs` embeds one PNG per size; a test there keeps both in step).
-pub const APPIMAGE_ICON_SIZES: [u32; 4] = [32, 128, 256, 512];
+/// The icon sizes an AppImage writes beside its menu entry, the same
+/// hicolor sizes the deb installs (the app's `shell.rs` embeds one PNG per
+/// size; a test there keeps both in step).
+pub const APPIMAGE_ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 
 /// A panic wipe's shell part: the start-at-login entry and every
 /// launcher Daal wrote (D12 b, D22).

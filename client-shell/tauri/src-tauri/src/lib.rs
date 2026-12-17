@@ -4356,7 +4356,7 @@ fn share_path(path: &str, mime: &str, chooser_title: &str) -> Result<String, Str
             .arg(format!("/select,{}", p.display()))
             .spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open")
+        let _ = daal_desktop_core::hostenv::apply(&mut std::process::Command::new("xdg-open"))
             .arg(p.parent().unwrap_or_else(|| std::path::Path::new(".")))
             .spawn();
         Ok(path)
@@ -4612,7 +4612,7 @@ fn share_invite_sbpx(
             .arg(format!("/select,{}", p.display()))
             .spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open")
+        let _ = daal_desktop_core::hostenv::apply(&mut std::process::Command::new("xdg-open"))
             .arg(p.parent().unwrap_or_else(|| std::path::Path::new(".")))
             .spawn();
         Ok(path)
@@ -4655,13 +4655,17 @@ fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         // into a second command. url.dll takes the URL as one argument.
         // The URL handed on is the parsed one, re-serialised.
         let url = parsed.as_str();
-        std::process::Command::new(if cfg!(target_os = "macos") {
+        let mut opener = std::process::Command::new(if cfg!(target_os = "macos") {
             "open"
         } else if cfg!(target_os = "windows") {
             "rundll32"
         } else {
             "xdg-open"
-        })
+        });
+        // From an AppImage: the PC's xdg-open and browser, not the image's
+        // libraries (hostenv).
+        daal_desktop_core::hostenv::apply(&mut opener);
+        opener
         .args(if cfg!(target_os = "windows") {
             vec!["url.dll,FileProtocolHandler", url]
         } else {

@@ -7,28 +7,6 @@
         },
         "externalBin": [
             "binaries/daal"
-        ],
-        "linux": {
-            "deb": {
-                "section": "net",
-                "depends": [
-                    "libglib2.0-bin",
-                    "dconf-gsettings-backend",
-                    "gsettings-desktop-schemas",
-                    "xdg-utils"
-                ],
-                "recommends": [
-                    "gnome-keyring | kwalletmanager"
-                ],
-                "files": {
-                    "/usr/lib/systemd/user/daal.service": "../packaging/linux/systemd/daal.service"
-                }
-            },
-            "rpm": {
-                "files": {
-                    "/usr/lib/systemd/user/daal.service": "../packaging/linux/systemd/daal.service"
-                }
-            }
-        }
+        ]
     }
 }

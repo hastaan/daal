@@ -38,6 +38,8 @@ pub mod engine;
 pub mod engine_boot;
 pub mod errors;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod hostenv;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod launcher;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod shell_i18n;

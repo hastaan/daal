@@ -113,62 +113,14 @@ adaptive_fg() {
         -define "png:exclude-chunk=time,date" "$out"
 }
 
-# ---------- Tauri desktop bundler (Win .ico, macOS .icns, Linux deb/rpm icons) ----------
-echo "==> Tauri desktop bundler icons (Win/macOS/Linux launcher)"
-TAURI_ICONS="$ROOT/client-shell/tauri/src-tauri/icons"
-mkdir -p "$TAURI_ICONS"
-# Tauri's tauri.conf.json bundle.icon list. ALL on opaque white so the
-# OS launcher (Windows taskbar, macOS dock, GNOME shell) shows the same
-# icon on every platform regardless of theme.
-det_png "$EAGLE_W" -resize 32x32   "$TAURI_ICONS/32x32.png"
-det_png "$EAGLE_W" -resize 128x128 "$TAURI_ICONS/128x128.png"
-det_png "$EAGLE_W" -resize 256x256 "$TAURI_ICONS/128x128@2x.png"
-det_png "$EAGLE_W" -resize 512x512 "$TAURI_ICONS/icon.png"
-det_png "$EAGLE_W" -resize 512x512 "$TAURI_ICONS/icon-512.png"
-
-# Windows .ico (multi-size).
-TMP_ICO="$(mktemp -d)"
-trap 'rm -rf "$TMP_ICO"' EXIT
-for sz in 16 24 32 48 64 128 256; do
-    det_png "$EAGLE_W" -resize "${sz}x${sz}" "$TMP_ICO/icon-${sz}.png"
-done
-"$CONVERT" \
-    "$TMP_ICO/icon-16.png" \
-    "$TMP_ICO/icon-24.png" \
-    "$TMP_ICO/icon-32.png" \
-    "$TMP_ICO/icon-48.png" \
-    "$TMP_ICO/icon-64.png" \
-    "$TMP_ICO/icon-128.png" \
-    "$TMP_ICO/icon-256.png" \
-    -strip "$TAURI_ICONS/icon.ico"
-
-# macOS .icns: png2icns if available, else iconutil, else fallback.
-if command -v png2icns >/dev/null 2>&1; then
-    P2I="$(mktemp -d)"
-    for sz in 16 32 64 128 256 512 1024; do
-        det_png "$EAGLE_W" -resize "${sz}x${sz}" "$P2I/icon-${sz}.png"
-    done
-    png2icns "$TAURI_ICONS/icon.icns" \
-        "$P2I/icon-16.png" "$P2I/icon-32.png" "$P2I/icon-128.png" \
-        "$P2I/icon-256.png" "$P2I/icon-512.png" "$P2I/icon-1024.png"
-    rm -rf "$P2I"
-elif command -v iconutil >/dev/null 2>&1; then
-    ICONSET="$(mktemp -d)/Daal.iconset"
-    mkdir -p "$ICONSET"
-    for entry in \
-        "16:icon_16x16" "32:icon_16x16@2x" "32:icon_32x32" \
-        "64:icon_32x32@2x" "128:icon_128x128" "256:icon_128x128@2x" \
-        "256:icon_256x256" "512:icon_256x256@2x" "512:icon_512x512" \
-        "1024:icon_512x512@2x"; do
-        sz="${entry%%:*}"; name="${entry##*:}"
-        det_png "$EAGLE_W" -resize "${sz}x${sz}" "$ICONSET/${name}.png"
-    done
-    iconutil -c icns -o "$TAURI_ICONS/icon.icns" "$ICONSET"
-    rm -rf "$(dirname "$ICONSET")"
-else
-    echo "WARN: png2icns/iconutil missing; using 512×512 PNG as icon.icns" >&2
-    cp -f "$TAURI_ICONS/icon.png" "$TAURI_ICONS/icon.icns"
-fi
+# ---------- Tauri desktop bundler (Win .ico, Linux deb/rpm/AppImage icons) ----------
+# Teal, like the Android launcher (desktop packaging spec D18): every size
+# is drawn from client-shared/branding/daal-app-icon-1024.png, plus the
+# Linux hicolor sizes (icons/linux/) and the scalable SVG
+# (client-shell/tauri/packaging/linux/daal-desktop.svg). icon.icns is not
+# rewritten (macOS is out of scope).
+echo "==> Tauri desktop bundler icons (teal; tools/gen-desktop-icons.py)"
+python3 "$ROOT/tools/gen-desktop-icons.py" --all
 
 # Desktop tray icons (desktop packaging spec D19): the eagle on the teal
 # tile for "on", on a grey tile for "off", at 16/20/24/32/48 px, readable

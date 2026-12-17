@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tools/release/build-desktop.sh: make the desktop installers that are
-# handed over (Windows NSIS, Linux deb/rpm), inside one Ubuntu 22.04
+# handed over (Windows NSIS, Linux deb/rpm/AppImage), inside one Ubuntu 22.04
 # container, and refuse to make a wrong one.
 #
 # specs/desktop-packaging-v1.md M3.1, M3.2, M4.1, M4.4, M4.7.
@@ -17,8 +17,11 @@
 #                   tools/release/desktop/Dockerfile.jammy. NETWORK (apt,
 #                   rustup, Node; each pinned or hash-checked there).
 #   --fetch         NETWORK: cargo fetch for both targets, npm ci for the
-#                   Tauri CLI and client-ui, into the build cache. The Go
-#                   modules come from the host's module cache.
+#                   Tauri CLI and client-ui, into the build cache, and the
+#                   AppImage bundler's tools (linuxdeploy, its gtk,
+#                   gstreamer and appimage plugins, AppRun; GitHub), each
+#                   checked against tools/release/desktop/tools.sha256. The
+#                   Go modules come from the host's module cache.
 #   --fetch-windows-tools
 #                   NETWORK, NOT RUN YET (needs the owner's approval): one
 #                   networked bundler run so Tauri downloads into the cache
@@ -30,7 +33,7 @@
 #                   Daal_<v>_x64-setup-full.exe with the offline WebView2
 #                   installer; the full one is the default to hand out).
 #   --linux         offline: engine .so, the daal command, Linux shell,
-#                   .deb and .rpm.
+#                   .deb, .rpm and AppImage.
 #   --all           --linux then --windows.
 #   --check-windows offline: spike S1 only (cargo check for the Windows
 #                   target, the app and daal-cli; GOOS=windows go vet), no
@@ -38,6 +41,9 @@
 #
 # FLAGS
 #   --compile-only  build and check, then delete the output.
+#   --update-pins   with --fetch: a downloaded tool whose sha256 is new or
+#                   changed is pinned in tools.sha256 (the change is
+#                   printed) instead of refused. Check the diff.
 #   --dev           allow a dirty tree; output goes to
 #                   dist-release/desktop/<v>-dev/ and SOURCE_COMMIT says
 #                   "-dirty". Never hand a --dev build to anyone.
@@ -60,6 +66,9 @@
 #   5. npx tauri build with --network none, CARGO_TARGET_DIR
 #      src-tauri/target-jammy, the release-only config in
 #      client-shell/tauri/packaging/tauri.release.<os>.json (spec D30).
+#   5b. Linux: the AppImage's AppDir gets the engine, Cronet and daal
+#      back byte for byte (linuxdeploy strips and patches every ELF) and
+#      is packed again with the appimagetool inside the pinned linuxdeploy.
 #   5a. Before each bundler run: every tool the bundler downloaded into its
 #      cache matches tools/release/desktop/tools.sha256 (M3.5, M4.4), or
 #      the run stops. The WebView2 files also need Microsoft's signature.
@@ -90,7 +99,7 @@ SRC_TAURI="$TAURI_DIR/src-tauri"
 say() { echo "$ME: $*" >&2; }
 die() { echo "$ME: FATAL: $*" >&2; exit 1; }
 
-mode=""; compile_only=0; dev=0
+mode=""; compile_only=0; dev=0; update_pins=0
 for a in "$@"; do
   case "$a" in
     --image|--fetch|--fetch-windows-tools|--windows|--linux|--all|--check-windows)
@@ -98,11 +107,13 @@ for a in "$@"; do
       mode="$a" ;;
     --compile-only) compile_only=1 ;;
     --dev) dev=1 ;;
+    --update-pins) update_pins=1 ;;
     -h|--help) sed -n '2,/^set /{/^#/p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument '$a' (see --help)" ;;
   esac
 done
 [[ -n "$mode" ]] || die "no mode given (see --help)"
+[[ $update_pins -eq 0 || "$mode" == --fetch ]] || die "--update-pins goes with --fetch only"
 
 case "$CACHE" in /tmp/*) die "DAAL_DESKTOP_CACHE is under /tmp (a RAM disk here); use a folder on disk" ;; esac
 
@@ -298,11 +309,16 @@ build_linux() {
   run_in offline cli
   local bdir="$SRC_TAURI/target-jammy/x86_64-unknown-linux-gnu/release/bundle"
   local out="$OUTDIR/linux"
-  rm -rf "$out" "$bdir/deb" "$bdir/rpm"; mkdir -p "$out"
+  rm -rf "$out" "$bdir/deb" "$bdir/rpm" "$bdir/appimage"; mkdir -p "$out"
   local cfg; cfg="$(release_config linux "")"
   run_in offline verify-tools
-  run_in offline tauri x86_64-unknown-linux-gnu deb,rpm "$cfg"
-  cp "$bdir"/deb/*.deb "$bdir"/rpm/*.rpm "$out/"
+  run_in offline tauri x86_64-unknown-linux-gnu deb,rpm,appimage "$cfg"
+  # The AppImage bundler must not have fetched or changed a tool.
+  run_in offline verify-tools
+  # The engine, Cronet and daal back as built (linuxdeploy rewrote them),
+  # relative icon links, packed again (M3.5).
+  run_in offline appimage-repack
+  cp "$bdir"/deb/*.deb "$bdir"/rpm/*.rpm "$bdir"/appimage/*.AppImage "$out/"
   RUN_EXTRA=(-v "$out:/out"); run_in offline verify-linux /out; RUN_EXTRA=()
   if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
   write_meta "$out" linux
@@ -316,7 +332,7 @@ case "$mode" in
   --fetch)
     # Go modules: the host's cache, read-only; a missing module fails the
     # engine build with a hint, it is never fetched silently here.
-    run_in net fetch
+    if [[ $update_pins -eq 1 ]]; then run_in net fetch --update-pins; else run_in net fetch; fi
     ;;
   --fetch-windows-tools)
     die "not enabled: these downloads (nsis_tauri_utils.dll from GitHub; the WebView2 bootstrapper

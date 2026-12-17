@@ -8,13 +8,26 @@
 # different hash. Copies of the image's own NSIS files are compared with
 # /usr/share/nsis instead.
 #
-# No pins yet: these downloads wait for the owner's approval (spec §5 item
-# 3), so the cache is empty and the check passes trivially. When they are
-# fetched (build-desktop.sh --fetch-windows-tools, or the AppImage tools),
-# the run lists every unpinned file; check each one, then pin it here:
+# AppImage (M3.5): pinned 2026-12-17 from `build-desktop.sh --fetch
+# --update-pins`, which downloads four of the files the Tauri 2.10.1
+# bundler would (tauri-apps/binary-releases: AppRun "apprun-old" and
+# linuxdeploy; tauri-apps' linuxdeploy-plugin-gtk and -gstreamer, branch
+# master). None of them is versioned upstream, so a later download may
+# differ: --fetch then refuses it, and --update-pins prints the change for
+# a person to check. linuxdeploy's pin is of the file with its AppImage
+# magic bytes cleared, as the bundler leaves it. The fifth,
+# linuxdeploy-plugin-appimage.AppImage, is deliberately absent (its
+# appimagetool downloads the AppImage runtime while packing; see
+# in-container.sh fetch-appimage-tools): it must not be in the cache.
+#
+# Windows: no pins yet. Those downloads wait for the owner's approval
+# (spec §5 item 3):
 #   - NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
 #     (GitHub tauri-apps/nsis-tauri-utils v0.5.3; the bundler itself pins
 #     SHA1 75197FEE3C6A814FE035788D1C34EAD39349B860: compare that too)
 #   - the WebView2 bootstrapper and offline installer (Microsoft; also
 #     checked for Microsoft's Authenticode signature)
-#   - linuxdeploy, its plugins and AppRun (GitHub tauri-apps/binary-releases)
+f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64
+20eebde3c18ae2e44279bd624fc72482503aece216d5d77f10932235342f71c1  linuxdeploy-x86_64.AppImage
+7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f  linuxdeploy-plugin-gtk.sh
+c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94  linuxdeploy-plugin-gstreamer.sh

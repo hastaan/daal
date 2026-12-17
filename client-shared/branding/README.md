@@ -53,7 +53,7 @@ The mark exists in two background flavours. Pick by surface:
 
 | Surface | Variant | Reason |
 |---|---|---|
-| Tauri desktop bundler (`*.deb`, `*.dmg`, `*.exe`, `*.msi`) | **bg** (white opaque) | The OS shell paints the icon on a square tile. Transparency reads as a bug. |
+| Tauri desktop bundler (`*.deb`, `*.rpm`, AppImage, `*.exe`) | the **teal** app icon (`daal-app-icon-1024.png`), every size and the Linux scalable SVG drawn by `tools/gen-desktop-icons.py` | Family members know the Android icon (desktop packaging spec D18). The OS shell paints the icon on a square tile; transparency reads as a bug. |
 | iOS app icon (Springboard) | **bg** (white opaque) | Apple rejects transparency. Springboard masks corners itself. |
 | Android launcher icon — legacy (Android ≤7) | **bg** | Same reason as desktop. |
 | Android launcher icon — adaptive foreground (Android 8+) | **nobg** (transparent) | Background is a separate layer (solid `#033E51`). |

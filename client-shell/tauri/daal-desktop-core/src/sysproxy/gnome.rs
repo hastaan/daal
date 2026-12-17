@@ -50,7 +50,9 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Runner for SystemRunner {
     fn run(&mut self, cmd: &Cmd) -> Result<String, Fail> {
-        let mut child = Command::new(cmd.program)
+        // From an AppImage the PC's gsettings must not load the image's
+        // GLib (it would write to a memory store; see hostenv).
+        let mut child = crate::hostenv::apply(&mut Command::new(cmd.program))
             .args(&cmd.args)
             .envs(cmd.env.iter().copied())
             .stdin(Stdio::null())

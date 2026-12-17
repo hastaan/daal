@@ -516,6 +516,7 @@ mod desktop_clipboard {
 
     fn run(program: &str, args: &[&str], text: &str) -> bool {
         let mut cmd = Command::new(program);
+        daal_desktop_core::hostenv::apply(&mut cmd);
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

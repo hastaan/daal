@@ -585,10 +585,14 @@ fn start_control(app: &AppHandle, dir: &Path) {
 // ---- start at login and launchers (M1.4, D12, D22) -------------------
 
 #[cfg(target_os = "linux")]
-const APPIMAGE_ICONS: [(u32, &[u8]); 4] = [
+const APPIMAGE_ICONS: [(u32, &[u8]); 8] = [
+    (16, include_bytes!("../icons/linux/16x16.png")),
+    (24, include_bytes!("../icons/linux/24x24.png")),
     (32, include_bytes!("../icons/32x32.png")),
+    (48, include_bytes!("../icons/linux/48x48.png")),
+    (64, include_bytes!("../icons/linux/64x64.png")),
     (128, include_bytes!("../icons/128x128.png")),
-    (256, include_bytes!("../icons/128x128@2x.png")),
+    (256, include_bytes!("../icons/linux/256x256.png")),
     (512, include_bytes!("../icons/512x512.png")),
 ];
 
@@ -734,5 +738,29 @@ mod tests {
     fn the_wipe_removes_every_icon_size_written() {
         let sizes: Vec<u32> = APPIMAGE_ICONS.iter().map(|(s, _)| *s).collect();
         assert_eq!(sizes, daal_host::boot::APPIMAGE_ICON_SIZES.to_vec());
+    }
+
+    /// D18: the Linux window icon is the first PNG of the icon list. GTK
+    /// on X11 (and the AppImage, which forces X11) silently drops an icon
+    /// list over 262144 longs (`GDK_SELECTION_MAX_SIZE`): a 512 px icon is
+    /// 262146 with its size header, and the window had no icon at all
+    /// (measured with xprop, 2026-12-17). 256 px is the largest that fits.
+    #[test]
+    fn the_linux_window_icon_fits_x11() {
+        let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.linux.conf.json")).unwrap();
+        let first = c["bundle"]["icon"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .find(|p| p.ends_with(".png"))
+            .unwrap()
+            .to_string();
+        let png = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&first)).unwrap();
+        assert_eq!(&png[12..16], b"IHDR", "{first} is not a PNG");
+        let w = u32::from_be_bytes(png[16..20].try_into().unwrap()) as u64;
+        let h = u32::from_be_bytes(png[20..24].try_into().unwrap()) as u64;
+        assert!(w * h + 2 <= 262_144, "{first} ({w}x{h}) is too big for an X11 window icon");
+        assert!(w >= 256 && w == h, "{first} ({w}x{h}): the window icon should be the largest square that fits");
     }
 }

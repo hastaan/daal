@@ -100,7 +100,7 @@ pub fn write_shortcut(desktop: &Path, exe: &Path) -> Option<PathBuf> {
 /// `gio set [extra…] <p> metadata::trusted [value…]`, quietly. Best
 /// effort: no `gio` (another desktop) is fine.
 fn gio_trusted(p: &Path, before: &[&str], after: &[&str]) -> bool {
-    let r = std::process::Command::new("gio")
+    let r = crate::hostenv::apply(&mut std::process::Command::new("gio"))
         .arg("set")
         .args(before)
         .arg(p)
