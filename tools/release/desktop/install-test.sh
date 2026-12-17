@@ -25,8 +25,9 @@
 #      a seal and unseal round trip with a test key pair through the
 #      installed helper (the bytes come back, a wrong key is refused),
 #      `daal --help` (0), `daal status` with nothing running (3),
-#      `daal-desktop status` (dispatched to daal, 3), and a headless
-#      `daal run`: status --json (0), quit (0). No route exists, so
+#      `daal-desktop status` (dispatched to daal, 3), `daal address` (3),
+#      and a headless `daal run`: status --json (0), `daal address` (6:
+#      no keyring in the container), quit (0). No route exists, so
 #      nothing connects anywhere.
 #   5. The AppImage: --appimage-extract, the same programs and engine
 #      inside; `--appimage-extract-and-run status` (3).
@@ -162,11 +163,15 @@ rm -f /tmp/rt.sbpx /tmp/rt.sbp /tmp/rt-wrong.sbp
 want_rc 0 "daal --help" daal --help
 want_rc 3 "daal status (nothing running)" daal status
 want_rc 3 "daal-desktop status (dispatched)" daal-desktop status
+want_rc 3 "daal address (nothing running; nothing is started)" daal address
 daal run --no-connect > /tmp/run.log 2>&1 &
 runpid=$!
 for i in $(seq 1 100); do daal status --no-start >/dev/null 2>&1 && break; sleep 0.2; done
 want_rc 0 "daal status --json (daal run)" daal --json status
 want_rc 0 "daal version (daal run)" daal version
+# No session bus and no keyring in the container: the address cannot be
+# kept here, so `daal address` says so (6) and makes none.
+want_rc 6 "daal address (daal run, no keyring here)" daal address
 want_rc 0 "daal quit" daal quit
 for i in $(seq 1 50); do kill -0 $runpid 2>/dev/null || break; sleep 0.2; done
 if kill -0 $runpid 2>/dev/null; then bad "daal run did not end after quit"; kill $runpid; else wait $runpid; r=$?; [ $r = 0 ] && ok "daal run ended (0)" || bad "daal run ended $r"; fi
