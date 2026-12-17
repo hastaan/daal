@@ -82,6 +82,43 @@ pub fn acquire(state_dir: &Path) -> std::io::Result<Acquire> {
     }
 }
 
+/// How long a start keeps trying a held lock while no control channel
+/// is up. A `daal` command that finds no channel takes the lock and lets
+/// it go at once, to see whether a Daal is still starting (it waits for
+/// that Daal then); a start that met only that probe must not take
+/// itself for a second instance, exit and leave no Daal at all.
+pub const PROBE_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// [`acquire`] for a start (the window app, `daal run`), never for the
+/// CLI's probe. When the lock is held and no control socket exists, the
+/// holder may be that probe: the lock is tried again for up to
+/// [`PROBE_GRACE`]. A running Daal has its socket, so a second start
+/// that has one to talk to is not delayed.
+#[cfg(unix)]
+pub fn acquire_for_start(state_dir: &Path) -> std::io::Result<Acquire> {
+    acquire_patiently(state_dir, PROBE_GRACE, || crate::ipc::unix::socket_path(state_dir).exists())
+}
+
+/// Windows: only the CLI probes the lock, and there is no Windows CLI
+/// (D26).
+#[cfg(windows)]
+pub fn acquire_for_start(state_dir: &Path) -> std::io::Result<Acquire> {
+    acquire(state_dir)
+}
+
+#[cfg(unix)]
+fn acquire_patiently(state_dir: &Path, grace: std::time::Duration, channel_up: impl Fn() -> bool) -> std::io::Result<Acquire> {
+    let until = std::time::Instant::now() + grace;
+    loop {
+        match acquire(state_dir)? {
+            Acquire::Secondary if std::time::Instant::now() < until && !channel_up() => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            a => return Ok(a),
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn acquire(_state_dir: &Path) -> std::io::Result<Acquire> {
     let name = win::mutex_name(&crate::ipc::windows::user_sid()?);
@@ -162,6 +199,35 @@ mod tests {
     fn the_lock_lives_beside_the_state_directory() {
         assert_eq!(lock_path(Path::new("/home/u/.local/share/daal")), PathBuf::from("/home/u/.local/share/daal.instance.lock"));
         assert_eq!(lock_path(Path::new("/home/u/.local/share/daal/")), PathBuf::from("/home/u/.local/share/daal.instance.lock"));
+    }
+
+    /// A start that meets the CLI's brief probe still becomes the
+    /// instance; one that meets a running Daal (its channel up) is a
+    /// secondary at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_waits_out_a_probe_but_not_a_running_daal() {
+        let d = tempfile::tempdir().unwrap();
+        let state = d.path().join("daal");
+        let probe = acquire(&state).unwrap();
+        assert!(probe.is_primary());
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(probe);
+        });
+        let started = std::time::Instant::now();
+        assert!(acquire_patiently(&state, PROBE_GRACE, || false).unwrap().is_primary());
+        assert!(started.elapsed() < PROBE_GRACE);
+        t.join().unwrap();
+
+        let d2 = tempfile::tempdir().unwrap();
+        let state2 = d2.path().join("daal");
+        let _running = acquire(&state2).unwrap();
+        let started = std::time::Instant::now();
+        assert!(!acquire_patiently(&state2, PROBE_GRACE, || true).unwrap().is_primary());
+        assert!(started.elapsed() < std::time::Duration::from_millis(50));
+        // No channel and a holder that stays: secondary after the grace.
+        assert!(!acquire_patiently(&state2, std::time::Duration::from_millis(80), || false).unwrap().is_primary());
     }
 
     #[cfg(unix)]

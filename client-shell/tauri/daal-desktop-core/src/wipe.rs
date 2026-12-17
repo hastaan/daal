@@ -66,6 +66,15 @@ pub fn marker_path(state_dir: &Path) -> PathBuf {
 /// reach the disk. It works across processes (a VPN-service-only process
 /// that finished a cut-off wipe leaves it for the next page) and says
 /// nothing but that a wipe happened.
+///
+/// Known limit (desktop): the page removes its keys; nothing removes the
+/// webview's data directory (`%LOCALAPPDATA%\org.daal.desktop\EBWebView`,
+/// `~/.local/share/org.daal.desktop`). Chromium's LevelDB keeps removed
+/// values in its `.log` / `.ldb` files and WebKit's SQLite store in free
+/// pages until a compaction, so the pinned route id, import origins and
+/// the role answer may still be read from disk for a while after an
+/// erase. The Windows uninstaller's "delete app data" removes that
+/// directory.
 pub const WEBVIEW_MARKER_SUFFIX: &str = ".webview-wipe-pending";
 
 /// Where the webview's marker for `state_dir` lives.

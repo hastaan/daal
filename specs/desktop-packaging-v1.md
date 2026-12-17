@@ -389,6 +389,16 @@ No `--yes` for trust: trust on first use stays a real decision.
   - daal-host's desktop-only modules are gated off Android/iOS (the wave-1 `connect_wish` use broke the Android build of daal-host).
   - Windows: `daal-cli` is compile-checked only (`--check-windows`), per D26.
   - Not done here: the M2.3 accept run (needs the M5 test relay), the "no destination in logs" test against a carrying `daal run`.
+- (review 2026-12-17, second pass) Fixes:
+  - `daal.service`: `RestartPreventExitStatus=7 2`; its header says the service and the window app's start at login are alternatives (one Daal at a time; 7 = already running).
+  - A start meets the CLI's lock probe (`Channel::starting` takes and drops the instance lock): `instance::acquire_for_start` (window app, `daal run`) tries a held lock again for up to 300 ms while no control socket exists, so a login `--hidden` start never exits as a secondary of a probe. The CLI waits `ipc::CONNECT_RETRY` (30 s) for a window app it started.
+  - A wipe pending or not finished (`AtStart::Unfinished`): the start seeds no login entry and no launcher (`boot::seeding_allowed`), only self-heal; an unfinished wipe still removes the entries. The wipe also removes the user's `*.wants/daal.service` links to the package unit (D12 b).
+  - The wipe deletes the desktop Device Wrap Key's keyring entry (`daal`/`dwk-v1`) in both secrets paths. The next start of Daal probes the keyring and makes a new, empty-handed one.
+  - Known limit, recorded in `wipe.rs`: the webview's LevelDB / SQLite files may keep removed localStorage values until compaction; the wipe does not delete the webview data directory.
+  - `connect` over the channel answers `busy` once quitting, and `run_way` does not begin then.
+  - `import`: the base64 travels as `proto::SecretText` (zeroed on drop, redacted in `Debug`); request lines are zeroed, grown without leaving copies, and a long line's one-at-a-time slot is held until the command is handled. The BufReader's 64 KiB buffer is not zeroed.
+  - First-close line on Linux: `tray_still_running_linux` (en "Daal is still running.", fa «دال هنوز باز است.»); the clock wording stays for Windows.
+  - CLI text: `cli.use_window` "Do this in Daal's window." (the window is shown first); help lines list `--timeout`, `--trust-fingerprint`, `--replace`, `--connect/--no-connect`; `cli.not_carried` removed; fa `no_port`, `run_hint`, `new_sender` reworded.
 
 ### M3: Linux packages (built in the ubuntu:22.04 container)
 

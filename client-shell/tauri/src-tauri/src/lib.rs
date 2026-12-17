@@ -688,6 +688,10 @@ fn forget_wizard_secrets(ctx: &wcmd::WizardCtx) {
     }
     let _ = ctx.custody.forget_prefix("");
     ctx.custody.lock();
+    // The Device Wrap Key's own keyring entry (after `lock`, which drops
+    // the cached copy; `restart_after_wipe` resets custody later).
+    #[cfg(desktop)]
+    daal_host::custody::forget_desktop_dwk();
     if ctx.staging_dir.exists() {
         let _ = std::fs::remove_dir_all(&ctx.staging_dir);
     }

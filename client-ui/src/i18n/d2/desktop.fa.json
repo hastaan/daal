@@ -47,6 +47,7 @@
   "tray_open": "باز کردن دال",
   "tray_quit": "خروج از دال",
   "tray_still_running": "دال هنوز باز است. آیکونش کنار ساعت است.",
+  "tray_still_running_linux": "دال هنوز باز است.",
   "tray_strip_other": "⌃",
   "trust_trusted": "مورد اعتماد",
   "why_this_route": "چرا این راه؟"

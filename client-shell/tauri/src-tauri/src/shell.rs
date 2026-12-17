@@ -79,7 +79,7 @@ pub fn claim_instance(state_dir: &Path) {
         // deletes the restore-at-logon entry on 0 alone (M4.6).
         std::process::exit(daal_desktop_core::sysproxy::restore_for_exit(state_dir));
     }
-    match instance::acquire(state_dir) {
+    match instance::acquire_for_start(state_dir) {
         Ok(instance::Acquire::Primary(guard)) => {
             if a.quit {
                 // No Daal runs: nothing to quit, nothing started.
@@ -416,7 +416,10 @@ pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
 /// showed an ownerless box with a generic icon after the window had
 /// gone).
 fn first_close_hint(app: &AppHandle, main: tauri::WebviewWindow, l: Locale) {
-    let (title, text) = (shell_i18n::text(l, Key::AppName), shell_i18n::text(l, Key::StillRunning));
+    // Windows: the icon is by the clock. Linux: wherever the desktop
+    // puts its tray (GNOME's clock is in the middle of the top bar).
+    let line = if cfg!(windows) { Key::StillRunning } else { Key::StillRunningLinux };
+    let (title, text) = (shell_i18n::text(l, Key::AppName), shell_i18n::text(l, line));
     #[cfg(windows)]
     {
         let _ = app;
@@ -629,9 +632,12 @@ fn launchers_at_start(seeded: bool) -> bool {
 fn entries_at_start(dir: PathBuf) {
     let _ = std::thread::Builder::new().name("daal-entries".into()).spawn(move || {
         let prefs = shell_prefs::load(&dir);
-        let mark_autostart = autostart::at_start(prefs.autostart_seeded);
+        // A wipe pending or not finished: the prefs file that says
+        // "seeded" may be gone with the state; only the self-heal runs.
+        let may_seed = daal_host::boot::seeding_allowed(&dir, crate::wipe_unfinished_at_start());
+        let mark_autostart = autostart::at_start(prefs.autostart_seeded || !may_seed) && may_seed;
         #[cfg(target_os = "linux")]
-        let mark_launcher = launchers_at_start(prefs.launcher_seeded);
+        let mark_launcher = launchers_at_start(prefs.launcher_seeded || !may_seed) && may_seed;
         #[cfg(not(target_os = "linux"))]
         let mark_launcher = false;
         if mark_autostart || mark_launcher {

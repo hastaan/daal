@@ -173,7 +173,7 @@ fn now() -> i64 {
 
 pub fn run(opts: Options, l: Locale) -> i32 {
     let state_dir = daal_host::paths::default_state_dir();
-    let _guard = match instance::acquire(&state_dir) {
+    let _guard = match instance::acquire_for_start(&state_dir) {
         Ok(Acquire::Primary(g)) => g,
         Ok(Acquire::Secondary) => {
             eprintln!("{}", t(l, "cli.already_running"));

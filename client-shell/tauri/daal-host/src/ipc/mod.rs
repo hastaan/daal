@@ -100,12 +100,41 @@ impl Drop for BigLine<'_> {
     }
 }
 
+/// One request line, zeroed when dropped (an `import` carries a file's
+/// bytes). `_big`: held while a long line is read **and handled**, so a
+/// second long `import` is turned away until the first is done.
+struct Line<'a> {
+    buf: zeroize::Zeroizing<Vec<u8>>,
+    _big: Option<BigLine<'a>>,
+}
+
+impl std::fmt::Debug for Line<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Line({} bytes)", self.buf.len())
+    }
+}
+
+/// `buf.extend_from_slice(chunk)`, but a buffer it grows out of is zeroed
+/// before it is freed (a plain `Vec` would leave earlier parts of an
+/// import in freed memory at every doubling).
+fn push_zeroizing(buf: &mut zeroize::Zeroizing<Vec<u8>>, chunk: &[u8]) {
+    if buf.capacity() - buf.len() < chunk.len() {
+        let want = (buf.len() + chunk.len()).max(buf.capacity() * 2);
+        let mut grown = zeroize::Zeroizing::new(Vec::with_capacity(want));
+        grown.extend_from_slice(buf);
+        // The old buffer is zeroed as it drops here.
+        *buf = grown;
+    }
+    buf.extend_from_slice(chunk);
+}
+
 /// Read one line: at most [`proto::MAX_LINE`] bytes, or more (up to
-/// the import limit) only while no other connection reads a long one.
-/// `Ok(None)` at a clean end; `Err(answer)` when the line is refused.
-fn read_line<R: BufRead>(r: &mut R, limits: &Limits) -> std::io::Result<Result<Option<Vec<u8>>, Response>> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut big: Option<BigLine<'_>> = None;
+/// the import limit) only while no other connection reads or handles a
+/// long one. `Ok(None)` at a clean end; `Err(answer)` when the line is
+/// refused.
+fn read_line<'a, R: BufRead>(r: &mut R, limits: &'a Limits) -> std::io::Result<Result<Option<Line<'a>>, Response>> {
+    let mut buf = zeroize::Zeroizing::new(Vec::with_capacity(1024));
+    let mut big: Option<BigLine<'a>> = None;
     loop {
         let avail = match r.fill_buf() {
             Ok(b) => b,
@@ -113,14 +142,14 @@ fn read_line<R: BufRead>(r: &mut R, limits: &Limits) -> std::io::Result<Result<O
             Err(e) => return Err(e),
         };
         if avail.is_empty() {
-            return Ok(Ok(if buf.is_empty() { None } else { Some(buf) }));
+            return Ok(Ok(if buf.is_empty() { None } else { Some(Line { buf, _big: big }) }));
         }
         let (chunk, done) = match avail.iter().position(|&b| b == b'\n') {
             Some(i) => (&avail[..i], Some(i + 1)),
             None => (avail, None),
         };
         let take = chunk.len();
-        buf.extend_from_slice(chunk);
+        push_zeroizing(&mut buf, chunk);
         r.consume(done.unwrap_or(take));
         if buf.len() > proto::MAX_LINE && big.is_none() {
             if limits.big_line.swap(true, Ordering::SeqCst) {
@@ -132,7 +161,7 @@ fn read_line<R: BufRead>(r: &mut R, limits: &Limits) -> std::io::Result<Result<O
             return Ok(Err(Response::err(0, code::TOO_LARGE, None)));
         }
         if done.is_some() {
-            return Ok(Ok(Some(buf)));
+            return Ok(Ok(Some(Line { buf, _big: big })));
         }
     }
 }
@@ -152,11 +181,16 @@ pub fn serve_conn<S: Read + Write>(stream: S, handler: &dyn Handler, limits: &Li
             }
         };
         let mut done: Option<(&'static str, bool)> = None;
-        let answer = match proto::parse_request(&line) {
+        let answer = match proto::parse_request(&line.buf) {
             Ok(Request { id, cmd, .. }) => {
-                drop(line);
+                // The text goes (zeroed); a long line's slot stays taken
+                // until the command is done.
+                let Line { buf, _big: big } = line;
+                drop(buf);
                 let name = cmd.name();
-                match handler.handle(cmd) {
+                let handled = handler.handle(cmd);
+                drop(big);
+                match handled {
                     Ok(v) => {
                         log::info!("ipc: {name} ok");
                         done = Some((name, true));
@@ -269,7 +303,7 @@ pub fn exchange_within<S: Read + Write + Send + 'static>(stream: S, req: Request
 
 /// One request and its answer over an open stream.
 pub fn exchange<S: Read + Write>(mut stream: S, req: &Request) -> Result<Response, ClientError> {
-    stream.write_all(&proto::encode(req)).map_err(ClientError::Io)?;
+    stream.write_all(&proto::encode_request(req)).map_err(ClientError::Io)?;
     stream.flush().map_err(ClientError::Io)?;
     let mut r = BufReader::new(stream);
     let mut line = Vec::new();
@@ -368,8 +402,20 @@ mod tests {
         let mut line = vec![b'x'; proto::MAX_LINE + 1];
         line.push(b'\n');
         let mut r = BufReader::new(std::io::Cursor::new(line));
-        assert!(read_line(&mut r, &limits).unwrap().unwrap().is_some());
+        let held = read_line(&mut r, &limits).unwrap().unwrap().unwrap();
+        // The slot stays taken while the line is held (it is handled).
+        assert!(limits.big_line.load(Ordering::SeqCst));
+        drop(held);
         assert!(!limits.big_line.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_growing_line_keeps_every_byte() {
+        let mut buf = zeroize::Zeroizing::new(Vec::with_capacity(4));
+        for c in [&b"abc"[..], b"defgh", b"", b"ijklmnopqrstuvwxyz"] {
+            push_zeroizing(&mut buf, c);
+        }
+        assert_eq!(&buf[..], b"abcdefghijklmnopqrstuvwxyz");
     }
 
     /// A server that never answers: the client gives up in time.

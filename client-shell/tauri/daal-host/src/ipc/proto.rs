@@ -64,7 +64,7 @@ pub enum Cmd {
     /// A file's bytes (base64) for the headless `daal run` (M2.2). The
     /// bytes travel in the request, never a path or argv (D29). `name` is
     /// never logged.
-    Import { name: String, b64: String },
+    Import { name: String, b64: SecretText },
     /// Answer a pending trust prompt: `decision` is `trust`, `once`,
     /// `cancel` or `replace` (M2.2).
     Trust { fp: String, decision: String },
@@ -88,6 +88,47 @@ impl Cmd {
             Cmd::Trust { .. } => "trust",
             Cmd::Version => "version",
         }
+    }
+}
+
+/// A file's bytes in base64 (an `import`): zeroed when dropped, every
+/// copy (the CLI's retry clone, the server's parsed request), and never
+/// printed by `Debug`. Plain JSON string on the wire.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretText(String);
+
+impl SecretText {
+    pub fn new(s: String) -> SecretText {
+        SecretText(s)
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SecretText({} bytes)", self.0.len())
+    }
+}
+
+impl PartialEq<&str> for SecretText {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
     }
 }
 
@@ -186,6 +227,22 @@ pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
     b
 }
 
+/// A request line, zeroed when dropped. Its buffer is sized up front, so
+/// an `import`'s bytes are never left behind in a smaller buffer it grew
+/// out of.
+pub fn encode_request(req: &Request) -> zeroize::Zeroizing<Vec<u8>> {
+    let extra = match &req.cmd {
+        Cmd::Import { name, b64 } => name.len() * 6 + b64.len(),
+        _ => 0,
+    };
+    let mut b = zeroize::Zeroizing::new(Vec::with_capacity(256 + extra));
+    if serde_json::to_writer(&mut *b, req).is_err() {
+        b.clear();
+    }
+    b.push(b'\n');
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +297,15 @@ mod tests {
         let import = format!(r#"{{"v":1,"id":2,"cmd":{{"import":{{"name":"a.sbp","b64":"{pad}"}}}}}}"#);
         assert!(req(&import).is_ok());
         assert_eq!(MAX_IMPORT_LINE, 22_369_624 + 4096);
+    }
+
+    #[test]
+    fn an_import_request_round_trips_and_never_prints_its_bytes() {
+        let req = Request { v: VERSION, id: 4, cmd: Cmd::Import { name: String::new(), b64: SecretText::new("Ynl0ZXM=".into()) } };
+        let line = encode_request(&req);
+        assert_eq!(line.last(), Some(&b'\n'));
+        assert_eq!(parse_request(&line[..line.len() - 1]).unwrap(), req);
+        assert!(!format!("{req:?}").contains("Ynl0ZXM="));
     }
 
     #[test]

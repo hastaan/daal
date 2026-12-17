@@ -71,7 +71,8 @@ pub fn desktop_ctx(state_dir: &Path) -> Result<WizardCtx, String> {
 /// A panic wipe's secrets step when the operator database is not open
 /// (it failed at start, or the wipe is being finished at a start): the
 /// keystore aliases the database file names are forgotten, and on
-/// desktop the staging folder (outside the state directory) goes.
+/// desktop the device key's keyring entry and the staging folder
+/// (outside the state directory) go.
 pub fn forget_secrets_without_db(state_dir: &Path) {
     let db_path = state_dir.join("wizard.db");
     if db_path.is_file() {
@@ -82,6 +83,8 @@ pub fn forget_secrets_without_db(state_dir: &Path) {
             }
         }
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::custody::forget_desktop_dwk();
     #[cfg(not(target_os = "android"))]
     {
         let staging = daal_wizard::staging::default_staging_dir();

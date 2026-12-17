@@ -123,7 +123,7 @@ impl DeviceCustody for UnavailableCustody {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use desktop::KeyringDwk;
+pub use desktop::{forget_desktop_dwk, KeyringDwk};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop {
@@ -181,6 +181,20 @@ mod desktop {
                 }
                 Err(e) => Err(CustodyError::Backend(format!("keyring get: {e}"))),
             }
+        }
+    }
+
+    /// A panic wipe: the Device Wrap Key's keyring entry goes too, or
+    /// Credential Manager / Seahorse still lists a "daal" credential
+    /// after the erase. The blobs it wrapped go with the state directory.
+    /// Best effort; no entry is done. A running provider's cached copy is
+    /// cleared by the custody's `lock` (the wipe calls it).
+    pub fn forget_desktop_dwk() {
+        let gone = keyring::Entry::new(KEYRING_SERVICE, KEYRING_DWK_USER).and_then(|e| e.delete_password());
+        match gone {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            // The kind only: a keyring message can name the collection.
+            Err(_) => log::warn!("panic_wipe: the device key's keyring entry was not removed"),
         }
     }
 

@@ -39,14 +39,18 @@ pub enum Key {
     /// "Daal"
     AppName,
     /// "Daal is still running. Its icon is by the clock." — the first
-    /// Close that hides (D17).
+    /// Close that hides (D17), on Windows.
     StillRunning,
+    /// "Daal is still running." — the same on Linux, where the tray is
+    /// wherever the desktop puts it (GNOME: top right, the clock in the
+    /// middle; KDE: the bottom panel).
+    StillRunningLinux,
     /// "Daal is running without a window." — a window start while
     /// `daal run` holds the instance (M2.3 step 12).
     RunningHeadless,
 }
 
-pub const ALL: [Key; 10] = [
+pub const ALL: [Key; 11] = [
     Key::Connected,
     Key::Connecting,
     Key::NotConnected,
@@ -56,6 +60,7 @@ pub const ALL: [Key; 10] = [
     Key::Quit,
     Key::AppName,
     Key::StillRunning,
+    Key::StillRunningLinux,
     Key::RunningHeadless,
 ];
 
@@ -71,6 +76,7 @@ impl Key {
             Key::Quit => "tray_quit",
             Key::AppName => "appname",
             Key::StillRunning => "tray_still_running",
+            Key::StillRunningLinux => "tray_still_running_linux",
             Key::RunningHeadless => "running_headless",
         }
     }
@@ -138,5 +144,8 @@ mod tests {
             assert!(!fa.contains('ي') && !fa.contains('ك'), "{}: Arabic yeh/kaf", k.id());
         }
         assert_eq!(text(Locale::En, Key::Quit), "Quit Daal");
+        // The Linux line names no place (the clock is not beside the tray
+        // on GNOME).
+        assert!(!text(Locale::En, Key::StillRunningLinux).contains("clock"));
     }
 }

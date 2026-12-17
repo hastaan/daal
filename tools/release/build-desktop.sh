@@ -18,10 +18,12 @@
 #                   rustup, Node; each pinned or hash-checked there).
 #   --fetch         NETWORK: cargo fetch for both targets, npm ci for the
 #                   Tauri CLI and client-ui, into the build cache, and the
-#                   AppImage bundler's tools (linuxdeploy, its gtk,
-#                   gstreamer and appimage plugins, AppRun; GitHub), each
-#                   checked against tools/release/desktop/tools.sha256. The
-#                   Go modules come from the host's module cache.
+#                   AppImage bundler's tools (linuxdeploy, its gtk and
+#                   gstreamer plugins, AppRun; GitHub), each checked
+#                   against tools/release/desktop/tools.sha256. Not the
+#                   appimage plugin: the pinned linuxdeploy's built-in one
+#                   packs the image. The Go modules come from the host's
+#                   module cache.
 #   --fetch-windows-tools
 #                   NETWORK, NOT RUN YET (needs the owner's approval): one
 #                   networked bundler run so Tauri downloads into the cache

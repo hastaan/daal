@@ -89,6 +89,11 @@ pub fn choose_way(state: &AppState) -> Result<Chosen, String> {
 /// Connect `way`. Automatic answers the engine's own JSON; a route
 /// answers `{"connected":true,"route_id":…}`.
 pub fn run_way(state: &AppState, way: &Way) -> Result<serde_json::Value, String> {
+    // A connect started before a quit (the no-wait thread, the replay)
+    // does not begin once the quit is under way.
+    if quitting() {
+        return Err("quitting".to_string());
+    }
     match way {
         Way::Route { route_id } => {
             cmd::connect(state, ConnectRequest { route_id: route_id.clone() }).map_err(|e| e.to_string())?;
@@ -360,6 +365,12 @@ impl<F: Front> Handler for Control<F> {
             }
             Cmd::Status => Ok(status_json(state, f.mode())),
             Cmd::Connect { way, wait } => {
+                // Quitting: the last disconnect may already have put the
+                // system proxy back; a connect now would set it again
+                // just before the process ends.
+                if quitting() {
+                    return Err(CmdError::new(code::BUSY));
+                }
                 if !state.engine.is_ready() {
                     return Err(engine_off());
                 }
@@ -417,7 +428,8 @@ impl<F: Front> Handler for Control<F> {
                 let w = connect_wish::record(&state.state_dir, &Event::UseWay(way)).map_err(failed)?;
                 Ok(serde_json::json!({ "want": w.want, "way": w.way }))
             }
-            Cmd::Import { name: _, b64 } => f.import(&b64),
+            // `b64` is zeroed when it drops, after the import.
+            Cmd::Import { name: _, b64 } => f.import(b64.as_str()),
             Cmd::Trust { fp, decision } => f.trust(&fp, &decision),
             Cmd::Version => {
                 let mut v = serde_json::to_value(cmd::version_info(state)).map_err(failed)?;

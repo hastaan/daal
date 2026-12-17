@@ -47,6 +47,7 @@
   "tray_open": "Open Daal",
   "tray_quit": "Quit Daal",
   "tray_still_running": "Daal is still running. Its icon is by the clock.",
+  "tray_still_running_linux": "Daal is still running.",
   "tray_strip_other": "⌃",
   "trust_trusted": "Trusted",
   "why_this_route": "Why this route?"

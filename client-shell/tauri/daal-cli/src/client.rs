@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use daal_desktop_core::connect_wish::{self, Attempt, Event, Way};
 use daal_host::import::{self, Outcome, MAX_FILE_BYTES};
-use daal_host::ipc::{self, proto::code, proto::Cmd, proto::Response, ClientError};
+use daal_host::ipc::{self, proto::code, proto::Cmd, proto::Response, proto::SecretText, ClientError};
 use serde_json::Value;
 
 use crate::args::{Global, Source, Verb};
@@ -330,7 +330,7 @@ fn import_verb(link: &mut dyn Link, g: &Global, l: Locale, from: &Source, trust_
     };
     if v["mode"] != "headless" {
         let Source::File(p) = from else {
-            return say(l, g, Report::new(exit::ERROR), "cli.use_window", &[]);
+            return to_window(link, g, l);
         };
         let Ok(abs) = std::fs::canonicalize(p) else {
             return say(l, g, Report::new(exit::ERROR), "cli.unreadable", &[]);
@@ -355,18 +355,26 @@ fn import_verb(link: &mut dyn Link, g: &Global, l: Locale, from: &Source, trust_
         Ok(b) => b,
         Err(key) => return say(l, g, Report::new(exit::ERROR), key, &[]),
     };
+    // Zeroed when dropped, every copy of it (SecretText).
     let b64 = {
         use base64::Engine as _;
-        zeroize::Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(&*bytes))
+        SecretText::new(base64::engine::general_purpose::STANDARD.encode(&*bytes))
     };
     drop(bytes);
     // The name is not sent: nothing on the other side needs it.
-    let cmd = Cmd::Import { name: String::new(), b64: (*b64).clone() };
-    drop(b64);
+    let cmd = Cmd::Import { name: String::new(), b64 };
     match link.ask(cmd, Some(ASK_IMPORT)) {
         Ok(r) => import_report(link, g, l, r, trust_fp),
         Err(e) => no_answer(l, g, &e),
     }
+}
+
+/// The window app does this in its page: its window is shown (a tray
+/// start has none open), then the person is pointed there.
+fn to_window(link: &mut dyn Link, g: &Global, l: Locale) -> Report {
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty());
+    let _ = link.ask(Cmd::Show { token }, Some(ASK));
+    say(l, g, Report::new(exit::ERROR), "cli.use_window", &[])
 }
 
 fn trust(link: &mut dyn Link, g: &Global, l: Locale, fp: &str, decision: &str) -> Report {
@@ -374,6 +382,9 @@ fn trust(link: &mut dyn Link, g: &Global, l: Locale, fp: &str, decision: &str) -
         Ok(r) => r,
         Err(e) => return no_answer(l, g, &e),
     };
+    if r.error_code() == Some(code::WINDOW) {
+        return to_window(link, g, l);
+    }
     if !r.ok || decision != "cancel" {
         return import_report(link, g, l, r, None);
     }
@@ -484,7 +495,9 @@ pub struct Channel {
 
 impl Channel {
     /// Is a Daal starting (it holds the instance lock, the channel is not
-    /// up yet)? Taking the lock to see is let go at once.
+    /// up yet)? Taking the lock to see is let go at once; a start that
+    /// meets this probe tries the lock again before it gives up
+    /// (`instance::acquire_for_start`).
     fn starting(&self) -> bool {
         matches!(daal_host::instance::acquire(&self.state_dir), Ok(daal_host::instance::Acquire::Secondary))
     }
@@ -519,7 +532,9 @@ impl Link for Channel {
         if c.spawn().is_err() {
             return Start::Failed;
         }
-        match ipc::request(&self.state_dir, Cmd::Version, Duration::from_secs(20), Some(ASK)) {
+        // As long as any client waits for a starting Daal: an old PC's
+        // start (sysproxy lock, engine, window) can take a while.
+        match ipc::request(&self.state_dir, Cmd::Version, ipc::CONNECT_RETRY, Some(ASK)) {
             Ok(r) if r.ok => Start::Started,
             _ => Start::Failed,
         }
@@ -694,7 +709,7 @@ mod tests {
         match &f.asked[1] {
             Cmd::Import { name, b64 } => {
                 assert!(name.is_empty());
-                assert_eq!(b64, "Ynl0ZXM=");
+                assert_eq!(b64.as_str(), "Ynl0ZXM=");
             }
             c => panic!("{c:?}"),
         }
@@ -722,8 +737,11 @@ mod tests {
         let r = run(&mut f, &format!("import {p}"));
         assert_eq!(r.code, 10);
         assert!(matches!(&f.asked[1], Cmd::OpenFile { .. }));
-        // stdin cannot be handed to a window.
-        assert_eq!(code_of(vec![window()], "import -"), 1);
+        // stdin cannot be handed to a window: the window is shown and
+        // the person pointed there.
+        let mut f = Fake::new(vec![window(), ok(serde_json::json!({}))]);
+        assert_eq!(run(&mut f, "import -").code, 1);
+        assert!(matches!(&f.asked[1], Cmd::Show { .. }));
     }
 
     #[test]
@@ -732,7 +750,9 @@ mod tests {
         assert_eq!(code_of(vec![ok(verdict(3))], "trust ab"), 6);
         assert_eq!(code_of(vec![ok(verdict(3))], "trust ab --cancel"), 0);
         assert_eq!(code_of(vec![err(code::NO_PROMPT)], "trust ab"), 1);
-        assert_eq!(code_of(vec![err(code::WINDOW)], "trust ab"), 1);
+        let mut f = Fake::new(vec![err(code::WINDOW), ok(serde_json::json!({}))]);
+        assert_eq!(run(&mut f, "trust ab").code, 1);
+        assert!(matches!(&f.asked[1], Cmd::Show { .. }));
         assert_eq!(code_of(vec![down()], "trust ab"), 3);
     }
 

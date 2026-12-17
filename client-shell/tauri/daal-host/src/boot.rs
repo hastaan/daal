@@ -14,8 +14,9 @@ use daal_desktop_core::{autostart, sysproxy, wipe};
 /// size; a test there keeps both in step).
 pub const APPIMAGE_ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 
-/// A panic wipe's shell part: the start-at-login entry and every
-/// launcher Daal wrote (D12 b, D22).
+/// A panic wipe's shell part: the start-at-login entry, every launcher
+/// Daal wrote (D12 b, D22) and, on Linux, the links that turn the
+/// package's `daal.service` on for this user (`systemctl --user enable`).
 pub fn wipe_entries() {
     autostart::remove();
     #[cfg(target_os = "linux")]
@@ -26,7 +27,50 @@ pub fn wipe_entries() {
             launcher::DataHome::from_env().as_ref(),
             &APPIMAGE_ICON_SIZES,
         );
+        if let Some(units) = user_unit_dir() {
+            let n = remove_service_links(&units);
+            if n > 0 {
+                log::info!("wipe: {n} service link(s) removed");
+            }
+        }
     }
+}
+
+/// Where the package installs the user unit.
+#[cfg(target_os = "linux")]
+const PACKAGE_UNIT: &str = "/usr/lib/systemd/user/daal.service";
+
+/// `$XDG_CONFIG_HOME/systemd/user`, or `~/.config/systemd/user`.
+#[cfg(target_os = "linux")]
+fn user_unit_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(base.join("systemd").join("user"))
+}
+
+/// Every `<units>/*.wants/daal.service` that is a link to the package's
+/// unit (or to `/lib/…`, the same file on a merged /usr) is removed, as
+/// `systemctl --user disable daal` would; no systemctl needed, best
+/// effort. Anything else of that name (a unit the person wrote) stays.
+/// Returns how many links went.
+#[cfg(target_os = "linux")]
+fn remove_service_links(units: &Path) -> usize {
+    let Ok(dirs) = std::fs::read_dir(units) else { return 0 };
+    let mut n = 0;
+    for d in dirs.flatten() {
+        if !d.file_name().to_string_lossy().ends_with(".wants") {
+            continue;
+        }
+        let link = d.path().join("daal.service");
+        let Ok(to) = std::fs::read_link(&link) else { continue };
+        let ours = to == Path::new(PACKAGE_UNIT) || to == Path::new("/lib/systemd/user/daal.service");
+        if ours && std::fs::remove_file(&link).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// After a wipe: a fresh prefs file that says "already seeded", so
@@ -60,10 +104,25 @@ pub fn finish_interrupted_wipe_with(state_dir: &Path, forget_secrets: impl FnOnc
     if let Some(o) = &owner {
         o.after_wipe();
     }
-    if at == AtStart::Finished {
-        shell_part();
+    match at {
+        AtStart::Finished => shell_part(),
+        // The state could not be removed (a file still locked on
+        // Windows). The entries go anyway: the wipe may have been cut off
+        // before its own step removed them. Nothing is written into the
+        // state left behind; the start seeds nothing while a wipe is
+        // pending (`seeding_allowed`).
+        AtStart::Unfinished => wipe_entries(),
+        AtStart::Nothing => {}
     }
     at
+}
+
+/// Whether a start may seed the login entry and the launchers (D12):
+/// never while a wipe is pending or could not be finished. The prefs file
+/// that says "already seeded" may be gone with the rest of the state, and
+/// seeding then would undo the wipe (owner: off after a panic wipe).
+pub fn seeding_allowed(state_dir: &Path, unfinished: bool) -> bool {
+    !unfinished && !wipe::is_pending(state_dir)
 }
 
 #[cfg(test)]
@@ -86,5 +145,37 @@ mod tests {
         assert_eq!((ran, forgot), (1, 1));
         assert!(!state.join("routes.db").exists());
         assert!(!wipe::is_pending(&state));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_wipe_removes_the_service_links_to_the_package_unit_only() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let units = d.path();
+        for w in ["default.target.wants", "graphical-session.target.wants", "other.target.wants"] {
+            std::fs::create_dir_all(units.join(w)).unwrap();
+        }
+        symlink(PACKAGE_UNIT, units.join("default.target.wants/daal.service")).unwrap();
+        symlink("/lib/systemd/user/daal.service", units.join("graphical-session.target.wants/daal.service")).unwrap();
+        // A unit of the person's own, linked from elsewhere: kept.
+        symlink("/home/x/my-daal.service", units.join("other.target.wants/daal.service")).unwrap();
+        assert_eq!(remove_service_links(units), 2);
+        assert!(units.join("default.target.wants").exists());
+        assert!(std::fs::symlink_metadata(units.join("default.target.wants/daal.service")).is_err());
+        assert!(std::fs::symlink_metadata(units.join("other.target.wants/daal.service")).is_ok());
+        // No unit dir at all: nothing to do.
+        assert_eq!(remove_service_links(&units.join("missing")), 0);
+    }
+
+    #[test]
+    fn nothing_is_seeded_while_a_wipe_is_pending_or_unfinished() {
+        let d = tempfile::tempdir().unwrap();
+        let state = d.path().join("daal");
+        std::fs::create_dir_all(&state).unwrap();
+        assert!(seeding_allowed(&state, false));
+        assert!(!seeding_allowed(&state, true));
+        wipe::mark_pending(&state).unwrap();
+        assert!(!seeding_allowed(&state, false));
     }
 }
