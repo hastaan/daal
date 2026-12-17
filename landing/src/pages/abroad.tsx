@@ -282,7 +282,7 @@ export function Abroad() {
       <Fold title={<T fa="روی کامپیوتر" en="On a computer" />}>
         <p>
           <T
-            fa="نسخهٔ کامپیوتر برای وصل شدن است. راه‌اندازی سرور فقط با برنامهٔ اندروید پشتیبانی می‌شود."
+            fa="نسخهٔ کامپیوتر برای وصل شدن است. سرور را فقط با برنامهٔ اندروید می‌شود راه انداخت."
             en="Use the computer version to connect. Setting up servers is supported on Android only."
           />
         </p>

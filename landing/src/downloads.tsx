@@ -137,7 +137,7 @@ export function DownloadCard({
       {platform !== 'android' && (
         <p className="note">
           <T
-            fa="برای وصل شدن. راه‌اندازی سرور فقط با برنامهٔ اندروید پشتیبانی می‌شود."
+            fa="برای وصل شدن است. سرور را فقط با برنامهٔ اندروید می‌شود راه انداخت."
             en="For connecting. Setting up servers is supported on Android only."
           />
         </p>
