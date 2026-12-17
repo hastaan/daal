@@ -634,6 +634,17 @@ export interface VersionInfo {
   guiVersion: string;
 }
 
+/** Start at login (desktop packaging spec M1.4). `available` false on a
+ *  platform with no such entry (Android, the browser harness): the
+ *  Settings row is not shown. `blockedByOs`: the person or the OS turned
+ *  the entry off (Task Manager, GNOME's Startup Applications); the
+ *  switch reads off. */
+export interface AutostartStatus {
+  available: boolean;
+  enabled: boolean;
+  blockedByOs: boolean;
+}
+
 // ---- v0.2.x extras --------------------------------------------------
 
 export type LifecycleToken =
@@ -742,6 +753,12 @@ export interface D2Contract {
   versionInfo(): Promise<VersionInfo>;
   heartbeatTick(): Promise<boolean>;
   lifecycleEvent(token: LifecycleToken): Promise<void>;
+  /** Desktop: the page's language, for the tray menu and the shell's
+   *  own messages (D15). A no-op on Android and in the harness. */
+  setShellLocale(locale: string): Promise<void>;
+  autostartStatus(): Promise<AutostartStatus>;
+  /** The Settings switch; resolves with the state after the change. */
+  autostartSet(on: boolean): Promise<AutostartStatus>;
 
   // ---- connection actions
   connect(routeId: string): Promise<void>;

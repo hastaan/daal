@@ -86,6 +86,7 @@ import { useOpenedFileSheet, useReleaseOpenedFile } from '../recipient/openedFil
 import type { SectionId } from '../shell/Sidebar';
 import { writeClipboardText } from '../lib/clipboard';
 import { copySealedReport, markerText, useFieldTestStatus, withReportLabel } from '../lib/fieldTest';
+import { onConnChanged } from '../lib/connChanged';
 
 interface Props {
     t: (k: string) => string;
@@ -264,9 +265,12 @@ export default function ConnectionPage({ t, onNavigate }: Props) {
         };
         tick();
         const id = setInterval(tick, 2000);
+        // Desktop: the tray or the reconnect at start changed it.
+        const offChanged = onConnChanged(() => void tick());
         return () => {
             cancelled = true;
             clearInterval(id);
+            offChanged();
         };
     }, [contract]);
 

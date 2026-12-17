@@ -1,0 +1,32 @@
+[package]
+name = "daal-host"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Tauri-free host code shared by the Daal desktop app and its CLI: the instance lock and the control channel (desktop packaging spec M1.3)."
+
+[lib]
+path = "src/lib.rs"
+
+# Only crates both lockfiles already carry (this crate is resolved once by
+# the root workspace and once by src-tauri's own).
+[dependencies]
+daal-desktop-core = { path = "../daal-desktop-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# SO_PEERCRED, getuid, umask. Same version and features as
+# daal-desktop-core's.
+nix = { version = "0.27", default-features = false, features = ["socket", "fs", "user", "uio"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+# Unsafe only in the Windows FFI modules, each allowing it locally.
+unsafe_code = "deny"

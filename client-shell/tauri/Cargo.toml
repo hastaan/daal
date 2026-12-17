@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "bundle-rs",
     "daal-desktop-core",
+    "daal-host",
     "daal-recipient-addr",
     "daal-wizard",
     "tun-helper",

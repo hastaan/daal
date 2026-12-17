@@ -593,12 +593,42 @@ fn take_lock(state_dir: &Path) -> Option<File> {
     }
 }
 
+/// How long the app's start waits for `sysproxy.lock` (desktop packaging
+/// spec M1.3, "login race"): at a login the restore-at-login entry
+/// (`--restore-proxy`, Linux autostart / Windows RunOnce) and the app's
+/// own start-at-login entry start together, and the short-lived restore
+/// holds the lock for a moment. Without the wait the app lost the race
+/// and never set the system proxy for the whole session.
+pub const START_LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_RETRY_STEP: Duration = Duration::from_millis(100);
+
+/// [`take_lock`], tried every 100 ms for up to `wait`.
+fn take_lock_waiting(state_dir: &Path, wait: Duration) -> Option<File> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if let Some(f) = take_lock(state_dir) {
+            return Some(f);
+        }
+        if std::time::Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(LOCK_RETRY_STEP);
+    }
+}
+
 impl Owner {
     /// The owner for `paths`. Takes the lock when it can.
     pub fn new(paths: Paths, factory: Box<dyn Factory>) -> Owner {
-        let lock = take_lock(&paths.state_dir);
+        Owner::new_waiting(paths, factory, Duration::ZERO)
+    }
+
+    /// The owner for `paths`, waiting up to `wait` for the lock (see
+    /// [`START_LOCK_WAIT`]). Still one writer: a process that did not
+    /// get it tries again before it would write, and on each tick.
+    pub fn new_waiting(paths: Paths, factory: Box<dyn Factory>, wait: Duration) -> Owner {
+        let lock = take_lock_waiting(&paths.state_dir, wait);
         if lock.is_none() {
-            log::warn!("sysproxy: another Daal holds the system proxy; this one will not touch it");
+            log::warn!("sysproxy: another Daal holds the system proxy; this one will not touch it for now");
         }
         Owner {
             st: Mutex::new(OwnerState {
@@ -624,6 +654,23 @@ impl Owner {
     /// Whether this process holds the lock.
     pub fn is_owner(&self) -> bool {
         self.lock.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+    }
+
+    /// Not the owner (the lock was held at start, by a restore that has
+    /// ended since): try once more. Never while a wipe has the state
+    /// directory (`wiped`), whose lock `after_wipe` takes again.
+    fn retake_lock(&self, st: &OwnerState) -> bool {
+        if st.wiped {
+            return false;
+        }
+        let mut lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        if lock.is_none() {
+            *lock = take_lock(&self.paths.state_dir);
+            if lock.is_some() {
+                log::info!("sysproxy: the lock is free again; this Daal owns the system proxy");
+            }
+        }
+        lock.is_some()
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, OwnerState> {
@@ -724,6 +771,7 @@ impl Owner {
     /// One watcher tick with what the engine is doing now.
     pub fn tick(&self, view: EngineView) -> Decision {
         let mut st = self.state();
+        self.retake_lock(&st);
         let mut idle = st.idle_ticks;
         let d = decide(st.intent_on, view, &mut idle);
         st.idle_ticks = idle;
@@ -753,7 +801,7 @@ impl Owner {
         if st.wiped {
             return;
         }
-        if !self.is_owner() {
+        if !self.retake_lock(st) {
             st.system = System::NotSet;
             st.code = Some(Code::NoBackend);
             st.gave_up = true;
@@ -952,7 +1000,11 @@ static GLOBAL: OnceLock<Arc<Owner>> = OnceLock::new();
 pub fn global(state_dir: &Path) -> Arc<Owner> {
     GLOBAL
         .get_or_init(|| {
-            let o = Arc::new(Owner::new(Paths::for_state_dir(state_dir), Box::new(SystemFactory)));
+            let o = Arc::new(Owner::new_waiting(
+                Paths::for_state_dir(state_dir),
+                Box::new(SystemFactory),
+                START_LOCK_WAIT,
+            ));
             o.recover();
             o
         })
@@ -970,12 +1022,24 @@ pub fn spawn_watcher<F>(owner: Arc<Owner>, read: F)
 where
     F: Fn() -> EngineView + Send + 'static,
 {
+    spawn_watcher_observed(owner, read, |_| {});
+}
+
+/// [`spawn_watcher`], also handing each tick's view to `observe` (the
+/// tray's state, desktop packaging spec M1.2). `observe` runs after the
+/// tick, outside the owner's mutex, on the watcher thread.
+pub fn spawn_watcher_observed<F, O>(owner: Arc<Owner>, read: F, observe: O)
+where
+    F: Fn() -> EngineView + Send + 'static,
+    O: Fn(EngineView) + Send + 'static,
+{
     let _ = std::thread::Builder::new()
         .name("daal-sysproxy".into())
         .spawn(move || loop {
             owner.wait_tick(Duration::from_secs(2));
             let v = read();
             owner.tick(v);
+            observe(v);
         });
 }
 

@@ -34,8 +34,15 @@ const REQUIRED_VERSION_PREFIX: &str = "daal-core 0.9";
 /// rather than panic mid-flow.
 pub struct Engine {
     // The library MUST outlive every Symbol borrowed from it. We hold
-    // it in an Arc so AppState can clone cheap handles.
-    _lib: Arc<Library>,
+    // it in an Arc so AppState can clone cheap handles. None for an
+    // engine whose library did not load (`Engine::unloaded`).
+    _lib: Option<Arc<Library>>,
+
+    /// Why the library did not load, for an [`Engine::unloaded`]; None
+    /// for a loaded one. Such an engine is never ready: every call that
+    /// would cross the FFI is refused before it does (desktop packaging
+    /// spec D28).
+    load_error: Option<String>,
 
     /// True from a successful `engine_init` until `engine_shutdown`.
     /// Every wrapper below except `version_str` / `heartbeat` /
@@ -624,7 +631,8 @@ impl Engine {
             // we store in the struct. The wrapper methods enforce all
             // borrow / lifetime invariants before crossing the FFI.
             let engine = Engine {
-                _lib: lib,
+                _lib: Some(lib),
+                load_error: None,
                 ready: AtomicBool::new(false),
                 start_error: Mutex::new(None),
                 init: std::mem::transmute(init),
@@ -715,8 +723,129 @@ impl Engine {
         }
     }
 
-    /// Returns `engine_version()` as an owned String.
+    /// An engine whose library did not load (missing, quarantined by an
+    /// antivirus, older than this shell): desktop packaging spec D28. The
+    /// app opens with it and says Daal did not start (the
+    /// `engine_unavailable` path every page already knows), instead of a
+    /// `panic!` that, in a Windows GUI program, is a process that silently
+    /// never opens.
+    ///
+    /// It is never ready, so every wrapper refuses before it would cross
+    /// the FFI (`ensure_ready` / `is_ready`); `version_str`, `heartbeat`,
+    /// `init` and `shutdown` check `load_error` themselves. The function
+    /// pointers are placeholders that are never called; the optional
+    /// ones are None.
+    pub fn unloaded(reason: String) -> Arc<Self> {
+        type StubFn = extern "C" fn() -> c_int;
+        /// Never called (see above). Returns "failed" if it ever were.
+        extern "C" fn unloaded_stub() -> c_int {
+            -1
+        }
+        extern "C" fn unloaded_version() -> *const c_char {
+            std::ptr::null()
+        }
+        let stub: StubFn = unloaded_stub;
+        let why = format!("the engine library did not load: {reason}");
+        // SAFETY: each placeholder is a valid, non-null function pointer
+        // of the same size as the field's type. None of them is ever
+        // called: the engine is never ready, and the four calls that do
+        // not ask `ready` check `load_error` first.
+        unsafe {
+            Arc::new(Engine {
+                _lib: None,
+                load_error: Some(reason),
+                ready: AtomicBool::new(false),
+                start_error: Mutex::new(Some(why)),
+                init: std::mem::transmute::<StubFn, _>(stub),
+                shutdown: std::mem::transmute::<StubFn, _>(stub),
+                version: unloaded_version,
+                set_route: std::mem::transmute::<StubFn, _>(stub),
+                clear_route: std::mem::transmute::<StubFn, _>(stub),
+                set_mode: std::mem::transmute::<StubFn, _>(stub),
+                apply_cooldown: std::mem::transmute::<StubFn, _>(stub),
+                probe_udp: std::mem::transmute::<StubFn, _>(stub),
+                probe_dns: std::mem::transmute::<StubFn, _>(stub),
+                probe_tcp443: std::mem::transmute::<StubFn, _>(stub),
+                stats_redacted: std::mem::transmute::<StubFn, _>(stub),
+                export_diagnostics: std::mem::transmute::<StubFn, _>(stub),
+                import_sbp: std::mem::transmute::<StubFn, _>(stub),
+                resolve_trust_prompt: std::mem::transmute::<StubFn, _>(stub),
+                fountain_feed_frame: std::mem::transmute::<StubFn, _>(stub),
+                subscription_add: std::mem::transmute::<StubFn, _>(stub),
+                subscription_refresh: std::mem::transmute::<StubFn, _>(stub),
+                subscription_remove: std::mem::transmute::<StubFn, _>(stub),
+                route_delete: std::mem::transmute::<StubFn, _>(stub),
+                publisher_delete: std::mem::transmute::<StubFn, _>(stub),
+                subscription_list: std::mem::transmute::<StubFn, _>(stub),
+                revocation_refresh_all: std::mem::transmute::<StubFn, _>(stub),
+                pointer_rotation_status: std::mem::transmute::<StubFn, _>(stub),
+                diagnostics_explain: std::mem::transmute::<StubFn, _>(stub),
+                set_tunnel_socks: std::mem::transmute::<StubFn, _>(stub),
+                set_tunnel_refresh: std::mem::transmute::<StubFn, _>(stub),
+                scheduler_status: std::mem::transmute::<StubFn, _>(stub),
+                scheduler_tick: std::mem::transmute::<StubFn, _>(stub),
+                set_route_budget: std::mem::transmute::<StubFn, _>(stub),
+                network_changed: std::mem::transmute::<StubFn, _>(stub),
+                unlock_secrets: std::mem::transmute::<StubFn, _>(stub),
+                set_allow_bulk_capable: std::mem::transmute::<StubFn, _>(stub),
+                route_summary: std::mem::transmute::<StubFn, _>(stub),
+                available_routes: std::mem::transmute::<StubFn, _>(stub),
+                throughput_snapshot: std::mem::transmute::<StubFn, _>(stub),
+                panic_wipe: std::mem::transmute::<StubFn, _>(stub),
+                lifecycle_event: std::mem::transmute::<StubFn, _>(stub),
+                set_rendezvous_priority: std::mem::transmute::<StubFn, _>(stub),
+                set_push_rendezvous_enabled: std::mem::transmute::<StubFn, _>(stub),
+                set_auto_promotion: std::mem::transmute::<StubFn, _>(stub),
+                set_masque_submode_override: std::mem::transmute::<StubFn, _>(stub),
+                set_experimental_families_enabled: std::mem::transmute::<StubFn, _>(stub),
+                bootstrap_install_seeds: std::mem::transmute::<StubFn, _>(stub),
+                bootstrap_refresh: std::mem::transmute::<StubFn, _>(stub),
+                bootstrap_status: std::mem::transmute::<StubFn, _>(stub),
+                redistribute_route: std::mem::transmute::<StubFn, _>(stub),
+                uri_detect: std::mem::transmute::<StubFn, _>(stub),
+                uri_import: std::mem::transmute::<StubFn, _>(stub),
+                wasm_kill_switch_pubkey: std::mem::transmute::<StubFn, _>(stub),
+                loaded_wasm_modules: std::mem::transmute::<StubFn, _>(stub),
+                share_begin: std::mem::transmute::<StubFn, _>(stub),
+                share_end: std::mem::transmute::<StubFn, _>(stub),
+                share_pull: std::mem::transmute::<StubFn, _>(stub),
+                share_pull_url: std::mem::transmute::<StubFn, _>(stub),
+                fountain_next_frame: std::mem::transmute::<StubFn, _>(stub),
+                set_tun_fd: std::mem::transmute::<StubFn, _>(stub),
+                clear_tun_fd: std::mem::transmute::<StubFn, _>(stub),
+                register_protect_callback: std::mem::transmute::<StubFn, _>(stub),
+                route_precheck: None,
+                connect_auto: None,
+                network_facts: None,
+                field_probe_start: None,
+                field_probe_status: None,
+                field_probe_cancel: None,
+                set_link_resolvers: None,
+                field_probe_seal: None,
+                field_probe_discard: None,
+                relaypack_refresh: None,
+                survey_routes: None,
+                standby_key: None,
+                set_auto_scope: None,
+                fieldtest_status: None,
+                fieldtest_event: None,
+                fieldtest_report: None,
+                set_proxy_mode: None,
+            })
+        }
+    }
+
+    /// Why the library did not load, for an [`Engine::unloaded`].
+    pub fn load_error(&self) -> Option<&str> {
+        self.load_error.as_deref()
+    }
+
+    /// Returns `engine_version()` as an owned String ("" when the
+    /// library did not load).
     pub fn version_str(&self) -> String {
+        if self.load_error.is_some() {
+            return String::new();
+        }
         let p = (self.version)();
         if p.is_null() {
             return String::new();
@@ -732,12 +861,19 @@ impl Engine {
     /// and reports only whether the call came back. A `true` here says
     /// the library answered, NOT that traffic is flowing.
     pub fn heartbeat(&self) -> bool {
+        if self.load_error.is_some() {
+            return false;
+        }
         let p = (self.version)();
         !p.is_null()
     }
 
     /// `engine_init`.
     pub fn init(&self, state_dir: &Path, log_level: &str) -> Result<()> {
+        if let Some(why) = &self.load_error {
+            // Stays not ready; `unavailable_reason` keeps saying why.
+            return Err(DesktopError::EngineLoad(why.clone()));
+        }
         let dir_c = path_to_cstring(state_dir)?;
         let lvl_c = CString::new(log_level)
             .map_err(|_| DesktopError::EngineSymbol("log_level contained NUL".into()))?;
@@ -841,6 +977,9 @@ impl Engine {
         // is gone (or going), and a call that slipped in behind this
         // one would find none.
         self.ready.store(false, Ordering::SeqCst);
+        if self.load_error.is_some() {
+            return Ok(());
+        }
         let rc = (self.shutdown)();
         if rc != 0 {
             return Err(DesktopError::EngineReturn(rc as i32));
@@ -2928,5 +3067,42 @@ mod call_once_tests {
         assert_eq!(calls.get(), 1);
         assert!(matches!(call_once(16, |_, _| -1), Err(DesktopError::EngineReturn(-1))));
         assert!(matches!(call_once(16, |_, _| 16), Err(DesktopError::EngineTooLarge(16))));
+    }
+}
+
+#[cfg(test)]
+mod unloaded_tests {
+    use super::*;
+
+    /// D28: an engine whose library did not load answers every call with
+    /// "unavailable" and never crosses the FFI (a call that did would
+    /// run a placeholder; the gate makes sure none does).
+    #[test]
+    fn an_unloaded_engine_refuses_everything_and_says_why() {
+        let e = Engine::unloaded("no such file".into());
+        assert!(!e.is_ready());
+        assert_eq!(e.load_error(), Some("no such file"));
+        assert_eq!(e.version_str(), "");
+        assert!(!e.heartbeat());
+        let why = e.unavailable_reason().unwrap();
+        assert!(why.contains("did not load") && why.contains("no such file"), "{why}");
+        assert!(matches!(e.init(Path::new("/nonexistent/daal"), "info"), Err(DesktopError::EngineLoad(_))));
+        assert!(!e.is_ready(), "init never makes it ready");
+        assert!(e.shutdown().is_ok());
+        for r in [
+            e.export_diagnostics().map(|_| ()),
+            e.stats_redacted().map(|_| ()),
+            e.available_routes().map(|_| ()),
+            e.set_route("r"),
+            e.clear_route(),
+            e.set_proxy_mode("{}").map(|_| ()),
+            e.connect_auto().map(|_| ()),
+            e.import_sbp(Path::new("/x.sbp")).map(|_| ()),
+        ] {
+            assert!(matches!(r, Err(DesktopError::EngineUnavailable(_))), "{r:?}");
+        }
+        assert_eq!(e.probe_udp(10), -1);
+        e.set_allow_bulk_capable(true);
+        assert!(!e.has_connect_auto());
     }
 }

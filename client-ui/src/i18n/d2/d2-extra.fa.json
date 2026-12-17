@@ -2225,5 +2225,6 @@
   "pub.servers.reminder": "{n} سرور روی این گوشی نیست",
   "pub.servers.reminder_one": "یک سرور روی این گوشی نیست",
   "pub.servers.reminder_desktop": "{n} سرور روی این کامپیوتر نیست",
-  "pub.servers.reminder_one_desktop": "یک سرور روی این کامپیوتر نیست"
+  "pub.servers.reminder_one_desktop": "یک سرور روی این کامپیوتر نیست",
+  "settings.autostart": "اجرا با روشن شدن کامپیوتر"
 }

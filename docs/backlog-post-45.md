@@ -842,6 +842,15 @@ These are what a censored device falls back to. All five re-verified true.
   (that is how the rig runs naive). Packaging a per-OS sidecar is still
   this item.
 
+- [ ] **D5. A desktop publisher living in the tray misses the notes
+  pass.** Since desktop packaging M1 (`specs/desktop-packaging-v1.md`
+  M1.7) Close hides the window and Daal can run for days with no page in
+  front. The publisher notes pass
+  (`client-ui/src/publisher/addons/wizardAddons.ts`) still runs only
+  while the page is in front, so a tray-living desktop publisher gets it
+  only when the window is opened. Known gap, no change in v1; the fix is
+  a shell-side tick like the 60 s scheduler thread, if the owner wants it.
+
 ---
 
 ## 7b. iOS — the roadmap was carrying an assumption (new 2026-08-18)

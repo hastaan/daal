@@ -827,3 +827,66 @@ fn an_unreadable_marker_is_removed_not_trusted() {
     assert!(!marker::exists(&r.paths.state_dir));
     assert!(r.d.lock().unwrap().sets == 0);
 }
+
+// ---- desktop packaging M1.3: the login race ---------------------------
+
+/// The lock as `--restore-proxy` holds it: a bare flock on the file.
+fn hold_lock(state_dir: &std::path::Path) -> std::fs::File {
+    std::fs::create_dir_all(state_dir).unwrap();
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state_dir.join(LOCK_FILE))
+        .unwrap();
+    f.try_lock().unwrap();
+    f
+}
+
+#[test]
+fn owner_new_waits_for_a_lock_released_after_300ms() {
+    let r = rig();
+    let held = hold_lock(&r.paths.state_dir);
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    let start = std::time::Instant::now();
+    let o = Owner::new_waiting(
+        r.paths.clone(),
+        Box::new(FakeFactory { d: Some(r.d.clone()) }),
+        START_LOCK_WAIT,
+    );
+    t.join().unwrap();
+    assert!(o.is_owner(), "the start waited for the restore to let go");
+    let took = start.elapsed();
+    assert!(took >= std::time::Duration::from_millis(250), "{took:?}");
+    assert!(took < START_LOCK_WAIT, "{took:?}");
+}
+
+#[test]
+fn a_non_owner_takes_the_lock_once_it_is_free_and_then_sets_the_proxy() {
+    let r = rig();
+    let held = hold_lock(&r.paths.state_dir);
+    let o = r.owner();
+    assert!(!o.is_owner());
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::NotSet, "still held: nothing written");
+    drop(held);
+    // The next carrying tick takes the lock and sets the proxy (a
+    // `sh` spawned by another test may hold a copy for a moment).
+    o.set_intent_on(L);
+    for _ in 0..100 {
+        o.tick(EngineView::Carrying);
+        if o.status().system == System::Set {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        o.set_intent_on(L);
+    }
+    assert!(o.is_owner());
+    assert_eq!(o.status().system, System::Set);
+    o.set_intent_off();
+    assert_eq!(o.status().system, System::Off);
+}

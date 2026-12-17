@@ -126,3 +126,17 @@ export function useEngineStartProblem(): [StartProblem | null, (e: unknown) => v
     }, []);
     return [engineStartProblem(status, rejection), report];
 }
+
+/** Is this engine version one the page cannot work with? Keep the prefix
+ *  in lockstep with REQUIRED_VERSION_PREFIX in
+ *  client-shell/tauri/daal-desktop-core/src/engine.rs and the
+ *  engine_version pin in core/abi/abi.go.
+ *
+ *  An empty version is not a mismatch: it is what a shell whose engine
+ *  library did not load at all answers (desktop packaging spec D28), and
+ *  the start-problem notice (`engineStartProblem`) says that, with the
+ *  reason under Details, instead of the version blocker. */
+export function isVersionMismatch(engineVersion: string): boolean {
+    if (engineVersion === '') return false;
+    return !engineVersion.startsWith('daal-core 0.9');
+}

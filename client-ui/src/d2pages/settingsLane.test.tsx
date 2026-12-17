@@ -162,6 +162,36 @@ describe('Settings main (C5.1)', () => {
         expect(s).not.toContain('PIN screen');
     });
 
+    it('start at login: no row where the shell has none', async () => {
+        engine({ autostartStatus: async () => ({ available: false, enabled: false, blockedByOs: false }) });
+        const m = await rig.mount(<SettingsPage {...settingsProps} />);
+        await rig.settle();
+        expect(btn(m.container, 'autostart-toggle')).toBeFalsy();
+        expect(text(m.container)).not.toContain(t('settings.autostart'));
+    });
+
+    it('start at login: the switch shows the entry and turns it off and on (M1.4)', async () => {
+        const calls: boolean[] = [];
+        let on = true;
+        engine({
+            autostartStatus: async () => ({ available: true, enabled: on, blockedByOs: false }),
+            autostartSet: async (v: unknown) => {
+                calls.push(v as boolean);
+                on = v as boolean;
+                return { available: true, enabled: on, blockedByOs: false };
+            },
+        });
+        const m = await rig.mount(<SettingsPage {...settingsProps} />);
+        await rig.settle();
+        expect(text(m.container)).toContain(t('settings.autostart'));
+        const sw = () => btn(m.container, 'autostart-toggle')!;
+        expect(sw().getAttribute('aria-checked')).toBe('true');
+        await rig.click(sw());
+        await rig.settle();
+        expect(calls).toEqual([false]);
+        expect(sw().getAttribute('aria-checked')).toBe('false');
+    });
+
     it('no engine words while developer tools are off, on any Settings page', async () => {
         const m = await rig.mount(<SettingsPage {...settingsProps} />);
         await rig.click(btn(m.container, 'advanced-row'));

@@ -2225,5 +2225,6 @@
   "pub.servers.reminder": "{n} servers not on this phone",
   "pub.servers.reminder_one": "1 server not on this phone",
   "pub.servers.reminder_desktop": "{n} servers not on this computer",
-  "pub.servers.reminder_one_desktop": "1 server not on this computer"
+  "pub.servers.reminder_one_desktop": "1 server not on this computer",
+  "settings.autostart": "Start with the computer"
 }

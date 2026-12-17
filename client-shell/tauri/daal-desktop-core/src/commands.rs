@@ -402,15 +402,33 @@ fn desktop_proxy_block(o: &crate::sysproxy::OwnerStatus) -> serde_json::Value {
 /// the engine does and let the owner set, hold or restore.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn start_proxy_watcher(state: &AppState) {
+    start_proxy_watcher_observed(state, |_| {});
+}
+
+/// [`start_proxy_watcher`], with each tick's view handed to `observe`
+/// (the tray, desktop packaging spec M1.2).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn start_proxy_watcher_observed(
+    state: &AppState,
+    observe: impl Fn(crate::sysproxy::EngineView) + Send + 'static,
+) {
     let engine = state.engine.clone();
-    crate::sysproxy::spawn_watcher(state.sysproxy.clone(), move || {
-        engine
-            .export_diagnostics()
-            .ok()
-            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
-            .map(|v| crate::sysproxy::engine_view(&v))
-            .unwrap_or(crate::sysproxy::EngineView::Idle)
-    });
+    crate::sysproxy::spawn_watcher_observed(
+        state.sysproxy.clone(),
+        move || engine_view_now(&engine),
+        observe,
+    );
+}
+
+/// What the engine does now, from its diagnostics; Idle when unreadable.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn engine_view_now(engine: &crate::engine::Engine) -> crate::sysproxy::EngineView {
+    engine
+        .export_diagnostics()
+        .ok()
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+        .map(|v| crate::sysproxy::engine_view(&v))
+        .unwrap_or(crate::sysproxy::EngineView::Idle)
 }
 
 /// The panic wipe's first step on desktop (§3.4): the system proxy put

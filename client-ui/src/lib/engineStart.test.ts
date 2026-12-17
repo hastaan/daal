@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
     engineStartProblem,
     isEngineUnavailable,
+    isVersionMismatch,
     parseEngineStatus,
     publisherBootFailureKey,
     tapAllowedWithStartProblem,
@@ -82,5 +83,22 @@ describe('the words', () => {
             expect(f[k], k).not.toBe(e[k]);
             expect(e[k], k).not.toMatch(/engine|database|store|sqlite|state/i);
         }
+    });
+});
+
+describe('isVersionMismatch (D28)', () => {
+    it('an engine that did not load is a start problem, not a version blocker', () => {
+        expect(isVersionMismatch('')).toBe(false);
+        // ...and engine_status then says why.
+        const p = engineStartProblem(
+            parseEngineStatus({ engine_ready: false, engine_error: 'the engine library did not load: no such file' }),
+        );
+        expect(p?.detail).toContain('did not load');
+    });
+
+    it('a loaded engine of another line is a mismatch', () => {
+        expect(isVersionMismatch('daal-core 0.9.4')).toBe(false);
+        expect(isVersionMismatch('daal-core 0.8.1')).toBe(true);
+        expect(isVersionMismatch('something else')).toBe(true);
     });
 });

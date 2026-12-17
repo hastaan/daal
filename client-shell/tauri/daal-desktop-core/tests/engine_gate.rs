@@ -19,11 +19,12 @@ use daal_desktop_core::DesktopError;
 
 /// Wrappers that may cross the FFI without a Core: they are how a Core
 /// comes to exist, or they only ask the library for its version.
-const NO_CORE_NEEDED: &[&str] = &["load", "init", "shutdown", "version_str", "heartbeat"];
+/// `unloaded` (D28) builds an engine with no library; it calls nothing.
+const NO_CORE_NEEDED: &[&str] = &["load", "unloaded", "init", "shutdown", "version_str", "heartbeat"];
 
 /// Methods of `impl Engine` that make no engine call at all.
 const NOT_A_CALL: &[&str] =
-    &["is_ready", "unavailable_reason", "ensure_ready", "failed", "call_buf", "has_connect_auto", "has_network_facts"];
+    &["is_ready", "unavailable_reason", "load_error", "ensure_ready", "failed", "call_buf", "has_connect_auto", "has_network_facts"];
 
 #[test]
 fn every_core_call_is_gated() {

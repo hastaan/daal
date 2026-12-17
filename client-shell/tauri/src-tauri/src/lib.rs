@@ -26,6 +26,12 @@ mod custody;
 mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
+// Desktop packaging spec M1: one instance, Close hides, the tray, start
+// at login, the reconnect wish, the control channel.
+#[cfg(desktop)]
+mod shell;
+#[cfg(desktop)]
+mod tray;
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -657,6 +663,13 @@ fn resolve_trust_prompt(
 #[tauri::command]
 async fn connect(app: tauri::AppHandle, route_id: String) -> Result<(), String> {
     cmdlog::result("connect", async move {
+    // Desktop: the person's connect is the wish to be connected, this
+    // way, at the next start too (desktop packaging spec D13, D14).
+    #[cfg(desktop)]
+    shell::person_connect(
+        &app.state::<AppState>().state_dir,
+        daal_desktop_core::connect_wish::Way::Route { route_id: route_id.clone() },
+    );
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         cmd::connect(&state, ConnectRequest { route_id }).map_err(|e| e.to_string())
@@ -684,6 +697,11 @@ async fn connect(app: tauri::AppHandle, route_id: String) -> Result<(), String> 
 #[tauri::command]
 async fn connect_auto(app: tauri::AppHandle) -> Result<String, String> {
     cmdlog::result("connect_auto", async move {
+    // Desktop (D13): recorded as automatic. A "Connect with this file"
+    // (set_auto_scope, then this) is recorded as automatic too, so the
+    // replay at the next start tries every route, not only that file's.
+    #[cfg(desktop)]
+    shell::person_connect(&app.state::<AppState>().state_dir, daal_desktop_core::connect_wish::Way::Auto);
     tauri::async_runtime::spawn_blocking(move || connect_auto_blocking(&app))
         .await
         .map_err(|e| format!("connect_auto: {e}"))?
@@ -724,10 +742,51 @@ fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
 async fn disconnect(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        // A person's disconnect: not connected at the next start (D13).
+        shell::person_disconnect(&state.state_dir);
         cmdlog::logged("disconnect", || cmd::disconnect(&state).map_err(|e| e.to_string()))
     })
     .await
     .map_err(|e| format!("disconnect: {e}"))?
+}
+
+/// The page's language, for the tray and the first-close line (desktop
+/// packaging spec D15). Mobile: nothing to do.
+#[tauri::command]
+fn set_shell_locale(app: tauri::AppHandle, locale: String) {
+    #[cfg(desktop)]
+    shell::set_locale(&app, &locale);
+    #[cfg(mobile)]
+    let _ = (app, locale);
+}
+
+/// Start at login (M1.4): `{available, enabled, blocked_by_os}`.
+#[tauri::command]
+fn autostart_status() -> serde_json::Value {
+    #[cfg(desktop)]
+    {
+        serde_json::to_value(shell::autostart_status()).unwrap_or(serde_json::Value::Null)
+    }
+    #[cfg(mobile)]
+    {
+        serde_json::json!({ "available": false, "enabled": false, "blocked_by_os": false })
+    }
+}
+
+/// The Settings switch for start at login.
+#[tauri::command]
+fn autostart_set(on: bool) -> Result<serde_json::Value, String> {
+    cmdlog::logged("autostart_set", || {
+    #[cfg(desktop)]
+    {
+        shell::autostart_set(on).map(|s| serde_json::to_value(s).unwrap_or(serde_json::Value::Null))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = on;
+        Err("not available here".to_string())
+    }
+    })
 }
 
 /// Desktop proxy mode: `{mode, capable, listen, system, backend, code?}`
@@ -852,6 +911,10 @@ fn stop_vpn_for_wipe(app: &tauri::AppHandle) {
     // a later start restore it lives in the state directory.
     #[cfg(desktop)]
     cmd::sysproxy_for_wipe(&app.state::<AppState>());
+    // Desktop: the start-at-login entry and the launchers Daal wrote go
+    // too (desktop packaging spec D12 b, D22).
+    #[cfg(desktop)]
+    shell::wipe_entries();
     if let Err(e) = app.platform().stay_on_forget() {
         log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
     }
@@ -934,6 +997,10 @@ fn restart_after_wipe(state_dir: &Path, wizard: Option<&wcmd::WizardCtx>) {
     if let Some(o) = daal_desktop_core::sysproxy::installed() {
         o.after_wipe();
     }
+    // Nothing is seeded again: no login entry, no launcher (owner:
+    // off after a panic wipe).
+    #[cfg(desktop)]
+    shell::after_wipe(state_dir);
     let r = ensure_engine();
     let code = daal_desktop_core::engine_boot::boot_code(&r);
     log::info!("panic_wipe: fresh engine after the wipe rc={code}");
@@ -951,6 +1018,13 @@ fn finish_interrupted_wipe(state_dir: &Path) {
     if at == daal_desktop_core::wipe::AtStart::Finished {
         // As after any wipe: this is still the state home.
         daal_wizard::mark_state_home(state_dir);
+    }
+    // Desktop: a wipe cut off before its shell part, finished as the
+    // whole wipe would have (entries gone, nothing seeded again).
+    #[cfg(desktop)]
+    if at == daal_desktop_core::wipe::AtStart::Finished {
+        shell::wipe_entries();
+        shell::after_wipe(state_dir);
     }
     let _ = WIPE_AT_START.set(at);
 }
@@ -4909,13 +4983,16 @@ pub fn run() {
     // back a setting a crash left pointing at Daal. `--restore-proxy`
     // (the restore-at-login entry, an uninstaller) does only that: no
     // window, no engine.
+    //
+    // Desktop packaging spec D7: `--restore-proxy` first; then the
+    // instance lock, so a second start (or `--quit`) hands its request
+    // to the running Daal and exits here, never making a second owner
+    // of the system proxy or a second engine on the same state; only
+    // then the owner, the panic hook and the engine.
     #[cfg(desktop)]
     {
-        let owner = daal_desktop_core::sysproxy::global(&default_state_dir());
-        if std::env::args().skip(1).any(|a| a == "--restore-proxy") {
-            drop(owner);
-            std::process::exit(0);
-        }
+        shell::claim_instance(&default_state_dir());
+        let _owner = daal_desktop_core::sysproxy::global(&default_state_dir());
         install_proxy_panic_hook();
     }
     // F17 / PA-26: the engine is loaded and started once per process.
@@ -4935,12 +5012,20 @@ pub fn run() {
     // engine (`go build -buildmode=c-shared -tags cshared,nofieldtest
     // ./cmd/libdaalcore` from `core/`; `nofieldtest` is the default of
     // every shipped build, specs/field-test-v1.md §9) into that directory.
+    //
+    // Desktop packaging spec D28: a load failure (no library, one an
+    // antivirus quarantined, one older than this shell) no longer
+    // panics, which in a Windows GUI program is a process that silently
+    // never opens: the app opens with an engine that is not there and
+    // says Daal did not start, the same path as an init failure below.
     let (engine, state_dir) = ensure_engine().unwrap_or_else(|e| {
-        panic!(
+        log::error!(
             "{e}\n\
              the engine library is missing, out of date or corrupt — rebuild it into that path with:\n\
              (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared,nofieldtest -o <path> ./cmd/libdaalcore)"
-        )
+        );
+        let dir = ENGINE.state_dir().unwrap_or_else(default_state_dir);
+        (Engine::unloaded(e), dir)
     });
     // The engine failing to start must not take the app with it. This
     // was `.expect("engine init")`: with a route store the engine could
@@ -4994,6 +5079,12 @@ pub fn run() {
         .manage(RecipientStateMgr(recipient_registry));
     if let Some(ctx) = wizard_ctx {
         builder = builder.manage(WizardStateMgr(ctx));
+    }
+    // Close hides the window (or minimizes it with no tray); it never
+    // ends the app (desktop packaging spec M1.1).
+    #[cfg(desktop)]
+    {
+        builder = builder.on_window_event(shell::on_window_event);
     }
     builder
         .invoke_handler(tauri::generate_handler![
@@ -5202,6 +5293,10 @@ pub fn run() {
             // D-2.1 display-summary surface
             connect_auto,
             proxy_status,
+            // Desktop packaging spec M1.2 / M1.4.
+            set_shell_locale,
+            autostart_status,
+            autostart_set,
             route_summary,
             available_routes,
             throughput_snapshot,
@@ -5249,10 +5344,14 @@ pub fn run() {
             // (§4.3); and on Linux, SIGTERM / SIGINT / SIGHUP (logout,
             // `kill`) end the app through its normal exit, which puts
             // the system proxy back (§3.4).
+            //
+            // Desktop packaging spec M1: the tray, the watcher (which
+            // also redraws the tray), the control channel, the window
+            // (none at a `--hidden` start), the start-at-login entry and
+            // launchers, then the reconnect replay. See shell::setup.
             #[cfg(desktop)]
             {
-                let state: State<AppState> = app.state();
-                cmd::start_proxy_watcher(&state);
+                shell::setup(app.handle());
                 #[cfg(target_os = "linux")]
                 install_exit_signals(app.handle());
             }
@@ -5309,90 +5408,6 @@ pub fn run() {
                 });
             }
 
-            // D-2.1: install a system-tray icon with a context menu
-            // (Connect / Disconnect / Open / Quit). On Linux this is
-            // best-effort — some desktop environments don't expose a
-            // tray; failure is silently ignored.
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            {
-                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-
-                let app_handle = app.handle().clone();
-                let connect_item =
-                    MenuItem::with_id(&app_handle, "tray.connect", "Connect", true, None::<&str>)?;
-                let disconnect_item = MenuItem::with_id(
-                    &app_handle,
-                    "tray.disconnect",
-                    "Disconnect",
-                    true,
-                    None::<&str>,
-                )?;
-                let open_item =
-                    MenuItem::with_id(&app_handle, "tray.open", "Open Daal", true, None::<&str>)?;
-                let quit_item =
-                    MenuItem::with_id(&app_handle, "tray.quit", "Quit Daal", true, None::<&str>)?;
-                let separator = PredefinedMenuItem::separator(&app_handle)?;
-                let menu = Menu::with_items(
-                    &app_handle,
-                    &[
-                        &connect_item,
-                        &disconnect_item,
-                        &separator,
-                        &open_item,
-                        &quit_item,
-                    ],
-                )?;
-
-                let _ = TrayIconBuilder::new()
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
-                        tauri::image::Image::new_owned(vec![0u8; 16 * 16 * 4], 16, 16)
-                    }))
-                    .on_menu_event(move |handle, event| {
-                        match event.id.as_ref() {
-                            "tray.connect" => { /* picks default route via UI */ }
-                            "tray.disconnect" => {
-                                // Off the GTK/Win32 thread, like the
-                                // `disconnect` command: on desktop it
-                                // puts the system proxy back first
-                                // (gsettings calls with timeouts).
-                                let handle = handle.clone();
-                                tauri::async_runtime::spawn_blocking(move || {
-                                    let state: State<AppState> = handle.state();
-                                    let _ = cmd::disconnect(&state);
-                                });
-                            }
-                            "tray.open" => {
-                                if let Some(w) = handle.get_webview_window("main") {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
-                                }
-                            }
-                            "tray.quit" => {
-                                handle.exit(0);
-                            }
-                            _ => {}
-                        }
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            let app = tray.app_handle();
-                            if let Some(w) = app.get_webview_window("main") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
-                            }
-                        }
-                    })
-                    .build(app);
-            }
-
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -5433,7 +5448,7 @@ pub fn run() {
 
 /// Quit on desktop: the disconnect path (system proxy back first), once.
 #[cfg(desktop)]
-fn disconnect_for_exit(app: &AppHandle) {
+pub(crate) fn disconnect_for_exit(app: &AppHandle) {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
         if let Some(state) = app.try_state::<AppState>() {

@@ -180,6 +180,63 @@ pub fn work_in_flight() -> usize {
     WORK.load(Ordering::SeqCst)
 }
 
+// ---- desktop: Close hides, Quit quits (desktop packaging spec M1.1) ----
+
+/// What the window's Close button does on the desktop (D9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Hide the window; Daal stays in the tray.
+    Hide,
+    /// Hide, and say once that Daal is still running (D17).
+    HideWithHint,
+    /// No tray to come back from: minimize instead, so the window is
+    /// never stranded (vanilla GNOME without the AppIndicator extension).
+    Minimize,
+}
+
+/// Close on the desktop. `tray_host`: a tray icon is there to come back
+/// from (Windows always; Linux when the tray was built and a
+/// StatusNotifier host owns its bus name at this moment). `hint_shown`:
+/// the first-close line was already shown once.
+pub fn close_action(tray_host: bool, hint_shown: bool) -> CloseAction {
+    match (tray_host, hint_shown) {
+        (false, _) => CloseAction::Minimize,
+        (true, false) => CloseAction::HideWithHint,
+        (true, true) => CloseAction::Hide,
+    }
+}
+
+/// What a `--hidden` start (start at login) does with the window when
+/// there is no tray (D9, D10): without a tray it is created and
+/// minimized, so the app can be found in the taskbar or dash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HiddenStart {
+    /// No window at all until Open (D10: the webview is not created).
+    NoWindow,
+    /// Create it but keep it hidden: a wipe's webview half is still
+    /// pending and only the page can finish it (M1.6).
+    CreateHidden,
+    /// Create it minimized: no tray to come back from.
+    CreateMinimized,
+}
+
+pub fn hidden_start(tray_host: bool, webview_wipe_pending: bool) -> HiddenStart {
+    if !tray_host {
+        HiddenStart::CreateMinimized
+    } else if webview_wipe_pending {
+        HiddenStart::CreateHidden
+    } else {
+        HiddenStart::NoWindow
+    }
+}
+
+/// May a Quit (tray, `daal quit`, the installer's `--quit`) end the app
+/// now? Not while publisher work runs: a quit during a relay build
+/// strands a paid server, exactly as a killed wizard does (M1.1).
+pub fn quit_allowed(work_in_flight: usize) -> bool {
+    work_in_flight == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +441,52 @@ mod tests {
         let cell = OnceLock::new();
         let _ = cell.set("x");
         assert_eq!(wait_for(&cell, Duration::from_millis(0), Duration::from_millis(10)), Some("x"));
+    }
+
+    #[test]
+    fn close_hides_to_a_tray_and_minimizes_without_one() {
+        let table = [
+            (true, false, CloseAction::HideWithHint),
+            (true, true, CloseAction::Hide),
+            (false, false, CloseAction::Minimize),
+            (false, true, CloseAction::Minimize),
+        ];
+        for (tray, shown, want) in table {
+            assert_eq!(close_action(tray, shown), want, "tray={tray} hint_shown={shown}");
+        }
+    }
+
+    #[test]
+    fn no_close_path_destroys_the_window() {
+        // Every Close outcome keeps `main` (hidden or minimized): a
+        // destroyed webview would lose the wizard's and the page's state,
+        // and Tauri would then ask to exit because no window is left.
+        for tray in [true, false] {
+            for shown in [true, false] {
+                let a = close_action(tray, shown);
+                assert!(matches!(a, CloseAction::Hide | CloseAction::HideWithHint | CloseAction::Minimize));
+            }
+        }
+        // And with windows hidden, an exit request with no code is still
+        // an exit only off Android, as before (keep_running unchanged).
+        assert!(!keep_running(false, None));
+    }
+
+    #[test]
+    fn a_hidden_start_makes_no_window_unless_it_must() {
+        assert_eq!(hidden_start(true, false), HiddenStart::NoWindow);
+        assert_eq!(hidden_start(true, true), HiddenStart::CreateHidden);
+        assert_eq!(hidden_start(false, false), HiddenStart::CreateMinimized);
+        assert_eq!(hidden_start(false, true), HiddenStart::CreateMinimized);
+    }
+
+    #[test]
+    fn quit_blocked_while_work_in_flight() {
+        let c = AtomicUsize::new(0);
+        assert!(quit_allowed(c.load(Ordering::SeqCst)));
+        let g = enter(&c);
+        assert!(!quit_allowed(c.load(Ordering::SeqCst)));
+        drop(g);
+        assert!(quit_allowed(c.load(Ordering::SeqCst)));
     }
 }

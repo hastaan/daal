@@ -54,10 +54,4 @@ export const Prefs = {
     setTheme(v: 'system' | 'light' | 'dark'): void {
         localStorage.setItem(NS + 'theme', v);
     },
-    closeToTrayExplained(): boolean {
-        return localStorage.getItem(NS + 'tray.first_close_explained') === '1';
-    },
-    setCloseToTrayExplained(v: boolean): void {
-        localStorage.setItem(NS + 'tray.first_close_explained', v ? '1' : '0');
-    },
 };
