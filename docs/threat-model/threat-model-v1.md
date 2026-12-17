@@ -44,11 +44,12 @@ paper, in the page the person reads, or in the consent text.
    relay" is shown on the person's phone ("From {name}") and is stored
    there. Proposed rule: a name that names no person, place or family.
    Agree?
-5. **Check words and plain phone calls.** The app says "Check these words
-   with them, by phone or in person." Decision 2 keeps the build code off
-   plain phone calls. The draft papers say: the check words are written in
-   the same encrypted chat, or read in a voice call inside that messenger,
-   never on a plain call. Agree?
+5. **Check words and plain phone calls.** Decided 2026-12-17 by the
+   owner: yes. The check words are written in the same encrypted chat, or
+   read in a voice call inside that messenger, never on a plain phone call
+   (decision 2). The app says so: "Check these words with them in the same
+   chat app, by message or call." The family recipe and the pilot papers
+   say the same.
 6. **Always-on VPN.** Android has a setting "Block connections without
    VPN". The papers do not tell the person to turn it on: if Daal cannot
    connect, the phone then has no internet at all. Without it, traffic
@@ -391,7 +392,7 @@ cannot open it (`specs/sbpx-envelope-v1.md`). The first file from a
 publisher brings up "Is this file from {name}?" with check words made
 from the publisher's key (`specs/fingerprint-rendering-v1.md`). Later
 files and updates must carry the same key, or the app refuses them:
-"It does not match the sender this phone trusts. Call them to check." A file that
+"It does not match the sender this phone trusts. Ask them in your chat." A file that
 was changed so that it leads somewhere else is refused
 (`add.err.reason.endpoint_mismatch`).
 
@@ -406,8 +407,9 @@ is not checked by anything: if someone swaps the address on its way out,
 the publisher makes a file for the wrong phone. The channel of decision 2
 is the only guard.
 
-**Told to the family.** Compare the words the first time. Never accept a
-file that did not come from the known chat.
+**Told to the family.** Compare the words the first time, in the known
+chat or a voice call inside it, never on a plain phone call. Never accept
+a file that did not come from the known chat.
 
 ### 4.2 The publisher is compromised, or loses the phone
 

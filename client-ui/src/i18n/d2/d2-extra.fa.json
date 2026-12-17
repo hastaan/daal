@@ -100,7 +100,7 @@
   "add.err.reason.bundle_corrupted": "این فایل در بررسی رد شد. بخواهید دوباره بفرستند.",
   "add.err.reason.route_expired": "این فایل منقضی شده. فایل تازه بخواهید.",
   "add.err.reason.publisher_revoked": "فرستنده این فایل را پس گرفته. فایل تازه بخواهید.",
-  "add.err.reason.publisher_key_changed": "با فرستنده‌ای که این گوشی می‌شناسد نمی‌خواند. تلفنی یا حضوری از خودش بپرسید.",
+  "add.err.reason.publisher_key_changed": "با فرستنده‌ای که این گوشی می‌شناسد نمی‌خواند. در پیام‌رسان از خودش بپرسید.",
   "add.err.reason.relaypack_invalid": "این فایل در بررسی رد شد. بخواهید دوباره بفرستند.",
   "add.err.reason.save_failed": "فایل ذخیره نشد. جای خالی را ببینید و دوباره امتحان کنید.",
   "add.err.reason.lookup_failed": "مشکلی پیش آمد. دوباره امتحان کنید.",
