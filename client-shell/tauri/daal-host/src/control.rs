@@ -353,6 +353,29 @@ pub trait Front: Send + Sync + 'static {
     /// A connect a person started here begins (the tray redraws, the
     /// page re-reads). Default: nothing.
     fn connect_started(&self) {}
+    /// This computer's Daal address. The window app: `window` (its page
+    /// shows it); `daal run`: [`address_answer`].
+    fn address(&self) -> Result<serde_json::Value, CmdError> {
+        Err(CmdError::new(code::WINDOW))
+    }
+}
+
+/// The custody-locked code the import pipeline uses too (`daal` exit 6).
+pub const ERR_CUSTODY_LOCKED: &str = "ErrCustodyLocked";
+
+/// `address` for `daal run`: the Daal address, made at the first ask
+/// (as the page's "Send my address" makes it). Its private half is kept
+/// by the device custody, which on a box without a keyring is a session
+/// passphrase nobody can type here: then no address is made or printed
+/// (`ErrCustodyLocked`), because a file sealed to it could never be
+/// opened on this computer.
+pub fn address_answer(ctx: &daal_wizard::commands::WizardCtx) -> Result<serde_json::Value, CmdError> {
+    use daal_wizard::recipient_identity::{self as ri, RecipientIdentityError};
+    match ri::get_or_create(ctx) {
+        Ok(s) => Ok(serde_json::json!({ "address": s.address, "fingerprint": s.fingerprint_hex })),
+        Err(RecipientIdentityError::Locked) => Err(CmdError::new(ERR_CUSTODY_LOCKED)),
+        Err(e) => Err(failed(e)),
+    }
 }
 
 /// The channel's handler over a [`Front`].
@@ -457,6 +480,7 @@ impl<F: Front> Handler for Control<F> {
                 v["mode"] = serde_json::Value::String(f.mode().as_str().into());
                 Ok(v)
             }
+            Cmd::Address => f.address(),
         }
     }
 
@@ -475,6 +499,38 @@ pub fn staging_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wizard_ctx(custody: Arc<dyn daal_wizard::device_custody::DeviceCustody>, dir: &Path) -> daal_wizard::commands::WizardCtx {
+        daal_wizard::commands::WizardCtx {
+            db: Arc::new(daal_wizard::operator_db::OperatorDb::open_in_memory().unwrap()),
+            keystore: Arc::new(daal_wizard::keystore::Keystore::new_in_memory(dir)),
+            staging_dir: dir.join("staging"),
+            journal_dir: dir.join("journal"),
+            cli: Arc::new(daal_wizard::cli_bridge::SubprocessRunner::new(Some(dir.join("no-daal-deploy")))),
+            clock: Arc::new(|| 1_700_000_000),
+            custody,
+        }
+    }
+
+    /// `daal address` (M6): the address once made is the same at every
+    /// ask; with no keyring (a session passphrase nobody can type) none
+    /// is made and the custody-locked code answers.
+    #[test]
+    fn the_address_answer_is_made_once_or_refused_without_a_keyring() {
+        use daal_wizard::device_custody::FileCustody;
+        let d = tempfile::tempdir().unwrap();
+        let ctx = wizard_ctx(Arc::new(FileCustody::static_test(d.path()).unwrap()), d.path());
+        let a = address_answer(&ctx).unwrap();
+        let addr = a["address"].as_str().unwrap().to_string();
+        assert!(addr.starts_with("daal1"), "{addr}");
+        assert_eq!(address_answer(&ctx).unwrap()["address"], addr.as_str());
+
+        let d = tempfile::tempdir().unwrap();
+        let ctx = wizard_ctx(Arc::new(FileCustody::session_passphrase(d.path()).unwrap()), d.path());
+        let e = address_answer(&ctx).unwrap_err();
+        assert_eq!(e.code, ERR_CUSTODY_LOCKED);
+        assert!(ctx.db.get_recipient_identity().unwrap().is_none(), "no address made");
+    }
 
     #[test]
     fn only_a_carried_connect_of_a_proxy_setting_daal_waits_for_the_setting() {

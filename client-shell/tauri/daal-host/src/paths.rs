@@ -73,7 +73,7 @@ pub fn locate_engine_lib(state_dir: &Path, dev_dir: Option<&Path>) -> Option<Pat
 /// `daal-desktop` is started with one of these as its first argument it
 /// runs `daal` beside it instead (D6), so `Daal.AppImage status` works.
 /// A file named like a verb is passed as `./name`.
-pub const CLI_VERBS: [&str; 15] = [
+pub const CLI_VERBS: [&str; 16] = [
     "status",
     "connect",
     "disconnect",
@@ -87,6 +87,7 @@ pub const CLI_VERBS: [&str; 15] = [
     "run",
     "version",
     "restore-proxy",
+    "address",
     "help",
     "--help",
 ];

@@ -1,9 +1,11 @@
 {
   "cli.added": "Added.",
+  "cli.address_no_keyring": "This computer has no keyring, so it cannot have a Daal address.",
   "cli.already_running": "Daal is already running.",
   "cli.busy": "Daal is setting up a relay. Try again when it ends.",
   "cli.engine_off": "Daal's engine did not start.",
   "cli.fp_mismatch": "The sender's words do not match. Not added.",
+  "cli.help.address": "Print this computer's Daal address",
   "cli.help.connect": "Connect (--auto, --route ID, --no-wait, --timeout S)",
   "cli.help.disconnect": "Disconnect",
   "cli.help.import": "Add a Daal file (FILE, or - for stdin; --trust-fingerprint FP)",

@@ -111,6 +111,11 @@ impl Front for Headless {
     fn trust(&self, fp: &str, decision: &str) -> Result<serde_json::Value, CmdError> {
         control::trust_answer(&self.state, fp, decision)
     }
+
+    fn address(&self) -> Result<serde_json::Value, CmdError> {
+        let ctx = self.wizard().map_err(|e| CmdError::with(code::FAILED, cmdlog::scrub(&e.message)))?;
+        control::address_answer(&ctx)
+    }
 }
 
 /// SIGTERM, SIGINT and SIGHUP set [`STOP`]; the main loop does the rest.

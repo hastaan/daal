@@ -131,6 +131,7 @@ pub fn run_verb(link: &mut dyn Link, g: &Global, l: Locale, verb: &Verb) -> Repo
         Verb::Open => open(link, g, l),
         Verb::Quit => quit(link, g, l),
         Verb::Version => version(link, g),
+        Verb::Address => address(link, g, l),
         // Handled in main.
         Verb::Help | Verb::Run { .. } | Verb::RestoreProxy => Report::new(exit::USAGE),
     }
@@ -207,6 +208,31 @@ fn connect(link: &mut dyn Link, g: &Global, l: Locale, way: Option<Way>, wait: b
                 rep.err(i18n::verdict(l, &verdict))
             }
         }
+    }
+}
+
+/// `daal address`: this computer's Daal address, for a publisher to seal
+/// a person's file to. Only a running Daal answers (nothing is started):
+/// `daal run` prints it; the window app shows it on its page.
+fn address(link: &mut dyn Link, g: &Global, l: Locale) -> Report {
+    let r = match link.ask(Cmd::Address, Some(ASK)) {
+        Ok(r) => r,
+        Err(e) => return no_answer(l, g, &e),
+    };
+    if !r.ok {
+        if r.error_code() == Some(daal_host::control::ERR_CUSTODY_LOCKED) {
+            return say(l, g, Report::new(exit::REFUSED), "cli.address_no_keyring", &[]);
+        }
+        return failed(l, g, &r);
+    }
+    let v = result(&r);
+    let Some(a) = v["address"].as_str().filter(|a| a.starts_with("daal1")) else {
+        return say(l, g, Report::new(exit::ERROR), "cli.no_answer", &[]);
+    };
+    if g.json {
+        Report::new(exit::OK).out(serde_json::json!({ "address": a }).to_string())
+    } else {
+        Report::new(exit::OK).out(a.to_string())
     }
 }
 
@@ -621,6 +647,26 @@ mod tests {
 
     fn verdict(kind: i64) -> Value {
         serde_json::json!({ "verdict": { "Kind": kind, "Fingerprint": "ab:cd", "HexEN": "apple banana", "HexFA": "سیب موز", "RouteCount": 2, "Reason": "publisher_revoked" } })
+    }
+
+    /// `daal address` (M6): prints the address alone (a script can pipe
+    /// it), never starts a window, and a box with no keyring is refused.
+    #[test]
+    fn address_prints_the_address_or_says_why_not() {
+        let mut f = Fake::new(vec![ok(serde_json::json!({"address":"daal1qqexample","fingerprint":"ab"}))]);
+        let r = run(&mut f, "address");
+        assert_eq!((r.code, r.out.clone()), (0, vec!["daal1qqexample".to_string()]));
+        assert_eq!(f.asked, vec![Cmd::Address]);
+        let r = run(&mut Fake::new(vec![ok(serde_json::json!({"address":"daal1qqexample"}))]), "--json address");
+        assert_eq!(r.out, vec![r#"{"address":"daal1qqexample"}"#.to_string()]);
+        let r = run(&mut Fake::new(vec![err("ErrCustodyLocked")]), "address");
+        assert_eq!(r.code, 6);
+        assert!(r.err[0].contains("keyring"), "{:?}", r.err);
+        assert_eq!(code_of(vec![err(code::WINDOW)], "address"), 1);
+        let mut f = Fake::new(vec![down()]);
+        assert_eq!(run(&mut f, "address").code, 3);
+        assert!(!f.started, "nothing is started for an address");
+        assert_eq!(code_of(vec![ok(serde_json::json!({"address":"not-an-address"}))], "address"), 1);
     }
 
     #[test]

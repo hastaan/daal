@@ -69,6 +69,11 @@ pub enum Cmd {
     /// `cancel` or `replace` (M2.2).
     Trust { fp: String, decision: String },
     Version,
+    /// This computer's own Daal address (`daal1…`), the public half a
+    /// publisher seals a person's file to. Public data: it is meant to be
+    /// sent. `daal run` answers it (made at the first ask, as the page's
+    /// "Send my address" does); the window app answers `window`.
+    Address,
 }
 
 impl Cmd {
@@ -87,6 +92,7 @@ impl Cmd {
             Cmd::Import { .. } => "import",
             Cmd::Trust { .. } => "trust",
             Cmd::Version => "version",
+            Cmd::Address => "address",
         }
     }
 }
@@ -264,7 +270,7 @@ mod tests {
             Cmd::Connect { way: Some(Way::Route { route_id: "r1".into() }), wait: true }
         );
         assert_eq!(req(r#"{"v":1,"id":5,"cmd":{"connect":{}}}"#).unwrap().cmd, Cmd::Connect { way: None, wait: false });
-        for unit in ["disconnect", "quit", "proxy", "routes", "version"] {
+        for unit in ["disconnect", "quit", "proxy", "routes", "version", "address"] {
             let r = req(&format!(r#"{{"v":1,"id":6,"cmd":"{unit}"}}"#)).unwrap();
             assert_eq!(r.cmd.name(), unit);
         }

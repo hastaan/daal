@@ -18,7 +18,7 @@ mod run;
 use args::Verb;
 use i18n::{t, Locale};
 
-const HELP: [(&str, &str); 14] = [
+const HELP: [(&str, &str); 15] = [
     ("status [--check]", "cli.help.status"),
     ("connect [auto|ROUTE]", "cli.help.connect"),
     ("disconnect", "cli.help.disconnect"),
@@ -31,6 +31,7 @@ const HELP: [(&str, &str); 14] = [
     ("quit", "cli.help.quit"),
     ("run", "cli.help.run"),
     ("version", "cli.help.version"),
+    ("address", "cli.help.address"),
     ("restore-proxy", "cli.help.restore_proxy"),
     ("help", "cli.help.usage"),
 ];
@@ -96,7 +97,7 @@ mod tests {
     fn help_is_one_short_line_per_verb() {
         for l in [Locale::En, Locale::Fa] {
             let h = help(l);
-            assert_eq!(h.len(), 2 + 13 + 2);
+            assert_eq!(h.len(), 2 + 14 + 2);
             for line in &h {
                 assert!(line.chars().count() <= 100, "{line}");
             }

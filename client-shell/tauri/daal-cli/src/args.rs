@@ -38,6 +38,7 @@ pub enum Verb {
     Run { system_proxy: bool, connect: Option<bool> },
     Version,
     RestoreProxy,
+    Address,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +194,7 @@ fn verb(words: &[String]) -> Result<Verb, Usage> {
             Ok(Verb::Run { system_proxy, connect })
         }
         "version" | "--version" => none(rest, Verb::Version, first),
+        "address" => none(rest, Verb::Address, first),
         "restore-proxy" | "--restore-proxy" => none(rest, Verb::RestoreProxy, first),
         _ => Err(Usage(format!("unknown command {first}"))),
     }
@@ -256,6 +258,7 @@ mod tests {
             ("version", Verb::Version),
             ("restore-proxy", Verb::RestoreProxy),
             ("--restore-proxy", Verb::RestoreProxy),
+            ("address", Verb::Address),
         ];
         for (line, want) in table {
             assert_eq!(v(line), want, "{line:?}");
@@ -288,6 +291,7 @@ mod tests {
             "quit now",
             "--lang de status",
             "run --daemon",
+            "address --new",
         ] {
             assert!(p(line).is_err(), "{line:?}");
         }
