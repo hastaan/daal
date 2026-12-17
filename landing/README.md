@@ -1,101 +1,166 @@
 # landing/
 
-Standalone Vite + React build for the project's GitHub Pages site,
-`https://<owner>.github.io/<name>/`. The repository comes from one setting,
-`tools/release/repo.sh` (`DAAL_RELEASE_REPO`, else `ReleaseRepo` in
-`publisher/deploy/cloudinit/artifacts.go`).
+The project's GitHub Pages site, `https://<owner>.github.io/<name>/`: what
+Daal is, guides in Persian and English, and the downloads. The repository
+comes from one setting, `tools/release/repo.sh` (`DAAL_RELEASE_REPO`, else
+`ReleaseRepo` in `publisher/deploy/cloudinit/artifacts.go`). The plan the
+site was built from is `PLAN.md`.
 
-## Why a separate project (not part of `client-ui/`)?
+## How it is made
 
-`client-ui/` is the in-app shell that ships inside the Tauri / Android / iOS
-binary. It assumes Tauri's IPC bridge, the connection state machine, and the
-i18n harness. The landing/download page needs **none** of that — it's a static
-brochure with download links.
+Pages are React components, but React runs **only at build time**: each
+page is rendered to finished HTML, one `index.html` per address, with a
+static `<html lang dir>`, its own title and description. **The site ships
+no JavaScript.** Folds are `<details>`. It reads the same with JavaScript
+off, makes no request outside its own files (a Content-Security-Policy
+in every page refuses anything else), and has no analytics.
 
-Mixing them would force every visitor of the landing page to pull the
-full in-app bundle (~344 KB + Tauri stubs). Splitting keeps the landing page
-under 80 KB gzipped while sharing the same design tokens and brand assets via
-the `@branding` alias (`../client-shared/branding/`).
+Every page exists in Persian and English with the same slug:
+
+| Page | Address |
+|---|---|
+| Home | `/daal/fa/`, `/daal/en/`; `/daal/` is a copy of the Persian home |
+| I'm in Iran | `/daal/fa/iran/` |
+| I'm helping from abroad | `/daal/fa/abroad/` |
+| Install on Android / Windows / Linux | `/daal/fa/install/android/` … |
+| Check a download (SHA-256) | `/daal/fa/verify/` |
+| The `daal` command on Linux | `/daal/fa/linux-cli/` |
+| Not found | `/daal/404.html` (both languages, absolute links) |
+
+Persian is the default and first-class: right to left, Vazirmatn
+self-hosted from `client-ui/src/assets/fonts/vazirmatn/` (declared only in
+the Persian stylesheet, so English pages never fetch it; its licence,
+`OFL.txt`, is copied next to it). Persian follows
+`docs/style/farsi.md`; all text follows `docs/style/screen-text.md`.
+
+The guides quote the app's own labels **by key** from the overlay the app
+loads (`client-ui/src/i18n/{en,fa}.json`, then `d2/desktop`,
+`d2/onboarding`, `d2/d2-extra`; see `src/labels.ts`). A renamed label
+fails the build; an empty Persian value fails it too. Desktop labels that
+exist only on the unmerged `feat/desktop-packaging` branch are in
+`src/labels-pending.json` until it merges.
 
 ## Layout
 
 ```
 landing/
-  index.html              # entry; <title>, OG tags, favicon links
-  public/                 # static files (favicon.svg)
+  PLAN.md                 # the site plan (owner decisions of 2026-12-17)
+  build.mjs               # the build: SSR-builds src/render.tsx, writes the pages, checks them
+  check-downloads.mjs     # the PUB-DL rules for the catalog; deploy-landing.sh runs it
+  check-text.mjs          # text rules (Persian, claims, personal data, fa/en parity, built pages)
+  check-size.mjs          # weight budgets on the built site
+  fixtures/catalog.preview.json   # made-up catalog for the preview, "fixture": true
+  public/                 # favicons, copied as they are
   src/
-    main.tsx              # createRoot
-    App.tsx               # one-page layout
-    published.json        # the files the page offers (empty today); checked by check-downloads.mjs
-    downloads.ts          # download addresses, built from published.json and the repository setting
-    styles.css            # tokens copied from client-ui/src/design/tokens.css
-    vite-env.d.ts         # module declarations for `@branding/...?url`
-  vite.config.ts          # base = '/<repository name>/' (set VITE_BASE='/' for dev/preview)
-  check-downloads.mjs     # the PUB-DL rules; deploy-landing.sh runs it
-  tsconfig.json
-  package.json
+    render.tsx            # every page → HTML (build time only)
+    layout.tsx            # <html>, head, header, footer
+    pages/*.tsx           # one component per page, both languages side by side
+    downloads.tsx         # the download cards
+    catalog.ts            # reads the catalog, download addresses
+    kinds.mjs             # the kinds of file and their exact names (one place)
+    labels.ts             # the app's labels by key
+    labels-pending.json   # desktop labels not merged yet
+    text-rules.mjs        # banned words and claims, the preview banner
+    published.json        # the files the page offers (empty until the release exists)
+    styles/base.css       # every page; logical properties only
+    styles/fa.css         # Persian pages only: the font
+  vite.config.ts          # base, aliases, the fixture switch
 ```
 
 ## Build / preview
 
-```bash
-cd landing
-npm install
-npm run build      # → dist/
-npm run preview    # serves dist/ on http://localhost:4173
-```
-
-For local dev with hot reload:
+Heavy jobs go through `tools/heavy.sh`, one at a time.
 
 ```bash
-VITE_BASE=/ npm run dev
-# opens at http://127.0.0.1:1421/
+tools/heavy.sh npm --prefix landing ci
+tools/heavy.sh npm --prefix landing run build        # → landing/dist/
+DAAL_LANDING_FIXTURE=1 tools/heavy.sh npm --prefix landing run build   # → landing/dist-preview/
+npm --prefix landing run preview                      # dist/ on http://127.0.0.1:4173/daal/
+DAAL_LANDING_FIXTURE=1 npm --prefix landing run preview   # dist-preview/
 ```
+
+The preview (`DAAL_LANDING_FIXTURE=1`) reads
+`fixtures/catalog.preview.json` instead of `src/published.json`, shows
+"Preview: these files are not real." on every page, shows the Windows
+guide (marked "Not ready yet"), and writes to `dist-preview/`, never
+`dist/`. `published.json` stays empty in every commit;
+`tools/deploy-landing.sh` refuses to run with `DAAL_LANDING_FIXTURE` set.
+
+Every build checks what it built and fails on a problem: text rules,
+fa/en structure, `lang`/`dir`, no script, no outside asset, every local
+address present, the preview banner exactly where it belongs, and the
+weight budgets (no JavaScript; each page's HTML and CSS under 20 KB
+gzipped, under 60 KB with images; the font not counted). `node --test
+landing/check-downloads.test.mjs landing/check-text.test.mjs` runs in
+`tools/hooks/pre-push` (no `npm ci` needed for them).
+
+A deny-list of names is never written into the repository; to check for
+names too, set `DAAL_LANDING_DENYLIST` to a file outside it.
 
 ## What the page offers (PUB-DL)
 
 The page offers exactly the files in `src/published.json`, and nothing
-else. Today the list is empty, so the page offers no download.
+else. Today the list is empty, so the page offers no download and says to
+get Daal from the person helping you.
 
 ```json
 {
   "tag": "v0.3.0",
   "files": [
-    {"platform": "android", "name": "daal-0.3.0-abc1234-arm64.apk", "label": "Android phones",
-     "bytes": 41000000, "sha256": "<64 hex>", "built": "2026-12-09"}
+    {"platform": "android", "kind": "apk-arm64", "name": "daal-0.3.0-abc1234-arm64.apk",
+     "label": "Android, most phones", "bytes": 30313455, "sha256": "<64 hex>", "built": "2026-12-17"}
   ]
 }
 ```
 
-`node landing/check-downloads.mjs` checks it (tests:
-`node --test landing/check-downloads.test.mjs`):
+`node landing/check-downloads.mjs` checks it:
 
-* only Android files: the desktop and iOS apps carry no traffic
-  (`docs/platform-reality.md`);
-* never a desktop file built before 2026-08-18: those builds could say
-  "Connected" while traffic went out in the clear;
-* every file has its size, SHA-256 and build date; the page shows the
-  SHA-256.
+* Android and Linux files. **Windows files only once a connect through a
+  relay on Windows is recorded**: set `WINDOWS_CONNECT_WALKED` in
+  `src/kinds.mjs` (and update its test) only then. Until then the Windows
+  install page says "Not ready yet" and no guide links to it. macOS and
+  iOS are refused: no data plane (`docs/platform-reality.md`).
+* Never a desktop file built before 2026-08-18 (those builds could say
+  "Connected" while traffic went out in the clear), and never one built
+  before 2026-12-16 (before desktop proxy mode, #55, desktop builds
+  connect nothing).
+* Every file has a **kind** (`src/kinds.mjs`): `apk-arm64`, `apk-arm32`,
+  `win-full`, `win-small`, `deb`, `rpm`, `appimage`. The kind fixes the
+  platform and the exact file name for the tag's version, and which file
+  is the card's main button (arm64, the full Windows installer, the deb).
+  One file per kind.
+* No `-ft` (field test) or `-test` (candidate words) APK, no `-dirty`
+  commit.
+* Every file has its size, SHA-256 and build date; the page shows the
+  SHA-256 under each file and on the check page.
+* The preview catalog (`"fixture": true`) is refused.
 
-`tools/deploy-landing.sh` also checks the real release (`gh release view`):
-the tag exists, is not a draft, and holds every listed file with the
-listed size. Add a file to the list only after it is published.
+`tools/deploy-landing.sh` also checks the real release (`gh release
+view`): the tag exists, is not a draft, and holds every listed file with
+the listed size. Add a file to the list only after it is published.
 
-The family gets the app as an attachment in an end-to-end encrypted chat,
-never from this page (finish plan, decision 2).
+Release notes for the files themselves: Android, Linux and Windows each
+make a file called `SHA256SUMS`; one release cannot hold three assets
+with one name, so upload them as `SHA256SUMS-android`, `-linux`,
+`-windows` (the page does not depend on them). A published file is never
+replaced: a rebuild needs a new version.
+
+The encrypted chat stays the first way to get the app: every guide
+starts from "the file from the person helping you", and the page says
+Daal is in no store.
 
 ## Deploying to GitHub Pages
 
-We use the **`gh-pages` branch** method (not `/docs` on main) because
-`docs/` already contains markdown documentation that must not collide
-with the static landing site.
+Only the owner publishes. We use the **`gh-pages` branch** method (not
+`/docs` on main) because `docs/` already holds the project's
+documentation.
 
-The helper `tools/deploy-landing.sh` does the whole dance via a
-temporary git worktree, so the working tree of `main` is never touched:
+`tools/deploy-landing.sh` builds through a temporary git worktree, so the
+working tree is never touched:
 
 ```bash
-bash tools/deploy-landing.sh           # build + commit + push gh-pages
-bash tools/deploy-landing.sh --dry-run # build only, skip git work
+tools/heavy.sh bash tools/deploy-landing.sh --dry-run # check + build only
+tools/heavy.sh bash tools/deploy-landing.sh           # build + commit gh-pages, asks before pushing
 ```
 
 First-time setup on github.com (only once per repo):
@@ -105,7 +170,4 @@ Settings → Pages → Source: "Deploy from a branch"
                 → Branch: gh-pages / (root) → Save
 ```
 
-After the first push the site goes live in about a minute.
-
-This deploy path does **not** depend on GitHub Actions, so it works even
-while the Actions queue is throttled.
+This deploy path does **not** depend on GitHub Actions.

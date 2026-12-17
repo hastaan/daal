@@ -736,20 +736,37 @@ no tags):
 ## Part 9: the public download page (PUB-DL)
 
 Desktop builds made before 2026-08-18 could say "Connected" while traffic
-went out in the clear, and no desktop or iOS build carries traffic today
-(`docs/platform-reality.md`). The page published from this tree in May
+went out in the clear. The page published from this tree in May
 (`v0.1.0`) links to desktop files of that time.
+
+Owner decision of 2026-12-17: Android, Windows and Linux files in one
+release, v0.3.0, offered on the page with guides in Persian and English
+(`landing/PLAN.md`, `landing/README.md`). Desktop proxy mode (2026-12-16,
+#55) makes Linux and Windows carry traffic through the system proxy.
 
 * **Owner, now (queue step 3).** Open the release pages and write down
   every app file that can be downloaded. Remove every desktop installer
-  and every APK from them. Do not redeploy the landing page yet.
+  and every APK from before this release. Do not redeploy the landing page
+  until the preview is approved.
 * **The page in the tree** offers only the files listed in
-  `landing/src/published.json`, which is empty: it offers no download.
-  `landing/check-downloads.mjs` allows only Android files with a size,
-  SHA-256 and build date, never a desktop file from before 2026-08-18,
-  and `tools/deploy-landing.sh` checks that the listed release exists
-  and holds every file before it publishes. The family gets the app only
-  as an attachment in an end-to-end encrypted chat (decision 2).
+  `landing/src/published.json`, which stays empty until the release
+  exists. `landing/check-downloads.mjs` allows Android and Linux files,
+  and Windows files only once a connect through a relay on Windows is
+  recorded (`WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`). Each
+  file has a kind that fixes its platform and exact name for the tag;
+  never a desktop file built before 2026-12-16 (or 2026-08-18); never a
+  `-ft` or `-test` APK; size, SHA-256 and build date always.
+  `tools/deploy-landing.sh` checks that the listed release exists and
+  holds every file before it publishes.
+* **Uploading the release.** Android, Linux and Windows each make a file
+  called `SHA256SUMS`: upload them as `SHA256SUMS-android`,
+  `SHA256SUMS-linux` and `SHA256SUMS-windows`. Only release builds: the
+  APKs from `tools/release/build-apk.sh` without `-ft`/`-test`, the
+  desktop files from `tools/release/build-desktop.sh` (branch
+  `feat/desktop-packaging` until it merges). Then fill
+  `published.json` (kind, name, bytes, sha256, built) and deploy.
+* The encrypted chat stays the first way for the family (decision 2): the
+  guides start from "the file from the person helping you".
 * **Owner, at the move (queue step 19).** Check the public page and the
   release pages again. If the page is redeployed, it is from this tree
-  with `bash tools/deploy-landing.sh`, by the owner.
+  with `tools/heavy.sh bash tools/deploy-landing.sh`, by the owner.
