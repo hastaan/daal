@@ -8,13 +8,23 @@
 #   in-container.sh fetch-appimage-tools [--update-pins]
 #                                       network: the AppImage bundler's tools into
 #                                       its cache, checked against tools.sha256
+#   in-container.sh fetch-windows-tools [--update-pins]
+#                                       network: nsis_tauri_utils.dll (GitHub) and
+#                                       the WebView2 bootstrapper and offline
+#                                       installer (Microsoft) into the bundler's
+#                                       cache, checked (SHA1 / Authenticode) and
+#                                       pinned in tools.sha256
 #   in-container.sh ui                  client-ui/dist, offline
 #   in-container.sh engine <goos>       libdaalcore + libcronet into src-tauri/stage/<plat>/
 #   in-container.sh cli                 the `daal` command (release) into src-tauri/binaries/
 #   in-container.sh check-windows       cargo check, x86_64-pc-windows-gnu (spike S1; daal-cli too)
 #   in-container.sh go-vet-windows      GOOS=windows go vet with the release tags
 #   in-container.sh go-test <pkgs...>   go test (linux) for the given core packages
-#   in-container.sh verify-tools        the bundler's downloaded tools match tools.sha256
+#   in-container.sh verify-tools [windows]
+#                                       the bundler's downloaded tools match tools.sha256;
+#                                       `windows`: the three Windows tools are there too
+#   in-container.sh nsis-full           the full installer (offline WebView2) from the
+#                                       bundler's installer.nsi (M4.4)
 #   in-container.sh appimage-repack     the AppImage again with the engine as built (M3.5)
 #   in-container.sh verify-linux <dir>  the deb, rpm and AppImage checks (M3.4-M3.6)
 #   in-container.sh tauri <target> <bundles|-> <config.json>
@@ -88,11 +98,29 @@ authenticode_microsoft() {
   elif [ "$subj" != "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation" ]; then
     bad "$(basename "$f"): signed by '$subj', not Microsoft Corporation"
   else
+    # Microsoft's code-signing CAs: "Microsoft Code Signing PCA" and
+    # "… PCA 2011" (Redmond DN), and "Microsoft Code Signing PCA 2024"
+    # (no ST/L in its DN), which the signature must show issued by
+    # Microsoft Root Certificate Authority 2011 (WebView2, 2026-12).
     case "$iss" in
       "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Code Signing PCA"*) ;;
+      "/C=US/O=Microsoft Corporation/CN=Microsoft Code Signing PCA 2024")
+        printf '%s\n' "$out" | awk '
+          /Subject: \/C=US\/O=Microsoft Corporation\/CN=Microsoft Code Signing PCA 2024$/ {pca=1; next}
+          pca && /Issuer : \/C=US\/ST=Washington\/L=Redmond\/O=Microsoft Corporation\/CN=Microsoft Root Certificate Authority 2011$/ {ok=1}
+          {pca=0}
+          END {exit ok ? 0 : 1}' \
+          || bad "$(basename "$f"): Microsoft Code Signing PCA 2024 is not shown issued by Microsoft Root Certificate Authority 2011" ;;
       *) bad "$(basename "$f"): signer issued by '$iss', not a Microsoft code-signing CA" ;;
     esac
   fi
+}
+
+# offline_webview2_rel: the pinned WebView2 offline installer(s), path
+# below the bundler's cache (x64/<GUID>/<file>), one per line.
+offline_webview2_rel() {
+  awk '$1 !~ /^#/ && $2 ~ /^x64\/[^\/]+\/MicrosoftEdgeWebView2RuntimeInstallerX64\.exe$/ {print $2}' \
+    "$SRC/tools/release/desktop/tools.sha256"
 }
 
 step="${1:?step}"; shift
@@ -108,6 +136,159 @@ case "$step" in
     (cd "$TAURI" && npm ci --no-audit --no-fund)
     "$0" ui-deps net
     "$0" fetch-appimage-tools "$@"
+    "$0" fetch-windows-tools "$@"
+    ;;
+
+  fetch-windows-tools)
+    # Network. The three files the Tauri 2.10.1 NSIS bundler (tauri-bundler
+    # 2.8.1, windows/nsis/mod.rs and windows/util.rs, read from the CLI
+    # binary) downloads into its tool cache, fetched here once so every
+    # Windows build runs offline (owner approval 2026-12-17: these three
+    # only, M4.4):
+    #   NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
+    #       GitHub tauri-apps/nsis-tauri-utils v0.5.3; must also match the
+    #       SHA1 the bundler itself pins.
+    #   MicrosoftEdgeWebview2Setup.exe
+    #       the WebView2 Evergreen bootstrapper (the small installer).
+    #   x64/<GUID>/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+    #       the WebView2 Evergreen Standalone installer, x64 (the full
+    #       installer), at the path the bundler would use: the GUID is the
+    #       folder of Microsoft's download the fwlink redirects to.
+    # Both Microsoft files must carry an intact Authenticode signature by
+    # Microsoft Corporation before they are pinned. Each file must match
+    # its pin in tools.sha256; a new or changed file is refused unless
+    # --update-pins (which writes the pin and prints the change).
+    tools="$HOME/.cache/tauri"
+    pins="$SRC/tools/release/desktop/tools.sha256"
+    update=0
+    [ "${1:-}" = --update-pins ] && update=1
+    fail=0
+    bad() { echo "in-container: CHECK FAILED: $*" >&2; fail=1; }
+    pinned() { awk -v p="$1" '$1 !~ /^#/ && $2 == p {print $1}' "$pins"; }
+    # accept <rel> <file>: the file's sha256 is the pin of <rel>, or
+    # becomes it with --update-pins.
+    accept() {
+      local rel="$1" f="$2" want got
+      want="$(pinned "$rel")"
+      got="$(sha256sum "$f" | cut -d' ' -f1)"
+      if [ "$got" = "$want" ]; then return 0; fi
+      if [ "$update" = 1 ]; then
+        if [ -n "$want" ]; then
+          say "PIN CHANGED: $rel: $want -> $got"
+          awk -v p="$rel" -v h="$got" '$1 !~ /^#/ && $2 == p {print h "  " p; next} {print}' "$pins" > "$stage/pins" \
+            && cat "$stage/pins" > "$pins"
+        else
+          say "PIN ADDED: $got  $rel"
+          printf '%s  %s\n' "$got" "$rel" >> "$pins"
+        fi
+        return 0
+      fi
+      if [ -n "$want" ]; then
+        bad "$rel: downloaded sha256 $got, pinned $want"
+      else
+        bad "$rel has no pin (sha256 $got); check it, then rerun with --update-pins"
+      fi
+      return 1
+    }
+    cached() { # <rel>: in the cache and equal to its pin
+      local want; want="$(pinned "$1")"
+      [ -n "$want" ] && [ -f "$tools/$1" ] && [ "$(sha256sum "$tools/$1" | cut -d' ' -f1)" = "$want" ]
+    }
+    # sig_summary <name> <file>: what osslsigncode says, for the log.
+    sig_summary() {
+      osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$2" 2>&1 \
+        | grep -E 'Signer #0|Subject:|Issuer :|message digest|Signature verification|Timestamp|Signing time' \
+        | head -n 16 | sed "s|^|in-container: $1: Authenticode: |" >&2 || true
+    }
+    # get <url> <out>: https only, redirects too; prints the final URL.
+    get() {
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 \
+        -o "$2" -w '%{url_effective}' "$1"
+    }
+    stage="$(mktemp -d "$HOME/windows-tools.XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    mkdir -p "$tools"
+
+    # 1. nsis_tauri_utils.dll
+    rel="NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
+    url="https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll"
+    sha1_bundler="75197FEE3C6A814FE035788D1C34EAD39349B860"
+    if cached "$rel"; then
+      say "$rel: cached, matches its pin"
+    else
+      say "$rel: downloading $url"
+      get "$url" "$stage/nsis_tauri_utils.dll" >/dev/null
+      sha1="$(sha1sum "$stage/nsis_tauri_utils.dll" | cut -d' ' -f1 | tr 'a-f' 'A-F')"
+      say "$rel: $(stat -c %s "$stage/nsis_tauri_utils.dll") bytes, sha1 $sha1, sha256 $(sha256sum "$stage/nsis_tauri_utils.dll" | cut -d' ' -f1)"
+      if [ "$sha1" != "$sha1_bundler" ]; then
+        bad "$rel: sha1 $sha1, the bundler pins $sha1_bundler"
+      elif ! file -b "$stage/nsis_tauri_utils.dll" | has '^PE32 executable (DLL)'; then
+        bad "$rel: not a PE32 DLL ($(file -b "$stage/nsis_tauri_utils.dll"))"
+      elif accept "$rel" "$stage/nsis_tauri_utils.dll"; then
+        mkdir -p "$tools/$(dirname "$rel")"
+        mv -f "$stage/nsis_tauri_utils.dll" "$tools/$rel"
+      fi
+    fi
+
+    # 2. The WebView2 bootstrapper.
+    rel="MicrosoftEdgeWebview2Setup.exe"
+    url="https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+    if cached "$rel"; then
+      say "$rel: cached, matches its pin"
+    else
+      say "$rel: downloading $url"
+      final="$(get "$url" "$stage/$rel")"
+      say "$rel: from $final, $(stat -c %s "$stage/$rel") bytes, sha256 $(sha256sum "$stage/$rel" | cut -d' ' -f1)"
+      case "$final" in
+        https://*.microsoft.com/*) ;;
+        *) bad "$rel: the download ended at $final, not a microsoft.com address" ;;
+      esac
+      f0=$fail
+      authenticode_microsoft "$stage/$rel"
+      sig_summary "$rel" "$stage/$rel"
+      if [ "$fail" = "$f0" ] && [ "$fail" = 0 ] && accept "$rel" "$stage/$rel"; then
+        mv -f "$stage/$rel" "$tools/$rel"
+      fi
+    fi
+
+    # 3. The WebView2 Standalone (offline) installer, x64. The bundler
+    # keeps it at x64/<GUID>/<file name>, both taken from the address the
+    # fwlink redirects to.
+    url="https://go.microsoft.com/fwlink/?linkid=2124701"
+    prefix="https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/"
+    have="$(offline_webview2_rel)"
+    if [ -n "$have" ] && [ "$(printf '%s\n' "$have" | wc -l)" = 1 ] && cached "$have"; then
+      say "$have: cached, matches its pin"
+    else
+      say "WebView2 offline installer (x64): downloading $url"
+      final="$(get "$url" "$stage/offline.exe")"
+      rest="${final#"$prefix"}"
+      guid="${rest%%/*}"; name="${rest#*/}"
+      if [ "$rest" = "$final" ] || [ -z "$guid" ] || [ "$name" = "$rest" ] || [ "$name" != "${name%/*}" ]; then
+        bad "WebView2 offline installer: the download ended at $final, not $prefix<GUID>/<FILE>"
+      elif [ "$name" != MicrosoftEdgeWebView2RuntimeInstallerX64.exe ]; then
+        bad "WebView2 offline installer: the file is named $name, not MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+      else
+        rel="x64/$guid/$name"
+        say "$rel: from $final, $(stat -c %s "$stage/offline.exe") bytes, sha256 $(sha256sum "$stage/offline.exe" | cut -d' ' -f1)"
+        f0=$fail
+        authenticode_microsoft "$stage/offline.exe"
+        sig_summary "$rel" "$stage/offline.exe"
+        if [ "$fail" = "$f0" ] && [ "$fail" = 0 ] && accept "$rel" "$stage/offline.exe"; then
+          # A new GUID replaces the old one: its pin and its file go.
+          for old in $have; do
+            [ "$old" = "$rel" ] && continue
+            say "PIN REMOVED: $old (replaced by $rel)"
+            awk -v p="$old" '!($1 !~ /^#/ && $2 == p)' "$pins" > "$stage/pins" && cat "$stage/pins" > "$pins"
+            rm -rf "${tools:?}/x64/$(basename "$(dirname "$old")")"
+          done
+          mkdir -p "$tools/x64/$guid"
+          mv -f "$stage/offline.exe" "$tools/$rel"
+        fi
+      fi
+    fi
+    [ "$fail" = 0 ] || die "Windows bundler tools: not cached (see above)"
+    say "Windows bundler tools: cached in $tools, every one pinned"
     ;;
 
   fetch-appimage-tools)
@@ -390,27 +571,104 @@ EOF
     if grep -aqF daal-fieldtest-compiled-v1 "$stage/libdaalcore.dll"; then bad "libdaalcore.dll carries the field-test sentinel"; fi
     # Version resource.
     strings -a -el "$exe" | has -x "$v" || bad "daal-desktop.exe has no version resource string $v"
+    # The installers (M4.4, M4.7): names as decided, the same program
+    # files in both, and the WebView2 piece each one should carry, equal
+    # to the pinned file in the bundler's cache.
+    tools="$HOME/.cache/tauri"
+    boot_pin="$tools/MicrosoftEdgeWebview2Setup.exe"
+    off_pin="$tools/$(offline_webview2_rel | head -n1)"
+    ls "$out"/*-setup*.exe >/dev/null 2>&1 && {
+      [ -f "$out/Daal_${v}_x64-setup-full.exe" ] || bad "no Daal_${v}_x64-setup-full.exe"
+      [ -f "$out/Daal_${v}_x64-setup.exe" ] || bad "no Daal_${v}_x64-setup.exe"
+      for inst in "$out"/*-setup*.exe; do
+        case "$(basename "$inst")" in
+          "Daal_${v}_x64-setup-full.exe"|"Daal_${v}_x64-setup.exe") ;;
+          *) bad "an installer with an unexpected name: $(basename "$inst")" ;;
+        esac
+      done
+    }
+    xt="$(mktemp -d /work/verify-win.XXXXXX)"
+    trap 'rm -rf "$xt"' EXIT
     for inst in "$out"/*-setup*.exe; do
       [ -f "$inst" ] || continue
       n="$(basename "$inst")"
       list="$(7z l -ba "$inst" 2>/dev/null | awk '{print $NF}')"
-      for want in daal-desktop.exe WebView2Loader.dll libdaalcore.dll libcronet.dll libcronet.dll.stamp uninstall.exe; do
-        echo "$list" | has "$want" || bad "$n does not contain $want"
+      for want in daal-desktop.exe WebView2Loader.dll resources/libdaalcore.dll resources/libcronet.dll resources/libcronet.dll.stamp; do
+        echo "$list" | has -xF "$want" || bad "$n does not contain $want"
       done
       if echo "$list" | has -E '\.so$'; then bad "$n contains a .so"; fi
       if echo "$list" | has 'README'; then bad "$n contains a README from resources/"; fi
+      # Per user: the manifest asks for no elevation (RequestExecutionLevel user).
+      strings -a "$inst" | has -F 'requestedExecutionLevel level="asInvoker"' || bad "$n: its manifest does not run asInvoker (per user, no UAC)"
+      if strings -a "$inst" | has -E 'requestedExecutionLevel level="(requireAdministrator|highestAvailable)"'; then bad "$n asks for elevation"; fi
+      d="$xt/${n%.exe}"; mkdir -p "$d"
+      7z x -y -o"$d" "$inst" >/dev/null 2>&1 || bad "$n: 7z cannot unpack it"
+      case "$n" in
+        *-setup-full.exe)
+          [ -f "$d/\$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe" ] || bad "$n does not carry the WebView2 offline installer"
+          [ -e "$d/\$TEMP/MicrosoftEdgeWebview2Setup.exe" ] && bad "$n carries the WebView2 bootstrapper"
+          cmp -s "$d/\$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe" "$off_pin" || bad "$n: its WebView2 offline installer is not the pinned one"
+          [ -f "$d/\$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe" ] && authenticode_microsoft "$d/\$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe" ;;
+        *-setup.exe)
+          [ -f "$d/\$TEMP/MicrosoftEdgeWebview2Setup.exe" ] || bad "$n does not carry the WebView2 bootstrapper"
+          [ -e "$d/\$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe" ] && bad "$n carries the WebView2 offline installer"
+          cmp -s "$d/\$TEMP/MicrosoftEdgeWebview2Setup.exe" "$boot_pin" || bad "$n: its WebView2 bootstrapper is not the pinned one"
+          [ -f "$d/\$TEMP/MicrosoftEdgeWebview2Setup.exe" ] && authenticode_microsoft "$d/\$TEMP/MicrosoftEdgeWebview2Setup.exe" ;;
+      esac
+      # The program files are the ones built and staged, byte for byte.
+      cmp -s "$d/daal-desktop.exe" "$exe" || bad "$n: daal-desktop.exe is not the one built"
+      cmp -s "$d/WebView2Loader.dll" "$(dirname "$exe")/WebView2Loader.dll" || bad "$n: WebView2Loader.dll is not the one built"
+      for f in libdaalcore.dll libcronet.dll libcronet.dll.stamp; do
+        cmp -s "$d/resources/$f" "$stage/$f" || bad "$n: resources/$f is not the staged one"
+      done
+      cmp -s "$d/\$PLUGINSDIR/nsis_tauri_utils.dll" "$tools/NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll" \
+        || bad "$n: nsis_tauri_utils.dll is not the pinned one"
       say "$n: $(stat -c %s "$inst") bytes; files: $(echo $list)"
     done
-    # The hooks are in the generated script, before the template's own
-    # running-app check (M4.6 accept).
+    # Both installers carry the same files, apart from the WebView2 piece.
+    full_d="$xt/Daal_${v}_x64-setup-full"; small_d="$xt/Daal_${v}_x64-setup"
+    if [ -d "$full_d" ] && [ -d "$small_d" ]; then
+      a="$(cd "$full_d" && find . -type f ! -path './$TEMP/*' -exec sha256sum {} + | sort -k2)"
+      b="$(cd "$small_d" && find . -type f ! -path './$TEMP/*' -exec sha256sum {} + | sort -k2)"
+      [ "$a" = "$b" ] || { diff <(echo "$a") <(echo "$b") >&2 || true; bad "the two installers carry different program files"; }
+    fi
+    # The scripts: the hooks before the template's running-app check
+    # (M4.6 accept), per user, English + Persian from our Farsi.nsh, the
+    # two file types, the uninstaller; the full one differs from the
+    # small one only in the WebView2 mode, its file and the output name.
     for nsi in "$out"/.installer-*.nsi; do
       [ -f "$nsi" ] || continue
-      grep -q 'hooks.nsh"' "$nsi" || bad "$(basename "$nsi") does not include hooks.nsh"
+      nn="$(basename "$nsi")"
+      grep -qxF '!include "/src/client-shell/tauri/packaging/windows/nsis/hooks.nsh"' "$nsi" || bad "$nn does not include packaging/windows/nsis/hooks.nsh"
       pre="$(grep -n 'insertmacro NSIS_HOOK_PREINSTALL' "$nsi" | head -n1 | cut -d: -f1)"
       chk="$(grep -n 'insertmacro CheckIfAppIsRunning' "$nsi" | head -n1 | cut -d: -f1)"
-      { [ -n "$pre" ] && [ -n "$chk" ] && [ "$pre" -lt "$chk" ]; } || bad "$(basename "$nsi"): PREINSTALL hook not before CheckIfAppIsRunning"
-      grep -q 'MUI_LANGUAGE "Farsi"' "$nsi" || bad "$(basename "$nsi") has no Persian language"
+      { [ -n "$pre" ] && [ -n "$chk" ] && [ "$pre" -lt "$chk" ]; } || bad "$nn: PREINSTALL hook not before CheckIfAppIsRunning"
+      pre="$(grep -n 'insertmacro NSIS_HOOK_PREUNINSTALL' "$nsi" | head -n1 | cut -d: -f1)"
+      chk="$(awk '/^Section Uninstall/{u=1} u && /insertmacro CheckIfAppIsRunning/{print NR; exit}' "$nsi")"
+      { [ -n "$pre" ] && [ -n "$chk" ] && [ "$pre" -lt "$chk" ]; } || bad "$nn: PREUNINSTALL hook not before the uninstaller's CheckIfAppIsRunning"
+      grep -qxF '!define INSTALLMODE "currentUser"' "$nsi" || bad "$nn: INSTALLMODE is not currentUser"
+      grep -qxF '!define MAINBINARYNAME "daal-desktop"' "$nsi" || bad "$nn: MAINBINARYNAME is not daal-desktop"
+      grep -q 'MUI_LANGUAGE "English"' "$nsi" || bad "$nn has no English"
+      grep -q 'MUI_LANGUAGE "Farsi"' "$nsi" || bad "$nn has no Persian language"
+      fa="$(sed -n 's|^ *!include "\(.*/Farsi\.nsh\)"$|\1|p' "$nsi" | head -n1)"
+      if [ -z "$fa" ] || [ ! -f "$fa" ]; then
+        bad "$nn does not include a Farsi.nsh"
+      elif ! cmp -s <(printf '\357\273\277'; cat "$SRC/client-shell/tauri/packaging/windows/nsis/Farsi.nsh") "$fa"; then
+        bad "$nn: its Farsi.nsh is not packaging/windows/nsis/Farsi.nsh"
+      fi
+      for e in sbp sbpx; do
+        grep -q "APP_ASSOCIATE \"$e\" \"Daal.File\"" "$nsi" || bad "$nn does not associate .$e"
+      done
+      grep -q 'WriteUninstaller "$INSTDIR\\uninstall.exe"' "$nsi" || bad "$nn writes no uninstaller"
+      grep -q 'CreateShortcut "$DESKTOP\\${PRODUCTNAME}.lnk"' "$nsi" || bad "$nn makes no desktop shortcut"
+      grep -q 'CreateShortcut "$SMPROGRAMS\\${PRODUCTNAME}.lnk"' "$nsi" || bad "$nn makes no Start menu shortcut"
     done
+    if [ -f "$out/.installer-small.nsi" ] && [ -f "$out/.installer-full.nsi" ]; then
+      grep -qxF '!define INSTALLWEBVIEW2MODE "embedBootstrapper"' "$out/.installer-small.nsi" || bad "the small installer is not embedBootstrapper"
+      grep -qxF '!define INSTALLWEBVIEW2MODE "offlineInstaller"' "$out/.installer-full.nsi" || bad "the full installer is not offlineInstaller"
+      dl="$(diff "$out/.installer-small.nsi" "$out/.installer-full.nsi" | grep -c '^[<>]' || true)"
+      [ "$dl" = 6 ] || bad "the two installer scripts differ in $dl lines, want 3 changed"
+    fi
     [ "$fail" = 0 ] || die "Windows checks failed"
     say "Windows checks passed"
     ;;
@@ -424,14 +682,39 @@ EOF
     # cache>"); a missing pin or a mismatch refuses the build. Copies of
     # the image's own NSIS files (apt) must equal them byte for byte.
     # WebView2 files must also carry Microsoft's Authenticode signature.
+    #
+    # `verify-tools windows` (before and after every Windows bundler run)
+    # also needs the three Windows files to be there, pinned:
+    # nsis_tauri_utils.dll (and equal to the SHA1 the bundler pins), the
+    # WebView2 bootstrapper, and exactly one WebView2 offline installer.
     tools="$HOME/.cache/tauri"
     pins="$SRC/tools/release/desktop/tools.sha256"
+    windows=0
+    [ "${1:-}" = windows ] && windows=1
     fail=0
     bad() { echo "in-container: CHECK FAILED: $*" >&2; fail=1; }
     [ -f "$pins" ] || die "no $pins"
     if [ ! -d "$tools" ]; then
+      [ "$windows" = 0 ] || die "the bundler's tool cache is empty: run build-desktop.sh --fetch-windows-tools first"
       say "the bundler's tool cache is empty; nothing to check (an offline build cannot download)"
       exit 0
+    fi
+    if [ "$windows" = 1 ]; then
+      for rel in NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll MicrosoftEdgeWebview2Setup.exe; do
+        [ -f "$tools/$rel" ] || bad "$rel is not in the bundler's cache (build-desktop.sh --fetch-windows-tools)"
+        awk -v p="$rel" '$1 !~ /^#/ && $2 == p {f=1} END {exit f ? 0 : 1}' "$pins" || bad "$rel has no pin in tools.sha256"
+      done
+      dll="$tools/NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
+      if [ -f "$dll" ]; then
+        sha1="$(sha1sum "$dll" | cut -d' ' -f1 | tr 'a-f' 'A-F')"
+        [ "$sha1" = 75197FEE3C6A814FE035788D1C34EAD39349B860 ] || bad "nsis_tauri_utils.dll: sha1 $sha1, not the bundler's pin"
+      fi
+      off="$(offline_webview2_rel)"
+      if [ "$(printf '%s' "$off" | grep -c .)" != 1 ]; then
+        bad "tools.sha256 must pin exactly one x64/<GUID>/MicrosoftEdgeWebView2RuntimeInstallerX64.exe (has: $(echo $off))"
+      elif [ ! -f "$tools/$off" ]; then
+        bad "$off is not in the bundler's cache (build-desktop.sh --fetch-windows-tools)"
+      fi
     fi
     n=0
     while IFS= read -r -d '' f; do
@@ -456,8 +739,58 @@ EOF
         *[Ww]eb[Vv]iew2*.exe|*Webview2*/*.exe|*WebView2*/*.exe) authenticode_microsoft "$f" ;;
       esac
     done < <(find "$tools" -type f -print0)
-    [ "$fail" = 0 ] || die "the bundler's tool cache holds unpinned or changed files ($tools)"
-    say "bundler tools: $n files, every one pinned or the image's own"
+    [ "$fail" = 0 ] || die "the bundler's tool cache holds unpinned, changed or missing files ($tools)"
+    say "bundler tools: $n files, every one pinned or the image's own$([ "$windows" = 1 ] && echo '; the three Windows tools present')"
+    ;;
+
+  nsis-full)
+    # M4.4: the full installer (Daal_<v>_x64-setup-full.exe), the one
+    # handed out by default, with the WebView2 Standalone installer inside.
+    #
+    # Why not the bundler's own offlineInstaller mode: tauri-bundler 2.8.1
+    # (CLI 2.10.1; windows/util.rs webview2_guid_path) sends a HEAD request
+    # to Microsoft's fwlink on EVERY build to learn the download's
+    # <GUID>/<file name>, even when that file is already in its cache, so
+    # that mode cannot build with --network none. So the bundler runs once,
+    # in embedBootstrapper mode (no network: the bootstrapper's cache path
+    # is fixed), which makes the small installer and its installer.nsi.
+    # The full installer is made here from a copy of that script with
+    # exactly three defines changed, everything else the bundler's:
+    #   INSTALLWEBVIEW2MODE    embedBootstrapper -> offlineInstaller
+    #   WEBVIEW2INSTALLERPATH  ""                -> the pinned offline installer
+    #   OUTFILE                nsis-output.exe   -> nsis-output-full.exe
+    # The template's offlineInstaller branch then embeds that file. The
+    # makensis call is the bundler's (seen with a wrapper on 2026-12-17:
+    # cwd nsis/x64, `-INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V1 <abs nsi>`,
+    # no NSIS variables in the environment), with -V2 for the warnings.
+    # The output is not byte for byte reproducible (makensis stamps the
+    # plugin DLLs it embeds with the time of the run), so verify-windows
+    # compares what the two installers carry instead: the same files, but
+    # the WebView2 one.
+    x64="$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nsis/x64"
+    nsi="$x64/installer.nsi"
+    small="$(ls "$CARGO_TARGET_DIR"/x86_64-pc-windows-gnu/release/bundle/nsis/*-setup.exe 2>/dev/null | head -n1)"
+    [ -f "$nsi" ] && [ -n "$small" ] || die "nsis-full: no installer.nsi or small installer from the bundler run"
+    grep -qxF '!define INSTALLWEBVIEW2MODE "embedBootstrapper"' "$nsi" \
+      || die "nsis-full: installer.nsi was not made in embedBootstrapper mode"
+    off="$(offline_webview2_rel)"
+    [ "$(printf '%s' "$off" | grep -c .)" = 1 ] && [ -f "$HOME/.cache/tauri/$off" ] \
+      || die "nsis-full: no single pinned WebView2 offline installer (verify-tools windows)"
+    offabs="$HOME/.cache/tauri/$off"
+    rm -f "$x64/nsis-output-full.exe"
+    full="$x64/installer-full.nsi"
+    awk -v p="$offabs" '
+      $0 == "!define INSTALLWEBVIEW2MODE \"embedBootstrapper\"" { print "!define INSTALLWEBVIEW2MODE \"offlineInstaller\""; a++; next }
+      $0 == "!define WEBVIEW2INSTALLERPATH \"\"" { print "!define WEBVIEW2INSTALLERPATH \"" p "\""; b++; next }
+      $0 == "!define OUTFILE \"nsis-output.exe\"" { print "!define OUTFILE \"nsis-output-full.exe\""; c++; next }
+      { print }
+      END { if (a != 1 || b != 1 || c != 1) exit 1 }' "$nsi" > "$full" \
+      || die "nsis-full: installer.nsi does not have each of the three defines exactly once"
+    n="$(diff "$nsi" "$full" | grep -c '^>' || true)"
+    [ "$n" = 3 ] || die "nsis-full: $n lines differ from the bundler's script, want 3"
+    (cd "$x64" && env -u NSISDIR -u NSISCONFDIR makensis -INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V2 "$full" >&2)
+    [ -f "$x64/nsis-output-full.exe" ] || die "nsis-full: makensis made no installer"
+    say "nsis-full: $(stat -c %s "$x64/nsis-output-full.exe") bytes, WebView2 offline installer $off"
     ;;
 
   verify-linux)

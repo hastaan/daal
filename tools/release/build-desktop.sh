@@ -17,23 +17,28 @@
 #                   tools/release/desktop/Dockerfile.jammy. NETWORK (apt,
 #                   rustup, Node; each pinned or hash-checked there).
 #   --fetch         NETWORK: cargo fetch for both targets, npm ci for the
-#                   Tauri CLI and client-ui, into the build cache, and the
+#                   Tauri CLI and client-ui, into the build cache, the
 #                   AppImage bundler's tools (linuxdeploy, its gtk and
-#                   gstreamer plugins, AppRun; GitHub), each checked
+#                   gstreamer plugins, AppRun; GitHub) and the Windows
+#                   bundler's tools (as --fetch-windows-tools), each checked
 #                   against tools/release/desktop/tools.sha256. Not the
 #                   appimage plugin: the pinned linuxdeploy's built-in one
 #                   packs the image. The Go modules come from the host's
 #                   module cache.
 #   --fetch-windows-tools
-#                   NETWORK, NOT RUN YET (needs the owner's approval): one
-#                   networked bundler run so Tauri downloads into the cache
-#                   nsis_tauri_utils.dll (GitHub, SHA1-pinned by the
-#                   bundler), the WebView2 bootstrapper and the WebView2
-#                   offline installer (Microsoft).
+#                   NETWORK (owner approval 2026-12-17), only these three,
+#                   into the bundler's cache: nsis_tauri_utils.dll v0.5.3
+#                   (GitHub; must also match the SHA1 the bundler pins),
+#                   the WebView2 Evergreen bootstrapper and the WebView2
+#                   Standalone installer x64 (Microsoft's fwlinks; each must
+#                   carry Microsoft Corporation's Authenticode signature).
+#                   Each is pinned by sha256 in tools.sha256.
 #   --windows       offline: engine DLL, Windows shell, both NSIS installers
 #                   (Daal_<v>_x64-setup.exe with the WebView2 bootstrapper,
 #                   Daal_<v>_x64-setup-full.exe with the offline WebView2
-#                   installer; the full one is the default to hand out).
+#                   installer; the full one is the default to hand out),
+#                   and windows-unpackaged/ (the app folder, VM tests only).
+#                   Per user, no admin. Unsigned (no code-signing key yet).
 #   --linux         offline: engine .so, the daal command, Linux shell,
 #                   .deb, .rpm and AppImage.
 #   --all           --linux then --windows.
@@ -43,7 +48,7 @@
 #
 # FLAGS
 #   --compile-only  build and check, then delete the output.
-#   --update-pins   with --fetch: a downloaded tool whose sha256 is new or
+#   --update-pins   with --fetch or --fetch-windows-tools: a downloaded tool whose sha256 is new or
 #                   changed is pinned in tools.sha256 (the change is
 #                   printed) instead of refused. Check the diff.
 #   --dev           allow a dirty tree; output goes to
@@ -71,9 +76,14 @@
 #   5b. Linux: the AppImage's AppDir gets the engine, Cronet and daal
 #      back byte for byte (linuxdeploy strips and patches every ELF) and
 #      is packed again with the appimagetool inside the pinned linuxdeploy.
-#   5a. Before each bundler run: every tool the bundler downloaded into its
-#      cache matches tools/release/desktop/tools.sha256 (M3.5, M4.4), or
-#      the run stops. The WebView2 files also need Microsoft's signature.
+#   5a. Before and after each bundler run: every tool the bundler downloaded
+#      into its cache matches tools/release/desktop/tools.sha256 (M3.5,
+#      M4.4), or the run stops. The WebView2 files also need Microsoft's
+#      signature. Windows: the three Windows tools must be there.
+#   5c. Windows: the bundler runs once (embedBootstrapper: the small
+#      installer); the full installer is its installer.nsi with the
+#      WebView2 offline installer put in (in-container.sh nsis-full: the
+#      bundler's offlineInstaller mode asks Microsoft on every build).
 #   6. Checks (M3.6, M4.7), then copies to dist-release/desktop/<v>/<os>/
 #      with SHA256SUMS, SOURCE_COMMIT and toolchain.txt.
 #   7. SHA256SUMS.sig with the desktop release key (spec D23) when
@@ -115,7 +125,8 @@ for a in "$@"; do
   esac
 done
 [[ -n "$mode" ]] || die "no mode given (see --help)"
-[[ $update_pins -eq 0 || "$mode" == --fetch ]] || die "--update-pins goes with --fetch only"
+[[ $update_pins -eq 0 || "$mode" == --fetch || "$mode" == --fetch-windows-tools ]] \
+  || die "--update-pins goes with --fetch or --fetch-windows-tools only"
 
 case "$CACHE" in /tmp/*) die "DAAL_DESKTOP_CACHE is under /tmp (a RAM disk here); use a folder on disk" ;; esac
 
@@ -251,6 +262,20 @@ PY
   echo "/src/${out#"$ROOT"/}"
 }
 
+# stage_unpackaged: the app folder as built (exe, WebView2Loader.dll,
+# resources/), for the VM tests only. NOT an installer; never hand it to
+# anyone.
+stage_unpackaged() {
+  local rel="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release"
+  local u="$OUTDIR/windows-unpackaged"
+  rm -rf "$u"; mkdir -p "$u/resources"
+  cp "$rel/daal-desktop.exe" "$rel/WebView2Loader.dll" "$u/"
+  cp "$SRC_TAURI"/stage/windows-x64/* "$u/resources/"
+  RUN_EXTRA=(-v "$u:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
+  write_meta "$u" windows-unpackaged
+  say "staged for the VM tests only (not an installer): $u"
+}
+
 build_windows() {
   check_version_and_tree
   run_in offline ui
@@ -259,49 +284,45 @@ build_windows() {
     run_in offline compare-exports
   fi
   local rel="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release"
-  local nsis="$rel/bundle/nsis"
+  local nsis="$rel/bundle/nsis" x64="$rel/nsis/x64"
   local out="$OUTDIR/windows"
+  local small="Daal_${VERSION}_x64-setup.exe" full="Daal_${VERSION}_x64-setup-full.exe"
   rm -rf "$out"; mkdir -p "$out"
-  local kind wvmode cfg name
-  for kind in full small; do
-    if [[ $kind == full ]]; then
-      wvmode='{"type":"offlineInstaller","silent":true}'; name="Daal_${VERSION}_x64-setup-full.exe"
-    else
-      wvmode='{"type":"embedBootstrapper","silent":true}'; name="Daal_${VERSION}_x64-setup.exe"
-    fi
-    cfg="$(release_config windows "{\"bundle\":{\"windows\":{\"webviewInstallMode\":$wvmode}}}")"
-    rm -rf "$nsis"
-    rm -f "$rel/daal-desktop.exe"   # so a failed run never leaves an old exe behind
-    run_in offline verify-tools
-    if ! run_in offline tauri x86_64-pc-windows-gnu - "$cfg"; then
-      say "the Windows build or its NSIS bundling failed (offline). If the log above shows a"
-      say "download (nsis_tauri_utils.dll or WebView2), the bundler cache is cold: those"
-      say "downloads need the owner's approval, then: build-desktop.sh --fetch-windows-tools"
-      rm -rf "$out"
-      if [[ -f "$rel/daal-desktop.exe" && $compile_only -eq 0 ]]; then
-        # The app itself built: stage it unpackaged for the VM spike
-        # (S2/S3: copy the folder to the VM and run daal-desktop.exe).
-        # NOT an installer; never hand it to anyone.
-        local u="$OUTDIR/windows-unpackaged"
-        rm -rf "$u"; mkdir -p "$u/resources"
-        cp "$rel/daal-desktop.exe" "$rel/WebView2Loader.dll" "$u/"
-        cp "$SRC_TAURI"/stage/windows-x64/* "$u/resources/"
-        RUN_EXTRA=(-v "$u:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
-        write_meta "$u" windows-unpackaged
-        say "staged for the VM spike only (not an installer): $u"
-      fi
-      exit 1
-    fi
-    local built; built="$(ls "$nsis"/*-setup.exe 2>/dev/null | head -n1)"
-    [[ -n "$built" ]] || die "no installer in $nsis"
-    cp "$built" "$out/$name"
-    cp "$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release/nsis/x64/installer.nsi" "$out/.installer-$kind.nsi"
-  done
+  # One bundler run, in embedBootstrapper mode: the small installer and
+  # the installer.nsi the full one is made from (in-container.sh
+  # nsis-full says why the bundler's offlineInstaller mode cannot run
+  # offline).
+  local cfg
+  cfg="$(release_config windows '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}')"
+  rm -rf "$nsis" "$x64"
+  rm -f "$rel/daal-desktop.exe"   # so a failed run never leaves an old exe behind
+  run_in offline verify-tools windows
+  if ! run_in offline tauri x86_64-pc-windows-gnu - "$cfg"; then
+    say "the Windows build or its NSIS bundling failed (offline). If the log above shows a"
+    say "download, a bundler tool is missing from the cache: build-desktop.sh --fetch-windows-tools"
+    rm -rf "$out"
+    if [[ -f "$rel/daal-desktop.exe" && $compile_only -eq 0 ]]; then stage_unpackaged; fi
+    exit 1
+  fi
+  # The bundler must not have fetched or changed a tool.
+  run_in offline verify-tools windows
+  local built; built="$(ls "$nsis"/*-setup.exe 2>/dev/null | head -n1)"
+  [[ -n "$built" ]] || die "no installer in $nsis"
+  cp "$built" "$out/$small"
+  cp "$x64/installer.nsi" "$out/.installer-small.nsi"
+  # The full installer: the same script with the WebView2 offline installer.
+  run_in offline nsis-full
+  cp "$x64/nsis-output-full.exe" "$out/$full"
+  cp "$x64/installer-full.nsi" "$out/.installer-full.nsi"
   RUN_EXTRA=(-v "$out:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
   rm -f "$out"/.installer-*.nsi
   if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
   write_meta "$out" windows
   ls -l "$out" >&2
+  stage_unpackaged
+  say "UNSIGNED: $full, $small and every program in them carry no Authenticode signature"
+  say "  (no code-signing certificate yet, spec §5 item 10). Windows shows \"Unknown publisher\";"
+  say "  SmartScreen needs \"More info\" -> \"Run anyway\". Hand out $full by default."
 }
 
 build_linux() {
@@ -337,8 +358,7 @@ case "$mode" in
     if [[ $update_pins -eq 1 ]]; then run_in net fetch --update-pins; else run_in net fetch; fi
     ;;
   --fetch-windows-tools)
-    die "not enabled: these downloads (nsis_tauri_utils.dll from GitHub; the WebView2 bootstrapper
-       and offline installer from Microsoft) wait for the owner's approval (spec §5 item 3)."
+    if [[ $update_pins -eq 1 ]]; then run_in net fetch-windows-tools --update-pins; else run_in net fetch-windows-tools; fi
     ;;
   --check-windows)
     run_in offline check-windows

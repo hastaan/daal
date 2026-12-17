@@ -20,14 +20,28 @@
 # appimagetool downloads the AppImage runtime while packing; see
 # in-container.sh fetch-appimage-tools): it must not be in the cache.
 #
-# Windows: no pins yet. Those downloads wait for the owner's approval
-# (spec §5 item 3):
-#   - NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
-#     (GitHub tauri-apps/nsis-tauri-utils v0.5.3; the bundler itself pins
-#     SHA1 75197FEE3C6A814FE035788D1C34EAD39349B860: compare that too)
-#   - the WebView2 bootstrapper and offline installer (Microsoft; also
-#     checked for Microsoft's Authenticode signature)
+# Windows (M4.4): pinned 2026-12-17 from `build-desktop.sh
+# --fetch-windows-tools --update-pins` (owner approval of that day: these
+# three downloads only):
+#   - NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll: GitHub
+#     tauri-apps/nsis-tauri-utils release nsis_tauri_utils-v0.5.3; its SHA1
+#     equals the bundler's own pin 75197FEE3C6A814FE035788D1C34EAD39349B860
+#     (checked at fetch and before every Windows build).
+#   - MicrosoftEdgeWebview2Setup.exe: the WebView2 Evergreen bootstrapper
+#     (go.microsoft.com/fwlink/p/?LinkId=2124703), in the small installer.
+#   - x64/<GUID>/MicrosoftEdgeWebView2RuntimeInstallerX64.exe: the WebView2
+#     Evergreen Standalone installer x64 (go.microsoft.com/fwlink/?linkid=2124701;
+#     the GUID is the folder of the file it redirects to), in the full one.
+#   Both Microsoft files carry an intact Authenticode signature by
+#   Microsoft Corporation (Microsoft Code Signing PCA 2024, under Microsoft
+#   Root Certificate Authority 2011; the root is not in the image, so the
+#   chain is read, not verified). Microsoft replaces these files under the
+#   same links: a later fetch then refuses them, and --update-pins prints
+#   the change (a new GUID replaces the old line) for a person to check.
 f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64
 20eebde3c18ae2e44279bd624fc72482503aece216d5d77f10932235342f71c1  linuxdeploy-x86_64.AppImage
 7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f  linuxdeploy-plugin-gtk.sh
 c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94  linuxdeploy-plugin-gstreamer.sh
+5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709  NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
+aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577  MicrosoftEdgeWebview2Setup.exe
+00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb  x64/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
