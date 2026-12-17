@@ -100,7 +100,7 @@
   "add.err.reason.bundle_corrupted": "This file failed its checks. Ask them to send it again.",
   "add.err.reason.route_expired": "This file has expired. Ask for a new file.",
   "add.err.reason.publisher_revoked": "The sender removed this file. Ask for a new file.",
-  "add.err.reason.publisher_key_changed": "It does not match the sender this phone trusts. Call them to check.",
+  "add.err.reason.publisher_key_changed": "It does not match the sender this phone trusts. Ask them in your chat.",
   "add.err.reason.relaypack_invalid": "This file failed its checks. Ask them to send it again.",
   "add.err.reason.save_failed": "Could not save the file. Check free space, then try again.",
   "add.err.reason.lookup_failed": "Something went wrong. Try again.",

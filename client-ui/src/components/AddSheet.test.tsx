@@ -434,14 +434,14 @@ describe('the result', () => {
         expect(m.onImported).not.toHaveBeenCalled();
     });
 
-    it('a publisher whose key changed: "Don\'t use this file", with the check-in-person warning', async () => {
+    it('a publisher whose key changed: "Don\'t use this file", with the ask-in-the-chat warning', async () => {
         verdict = JSON.stringify({ Kind: 3, Reason: 'publisher_key_changed' });
         const m = await open();
         await pasteBundle(m.container);
         const text = m.container.textContent ?? '';
         expect(text).toContain("Don't use this file");
         expect(text).toContain(t('add.err.reason.publisher_key_changed'));
-        expect(text).toContain('Call them to check.');
+        expect(text).toContain('Ask them in your chat.');
         expect(buttons(m.container).map((b) => b.getAttribute('data-button'))).toEqual(['import-close']);
     });
 

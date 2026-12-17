@@ -38,7 +38,7 @@
   "onboarding.p2.body": "You'll need a small VPS (about €5/month), an SSH key, and 10 minutes.",
   "onboarding.p3.start_wizard": "Open the publisher wizard",
   "onboarding.p4.title": "Hand off to your contact",
-  "onboarding.p4.body": "Read these four words to your contact in person or on a phone call. They will check that they match what their Daal app shows.",
+  "onboarding.p4.body": "Share these four words in your chat app, by message or call. They will check that they match what their Daal app shows.",
   "onboarding.ready.title": "You're all set",
   "onboarding.ready.connect": "Connect now",
   "onboarding.migration.title": "Existing Daal install detected",

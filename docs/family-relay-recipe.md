@@ -130,7 +130,8 @@ pilot papers (`docs/pilot/`) say how.
 ### 7. Make and send each file
 
 Make each person's file and send it the way the pilot papers say. Check
-the check words with them by phone or in person.
+the check words with them in the same encrypted chat, or in a voice call
+inside that messenger. Never on a plain phone call.
 
 ### 8. After the files are out
 
