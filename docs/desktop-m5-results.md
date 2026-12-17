@@ -1,0 +1,138 @@
+# Desktop M5 results (0.3.0)
+
+The per-item record that `specs/desktop-packaging-v1.md` §M5 asks for.
+One run, 2026-12-17, through one Hetzner test relay (`desk-test`, CX23,
+fsn1) rented from the S8+ at 21:56 CET and deleted from the S8+ at about
+23:18 CET (server, SSH key, firewall and relay all reported deleted).
+IR-T1 was never used or touched. Egress was checked by comparing the
+observed address with the relay's; this file records only
+"egress = relay IP", never an address.
+
+Result words: **pass**, **fail**, **skip** (not run; the reason is given),
+**not run** (not in this run's scope).
+
+## Builds
+
+| Build | File | sha256 |
+|---|---|---|
+| 70c0e2d (Linux, first run) | `Daal_0.3.0_amd64.deb` | `9afba6cacda2f93779f9593949789176ec700355cb85b708fc00b429a1892274` |
+| | `Daal-0.3.0-1.x86_64.rpm` | `7cdecde5db709bd071ac815b6b2b5a6453a24128b31aa9c9f9aebf5f0b551ce5` |
+| | `Daal_0.3.0_amd64.AppImage` | `52c0e85c5eaf153f9d8e5580eed9bfa40d749c664a8d7a095b471d3fba76bf8d` |
+| 09815cc (Windows, first run) | `Daal_0.3.0_x64-setup-full.exe` | `e09c513202547dfe5c562f2e287aae363fa0f73c18aaed09ce12b258dbe861b8` |
+| | `Daal_0.3.0_x64-setup.exe` | `f53040d4a221beb8d77b7bc731c10a212e88ff013d05f1777bc6a863c57c6d5c` |
+| 61f53ac (the fix, retest) | `Daal_0.3.0_amd64.deb` | `3ee65f80db0c67d099ba6e624966bc1449445cfe64345f19d15dad9982bbd499` |
+| | `Daal-0.3.0-1.x86_64.rpm` | `8a9d6793cda7e2f88c22bb0aeea3a4b39c09e8159762a7a738bc861e3a1d2863` |
+| | `Daal_0.3.0_amd64.AppImage` | `e994561ce35ae0b20fe28c64bbd73d23cd6e97753dd0a0fa713dcfc9667237d3` |
+| | `Daal_0.3.0_x64-setup-full.exe` | `be273ec1aaf4afef6d153606b6a666288d4caf12d1dc6174e57b1c1089022a57` |
+| | `Daal_0.3.0_x64-setup.exe` | `6f7c167ea822cca5f18bdbd93c51f40fa0b9af2d0abad52923d9d51edc476b0e` |
+
+`SHA256SUMS` is unsigned in all three: no desktop release key exists yet
+(§5 item 4). Build 70c0e2d's `build-desktop.sh --linux` checks passed
+(highest GLIBC 2.34 in deb/rpm, 2.35 in the AppImage; `daal` links only
+libc/libm/libgcc), and `install-test.sh … ubuntu:22.04` passed on both
+70c0e2d and 61f53ac.
+
+Routes: the headless box and the first GUI runs used the relay's File for
+everyone (`.sbp`); the per-person `.sbpx` files were made on the S8+ for
+each desktop's own Daal address and moved with `adb pull`, never by a
+message. The check words on every desktop matched the S8+ sheet.
+
+## Linux
+
+### Headless, clean `ubuntu:22.04` container (build 70c0e2d)
+
+| # | Check | Result | Note |
+|---|---|---|---|
+| A1 | Install the deb | pass | apt resolved the dependencies; installed files equal the deb's. |
+| A2 | `daal run` | pass | status: headless, engine ready, system proxy left alone. |
+| A3 | Import with the trust step | pass | `.sbp` (the CLI cannot print a Daal address, and an `.sbpx` needs a keyring: M2.3). `daal import` exit 5 with the words, matched the phone; `daal trust` exit 0, three routes (VLESS Reality, WebSocket TLS, Naive). |
+| A4 | `daal connect` | pass | exit 0, "Connected". |
+| A5 | `curl -x http://127.0.0.1:P https://example.com` | pass | HTTP 200. |
+| A6 | `daal status --json` | pass | carrying, want true, system off. |
+| A7 | Egress | pass | egress = relay IP. |
+| A8 | No destination in logs (M2.3) | pass | example.com, ipify, icanhazip: 0 hits in the run log and every file under the data dir. |
+| A9 | Disconnect, quit | pass | "Not connected", clean stop. |
+| A10 | Purge leaves nothing under `/usr` | pass | none of the 47 `dpkg -L` files left; user data stays, as designed. |
+| — | `ubuntu:24.04` install test | not run | needs network approval for the image pull. |
+
+### GUI on the host GNOME (deb prefix from `dpkg-deb -x`, nested Xwayland, own `XDG_DATA_HOME`)
+
+| # | Check | Result | Note |
+|---|---|---|---|
+| B0 | Record the GNOME proxy first | pass | 16 keys of 5 schemas, mode 'none'. |
+| B1 | Get the desktop's Daal address | pass | "No file yet? Send my address" → "Copy address"; the existing keyring device key was reused. |
+| B2 | S8+: add the person, save the file | pass | «اضافه شد» → «ارسال فایلش» → «ذخیره در گوشی». |
+| B3 | Import the per-person `.sbpx` | **fail** on 70c0e2d, **pass** on 61f53ac | ErrBridge: no package shipped `daal-deploy` (see "Fix" below). Retest: words matched → connected → egress = relay IP; proxy back to 'none'. |
+| B4 | Import the `.sbp` with the trust step | pass | second launch with the file (the `.desktop` Exec line) → "Is this file from desk-test?" → words matched → "File added". |
+| B5 | Connect sets the GNOME proxy | pass | 'manual', http/https on Daal's port; ignore-hosts has LAN ranges, `*.local`, `*.ir`. |
+| B6 | Egress through the proxy and the system proxy | pass | curl and libsoup3 with the GIO resolver: egress = relay IP, example.com 200; again on the Naive way. |
+| B7 | Tray menu en and fa | skip | the host's AppIndicator extension is off; turning it on is an owner setting. |
+| B8 | Close goes to the tray | skip | no tray. The no-tray design (Close quits and restores the proxy) passed. |
+| B9 | Second launch raises the window | pass (partly) | one instance, the hand-over reaches the window; no window manager in the nested X, so the raise itself was not seen. |
+| B10 | `.sbp` while running → add sheet | pass | via the Exec line and `daal import` (exit 10). Not via a file manager: the MIME type is not registered in the owner's session. |
+| B11 | Disconnect restores the proxy | pass | all 16 keys equal the record. |
+| B12 | `kill -9` while connected, start again | pass | proxy 'none' within 0.23 s of the start (`recover()`), then the saved wish reconnected. |
+| B13 | Quit while connected | pass | all 16 keys equal the record. |
+| B14 | Icon in the dash and Alt-Tab (deb on Wayland, AppImage) | skip | needs the owner's real session. |
+| B15 | Autostart after logout and login | skip | would log the owner out. The first start wrote the autostart entry (`--hidden`) and `~/Desktop/daal.desktop`. |
+| B16 | `--hidden` start makes no webview until Open | skip | with no tray the window is created minimized, by design. |
+| B17 | End state | pass | proxy equals the record; files the test made removed; the owner's dev data and keyring untouched. |
+
+## Windows 11 VM (26H2, online, from the clean-install snapshot)
+
+| # | Spec item | Result | Note |
+|---|---|---|---|
+| 1 | Install with SmartScreen (full installer, Mark-of-the-Web ZoneId=3, double-click) | pass | "Windows protected your PC" → More info ("Unknown publisher") → Run anyway; no UAC prompt; English pages; Run\Daal `--hidden`, desktop shortcut, `.sbp`/`.sbpx` → Daal.File. Persian installer text and the shortcut icons were not checked in this run. |
+| 2 | Engine and Cronet load; a Naive route works | pass | `.sbp` by double-click → words matched → connected on VLESS Reality, then on Naive; both DLLs loaded from `resources\`; egress = relay IP. |
+| 2 (`.sbpx`) | Person file by double-click | **fail** on 09815cc, **pass** on 61f53ac | same ErrBridge as Linux. Retest: association open → words matched → connected → WinINet set, egress = relay IP (curl and system proxy), `ProxyEnable=0` after; no console window. |
+| 3 | WinINet on connect and disconnect; Settings → Proxy; Edge | pass | `ProxyEnable=1`, Daal's port, bypass list, auto-detect off while connected; Edge showed the relay; after Disconnect `ProxyEnable=0`, auto-detect back on, RunOnce entry removed. |
+| 4 | Close to the tray; first-close hint once; left-click opens | pass | DPI and dark-taskbar readability not checked. |
+| 5 | Desktop icon while hidden; `.sbp` while running | pass | one process; "File added". The HKCU check in regedit was not done. |
+| 6 | Reboot while connected / not connected | pass | reconnects hidden with no WebView2 of its own; not connected → tray, `ProxyEnable=0`. The Task Manager switch-off part was not run. Found the RunOnce race below. |
+| 7 | Shut down while connected and hidden | pass | WM_ENDSESSION ran `disconnect_for_exit`: the RunOnce pass at logon had nothing to run. Read from Shell-Core events (the app writes no log). |
+| 8 | Kill while connected, then logon → RunOnce restores | pass | a restart stood in for logoff (no auto-logon after logoff); Daal's autostart was switched off for this so RunOnce acted alone. |
+| 9 | Uninstall while connected | pass | proxy restored; Run, RunOnce, StartupApproved, install folder, shortcut and association gone; `%APPDATA%\daal` stays. Upgrade in place: see the review 2 VM run. |
+| 10 | Full installer without WebView2, offline | not run | approximated in the review 2 VM run; a PC that never had WebView2 is still unverified. |
+| 11 | RAM, `--hidden` vs open window | pass | about 62 MB private in the tray with no WebView2 process; about 180–190 MB with the window open. |
+| 12 | Defender scan | pass | current signatures; no detection in the five PE files or either installer. |
+| 13 | Second Windows account and the pipe | not run | |
+| 14 | Taskbar pin (AUMID) and icon sharpness | not run | the pin part passed in the review 2 VM run. |
+| 15 | Publisher keystore survives a restart | skip | creating a publisher key needs a Hetzner token. The device key in Credential Manager kept the same Daal address over 4 restarts. |
+| 16 | Tray icon on light and dark taskbars | not run | |
+| 17 | No Windows Firewall prompt | pass | only 127.0.0.1 listeners; no rule made. |
+| 18 | Kill while connected, desktop icon → proxy back at once | pass | direct about 0.1 s after the start, then the wish reconnected. The "cleaner deleted the install folder" case was not run. |
+| 19 | `--hidden` start never opened, end of session | pass | covered by item 7. |
+| 20 | `libdaalcore.dll` missing → "did not start" | pass | red card, details name the missing library, proxy not touched. |
+
+## Fix made during the run
+
+Build 61f53ac ships `daal-deploy` beside `daal-desktop` in every desktop
+package. Without it a person's `.sbpx` could not be opened and every
+desktop publisher verb failed. See the "(M5 fix 2026-12-17)" note in the
+spec. Desktop publisher flows (renting from a PC) were not exercised.
+
+## Found, not fixed
+
+- **RunOnce race at logon (Windows).** Run starts Daal before Explorer's
+  RunOnce pass; if Daal reconnects and writes its restore entry first, the
+  pass deletes it, and that session has no restore at the next logon after
+  a crash. Fix idea: write the entry again when it is found missing.
+- **No log on Windows.** The desktop app installs no logger, so items 7 and
+  19 could not "read the log".
+- **`daal connect` returns about 0.25 s before the GNOME proxy is set**
+  (3 of 3 runs). A script that uses the system proxy right away can race it.
+- **Wrong advice in two error texts.** ErrBridge and "Daal could not start"
+  both say to close and open Daal again; neither is fixed by a restart.
+- **First-close hint** says the icon is by the clock; on a default
+  Windows 11 it is in the hidden overflow (^).
+- **Settings → Proxy → Edit** shows Daal's per-protocol value in the
+  address box with an empty port; saving that dialog may break it.
+- **Changing the way while connected** applies only from the next connect;
+  the disconnected list marks no chosen way.
+- **Reconnect after Quit.** After Quit while connected (or a kill) the next
+  manual start reconnects, from the saved wish. Uninstall keeps that wish,
+  so a reinstall reconnects at its first start.
+- **Headless CLI cannot print the Daal address**, so a headless box can only
+  use a File for everyone (known, M2.3).
+- **S8+ (Android):** the add-person button shows «در حال افزودن… (2s)»,
+  Latin digits and an English "s" in Persian text.
