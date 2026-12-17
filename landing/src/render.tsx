@@ -7,6 +7,7 @@ import { FIXTURE } from './catalog';
 import { LANGS } from './lang';
 import { Page, type Assets, type PageMeta } from './layout';
 import { PREVIEW_BANNER } from './text-rules.mjs';
+import { SHOTS } from './shots';
 import { Abroad, abroadMeta } from './pages/abroad';
 import { Home, homeMeta } from './pages/home';
 import { InstallAndroid, installAndroidMeta } from './pages/install-android';
@@ -17,7 +18,7 @@ import { LinuxCli, linuxCliMeta } from './pages/linux-cli';
 import { Verify, verifyMeta } from './pages/verify';
 import { BASE, href } from './site';
 
-export { BASE, FIXTURE, PREVIEW_BANNER };
+export { BASE, FIXTURE, PREVIEW_BANNER, SHOTS };
 export type { Assets };
 
 const PAGES: [PageMeta, ComponentType][] = [

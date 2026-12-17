@@ -1,9 +1,16 @@
+import type { ReactNode } from 'react';
 import { FIXTURE } from '../catalog';
 import { PlatformFiles } from '../downloads';
 import { windowsReady } from '../kinds.mjs';
 import { T } from '../lang';
 import type { PageMeta } from '../layout';
+import { Shot, ShotLang } from '../shots';
 import { A, Fold, L, Note, Path, Step, Steps, Sys, Warn } from '../ui';
+
+/** A button of Daal's Persian installer, quoted as it shows. */
+function B({ children }: { children: ReactNode }) {
+  return <span className="ui">{children}</span>;
+}
 
 export const installWindowsMeta: PageMeta = {
   slug: 'install/windows',
@@ -66,17 +73,26 @@ export function InstallWindows() {
         <Step title={<T fa="فایل اصلی را بگیرید." en="Get the main file." />}>
           <PlatformFiles platform="windows" />
         </Step>
-        <Step title={<T fa="اگر ویندوز هشدار داد" en="If Windows warns" />}>
-          <p>
-            <T
-              fa={<>پنجرهٔ <Sys>Windows protected your PC</Sys>: اول <Sys>More info</Sys> و بعد <Sys>Run anyway</Sys>.</>}
-              en={<>In <Sys>Windows protected your PC</Sys>: choose <Sys>More info</Sys>, then <Sys>Run anyway</Sys>.</>}
-            />
-          </p>
+        <Step title={<T fa="فایل را باز کنید. ویندوز هشدار می‌دهد." en="Open the file. Windows warns." />}>
+          <ul className="pages">
+            <li>
+              <T
+                fa={<>با اینترنت: <Sys>Windows protected your PC</Sys>. اول <Sys>More info</Sys>، بعد <Sys>Run anyway</Sys>.</>}
+                en={<>With internet: <Sys>Windows protected your PC</Sys>. Choose <Sys>More info</Sys>, then <Sys>Run anyway</Sys>.</>}
+              />
+            </li>
+            <li>
+              <T
+                fa={<>بدون اینترنت: <Sys>SmartScreen can't be reached right now</Sys>. <Sys>Run</Sys> را انتخاب کنید.</>}
+                en={<>Without internet: <Sys>SmartScreen can't be reached right now</Sys>. Choose <Sys>Run</Sys>.</>}
+              />
+            </li>
+          </ul>
+          <Shot id="win-smartscreen-offline" />
           <Note>
             <T
-              fa="ویندوز هشدار می‌دهد چون دال امضای یک شرکت را ندارد."
-              en="Windows warns because Daal is not signed by a company."
+              fa={<>ویندوز هشدار می‌دهد و می‌نویسد <Sys>Unknown Publisher</Sys>، چون دال امضای یک شرکت را ندارد.</>}
+              en={<>Windows warns, and says <Sys>Unknown Publisher</Sys>, because Daal is not signed by a company.</>}
             />
           </Note>
           <Warn>
@@ -87,6 +103,27 @@ export function InstallWindows() {
           </Warn>
         </Step>
         <Step title={<T fa="نصب کنید." en="Install." />}>
+          <ul className="pages">
+            <li>
+              <T fa={<>«نصب دال»: <B>«ادامه»</B></>} en={<>“Install Daal”: <Sys>Next</Sys></>} />
+            </li>
+            <li>
+              <T fa={<>«محل نصب»: <B>«ادامه»</B></>} en={<>“Install location”: <Sys>Next</Sys></>} />
+            </li>
+            <li>
+              <T fa={<>«نصب شد»: <B>«ادامه»</B></>} en={<>“Installed”: <Sys>Next</Sys></>} />
+            </li>
+            <li>
+              <T fa={<>«دال نصب شد»: <B>«تمام»</B></>} en={<>“Daal is installed”: <Sys>Finish</Sys></>} />
+            </li>
+          </ul>
+          <ShotLang fa="win-finish-fa" en="win-finish-en" />
+          <Note>
+            <T
+              fa={<>روی ویندوز انگلیسی همین صفحه‌ها انگلیسی‌اند: سه بار <Sys>Next</Sys>، بعد <Sys>Finish</Sys>.</>}
+              en="On a Persian Windows these pages are in Persian."
+            />
+          </Note>
           <p>
             <T
               fa="رمز مدیر سیستم لازم نیست. دال فقط برای حساب کاربری شما نصب می‌شود."
@@ -94,11 +131,11 @@ export function InstallWindows() {
             />
           </p>
         </Step>
-        <Step title={<T fa="دال را باز کنید." en="Open Daal." />}>
+        <Step title={<T fa="دال باز می‌شود." en="Daal opens." />}>
           <p>
             <T
-              fa="از منوی Start یا آیکون روی دسکتاپ."
-              en="From the Start menu or the desktop icon."
+              fa="دفعه‌های بعد: از منوی Start یا آیکون روی دسکتاپ."
+              en="Later: from the Start menu or the desktop icon."
             />
           </p>
           <p>
@@ -120,10 +157,11 @@ export function InstallWindows() {
               en="On Windows 11 the icon may be under the ^ arrow by the clock."
             />
           </p>
+          <ShotLang fa="win-tray-fa" en="win-tray-en" />
           <p>
             <T
-              fa={<>برای بستن کامل: <L k="tray_quit" /> در منوی همین آیکون.</>}
-              en={<>To quit fully: <L k="tray_quit" /> in that icon's menu.</>}
+              fa={<>با کلیک روی آیکون، پنجرهٔ دال باز می‌شود. برای بستن کامل: کلیک راست روی آیکون، بعد <L k="tray_quit" />.</>}
+              en={<>Click the icon to open Daal. To quit fully: right-click it, then <L k="tray_quit" />.</>}
             />
           </p>
         </Step>
@@ -136,6 +174,37 @@ export function InstallWindows() {
           </p>
         </Step>
       </Steps>
+
+      <h2>
+        <T fa="حذف دال" en="Uninstall" />
+      </h2>
+      <ul className="pages">
+        <li>
+          <T
+            fa={<>در تنظیمات ویندوز: <Path><Sys>Settings</Sys><Sys>Apps</Sys><Sys>Installed apps</Sys></Path>. کنار Daal، <Sys>…</Sys> و بعد <Sys>Uninstall</Sys>.</>}
+            en={<>In Windows <Path><Sys>Settings</Sys><Sys>Apps</Sys><Sys>Installed apps</Sys></Path>: <Sys>…</Sys> next to Daal, then <Sys>Uninstall</Sys>.</>}
+          />
+        </li>
+        <li>
+          <T fa={<>«حذف دال»: <B>«حذف»</B></>} en={<>“Uninstall Daal”: <Sys>Uninstall</Sys></>} />
+        </li>
+        <li>
+          <T fa={<>«حذف شد»: <B>«بستن»</B></>} en={<>“Uninstalled”: <Sys>Close</Sys></>} />
+        </li>
+      </ul>
+      <ShotLang fa="win-uninstall-fa" en="win-uninstall-en" />
+      <Note>
+        <T
+          fa={<>ویندوز ۱۰: <Path><Sys>Settings</Sys><Sys>Apps</Sys><Sys>Apps &amp; features</Sys></Path>.</>}
+          en={<>Windows 10: <Path><Sys>Settings</Sys><Sys>Apps</Sys><Sys>Apps &amp; features</Sys></Path>.</>}
+        />
+      </Note>
+      <p>
+        <T
+          fa={<>راه‌ها و کلیدهایتان روی کامپیوتر می‌مانند. برای پاک کردن آن‌ها، قبل از حذف، <L k="settings.erase.row_desktop" /> را در <L k="nav.settings" /> دال انتخاب کنید.</>}
+          en={<>Your routes and keys stay on the computer. To remove them, first use <L k="settings.erase.row_desktop" /> in Daal's <L k="nav.settings" />.</>}
+        />
+      </p>
 
       <h2>
         <T fa="اگر مشکلی پیش آمد" en="If something goes wrong" />
@@ -194,8 +263,8 @@ export function InstallWindows() {
       <Fold title={<T fa="نسخهٔ تازه" en="Updates" />}>
         <p>
           <T
-            fa="نسخهٔ تازه را روی نسخهٔ قبلی نصب کنید. فایل‌ها و آدرستان سر جایشان می‌مانند."
-            en="Install the new version over the old one. Your files and address stay."
+            fa="فایل نصب نسخهٔ تازه را باز کنید. در صفحهٔ «دال از قبل نصب است» گزینهٔ اول را نگه دارید و «ادامه» را انتخاب کنید. فایل‌ها و آدرستان سر جایشان می‌مانند."
+            en={<>Open the new installer. On “Already installed”, keep the first choice and choose <Sys>Next</Sys>. Your files and address stay.</>}
           />
         </p>
       </Fold>

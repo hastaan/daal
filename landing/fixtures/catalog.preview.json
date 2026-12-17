@@ -25,7 +25,7 @@
       "kind": "win-full",
       "name": "Daal_0.3.0_x64-setup-full.exe",
       "label": "Windows 10/11 x64, WebView2 inside",
-      "bytes": 318806914,
+      "bytes": 318815215,
       "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
       "built": "2026-12-17",
       "commit": "1234abc"
@@ -35,7 +35,7 @@
       "kind": "win-small",
       "name": "Daal_0.3.0_x64-setup.exe",
       "label": "Windows 10/11 x64, WebView2 bootstrapper",
-      "bytes": 21399001,
+      "bytes": 21408614,
       "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
       "built": "2026-12-17",
       "commit": "1234abc"

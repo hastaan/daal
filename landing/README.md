@@ -51,11 +51,13 @@ landing/
   check-size.mjs          # weight budgets on the built site
   fixtures/catalog.preview.json   # made-up catalog for the preview, "fixture": true
   public/                 # favicons, copied as they are
+  shots/                  # guide screenshots (WebP), made by shots/make-shots.py
   src/
     render.tsx            # every page → HTML (build time only)
     layout.tsx            # <html>, head, header, footer
     pages/*.tsx           # one component per page, both languages side by side
     downloads.tsx         # the download cards
+    shots.tsx             # the screenshots: size, alt text, the <Shot> image
     catalog.ts            # reads the catalog, download addresses
     kinds.mjs             # the kinds of file and their exact names (one place)
     labels.ts             # the app's labels by key
@@ -91,7 +93,9 @@ Every build checks what it built and fails on a problem: text rules,
 fa/en structure, `lang`/`dir`, no script, no outside asset, every local
 address present, the preview banner exactly where it belongs, and the
 weight budgets (no JavaScript; each page's HTML and CSS under 20 KB
-gzipped, under 60 KB with images; the font not counted). `node --test
+gzipped, under 60 KB with images, screenshots included; the font not
+counted). Every screenshot in `shots/` is listed in `src/shots.tsx` with
+its width and height, and the build checks both. `node --test
 landing/check-downloads.test.mjs landing/check-text.test.mjs` runs in
 `tools/hooks/pre-push` (no `npm ci` needed for them).
 

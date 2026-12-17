@@ -8,6 +8,7 @@ import { LangProvider, T, tr, type Lang } from './lang';
 import { BASE, asset, href, type Slug } from './site';
 import { otherLang } from './ui';
 import { PREVIEW_BANNER } from './text-rules.mjs';
+import { ShotUrls } from './shots';
 
 /** Hashed asset addresses, made by build.mjs. */
 export interface Assets {
@@ -15,6 +16,8 @@ export interface Assets {
   cssFa: string;
   eagle: string;
   fontLicence: string;
+  /** Screenshot id → hashed address (src/shots.tsx). */
+  shots: Record<string, string>;
 }
 
 export interface PageMeta {
@@ -148,7 +151,7 @@ export function Page({
           )}
           <Header lang={lang} slug={meta.slug} assets={assets} />
           <main id="main" className="shell">
-            {children}
+            <ShotUrls.Provider value={assets.shots}>{children}</ShotUrls.Provider>
           </main>
           <Footer lang={lang} assets={assets} />
         </body>

@@ -288,6 +288,15 @@ details > summary {
 .steps { padding-inline-start: 1.6em; }
 .steps > li { margin-block: 18px; }
 .step-title { font-weight: 700; font-size: 18px; margin-block-end: 4px; }
+.pages { padding-inline-start: 1.2em; margin-block: 4px 8px; }
+.shot { margin-block: 8px 14px; }
+.shot img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
 
 .box {
   margin-block: 24px;

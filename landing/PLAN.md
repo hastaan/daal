@@ -554,10 +554,25 @@ suggest files learn new addresses by themselves.
 
 1. Download the main file (`…-setup-full.exe`). 64-bit Windows 10 or 11
    only.
-2. "Windows protected your PC": choose "More info" → "Run anyway". Daal is
-   not signed by a company, so Windows warns. Do this only for a file from
-   this page or from your helper, after checking its SHA-256.
-3. No admin password is needed. It installs for your user only.
+2. Windows warns in one of two ways. With internet: "Windows protected
+   your PC" → "More info" → "Run anyway". Without internet: "SmartScreen
+   can't be reached right now" → "Run". Both say "Unknown Publisher": Daal
+   is not signed by a company. Do this only for a file from this page or
+   from your helper, after checking its SHA-256.
+3. The installer's pages (Persian on a Persian Windows, English otherwise;
+   checked on a clean Windows 11 VM, build 09815cc): "Install Daal" → Next;
+   "Install location" → Next; "Installed" → Next; "Daal is installed" →
+   Finish ("Open Daal" and "Desktop shortcut" ticked), and Daal opens. No
+   admin password is needed. It installs for your user only.
+3b. Uninstall: Windows Settings → Apps → Installed apps → "…" next to
+   Daal → Uninstall (Windows 10: Apps & features); "Uninstall Daal" →
+   Uninstall; "Uninstalled" → Close. Routes and keys stay; "Erase Daal
+   from this computer" in Daal's Settings removes them.
+3c. Screenshots: the real installer's dialogs from the VM runs, small
+   palette WebP in `landing/shots/` (`make-shots.py` makes them), listed
+   in `src/shots.tsx`; English dialogs on the English page, Persian ones
+   on the Persian page; Windows' own SmartScreen window (English) on
+   both. Lazy-loaded, width and height set, alt text in both languages.
 4. Closing the window keeps Daal running: "Daal is still running. Its icon
    is by the clock." / «دال هنوز باز است. آیکونش کنار ساعت است.» On
    Windows 11 the icon may be under the ^ arrow by the clock. "Quit Daal" /

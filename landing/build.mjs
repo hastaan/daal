@@ -4,8 +4,9 @@
 //
 // 1. Vite builds src/render.tsx for Node (an SSR build into .ssr/), with
 //    the aliases and constants of vite.config.ts.
-// 2. The CSS, the eagle and the Persian font are copied into assets/ with
-//    a content hash in their names; public/ is copied as it is; the font's
+// 2. The CSS, the eagle, the Persian font and the guides' screenshots
+//    (shots/, listed in src/shots.tsx) are copied into assets/ with a
+//    content hash in their names; public/ is copied as it is; the font's
 //    licence (OFL.txt) goes next to the font.
 // 3. Every page is rendered to finished HTML, one index.html per address,
 //    plus /index.html (the Persian home) and /404.html.
@@ -31,6 +32,19 @@ const SSR = join(HERE, '.ssr');
 
 function hash8(buf) {
   return createHash('sha256').update(buf).digest('hex').slice(0, 8);
+}
+
+/** Width and height of a WebP file (lossy, lossless or extended). */
+function webpSize(buf) {
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') throw new Error('not a WebP file');
+  const chunk = buf.toString('ascii', 12, 16);
+  if (chunk === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+  if (chunk === 'VP8L') {
+    const b = buf.readUInt32LE(21);
+    return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 };
+  }
+  if (chunk === 'VP8X') return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+  throw new Error(`unknown WebP chunk ${chunk}`);
 }
 
 async function minifyCss(code, name) {
@@ -60,7 +74,7 @@ async function main() {
 
   // 2. Files.
   rmSync(OUT, { recursive: true, force: true });
-  mkdirSync(join(OUT, 'assets'), { recursive: true });
+  mkdirSync(join(OUT, 'assets', 'shots'), { recursive: true });
   cpSync(join(HERE, 'public'), OUT, { recursive: true });
 
   const put = (name, data) => {
@@ -80,11 +94,28 @@ async function main() {
   const faSrc = readFileSync(join(HERE, 'src/styles/fa.css'), 'utf8');
   if (!faSrc.includes("url('__VAZIRMATN__')")) throw new Error("fa.css lost its url('__VAZIRMATN__')");
   const faCss = await minifyCss(faSrc.replace("url('__VAZIRMATN__')", `url('${fontUrl}')`), 'fa.css');
+  // Screenshots: each file listed in src/shots.tsx, with the size the page
+  // states; a file in shots/ that no page lists is a mistake too.
+  const shots = {};
+  const listed = new Set();
+  for (const [id, s] of Object.entries(site.SHOTS)) {
+    const data = readFileSync(join(HERE, 'shots', s.file));
+    const { width, height } = webpSize(data);
+    if (width !== s.width || height !== s.height) {
+      throw new Error(`shots/${s.file} is ${width}x${height}; src/shots.tsx says ${s.width}x${s.height}`);
+    }
+    shots[id] = hashed(`shots/${s.file.replace(/\.webp$/, '')}`, 'webp', data);
+    listed.add(s.file);
+  }
+  for (const f of readdirSync(join(HERE, 'shots'))) {
+    if (f.endsWith('.webp') && !listed.has(f)) throw new Error(`shots/${f} is not listed in src/shots.tsx`);
+  }
   const assets = {
     css: hashed('base', 'css', baseCss),
     cssFa: hashed('fa', 'css', faCss),
     eagle,
     fontLicence,
+    shots,
   };
 
   // 3. Pages.
