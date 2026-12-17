@@ -8,6 +8,27 @@ fetches; preview first, nothing published.
 Nothing here is deployed. `tools/deploy-landing.sh` runs only with
 `--dry-run`. No push, no gh-pages, no release, no tag.
 
+**Built 2026-12-17 on `feat/landing-v2`** (see `landing/README.md`).
+Differences from the text below:
+- Build: Vite builds `src/render.tsx` for Node (SSR), `build.mjs` writes
+  the pages and hashed assets and checks them; `vite preview` serves the
+  result. No MPA inputs and no `npm run dev` (no hot reload).
+- Windows: `windows` stays out of the allowed platforms until
+  `WINDOWS_CONNECT_WALKED` (`src/kinds.mjs`) is set. The real build's
+  Windows page says "Not ready yet" and no guide links to it; the preview
+  shows the Windows card and guide under a "Not ready yet" line.
+- Android `.ir`: no bypass on Android (proxy mode §3.3, "Android
+  parity"), so the Iran fold says to disconnect for Iranian sites.
+- Text checks: the source half runs in the pre-push hook; the built-HTML
+  half runs inside every build (CI has no `landing/node_modules`).
+- Not done: the Arabic-range font subset (needs `fonttools`); the
+  Samsung/Xiaomi battery paths (not checked on a phone).
+- Added: a Content-Security-Policy and `no-referrer` in every page; a
+  light colour scheme; per-file hashes on the check page.
+- Persian: «اندروید»، «ویندوز»، «لینوکس»; «دستور» for a terminal command;
+  Windows and Play Protect buttons quoted in English as the system shows
+  them.
+
 ---
 
 ## 1. Pages and addresses
