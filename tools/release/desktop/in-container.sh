@@ -622,7 +622,13 @@ EOF
     done
     # daal-deploy.exe (the publisher helper, beside the exe): as built.
     deploy="$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe"
-    [ -f "$out/daal-deploy.exe" ] && deploy="$out/daal-deploy.exe"
+    # The VM app folder (daal-desktop.exe copied out): its own helper must
+    # be there, never the build output standing in for it (compared with
+    # itself, that passed).
+    if [ -f "$out/daal-desktop.exe" ]; then
+      [ -f "$out/daal-deploy.exe" ] || bad "$out has daal-desktop.exe but no daal-deploy.exe"
+      deploy="$out/daal-deploy.exe"
+    fi
     if [ -f "$deploy" ]; then
       deploy_checks "$deploy" || bad "daal-deploy.exe fails its checks (above)"
       cmp -s "$deploy" "$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe" || bad "$out/daal-deploy.exe is not the one built"
@@ -874,6 +880,23 @@ for name, body, l in [("PREINSTALL", pre_i, "!insertmacro DAAL_STATUS_LINE ${SW_
                       ("POSTINSTALL", post_i, "!insertmacro DAAL_STATUS_LINE ${SW_SHOW}"),
                       (".onInstFailed", failed, "!insertmacro DAAL_STATUS_LINE ${SW_SHOW}")]:
     need(at_top(body, l), "%s lacks (unconditionally): %s" % (name, l))
+
+# A running publisher helper (daal-deploy.exe, it can outlive a killed
+# Daal mid-rent) stops an update or an uninstall with $(appRunning): looked
+# for after the proxy restore (step 4), never killed (review of the
+# daal-deploy ship, M6).
+stop = block("!macro DAAL_STOP_AND_RESTORE", "!macroend")
+find_d = 'nsis_tauri_utils::FindProcessCurrentUser "daal-deploy.exe"'
+restore_l = [i for i, l in enumerate(stop) if "--restore-proxy" in l]
+find_i = [i for i, l in enumerate(stop) if l == find_d]
+need(find_i and restore_l and min(find_i) > max(restore_l),
+     "DAAL_STOP_AND_RESTORE does not look for daal-deploy.exe after --restore-proxy")
+need(not any("KillProcess" in l and "daal-deploy" in l for l in stop), "DAAL_STOP_AND_RESTORE kills daal-deploy.exe")
+if find_i:
+    after = stop[min(find_i):]
+    need('Abort "$R1"' in after, "DAAL_STOP_AND_RESTORE goes on while daal-deploy.exe runs")
+need(at_top(pre_i, "!insertmacro DAAL_STOP_AND_RESTORE") and at_top(pre_u, "!insertmacro DAAL_STOP_AND_RESTORE"),
+     "PREINSTALL or PREUNINSTALL does not run DAAL_STOP_AND_RESTORE unconditionally")
 PY
       )
       grep -qxF '!define INSTALLERICON "/src/client-shell/tauri/src-tauri/icons/icon.ico"' "$nsi" || bad "$(basename "$nsi"): the installer icon is not icons/icon.ico"

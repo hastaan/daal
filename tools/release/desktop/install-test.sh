@@ -22,6 +22,8 @@
 #   3. MIME: *.sbp and *.sbpx by name and an .sbpx by its magic alone are
 #      Daal's types, and Daal.desktop is their default application.
 #   4. `daal-deploy users-unpack-sbpx -h` (0: the .sbpx verb is there),
+#      a seal and unseal round trip with a test key pair through the
+#      installed helper (the bytes come back, a wrong key is refused),
 #      `daal --help` (0), `daal status` with nothing running (3),
 #      `daal-desktop status` (dispatched to daal, 3), and a headless
 #      `daal run`: status --json (0), quit (0). No route exists, so
@@ -139,6 +141,24 @@ done
 step "4. the daal command"
 export XDG_RUNTIME_DIR=/tmp/run; mkdir -p -m 0700 $XDG_RUNTIME_DIR
 want_rc 0 "daal-deploy users-unpack-sbpx -h (the .sbpx verb)" daal-deploy users-unpack-sbpx -h
+# The shipped helper really unseals: seal step 3's fixture .sbp to a test
+# X25519 pair (RFC 7748 section 6.1, Alice's keys; never a real key), open
+# it with the private half on stdin as the app does, compare.
+rt_priv=77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a
+rt_pub=8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a
+want_rc 0 "daal-deploy users-pack-sbpx (test key)" daal-deploy users-pack-sbpx --in /tmp/x.sbp --recipient-pub-hex "$rt_pub" --out /tmp/rt.sbpx
+if printf '%s' "$rt_priv" | daal-deploy users-unpack-sbpx --in /tmp/rt.sbpx --out /tmp/rt.sbp >/dev/null 2>&1 \
+   && cmp -s /tmp/x.sbp /tmp/rt.sbp; then
+  ok "daal-deploy users-unpack-sbpx: the sealed fixture opens to the same bytes"
+else
+  bad "daal-deploy users-unpack-sbpx: the round trip failed"
+fi
+if printf '%s' "${rt_priv%?}0" | daal-deploy users-unpack-sbpx --in /tmp/rt.sbpx --out /tmp/rt-wrong.sbp >/dev/null 2>&1; then
+  bad "daal-deploy users-unpack-sbpx opened the file with the wrong key"
+else
+  ok "daal-deploy users-unpack-sbpx: the wrong key is refused"
+fi
+rm -f /tmp/rt.sbpx /tmp/rt.sbp /tmp/rt-wrong.sbp
 want_rc 0 "daal --help" daal --help
 want_rc 3 "daal status (nothing running)" daal status
 want_rc 3 "daal-desktop status (dispatched)" daal-desktop status

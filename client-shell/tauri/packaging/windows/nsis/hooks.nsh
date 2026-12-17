@@ -20,6 +20,13 @@
 ;   4. `daal-desktop.exe --restore-proxy`: puts the proxy setting back if a
 ;      crash or the kill left it pointing at Daal. Exit 0 means nothing of
 ;      Daal's is left set; anything else means it may be.
+;   4b. The publisher helper `daal-deploy.exe` (beside the exe) can outlive
+;      a killed or crashed Daal, possibly while renting a server. Wait up
+;      to 10 s for it to end; still running: show $(appRunning) and stop,
+;      as for exit 9. Never kill it (that strands a paid server), and never
+;      go on (its image is locked: the update's File would fail, the
+;      uninstaller's Delete would leave the folder). After step 4, so the
+;      proxy setting is back whatever happens.
 ;   5. Uninstall only, not an update ($UpdateMode, /UPDATE): on exit 0
 ;      delete the restore-at-logon RunOnce value (it points into
 ;      $INSTDIR, which is about to go), the Task Manager startup state
@@ -87,6 +94,25 @@
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --restore-proxy' $R2
     ${If} ${Errors}
       StrCpy $R2 1
+    ${EndIf}
+    ; 4b. A publisher helper still running: wait up to 20 x 0.5 s, then stop.
+    StrCpy $R3 0
+    ${Do}
+      nsis_tauri_utils::FindProcessCurrentUser "daal-deploy.exe"
+      Pop $R0
+      ${If} $R0 <> 0
+      ${OrIf} $R3 >= 20
+        ${Break}
+      ${EndIf}
+      Sleep 500
+      IntOp $R3 $R3 + 1
+    ${Loop}
+    ${If} $R0 = 0
+      nsis_tauri_utils::StrReplace "$(appRunning)" "{{product_name}}" "${PRODUCTNAME}"
+      Pop $R1
+      IfSilent +2
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$R1"
+      Abort "$R1"
     ${EndIf}
   ${EndIf}
 !macroend
