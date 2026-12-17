@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# tools/release/build-desktop.sh: make the desktop installers that are
+# handed over (Windows NSIS, Linux deb/rpm), inside one Ubuntu 22.04
+# container, and refuse to make a wrong one.
+#
+# specs/desktop-packaging-v1.md M3.1, M3.2, M4.1, M4.4, M4.7.
+#
+# WHY A CONTAINER. The shell built on this laptop needs GLIBC_2.39 and
+# would not start on Ubuntu 22.04 or Debian 12; built in ubuntu:22.04 it
+# needs at most 2.35, which the Linux check enforces. The same image holds
+# mingw-w64 (win32 threads) and NSIS for the Windows build
+# (x86_64-pc-windows-gnu, spec D1): no Windows machine, no Microsoft SDK.
+#
+# MODES (one per run)
+#
+#   --image         build the image daal-desktop-build:jammy from
+#                   tools/release/desktop/Dockerfile.jammy. NETWORK (apt,
+#                   rustup, Node; each pinned or hash-checked there).
+#   --fetch         NETWORK: cargo fetch for both targets, npm ci for the
+#                   Tauri CLI and client-ui, into the build cache. The Go
+#                   modules come from the host's module cache.
+#   --fetch-windows-tools
+#                   NETWORK, NOT RUN YET (needs the owner's approval): one
+#                   networked bundler run so Tauri downloads into the cache
+#                   nsis_tauri_utils.dll (GitHub, SHA1-pinned by the
+#                   bundler), the WebView2 bootstrapper and the WebView2
+#                   offline installer (Microsoft).
+#   --windows       offline: engine DLL, Windows shell, both NSIS installers
+#                   (Daal_<v>_x64-setup.exe with the WebView2 bootstrapper,
+#                   Daal_<v>_x64-setup-full.exe with the offline WebView2
+#                   installer; the full one is the default to hand out).
+#   --linux         offline: engine .so, Linux shell, .deb and .rpm.
+#   --all           --linux then --windows.
+#   --check-windows offline: spike S1 only (cargo check for the Windows
+#                   target, GOOS=windows go vet), no artefacts.
+#
+# FLAGS
+#   --compile-only  build and check, then delete the output.
+#   --dev           allow a dirty tree; output goes to
+#                   dist-release/desktop/<v>-dev/ and SOURCE_COMMIT says
+#                   "-dirty". Never hand a --dev build to anyone.
+#
+# WHAT A BUILD DOES, in order (a red step stops it)
+#   1. One run at a time (a lock in .git); the whole run holds
+#      tools/heavy.sh's lock, so no other heavy job runs beside it.
+#   2. VERSION == tauri.conf.json version == src-tauri/Cargo.toml version;
+#      no "-dev" in a release; a clean tree unless --dev.
+#   3. client-ui/dist, built once in the container (npm ci --offline).
+#   4. The engine for the target (tools/build-engine-desktop.sh, in the
+#      container), staged fresh into client-shell/tauri/src-tauri/stage/.
+#      Windows: imports only KERNEL32/msvcrt; exports equal the Linux
+#      engine's when that is staged too.
+#   5. npx tauri build with --network none, CARGO_TARGET_DIR
+#      src-tauri/target-jammy, the release-only config in
+#      client-shell/tauri/packaging/tauri.release.<os>.json (spec D30).
+#   6. Checks (M3.6, M4.7), then copies to dist-release/desktop/<v>/<os>/
+#      with SHA256SUMS, SOURCE_COMMIT and toolchain.txt.
+#   7. SHA256SUMS.sig with the desktop release key (spec D23) when
+#      DAAL_DESKTOP_RELEASE_KEY names one OUTSIDE the repository. With no
+#      key configured the sums are left unsigned and the run says so.
+#
+# ENV
+#   DAAL_DESKTOP_CACHE         build cache on disk (default
+#                              ~/.cache/daal-desktop-build; never /tmp,
+#                              which is a RAM disk here)
+#   DAAL_DESKTOP_RELEASE_KEY   path of the Ed25519 private key (optional)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+ME="build-desktop"
+IMAGE="daal-desktop-build:jammy"
+CACHE="${DAAL_DESKTOP_CACHE:-$HOME/.cache/daal-desktop-build}"
+GOROOT_HOST="/usr/lib/go-1.26"
+# Ubuntu's Go keeps src/, lib/, api/ under /usr/share (links from GOROOT).
+GOSHARE_HOST="/usr/share/go-1.26"
+GOMOD_HOST="${GOMODCACHE:-$HOME/go/pkg/mod}"
+TAURI_DIR="$ROOT/client-shell/tauri"
+SRC_TAURI="$TAURI_DIR/src-tauri"
+
+say() { echo "$ME: $*" >&2; }
+die() { echo "$ME: FATAL: $*" >&2; exit 1; }
+
+mode=""; compile_only=0; dev=0
+for a in "$@"; do
+  case "$a" in
+    --image|--fetch|--fetch-windows-tools|--windows|--linux|--all|--check-windows)
+      [[ -z "$mode" ]] || die "one mode per run (got $mode and $a)"
+      mode="$a" ;;
+    --compile-only) compile_only=1 ;;
+    --dev) dev=1 ;;
+    -h|--help) sed -n '2,/^set /{/^#/p}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument '$a' (see --help)" ;;
+  esac
+done
+[[ -n "$mode" ]] || die "no mode given (see --help)"
+
+case "$CACHE" in /tmp/*) die "DAAL_DESKTOP_CACHE is under /tmp (a RAM disk here); use a folder on disk" ;; esac
+
+# ---- one heavy job at a time ----------------------------------------------
+# Re-run this script under tools/heavy.sh unless a parent already holds it.
+if [[ -z "${DAAL_HEAVY_JOB:-}" ]]; then
+  exec "$ROOT/tools/heavy.sh" "$0" "$@"
+fi
+
+# ---- one run of this script at a time --------------------------------------
+gd="$(git -C "$ROOT" rev-parse --git-common-dir)"
+case "$gd" in /*) ;; *) gd="$ROOT/$gd" ;; esac
+exec 8>>"$gd/daal-build-desktop.lock"
+flock -n 8 || die "another run of build-desktop.sh is building now (lock $gd/daal-build-desktop.lock)"
+
+mkdir -p "$CACHE"/{home,cargo,npm,gocache,ui,logs}
+
+# ---- the container --------------------------------------------------------
+# run_in <net|offline> <step> [args...]: one in-container step.
+run_in() {
+  local net="$1"; shift
+  local netflag=(--network none) gomod_mode=ro
+  if [[ "$net" == net ]]; then netflag=(); fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 \
+    || die "the image $IMAGE is missing: run tools/release/build-desktop.sh --image first"
+  docker run --rm "${netflag[@]}" \
+    --memory 6g --memory-swap 6g \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/work/home -e CARGO_HOME=/work/cargo -e npm_config_cache=/work/npm \
+    -e GOCACHE=/work/gocache -e GOMODCACHE=/gomod -e GOPROXY=off -e GOTOOLCHAIN=local \
+    -e GOFLAGS="-mod=readonly -p=3" -e GOMAXPROCS=4 \
+    -e CARGO_BUILD_JOBS=4 -e APPIMAGE_EXTRACT_AND_RUN=1 \
+    -e CARGO_NET_OFFLINE="$([[ "$net" == net ]] && echo false || echo true)" \
+    -e DAAL_BUILD_COMMIT="$COMMIT" -e DAAL_HOST_USER="$(id -un)" \
+    -e TAURI_SIGNING_PRIVATE_KEY= \
+    -v "$ROOT:/src" -v "$CACHE:/work" \
+    -v "$GOMOD_HOST:/gomod:$gomod_mode" -v "$GOROOT_HOST:$GOROOT_HOST:ro" -v "$GOSHARE_HOST:$GOSHARE_HOST:ro" \
+    -w /src "$IMAGE" bash /src/tools/release/desktop/in-container.sh "$@"
+}
+
+COMMIT="$(git -C "$ROOT" rev-parse --short=7 HEAD)"
+if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then COMMIT="$COMMIT-dirty"; fi
+
+# ---- version and tree -----------------------------------------------------
+check_version_and_tree() {
+  local v tv cv
+  v="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+  tv="$(sed -n 's/^    "version": "\(.*\)",$/\1/p' "$SRC_TAURI/tauri.conf.json" | head -n1)"
+  cv="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC_TAURI/Cargo.toml" | head -n1)"
+  [[ "$v" == "$tv" ]] || die "VERSION ($v) and tauri.conf.json ($tv) differ"
+  [[ "$v" == "$cv" ]] || die "VERSION ($v) and src-tauri/Cargo.toml ($cv) differ"
+  if [[ $dev -eq 0 ]]; then
+    [[ "$v" != *-dev* ]] || die "VERSION $v is a -dev version; a release needs a plain a.b.c (or pass --dev)"
+    [[ "$COMMIT" != *-dirty ]] || die "the tree has uncommitted changes; commit first (or pass --dev for a build nobody gets)"
+  fi
+  VERSION="$v"
+  OUTDIR="$ROOT/dist-release/desktop/$v"
+  [[ $dev -eq 0 ]] || OUTDIR="$ROOT/dist-release/desktop/$v-dev"
+}
+
+# ---- signing (spec D23) ---------------------------------------------------
+sign_sums() {
+  local dir="$1" key="${DAAL_DESKTOP_RELEASE_KEY:-}"
+  if [[ -z "$key" ]]; then
+    say "NOT SIGNED: no desktop release key is configured (DAAL_DESKTOP_RELEASE_KEY)."
+    say "  $dir/SHA256SUMS is written unsigned. The key does not exist yet (spec §5 item 4)."
+    rm -f "$dir/SHA256SUMS.sig"
+    return 0
+  fi
+  [[ -f "$key" ]] || die "DAAL_DESKTOP_RELEASE_KEY does not name a file"
+  local rk; rk="$(cd "$(dirname "$key")" && pwd -P)/$(basename "$key")"
+  case "$rk" in "$ROOT"/*) die "the release key is inside the repository; keep it outside the tree" ;; esac
+  openssl pkeyutl -sign -inkey "$rk" -rawin -in "$dir/SHA256SUMS" -out "$dir/SHA256SUMS.sig"
+  say "signed: $dir/SHA256SUMS.sig"
+}
+
+write_meta() { # <dir> <os>
+  local dir="$1" os="$2"
+  (cd "$dir" && sha256sum -- $(ls | grep -vE '^(SHA256SUMS|SHA256SUMS\.sig|SOURCE_COMMIT|toolchain\.txt)$') > SHA256SUMS)
+  echo "$COMMIT" > "$dir/SOURCE_COMMIT"
+  run_in offline toolchain > "$dir/toolchain.txt"
+  {
+    echo "image: $(docker image inspect --format '{{.Id}}' "$IMAGE")"
+    echo "os: $os"
+    echo "sizes:"
+    (cd "$dir" && for f in *; do case "$f" in SHA256SUMS*|SOURCE_COMMIT|toolchain.txt) ;; *) printf '  %s %s\n' "$f" "$(stat -c %s "$f")" ;; esac; done)
+  } >> "$dir/toolchain.txt"
+  sign_sums "$dir"
+}
+
+# ---- builds ---------------------------------------------------------------
+release_config() { # <os> <extra-json-or-empty> -> path of a merged config file under src-tauri/target-jammy
+  local os="$1" extra="$2" out="$SRC_TAURI/target-jammy/release-config-$os.json"
+  mkdir -p "$SRC_TAURI/target-jammy"
+  python3 - "$TAURI_DIR/packaging/tauri.release.$os.json" "$extra" "$out" <<'PY'
+import json, sys
+base = json.load(open(sys.argv[1]))
+extra = json.loads(sys.argv[2]) if sys.argv[2] else {}
+def merge(a, b):
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            merge(a[k], v)
+        else:
+            a[k] = v
+    return a
+cfg = merge(base, extra)
+cfg = merge(cfg, {"build": {"beforeBuildCommand": ""}})
+json.dump(cfg, open(sys.argv[3], "w"), indent=2)
+PY
+  echo "/src/${out#"$ROOT"/}"
+}
+
+build_windows() {
+  check_version_and_tree
+  run_in offline ui
+  run_in offline engine windows
+  if [[ -f "$SRC_TAURI/stage/linux-x64/libdaalcore.so" ]]; then
+    run_in offline compare-exports
+  fi
+  local nsis="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release/bundle/nsis"
+  local out="$OUTDIR/windows"
+  rm -rf "$out"; mkdir -p "$out"
+  local kind mode cfg name
+  for kind in full small; do
+    if [[ $kind == full ]]; then
+      mode='{"type":"offlineInstaller","silent":true}'; name="Daal_${VERSION}_x64-setup-full.exe"
+    else
+      mode='{"type":"embedBootstrapper","silent":true}'; name="Daal_${VERSION}_x64-setup.exe"
+    fi
+    cfg="$(release_config windows "{\"bundle\":{\"windows\":{\"webviewInstallMode\":$mode}}}")"
+    rm -rf "$nsis"
+    if ! run_in offline tauri x86_64-pc-windows-gnu nsis "$cfg"; then
+      say "the NSIS bundling step failed (offline). If the log above shows a download"
+      say "(nsis_tauri_utils.dll or WebView2), the bundler cache is cold: those downloads"
+      say "need the owner's approval, then: tools/release/build-desktop.sh --fetch-windows-tools"
+      exit 1
+    fi
+    local built; built="$(ls "$nsis"/*-setup.exe 2>/dev/null | head -n1)"
+    [[ -n "$built" ]] || die "no installer in $nsis"
+    cp "$built" "$out/$name"
+    cp "$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release/nsis/x64/installer.nsi" "$out/.installer-$kind.nsi"
+  done
+  run_in offline verify-windows "/src/${out#"$ROOT"/}"
+  rm -f "$out"/.installer-*.nsi
+  if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
+  write_meta "$out" windows
+  ls -l "$out" >&2
+}
+
+build_linux() {
+  check_version_and_tree
+  run_in offline ui
+  run_in offline engine linux
+  local bdir="$SRC_TAURI/target-jammy/x86_64-unknown-linux-gnu/release/bundle"
+  local out="$OUTDIR/linux"
+  rm -rf "$out" "$bdir/deb" "$bdir/rpm"; mkdir -p "$out"
+  local cfg; cfg="$(release_config linux "")"
+  run_in offline tauri x86_64-unknown-linux-gnu deb,rpm "$cfg"
+  cp "$bdir"/deb/*.deb "$bdir"/rpm/*.rpm "$out/"
+  run_in offline verify-linux "/src/${out#"$ROOT"/}"
+  if [[ $compile_only -eq 1 ]]; then rm -rf "$out"; say "compile-only: built and checked, output deleted"; return; fi
+  write_meta "$out" linux
+  ls -l "$out" >&2
+}
+
+case "$mode" in
+  --image)
+    docker build -t "$IMAGE" -f "$ROOT/tools/release/desktop/Dockerfile.jammy" "$ROOT/tools/release/desktop"
+    ;;
+  --fetch)
+    # Go modules: the host's cache, read-only; a missing module fails the
+    # engine build with a hint, it is never fetched silently here.
+    run_in net fetch
+    ;;
+  --fetch-windows-tools)
+    die "not enabled: these downloads (nsis_tauri_utils.dll from GitHub; the WebView2 bootstrapper
+       and offline installer from Microsoft) wait for the owner's approval (spec §5 item 3)."
+    ;;
+  --check-windows)
+    run_in offline check-windows
+    run_in offline go-vet-windows
+    ;;
+  --windows) build_windows ;;
+  --linux) build_linux ;;
+  --all) build_linux; build_windows ;;
+esac
+say "done ($mode)"

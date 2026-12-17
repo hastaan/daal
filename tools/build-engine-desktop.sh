@@ -17,12 +17,19 @@
 #                     over it the build FAILS (a finding, not a silent change).
 #
 # Outputs, in OUT_DIR:
-#   libdaalcore.so                     the engine (c-shared)
+#   libdaalcore.so                     the engine (c-shared)       linux/amd64
 #   libcronet.so, libcronet.so.stamp   unless DAAL_NAIVE=0
+#   libdaalcore.dll                    the engine (c-shared)       windows/amd64
+#   libcronet.dll, libcronet.dll.stamp unless DAAL_NAIVE=0
 #
-# linux/amd64 only for now (P1). windows/amd64 is the same tags and needs
-# a mingw (or zig) C toolchain for -buildmode=c-shared (P2): this script
-# refuses any other target rather than half-building one.
+# Targets: the Go environment's GOOS/GOARCH (set GOOS=windows GOARCH=amd64
+# for the Windows DLL). linux/amd64 builds with the host C compiler.
+# windows/amd64 (specs/desktop-packaging-v1.md M4.1) builds with mingw-w64
+# in the WIN32 thread model, x86_64-w64-mingw32-gcc-win32 (CC overrides
+# it): the posix model would make the DLL need libwinpthread-1.dll, which
+# family PCs do not have. The DLL may import only KERNEL32.dll and
+# msvcrt.dll; anything else fails the build. Any other target is refused
+# rather than half-built.
 #
 # ---------------------------------------------------------------------
 # TAGS. Android's list (tools/build-engine-android.sh) plus ONE:
@@ -61,10 +68,14 @@ GOARCH_T="$(cd "$ROOT/core" && go env GOARCH)"
 case "$GOOS_T/$GOARCH_T" in
   linux/amd64) LIB=libdaalcore.so; CRONET=libcronet.so ;;
   windows/amd64)
-    echo "FATAL: windows/amd64 is P2 (specs/desktop-proxy-mode-v1.md §1.1): it needs a mingw or zig" >&2
-    echo "       C toolchain for -buildmode=c-shared and libcronet.dll staging. Not built here." >&2
-    exit 1 ;;
-  *) echo "FATAL: no desktop engine target for $GOOS_T/$GOARCH_T (P1 builds linux/amd64)" >&2; exit 1 ;;
+    LIB=libdaalcore.dll; CRONET=libcronet.dll
+    export CC="${CC:-x86_64-w64-mingw32-gcc-win32}"
+    command -v "$CC" >/dev/null 2>&1 || {
+      echo "FATAL: windows/amd64 needs the mingw-w64 C compiler '$CC' (win32 threads)." >&2
+      echo "       It is in the build container (tools/release/desktop/Dockerfile.jammy)." >&2
+      exit 1
+    } ;;
+  *) echo "FATAL: no desktop engine target for $GOOS_T/$GOARCH_T (linux/amd64, windows/amd64)" >&2; exit 1 ;;
 esac
 
 # The tag list: tools/build-engine-android.sh's, plus daal_proxy.
@@ -89,7 +100,8 @@ echo "==> desktop engine $GOOS_T/$GOARCH_T, tags: $TAGS"
   CGO_ENABLED=1 go build -buildmode=c-shared -tags "$TAGS" -trimpath -buildvcs=false \
     -ldflags "-s -w" -o "$OUT/$LIB" ./cmd/libdaalcore
 )
-rm -f "$OUT/${LIB%.so}.h"
+# go build writes a C header beside the library; nothing uses it.
+rm -f "$OUT/libdaalcore.h"
 
 # Field-test sentinel: present only when asked for.
 if grep -aqF "$FT_SENTINEL" "$OUT/$LIB"; then
@@ -105,12 +117,39 @@ elif [ "$FIELD_TEST" = "1" ]; then
 fi
 
 # The proxy-mode export must be there (it is untagged: every build has it).
-if command -v nm >/dev/null 2>&1; then
-  if ! nm -D --defined-only "$OUT/$LIB" | grep -q ' T engine_set_proxy_mode$'; then
-    echo "FATAL: $OUT/$LIB does not export engine_set_proxy_mode." >&2
-    exit 1
-  fi
-fi
+case "$LIB" in
+  *.so)
+    if command -v nm >/dev/null 2>&1; then
+      if ! nm -D --defined-only "$OUT/$LIB" | grep -q ' T engine_set_proxy_mode$'; then
+        echo "FATAL: $OUT/$LIB does not export engine_set_proxy_mode." >&2
+        exit 1
+      fi
+    fi ;;
+  *.dll)
+    PE_OBJDUMP="${PE_OBJDUMP:-x86_64-w64-mingw32-objdump}"
+    if ! command -v "$PE_OBJDUMP" >/dev/null 2>&1; then
+      rm -f "$OUT/$LIB"
+      echo "FATAL: $PE_OBJDUMP is missing; the DLL's exports and imports cannot be checked." >&2
+      exit 1
+    fi
+    pe="$("$PE_OBJDUMP" -p "$OUT/$LIB")"
+    if ! printf '%s\n' "$pe" | grep -qw engine_set_proxy_mode; then
+      rm -f "$OUT/$LIB"
+      echo "FATAL: $OUT/$LIB does not export engine_set_proxy_mode." >&2
+      exit 1
+    fi
+    # Imports: KERNEL32.dll and msvcrt.dll only. Anything else (most of
+    # all libwinpthread-1.dll from a posix-thread mingw, or libgcc_s) is a
+    # DLL family PCs do not have, and LoadLibrary would fail there.
+    bad="$(printf '%s\n' "$pe" | awk '/DLL Name:/ {print $3}' | grep -viE '^(KERNEL32|msvcrt)\.dll$' || true)"
+    if [ -n "$bad" ]; then
+      rm -f "$OUT/$LIB"
+      echo "FATAL: $LIB imports DLLs beyond KERNEL32.dll and msvcrt.dll:" >&2
+      printf '    %s\n' $bad >&2
+      exit 1
+    fi
+    echo "==> $LIB imports: $(printf '%s\n' "$pe" | awk '/DLL Name:/ {print $3}' | sort -u | tr '\n' ' ')" ;;
+esac
 
 engine_bytes="$(wc -c < "$OUT/$LIB" | tr -d ' ')"
 cronet_bytes=0

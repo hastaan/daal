@@ -11,6 +11,8 @@
 #   check-libcronet-stamp.sh --desktop-pair <libdaalcore.so> <libcronet.so> <goos_goarch>
 #                                                            verify a DESKTOP pair
 #                                                            (tools/build-engine-desktop.sh)
+#                                                            Windows: libdaalcore.dll, libcronet.dll,
+#                                                            windows_amd64 (nothing in it is ELF-only)
 #
 # DESKTOP. The desktop does not relink: it ships the libcronet.so that is
 # inside the Go module github.com/sagernet/cronet-go/lib/<goos_goarch>, as

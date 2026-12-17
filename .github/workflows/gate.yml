@@ -124,7 +124,7 @@ jobs:
           path: ${{ runner.temp }}/junit
           key: ${{ steps.junit-cache.outputs.cache-primary-key }}
       - name: Tools the gates shell out to
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep nftables iproute2 util-linux openssl
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep nftables iproute2 util-linux openssl gcc-mingw-w64-x86-64
       # The end-to-end rig (test-rigs/worldbox) builds its world inside an
       # unprivileged user namespace. Ubuntu 24.04 runners restrict those
       # through AppArmor; without this the rig exits 77 and the gate fails
@@ -195,9 +195,15 @@ jobs:
             exit 1
           fi
           echo "desktop engine: $(echo "$d" | wc -l) engine_* exports, the same as the stub's"
-          # No Windows toolchain here: the Windows half of the engine gets
-          # its compiler pass from vet (pure Go, no cgo).
-          (cd core && GOOS=windows CGO_ENABLED=0 go vet -tags singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest ./engine/ ./desync/)
+          # No Windows job (owner decision): the Windows half of the engine
+          # gets its compiler pass from vet with the release tags, pure Go
+          # first, then the c-shared ABI and the cgo self-dir helper through
+          # mingw-w64 in the win32 thread model (the model the release DLL
+          # is built with, tools/build-engine-desktop.sh;
+          # specs/desktop-packaging-v1.md M4.1).
+          wtags=cshared,singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest
+          (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags "$wtags" ./engine/ ./desync/ ./proxy/... ./routestore/...)
+          (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc-win32 go vet -tags "$wtags" ./abi/ ./cmd/libdaalcore/ ./engine/)
       # The release tools (REL-CLOBBER) and the landing page's download
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate

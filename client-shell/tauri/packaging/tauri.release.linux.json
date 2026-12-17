@@ -1,0 +1,21 @@
+{
+    "bundle": {
+        "resources": {
+            "stage/linux-x64/libdaalcore.so": "resources/libdaalcore.so",
+            "stage/linux-x64/libcronet.so": "resources/libcronet.so",
+            "stage/linux-x64/libcronet.so.stamp": "resources/libcronet.so.stamp"
+        },
+        "linux": {
+            "deb": {
+                "section": "net",
+                "depends": [
+                    "libglib2.0-bin",
+                    "dconf-gsettings-backend",
+                    "gsettings-desktop-schemas",
+                    "xdg-utils"
+                ],
+                "recommends": ["gnome-keyring | kwalletmanager"]
+            }
+        }
+    }
+}

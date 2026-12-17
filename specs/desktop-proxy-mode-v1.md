@@ -765,20 +765,17 @@ Build and vet (gate.yml desktop job, and run locally):
 - Android: the arm64 engine size before and after the `mixed`
   registration, recorded in §1.1.
 - `GOOS=windows CGO_ENABLED=0 go vet -tags singbox,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest ./engine/ ./desync/`
-  (pure Go. The cgo self-dir helper and the c-shared ABI are review-only
-  until P2.) **This does not load today**, run in review on 2026-12-16:
-  `core/go.mod` replaces `modernc.org/libc` with
-  `third_party/modernc-libc` (the Android seccomp patch), and that copy
-  left out every Windows file (`DAAL-PATCH.md`: "Building `core` for one
-  of those fails at compile time"). `engine` → `routestore` →
-  `modernc.org/sqlite` → `libc/errno`, `pthread`, `stdio`, … have no
-  Windows files. So the Windows engine cannot be built at all until the
-  upstream v1.22.4 `*_windows_amd64.go` and `*_windows.go` files (in the
-  module cache, unmodified: the patch is Linux-only) are copied back
-  into the copy and `DAAL-PATCH.md` says so. That copy is a P1 task,
-  because the vet is how P1 keeps Windows code honest.
-  `tools/check-android-syscalls.sh` is unaffected (it lists Android
-  arches only).
+  (pure Go). (Corrected 2026-12-17, specs/desktop-packaging-v1.md
+  M4.1.) An earlier note here said this could not load because the
+  `third_party/modernc-libc` copy had left out every Windows file. That
+  is no longer so: the upstream v1.22.4 `*_windows.go` and
+  `*_windows_amd64.go` files are back in the copy, unchanged
+  (`third_party/modernc-libc/DAAL-PATCH.md`, "Windows amd64"), and the
+  Windows engine DLL is built for real in the desktop build container
+  (`GOOS=windows tools/build-engine-desktop.sh`, mingw-w64 win32
+  threads), where the cgo self-dir helper and the c-shared ABI get their
+  compiler pass. `tools/check-android-syscalls.sh` is unaffected (it
+  lists Android arches only).
 
 Rust (`cargo test -p daal-desktop-core`), with a fake `Runner` and a
 temp state dir:
