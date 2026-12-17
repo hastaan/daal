@@ -5,7 +5,8 @@
 #   in-container.sh fetch               network: cargo fetch (both targets), npm ci
 #   in-container.sh ui                  client-ui/dist, offline
 #   in-container.sh engine <goos>       libdaalcore + libcronet into src-tauri/stage/<plat>/
-#   in-container.sh check-windows       cargo check, x86_64-pc-windows-gnu (spike S1)
+#   in-container.sh cli                 the `daal` command (release) into src-tauri/binaries/
+#   in-container.sh check-windows       cargo check, x86_64-pc-windows-gnu (spike S1; daal-cli too)
 #   in-container.sh go-vet-windows      GOOS=windows go vet with the release tags
 #   in-container.sh go-test <pkgs...>   go test (linux) for the given core packages
 #   in-container.sh verify-tools        the bundler's downloaded tools match tools.sha256
@@ -94,6 +95,8 @@ case "$step" in
     # Network. Crates for both targets, the Tauri CLI, the UI's packages.
     say "cargo fetch (linux + windows-gnu)"
     (cd "$SRC_TAURI" && cargo fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-pc-windows-gnu)
+    say "cargo fetch, root workspace (the daal command)"
+    (cd "$TAURI" && cargo fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-pc-windows-gnu)
     say "npm ci (Tauri CLI)"
     (cd "$TAURI" && npm ci --no-audit --no-fund)
     "$0" ui-deps net
@@ -136,9 +139,26 @@ case "$step" in
     GOOS="$goos" GOARCH=amd64 bash "$SRC/tools/build-engine-desktop.sh" "$out"
     ;;
 
+  cli)
+    # Desktop packaging spec M2.2 / M3.2 step 6: the root workspace, its
+    # own target folder (never the host's target/), the release profile
+    # (strip = "symbols"). Named by the externalBin rule.
+    out="$SRC_TAURI/binaries"
+    rm -rf "$out"; mkdir -p "$out"
+    say "daal command: cargo build --release -p daal-cli"
+    (cd "$TAURI" && CARGO_TARGET_DIR="$TAURI/target-jammy" \
+      cargo build --locked --offline --release -p daal-cli --target x86_64-unknown-linux-gnu)
+    cp "$TAURI/target-jammy/x86_64-unknown-linux-gnu/release/daal" "$out/daal-x86_64-unknown-linux-gnu"
+    bash "$SRC/tools/check-cli-linkage.sh" "$out/daal-x86_64-unknown-linux-gnu"
+    ;;
+
   check-windows)
     say "cargo check --target x86_64-pc-windows-gnu (src-tauri, with daal-desktop-core and daal-wizard)"
     (cd "$SRC_TAURI" && cargo check --locked --offline --target x86_64-pc-windows-gnu --lib --bins)
+    # D26: no Windows `daal` in v1; it is kept compiling.
+    say "cargo check --target x86_64-pc-windows-gnu (daal-cli, daal-host)"
+    (cd "$TAURI" && CARGO_TARGET_DIR="$TAURI/target-jammy" \
+      cargo check --locked --offline --target x86_64-pc-windows-gnu -p daal-cli -p daal-host)
     ;;
 
   go-vet-windows)
@@ -332,7 +352,7 @@ case "$step" in
     for root in "$tmp/deb" "$tmp/rpm"; do
       elfs="$(elf_files "$root")"
       n="$(printf '%s' "$elfs" | grep -c . || true)"
-      for want in daal-desktop libdaalcore.so libcronet.so; do
+      for want in daal-desktop daal libdaalcore.so libcronet.so; do
         printf '%s\n' "$elfs" | has "/$want\$" || bad "$(basename "$root"): no $want among its ELF files"
       done
       max=""
@@ -354,6 +374,18 @@ case "$step" in
     say "Maintainer: $(dpkg-deb -f "$deb" Maintainer); Description: $(dpkg-deb -f "$deb" Description | head -n1)"
     if dpkg-deb -f "$deb" Homepage | has .; then bad "deb has a Homepage field (spec D20)"; fi
     say "rpm Requires: $(rpm -qpR "$rpmf" 2>/dev/null | tr '\n' ' ')"
+    # The daal command (M2.2): /usr/bin/daal in both, no window library
+    # linked; the systemd user unit, not enabled (M2.3).
+    for root in "$tmp/deb" "$tmp/rpm"; do
+      r="$(basename "$root")"
+      if [ -x "$root/usr/bin/daal" ]; then
+        bash "$SRC/tools/check-cli-linkage.sh" "$root/usr/bin/daal" || bad "$r: /usr/bin/daal links a window library"
+      else
+        bad "$r: no /usr/bin/daal"
+      fi
+      [ -f "$root/usr/lib/systemd/user/daal.service" ] || bad "$r: no /usr/lib/systemd/user/daal.service"
+      if find "$root" -path '*systemd*' -name '*.wants' | has .; then bad "$r: enables a systemd unit"; fi
+    done
     n_engine="$(find "$tmp/deb" -name libdaalcore.so | wc -l)"
     n_cronet="$(find "$tmp/deb" -name libcronet.so | wc -l)"
     [ "$n_engine" = 1 ] || bad "deb has $n_engine libdaalcore.so"

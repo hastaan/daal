@@ -31,19 +31,12 @@ daal-desktop-core = { path = "../daal-desktop-core" }
 daal-host = { path = "../daal-host" }
 daal-wizard = { path = "../daal-wizard" }
 # Custody v1: device-wrap-key handling needs explicit zero-on-drop
-# semantics whether we're on desktop (keyring) or Android (JNI).
+# semantics (Android's JNI provider; the desktop keyring provider is in
+# daal-host).
 zeroize = "1.8"
 # build_wizard_ctx (every platform) logs a repaired path; on desktop with
 # no logger installed the macros are no-ops.
 log = "0.4"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-# Desktop custody provider stores a 32-byte Device Wrap Key in the
-# OS keychain (macOS Keychain, Windows Credential Manager/DPAPI,
-# Linux libsecret). base64 lets us round-trip it as a string.
-keyring = "2"
-base64 = "0.22"
-rand = "0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # SIGTERM / SIGINT / SIGHUP on the GTK main loop, so a logout or a `kill`
@@ -56,6 +49,11 @@ glib = "0.18"
 gio = "0.18"
 gtk = "0.18"
 libloading = "0.8"
+# The one native line a second start shows while `daal run` holds the
+# instance (desktop packaging spec M2.3 step 12), before Tauri exists.
+# Already in the tree through tauri-plugin-dialog; the same version and
+# backend (GTK 3).
+rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.13"

@@ -17,6 +17,12 @@ pub struct AppState {
     /// Desktop: the one writer of the OS system proxy (proxy mode).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub sysproxy: Arc<crate::sysproxy::Owner>,
+    /// Desktop: does a connect point the system proxy at the engine? The
+    /// window app: yes. `daal run`: only with `--system-proxy` (desktop
+    /// packaging spec M2.3); otherwise programs use the loopback port
+    /// `daal proxy` prints, and `proxy_status` says `system:"off"`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub manage_system_proxy: bool,
 }
 
 impl AppState {
@@ -28,7 +34,17 @@ impl AppState {
             // (the shell's start calls sysproxy::global first), or here.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             sysproxy: crate::sysproxy::global(&state_dir),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            manage_system_proxy: true,
             state_dir,
         }
+    }
+
+    /// Desktop: the same state with the system proxy left alone (or
+    /// managed again), for `daal run`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn with_system_proxy(mut self, manage: bool) -> Self {
+        self.manage_system_proxy = manage;
+        self
     }
 }

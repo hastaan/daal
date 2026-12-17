@@ -907,7 +907,6 @@ name = "daal-desktop-tauri"
 version = "0.3.0"
 dependencies = [
  "android_logger",
- "base64 0.22.1",
  "daal-desktop-core",
  "daal-host",
  "daal-wizard",
@@ -917,12 +916,12 @@ dependencies = [
  "gtk",
  "hex",
  "jni",
- "keyring",
  "libloading 0.8.9",
  "log",
  "ndk-context",
  "oslog",
  "rand 0.8.6",
+ "rfd",
  "serde",
  "serde_json",
  "tauri",
@@ -938,11 +937,17 @@ dependencies = [
 name = "daal-host"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "daal-desktop-core",
+ "daal-wizard",
+ "dirs-next",
+ "keyring",
  "log",
  "nix 0.27.1",
+ "rand 0.8.6",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

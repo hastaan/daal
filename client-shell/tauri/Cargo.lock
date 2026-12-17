@@ -487,6 +487,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "daal-cli"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "daal-desktop-core",
+ "daal-host",
+ "daal-wizard",
+ "libc",
+ "log",
+ "serde_json",
+ "signal-hook-registry",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "daal-desktop-core"
 version = "0.1.0"
 dependencies = [
@@ -507,12 +523,18 @@ dependencies = [
 name = "daal-host"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "daal-desktop-core",
+ "daal-wizard",
+ "dirs-next",
+ "keyring",
  "log",
  "nix 0.27.1",
+ "rand",
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

@@ -7,17 +7,17 @@
 //! `ipc`), where they are tested.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use daal_desktop_core::commands::{self as cmd, ConnectRequest};
-use daal_desktop_core::connect_wish::{self, Attempt, Event, ReplayEnd, ReplayEnv, Way};
+use daal_desktop_core::commands as cmd;
+use daal_desktop_core::connect_wish::{Attempt, Way};
 use daal_desktop_core::shell_i18n::{self, Key};
 use daal_desktop_core::shell_prefs::{self, Locale, ShellPrefs};
 use daal_desktop_core::state::AppState;
 use daal_desktop_core::sysproxy::EngineView;
 use daal_desktop_core::{autostart, cmdlog, ui_life};
+use daal_host::control::{self, Chosen, Mode};
 use daal_host::instance;
 use daal_host::ipc::{self, proto::code, proto::Cmd, CmdError};
 use tauri::{AppHandle, Emitter, Manager};
@@ -31,6 +31,9 @@ pub const CONN_CHANGED_EVENT: &str = "daal://conn-changed";
 pub const EXIT_BUSY: i32 = 9;
 /// `daal-desktop --quit` / a second start: Daal runs but did not answer.
 pub const EXIT_NO_ANSWER: i32 = 1;
+/// A second start while `daal run` holds the instance (no window to
+/// show): the same code as `daal open` there (M2.3 step 12).
+pub const EXIT_HEADLESS: i32 = 8;
 
 // ---- the start (D7) --------------------------------------------------
 
@@ -144,11 +147,41 @@ fn forward(state_dir: &Path, a: &Args, lock_held: bool) -> i32 {
     };
     match ipc::request(state_dir, req, retry, Some(Duration::from_secs(10))) {
         Ok(r) if r.ok => 0,
+        Ok(r) if r.error_code() == Some(code::HEADLESS) => {
+            running_headless();
+            EXIT_HEADLESS
+        }
         _ => {
             eprintln!("daal-desktop: Daal is already running but did not answer");
             EXIT_NO_ANSWER
         }
     }
+}
+
+/// `daal run` holds the instance: one native line says so (M2.3 step
+/// 12), in the language the shell last used. Before Tauri exists, so the
+/// dialog is the platform's own.
+fn running_headless() {
+    let dir = daal_host::paths::default_state_dir();
+    let l = shell_prefs::load(&dir).locale.unwrap_or_else(shell_prefs::system_locale);
+    let (title, text) = (shell_i18n::text(l, Key::AppName), shell_i18n::text(l, Key::RunningHeadless));
+    eprintln!("daal-desktop: {}", shell_i18n::text(Locale::En, Key::RunningHeadless));
+    #[cfg(windows)]
+    crate::win_ui::message(None, &title, &text, l == Locale::Fa);
+    #[cfg(target_os = "linux")]
+    {
+        let has_display = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()));
+        if has_display {
+            let _ = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Info)
+                .set_title(title)
+                .set_description(text)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = (title, text);
 }
 
 // ---- prefs and language ----------------------------------------------
@@ -354,7 +387,7 @@ pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
         ui_life::CloseAction::Quit => {
             // No tray to come back from and no Quit anywhere else
             // (vanilla GNOME): Close is the way out, as before M1.1.
-            QUITTING.store(true, Ordering::SeqCst);
+            control::set_quitting();
             // The Exit event puts the system proxy back (disconnect_for_exit).
             app.exit(0);
         }
@@ -406,9 +439,6 @@ fn first_close_hint(app: &AppHandle, main: tauri::WebviewWindow, l: Locale) {
 
 // ---- quit (M1.1) -----------------------------------------------------
 
-/// Set once a Quit was accepted: the reconnect replay stops.
-static QUITTING: AtomicBool = AtomicBool::new(false);
-
 /// Tray Quit: not while publisher work runs (the window comes up
 /// instead, where that work shows).
 pub fn quit_from_tray(app: &AppHandle) {
@@ -417,35 +447,22 @@ pub fn quit_from_tray(app: &AppHandle) {
         show_window_later(app, None);
         return;
     }
-    QUITTING.store(true, Ordering::SeqCst);
+    control::set_quitting();
     // The Exit event puts the system proxy back (disconnect_for_exit).
     app.exit(0);
 }
 
 // ---- connecting and the wish (D13, D14, M1.5) ------------------------
-
-/// Bumped by every connect or disconnect a person starts (page, tray,
-/// control channel) and by a panic wipe: the replay stops when it moves.
-static PERSON_GEN: AtomicU64 = AtomicU64::new(0);
-
-fn person_acted() {
-    PERSON_GEN.fetch_add(1, Ordering::SeqCst);
-}
+// The rules are shared with `daal run` (daal_host::control).
 
 /// A person connects this way: recorded, and any replay stops.
 pub fn person_connect(state_dir: &Path, way: Way) {
-    person_acted();
-    if let Err(e) = connect_wish::record(state_dir, &Event::PersonConnect(way)) {
-        log::warn!("connect wish not saved: {:?}", e.kind());
-    }
+    control::person_connect(state_dir, way);
 }
 
 /// A person disconnects: the wish is cleared, any replay stops.
 pub fn person_disconnect(state_dir: &Path) {
-    person_acted();
-    if let Err(e) = connect_wish::record(state_dir, &Event::PersonDisconnect) {
-        log::warn!("connect wish not saved: {:?}", e.kind());
-    }
+    control::person_disconnect(state_dir);
 }
 
 /// Tray Disconnect.
@@ -457,60 +474,14 @@ pub fn person_disconnect_now(app: &AppHandle) {
     }
 }
 
-enum Chosen {
-    NoRoutes,
-    Way(Way),
-}
-
-fn route_count(available_routes_json: &str) -> usize {
-    serde_json::from_str::<serde_json::Value>(available_routes_json)
-        .ok()
-        .and_then(|v| v.get("routes").and_then(|r| r.as_array()).map(|a| a.len()))
-        .unwrap_or(0)
-}
-
-/// `connect_default` (M1.5): the recorded route when it is still there,
-/// else automatic.
-fn choose_way(state: &AppState) -> Result<Chosen, String> {
-    let routes = cmd::available_routes(state).map_err(|e| e.to_string())?;
-    if route_count(&routes) == 0 {
-        return Ok(Chosen::NoRoutes);
-    }
-    Ok(match connect_wish::load(&state.state_dir).way {
-        Way::Route { route_id } if connect_wish::route_available(&routes, &route_id) => {
-            Chosen::Way(Way::Route { route_id })
-        }
-        _ => Chosen::Way(Way::Auto),
-    })
-}
-
-/// Connect `way`. Automatic answers the engine's own JSON; a route
-/// answers `{"connected":true,"route_id":…}`.
-fn run_way(state: &AppState, way: &Way) -> Result<serde_json::Value, String> {
-    match way {
-        Way::Route { route_id } => {
-            cmd::connect(state, ConnectRequest { route_id: route_id.clone() }).map_err(|e| e.to_string())?;
-            Ok(serde_json::json!({ "connected": true, "route_id": route_id }))
-        }
-        Way::Auto => {
-            let body = cmd::connect_auto(state).map_err(|e| e.to_string())?;
-            serde_json::from_str(&body).map_err(|_| "unreadable answer".to_string())
-        }
-    }
-}
-
-fn attempt_of(v: &serde_json::Value) -> Attempt {
-    connect_wish::auto_attempt(&v.to_string())
-}
-
 /// Tray Connect: the recorded way; with no routes at all, the window.
 pub fn tray_connect(app: &AppHandle) {
     let state = app.state::<AppState>();
-    match choose_way(&state) {
+    match control::choose_way(&state) {
         Ok(Chosen::Way(way)) => {
             person_connect(&state.state_dir, way.clone());
-            match run_way(&state, &way) {
-                Ok(v) if matches!(attempt_of(&v), Attempt::Connected) => {}
+            match control::run_way(&state, &way) {
+                Ok(v) if matches!(control::attempt_of(&v), Attempt::Connected) => {}
                 Ok(_) => log::info!("tray connect: nothing carried"),
                 Err(e) => log::info!("tray connect: {}", cmdlog::scrub(&e)),
             }
@@ -520,93 +491,26 @@ pub fn tray_connect(app: &AppHandle) {
 }
 
 /// The replay of the wish at start (M1.5), on Android's cadence.
-struct Replay {
-    app: AppHandle,
-    gen: u64,
-}
-
-impl ReplayEnv for Replay {
-    fn interrupted(&self) -> bool {
-        PERSON_GEN.load(Ordering::SeqCst) != self.gen || QUITTING.load(Ordering::SeqCst)
-    }
-
-    fn connect(&mut self) -> Attempt {
-        let state = self.app.state::<AppState>();
-        match choose_way(&state) {
-            Ok(Chosen::NoRoutes) => Attempt::GaveUp("no_routes".into()),
-            Ok(Chosen::Way(way)) => match run_way(&state, &way) {
-                Ok(v) => attempt_of(&v),
-                Err(_) => Attempt::NotYet,
-            },
-            Err(_) => Attempt::NotYet,
-        }
-    }
-
-    fn wait(&mut self, d: Duration) -> bool {
-        let step = Duration::from_millis(250);
-        let mut left = d;
-        while !left.is_zero() {
-            if self.interrupted() {
-                return false;
-            }
-            let s = left.min(step);
-            std::thread::sleep(s);
-            left -= s;
-        }
-        !self.interrupted()
-    }
-}
-
 fn start_replay(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if !connect_wish::load(&state.state_dir).want {
-        return;
-    }
-    if state.engine.unavailable_reason().is_some() {
-        log::info!("reconnect: skipped, the engine did not start");
-        return;
-    }
-    let gen = PERSON_GEN.load(Ordering::SeqCst);
-    let mut env = Replay { app: app.clone(), gen };
-    let dir = state.state_dir.clone();
-    let _ = std::thread::Builder::new().name("daal-reconnect".into()).spawn(move || {
-        log::info!("reconnect: connecting as when Daal last ran");
-        match connect_wish::replay(&mut env) {
-            ReplayEnd::Connected => log::info!("reconnect: connected"),
-            ReplayEnd::Interrupted => log::info!("reconnect: stopped"),
-            ReplayEnd::GaveUp(v) => {
-                log::info!("reconnect: gave up ({v})");
-                // Only if no person connected or disconnected meanwhile:
-                // they bump PERSON_GEN before they record, under the same
-                // lock this check runs in.
-                let still = || PERSON_GEN.load(Ordering::SeqCst) == gen;
-                if let Err(e) = connect_wish::record_if(&dir, &Event::ReplayGaveUp, still) {
-                    log::warn!("connect wish not saved: {:?}", e.kind());
-                }
-            }
-        }
+    let h = app.clone();
+    control::start_replay(&state.state_dir, state.engine.unavailable_reason().is_none(), move || {
+        control::replay_attempt(&h.state::<AppState>())
     });
 }
 
 // ---- the watcher's view: tray and page (M1.2) ------------------------
 
-fn view_str(v: EngineView) -> &'static str {
-    match v {
-        EngineView::Carrying => "carrying",
-        EngineView::Trying => "trying",
-        EngineView::Idle => "idle",
-    }
-}
-
 fn on_view(app: &AppHandle, dir: &Path, v: EngineView) {
     if tray::refresh(v, locale_now(dir)) {
-        let _ = app.emit(CONN_CHANGED_EVENT, view_str(v));
+        let _ = app.emit(CONN_CHANGED_EVENT, control::view_str(v));
     }
 }
 
 // ---- the control channel (M1.3) -------------------------------------
 
-struct Control {
+/// The window app's side of the shared commands (daal_host::control).
+struct Window {
     app: AppHandle,
 }
 
@@ -614,103 +518,54 @@ fn failed(e: impl std::fmt::Display) -> CmdError {
     CmdError::with(code::FAILED, cmdlog::scrub(&e.to_string()))
 }
 
-fn json_of(body: &str) -> serde_json::Value {
-    serde_json::from_str(body).unwrap_or(serde_json::Value::Null)
-}
-
-/// A `.sbp` / `.sbpx` that exists, named by an absolute path.
-fn openable(path: &str) -> bool {
-    let p = Path::new(path);
-    let lower = path.to_ascii_lowercase();
-    p.is_absolute() && (lower.ends_with(".sbp") || lower.ends_with(".sbpx")) && p.is_file()
-}
-
-impl ipc::Handler for Control {
-    fn handle(&self, c: Cmd) -> Result<serde_json::Value, CmdError> {
-        let app = &self.app;
-        let state = app.state::<AppState>();
-        match c {
-            Cmd::Show { token } => {
-                show_window(app, token).map_err(failed)?;
-                Ok(serde_json::json!({}))
-            }
-            Cmd::OpenFile { path, token } => {
-                if !openable(&path) {
-                    return Err(CmdError::new(code::BAD_REQUEST));
-                }
-                show_window(app, token).map_err(failed)?;
-                crate::opened::offer_desktop_file(app, path);
-                Ok(serde_json::json!({}))
-            }
-            Cmd::Status => {
-                let wish = connect_wish::load(&state.state_dir);
-                Ok(serde_json::json!({
-                    "state": view_str(cmd::engine_view_now(&state.engine)),
-                    "engine_ready": state.engine.is_ready(),
-                    "want": wish.want,
-                    "way": wish.way,
-                    "proxy": cmd::proxy_status(&state).ok().map(|b| json_of(&b)),
-                }))
-            }
-            Cmd::Connect { way, wait } => {
-                let way = match way {
-                    Some(w) => w,
-                    None => match choose_way(&state).map_err(failed)? {
-                        Chosen::Way(w) => w,
-                        Chosen::NoRoutes => return Err(CmdError::new("no_routes")),
-                    },
-                };
-                person_connect(&state.state_dir, way.clone());
-                if wait {
-                    run_way(&state, &way).map_err(failed)
-                } else {
-                    let h = app.clone();
-                    std::thread::spawn(move || {
-                        let st = h.state::<AppState>();
-                        if let Err(e) = run_way(&st, &way) {
-                            log::info!("ipc connect: {}", cmdlog::scrub(&e));
-                        }
-                    });
-                    Ok(serde_json::json!({ "started": true }))
-                }
-            }
-            Cmd::Disconnect => {
-                person_disconnect(&state.state_dir);
-                cmd::disconnect(&state).map_err(failed)?;
-                Ok(serde_json::json!({}))
-            }
-            Cmd::Quit => {
-                if !ui_life::quit_allowed(ui_life::work_in_flight()) {
-                    let _ = show_window(app, None);
-                    return Err(CmdError::new(code::BUSY));
-                }
-                QUITTING.store(true, Ordering::SeqCst);
-                // The proxy is back before the caller hears "ok".
-                crate::disconnect_for_exit(app);
-                Ok(serde_json::json!({}))
-            }
-            Cmd::Proxy => cmd::proxy_status(&state).map(|b| json_of(&b)).map_err(failed),
-            Cmd::Routes => cmd::available_routes(&state).map(|b| json_of(&b)).map_err(failed),
-            Cmd::Use { way } => {
-                let w = connect_wish::record(&state.state_dir, &Event::UseWay(way)).map_err(failed)?;
-                Ok(serde_json::json!({ "want": w.want, "way": w.way }))
-            }
-            // The headless `daal run` (M2) takes these; the GUI's page
-            // shows a file and a trust prompt itself.
-            Cmd::Import { .. } | Cmd::Trust { .. } => Err(CmdError::new(code::UNSUPPORTED)),
-            Cmd::Version => serde_json::to_value(cmd::version_info(&state)).map_err(failed),
-        }
+impl control::Front for Window {
+    fn state(&self) -> &AppState {
+        self.app.state::<AppState>().inner()
     }
 
-    fn after_answer(&self, c: &'static str, ok: bool) {
-        if c == "quit" && ok {
-            self.app.exit(0);
+    fn mode(&self) -> Mode {
+        Mode::Window
+    }
+
+    fn show(&self, token: Option<String>) -> Result<(), CmdError> {
+        show_window(&self.app, token).map_err(failed)
+    }
+
+    fn open_file(&self, path: String, token: Option<String>) -> Result<(), CmdError> {
+        show_window(&self.app, token).map_err(failed)?;
+        crate::opened::offer_desktop_file(&self.app, path);
+        Ok(())
+    }
+
+    fn quit(&self) -> Result<(), CmdError> {
+        if !ui_life::quit_allowed(ui_life::work_in_flight()) {
+            let _ = show_window(&self.app, None);
+            return Err(CmdError::new(code::BUSY));
         }
+        control::set_quitting();
+        // The proxy is back before the caller hears "ok".
+        crate::disconnect_for_exit(&self.app);
+        Ok(())
+    }
+
+    fn exit_now(&self) {
+        self.app.exit(0);
+    }
+
+    // The page is the door for a file and a new sender's question: the
+    // person sees what they add (`daal import` hands a file path to the
+    // window with `open_file` instead).
+    fn import(&self, _b64: &str) -> Result<serde_json::Value, CmdError> {
+        Err(CmdError::new(code::WINDOW))
+    }
+
+    fn trust(&self, _fp: &str, _decision: &str) -> Result<serde_json::Value, CmdError> {
+        Err(CmdError::new(code::WINDOW))
     }
 }
 
 fn start_control(app: &AppHandle, dir: &Path) {
-    let handler: std::sync::Arc<dyn ipc::Handler> = std::sync::Arc::new(Control { app: app.clone() });
+    let handler: std::sync::Arc<dyn ipc::Handler> = std::sync::Arc::new(control::Control(Window { app: app.clone() }));
     #[cfg(unix)]
     if INSTANCE.get().is_none() {
         // The lock could not be taken: a Daal that holds it may be
@@ -718,20 +573,12 @@ fn start_control(app: &AppHandle, dir: &Path) {
         log::warn!("control channel: not started (no instance lock); a second start cannot reach this one");
         return;
     }
-    #[cfg(unix)]
-    match ipc::unix::bind(dir) {
-        Ok(l) => ipc::unix::serve(l, handler),
-        Err(e) => log::warn!("control channel: not started ({:?}); a second start cannot reach this one", e.kind()),
-    }
-    #[cfg(windows)]
-    {
-        let _ = dir;
-        if let Err(e) = ipc::windows::serve(handler) {
-            log::warn!(
-                "control channel: not started (error {}); a second start cannot reach this one",
-                e.raw_os_error().unwrap_or(0)
-            );
-        }
+    if let Err(e) = ipc::start(dir, handler) {
+        log::warn!(
+            "control channel: not started ({:?}, error {}); a second start cannot reach this one",
+            e.kind(),
+            e.raw_os_error().unwrap_or(0)
+        );
     }
 }
 
@@ -795,18 +642,8 @@ fn entries_at_start(dir: PathBuf) {
 /// The panic wipe's shell part, before the state goes: the login entry
 /// and every launcher Daal wrote are removed, and a running replay stops.
 pub fn wipe_entries() {
-    person_acted();
-    autostart::remove();
-    #[cfg(target_os = "linux")]
-    {
-        use daal_desktop_core::launcher;
-        let sizes: Vec<u32> = APPIMAGE_ICONS.iter().map(|(s, _)| *s).collect();
-        launcher::remove_all(
-            launcher::desktop_dir_from_env().as_deref(),
-            launcher::DataHome::from_env().as_ref(),
-            &sizes,
-        );
-    }
+    control::person_acted();
+    daal_host::boot::wipe_entries();
 }
 
 /// After a wipe: a fresh prefs file that says "already seeded", so
@@ -815,9 +652,7 @@ pub fn wipe_entries() {
 pub fn after_wipe(state_dir: &Path) {
     let l = *LOCALE.lock().unwrap_or_else(|p| p.into_inner());
     let _g = PREFS.lock().unwrap_or_else(|p| p.into_inner());
-    if let Err(e) = shell_prefs::save(state_dir, &shell_prefs::after_wipe(l)) {
-        log::warn!("shell prefs not saved after the wipe: {:?}", e.kind());
-    }
+    daal_host::boot::after_wipe_prefs(state_dir, l);
 }
 
 // ---- setup -----------------------------------------------------------
@@ -892,23 +727,12 @@ mod tests {
         }
     }
 
+    /// The AppImage's icons and the sizes a wipe removes (daal-host,
+    /// which also serves `daal run`) are the same list.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn routes_are_counted() {
-        assert_eq!(route_count(r#"{"routes":[{"route_id":"a"},{"route_id":"b"}]}"#), 2);
-        assert_eq!(route_count(r#"{"routes":[]}"#), 0);
-        assert_eq!(route_count("not json"), 0);
-    }
-
-    #[test]
-    fn only_daal_files_by_absolute_path_are_opened() {
-        let d = tempfile::tempdir().unwrap();
-        let f = d.path().join("a.SBP");
-        std::fs::write(&f, b"x").unwrap();
-        assert!(openable(f.to_str().unwrap()));
-        assert!(!openable("a.sbp"));
-        assert!(!openable(d.path().join("missing.sbpx").to_str().unwrap()));
-        let other = d.path().join("a.txt");
-        std::fs::write(&other, b"x").unwrap();
-        assert!(!openable(other.to_str().unwrap()));
+    fn the_wipe_removes_every_icon_size_written() {
+        let sizes: Vec<u32> = APPIMAGE_ICONS.iter().map(|(s, _)| *s).collect();
+        assert_eq!(sizes, daal_host::boot::APPIMAGE_ICON_SIZES.to_vec());
     }
 }

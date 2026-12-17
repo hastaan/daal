@@ -18,8 +18,9 @@ helper, no maintainer scripts.
 ```
 packaging/
 ├── README.md                     this file
-├── tauri.release.linux.json      release-only config (resources map, deb fields), passed with --config
+├── tauri.release.linux.json      release-only config (resources map, the daal command, deb/rpm fields), passed with --config
 ├── tauri.release.windows.json    release-only config (resources map), passed with --config
+├── linux/systemd/daal.service    a systemd user unit for `daal run`, installed, never enabled (spec M2.3)
 └── windows/nsis/
     ├── hooks.nsh                 installer/uninstaller hooks (spec M4.6, first version)
     └── Farsi.nsh                 the installer's Persian strings (NSIS language "Farsi")
@@ -30,3 +31,22 @@ Config that every build of an OS needs lives beside `tauri.conf.json`:
 and `src-tauri/tauri.linux.conf.json` (bundle targets). Resource maps
 point at `src-tauri/stage/<os>-x64/`, which only the release script
 fills; that is why they are release-only (spec D30).
+
+## The `daal` command (Linux)
+
+The deb and rpm install `/usr/bin/daal` beside `/usr/bin/daal-desktop`
+(spec M2). It is the `daal-cli` crate in the root workspace
+(`client-shell/tauri/daal-cli`), built by the release script into
+`src-tauri/binaries/daal-x86_64-unknown-linux-gnu` and bundled through
+`externalBin`. It links no window library (`tools/check-cli-linkage.sh`).
+`daal-desktop status` (and any other verb) runs `daal` beside it.
+
+`daal run` runs Daal without a window: the engine, proxy mode and the
+control channel, nothing else. The system proxy is left alone unless
+`--system-proxy`. The packages also install
+`/usr/lib/systemd/user/daal.service` for it; nothing enables it. A user
+unit stops at logout unless lingering is on (`loginctl enable-linger
+$USER`); the unit's header says so.
+
+Windows has no `daal` in v1 (spec D26); `--check-windows` keeps it
+compiling.

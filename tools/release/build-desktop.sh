@@ -29,10 +29,12 @@
 #                   (Daal_<v>_x64-setup.exe with the WebView2 bootstrapper,
 #                   Daal_<v>_x64-setup-full.exe with the offline WebView2
 #                   installer; the full one is the default to hand out).
-#   --linux         offline: engine .so, Linux shell, .deb and .rpm.
+#   --linux         offline: engine .so, the daal command, Linux shell,
+#                   .deb and .rpm.
 #   --all           --linux then --windows.
 #   --check-windows offline: spike S1 only (cargo check for the Windows
-#                   target, GOOS=windows go vet), no artefacts.
+#                   target, the app and daal-cli; GOOS=windows go vet), no
+#                   artefacts.
 #
 # FLAGS
 #   --compile-only  build and check, then delete the output.
@@ -43,13 +45,18 @@
 # WHAT A BUILD DOES, in order (a red step stops it)
 #   1. One run at a time (a lock in .git); the whole run holds
 #      tools/heavy.sh's lock, so no other heavy job runs beside it.
-#   2. VERSION == tauri.conf.json version == src-tauri/Cargo.toml version;
+#   2. VERSION == tauri.conf.json version == src-tauri/Cargo.toml version
+#      == daal-cli/Cargo.toml version;
 #      no "-dev" in a release; a clean tree unless --dev.
 #   3. client-ui/dist, built once in the container (npm ci --offline).
 #   4. The engine for the target (tools/build-engine-desktop.sh, in the
 #      container), staged fresh into client-shell/tauri/src-tauri/stage/.
 #      Windows: imports only KERNEL32/msvcrt; exports equal the Linux
 #      engine's when that is staged too.
+#   4a. Linux: the daal command (daal-cli, release, CARGO_TARGET_DIR
+#      client-shell/tauri/target-jammy) into src-tauri/binaries/ for the
+#      bundle's externalBin (/usr/bin/daal); it links no window library
+#      (tools/check-cli-linkage.sh).
 #   5. npx tauri build with --network none, CARGO_TARGET_DIR
 #      src-tauri/target-jammy, the release-only config in
 #      client-shell/tauri/packaging/tauri.release.<os>.json (spec D30).
@@ -165,6 +172,8 @@ check_version_and_tree() {
   cv="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC_TAURI/Cargo.toml" | head -n1)"
   [[ "$v" == "$tv" ]] || die "VERSION ($v) and tauri.conf.json ($tv) differ"
   [[ "$v" == "$cv" ]] || die "VERSION ($v) and src-tauri/Cargo.toml ($cv) differ"
+  cv="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TAURI_DIR/daal-cli/Cargo.toml" | head -n1)"
+  [[ "$v" == "$cv" ]] || die "VERSION ($v) and daal-cli/Cargo.toml ($cv) differ"
   if [[ $dev -eq 0 ]]; then
     [[ "$v" != *-dev* ]] || die "VERSION $v is a -dev version; a release needs a plain a.b.c (or pass --dev)"
     [[ "$COMMIT" != *-dirty ]] || die "the tree has uncommitted changes; commit first (or pass --dev for a build nobody gets)"
@@ -286,6 +295,7 @@ build_linux() {
   check_version_and_tree
   run_in offline ui
   run_in offline engine linux
+  run_in offline cli
   local bdir="$SRC_TAURI/target-jammy/x86_64-unknown-linux-gnu/release/bundle"
   local out="$OUTDIR/linux"
   rm -rf "$out" "$bdir/deb" "$bdir/rpm"; mkdir -p "$out"

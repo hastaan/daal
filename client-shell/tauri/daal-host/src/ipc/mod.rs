@@ -197,6 +197,23 @@ pub fn spawn_conn<S: Read + Write + Send + 'static>(mut stream: S, handler: Arc<
     });
 }
 
+/// Serve the channel for `state_dir` on threads of its own. Call only
+/// in the process that holds the instance lock: on Linux a socket file
+/// already there is from a Daal that is gone and is replaced.
+pub fn start(state_dir: &Path, handler: Arc<dyn Handler>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let l = unix::bind(state_dir)?;
+        unix::serve(l, handler);
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let _ = state_dir;
+        windows::serve(handler)
+    }
+}
+
 /// Why a client could not get an answer.
 #[derive(Debug)]
 pub enum ClientError {

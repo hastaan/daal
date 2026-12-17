@@ -61,9 +61,12 @@ pub enum Cmd {
     Routes,
     /// Set the way only.
     Use { way: Way },
-    /// A bundle's bytes (base64), for the headless `daal run` (M2).
+    /// A file's bytes (base64) for the headless `daal run` (M2.2). The
+    /// bytes travel in the request, never a path or argv (D29). `name` is
+    /// never logged.
     Import { name: String, b64: String },
-    /// Resolve a pending trust prompt (M2).
+    /// Answer a pending trust prompt: `decision` is `trust`, `once`,
+    /// `cancel` or `replace` (M2.2).
     Trust { fp: String, decision: String },
     Version,
 }
@@ -129,6 +132,19 @@ pub mod code {
     pub const UNSUPPORTED: &str = "unsupported";
     /// The command ran and failed.
     pub const FAILED: &str = "failed";
+    /// The engine did not start (`engine_unavailable`).
+    pub const ENGINE: &str = "engine_unavailable";
+    /// `daal run` has no window to show or hand a file to.
+    pub const HEADLESS: &str = "headless";
+    /// The window app: its page is where a file is added and a new
+    /// sender is answered, not the command line.
+    pub const WINDOW: &str = "window";
+    /// Nothing to connect with yet.
+    pub const NO_ROUTES: &str = "no_routes";
+    /// `trust`: nothing waits for an answer from that sender.
+    pub const NO_PROMPT: &str = "no_prompt";
+    /// A named route did not carry.
+    pub const NOT_CARRIED: &str = "not_carried";
 }
 
 impl Response {

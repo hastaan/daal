@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Tauri-free host code shared by the Daal desktop app and its CLI: the instance lock and the control channel (desktop packaging spec M1.3)."
+description = "Tauri-free host code shared by the Daal desktop app and its CLI: the instance lock, the control channel, the engine's place, the import pipeline and device custody (desktop packaging spec M1.3, M2.1)."
 
 [lib]
 path = "src/lib.rs"
@@ -15,9 +15,21 @@ path = "src/lib.rs"
 # the root workspace and once by src-tauri's own).
 [dependencies]
 daal-desktop-core = { path = "../daal-desktop-core" }
+# The import pipeline (.sbpx unseal), the operator database a wipe
+# reads, device custody (M2.1).
+daal-wizard = { path = "../daal-wizard" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+base64 = { workspace = true }
 log = "0.4"
+dirs-next = "2.0"
+rand = "0.8"
+zeroize = "1.8"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# The desktop Device Wrap Key in the OS keyring (custody.rs). keyring 2,
+# as daal-wizard: one crate and transport in the tree.
+keyring = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # SO_PEERCRED, getuid, umask. Same version and features as

@@ -41,9 +41,12 @@ pub enum Key {
     /// "Daal is still running. Its icon is by the clock." — the first
     /// Close that hides (D17).
     StillRunning,
+    /// "Daal is running without a window." — a window start while
+    /// `daal run` holds the instance (M2.3 step 12).
+    RunningHeadless,
 }
 
-pub const ALL: [Key; 9] = [
+pub const ALL: [Key; 10] = [
     Key::Connected,
     Key::Connecting,
     Key::NotConnected,
@@ -53,6 +56,7 @@ pub const ALL: [Key; 9] = [
     Key::Quit,
     Key::AppName,
     Key::StillRunning,
+    Key::RunningHeadless,
 ];
 
 impl Key {
@@ -67,6 +71,7 @@ impl Key {
             Key::Quit => "tray_quit",
             Key::AppName => "appname",
             Key::StillRunning => "tray_still_running",
+            Key::RunningHeadless => "running_headless",
         }
     }
 }

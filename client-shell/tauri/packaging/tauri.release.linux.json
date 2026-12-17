@@ -5,6 +5,9 @@
             "stage/linux-x64/libcronet.so": "resources/libcronet.so",
             "stage/linux-x64/libcronet.so.stamp": "resources/libcronet.so.stamp"
         },
+        "externalBin": [
+            "binaries/daal"
+        ],
         "linux": {
             "deb": {
                 "section": "net",
@@ -14,7 +17,17 @@
                     "gsettings-desktop-schemas",
                     "xdg-utils"
                 ],
-                "recommends": ["gnome-keyring | kwalletmanager"]
+                "recommends": [
+                    "gnome-keyring | kwalletmanager"
+                ],
+                "files": {
+                    "/usr/lib/systemd/user/daal.service": "../packaging/linux/systemd/daal.service"
+                }
+            },
+            "rpm": {
+                "files": {
+                    "/usr/lib/systemd/user/daal.service": "../packaging/linux/systemd/daal.service"
+                }
             }
         }
     }

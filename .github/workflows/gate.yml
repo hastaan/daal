@@ -17,7 +17,7 @@
 # engine's tests under the race detector. They are too long for a push.
 #
 # One more runs on every event: desktop-shell, the Tauri app crate's own
-# tests, which need GTK/WebKitGTK headers the laptop does not have.
+# tests (GTK/WebKitGTK headers), with the daal command's crates.
 name: gate
 
 on:
@@ -211,9 +211,12 @@ jobs:
 
   # The desktop shell (client-shell/tauri/src-tauri) is its own cargo
   # workspace, outside the one `./daal test` covers, and it links GTK and
-  # WebKitGTK, whose headers the build laptop does not have. So its tests
-  # run only here, and this job is deliberately not part of
-  # tools/hooks/pre-push. Since wave 11 the crate builds patched copies of
+  # WebKitGTK. The laptop has those headers now (webkit2gtk-4.1 and
+  # gtk+-3.0 dev files), but a full build there is long, so its tests run
+  # here and this job is deliberately not part of tools/hooks/pre-push.
+  # The job also runs daal-host and daal-cli (the root workspace; `./daal
+  # test` runs them too) and checks that the release `daal` command links
+  # no window library (desktop packaging spec M2.2). Since wave 11 the crate builds patched copies of
   # wry and tao (client-shell/tauri/vendor/*/PATCHES.md, its
   # [patch.crates-io]): the Android side is checked on the laptop, and this
   # job is what builds the desktop (Linux GTK) side of those crates.
@@ -237,7 +240,9 @@ jobs:
       # next run build Tauri and WebKitGTK cold again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: client-shell/tauri/src-tauri
+          workspaces: |
+            client-shell/tauri/src-tauri
+            client-shell/tauri
           cache-on-failure: true
       # libappindicator (tray) is opened at run time, not linked; no test
       # needs it, nor librsvg, libxdo or OpenSSL.
@@ -256,6 +261,16 @@ jobs:
           fi
           cargo check --locked --features custom-protocol --lib --bins
         working-directory: client-shell/tauri/src-tauri
+      # The shared host code and the daal command (root workspace).
+      - name: daal-host and daal-cli tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p daal-host -p daal-cli
+        working-directory: client-shell/tauri
+      - name: The daal command links no window library
+        if: ${{ !cancelled() }}
+        run: |
+          (cd client-shell/tauri && cargo build --locked --release -p daal-cli)
+          bash tools/check-cli-linkage.sh client-shell/tauri/target/release/daal
 
   # The whole rig: every censor scenario on all seven families, the
   # pinned-release lifecycle, rotation, the standby, the CDN and Google

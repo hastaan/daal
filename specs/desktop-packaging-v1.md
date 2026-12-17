@@ -381,6 +381,15 @@ No `--yes` for trust: trust on first use stays a real decision.
   - Run the "no destination in logs" test from desktop-proxy-mode §6 against `daal run` stderr.
 - **Accept:** in a clean `ubuntu:22.04` container with no display: `daal run` + `daal import test.sbp --trust-fingerprint …` + `daal connect` + `curl -x http://127.0.0.1:P https://example.com` works (needs the M5 test relay).
 
+- (review 2026-12-17) **M2 as built** (branch `feat/desktop-packaging`):
+  - `daal-host` now holds `paths` (state dir, engine location), `custody` (keyring DWK + fallback), `wizard` (ctx, `forget_secrets_without_db`), `import` (the one pipeline; the grep test covers src-tauri, daal-host and daal-cli), `boot` (interrupted wipe) and `control` (the channel's commands over a `Front`: the window app and `daal run` answer the same verbs; the window answers `window` to `import`/`trust`, `daal run` answers `headless` to `show`/`open_file`). The `ENGINE` cell stays in src-tauri (Android's JNI shares it); `daal run` loads its own engine the same way.
+  - `daal run` order: instance lock → `sysproxy::global` → interrupted wipe → engine, as the window app (D7), not wipe-first as step 1 says: the wipe then runs under the lock.
+  - Signals: `signal-hook-registry` (already in both locks), not `signal-hook`; the handler only sets a flag.
+  - `daal import` sends no file name. Exit 2 is a usage error (not in the table). `disconnect` and `use` with nothing running write the wish file directly; `connect`/`import`/`routes`/`open` start the window app (`$APPIMAGE` first, else `daal-desktop` beside `daal`), `status`/`trust`/`proxy`/`quit` never do.
+  - daal-host's desktop-only modules are gated off Android/iOS (the wave-1 `connect_wish` use broke the Android build of daal-host).
+  - Windows: `daal-cli` is compile-checked only (`--check-windows`), per D26.
+  - Not done here: the M2.3 accept run (needs the M5 test relay), the "no destination in logs" test against a carrying `daal run`.
+
 ### M3: Linux packages (built in the ubuntu:22.04 container)
 
 **M3.1 Container image**
