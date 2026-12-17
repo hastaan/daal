@@ -21,6 +21,14 @@
 //
 // Only this module may call pushState / history.back or listen to
 // popstate (a grep test holds that).
+//
+// Before the page is loaded again (shell/afterErase.ts) the stack is
+// abandoned: it forgets every handler and never touches history again.
+// Removing our entry the usual way (history.back() a tick later, when
+// the closed sheet unmounts) would start a history traversal after
+// location.reload(), and WebView2/Chromium then cancels the reload. Our
+// entry stays in the history; the reloaded page treats it as its own
+// first entry.
 
 export type BackLayer = 'page' | 'sheet';
 
@@ -52,6 +60,10 @@ export interface BackStack {
     hasSentinel(): boolean;
     /** Run reconcile now (tests; the real one is scheduled). */
     flush(): void;
+    /** Before `location.reload()`: forget every handler and never touch
+     *  history again (no pushState, no history.back()). Back does
+     *  nothing until the new page is up. */
+    abandonForReload(): void;
     /** Remove the listeners (tests). */
     dispose(): void;
 }
@@ -96,6 +108,7 @@ export function createBackStack(
     let sentinel = false;
     let ignorePops = 0;
     let pending = false;
+    let abandoned = false;
 
     const top = (): Entry | null => {
         let best: Entry | null = null;
@@ -114,7 +127,8 @@ export function createBackStack(
     const reconcileNow = () => {
         pending = false;
         // The native shell asks `answerNative` directly: no history entry.
-        if (native) return;
+        // A page about to reload never touches history again.
+        if (native || abandoned) return;
         if (entries.length > 0 && !sentinel) {
             sentinel = true;
             history.pushState({ daalBack: true }, '', win.location?.href ?? null);
@@ -142,6 +156,7 @@ export function createBackStack(
     };
 
     const onPop = () => {
+        if (abandoned) return;
         if (ignorePops > 0) {
             ignorePops -= 1;
             return;
@@ -157,7 +172,7 @@ export function createBackStack(
         if (!isBack) return;
         // Never let the webview itself navigate away from the app.
         ev.preventDefault?.();
-        if (entries.length === 0) return;
+        if (abandoned || entries.length === 0) return;
         if (sentinel) history.back();
         // A reconcile is still pending: there is no entry to pop yet, so
         // answer directly — the result is the same as a popped Back.
@@ -169,6 +184,7 @@ export function createBackStack(
 
     return {
         register(layer, onBack) {
+            if (abandoned) return () => {};
             const e: Entry = { layer, seq: ++seq, onBack };
             entries.push(e);
             reconcile();
@@ -182,6 +198,8 @@ export function createBackStack(
             };
         },
         answerNative() {
+            // Reloading: swallow Back rather than leave the app.
+            if (abandoned) return true;
             if (entries.length === 0) return false;
             runTop();
             return true;
@@ -189,6 +207,10 @@ export function createBackStack(
         size: () => entries.length,
         hasSentinel: () => sentinel,
         flush: () => reconcileNow(),
+        abandonForReload() {
+            abandoned = true;
+            entries.length = 0;
+        },
         dispose() {
             win.removeEventListener('popstate', onPop as (e: never) => void);
             win.removeEventListener('keydown', onKey as (e: never) => void);
