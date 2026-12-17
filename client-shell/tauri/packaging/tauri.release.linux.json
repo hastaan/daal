@@ -6,7 +6,8 @@
             "stage/linux-x64/libcronet.so.stamp": "resources/libcronet.so.stamp"
         },
         "externalBin": [
-            "binaries/daal"
+            "binaries/daal",
+            "binaries/daal-deploy"
         ]
     }
 }

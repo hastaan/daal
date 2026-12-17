@@ -17,6 +17,7 @@
 #   in-container.sh ui                  client-ui/dist, offline
 #   in-container.sh engine <goos>       libdaalcore + libcronet into src-tauri/stage/<plat>/
 #   in-container.sh cli                 the `daal` command (release) into src-tauri/binaries/
+#   in-container.sh deploy <goos>       the publisher helper daal-deploy into src-tauri/binaries/
 #   in-container.sh check-windows       cargo check, x86_64-pc-windows-gnu (spike S1; daal-cli too)
 #   in-container.sh go-vet-windows      GOOS=windows go vet with the release tags
 #   in-container.sh go-test <pkgs...>   go test (linux) for the given core packages
@@ -128,6 +129,25 @@ authenticode_microsoft() {
 offline_webview2_rel() {
   awk '$1 !~ /^#/ && $2 ~ /^x64\/[^\/]+\/MicrosoftEdgeWebView2RuntimeInstallerX64\.exe$/ {print $2}' \
     "$SRC/tools/release/desktop/tools.sha256"
+}
+
+# deploy_checks <file>: daal-deploy as built is what the app expects: a
+# static ELF with no program interpreter, or a PE for the Windows GUI
+# subsystem importing only kernel32.dll. Prints what fails; 1 on a failure.
+deploy_checks() {
+  local f="$1" r=0 imports
+  case "$(file -b "$f")" in
+    ELF*)
+      file -b "$f" | has 'statically linked' || { echo "in-container: CHECK FAILED: $(basename "$f") is not statically linked" >&2; r=1; }
+      if readelf -lW "$f" | has INTERP; then echo "in-container: CHECK FAILED: $(basename "$f") has a program interpreter" >&2; r=1; fi ;;
+    PE32+*)
+      imports="$(x86_64-w64-mingw32-objdump -p "$f" | awk '/DLL Name:/ {print $3}' | tr 'A-Z' 'a-z' | sort -u)"
+      [ "$(echo $imports)" = kernel32.dll ] || { echo "in-container: CHECK FAILED: $(basename "$f") imports $(echo $imports), want only kernel32.dll" >&2; r=1; }
+      x86_64-w64-mingw32-objdump -p "$f" | has -E '^Subsystem[[:space:]]+0+2[[:space:]]+\(Windows GUI\)' \
+        || { echo "in-container: CHECK FAILED: $(basename "$f") is not a Windows GUI program (a console would flash)" >&2; r=1; } ;;
+    *) echo "in-container: CHECK FAILED: $(basename "$f") is neither ELF nor PE32+" >&2; r=1 ;;
+  esac
+  return $r
 }
 
 step="${1:?step}"; shift
@@ -428,6 +448,32 @@ EOF
     bash "$SRC/tools/check-cli-linkage.sh" "$out/daal-x86_64-unknown-linux-gnu"
     ;;
 
+  deploy)
+    # The publisher helper (cmd/daal-deploy), an externalBin beside
+    # daal-desktop: daal_host::wizard::deploy_beside_exe runs it for every
+    # publisher verb and for a person's .sbpx (users-unpack-sbpx). The
+    # packages shipped without it until M5 (2026-12-17), so a desktop could
+    # open no .sbpx (ErrBridge) and no publisher step ran. Android ships the
+    # same program as libdaal_deploy.so (tools/build-deploy-android.sh).
+    # Pure Go (CGO_ENABLED=0): static on Linux (no glibc floor to keep),
+    # only kernel32.dll on Windows. Windows: the GUI subsystem, so no
+    # console window flashes up each time the app runs it (its pipes work
+    # as before).
+    goos="${1:?goos}"
+    case "$goos" in
+      linux) f=daal-deploy-x86_64-unknown-linux-gnu; ld="-s -w" ;;
+      windows) f=daal-deploy-x86_64-pc-windows-gnu.exe; ld="-s -w -H=windowsgui" ;;
+      *) die "deploy: unknown goos $goos" ;;
+    esac
+    out="$SRC_TAURI/binaries"
+    mkdir -p "$out"; rm -f "$out/$f"
+    say "daal-deploy: go build ($goos)"
+    (cd "$SRC/cmd/daal-deploy" && CGO_ENABLED=0 GOOS="$goos" GOARCH=amd64 \
+      go build -trimpath -buildvcs=false -ldflags "$ld" -o "$out/$f" .)
+    deploy_checks "$out/$f" || die "deploy: $f fails its checks (above)"
+    say "daal-deploy: $f, $(stat -c %s "$out/$f") bytes"
+    ;;
+
   check-windows)
     say "cargo check --target x86_64-pc-windows-gnu (src-tauri, with daal-desktop-core and daal-wizard)"
     (cd "$SRC_TAURI" && cargo check --locked --offline --target x86_64-pc-windows-gnu --lib --bins)
@@ -483,7 +529,8 @@ EOF
     # and sets an rpath with patchelf. For the engine and Cronet that is
     # wrong: libcronet.so no longer matches the so_sha256 in its stamp, and
     # neither library is the file the engine checks staged. So the AppDir
-    # gets them back byte for byte (and `daal`, which links only libc), the
+    # gets them back byte for byte (and `daal`, which links only libc, and
+    # the static daal-deploy), the
     # icon links are made relative (the bundler writes an absolute
     # .DirIcon link with this container's path in it, and linuxdeploy picks
     # the 24 px icon for the root), and the image is packed again with the
@@ -498,6 +545,8 @@ EOF
       cp -f "$SRC_TAURI/stage/linux-x64/$f" "$res/$f"
     done
     cp -f "$SRC_TAURI/binaries/daal-x86_64-unknown-linux-gnu" "$appdir/usr/bin/daal"
+    [ -f "$appdir/usr/bin/daal-deploy" ] || die "appimage-repack: the AppDir has no usr/bin/daal-deploy"
+    cp -f "$SRC_TAURI/binaries/daal-deploy-x86_64-unknown-linux-gnu" "$appdir/usr/bin/daal-deploy"
     big="usr/share/icons/hicolor/512x512/apps/daal-desktop.png"
     [ -f "$appdir/$big" ] || die "appimage-repack: no $big"
     (cd "$appdir" && rm -f .DirIcon daal-desktop.png Daal.png \
@@ -571,8 +620,18 @@ EOF
     for d in $dimports; do
       case "$d" in KERNEL32.dll|msvcrt.dll) ;; *) bad "libdaalcore.dll imports $d" ;; esac
     done
+    # daal-deploy.exe (the publisher helper, beside the exe): as built.
+    deploy="$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe"
+    [ -f "$out/daal-deploy.exe" ] && deploy="$out/daal-deploy.exe"
+    if [ -f "$deploy" ]; then
+      deploy_checks "$deploy" || bad "daal-deploy.exe fails its checks (above)"
+      cmp -s "$deploy" "$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe" || bad "$out/daal-deploy.exe is not the one built"
+    else
+      bad "no daal-deploy.exe (in-container.sh deploy windows)"
+    fi
     # No build machine paths or names in any PE file (M4.7).
     pes=("$exe" "$stage"/*.dll)
+    [ -f "$deploy" ] && pes+=("$deploy")
     wv="$(dirname "$exe")/WebView2Loader.dll"
     [ -f "$wv" ] && pes+=("$wv")
     for f in "${pes[@]}"; do
@@ -605,7 +664,7 @@ EOF
       [ -f "$inst" ] || continue
       n="$(basename "$inst")"
       list="$(7z l -ba "$inst" 2>/dev/null | awk '{print $NF}')"
-      for want in daal-desktop.exe WebView2Loader.dll resources/libdaalcore.dll resources/libcronet.dll resources/libcronet.dll.stamp; do
+      for want in daal-desktop.exe daal-deploy.exe WebView2Loader.dll resources/libdaalcore.dll resources/libcronet.dll resources/libcronet.dll.stamp; do
         echo "$list" | has -xF "$want" || bad "$n does not contain $want"
       done
       if echo "$list" | has -E '\.so$'; then bad "$n contains a .so"; fi
@@ -630,6 +689,7 @@ EOF
       # The program files are the ones built and staged, byte for byte.
       cmp -s "$d/daal-desktop.exe" "$exe" || bad "$n: daal-desktop.exe is not the one built"
       cmp -s "$d/WebView2Loader.dll" "$(dirname "$exe")/WebView2Loader.dll" || bad "$n: WebView2Loader.dll is not the one built"
+      cmp -s "$d/daal-deploy.exe" "$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe" || bad "$n: daal-deploy.exe is not the one built"
       for f in libdaalcore.dll libcronet.dll libcronet.dll.stamp; do
         cmp -s "$d/resources/$f" "$stage/$f" || bad "$n: resources/$f is not the staged one"
       done
@@ -1081,7 +1141,7 @@ PY
     for root in "$tmp/deb" "$tmp/rpm"; do
       elfs="$(elf_files "$root")"
       n="$(printf '%s' "$elfs" | grep -c . || true)"
-      for want in daal-desktop daal libdaalcore.so libcronet.so; do
+      for want in daal-desktop daal daal-deploy libdaalcore.so libcronet.so; do
         printf '%s\n' "$elfs" | has "/$want\$" || bad "$(basename "$root"): no $want among its ELF files"
       done
       max=""
@@ -1113,6 +1173,13 @@ PY
         bad "$r: no /usr/bin/daal"
       fi
       [ -f "$root/usr/lib/systemd/user/daal.service" ] || bad "$r: no /usr/lib/systemd/user/daal.service"
+      # The publisher helper beside daal-desktop and daal, as built.
+      if [ -x "$root/usr/bin/daal-deploy" ]; then
+        deploy_checks "$root/usr/bin/daal-deploy" || bad "$r: /usr/bin/daal-deploy fails its checks (above)"
+        cmp -s "$root/usr/bin/daal-deploy" "$SRC_TAURI/binaries/daal-deploy-x86_64-unknown-linux-gnu" || bad "$r: /usr/bin/daal-deploy is not the one built"
+      else
+        bad "$r: no /usr/bin/daal-deploy"
+      fi
       if find "$root" -path '*systemd*' -name '*.wants' | has .; then bad "$r: enables a systemd unit"; fi
     done
     n_engine="$(find "$tmp/deb" -name libdaalcore.so | wc -l)"
@@ -1183,7 +1250,7 @@ PY
       ai="$tmp/squashfs-root"
       elfs="$(elf_files "$ai")"
       n="$(printf '%s' "$elfs" | grep -c . || true)"
-      for want in usr/bin/daal-desktop usr/bin/daal usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so; do
+      for want in usr/bin/daal-desktop usr/bin/daal usr/bin/daal-deploy usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so; do
         printf '%s\n' "$elfs" | has -x "$ai/$want" || bad "AppImage: no $want"
       done
       max=""
@@ -1204,8 +1271,8 @@ PY
       if find "$ai" -path '*resources*' -name 'README*' | has .; then bad "AppImage carries a README from resources/"; fi
       [ -e "$ai/usr/lib/libayatana-appindicator3.so.1" ] || bad "AppImage: no usr/lib/libayatana-appindicator3.so.1 (tray)"
       # Our files are the deb's, byte for byte: linuxdeploy neither
-      # stripped nor patched the engine, Cronet or the daal command.
-      for f in usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so usr/lib/Daal/resources/libcronet.so.stamp usr/bin/daal; do
+      # stripped nor patched the engine, Cronet, the daal command or daal-deploy.
+      for f in usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so usr/lib/Daal/resources/libcronet.so.stamp usr/bin/daal usr/bin/daal-deploy; do
         cmp -s "$ai/$f" "$tmp/deb/$f" || bad "AppImage: $f differs from the deb's"
       done
       bash "$SRC/tools/check-cli-linkage.sh" "$ai/usr/bin/daal" || bad "AppImage: usr/bin/daal links a window library"
@@ -1218,7 +1285,7 @@ PY
       while IFS= read -r f; do
         [ -n "$f" ] || continue
         case "${f#"$ai"/}" in
-          usr/bin/daal-desktop|usr/bin/daal|usr/lib/Daal/resources/*) no_build_traces "$f" "$user" ;;
+          usr/bin/daal-desktop|usr/bin/daal|usr/bin/daal-deploy|usr/lib/Daal/resources/*) no_build_traces "$f" "$user" ;;
           *)
             # Ubuntu's own binaries: only this build's paths count (the
             # login as a bare word occurs in ICU's and WebKit's data).

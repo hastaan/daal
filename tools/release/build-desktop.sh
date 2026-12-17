@@ -34,7 +34,7 @@
 #                   carry Microsoft Corporation's Authenticode signature,
 #                   verified up to tools/release/desktop/microsoft-roots.crt).
 #                   Each is pinned by sha256 in tools.sha256.
-#   --windows       offline: engine DLL, Windows shell, both NSIS installers
+#   --windows       offline: engine DLL, daal-deploy, Windows shell, both NSIS installers
 #                   (Daal_<v>_x64-setup.exe with the WebView2 bootstrapper,
 #                   Daal_<v>_x64-setup-full.exe with the offline WebView2
 #                   installer; the full one is the default to hand out),
@@ -42,7 +42,7 @@
 #                   VM tests only (dist-release/desktop/vm/<v>/, NOT for
 #                   handing out).
 #                   Per user, no admin. Unsigned (no code-signing key yet).
-#   --linux         offline: engine .so, the daal command, Linux shell,
+#   --linux         offline: engine .so, the daal command, daal-deploy, Linux shell,
 #                   .deb, .rpm and AppImage.
 #   --all           --linux then --windows.
 #   --check-windows offline: spike S1 only (cargo check for the Windows
@@ -73,6 +73,11 @@
 #      client-shell/tauri/target-jammy) into src-tauri/binaries/ for the
 #      bundle's externalBin (/usr/bin/daal); it links no window library
 #      (tools/check-cli-linkage.sh).
+#   4b. Both: the publisher helper daal-deploy (cmd/daal-deploy, pure Go,
+#      in the container) into src-tauri/binaries/, an externalBin beside
+#      daal-desktop: the app runs it for publisher steps and to open a
+#      person's .sbpx. Static on Linux; on Windows only kernel32.dll and
+#      the GUI subsystem (no console window).
 #   5. npx tauri build with --network none, CARGO_TARGET_DIR
 #      src-tauri/target-jammy, the release-only config in
 #      client-shell/tauri/packaging/tauri.release.<os>.json (spec D30).
@@ -277,6 +282,7 @@ stage_unpackaged() {
   rm -rf "$OUTDIR/windows-unpackaged"   # where builds before 2026-12-17 put it
   rm -rf "$u"; mkdir -p "$u/resources"
   cp "$rel/daal-desktop.exe" "$rel/WebView2Loader.dll" "$u/"
+  cp "$SRC_TAURI/binaries/daal-deploy-x86_64-pc-windows-gnu.exe" "$u/daal-deploy.exe"
   cp "$SRC_TAURI"/stage/windows-x64/* "$u/resources/"
   RUN_EXTRA=(-v "$u:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
   printf '%s\n' "NOT FOR HANDOUT. The raw, unsigned Windows app folder of build $COMMIT," \
@@ -295,6 +301,7 @@ build_windows() {
     || die "the sidebar image check failed (tools/gen-installer-images.py, above)"
   run_in offline ui
   run_in offline engine windows
+  run_in offline deploy windows
   if [[ -f "$SRC_TAURI/stage/linux-x64/libdaalcore.so" ]]; then
     run_in offline compare-exports
   fi
@@ -346,6 +353,7 @@ build_linux() {
   run_in offline ui
   run_in offline engine linux
   run_in offline cli
+  run_in offline deploy linux
   local bdir="$SRC_TAURI/target-jammy/x86_64-unknown-linux-gnu/release/bundle"
   local out="$OUTDIR/linux"
   rm -rf "$out" "$bdir/deb" "$bdir/rpm" "$bdir/appimage"; mkdir -p "$out"

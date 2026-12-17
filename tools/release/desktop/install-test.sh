@@ -15,12 +15,14 @@
 #
 # What it checks, per image:
 #   1. apt-get install ./Daal_*.deb resolves every dependency.
-#   2. The files: both programs, the engine and Cronet once each, the menu
+#   2. The files: the three programs (daal-desktop, daal, the publisher
+#      helper daal-deploy), the engine and Cronet once each, the menu
 #      entry (desktop-file-validate clean), hicolor icons 16-512 and the
 #      scalable one, the MIME XML, the systemd user unit (not enabled).
 #   3. MIME: *.sbp and *.sbpx by name and an .sbpx by its magic alone are
 #      Daal's types, and Daal.desktop is their default application.
-#   4. `daal --help` (0), `daal status` with nothing running (3),
+#   4. `daal-deploy users-unpack-sbpx -h` (0: the .sbpx verb is there),
+#      `daal --help` (0), `daal status` with nothing running (3),
 #      `daal-desktop status` (dispatched to daal, 3), and a headless
 #      `daal run`: status --json (0), quit (0). No route exists, so
 #      nothing connects anywhere.
@@ -88,7 +90,7 @@ fi
 dpkg -L "$pkg" | sort > /tmp/files
 
 step "2. files"
-for f in /usr/bin/daal-desktop /usr/bin/daal /usr/lib/Daal/resources/libdaalcore.so /usr/lib/Daal/resources/libcronet.so \
+for f in /usr/bin/daal-desktop /usr/bin/daal /usr/bin/daal-deploy /usr/lib/Daal/resources/libdaalcore.so /usr/lib/Daal/resources/libcronet.so \
          /usr/share/applications/Daal.desktop /usr/share/mime/packages/org.daal.desktop.xml \
          /usr/lib/systemd/user/daal.service /usr/share/icons/hicolor/scalable/apps/daal-desktop.svg; do
   [ -f "$f" ] && ok "$f" || bad "missing $f"
@@ -136,6 +138,7 @@ done
 
 step "4. the daal command"
 export XDG_RUNTIME_DIR=/tmp/run; mkdir -p -m 0700 $XDG_RUNTIME_DIR
+want_rc 0 "daal-deploy users-unpack-sbpx -h (the .sbpx verb)" daal-deploy users-unpack-sbpx -h
 want_rc 0 "daal --help" daal --help
 want_rc 3 "daal status (nothing running)" daal status
 want_rc 3 "daal-desktop status (dispatched)" daal-desktop status
@@ -153,7 +156,7 @@ step "5. AppImage $(basename "$app")"
 mkdir -p /tmp/ai && cd /tmp/ai && cp "$app" ./Daal.AppImage && chmod +x Daal.AppImage
 ./Daal.AppImage --appimage-extract >/dev/null 2>&1 || bad "--appimage-extract"
 r=squashfs-root
-for f in usr/bin/daal-desktop usr/bin/daal usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so; do
+for f in usr/bin/daal-desktop usr/bin/daal usr/bin/daal-deploy usr/lib/Daal/resources/libdaalcore.so usr/lib/Daal/resources/libcronet.so; do
   [ -f "$r/$f" ] && ok "AppImage: $f" || bad "AppImage: missing $f"
 done
 [ "$(find $r -name libdaalcore.so | wc -l)" = 1 ] || bad "AppImage: libdaalcore.so not exactly once"

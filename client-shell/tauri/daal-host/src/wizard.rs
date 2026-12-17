@@ -44,13 +44,26 @@ pub fn ctx(
     })
 }
 
+/// The helper's file name on desktop. The release bundles put it beside
+/// `daal-desktop` (and `daal`) as the Tauri `externalBin`
+/// `binaries/daal-deploy` (`packaging/tauri.release.<os>.json`, built by
+/// `tools/release/desktop/in-container.sh deploy`). Without it every
+/// `daal-deploy` verb fails, the `.sbpx` unseal included (M5, 2026-12-17).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub const DEPLOY_FILE_NAME: &str = if cfg!(windows) { "daal-deploy.exe" } else { "daal-deploy" };
+
 /// `daal-deploy` beside this program, if it is there (desktop). None:
 /// the runner looks it up on PATH.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn deploy_beside_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let p = exe.parent()?.join(if cfg!(windows) { "daal-deploy.exe" } else { "daal-deploy" });
-    p.exists().then_some(p)
+    deploy_in(exe.parent()?)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn deploy_in(dir: &Path) -> Option<PathBuf> {
+    let p = dir.join(DEPLOY_FILE_NAME);
+    p.is_file().then_some(p)
 }
 
 /// The desktop context: the OS keystore, the staging folder under the
@@ -91,5 +104,48 @@ pub fn forget_secrets_without_db(state_dir: &Path) {
         if staging.exists() {
             let _ = std::fs::remove_dir_all(&staging);
         }
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deploy_is_found_beside_the_program_only_as_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(deploy_in(d.path()), None);
+        std::fs::create_dir(d.path().join(DEPLOY_FILE_NAME)).unwrap();
+        assert_eq!(deploy_in(d.path()), None, "a folder of that name is no helper");
+        std::fs::remove_dir(d.path().join(DEPLOY_FILE_NAME)).unwrap();
+        std::fs::write(d.path().join(DEPLOY_FILE_NAME), b"x").unwrap();
+        assert_eq!(deploy_in(d.path()), Some(d.path().join(DEPLOY_FILE_NAME)));
+    }
+
+    /// M5 (2026-12-17): the packages shipped no `daal-deploy`, so a
+    /// person's `.sbpx` could not be opened on any desktop (ErrBridge)
+    /// and no publisher verb ran. Each release config must carry it as an
+    /// `externalBin`: the bundlers put that beside the main program under
+    /// the name `deploy_beside_exe` looks for (`/usr/bin/daal-deploy`,
+    /// `%LOCALAPPDATA%\Daal\daal-deploy.exe`, the AppImage's `usr/bin`).
+    #[test]
+    fn every_release_bundle_ships_deploy_beside_the_program() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging");
+        for os in ["linux", "windows"] {
+            let p = dir.join(format!("tauri.release.{os}.json"));
+            let v: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            let bins: Vec<&str> = v["bundle"]["externalBin"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{os}: no bundle.externalBin"))
+                .iter()
+                .filter_map(|b| b.as_str())
+                .collect();
+            assert!(
+                bins.contains(&"binaries/daal-deploy"),
+                "{os}: bundle.externalBin {bins:?} lacks binaries/daal-deploy"
+            );
+        }
+        assert!(DEPLOY_FILE_NAME.starts_with("daal-deploy"));
     }
 }
