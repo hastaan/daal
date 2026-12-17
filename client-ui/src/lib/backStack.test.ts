@@ -238,6 +238,40 @@ describe('backStack', () => {
         expect(r.depth()).toBe(1);
         expect(r.appLeft()).toBe(false);
     });
+
+    it('a reload that threw: the undo gives Back its handlers again', () => {
+        const r = rig();
+        let backs = 0;
+        r.stack.register('sheet', () => {
+            backs += 1;
+        });
+        r.flush();
+        expect(r.depth()).toBe(1);
+        const undo = r.stack.abandonForReload();
+        expect(r.stack.answerNative()).toBe(true);
+        expect(backs).toBe(0);
+        undo();
+        r.flush();
+        // Back closes the sheet again, by the browser's Back and the native one.
+        r.systemBack();
+        expect(backs).toBe(1);
+        expect(r.stack.answerNative()).toBe(true);
+        expect(backs).toBe(2);
+        // An undo twice, or an abandon twice, changes nothing more.
+        undo();
+        expect(r.stack.size()).toBe(1);
+    });
+
+    it('native mode: after an undo, Back with nothing open leaves the app again', () => {
+        const queue: (() => void)[] = [];
+        const win: WinLike = { addEventListener: () => {}, removeEventListener: () => {} };
+        const history: HistoryLike = { pushState: () => {}, back: () => {} };
+        const stack = createBackStack(history, win, (fn) => queue.push(fn), true);
+        const undo = stack.abandonForReload();
+        expect(stack.answerNative()).toBe(true);
+        undo();
+        expect(stack.answerNative()).toBe(false);
+    });
 });
 
 describe('one mechanism', () => {

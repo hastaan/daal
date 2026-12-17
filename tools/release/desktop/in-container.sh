@@ -23,8 +23,9 @@
 #   in-container.sh verify-tools [windows]
 #                                       the bundler's downloaded tools match tools.sha256;
 #                                       `windows`: the three Windows tools are there too
-#   in-container.sh nsis-full           the full installer (offline WebView2) from the
-#                                       bundler's installer.nsi (M4.4)
+#   in-container.sh nsis-installers     both installers (small; full with the offline
+#                                       WebView2) from the bundler's installer.nsi, with
+#                                       the upgrade fix (M4.4, M4.6)
 #   in-container.sh appimage-repack     the AppImage again with the engine as built (M3.5)
 #   in-container.sh verify-linux <dir>  the deb, rpm and AppImage checks (M3.4-M3.6)
 #   in-container.sh tauri <target> <bundles|-> <config.json>
@@ -81,38 +82,44 @@ no_build_traces() {
   done
 }
 
-# authenticode_microsoft <file>: an intact Authenticode signature whose
-# signer is Microsoft Corporation, issued by a Microsoft code-signing CA.
-# The image has no Microsoft root (it is not in the Mozilla bundle), so the
-# chain itself is not verified here: this catches an unsigned, altered or
-# re-signed file; the sha256 pin (tools.sha256) is the check that binds.
+# authenticode_microsoft <file>: the file's primary Authenticode signature
+# verifies (osslsigncode, PKCS7 + the file digest) up to a Microsoft root
+# in tools/release/desktop/microsoft-roots.crt, its time stamp verifies up
+# to one too, and the signer is Microsoft Corporation. The roots were
+# exported from the offline Windows VM's own root store (no download) and
+# are themselves pinned by SHA-256 below. Only the primary signature
+# counts: the WebView2 bootstrapper also carries a second, self-signed
+# "EdgeBuild" signature that holds its install tag.
+MS_ROOTS="$SRC/tools/release/desktop/microsoft-roots.crt"
+MS_ROOTS_SHA256="847DF6A78497943F27FC72EB93F9A637320A02B561D0A91B09E87A7807ED7C61 DF545BF919A2439C36983B54CDFC903DFA4F37D3996D8D84B4C31EEC6F3C163E"
+ms_roots_ok() {
+  local d got
+  [ -f "$MS_ROOTS" ] || return 1
+  d="$(mktemp -d)"
+  awk -v d="$d" '/-----BEGIN CERTIFICATE-----/{n++; f = d "/" n ".pem"} f {print > f} /-----END CERTIFICATE-----/{close(f); f = ""}' "$MS_ROOTS"
+  got="$(for c in "$d"/*.pem; do openssl x509 -in "$c" -noout -fingerprint -sha256 | sed 's/^.*=//; s/://g'; done)"
+  rm -rf "$d"
+  [ "$(echo $got)" = "$MS_ROOTS_SHA256" ]
+}
 authenticode_microsoft() {
-  local f="$1" out cur calc subj iss
-  out="$(osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$f" 2>&1 || true)"
-  cur="$(printf '%s\n' "$out" | sed -n 's/^Current message digest *: *//p' | head -n1)"
-  calc="$(printf '%s\n' "$out" | sed -n 's/^Calculated message digest *: *//p' | head -n1)"
-  subj="$(printf '%s\n' "$out" | awk '/Signer #0:/{s=1} s && /Subject:/{sub(/^[[:space:]]*Subject:[[:space:]]*/,""); print; exit}')"
-  iss="$(printf '%s\n' "$out" | awk '/Signer #0:/{s=1} s && /Issuer :/{sub(/^[[:space:]]*Issuer :[[:space:]]*/,""); print; exit}')"
-  if [ -z "$cur" ] || [ "$cur" != "$calc" ]; then
+  local f="$1" out sig0 cur calc subj
+  if ! ms_roots_ok; then
+    bad "tools/release/desktop/microsoft-roots.crt is missing or not the two pinned Microsoft roots"
+    return
+  fi
+  out="$(osslsigncode verify -CAfile "$MS_ROOTS" -TSA-CAfile "$MS_ROOTS" -in "$f" 2>&1 || true)"
+  sig0="$(printf '%s\n' "$out" | awk '/^Signature Index: /{s = ($3 == "0")} s')"
+  cur="$(printf '%s\n' "$sig0" | sed -n 's/^Current message digest *: *//p' | head -n1)"
+  calc="$(printf '%s\n' "$sig0" | sed -n 's/^Calculated message digest *: *//p' | head -n1)"
+  subj="$(printf '%s\n' "$sig0" | awk '/Signer #0:/{s=1} s && /Subject:/{sub(/^[[:space:]]*Subject:[[:space:]]*/,""); print; exit}')"
+  if [ -z "$sig0" ] || [ -z "$cur" ] || [ "$cur" != "$calc" ]; then
     bad "$(basename "$f"): no intact Authenticode signature"
+  elif ! printf '%s\n' "$sig0" | has -x 'Signature verification: ok'; then
+    bad "$(basename "$f"): its signature does not verify up to a pinned Microsoft root"
+  elif ! printf '%s\n' "$sig0" | has -x 'Timestamp Server Signature verification: ok'; then
+    bad "$(basename "$f"): its time stamp does not verify up to a pinned Microsoft root"
   elif [ "$subj" != "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Corporation" ]; then
     bad "$(basename "$f"): signed by '$subj', not Microsoft Corporation"
-  else
-    # Microsoft's code-signing CAs: "Microsoft Code Signing PCA" and
-    # "… PCA 2011" (Redmond DN), and "Microsoft Code Signing PCA 2024"
-    # (no ST/L in its DN), which the signature must show issued by
-    # Microsoft Root Certificate Authority 2011 (WebView2, 2026-12).
-    case "$iss" in
-      "/C=US/ST=Washington/L=Redmond/O=Microsoft Corporation/CN=Microsoft Code Signing PCA"*) ;;
-      "/C=US/O=Microsoft Corporation/CN=Microsoft Code Signing PCA 2024")
-        printf '%s\n' "$out" | awk '
-          /Subject: \/C=US\/O=Microsoft Corporation\/CN=Microsoft Code Signing PCA 2024$/ {pca=1; next}
-          pca && /Issuer : \/C=US\/ST=Washington\/L=Redmond\/O=Microsoft Corporation\/CN=Microsoft Root Certificate Authority 2011$/ {ok=1}
-          {pca=0}
-          END {exit ok ? 0 : 1}' \
-          || bad "$(basename "$f"): Microsoft Code Signing PCA 2024 is not shown issued by Microsoft Root Certificate Authority 2011" ;;
-      *) bad "$(basename "$f"): signer issued by '$iss', not a Microsoft code-signing CA" ;;
-    esac
   fi
 }
 
@@ -154,8 +161,9 @@ case "$step" in
     #       the WebView2 Evergreen Standalone installer, x64 (the full
     #       installer), at the path the bundler would use: the GUID is the
     #       folder of Microsoft's download the fwlink redirects to.
-    # Both Microsoft files must carry an intact Authenticode signature by
-    # Microsoft Corporation before they are pinned. Each file must match
+    # Both Microsoft files must carry an Authenticode signature by
+    # Microsoft Corporation that verifies up to a pinned Microsoft root
+    # (authenticode_microsoft) before they are pinned. Each file must match
     # its pin in tools.sha256; a new or changed file is refused unless
     # --update-pins (which writes the pin and prints the change).
     tools="$HOME/.cache/tauri"
@@ -196,7 +204,7 @@ case "$step" in
     }
     # sig_summary <name> <file>: what osslsigncode says, for the log.
     sig_summary() {
-      osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -in "$2" 2>&1 \
+      osslsigncode verify -CAfile "$MS_ROOTS" -TSA-CAfile "$MS_ROOTS" -in "$2" 2>&1 \
         | grep -E 'Signer #0|Subject:|Issuer :|message digest|Signature verification|Timestamp|Signing time' \
         | head -n 16 | sed "s|^|in-container: $1: Authenticode: |" >&2 || true
     }
@@ -239,10 +247,14 @@ case "$step" in
       say "$rel: downloading $url"
       final="$(get "$url" "$stage/$rel")"
       say "$rel: from $final, $(stat -c %s "$stage/$rel") bytes, sha256 $(sha256sum "$stage/$rel" | cut -d' ' -f1)"
-      case "$final" in
-        https://*.microsoft.com/*) ;;
-        *) bad "$rel: the download ended at $final, not a microsoft.com address" ;;
+      # The host part only (a glob `*` would also match a '/').
+      host="${final#https://}"; host="${host%%/*}"; host="${host%%:*}"
+      case "$final" in https://*) ;; *) host="" ;; esac
+      case "$host" in
+        *.microsoft.com) ;;
+        *) bad "$rel: the download ended at $final, not on a microsoft.com host" ;;
       esac
+      case "$host" in *[!a-z0-9.-]*|"") bad "$rel: odd host '$host' in $final" ;; esac
       f0=$fail
       authenticode_microsoft "$stage/$rel"
       sig_summary "$rel" "$stage/$rel"
@@ -650,6 +662,12 @@ EOF
       grep -qxF '!define MAINBINARYNAME "daal-desktop"' "$nsi" || bad "$nn: MAINBINARYNAME is not daal-desktop"
       grep -q 'MUI_LANGUAGE "English"' "$nsi" || bad "$nn has no English"
       grep -q 'MUI_LANGUAGE "Farsi"' "$nsi" || bad "$nn has no Persian language"
+      en="$(sed -n 's|^ *!include "\(.*/English\.nsh\)"$|\1|p' "$nsi" | head -n1)"
+      if [ -z "$en" ] || [ ! -f "$en" ]; then
+        bad "$nn does not include an English.nsh"
+      elif ! cmp -s <(printf '\357\273\277'; cat "$SRC/client-shell/tauri/packaging/windows/nsis/English.nsh") "$en"; then
+        bad "$nn: its English.nsh is not packaging/windows/nsis/English.nsh"
+      fi
       fa="$(sed -n 's|^ *!include "\(.*/Farsi\.nsh\)"$|\1|p' "$nsi" | head -n1)"
       if [ -z "$fa" ] || [ ! -f "$fa" ]; then
         bad "$nn does not include a Farsi.nsh"
@@ -662,6 +680,26 @@ EOF
       grep -q 'WriteUninstaller "$INSTDIR\\uninstall.exe"' "$nsi" || bad "$nn writes no uninstaller"
       grep -q 'CreateShortcut "$DESKTOP\\${PRODUCTNAME}.lnk"' "$nsi" || bad "$nn makes no desktop shortcut"
       grep -q 'CreateShortcut "$SMPROGRAMS\\${PRODUCTNAME}.lnk"' "$nsi" || bad "$nn makes no Start menu shortcut"
+    done
+    # The upgrade fix (nsis-installers): the small script is the
+    # bundler's with exactly the /UPDATE line and OUTFILE changed.
+    if ! ls "$out"/*-setup*.exe >/dev/null 2>&1; then
+      :
+    elif [ -f "$out/.installer-bundler.nsi" ] && [ -f "$out/.installer-small.nsi" ]; then
+      grep -qxF '      StrCpy $R1 "$R1 /UPDATE /P" ; Daal: an uninstall for the update that follows (in-container.sh nsis-installers)' "$out/.installer-small.nsi" \
+        || bad "the small installer script does not run the old uninstaller with /UPDATE /P"
+      if grep -qF 'StrCpy $R1 "$R1 /UPDATE" ${|}' "$out/.installer-small.nsi"; then bad "the small installer script still has the template's conditional /UPDATE"; fi
+      dl="$(diff "$out/.installer-bundler.nsi" "$out/.installer-small.nsi" | grep -c '^[<>]' || true)"
+      [ "$dl" = 4 ] || bad "the small installer script differs from the bundler's in $dl lines, want 2 changed"
+    else
+      bad "no bundler and small installer scripts to compare"
+    fi
+    # The hooks delete the WebView2 installer from %TEMP% after the install
+    # and after a failed one (the template leaves up to 295 MB there).
+    hooks="$SRC/client-shell/tauri/packaging/windows/nsis/hooks.nsh"
+    for want in '!macro NSIS_HOOK_POSTINSTALL' 'Function .onInstFailed' \
+                'Delete "$TEMP\MicrosoftEdgeWebView2RuntimeInstaller.exe"' 'Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"'; do
+      grep -qF -- "$want" "$hooks" || bad "hooks.nsh lacks: $want"
     done
     if [ -f "$out/.installer-small.nsi" ] && [ -f "$out/.installer-full.nsi" ]; then
       grep -qxF '!define INSTALLWEBVIEW2MODE "embedBootstrapper"' "$out/.installer-small.nsi" || bad "the small installer is not embedBootstrapper"
@@ -681,7 +719,8 @@ EOF
     # tools/release/desktop/tools.sha256 ("<sha256>  <path below the
     # cache>"); a missing pin or a mismatch refuses the build. Copies of
     # the image's own NSIS files (apt) must equal them byte for byte.
-    # WebView2 files must also carry Microsoft's Authenticode signature.
+    # WebView2 files must also carry Microsoft's Authenticode signature,
+    # verified up to the pinned roots (authenticode_microsoft).
     #
     # `verify-tools windows` (before and after every Windows bundler run)
     # also needs the three Windows files to be there, pinned:
@@ -743,54 +782,87 @@ EOF
     say "bundler tools: $n files, every one pinned or the image's own$([ "$windows" = 1 ] && echo '; the three Windows tools present')"
     ;;
 
-  nsis-full)
-    # M4.4: the full installer (Daal_<v>_x64-setup-full.exe), the one
-    # handed out by default, with the WebView2 Standalone installer inside.
+  nsis-installers)
+    # M4.4, M4.6: both installers, from the bundler's installer.nsi.
+    #   Daal_<v>_x64-setup.exe       the WebView2 bootstrapper (small)
+    #   Daal_<v>_x64-setup-full.exe  the WebView2 Standalone installer
+    #                                inside: the one handed out by default
     #
-    # Why not the bundler's own offlineInstaller mode: tauri-bundler 2.8.1
-    # (CLI 2.10.1; windows/util.rs webview2_guid_path) sends a HEAD request
-    # to Microsoft's fwlink on EVERY build to learn the download's
-    # <GUID>/<file name>, even when that file is already in its cache, so
-    # that mode cannot build with --network none. So the bundler runs once,
-    # in embedBootstrapper mode (no network: the bootstrapper's cache path
-    # is fixed), which makes the small installer and its installer.nsi.
-    # The full installer is made here from a copy of that script with
-    # exactly three defines changed, everything else the bundler's:
+    # 1. The upgrade fix (review 2026-12-17, "a normal upgrade wipes the
+    # autostart choice"). When an older or newer Daal is installed, the
+    # template's reinstall page preselects "uninstall the current version
+    # first" and then runs the OLD uninstaller with `_?=<dir>` but without
+    # /UPDATE (the template appends /UPDATE only when this installer was
+    # itself started with /UPDATE, which only Tauri's updater does; Daal has
+    # none). So the old uninstaller did a full uninstall: our
+    # PREUNINSTALL deleted the prefs file (autostart "already seeded"),
+    # StartupApproved and RunOnce, the template deleted the Run value, the
+    # shortcuts (unpinning them) and showed its "delete app data" page in
+    # the middle of the upgrade; the new version then seeded start at login
+    # ON again (D12). This installer always reinstalls right after that
+    # uninstall, so it is an uninstall for an update, every time: exactly
+    # ONE line of the bundler's script is changed so the old uninstaller
+    # gets `/UPDATE /P` (every Tauri 2 uninstaller understands both: keep
+    # Run, shortcuts, pins, app data, and the hook keeps the rest; /P skips
+    # its confirm page). The template's own /P line may add a second /P in
+    # a passive install, which is harmless. OUTFILE is renamed too.
+    #
+    # 2. The full installer: the patched script with three more defines
+    # changed. Why not the bundler's own offlineInstaller mode:
+    # tauri-bundler 2.8.1 (CLI 2.10.1; windows/util.rs webview2_guid_path)
+    # sends a HEAD request to Microsoft's fwlink on EVERY build to learn
+    # the download's <GUID>/<file name>, even when that file is already in
+    # its cache, so that mode cannot build with --network none. So the
+    # bundler runs once, in embedBootstrapper mode (no network: the
+    # bootstrapper's cache path is fixed), and its installer.nsi is the base:
     #   INSTALLWEBVIEW2MODE    embedBootstrapper -> offlineInstaller
     #   WEBVIEW2INSTALLERPATH  ""                -> the pinned offline installer
-    #   OUTFILE                nsis-output.exe   -> nsis-output-full.exe
-    # The template's offlineInstaller branch then embeds that file. The
-    # makensis call is the bundler's (seen with a wrapper on 2026-12-17:
+    #   OUTFILE                                  -> nsis-output-full.exe
+    # The template's offlineInstaller branch then embeds that file.
+    #
+    # The makensis call is the bundler's (seen with a wrapper on 2026-12-17:
     # cwd nsis/x64, `-INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V1 <abs nsi>`,
-    # no NSIS variables in the environment), with -V2 for the warnings.
-    # The output is not byte for byte reproducible (makensis stamps the
-    # plugin DLLs it embeds with the time of the run), so verify-windows
-    # compares what the two installers carry instead: the same files, but
-    # the WebView2 one.
+    # no NSIS variables in the environment), with -V2 for the warnings. The
+    # bundler's own installer (bundle/nsis/*-setup.exe) is not used. The
+    # output is not byte for byte reproducible (makensis stamps the plugin
+    # DLLs it embeds with the time of the run), so verify-windows compares
+    # what the two installers carry instead: the same files, but the
+    # WebView2 one.
     x64="$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nsis/x64"
     nsi="$x64/installer.nsi"
-    small="$(ls "$CARGO_TARGET_DIR"/x86_64-pc-windows-gnu/release/bundle/nsis/*-setup.exe 2>/dev/null | head -n1)"
-    [ -f "$nsi" ] && [ -n "$small" ] || die "nsis-full: no installer.nsi or small installer from the bundler run"
+    [ -f "$nsi" ] || die "nsis-installers: no installer.nsi from the bundler run"
     grep -qxF '!define INSTALLWEBVIEW2MODE "embedBootstrapper"' "$nsi" \
-      || die "nsis-full: installer.nsi was not made in embedBootstrapper mode"
+      || die "nsis-installers: installer.nsi was not made in embedBootstrapper mode"
     off="$(offline_webview2_rel)"
     [ "$(printf '%s' "$off" | grep -c .)" = 1 ] && [ -f "$HOME/.cache/tauri/$off" ] \
-      || die "nsis-full: no single pinned WebView2 offline installer (verify-tools windows)"
+      || die "nsis-installers: no single pinned WebView2 offline installer (verify-tools windows)"
     offabs="$HOME/.cache/tauri/$off"
-    rm -f "$x64/nsis-output-full.exe"
+    small="$x64/installer-small.nsi"
     full="$x64/installer-full.nsi"
+    rm -f "$x64/nsis-output-small.exe" "$x64/nsis-output-full.exe" "$small" "$full"
+    awk '
+      $0 == "      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 \"$R1 /UPDATE\" ${|} ; append /UPDATE" {
+        print "      StrCpy $R1 \"$R1 /UPDATE /P\" ; Daal: an uninstall for the update that follows (in-container.sh nsis-installers)"; a++; next }
+      $0 == "!define OUTFILE \"nsis-output.exe\"" { print "!define OUTFILE \"nsis-output-small.exe\""; b++; next }
+      { print }
+      END { if (a != 1 || b != 1) exit 1 }' "$nsi" > "$small" \
+      || die "nsis-installers: installer.nsi does not have the /UPDATE line and OUTFILE exactly once (a new bundler template?)"
+    n="$(diff "$nsi" "$small" | grep -c '^>' || true)"
+    [ "$n" = 2 ] || die "nsis-installers: $n lines of the small script differ from the bundler's, want 2"
     awk -v p="$offabs" '
       $0 == "!define INSTALLWEBVIEW2MODE \"embedBootstrapper\"" { print "!define INSTALLWEBVIEW2MODE \"offlineInstaller\""; a++; next }
       $0 == "!define WEBVIEW2INSTALLERPATH \"\"" { print "!define WEBVIEW2INSTALLERPATH \"" p "\""; b++; next }
-      $0 == "!define OUTFILE \"nsis-output.exe\"" { print "!define OUTFILE \"nsis-output-full.exe\""; c++; next }
+      $0 == "!define OUTFILE \"nsis-output-small.exe\"" { print "!define OUTFILE \"nsis-output-full.exe\""; c++; next }
       { print }
-      END { if (a != 1 || b != 1 || c != 1) exit 1 }' "$nsi" > "$full" \
-      || die "nsis-full: installer.nsi does not have each of the three defines exactly once"
-    n="$(diff "$nsi" "$full" | grep -c '^>' || true)"
-    [ "$n" = 3 ] || die "nsis-full: $n lines differ from the bundler's script, want 3"
-    (cd "$x64" && env -u NSISDIR -u NSISCONFDIR makensis -INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V2 "$full" >&2)
-    [ -f "$x64/nsis-output-full.exe" ] || die "nsis-full: makensis made no installer"
-    say "nsis-full: $(stat -c %s "$x64/nsis-output-full.exe") bytes, WebView2 offline installer $off"
+      END { if (a != 1 || b != 1 || c != 1) exit 1 }' "$small" > "$full" \
+      || die "nsis-installers: installer.nsi does not have each of the three defines exactly once"
+    n="$(diff "$small" "$full" | grep -c '^>' || true)"
+    [ "$n" = 3 ] || die "nsis-installers: $n lines of the full script differ from the small one, want 3"
+    for s in "$small" "$full"; do
+      (cd "$x64" && env -u NSISDIR -u NSISCONFDIR makensis -INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 -V2 "$s" >&2)
+    done
+    [ -f "$x64/nsis-output-small.exe" ] && [ -f "$x64/nsis-output-full.exe" ] || die "nsis-installers: makensis made no installer"
+    say "nsis-installers: small $(stat -c %s "$x64/nsis-output-small.exe") bytes, full $(stat -c %s "$x64/nsis-output-full.exe") bytes, WebView2 offline installer $off"
     ;;
 
   verify-linux)

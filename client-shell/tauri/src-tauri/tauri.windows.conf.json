@@ -51,6 +51,7 @@
                     "Farsi"
                 ],
                 "customLanguageFiles": {
+                    "English": "../packaging/windows/nsis/English.nsh",
                     "Farsi": "../packaging/windows/nsis/Farsi.nsh"
                 },
                 "displayLanguageSelector": false,

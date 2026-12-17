@@ -83,4 +83,31 @@ describe('reload after an erase', () => {
         appBackStack()!.flush();
         expect(log).toEqual(['pushState', 'reload']);
     });
+
+    it('a reload that throws gives Back back', async () => {
+        const { reloadAfterErase } = await import('./afterErase');
+        const { createBackStack } = await import('../lib/backStack');
+        const queue: (() => void)[] = [];
+        const stack = createBackStack(
+            { pushState: () => {}, back: () => {} },
+            { addEventListener: () => {}, removeEventListener: () => {} },
+            (fn) => queue.push(fn),
+            true,
+        );
+        let backs = 0;
+        stack.register('sheet', () => {
+            backs += 1;
+        });
+        const win = {
+            __TAURI_INTERNALS__: {},
+            location: {
+                reload: () => {
+                    throw new Error('blocked');
+                },
+            },
+        } as unknown as Window;
+        expect(reloadAfterErase(win, stack)).toBe(false);
+        expect(stack.answerNative()).toBe(true);
+        expect(backs).toBe(1);
+    });
 });

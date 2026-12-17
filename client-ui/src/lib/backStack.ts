@@ -23,7 +23,8 @@
 // popstate (a grep test holds that).
 //
 // Before the page is loaded again (shell/afterErase.ts) the stack is
-// abandoned: it forgets every handler and never touches history again.
+// abandoned: no handler runs and history is never touched again (undone
+// only when location.reload() throws).
 // Removing our entry the usual way (history.back() a tick later, when
 // the closed sheet unmounts) would start a history traversal after
 // location.reload(), and WebView2/Chromium then cancels the reload. Our
@@ -62,8 +63,9 @@ export interface BackStack {
     flush(): void;
     /** Before `location.reload()`: forget every handler and never touch
      *  history again (no pushState, no history.back()). Back does
-     *  nothing until the new page is up. */
-    abandonForReload(): void;
+     *  nothing until the new page is up. Returns an undo for a reload
+     *  that threw: the handlers and Back work again. */
+    abandonForReload(): () => void;
     /** Remove the listeners (tests). */
     dispose(): void;
 }
@@ -208,8 +210,16 @@ export function createBackStack(
         hasSentinel: () => sentinel,
         flush: () => reconcileNow(),
         abandonForReload() {
+            if (abandoned) return () => {};
             abandoned = true;
-            entries.length = 0;
+            // Kept, unreachable while abandoned (register's undo still
+            // removes its own entry), so a reload that never started can
+            // give them back.
+            return () => {
+                if (!abandoned) return;
+                abandoned = false;
+                reconcile();
+            };
         },
         dispose() {
             win.removeEventListener('popstate', onPop as (e: never) => void);

@@ -20,15 +20,24 @@
 ;   4. `daal-desktop.exe --restore-proxy`: puts the proxy setting back if a
 ;      crash or the kill left it pointing at Daal. Exit 0 means nothing of
 ;      Daal's is left set; anything else means it may be.
-;   5. Uninstall only, not an update: on exit 0 delete the restore-at-logon
-;      RunOnce value (it points into $INSTDIR, which is about to go), the
-;      Task Manager startup state and the shell prefs file
+;   5. Uninstall only, not an update ($UpdateMode, /UPDATE): on exit 0
+;      delete the restore-at-logon RunOnce value (it points into
+;      $INSTDIR, which is about to go), the Task Manager startup state
+;      and the shell prefs file
 ;      (%APPDATA%\daal\desktop-shell.json: its "already seeded" flag would
 ;      keep start at login off after a reinstall). On any other exit stop with the
 ;      template's $(unableToUninstall): the exe and that RunOnce value are
 ;      then still there to put the setting back at the next logon or
 ;      start, and the next uninstall tries again. The template itself
 ;      deletes the Run value "Daal".
+;
+; When the installer's reinstall page removes the installed Daal first (its
+; default choice for an upgrade or a downgrade), it runs the OLD
+; uninstaller with /UPDATE /P (tools/release/desktop/in-container.sh
+; nsis-installers changes that one line of the bundler's script), so step 5
+; and the template's own removals (Run value, shortcuts and pins, app data)
+; are skipped: the start-at-login choice, StartupApproved and the prefs file
+; survive. Only a real uninstall (Settings -> Apps, or uninstall.exe) does 5.
 ;
 ; Registry names are the frozen identities (spec D5): RunOnce value
 ; "DaalProxyRestore", Run value "${PRODUCTNAME}" = "Daal".
@@ -109,3 +118,23 @@
     ${EndIf}
   ${EndIf}
 !macroend
+
+; The template's Section WebView2 copies the WebView2 installer to $TEMP
+; (the Standalone one in the full installer is about 295 MB, the
+; bootstrapper in the small one about 2 MB), runs it, and never deletes
+; it. Family PCs are short of disk space, so both go after the install,
+; and after a failed one (Section WebView2's Abort ends the install before
+; Section Install, so only .onInstFailed sees that path; the template has
+; no .onInstFailed of its own).
+!macro DAAL_DELETE_WEBVIEW2_TEMP
+  Delete "$TEMP\MicrosoftEdgeWebView2RuntimeInstaller.exe"
+  Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  !insertmacro DAAL_DELETE_WEBVIEW2_TEMP
+!macroend
+
+Function .onInstFailed
+  !insertmacro DAAL_DELETE_WEBVIEW2_TEMP
+FunctionEnd

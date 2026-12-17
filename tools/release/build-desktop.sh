@@ -31,13 +31,16 @@
 #                   (GitHub; must also match the SHA1 the bundler pins),
 #                   the WebView2 Evergreen bootstrapper and the WebView2
 #                   Standalone installer x64 (Microsoft's fwlinks; each must
-#                   carry Microsoft Corporation's Authenticode signature).
+#                   carry Microsoft Corporation's Authenticode signature,
+#                   verified up to tools/release/desktop/microsoft-roots.crt).
 #                   Each is pinned by sha256 in tools.sha256.
 #   --windows       offline: engine DLL, Windows shell, both NSIS installers
 #                   (Daal_<v>_x64-setup.exe with the WebView2 bootstrapper,
 #                   Daal_<v>_x64-setup-full.exe with the offline WebView2
 #                   installer; the full one is the default to hand out),
-#                   and windows-unpackaged/ (the app folder, VM tests only).
+#                   and, outside the version folder, the app folder for the
+#                   VM tests only (dist-release/desktop/vm/<v>/, NOT for
+#                   handing out).
 #                   Per user, no admin. Unsigned (no code-signing key yet).
 #   --linux         offline: engine .so, the daal command, Linux shell,
 #                   .deb, .rpm and AppImage.
@@ -80,9 +83,10 @@
 #      into its cache matches tools/release/desktop/tools.sha256 (M3.5,
 #      M4.4), or the run stops. The WebView2 files also need Microsoft's
 #      signature. Windows: the three Windows tools must be there.
-#   5c. Windows: the bundler runs once (embedBootstrapper: the small
-#      installer); the full installer is its installer.nsi with the
-#      WebView2 offline installer put in (in-container.sh nsis-full: the
+#   5c. Windows: the bundler runs once (embedBootstrapper); both
+#      installers are made from its installer.nsi (in-container.sh
+#      nsis-installers): one line changed so an upgrade keeps the person's
+#      settings, and in the full one the WebView2 offline installer (the
 #      bundler's offlineInstaller mode asks Microsoft on every build).
 #   6. Checks (M3.6, M4.7), then copies to dist-release/desktop/<v>/<os>/
 #      with SHA256SUMS, SOURCE_COMMIT and toolchain.txt.
@@ -264,16 +268,22 @@ PY
 
 # stage_unpackaged: the app folder as built (exe, WebView2Loader.dll,
 # resources/), for the VM tests only. NOT an installer; never hand it to
-# anyone.
+# anyone. It goes OUTSIDE the version folder that is copied to hand out
+# (dist-release/desktop/vm/<v>/windows-unpackaged-VM-ONLY/), with a
+# NOT-FOR-HANDOUT.txt inside.
 stage_unpackaged() {
   local rel="$SRC_TAURI/target-jammy/x86_64-pc-windows-gnu/release"
-  local u="$OUTDIR/windows-unpackaged"
+  local u="$ROOT/dist-release/desktop/vm/$(basename "$OUTDIR")/windows-unpackaged-VM-ONLY"
+  rm -rf "$OUTDIR/windows-unpackaged"   # where builds before 2026-12-17 put it
   rm -rf "$u"; mkdir -p "$u/resources"
   cp "$rel/daal-desktop.exe" "$rel/WebView2Loader.dll" "$u/"
   cp "$SRC_TAURI"/stage/windows-x64/* "$u/resources/"
   RUN_EXTRA=(-v "$u:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
-  write_meta "$u" windows-unpackaged
-  say "staged for the VM tests only (not an installer): $u"
+  printf '%s\n' "NOT FOR HANDOUT. The raw, unsigned Windows app folder of build $COMMIT," \
+    "for tests in the Windows VM only. Hand out Daal_${VERSION}_x64-setup-full.exe from" \
+    "dist-release/desktop/$(basename "$OUTDIR")/windows/ instead." > "$u/NOT-FOR-HANDOUT.txt"
+  write_meta "$u" windows-unpackaged-VM-ONLY
+  say "staged for the VM tests only (not an installer, not for handing out): $u"
 }
 
 build_windows() {
@@ -288,10 +298,9 @@ build_windows() {
   local out="$OUTDIR/windows"
   local small="Daal_${VERSION}_x64-setup.exe" full="Daal_${VERSION}_x64-setup-full.exe"
   rm -rf "$out"; mkdir -p "$out"
-  # One bundler run, in embedBootstrapper mode: the small installer and
-  # the installer.nsi the full one is made from (in-container.sh
-  # nsis-full says why the bundler's offlineInstaller mode cannot run
-  # offline).
+  # One bundler run, in embedBootstrapper mode: the installer.nsi both
+  # installers are made from (in-container.sh nsis-installers: the upgrade
+  # fix, and why the bundler's offlineInstaller mode cannot run offline).
   local cfg
   cfg="$(release_config windows '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}')"
   rm -rf "$nsis" "$x64"
@@ -308,11 +317,13 @@ build_windows() {
   run_in offline verify-tools windows
   local built; built="$(ls "$nsis"/*-setup.exe 2>/dev/null | head -n1)"
   [[ -n "$built" ]] || die "no installer in $nsis"
-  cp "$built" "$out/$small"
-  cp "$x64/installer.nsi" "$out/.installer-small.nsi"
-  # The full installer: the same script with the WebView2 offline installer.
-  run_in offline nsis-full
+  # Both installers from its script: the upgrade fix in both, the
+  # WebView2 offline installer in the full one.
+  run_in offline nsis-installers
+  cp "$x64/nsis-output-small.exe" "$out/$small"
   cp "$x64/nsis-output-full.exe" "$out/$full"
+  cp "$x64/installer.nsi" "$out/.installer-bundler.nsi"
+  cp "$x64/installer-small.nsi" "$out/.installer-small.nsi"
   cp "$x64/installer-full.nsi" "$out/.installer-full.nsi"
   RUN_EXTRA=(-v "$out:/out"); run_in offline verify-windows /out; RUN_EXTRA=()
   rm -f "$out"/.installer-*.nsi
@@ -320,7 +331,7 @@ build_windows() {
   write_meta "$out" windows
   ls -l "$out" >&2
   stage_unpackaged
-  say "UNSIGNED: $full, $small and every program in them carry no Authenticode signature"
+  say "UNSIGNED: $full, $small and Daal's own programs in them carry no Authenticode signature"
   say "  (no code-signing certificate yet, spec §5 item 10). Windows shows \"Unknown publisher\";"
   say "  SmartScreen needs \"More info\" -> \"Run anyway\". Hand out $full by default."
 }
