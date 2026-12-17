@@ -95,6 +95,9 @@
   ; An update or a reinstall: the new exe restores at its first start
   ; too, so a step 4 that did not finish does not stop the install.
   !insertmacro DAAL_STOP_AND_RESTORE
+  !insertmacro DAAL_ASSOC_GUARD sbp
+  !insertmacro DAAL_ASSOC_GUARD sbpx
+  !insertmacro DAAL_STATUS_LINE ${SW_HIDE}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -119,6 +122,11 @@
   ${EndIf}
 !macroend
 
+; The uninstaller's icon: Daal's (the installer's, bundle.windows.nsis.
+; installerIcon), not NSIS's. The template sets only MUI_ICON; hooks.nsh is
+; included before its first page, where MUI reads MUI_UNICON.
+!define MUI_UNICON "${__FILEDIR__}/../../../src-tauri/icons/icon.ico"
+
 ; The template's Section WebView2 copies the WebView2 installer to $TEMP
 ; (the Standalone one in the full installer is about 295 MB, the
 ; bootstrapper in the small one about 2 MB), runs it, and never deletes
@@ -133,8 +141,201 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro DAAL_DELETE_WEBVIEW2_TEMP
+  !insertmacro UPDATEFILEASSOC
+  !insertmacro DAAL_STATUS_LINE ${SW_SHOW}
+!macroend
+
+; The install page's status line (control 1006 above the progress bar),
+; hidden while Section Install runs. Near its end the template calls
+; FileFunc's ${GetSize}, which writes "Size:141 Kb  Files:1  Folders:2" there
+; in English whatever the language (a fixed string, no LangString). Only
+; when there is a window: in a silent install $HWNDPARENT is 0 and
+; FindWindow would search other programs' windows.
+!macro DAAL_STATUS_LINE SHOW
+  ${If} $HWNDPARENT <> 0
+    Push $R0
+    FindWindow $R0 "#32770" "" $HWNDPARENT
+    ${If} $R0 <> 0
+      GetDlgItem $R0 $R0 1006
+      ShowWindow $R0 ${SHOW}
+    ${EndIf}
+    Pop $R0
+  ${EndIf}
 !macroend
 
 Function .onInstFailed
   !insertmacro DAAL_DELETE_WEBVIEW2_TEMP
+  ; The reason the install stopped (an Abort's text) is on that line.
+  !insertmacro DAAL_STATUS_LINE ${SW_SHOW}
+FunctionEnd
+
+; ---- File associations (.sbp, .sbpx -> Daal.File) -------------------------
+; The bundler's FileAssociation.nsh (APP_ASSOCIATE) copies the type's
+; current class to "Daal.File_backup" before it writes Daal.File, and its
+; APP_UNASSOCIATE writes the backup back and deletes only the Daal.File
+; class. So a reinstall backs up Daal.File itself as "the previous class",
+; and an uninstall leaves HKCU\Software\Classes\.sbp with (default) =
+; Daal.File or "" and the backup value, and Explorer's own record of the
+; type (FileExts) still naming Daal.File. The two extensions are the ones in
+; tauri.windows.conf.json bundle.fileAssociations (verify-windows checks
+; both lists agree).
+
+; Before APP_ASSOCIATE: when the type already points at Daal.File (a
+; reinstall, an upgrade), put back what was there before Daal, so the
+; template's backup records that and not Daal.File.
+!macro DAAL_ASSOC_GUARD EXT
+  ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" ""
+  ${If} $R0 == "Daal.File"
+    ClearErrors
+    ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"
+    ${If} ${Errors}
+      StrCpy $R0 ""
+    ${ElseIf} $R0 == "Daal.File"
+      StrCpy $R0 ""
+    ${EndIf}
+    WriteRegStr SHCTX "Software\Classes\.${EXT}" "" $R0
+  ${EndIf}
+!macroend
+
+; Deletes ROOT\KEY when it has no subkeys and no values. (DeleteRegKey
+; /ifempty looks at subkeys only, so the values are checked here; a key
+; whose only value is a string default is kept.)
+!macro DAAL_DELETE_KEY_IF_EMPTY ROOT KEY
+  EnumRegValue $R6 ${ROOT} "${KEY}" 0
+  ${If} $R6 == ""
+    ClearErrors
+    ReadRegStr $R6 ${ROOT} "${KEY}" ""
+    ${If} ${Errors}
+      DeleteRegKey /ifempty ${ROOT} "${KEY}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; After APP_UNASSOCIATE, a real uninstall: remove what is Daal's and
+; nothing else. The type's (default) goes only when it is Daal.File or
+; empty (another program's class, restored from the backup, stays); keys
+; go only when nothing is left in them.
+!macro DAAL_UNASSOCIATE EXT
+  !define /redef DAAL_FE "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.${EXT}"
+  ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" ""
+  DeleteRegValue SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"
+  ${If} $R0 == "Daal.File"
+  ${OrIf} $R0 == ""
+    DeleteRegValue SHCTX "Software\Classes\.${EXT}" ""
+  ${EndIf}
+  !insertmacro DAAL_DELETE_KEY_IF_EMPTY SHCTX "Software\Classes\.${EXT}"
+  ; Explorer: OpenWithProgids lists classes, OpenWithList exe names
+  ; ("a" = "daal-desktop.exe", in the order of MRUList = "ab..."), UserChoice
+  ; the one the person picked.
+  DeleteRegValue HKCU "${DAAL_FE}\OpenWithProgids" "Daal.File"
+  !insertmacro DAAL_DELETE_KEY_IF_EMPTY HKCU "${DAAL_FE}\OpenWithProgids"
+  StrCpy $R1 0
+  ${Do}
+    ClearErrors
+    EnumRegValue $R2 HKCU "${DAAL_FE}\OpenWithList" $R1
+    ${If} ${Errors}
+    ${OrIf} $R2 == ""
+      ${Break}
+    ${EndIf}
+    ReadRegStr $R3 HKCU "${DAAL_FE}\OpenWithList" $R2
+    StrCpy $R4 0
+    ${If} $R2 != "MRUList"
+      ${If} $R3 == "${MAINBINARYNAME}.exe"
+      ${OrIf} $R3 == "Daal.File"
+        StrCpy $R4 1
+      ${EndIf}
+    ${EndIf}
+    ${If} $R4 = 1
+      DeleteRegValue HKCU "${DAAL_FE}\OpenWithList" $R2
+      ; Drop its letter from MRUList. The next value now has index $R1.
+      ClearErrors
+      ReadRegStr $R3 HKCU "${DAAL_FE}\OpenWithList" "MRUList"
+      ${IfNot} ${Errors}
+        StrCpy $R4 ""
+        StrCpy $R5 0
+        ${Do}
+          StrCpy $R6 $R3 1 $R5
+          ${If} $R6 == ""
+            ${Break}
+          ${EndIf}
+          ${If} $R6 != $R2
+            StrCpy $R4 "$R4$R6"
+          ${EndIf}
+          IntOp $R5 $R5 + 1
+        ${Loop}
+        ${If} $R4 == ""
+          DeleteRegValue HKCU "${DAAL_FE}\OpenWithList" "MRUList"
+        ${Else}
+          WriteRegStr HKCU "${DAAL_FE}\OpenWithList" "MRUList" $R4
+        ${EndIf}
+      ${EndIf}
+    ${Else}
+      IntOp $R1 $R1 + 1
+    ${EndIf}
+  ${Loop}
+  !insertmacro DAAL_DELETE_KEY_IF_EMPTY HKCU "${DAAL_FE}\OpenWithList"
+  ReadRegStr $R0 HKCU "${DAAL_FE}\UserChoice" "ProgId"
+  ${If} $R0 == "Daal.File"
+    DeleteRegKey HKCU "${DAAL_FE}\UserChoice"
+  ${EndIf}
+  !insertmacro DAAL_DELETE_KEY_IF_EMPTY HKCU "${DAAL_FE}"
+  !undef DAAL_FE
+!macroend
+
+; A real uninstall, not an update (an update installs again right after,
+; and the new installer re-associates and reads the install folder from
+; Software\Daal\Daal): the association traces above, Explorer's
+; "Open with" entry for the exe, and the template's own key
+; HKCU\Software\Daal\Daal (the install folder and "Installer Language"),
+; which the template deletes only when the "page data" box is ticked. Daal
+; itself keeps nothing under Software\Daal.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    !insertmacro DAAL_UNASSOCIATE sbp
+    !insertmacro DAAL_UNASSOCIATE sbpx
+    DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
+    !insertmacro UPDATEFILEASSOC
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+    !insertmacro DAAL_DELETE_KEY_IF_EMPTY HKCU "${MANUKEY}"
+  ${EndIf}
+!macroend
+
+; ---- The uninstaller's confirm page, right to left -----------------------
+; in-container.sh nsis-installers points the page's SHOW function here (one
+; line of the bundler's script); this runs the template's own
+; un.ConfirmShow (it adds the "page data" box) first. Persian only:
+;  - the folder box: in a right-to-left line the path showed as
+;    "\C:\Users\..." (a backslash at the end of the run moves to its
+;    start); left-to-right marks around it keep the path in one piece.
+;    Display only: the uninstaller never reads it back.
+;  - the "page data" box: the template means to create it mirrored, but
+;    passes the style as the string "0 | 0x00400000", which reaches
+;    CreateWindowEx as 0, so the box sits left of its label. Put it on the
+;    right, the label right-aligned and read right to left.
+Function un.DaalConfirmShow
+  Call un.ConfirmShow
+  ${If} $(^RTL) = 1
+    Push $R0
+    Push $R1
+    Push $R2
+    FindWindow $R0 "#32770" "" $HWNDPARENT
+    GetDlgItem $R1 $R0 1000
+    SendMessage $R1 ${WM_SETTEXT} 0 "STR:${U+200E}$INSTDIR${U+200E}"
+    FindWindow $R1 "Button" "" $R0
+    ${If} $R1 <> 0
+      System::Call "user32::GetWindowLongW(p R1, i -20) i .R2"
+      IntOp $R0 $R2 & 0x00400000 ; WS_EX_LAYOUTRTL: already mirrored
+      ${If} $R0 = 0
+        IntOp $R2 $R2 | 0x00003000 ; WS_EX_RTLREADING | WS_EX_RIGHT
+        System::Call "user32::SetWindowLongW(p R1, i -20, i R2)"
+        System::Call "user32::GetWindowLongW(p R1, i -16) i .R2"
+        IntOp $R2 $R2 | 0x00000220 ; BS_LEFTTEXT (box on the right) | BS_RIGHT
+        System::Call "user32::SetWindowLongW(p R1, i -16, i R2)"
+        System::Call "user32::InvalidateRect(p R1, p 0, i 1)"
+      ${EndIf}
+    ${EndIf}
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  ${EndIf}
 FunctionEnd

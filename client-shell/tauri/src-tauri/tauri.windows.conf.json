@@ -56,6 +56,7 @@
                 },
                 "displayLanguageSelector": false,
                 "installerIcon": "icons/icon.ico",
+                "sidebarImage": "../packaging/windows/nsis/sidebar.bmp",
                 "installerHooks": "../packaging/windows/nsis/hooks.nsh"
             }
         }

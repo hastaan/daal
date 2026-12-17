@@ -689,8 +689,12 @@ EOF
       grep -qxF '      StrCpy $R1 "$R1 /UPDATE /P" ; Daal: an uninstall for the update that follows (in-container.sh nsis-installers)' "$out/.installer-small.nsi" \
         || bad "the small installer script does not run the old uninstaller with /UPDATE /P"
       if grep -qF 'StrCpy $R1 "$R1 /UPDATE" ${|}' "$out/.installer-small.nsi"; then bad "the small installer script still has the template's conditional /UPDATE"; fi
+      grep -qxF '!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DaalConfirmShow ; Daal: hooks.nsh, runs un.ConfirmShow, then the right-to-left fixes (in-container.sh nsis-installers)' "$out/.installer-small.nsi" \
+        || bad "the small installer script does not give the uninstall confirm page un.DaalConfirmShow"
+      grep -qxF '!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow' "$out/.installer-bundler.nsi" \
+        || bad "the bundler's script does not give the uninstall confirm page un.ConfirmShow (a new template?)"
       dl="$(diff "$out/.installer-bundler.nsi" "$out/.installer-small.nsi" | grep -c '^[<>]' || true)"
-      [ "$dl" = 4 ] || bad "the small installer script differs from the bundler's in $dl lines, want 2 changed"
+      [ "$dl" = 6 ] || bad "the small installer script differs from the bundler's in $dl lines, want 3 changed"
     else
       bad "no bundler and small installer scripts to compare"
     fi
@@ -700,6 +704,87 @@ EOF
     for want in '!macro NSIS_HOOK_POSTINSTALL' 'Function .onInstFailed' \
                 'Delete "$TEMP\MicrosoftEdgeWebView2RuntimeInstaller.exe"' 'Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"'; do
       grep -qF -- "$want" "$hooks" || bad "hooks.nsh lacks: $want"
+    done
+    # A real uninstall leaves no association, Explorer record or
+    # Software\Daal key behind (VM run 2026-12-17, B1/B2), a reinstall does
+    # not back up Daal.File as the previous class, the uninstaller has
+    # Daal's icon, the confirm page's RTL fixes exist.
+    for want in '!macro NSIS_HOOK_POSTUNINSTALL' '${If} $UpdateMode <> 1' 'DeleteRegKey HKCU "${MANUPRODUCTKEY}"' \
+                'DeleteRegValue SHCTX "Software\Classes\.${EXT}" "Daal.File_backup"' '!insertmacro UPDATEFILEASSOC' \
+                '!define MUI_UNICON "${__FILEDIR__}/../../../src-tauri/icons/icon.ico"' \
+                'Function un.DaalConfirmShow' 'Call un.ConfirmShow'; do
+      grep -qF -- "$want" "$hooks" || bad "hooks.nsh lacks: $want"
+    done
+    for f in English Farsi; do
+      grep -q '^LangString ^Branding ' "$SRC/client-shell/tauri/packaging/windows/nsis/$f.nsh" \
+        || bad "$f.nsh does not set the footer (^Branding): NSIS would show its own name"
+    done
+    pu="$(sed -n '/^!macro NSIS_HOOK_POSTUNINSTALL/,/^!macroend/p' "$hooks")"
+    pi="$(sed -n '/^!macro NSIS_HOOK_PREINSTALL/,/^!macroend/p' "$hooks")"
+    for nsi in "$out"/.installer-small.nsi "$out"/.installer-full.nsi; do
+      [ -f "$nsi" ] || continue
+      want="$(sed -n 's/^!insertmacro APP_ASSOCIATE "\([^"]*\)" "Daal.File".*/\1/p' "$nsi" | sort | tr '\n' ' ')"
+      got="$(echo "$pu" | sed -n 's/^ *!insertmacro DAAL_UNASSOCIATE \([^ ]*\)$/\1/p' | sort | tr '\n' ' ')"
+      [ -n "$want" ] && [ "$want" = "$got" ] || bad "$(basename "$nsi"): associates [$want], POSTUNINSTALL cleans [$got]"
+      got="$(echo "$pi" | sed -n 's/^ *!insertmacro DAAL_ASSOC_GUARD \([^ ]*\)$/\1/p' | sort | tr '\n' ' ')"
+      [ "$want" = "$got" ] || bad "$(basename "$nsi"): associates [$want], PREINSTALL guards [$got]"
+      grep -qxF '!define INSTALLERICON "/src/client-shell/tauri/src-tauri/icons/icon.ico"' "$nsi" || bad "$(basename "$nsi"): the installer icon is not icons/icon.ico"
+      grep -qxF '!define SIDEBARIMAGE "/src/client-shell/tauri/packaging/windows/nsis/sidebar.bmp"' "$nsi" || bad "$(basename "$nsi"): no Daal sidebar image"
+    done
+    # In each installer: the Welcome/Finish picture is Daal's, and the
+    # uninstaller it writes does not carry an NSIS stock icon. (MUI's
+    # default is modern-uninstall.ico; the uninstaller's icon data sits in
+    # the installer's LZMA stream, which 7z 16.02 does not show as a file,
+    # so the stream is decoded here and searched for every image of every
+    # stock .ico. Checked on 2026-12-17 against a test installer with the
+    # default icon: all 7 images of modern-uninstall.ico found.)
+    for d in "$xt"/*/; do
+      [ -d "$d" ] || continue
+      n="$(basename "$d")"
+      cmp -s "$d/\$PLUGINSDIR/modern-wizard.bmp" "$SRC/client-shell/tauri/packaging/windows/nsis/sidebar.bmp" \
+        || bad "$n: its Welcome/Finish picture is not packaging/windows/nsis/sidebar.bmp"
+      if ! python3 - "$out/$n.exe" /usr/share/nsis/Contrib/Graphics/Icons/*.ico <<'PY'
+import lzma, struct, sys
+exe = open(sys.argv[1], "rb").read()
+imgs = []
+for f in sys.argv[2:]:
+    ico = open(f, "rb").read()
+    for i in range(struct.unpack("<H", ico[4:6])[0]):
+        size, off = struct.unpack("<II", ico[6 + 16 * i + 8:6 + 16 * i + 16])
+        imgs.append((f, ico[off:off + size]))
+h = exe.find(b"\xef\xbe\xad\xdeNullsoftInst") - 4
+data = exe[h + 28:]
+p = data[0]
+dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1,
+      "dict_size": int.from_bytes(data[1:5], "little"), "lc": p % 9, "lp": (p % 45) // 9, "pb": p // 45}])
+keep = max(len(x) for _, x in imgs)
+tail, pos, total, hits = b"", 5, 0, set()
+while pos < len(data):
+    try:
+        out = dec.decompress(data[pos:pos + (1 << 20)])
+    except lzma.LZMAError:
+        break
+    pos += 1 << 20
+    total += len(out)
+    buf = tail + out
+    hits |= {f for f, x in imgs if x in buf}
+    tail = buf[-keep:]
+if h < 0 or total < 1000000 or hits:
+    print("decoded %d bytes; stock icons inside: %s" % (total, sorted(hits)), file=sys.stderr)
+    sys.exit(1)
+PY
+      then
+        bad "$n: its uninstaller's icon is an NSIS stock icon, or its data could not be decoded"
+      fi
+    done
+    # ... and MUI reads hooks.nsh's MUI_UNICON: the include comes before the
+    # script's first page, and nothing else defines it.
+    for nsi in "$out"/.installer-small.nsi "$out"/.installer-full.nsi; do
+      [ -f "$nsi" ] || continue
+      inc="$(grep -n '^!include "/src/client-shell/tauri/packaging/windows/nsis/hooks.nsh"$' "$nsi" | head -n1 | cut -d: -f1)"
+      pg="$(grep -n 'insertmacro MUI_\(UN\)\?PAGE_' "$nsi" | head -n1 | cut -d: -f1)"
+      { [ -n "$inc" ] && [ -n "$pg" ] && [ "$inc" -lt "$pg" ]; } || bad "$(basename "$nsi"): hooks.nsh is not included before the first page"
+      if grep -q 'MUI_UNICON' "$nsi"; then bad "$(basename "$nsi") defines MUI_UNICON itself"; fi
     done
     if [ -f "$out/.installer-small.nsi" ] && [ -f "$out/.installer-full.nsi" ]; then
       grep -qxF '!define INSTALLWEBVIEW2MODE "embedBootstrapper"' "$out/.installer-small.nsi" || bad "the small installer is not embedBootstrapper"
@@ -807,6 +892,12 @@ EOF
     # its confirm page). The template's own /P line may add a second /P in
     # a passive install, which is harmless. OUTFILE is renamed too.
     #
+    # 1b. The uninstaller's confirm page in Persian (VM run 2026-12-17): the
+    # SHOW function the template gives that page, un.ConfirmShow, becomes
+    # hooks.nsh's un.DaalConfirmShow, which calls it and then fixes the
+    # right-to-left layout (the folder path, the "page data" box). No hook
+    # or setting reaches that page once it is shown; one line changed.
+    #
     # 2. The full installer: the patched script with three more defines
     # changed. Why not the bundler's own offlineInstaller mode:
     # tauri-bundler 2.8.1 (CLI 2.10.1; windows/util.rs webview2_guid_path)
@@ -844,11 +935,13 @@ EOF
       $0 == "      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 \"$R1 /UPDATE\" ${|} ; append /UPDATE" {
         print "      StrCpy $R1 \"$R1 /UPDATE /P\" ; Daal: an uninstall for the update that follows (in-container.sh nsis-installers)"; a++; next }
       $0 == "!define OUTFILE \"nsis-output.exe\"" { print "!define OUTFILE \"nsis-output-small.exe\""; b++; next }
+      $0 == "!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow" {
+        print "!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DaalConfirmShow ; Daal: hooks.nsh, runs un.ConfirmShow, then the right-to-left fixes (in-container.sh nsis-installers)"; c++; next }
       { print }
-      END { if (a != 1 || b != 1) exit 1 }' "$nsi" > "$small" \
-      || die "nsis-installers: installer.nsi does not have the /UPDATE line and OUTFILE exactly once (a new bundler template?)"
+      END { if (a != 1 || b != 1 || c != 1) exit 1 }' "$nsi" > "$small" \
+      || die "nsis-installers: installer.nsi does not have the /UPDATE line, OUTFILE and the confirm page SHOW line exactly once (a new bundler template?)"
     n="$(diff "$nsi" "$small" | grep -c '^>' || true)"
-    [ "$n" = 2 ] || die "nsis-installers: $n lines of the small script differ from the bundler's, want 2"
+    [ "$n" = 3 ] || die "nsis-installers: $n lines of the small script differ from the bundler's, want 3"
     awk -v p="$offabs" '
       $0 == "!define INSTALLWEBVIEW2MODE \"embedBootstrapper\"" { print "!define INSTALLWEBVIEW2MODE \"offlineInstaller\""; a++; next }
       $0 == "!define WEBVIEW2INSTALLERPATH \"\"" { print "!define WEBVIEW2INSTALLERPATH \"" p "\""; b++; next }
