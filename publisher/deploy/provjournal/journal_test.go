@@ -80,10 +80,9 @@ func TestJournal_LinesSeqModeAndRolledBack(t *testing.T) {
 	}
 }
 
+// On Windows too (lock_windows.go): two handles of one process conflict
+// like two processes do.
 func TestJournal_ASecondWriterIsBusyUntilTheFirstCloses(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no flock")
-	}
 	path := filepath.Join(t.TempDir(), "op.jsonl")
 	j, err := Open(path, Static{}, nil)
 	if err != nil {
