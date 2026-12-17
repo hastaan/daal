@@ -396,6 +396,7 @@
     "status.load_failed": "Daal could not read its status.",
     "engine.start_failed.title": "Daal could not start",
     "engine.start_failed.body": "Close Daal and open it again.",
+    "engine.start_failed.reinstall": "Install Daal again.",
     "pub.boot.unavailable": "Daal could not open its saved relays. Close Daal and open it again.",
     "store.reset.title": "Daal lost your saved files",
     "store.reset.dismiss": "OK",

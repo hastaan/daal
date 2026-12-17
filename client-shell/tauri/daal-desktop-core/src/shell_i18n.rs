@@ -38,8 +38,10 @@ pub enum Key {
     Quit,
     /// "Daal"
     AppName,
-    /// "Daal is still running. Its icon is by the clock." — the first
-    /// Close that hides (D17), on Windows.
+    /// "Daal is still running. Its icon is by the clock or under ^." —
+    /// the first Close that hides (D17), on Windows. Windows 11 (and 10
+    /// by default) puts a new tray icon in the hidden overflow behind
+    /// the ^ button, not by the clock (M5).
     StillRunning,
     /// "Daal is still running." — the same on Linux, where the tray is
     /// wherever the desktop puts it (GNOME: top right, the clock in the
@@ -131,6 +133,16 @@ mod tests {
             for k in ALL {
                 assert!(present(l, k), "{} is missing or empty in {}", k.id(), l.as_str());
             }
+        }
+    }
+
+    /// M5: on a default Windows 11 the icon is behind ^; the line says so
+    /// in both languages. The Linux line names no place.
+    #[test]
+    fn the_windows_hint_names_the_overflow() {
+        for l in [Locale::En, Locale::Fa] {
+            assert!(text(l, Key::StillRunning).contains('^'), "{}", l.as_str());
+            assert!(!text(l, Key::StillRunningLinux).contains('^'), "{}", l.as_str());
         }
     }
 

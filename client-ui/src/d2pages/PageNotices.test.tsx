@@ -78,6 +78,17 @@ describe('EngineStartNotice', () => {
         await rig.click(byAttr(m.container, 'data-button', 'notice-details'));
         expect(m.container.textContent).toContain('secrets.key');
     });
+
+    it('says to install Daal again, not to reopen it, when a part of it is missing (M5)', () => {
+        for (const detail of [
+            'engine load failed for C:\\Users\\u\\AppData\\Local\\Daal\\resources\\libdaalcore.dll: LoadLibraryExW failed',
+            'could not find libdaalcore — set $DAAL_ENGINE_LIB or install the engine library',
+        ]) {
+            const html = renderToStaticMarkup(<EngineStartNotice t={tr(EN)} detail={detail} />);
+            expect(html).toContain(EN['engine.start_failed.reinstall']);
+            expect(html).not.toContain('Close Daal and open it again');
+        }
+    });
 });
 
 describe('NoticeRow', () => {

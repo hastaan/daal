@@ -416,8 +416,9 @@ pub fn on_window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
 /// showed an ownerless box with a generic icon after the window had
 /// gone).
 fn first_close_hint(app: &AppHandle, main: tauri::WebviewWindow, l: Locale) {
-    // Windows: the icon is by the clock. Linux: wherever the desktop
-    // puts its tray (GNOME's clock is in the middle of the top bar).
+    // Windows: by the clock, or (Windows 11's default for a new icon)
+    // behind the ^ overflow button. Linux: wherever the desktop puts its
+    // tray (GNOME's clock is in the middle of the top bar).
     let line = if cfg!(windows) { Key::StillRunning } else { Key::StillRunningLinux };
     let (title, text) = (shell_i18n::text(l, Key::AppName), shell_i18n::text(l, line));
     #[cfg(windows)]

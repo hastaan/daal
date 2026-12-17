@@ -18,6 +18,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { Button, Disclosure, StateIcon } from '../design/primitives';
 import { mix } from '../design/mix';
 import { openVpnSettings } from '../lib/bridge';
+import { startFailedAdviceKey } from '../lib/engineStart';
 import { VPN_SETTINGS_KEY } from '../lib/vpnConsent';
 
 type T = (k: string) => string;
@@ -165,7 +166,7 @@ export function EngineStartNotice({ t, detail }: { t: T; detail?: string }) {
                 <>
                     <strong style={{ display: 'block', fontWeight: 600 }}>{t('engine.start_failed.title')}</strong>
                     <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13 }}>
-                        {t('engine.start_failed.body')}
+                        {t(startFailedAdviceKey(detail))}
                     </span>
                 </>
             }

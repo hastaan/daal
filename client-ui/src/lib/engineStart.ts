@@ -72,6 +72,19 @@ export function engineStartProblem(
     return null;
 }
 
+/** The what-to-do line under "Daal could not start", by the reason.
+ *
+ *  A part of Daal that is missing or cannot be loaded (the engine
+ *  library not found, quarantined by an antivirus, from another build):
+ *  opening Daal again cannot help, installing it again does. Anything
+ *  else keeps the restart line (M5 found the restart advice shown for
+ *  a missing library). */
+export function startFailedAdviceKey(detail?: string): string {
+    return detail && /could not find libdaalcore|engine load failed/i.test(detail)
+        ? 'engine.start_failed.reinstall'
+        : 'engine.start_failed.body';
+}
+
 /** May a tap on the Connection page's main button go ahead? With a
  *  start problem a connect (or the recovery sheet, which only offers
  *  other connects) can do nothing but fail under a notice that already
