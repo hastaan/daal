@@ -115,8 +115,18 @@ pub fn run_once_command(exe: &std::path::Path) -> Option<String> {
     (cmd.encode_utf16().count() < RUN_ONCE_MAX).then_some(cmd)
 }
 
+/// Is the RunOnce value `found` (as read; `None` = no value) the
+/// command for `exe`? Anything else (gone, another program's path, an
+/// older install's) is not Daal's restore entry for this program.
+pub fn run_once_is_ours(found: Option<&str>, exe: &std::path::Path) -> bool {
+    match (found, run_once_command(exe)) {
+        (Some(f), Some(want)) => f == want,
+        _ => false,
+    }
+}
+
 #[cfg(windows)]
-pub use ffi::{run_once_remove, run_once_set, WindowsBackend};
+pub use ffi::{run_once_get, run_once_remove, run_once_set, WindowsBackend};
 
 #[cfg(windows)]
 mod ffi {
@@ -180,8 +190,11 @@ mod ffi {
 
     // winreg.h / winerror.h
     const REG_SZ: u32 = 1;
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
     const ERROR_SUCCESS: i32 = 0;
     const ERROR_FILE_NOT_FOUND: i32 = 2;
+    const ERROR_MORE_DATA: i32 = 234;
+    const ERROR_UNSUPPORTED_TYPE: i32 = 1630;
     /// `HKEY_CURRENT_USER`: `(HKEY)(ULONG_PTR)((LONG)0x80000001)`, sign
     /// extended to the pointer's width.
     fn hkey_current_user() -> *mut c_void {
@@ -199,6 +212,48 @@ mod ffi {
             len: u32,
         ) -> i32;
         fn RegDeleteKeyValueW(hkey: *mut c_void, sub_key: *const u16, value_name: *const u16) -> i32;
+        fn RegGetValueW(
+            hkey: *mut c_void,
+            sub_key: *const u16,
+            value_name: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut c_void,
+            len: *mut u32,
+        ) -> i32;
+    }
+
+    /// Read the RunOnce value: `Ok(None)` when it is not there. A value
+    /// of another type, or longer than any command of ours, reads as
+    /// `Some("")` (not ours).
+    pub fn run_once_get() -> Result<Option<String>, Fail> {
+        let key = wide(super::RUN_ONCE_KEY);
+        let name = wide(super::RUN_ONCE_VALUE);
+        let mut buf = vec![0u16; 2 * super::RUN_ONCE_MAX];
+        let mut len = (buf.len() * 2) as u32;
+        // SAFETY: two NUL-terminated wide strings and a buffer of `len`
+        // bytes, all live across the call; the type pointer may be NULL.
+        let rc = unsafe {
+            RegGetValueW(
+                hkey_current_user(),
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                buf.as_mut_ptr() as *mut c_void,
+                &mut len,
+            )
+        };
+        match rc {
+            ERROR_SUCCESS => {
+                let n = (len as usize / 2).min(buf.len());
+                let text = buf[..n].split(|&c| c == 0).next().unwrap_or(&[]);
+                Ok(Some(String::from_utf16_lossy(text)))
+            }
+            ERROR_FILE_NOT_FOUND => Ok(None),
+            ERROR_MORE_DATA | ERROR_UNSUPPORTED_TYPE => Ok(Some(String::new())),
+            _ => Err(Fail),
+        }
     }
 
     /// Write the RunOnce value for `exe` (see [`super::RUN_ONCE_KEY`]).

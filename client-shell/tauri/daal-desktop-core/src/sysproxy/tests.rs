@@ -907,3 +907,130 @@ fn restore_proxy_exit_code_is_zero_only_when_nothing_is_left() {
         assert_eq!(restore_exit_code(false, r, false), RESTORE_NO_LOCK, "{r:?}");
     }
 }
+
+// ---- the restore entry while connected (M6 fix, RunOnce race) ---------
+
+#[test]
+fn the_entry_is_written_again_only_while_the_setting_is_daals() {
+    use EntryState::*;
+    for s in [System::Set, System::Held] {
+        assert!(rearm_login_entry(s, true, Missing), "{s:?}");
+        assert!(!rearm_login_entry(s, true, Present), "{s:?}: present is left alone");
+        assert!(!rearm_login_entry(s, true, Unknown), "{s:?}: unreadable is left alone");
+        assert!(!rearm_login_entry(s, false, Missing), "{s:?}: no marker, nothing of ours to restore");
+    }
+    for s in [System::Off, System::NotSet] {
+        assert!(!rearm_login_entry(s, true, Missing), "{s:?}: released, the entry stays gone");
+    }
+}
+
+#[test]
+fn run_once_value_is_ours_only_for_this_program() {
+    let exe = Path::new(r"C:\Users\u\AppData\Local\Daal\daal-desktop.exe");
+    let want = windows::run_once_command(exe).unwrap();
+    assert!(windows::run_once_is_ours(Some(&want), exe));
+    assert!(!windows::run_once_is_ours(None, exe), "gone");
+    assert!(!windows::run_once_is_ours(Some(""), exe), "another type or too long");
+    let other = windows::run_once_command(Path::new(r"C:\Old\daal-desktop.exe")).unwrap();
+    assert!(!windows::run_once_is_ours(Some(&other), exe), "an older install's path");
+}
+
+/// The race seen at a Windows logon, with the Linux entry standing in
+/// for RunOnce: something deletes the entry while Daal holds the
+/// setting; the next tick writes it again. After a disconnect it is not
+/// written again.
+#[cfg(unix)]
+#[test]
+fn a_deleted_entry_comes_back_on_the_next_tick_while_connected() {
+    let r = rig();
+    let o = r.owner();
+    o.set_intent_on(L);
+    assert_eq!(o.tick(EngineView::Carrying), Decision::Set);
+    assert!(r.entry_exists());
+    let text = std::fs::read_to_string(r.paths.login_entry.as_ref().unwrap()).unwrap();
+
+    std::fs::remove_file(r.paths.login_entry.as_ref().unwrap()).unwrap();
+    o.tick(EngineView::Carrying);
+    assert!(r.entry_exists(), "written again while set");
+    assert_eq!(std::fs::read_to_string(r.paths.login_entry.as_ref().unwrap()).unwrap(), text);
+
+    // Held (the engine is trying again): still Daal's setting.
+    std::fs::remove_file(r.paths.login_entry.as_ref().unwrap()).unwrap();
+    assert_eq!(o.tick(EngineView::Trying), Decision::Hold);
+    assert!(r.entry_exists(), "written again while held");
+
+    o.set_intent_off();
+    assert!(!r.entry_exists() && !marker::exists(&r.paths.state_dir));
+    o.tick(EngineView::Idle);
+    assert!(!r.entry_exists(), "released: nothing to keep");
+}
+
+/// A second Daal that does not hold the lock never writes the entry
+/// (a real `--restore-proxy` holds it, or the first Daal does).
+#[cfg(unix)]
+#[test]
+fn only_the_owner_keeps_the_entry() {
+    let r = rig();
+    let first = r.owner();
+    first.set_intent_on(L);
+    first.tick(EngineView::Carrying);
+    std::fs::remove_file(r.paths.login_entry.as_ref().unwrap()).unwrap();
+    let second = r.owner();
+    assert!(!second.is_owner());
+    second.set_intent_on(L);
+    second.tick(EngineView::Carrying);
+    assert!(!r.entry_exists(), "the second Daal wrote nothing");
+    first.tick(EngineView::Carrying);
+    assert!(r.entry_exists());
+}
+
+// ---- a connect waits for the setting (M6 fix, `daal connect` raced) ---
+
+#[test]
+fn wait_settled_returns_once_the_watcher_has_set_the_proxy() {
+    let r = rig();
+    let o = Arc::new(r.owner());
+    o.set_intent_on(L);
+    let w = o.clone();
+    let ticker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        w.tick(EngineView::Carrying);
+    });
+    let t0 = std::time::Instant::now();
+    assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::Set);
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(140), "answered before the setting was written");
+    assert!(r.snapshot()[0].contains("manual"), "the setting is in place when it returns");
+    ticker.join().unwrap();
+    // Already set: at once.
+    let t0 = std::time::Instant::now();
+    assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::Set);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn wait_settled_reports_a_failed_apply_and_gives_up_after_its_time() {
+    // No backend on this desktop: the tick after the connect says so.
+    let r = rig();
+    let o = Arc::new(Owner::new(r.paths.clone(), Box::new(FakeFactory { d: None })));
+    o.set_intent_on(L);
+    let w = o.clone();
+    let ticker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        w.tick(EngineView::Carrying);
+    });
+    assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::NotSet);
+    ticker.join().unwrap();
+
+    // Nothing ticks (the route does not carry yet): Off after the wait.
+    let r = rig();
+    let o = r.owner();
+    o.set_intent_on(L);
+    let t0 = std::time::Instant::now();
+    assert_eq!(o.wait_settled(std::time::Duration::from_millis(200)), System::Off);
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(200));
+
+    // Nothing wanted: at once.
+    let r = rig();
+    let o = r.owner();
+    assert_eq!(o.wait_settled(std::time::Duration::from_secs(5)), System::Off);
+}

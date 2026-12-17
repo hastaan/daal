@@ -110,6 +110,27 @@ pub fn attempt_of(v: &serde_json::Value) -> Attempt {
     connect_wish::auto_attempt(&v.to_string())
 }
 
+/// Does a waited connect's answer wait for the system proxy too? Only
+/// when this Daal sets it (the window, `daal run --system-proxy`) and
+/// the connect carried.
+pub fn waits_for_system_proxy(manage_system_proxy: bool, v: &serde_json::Value) -> bool {
+    manage_system_proxy && attempt_of(v) == Attempt::Connected
+}
+
+/// A waited connect that carried answers only once the watcher has set
+/// the system proxy (or found it cannot), and says which: `daal connect`
+/// used to answer "Connected" about 0.25 s before the GNOME proxy was
+/// set (M5), so a script using the system proxy at once raced it.
+fn with_system_proxy(state: &AppState, mut v: serde_json::Value) -> serde_json::Value {
+    if waits_for_system_proxy(state.manage_system_proxy, &v) {
+        let s = state.sysproxy.wait_settled(daal_desktop_core::sysproxy::SETTLE_WAIT);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("system".into(), serde_json::Value::String(s.as_str().into()));
+        }
+    }
+    v
+}
+
 // ---- the replay at start (M1.5) --------------------------------------
 
 struct Replay<C> {
@@ -385,7 +406,7 @@ impl<F: Front> Handler for Control<F> {
                 f.connect_started();
                 if wait {
                     match run_way(state, &way) {
-                        Ok(v) => Ok(v),
+                        Ok(v) => Ok(with_system_proxy(state, v)),
                         // A named route that did not carry (or a connect a
                         // disconnect cancelled): nothing carried.
                         Err(e) if matches!(way, Way::Route { .. }) => Err(CmdError::with(code::NOT_CARRIED, cmdlog::scrub(&e))),
@@ -454,6 +475,17 @@ pub fn staging_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_carried_connect_of_a_proxy_setting_daal_waits_for_the_setting() {
+        let ok = serde_json::json!({ "connected": true, "route_id": "r1" });
+        let auto_ok = serde_json::json!({ "connected": true, "verdict": "ok" });
+        let failed = serde_json::json!({ "connected": false, "verdict": "all_failed" });
+        assert!(waits_for_system_proxy(true, &ok));
+        assert!(waits_for_system_proxy(true, &auto_ok));
+        assert!(!waits_for_system_proxy(true, &failed), "nothing carried: nothing to set");
+        assert!(!waits_for_system_proxy(false, &ok), "daal run without --system-proxy sets nothing");
+    }
 
     #[test]
     fn routes_are_counted() {

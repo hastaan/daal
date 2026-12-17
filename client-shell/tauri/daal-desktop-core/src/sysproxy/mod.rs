@@ -380,6 +380,67 @@ fn write_run_once(p: &Paths) {
 #[cfg(not(windows))]
 fn write_run_once(_: &Paths) {}
 
+/// Is the restore-at-login entry in place, as [`write_login_entry`]
+/// writes it for this marker?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryState {
+    Present,
+    /// Gone, or not the one this program writes.
+    Missing,
+    /// No entry of this kind here, or it could not be read.
+    Unknown,
+}
+
+/// The watcher's check while Daal holds the setting (M6 fix): write the
+/// entry again when it is missing. At a Windows logon, Run starts Daal,
+/// which reconnects and writes `RunOnce\DaalProxyRestore`; Explorer's
+/// later RunOnce pass deletes that fresh value before it runs it, and the
+/// `--restore-proxy` it starts finds the lock held and does nothing. The
+/// connected session was left with no restore entry: a crash or a power
+/// cut then left every browser pointing at a closed port after the next
+/// logon.
+///
+/// Only while the setting is Daal's (set or held) and the marker says
+/// so: a released setting has no entry to keep, and a restore that is
+/// really running holds the lock, so this process is not the owner and
+/// never ticks into here.
+pub fn rearm_login_entry(system: System, marker_present: bool, entry: EntryState) -> bool {
+    matches!(system, System::Set | System::Held) && marker_present && entry == EntryState::Missing
+}
+
+fn login_entry_state(p: &Paths, m: &Marker) -> EntryState {
+    match &m.saved {
+        Saved::Windows(_) => run_once_state(p),
+        Saved::Gnome(_) => match (&p.login_entry, &p.exe) {
+            (Some(entry), Some(_)) => {
+                if entry.is_file() {
+                    EntryState::Present
+                } else {
+                    EntryState::Missing
+                }
+            }
+            _ => EntryState::Unknown,
+        },
+    }
+}
+
+#[cfg(windows)]
+fn run_once_state(p: &Paths) -> EntryState {
+    let (true, Some(exe)) = (p.run_once, p.exe.as_deref()) else {
+        return EntryState::Unknown;
+    };
+    match windows::run_once_get() {
+        Ok(v) if windows::run_once_is_ours(v.as_deref(), exe) => EntryState::Present,
+        Ok(_) => EntryState::Missing,
+        Err(_) => EntryState::Unknown,
+    }
+}
+
+#[cfg(not(windows))]
+fn run_once_state(_: &Paths) -> EntryState {
+    EntryState::Unknown
+}
+
 fn remove_login_entry(p: &Paths) {
     #[cfg(windows)]
     if p.run_once && windows::run_once_remove().is_err() {
@@ -549,6 +610,8 @@ struct OwnerState {
     /// Restore ticks to skip before a leftover marker (an apply whose
     /// undo failed, a recover at start that failed) is tried again.
     leftover_wait: u32,
+    /// Apply attempts so far ([`Owner::wait_settled`] waits for a new one).
+    set_attempts: u64,
 }
 
 /// What `proxy_status` reports of the owner.
@@ -572,6 +635,13 @@ pub struct Owner {
 }
 
 pub const LOCK_FILE: &str = "sysproxy.lock";
+
+/// How long a `daal connect` waits for the watcher to set the system
+/// proxy after the route carries ([`Owner::wait_settled`]). One tick
+/// (it is poked) plus the backend's writes and readback; gsettings takes
+/// about 0.25 s.
+pub const SETTLE_WAIT: Duration = Duration::from_secs(5);
+const SETTLE_STEP: Duration = Duration::from_millis(25);
 
 /// A leftover marker whose restore failed is tried again on every this
 /// many-th Restore tick (about every 10 s), not on each one: a broken
@@ -643,6 +713,7 @@ impl Owner {
                 recovered_at_start: false,
                 wiped: false,
                 leftover_wait: 0,
+                set_attempts: 0,
             }),
             paths,
             factory,
@@ -758,6 +829,39 @@ impl Owner {
         c.notify_all();
     }
 
+    /// After a connect that carried: wake the watcher and wait, up to
+    /// `within`, until it has acted, then say what the system proxy is.
+    ///
+    /// `daal connect` answered "Connected" about 0.25 s before the GNOME
+    /// proxy was set (M5): a script that used the system proxy right
+    /// away raced the watcher. The answer now waits for the setting.
+    ///
+    /// Returns at once when the setting is already Daal's (`Set`,
+    /// `Held`) or nothing is wanted (`intent` off). `NotSet` only from an
+    /// apply that ran after this call began (an older failure may be
+    /// retried by the tick this call wakes). `Off` after `within`: the
+    /// watcher has not seen the route carry yet.
+    pub fn wait_settled(&self, within: Duration) -> System {
+        let start = self.state().set_attempts;
+        self.poke();
+        let end = std::time::Instant::now() + within;
+        loop {
+            {
+                let st = self.state();
+                match st.system {
+                    _ if !st.intent_on => return st.system,
+                    System::Set | System::Held => return st.system,
+                    System::NotSet if st.set_attempts > start || st.wiped => return System::NotSet,
+                    _ => {}
+                }
+                if std::time::Instant::now() >= end {
+                    return st.system;
+                }
+            }
+            std::thread::sleep(SETTLE_STEP);
+        }
+    }
+
     /// Wait for the next tick: `every`, or sooner when poked.
     pub fn wait_tick(&self, every: Duration) {
         let (m, c) = &self.wake;
@@ -793,7 +897,23 @@ impl Owner {
                 st.gave_up = false;
             }
         }
+        self.keep_login_entry(&st);
         d
+    }
+
+    /// While the setting is Daal's, put the restore-at-login entry back
+    /// if something deleted it ([`rearm_login_entry`]).
+    fn keep_login_entry(&self, st: &OwnerState) {
+        if st.wiped || !matches!(st.system, System::Set | System::Held) || !self.is_owner() {
+            return;
+        }
+        let Ok(Some(m)) = marker::read(&self.paths.state_dir) else {
+            return;
+        };
+        if rearm_login_entry(st.system, true, login_entry_state(&self.paths, &m)) {
+            write_login_entry(&self.paths, &m);
+            log::info!("sysproxy: the restore-at-login entry was gone; written again");
+        }
     }
 
     fn set_now(&self, st: &mut OwnerState) {
@@ -801,6 +921,7 @@ impl Owner {
         if st.wiped {
             return;
         }
+        st.set_attempts += 1;
         if !self.retake_lock(st) {
             st.system = System::NotSet;
             st.code = Some(Code::NoBackend);
