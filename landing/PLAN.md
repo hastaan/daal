@@ -57,6 +57,18 @@ Build rules that follow from nested pages:
   hard-coded.
 - `appType: 'mpa'` for dev and preview, so a wrong path is a 404, not the
   home page.
+- (critic) `404.html` is served by GitHub Pages at *any* missing path, so
+  every link and asset in it must be absolute (`/daal/...`), and it holds
+  Persian: give its Persian block `dir="rtl" lang="fa"` and draw it in the
+  system font (no Vazirmatn on that page), or declare the font there too.
+- (critic) Build order: pages that import `?url` assets and CSS must be
+  rendered with Vite's resolution, not plain Node. Simplest: `vite build
+  --ssr src/render.tsx` (gets hashed asset names), then a small writer that
+  fills each page's HTML shell, then the MPA build, or one Vite plugin
+  doing the same in `transformIndexHtml`. Decide before writing pages.
+- (critic) Every `<title>` and `<meta name="description">`/`og:` text is
+  page text: today's "privacy-first", "VPN client", "Desktop, Android,
+  iOS" go, and the §7 checks run on them too.
 
 ## 2. Navigation
 
@@ -72,6 +84,14 @@ Build rules that follow from nested pages:
 - **Footer:** GPL-3.0-or-later · source code (GitHub link) · «این صفحه
   آماری جمع نمی‌کند.» / "This page collects nothing." The Vazirmatn licence
   (OFL) is linked from the Persian footer.
+  (critic) "This page collects nothing" is not true as written: GitHub
+  hosts the page and the downloads and sees every visit and download
+  (address, time; release assets also count downloads). Say what the page
+  itself does: "No analytics or trackers on this page. GitHub, which hosts
+  it, sees visits like any website." / «این صفحه آمار و ردیاب ندارد.
+  GitHub که میزبان آن است، مثل هر سایتی بازدیدها را می‌بیند.»
+- (critic) Home also says, in one line: "No Mac or iPhone version." /
+  «نسخهٔ Mac و iPhone ندارد.» People will ask; macOS/iOS carry no traffic.
 
 ## 3. Downloads
 
@@ -94,8 +114,26 @@ The full Windows installer is the default because the small one installs
 nothing on a PC without WebView2 that cannot reach Microsoft, which is
 likely in Iran (packaging spec D3, §5.11).
 
-Which file is "main" comes from its **kind** (see §6), not from the
-catalog, so a catalog edit cannot change the advice by accident. The
+(critic) Two labels in that table are wrong or loose:
+- "works offline" on the full installer reads as "Daal works offline".
+  Say "Installs without internet" / «بدون اینترنت نصب می‌شود».
+- "Smaller. Needs internet to install." is not the real condition: on a
+  PC without WebView2 the small one must reach *Microsoft*, which Iran's
+  filtering or Microsoft's own block can stop even when the internet
+  works. Say "Smaller. Only for an up-to-date Windows 11." / «کم‌حجم‌تر.
+  فقط برای Windows 11 به‌روز.»
+- Linux "Fedora, openSUSE": the rpm was built on Ubuntu with only soname
+  Requires and was never install-tested on any rpm system (packaging spec
+  S7, M3 as built). Drop openSUSE (different package names); write
+  "Fedora (not tested yet)" until a Fedora install is walked. Fedora
+  Workstation is plain GNOME: no tray without the AppIndicator extension,
+  so Close quits Daal there (§5.5).
+- Also say on the Windows card: "No 32-bit Windows." / «برای Windows
+  ۳۲بیتی نسخه‌ای نیست.» Old family PCs may run 32-bit Windows 10.
+
+Which file is "main" comes from its **kind** (see §6), not from a
+"main" flag in the catalog, so a catalog edit cannot change the advice by
+accident. (critic: wording; `kind` itself is a catalog field.) The
 visible bilingual labels live in the page; the catalog's `label` is an
 English note for the release only.
 
@@ -108,7 +146,9 @@ app."
 - Button: platform label + size («۳۰ مگابایت» / "30 MB") + version.
 - Under it a `<details>` «SHA-256»: the full 64-character hash in a
   monospace, `dir="ltr"`, selectable block that may wrap; the build date;
-  a link to "Check a download".
+  a link to "Check a download". (critic) The build date stays in ISO form
+  (`2026-12-17`) inside that LTR block on both pages; a Gregorian date in
+  Persian prose reads oddly to people who use the Jalali calendar.
 - One small link under all cards: "All files on GitHub" (the release page).
 
 ### When the catalog is empty (today)
@@ -126,6 +166,13 @@ Links go to `github.com/<repo>/releases/download/<tag>/<file>`, which may
 be blocked or slow inside Iran. The Iran guide starts from "the file you
 were sent"; the page never promises that a download works from Iran.
 
+(critic) Fakes. A public APK makes a fake "Daal" easier to pass around
+(threat model §4.10: "the worst case"). Every download section and the
+Iran guide say once: "Daal is in no app store. A Daal from a store, a
+channel or another site is not this one." / «دال در هیچ فروشگاه
+برنامه‌ای نیست. دالی که از فروشگاه، کانال یا سایت دیگری بیاید، این دال
+نیست.» The page never tells anyone to search for Daal.
+
 ### Release-side notes (for the release, not the page)
 
 - Android, Linux and Windows each make a file called `SHA256SUMS`. One
@@ -138,6 +185,13 @@ were sent"; the page never promises that a download works from Iran.
 - **Windows files go into the catalog only after a connect through a relay
   on Windows has passed** (packaging spec S3 / M5 item 2, proxy-mode §8
   Q3). Today only window, tray, hint and wipe are recorded for Windows.
+  (critic) Make this a code rule, not a memory: keep `windows` out of
+  `WORKING_PLATFORMS` (or gate it on a `WINDOWS_CONNECT_WALKED` date
+  constant left empty) until the walk is recorded, with a test. And until
+  then the Windows install page says "Not ready yet." / «هنوز آماده
+  نیست.» and is not linked from the guides: today its "get the file from
+  the person helping you" would invite handing out a Windows build that
+  has never carried traffic through a relay.
 - Signature checking (`SHA256SUMS.sig`) is not mentioned on the page until
   a desktop public key is published.
 
@@ -170,9 +224,43 @@ out directly; if the international internet is cut completely Daal cannot
 work. Source: `docs/threat-model/threat-model-v1.md` §2, §3, §6;
 `specs/desktop-proxy-mode-v1.md`.
 
+(critic) Corrections to the statement above:
+- **It leaves out the safety point that matters most at a checkpoint:**
+  threat model §2 "It does not hide the app on the phone", §3.1 "the app
+  has no lock of its own". Add: "Anyone who looks at your phone or
+  computer can see Daal." / «هر کسی گوشی یا کامپیوترتان را ببیند، دال را
+  می‌بیند.»
+- "the server and its hosting company see the names of the sites you
+  open": the server also sees your device's internet address, and the
+  person who runs it can see both. Say "The server, the person who runs
+  it and its hosting company can see your address and the names of the
+  sites you open." / «سرور، کسی که آن را راه انداخته و شرکت میزبانی‌اش
+  آدرس اینترنت شما و نام سایت‌هایی را که باز می‌کنید می‌بینند.»
+- "Daal collects nothing": the relay *is* part of Daal and sees the above.
+  Say what is true: "The Daal project runs no server and collects nothing.
+  The app sends no report by itself." / «سازندگان دال سروری ندارند و
+  چیزی جمع نمی‌کنند. برنامه خودش گزارشی نمی‌فرستد.»
+- The one-line intro says "someone close to you", the paragraph "someone
+  you trust": pick one ("someone close to you" matches the threat model's
+  "their own relative"), and do not repeat the intro as the paragraph's
+  first sentence.
+- Persian «به اینترنت آزاد وصل می‌کند که کسی که به او اعتماد دارید» (two
+  «که» in a row) reads translated. Rewrite, e.g. «دال شما را از راه سروری
+  در خارج به اینترنت آزاد وصل می‌کند؛ سروری که یکی از نزدیکانتان اجاره
+  کرده.»
+- Too long for `screen-text.md` as one block: make it two short lists,
+  "Daal does" (2 lines) and "Daal does not" (4 lines), with the rest in
+  Details.
+- Details, add for computers: "Iranian sites (`.ir`) and your home
+  network go direct, not through Daal." (proxy-mode §3.3 bypass list).
+- Details, add: when Daal looks for a new address it contacts public
+  places such as GitHub directly (docs/pilot/recipient-en.md "What others
+  can see").
+
 Never on the page: anonymous, untraceable, invisible, unblockable,
 military-grade, "whole device protected", «ناشناس» as a promise,
-«غیرقابل فیلتر».
+«غیرقابل فیلتر». (critic) Add "VPN" for the desktop app ("like a VPN",
+"VPN client"): on a computer Daal is a system proxy, not a VPN.
 
 ## 5. Guides
 
@@ -184,6 +272,29 @@ that exist only on `feat/desktop-packaging` sit in
 `landing/src/labels-pending.json` until that branch merges, then move to
 the same lookup. Below, "key" names the source.
 
+(critic) "`d2/*.json`" is wrong: `lib/i18n.ts` loads exactly `en.json`,
+`d2/desktop`, `d2/onboarding`, `d2/d2-extra` (in that order) and **not**
+`d2/mobile.*.json`. `onboarding.fa.json` holds many `""` values, which the
+app treats as missing and shows in English. The page's lookup must load
+the same four files in the same order and **fail the build** on an empty
+or missing Persian value instead of falling back to English. All keys
+quoted in §5.1–5.2 were checked against that overlay on 2026-12-17 and
+exist; the Persian values quoted match. Labels quoted without a key in
+this plan also exist: `nav.publisher`, `pub.relays.title`,
+`pub.accounts.title`, `pub.servers.title`, `pub.servers.delete`,
+`pub.servers.delete.go`, `pub.danger.title`,
+`pub.danger.decommission.title`, `pub.relays.destroy.server.title`,
+`pub.relays.destroy.local.title`, `pub.backup.badge.never`,
+`recipient.address.title`, `pub.everyone.title`, `tray_quit`,
+`conn.proxy.address`. Desktop-branch only (→ `labels-pending.json`):
+`settings.autostart`, `tray_still_running`, `tray_still_running_linux`,
+`file_type`.
+
+(critic) Persian Latin runs: reuse the app's Persian strings with their
+FSI/PDI isolates intact (e.g. `wiz.guide.2` wraps each Latin menu name in
+U+2068…U+2069); never put `dir="auto"` on Persian prose (a line that
+starts with «Hetzner» would turn LTR).
+
 Persian rules for guide text: `docs/style/farsi.md` (never «بزنید»; use
 «انتخاب کنید» or no gesture at all; «کامپیوتر», never «رایانه»;
 «فیلترشکن» for another VPN app; menu paths with «←»). Each step is one
@@ -194,6 +305,8 @@ line. Problems are folds.
 1. **Get Daal.** Best: the app file from the person helping you, in an
    end-to-end encrypted chat. Or download it here and compare its SHA-256
    with the one they send you. → install pages, "Check a download".
+   (critic) A phone cannot show a file's hash (threat model §4.10): this
+   "or" works only with a computer. On a phone the chat is the check.
 2. **Choose who it is for.** "Who is this for?" / «دال برای چه کسی است؟»
    (`onboarding.branch.title`) → "I want to connect" / «می‌خواهم وصل شوم»
    (`onboarding.branch.recipient`).
@@ -210,6 +323,33 @@ line. Problems are folds.
    in the same chat app, or in person. They match: "Yes, I know them" /
    «بله، او را می‌شناسم» (`trust.trust`). They don't: "No" / «نه»
    (`trust.cancel`).
+
+(critic) **The order of steps 1–4 is wrong for a first-time person.** A
+helper cannot make a file before they have the person's Daal address
+(`pub.recipients.add.address`; "no file before the address"); only the
+"File for everyone", which this page tells helpers not to use, needs no
+address. So the address is the normal first step, not a sub-bullet of
+"Add your file". Use:
+1. Get Daal (as above).
+2. Open it, choose «فارسی» or "English", then "I want to connect".
+3. **Send your address.** "No file yet? Send my address" →
+   "Send address" (phone) / "Copy address" (computer). Send it to your
+   helper in the same encrypted chat. (`recipient.address.footer`:
+   "Reinstalling makes a new address. Send the new one again.")
+4. **Add the file they send back.** "Add my file" → "Choose a file", or
+   open it from the chat and choose Daal.
+5. Check the words. 6. Connect.
+
+(critic) **Which chat.** "End-to-end encrypted chat" means nothing to most
+readers. Say it once, plainly, on the Iran and abroad pages: "Use a chat
+that is end-to-end encrypted, such as Signal or WhatsApp. An ordinary
+Telegram chat is not. Never SMS, email or an Iranian messenger." /
+«از پیام‌رسانی استفاده کنید که رمزگذاری سرتاسری دارد، مثل Signal یا
+WhatsApp. گفت‌وگوی معمولی Telegram این‌طور نیست. هرگز پیامک، ایمیل یا
+پیام‌رسان ایرانی.» Plus the pilot line "Do not name Daal on a plain phone
+call or by SMS." (docs/pilot/recipient-en.md; it is the pilot's open
+question 7, so the owner confirms the exact wording.) Naming apps is the
+owner's call; without names the advice is not usable.
 5. **Connect.** "Connect" / «اتصال» (`conn.connect`). On Android, allow
    Android's VPN request. Then "Connected" / «وصل است» (`conn.connected`).
    On a computer: "Browsers and apps that use the system proxy go through
@@ -240,6 +380,15 @@ Problems (folds, title = the app's own line):
   file" → "I was sent a code" / «کدی برایم فرستاده‌اند» (`add.choose.code`)
   → "Use the code" / «ثبت کد» (`add.code.go`) → otherwise ask for a new
   file. A failed round can take about a minute and a half.
+  (critic) As one line this chain is too long for `screen-text.md`.
+  Lead with what is always true: "Under the message, Daal says the next
+  step. Do that first." The app has a specific line for most failures
+  (`auto.verdict.address_blocked`, `name_blocked`, `relay_unreachable`,
+  `all_cooling_down.do_in` …, each with a `.do` line). Then, as a short
+  numbered list: other network → "Try again" → "Check for a new address"
+  → the code (only if your helper sent one; it exists only for relays
+  with a standby address, which the abroad page does not set up) → ask for
+  a new file.
 - Daal stops in the background: "Let Daal run in the background" / «دال در
   پس‌زمینه هم کار کند؟» (`home.always_on.battery`) → "Allow" / «اجازه
   دادن» (`home.battery.allow`).
@@ -247,8 +396,25 @@ Problems (folds, title = the app's own line):
   Put Daal's address in that app's own proxy setting (Telegram Desktop is
   one). On KDE, XFCE or LXQt: "Set the proxy by hand: {address}"
   (`conn.proxy.not_set`).
+  (critic) Say where the address is: Home → Details → "Proxy address" /
+  «آدرس پروکسی» (`conn.proxy.address`) → "Copy" / «کپی»
+  (`conn.proxy.copy`), and that it is an **HTTP** proxy (never SOCKS).
 - Updating: install the new version over the old one. Do not uninstall
   first: that makes a new address and you need a new file.
+  (critic) Scope it "On a phone": a Windows uninstall keeps
+  `%APPDATA%\daal`, so the computer rule differs.
+- (critic) New fold, "An Iranian site does not open": banks, payment
+  pages and government sites often refuse foreign addresses. On a
+  computer `.ir` sites already go direct. On a phone everything goes
+  through Daal: disconnect for those sites, then connect again. Logging
+  into an Iranian site through your helper's server can also flag that
+  server (proxy-mode §3.3). (Verify on Android that no `.ir` bypass
+  exists before writing the phone half.)
+- (critic) New fold, "If your phone may be checked": after installing,
+  delete the install file from Downloads and the chat; anyone who opens
+  the phone still sees Daal; to stop, remove the app and tell your helper
+  so your access is closed (docs/pilot/recipient-en.md "If you want to
+  stop"). Short, no fear wording.
 
 ### 5.2 I'm helping from abroad (`/abroad/`)
 
@@ -259,6 +425,9 @@ cannot".
 1. **Install Daal on your Android phone.** → install page. Choose "I'm
    helping family connect" / «خانواده‌ام را وصل می‌کنم»
    (`onboarding.branch.publisher`).
+   (critic) First run: after this choice the Publisher tab opens with
+   the relay wizard already showing (`Onboarding.tsx` `chooseLane`: "the
+   wizard is its empty state"). "New relay" is only for a second relay.
 2. **Hosting account.** "Connect your hosting account" / «اتصال حساب
    میزبانی» (`wiz.step.cloud.title`). Only Hetzner works today. "About
    €5–8 a month, paid to Hetzner." / «Hetzner ماهی حدود ۵ تا ۸ یورو
@@ -266,12 +435,29 @@ cannot".
    (`wiz.provider.signup`). Then "In your Hetzner project: Security → API
    tokens → Generate, with Read & Write." (`wiz.guide.2`) and paste it into
    "Access key" / «توکن» (`wiz.provider.token`).
+   (critic) Add: "Never send this key to anyone. It controls your servers
+   and your bill." / «این توکن را برای هیچ‌کس نفرستید. سرورها و هزینه‌تان
+   دست آن است.»
 3. **Make the relay.** "Publisher" / «ناشر» → "Relays" / «رله‌ها» → "New
    relay" / «رلهٔ جدید» (`pub.relays.new`) → "Name this relay" / «نام این
    رله» (`wiz.plan.name.label`) → "Create my relay" / «ساخت رلهٔ من»
    (`wiz.plan.next`). "Keep Daal open." / «دال باز بماند.»
    (`wiz.build.hint`). A few minutes. "Your relay is ready" / «رلهٔ شما
    آماده است» (`wiz.build.done.eyebrow`).
+   (critic) **This step misses two screens and names the wrong button.**
+   The wizard is cloud → "Name and size" / «نام و اندازه»
+   (`wiz.step.plan.title`) → "More protection (optional)" / «محافظت بیشتر
+   (اختیاری)» (`wiz.step.extras.title`) → build. On "Name and size" the
+   helper also picks a server ("Your existing servers" or "Or rent a new
+   server") and the button is "Continue" / «ادامه» (`common.continue`),
+   not "Create my relay". "Create my relay" (`wiz.plan.next`) is the
+   button on the *extras* screen. The page must say what to do there:
+   "Leave these off for now. → Create my relay." (all extras start off:
+   `addonChoices` defaults to `[]`). Without that line a helper either
+   stalls or turns on extras this page deliberately does not cover.
+   Also: the relay name may show on the family's phone in "Is this file
+   from {name}?" (`trust.title`, `preview.publisherName`; verify it is the
+   relay name). Say: "Pick a name they will recognise. No full names."
 4. **Back it up.** "Make a backup" / «پشتیبان‌گیری» (`pub.backup.card.make`).
    Write the 12 recovery words on paper and keep them away from the backup
    file. Until then the relay shows "Not backed up" / «بدون پشتیبان». Only
@@ -283,6 +469,9 @@ cannot".
    (`pub.person.send_their`) → "Share" / «اشتراک‌گذاری» (`pub.send.share`).
    Send it in an end-to-end encrypted chat. Do not use "File for everyone" /
    «فایل همگانی» for family: you cannot cut off one person.
+   (critic) Add: "Only to that person. Never in a group or a channel." The
+   file carries the server's address; once it leaks the address can be
+   blocked.
 7. **Check words.** "Check words" / «کلمه‌های تأیید» (`pub.send.words`).
    Read them together in a call in that chat app, or in person. They choose
    "Yes, I know them" when the words match.
@@ -294,6 +483,19 @@ cannot".
    relay" / «حذف این رله» → "Delete the server too" / «سرور هم حذف شود».
    "Remove from Daal only" / «فقط از دال حذف شود» keeps the server running
    and billing.
+   (critic) The path starts at the Publisher tab: "Publisher" → "Accounts"
+   → "Servers". And deleting a server someone still uses cuts them off;
+   say so next to "Delete" (the app's own line for the relay case:
+   "Everyone using it loses the connection. This cannot be undone.").
+
+(critic) Missing fold, "It stopped working for them": without the extras
+there is no standby address, so a blocked relay address does not heal by
+itself. Say what the helper can do with only the steps on this page:
+make a new relay, send each person a new file, then delete the old
+server. Point to `docs/family-relay-recipe.md` for the standby set-up
+(English only, for technical helpers) rather than half-explaining it.
+Check this advice with the owner: it is the first thing helpers will
+need after a block.
 
 Fold, "What 'Working' means": "This phone can't see blocking inside Iran."
 / «این گوشی مسدود شدن در ایران را نمی‌بیند.» (`pub.health.hedge`). Ask
@@ -314,6 +516,15 @@ suggest files learn new addresses by themselves.
    short Persian gloss; their Persian wording is not checked on a phone.)
 4. If Daal shows "To use Daal, update Chrome and Android System WebView.",
    update both from the store.
+   (critic) Google Play limits downloads from Iranian addresses
+   (sanctions), so "update from the store" often fails inside Iran without
+   a working connection, which is what Daal was meant to give. Do not
+   send them to third-party APK sites for WebView. Say: "Do it before you
+   need Daal, or ask your helper." and record it as a known limit
+   (Android 7–9 old phones are the ones that hit it).
+4b. (critic) After installing, Android may keep "Install unknown apps"
+   allowed for the browser or chat. Optional line: turn it off again in
+   Settings.
 5. Updates: install over the old version, never uninstall first. If
    Android refuses the update, stop: the file is not from the same source.
 6. The version is at the bottom of Settings: "Daal 0.3.0 (…)".
@@ -339,6 +550,16 @@ a new Windows 11 with Smart App Control blocks unsigned apps and has no
 override; the internet stopped after Daal was closed by force → open Daal
 once; the small installer stops without internet → use the full one.
 
+(critic) Folds: the antivirus fold must not teach adding exclusions or
+turning protection off (that habit is what attackers ask for); say "Daal
+may not work on that computer. Tell your helper." The Smart App Control
+fold says the same: Daal does not run there; do not advise turning Smart
+App Control off. Persian Windows labels (SmartScreen, «رایانه» in
+Windows' own Persian UI) are quoted as Windows shows them, English first;
+our own text still says «کامپیوتر».
+(critic) Until a Windows relay connect is recorded this whole page is
+"Not ready yet" (§3).
+
 ### 5.5 Install on Linux (`/install/linux/`)
 
 1. Pick the package: `.deb` (Ubuntu, Debian, Mint), `.rpm` (Fedora,
@@ -356,6 +577,35 @@ once; the small installer stops without internet → use the full one.
    MATE. On KDE, XFCE or LXQt Daal shows the address to set by hand.
 6. The packages add the `daal` command → Linux CLI page.
 
+(critic) Corrections:
+- Step 2, AppImage: on Ubuntu 24.04+ the package is **`libfuse2t64`**
+  (`libfuse2` is only a virtual name there). And whether Ubuntu 22.04
+  ships libfuse2 by default is doubtful (the packaging README says it
+  does; 22.04 moved to fuse3 and many AppImages fail on a fresh 22.04):
+  write "If the AppImage does not open: `sudo apt install libfuse2`
+  (22.04) or `libfuse2t64` (24.04 and newer), or run it with
+  `--appimage-extract-and-run`." **Never write `apt install fuse`**: on
+  Ubuntu 22.04 that removes `fuse3` and can take `ubuntu-desktop` with it.
+- Step 3, desktop icon: stale. On `feat/desktop-packaging` the code now
+  writes a desktop shortcut on the first start of a release build (if the
+  desktop folder exists) and the AppImage writes its own menu entry and
+  icons (`daal-desktop-core/src/launcher.rs`, "owner decision of
+  2026-12-17"; spec D22 text is older than the code). Keep "open Daal
+  from the app menu" as the step; drop "open owner choice §5.13". A
+  desktop icon only shows where the desktop shows icons (not on plain
+  GNOME/Fedora), so still promise only the menu entry. Re-check after the
+  branch merges.
+- Step 5: only GNOME (Wayland, Ubuntu) was walked (proxy-mode §6.3);
+  Unity, Cinnamon, Budgie and MATE are by code only. The list may stay,
+  but do not add any desktop that is not in `sysproxy/mod.rs`.
+- New fold, "Daal asks for a password": a system with no keyring (Secret
+  Service) keeps Daal's address key under a password instead: "Protected
+  by a password" / «با رمز محافظت می‌شود»
+  (`recipient.address.custody.session_passphrase`), 6 characters or more
+  (`daal-host/src/custody.rs`). Verify how often it is asked before
+  writing "each time".
+- The rpm line: see §3 (not tested on Fedora).
+
 ### 5.6 Check a download (`/verify/`)
 
 One line of what it proves: the file you have is the same file this page
@@ -369,6 +619,12 @@ hash from.
   end-to-end encrypted chat.
 Compare with the SHA-256 under the file on the home page, or the one your
 helper sent. Different: do not install.
+(critic) Add: "Capital or small letters do not matter." `Get-FileHash`
+and `certutil` print upper case; the page prints lower case, and people
+will think they differ. Say where the file is (`cd ~\Downloads` /
+`cd ~/Downloads`). The honest line must also say the hash on this page
+comes from the same GitHub as the file: it catches a broken or swapped
+download, not a changed GitHub account.
 
 ### 5.7 The `daal` command on Linux (`/linux-cli/`)
 
@@ -379,6 +635,12 @@ no command in this version.
 - `daal connect` / `daal disconnect`
 - `daal import FILE` (prints the check words when the sender is new; then
   `daal trust FP` if they match)
+  (critic) Wrong for the normal case: when the window app runs (and
+  `import` starts it hidden if it is not running), the file is **handed
+  to the window** and the words are checked there: exit 10, "opened in
+  the window" (`daal-cli/src/client.rs` `import_verb`, `exit::HANDED`).
+  The words and `daal trust FP` (exit 5) appear only under `daal run`.
+  Stdin (`daal import -`) needs `daal run` as well.
 - `daal routes`, `daal use auto|ROUTE`
 - `daal proxy` (prints `127.0.0.1:PORT` for apps you set by hand)
 - `daal open`, `daal quit`
@@ -418,7 +680,10 @@ Docs to match in this branch: the comment in `check-downloads.mjs`,
 `docs/release-runbook.md` Part 9, `docs/build-and-release.md`
 ("handed over directly", "Desktop installers are not released"),
 `docs/threat-model/threat-model-v1.md` §4.10 (public page now offers
-files; the encrypted chat stays the preferred path), and
+files; the encrypted chat stays the preferred path; (critic) as a dated
+note citing the owner decision of 2026-12-17, keeping the existing
+"the channel is the check" reasoning, not a rewrite of a security
+section in a landing branch), and
 `docs/platform-reality.md` (a dated 2026-12-17 note at the top and the
 one-line table: Linux and Windows carry traffic in proxy mode, HTTP/HTTPS
 system proxy only, GNOME-family and Windows automatic, Windows relay
@@ -434,6 +699,24 @@ the download tests:
 - Persian: no «بزنید», no «رایانه», no ي or ك;
 - no banned claim words (§4) in either language;
 - no IPv4 address and no relay names copied from test notes.
+
+(critic) Fixes to these checks:
+- The claim-word ban collides with the page's own honest sentences ("does
+  not make you anonymous", «ناشناس نمی‌کند», "is not a VPN"). Match the
+  banned words everywhere **except** inside an allow-listed set of
+  negated sentences (by key), or the check fails on day one, or someone
+  weakens it.
+- Run the checks on the **built HTML** in `dist/` (titles, meta, og:,
+  alt text, the 404 page), not only on the TSX/JSON sources.
+- Persian ZWNJ: flag «می » and «نمی » followed by a verb (should be
+  «می‌»/«نمی‌»), and «ها» written after a space.
+- Personal data: also refuse `daal1` addresses longer than a placeholder,
+  64-hex strings outside the catalog/fixture, IPv6 addresses, server
+  host names, and the names in a deny-list file kept outside the
+  repo (family and relay names must not be written into the repo even as
+  a deny-list).
+- The fixture banner text must be present in every `dist-preview` page
+  and absent from every `dist` page.
 
 ## 8. Page weight
 
@@ -451,6 +734,14 @@ the download tests:
   source link.
 - `landing/check-size.mjs` reads `dist` after a build and fails over
   budget; run in the preview step.
+- (critic) The 111 KB font is the biggest thing a Persian visitor on a
+  slow Iranian link downloads, and it carries Latin glyphs the page draws
+  in system fonts anyway. Optional later: an Arabic-range subset. The
+  Vazirmatn OFL names no Reserved Font Name (checked `OFL.txt`), so a
+  subset may keep the name; it needs a font tool (`fonttools`), which is
+  a new download and needs approval. `<link rel="preload">` for the font
+  is **not** wanted: on a slow link it competes with the page itself, and
+  `font-display: swap` already shows the text first.
 
 ## 9. Accessibility and RTL
 
@@ -477,7 +768,9 @@ the download tests:
 - `landing/fixtures/catalog.preview.json`: a v0.3.0 catalog with all seven
   kinds, made-up hashes and sizes, `"fixture": true`.
 - `DAAL_LANDING_FIXTURE=1` makes the build read the fixture instead of
-  `published.json` (Vite alias) and write to `dist-preview/` (git-ignored).
+  `published.json` (Vite alias) and write to `dist-preview/` (git-ignored;
+  (critic) `landing/.gitignore` ignores only `dist/` today: add
+  `dist-preview/`).
   Every page then shows a top banner: «پیش‌نمایش: این فایل‌ها واقعی
   نیستند.» / "Preview: these files are not real."
 - `tools/deploy-landing.sh` refuses to run when `DAAL_LANDING_FIXTURE` is
@@ -506,3 +799,18 @@ the download tests:
 - The planned move to a new repository (decision 14) changes the page
   address and every download link; both come from `ReleaseRepo`.
 - Linux desktop icon (§5.13) and installer names (§5.16) are still open.
+  (critic) §5.13 looks settled in code (`launcher.rs`, "owner decision of
+  2026-12-17": desktop shortcut + AppImage menu entry); only the
+  installer names stay open.
+- (critic) Messenger names: may the page name Signal and WhatsApp, say an
+  ordinary Telegram chat is not end-to-end encrypted, and warn off
+  Iranian messengers and SMS (pilot open question 7)? Without names the
+  "encrypted chat" advice is not usable by the people it is for.
+- (critic) Android signer certificate: publish its SHA-256 on the verify
+  page for people who can run `apksigner`? It is a public value and
+  checks every future APK, unlike a per-file hash. Owner decides.
+- (critic) What a helper does after a block without the extras (§5.2
+  new fold): confirm "new relay, new files, delete the old server".
+- (critic) Android and `.ir` sites: confirm there is no bypass on Android
+  before the Iran page's "Iranian site does not open" fold is written.
+- (critic) GitHub sees visits and downloads (footer wording, §2).
