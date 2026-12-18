@@ -1,0 +1,3 @@
+{
+  "_note": "Desktop app labels that exist only on the unmerged branch feat/desktop-packaging (client-ui/src/i18n/d2/desktop.*.json and d2-extra.*.json there), copied 2026-12-17. It merged 2026-12-18 (#61) and the keys were deleted. When a new branch adds labels the page needs first, delete each key here: the page then reads it from the app like every other label. landing/check-text.test.mjs fails while a key here is also in the app."
+}

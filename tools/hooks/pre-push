@@ -152,6 +152,7 @@ step "vitest (client-ui)"       bash -c 'cd client-ui && npm test --silent'
 # only in CI before (RELEASE-TESTS-IN-HOOK).
 step "release tools (tools/release/test/run.sh)" bash tools/release/test/run.sh
 step "landing downloads (landing/check-downloads.test.mjs)" node --test landing/check-downloads.test.mjs
+step "landing text (landing/check-text.test.mjs)" node --test landing/check-text.test.mjs
 
 # Static gates. Each exits non-zero on a real finding; check-hardcoded-strings
 # and check-diagnostics-redaction also exit non-zero when a tool they need is

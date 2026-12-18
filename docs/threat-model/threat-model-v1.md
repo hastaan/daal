@@ -605,6 +605,17 @@ step 3). iOS and desktop are not part of the test.
 
 **Told to the family.** Install only the file that came in that one chat.
 
+> **2026-12-17, owner decision.** The public download page will offer the
+> APKs (and the Linux and, once a relay connect on Windows is recorded,
+> the Windows files) of release v0.3.0, with their SHA-256
+> (`landing/PLAN.md`). The reasoning above stands: a phone cannot show a
+> hash before installing, so for the family the encrypted chat stays the
+> check and the first way. The page's guides start from "the file from
+> the person helping you", say Daal is in no store and that a Daal from
+> any store, channel or other site is not this one, and say the hash on
+> the page comes from the same GitHub as the file. "The public download
+> page must offer no APK" above is replaced by this note.
+
 ### 4.11 Android's own backup
 
 Until this wave nothing switched it off, so Android could copy the app's

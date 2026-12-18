@@ -25,35 +25,50 @@ function releaseRepo(): string {
 const REPO = releaseRepo();
 
 // GitHub Pages serves a project at <owner>.github.io/<name>/. Override
-// with VITE_BASE (for example '/' for `npm run dev`).
+// with VITE_BASE (for example '/').
 const BASE = process.env.VITE_BASE ?? `/${REPO.split('/')[1]}/`;
 
-// What the page offers is src/published.json, checked by
-// check-downloads.mjs; nothing about the release is fetched here, so a
-// build never reaches the network.
+// DAAL_LANDING_FIXTURE=1 is the preview: the page reads the made-up
+// catalog in fixtures/ instead of src/published.json, says "Preview" on
+// every page, and is written to dist-preview/, never dist/.
+// tools/deploy-landing.sh refuses to run with it set.
+const FIXTURE = process.env.DAAL_LANDING_FIXTURE === '1';
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+
+// How the page is made (build.mjs): this config builds src/render.tsx
+// for Node (an SSR build); build.mjs runs it, writes one finished HTML
+// file per address, and copies the CSS, the font and the images with
+// hashed names. No JavaScript is shipped. `vite preview` serves the
+// result. Nothing about the release is fetched: a build never reaches
+// the network.
 
 export default defineConfig({
   base: BASE,
+  // A wrong address is a 404 in `vite preview`, not the home page.
+  appType: 'mpa',
   define: {
-    // Read by downloads.ts.
     __RELEASE_REPO__: JSON.stringify(REPO),
+    // The tree's version (the VERSION file), shown in example file names
+    // while the catalog is empty.
+    __TREE_VERSION__: JSON.stringify(readFileSync(join(REPO_ROOT, 'VERSION'), 'utf8').trim()),
   },
   plugins: [react()],
   resolve: {
     alias: {
-      '@branding': fileURLToPath(new URL('../client-shared/branding', import.meta.url)),
+      '@branding': here('../client-shared/branding'),
+      '@app-i18n': here('../client-ui/src/i18n'),
+      '@catalog': FIXTURE ? here('./fixtures/catalog.preview.json') : here('./src/published.json'),
     },
   },
-  server: {
+  preview: {
     host: '127.0.0.1',
-    port: 1421,
+    port: 4173,
     strictPort: true,
-    fs: { allow: ['..', '../client-shared'] },
   },
   build: {
-    target: ['es2022'],
+    target: ['node20'],
     sourcemap: false,
-    minify: 'esbuild',
-    outDir: 'dist',
+    minify: false,
+    outDir: FIXTURE ? 'dist-preview' : 'dist',
   },
 });

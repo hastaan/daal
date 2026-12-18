@@ -116,12 +116,20 @@ Two things are released, each with its own procedure in
 - **A relay release** (`relay-vX.Y.Z`): the three programs a relay
   downloads at its first boot, signed with the release key and published
   as two GitHub releases. Part 1 of the runbook.
-- **The Android app**: built and signed by `tools/release/build-apk.sh`
-  and handed over directly, not published (owner's decision 2). Part 3
-  of the runbook.
+- **The Android app**: built and signed by `tools/release/build-apk.sh`.
+  Handed over directly in an end-to-end encrypted chat (owner's decision
+  2), and, since the owner decision of 2026-12-17, also offered on the
+  download page once release v0.3.0 exists (`landing/README.md`, PUB-DL).
+  Part 3 of the runbook.
 
-Desktop installers are not released: the desktop app cannot carry
-traffic (`docs/platform-reality.md`).
+Desktop installers: since desktop proxy mode (2026-12-16, #55) the
+desktop app carries traffic through the system proxy
+(`docs/platform-reality.md`). Linux and Windows files go into release
+v0.3.0 with the Android files (owner decision of 2026-12-17); their
+packaging is `specs/desktop-packaging-v1.md` (branch
+`feat/desktop-packaging`). The download page offers Windows files only
+after a connect through a relay on Windows is recorded (recorded
+2026-12-17, `WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`).
 
 For the app version: raise `VERSION` and the `version` in
 `client-shell/tauri/src-tauri/tauri.conf.json` together, write the
@@ -164,7 +172,7 @@ A failure (`exit 2`) means a locked invariant was violated and the release MUST 
 
 ## What's NOT here
 
-- **Desktop signing.** Desktop installers are not released (they cannot carry traffic), so no Windows or macOS signing is set up.
+- **Desktop signing.** No Windows Authenticode or macOS signing is set up: the Windows installers are unsigned (SmartScreen shows "More info → Run anyway"; packaging spec §1 decision 7).
 - **Reproducible builds.** The relay programs are reproducible for one Go version (`tools/release/README.md`). The Android app is not yet reproducible.
 
 End — root build script, CI and the release runbook.

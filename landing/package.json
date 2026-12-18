@@ -1,13 +1,13 @@
 {
   "name": "daal-landing",
   "private": true,
-  "version": "0.1.0",
-  "description": "Daal — landing + download page. Standalone Vite+React build deployed to GitHub Pages. Shares brand DNA with client-ui via @branding and @tokens aliases.",
+  "version": "0.3.0",
+  "description": "Daal: the GitHub Pages site (guides in Persian and English, downloads). React renders every page at build time; the site ships no JavaScript.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "build": "tsc --noEmit && node build.mjs",
+    "preview": "vite preview",
+    "test": "node --test check-downloads.test.mjs check-text.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

@@ -205,7 +205,10 @@ jobs:
           (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags "$wtags" ./engine/ ./desync/ ./proxy/... ./routestore/...)
           (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc-win32 go vet -tags "$wtags" ./abi/ ./cmd/libdaalcore/ ./engine/)
       # The release tools (REL-CLOBBER) and the landing page's download
-      # list (PUB-DL) run inside the hook below since wave 7.
+      # list (PUB-DL) run inside the hook below since wave 7, and the
+      # landing page's text rules (landing/check-text.test.mjs) since
+      # 2026-12-17. Neither needs landing/node_modules: the page itself
+      # is built (and its built pages checked) by `npm run build` only.
       - name: Gate
         run: bash tools/hooks/pre-push
 
