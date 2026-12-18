@@ -235,10 +235,62 @@ function coreWrapperFns() {
     return [...src.matchAll(/^pub (?:async )?fn (\w+)/gm)].map((m) => m[1]);
 }
 
-// A wrapper counts as reached if lib.rs names it as cmd::x / commands::x.
+// A wrapper counts as reached if product code names it as cmd::x /
+// commands::x: the app shell (src-tauri/src, lib.rs and the tray in
+// shell.rs), daal-host (the layer the window and the `daal` CLI share)
+// or daal-cli (`daal run` is a product: the headless Linux client).
+// Test code does not count: `#[cfg(test)] mod … { }` blocks and `tests/`
+// folders are skipped and line comments dropped, so a test that names a
+// wrapper in a string reaches nothing.
+const WRAPPER_CALLER_DIRS = [
+    'client-shell/tauri/src-tauri/src',
+    'client-shell/tauri/daal-host/src',
+    'client-shell/tauri/daal-cli/src',
+].map((d) => join(ROOT, d));
+
+function rsFilesUnder(dir) {
+    const out = [];
+    for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) {
+            if (name !== 'tests') out.push(...rsFilesUnder(p));
+        } else if (name.endsWith('.rs')) out.push(p);
+    }
+    return out;
+}
+
+// Drops line comments, then every `#[cfg(test)] mod x { … }` block
+// (matched by braces; braces inside string literals are rare in these
+// files and would only make the cut longer, never shorter).
+function productRust(src) {
+    let s = src.replace(/\/\/[^\n]*/g, '');
+    const head = /#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g;
+    let out = '';
+    let at = 0;
+    for (let m = head.exec(s); m; m = head.exec(s)) {
+        out += s.slice(at, m.index);
+        let depth = 1;
+        let i = m.index + m[0].length;
+        while (i < s.length && depth > 0) {
+            if (s[i] === '{') depth++;
+            else if (s[i] === '}') depth--;
+            i++;
+        }
+        at = i;
+        head.lastIndex = i;
+    }
+    return out + s.slice(at);
+}
+
 function coreWrappersUsedInLibRs() {
-    const src = readFileSync(LIB_RS, 'utf8');
-    return new Set([...src.matchAll(/\b(?:cmd|commands)::(\w+)/g)].map((m) => m[1]));
+    const used = new Set();
+    for (const dir of WRAPPER_CALLER_DIRS) {
+        for (const f of rsFilesUnder(dir)) {
+            const src = productRust(readFileSync(f, 'utf8'));
+            for (const m of src.matchAll(/\b(?:cmd|commands)::(\w+)/g)) used.add(m[1]);
+        }
+    }
+    return used;
 }
 
 const coreWrappers = coreWrapperFns();
@@ -352,7 +404,7 @@ if (wantJson) {
         for (const c of invokedNotRegistered) console.log(`  - ${c}`);
     }
     if (coreWrappersUnreached.length) {
-        console.log('commands.rs wrappers NOT reached by any #[tauri::command]:');
+        console.log('commands.rs wrappers NOT reached by the app shell, daal-host or daal-cli:');
         for (const f of coreWrappersUnreached) console.log(`  - ${f}`);
     }
     if (pluginCallsWithoutKotlin.length) {
