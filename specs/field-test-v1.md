@@ -863,7 +863,10 @@ and again at the latest one, so a kick is never dropped for an earlier
 one. A wake that meets a quiet rule of §5.2 that lasts a short while
 (`pass`, `settle`, `net_test`, `check`, `recovery`) asks again 30 s
 later while a part is due (nothing kicks when a liveness check or a
-network test that queued nothing ends). (Fixed 2026-12-18: the first
+network test that queued nothing ends); each such retry in a row waits
+twice as long (30 s, 1, 2, 4 min) and none is asked at 5 minutes or
+more, so a quiet that lasts (a long pass in a blackout) costs four
+extra wakes, then only the 5-minute tick. (Fixed 2026-12-18: the first
 build kept only the earliest kick. Test mode's own kick 30 s after it
 turned on swallowed the kicks of the pass that ended a moment later and
 of the reports it queued; that one wake met the pass's `settle` and the

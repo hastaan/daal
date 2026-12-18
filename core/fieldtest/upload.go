@@ -129,7 +129,11 @@ const (
 	UploadSkipEvery = 10 * time.Minute
 	// UploadQuietRetry: after a wake that found the engine quiet for a
 	// short while (quietWords), the uploader asks again this much later
-	// while something is due, not only at the next UploadTick.
+	// while something is due, not only at the next UploadTick. Each
+	// retry in a row waits twice as long (30 s, 1, 2, 4 min); one that
+	// would wait UploadTick or more is not asked (the tick comes
+	// anyway). A quiet that lasts (a long pass in a blackout, a network
+	// test that never ends) costs four extra wakes, not two an hour.
 	UploadQuietRetry = 30 * time.Second
 
 	// inboxMaxBody / inboxMaxB64: the inbox's own size checks (§7.2
@@ -198,8 +202,12 @@ type Uploader struct {
 	open    openFunc
 	netFail func(error) bool // a NETWORK failure (a plain attempt may follow)
 	opts    bootstrap.FrontOptions
-	// quietRetry: UploadQuietRetry (tests shorten it).
+	// quietRetry / quietCap: UploadQuietRetry and UploadTick (tests
+	// shorten them).
 	quietRetry time.Duration
+	quietCap   time.Duration
+	// quietStreak: quiet retries asked in a row (loop goroutine only).
+	quietStreak int
 
 	ctx    context.Context // ends at Stop
 	cancel context.CancelFunc
@@ -244,6 +252,7 @@ func NewUploader(env Env, q Queue, t DropTarget, rec func(Attempt)) *Uploader {
 		open:       openPost,
 		netFail:    bootstrap.PostNetworkFailure,
 		quietRetry: UploadQuietRetry,
+		quietCap:   UploadTick,
 		ctx:        ctx,
 		cancel:     cancel,
 		kickCh:     make(chan struct{}, 1),
@@ -494,14 +503,10 @@ func (u *Uploader) wake() {
 	}
 	if why != "" {
 		u.skip(now, why)
-		if quietWords[why] && len(u.q.Due(1, UploadMaxBytes)) > 0 {
-			// The quiet ends soon and nothing else may kick when it
-			// does (a liveness check, a network test that queued
-			// nothing): ask again then, not at the next 5-minute tick.
-			u.Kick(u.quietRetry)
-		}
+		u.quietRetryAfter(why)
 		return
 	}
+	u.quietStreak = 0
 	if u.backingOff(now) {
 		return
 	}
@@ -520,6 +525,25 @@ func (u *Uploader) wake() {
 	if made {
 		u.recordFromLoop(a)
 	}
+}
+
+// quietRetryAfter: a wake skipped for why. A short quiet ends soon and
+// nothing else may kick when it does (a liveness check, a network test
+// that queued nothing): while a part is due, ask again then, not at the
+// next 5-minute tick — 30 s, then twice as long each time in a row,
+// never UploadTick or more. Any other answer ends the streak. Loop
+// goroutine only.
+func (u *Uploader) quietRetryAfter(why string) {
+	if !quietWords[why] || len(u.q.Due(1, UploadMaxBytes)) == 0 {
+		u.quietStreak = 0
+		return
+	}
+	d := u.quietRetry << min(u.quietStreak, 20)
+	if d <= 0 || d >= u.quietCap {
+		return
+	}
+	u.quietStreak++
+	u.Kick(d)
 }
 
 func routePathOK(p string) bool { return p == "tunnel" || p == "direct" || p == "recovery" }

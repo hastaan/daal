@@ -1085,3 +1085,35 @@ func TestUpload_NoQuietRetryWhenNotQuietOrNothingDue(t *testing.T) {
 		})
 	}
 }
+
+// A quiet that lasts (a long pass in a blackout, a network test that
+// never ends) is asked about again 30 s, 1, 2 and 4 min after — each
+// retry in a row twice as long — and then only at the tick: never a
+// wake every 30 s for as long as it lasts. Scaled down: 20 ms doubling,
+// capped at 200 ms (20, 40, 80, 160: four retries).
+func TestUpload_QuietRetryBacksOffAndStops(t *testing.T) {
+	h := newUplHarness(t)
+	env := &uplQuietEnv{route: h.env.route, why: "pass", until: time.Now().Add(time.Hour)}
+	h.u.env = env
+	h.u.now = time.Now
+	h.u.quietRetry = 20 * time.Millisecond
+	h.u.quietCap = 200 * time.Millisecond
+	h.q.add(uplRID(1), "pass_failed", 100)
+	h.u.Start()
+	defer h.u.Stop()
+	h.u.Kick(0)
+	time.Sleep(1200 * time.Millisecond)
+	if w := env.answers(); len(w) != 5 {
+		t.Fatalf("Env asked %d times (%v): want the kick's wake and four retries", len(w), w)
+	}
+	// The streak ends when the quiet does: a later quiet gets its 30 s
+	// retry again.
+	env.mu.Lock()
+	env.until = time.Now()
+	env.mu.Unlock()
+	h.u.Kick(0)
+	h.waitPosts(t, 1, 3*time.Second)
+	if h.u.quietStreak != 0 {
+		t.Fatalf("streak %d after a wake that found the route", h.u.quietStreak)
+	}
+}
