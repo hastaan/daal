@@ -30,6 +30,11 @@ Result words: **pass**, **fail**, **skip** (not run; the reason is given),
 | | `Daal_0.3.0_amd64.AppImage` | `16f4b6a9506ec78aecd2e4d6a83483e4e13522303cf5afb6388ac1fc2f45c250` |
 | | `Daal_0.3.0_x64-setup-full.exe` | `0cf4697bcda600a950595537dc9bc81e20d04f78dbb0fb38796dd4df0b6fb286` |
 | | `Daal_0.3.0_x64-setup.exe` | `5c60aabc43850557c68b9e86f6078fc467ad3cf9bbcb0abdf86968c52fa545d8` |
+| bc39418 (M6 fixes on main ffb3886a; sizes below) | `Daal_0.3.0_amd64.deb` | `3413f4895f82059c19f9e37be7d7c821d14488d3263ee52adb7c5141dfa7892f` |
+| | `Daal-0.3.0-1.x86_64.rpm` | `7e141f11bb269fd0078264e6e0fd29c98baf6f19a29ed2b084cac91748cf9565` |
+| | `Daal_0.3.0_amd64.AppImage` | `ff889dc70400cc53ff7b2b6b7a7a6946ec27151b9e3a37660f680ee2553ca8fa` |
+| | `Daal_0.3.0_x64-setup-full.exe` | `0bc1e959c052726fde80dcb8aba68260ee1f9f7cece90caaa955cc0d20a917db` |
+| | `Daal_0.3.0_x64-setup.exe` | `dac05bea2a89e4122c01d00436dc6952b826bea7809e120c9e2c5ce43615197a` |
 
 `SHA256SUMS` is unsigned in all three: no desktop release key exists yet
 (§5 item 4). Build 70c0e2d's `build-desktop.sh --linux` checks passed
@@ -199,3 +204,56 @@ helper verb's error (must not be 10106); the `.sbpx` round trip with the
 installed helper; the journal lock; the installer against a running
 `daal-deploy.exe`; the `#[cfg(windows)]` Rust tests and the Go provjournal
 test binary. Windows publisher verbs stay unverified.
+
+## M7 build bc39418 (2026-12-18): checks and an offline VM smoke
+
+The branch rebased on main ffb3886a (#58 to #60: check-word texts, field
+test upload, routestore close). Sizes: deb 35150224, rpm 35149425, AppImage
+120927424, `setup-full.exe` 322852413, `setup.exe` 25442212 bytes (hashes
+in the Builds table). `SOURCE_COMMIT` is `bc39418` in `linux/`, `windows/`
+and the VM app folder; `sha256sum -c SHA256SUMS` OK in all three.
+
+Before the builds, offline: `cargo test` of daal-desktop-core, daal-host,
+daal-cli and daal-wizard (1180 passed, 2 ignored); `cargo check --target
+x86_64-pc-windows-gnu` of the same four (0 warnings); `go test` of core's
+routestore, fieldtest, engine, abi and cmd, and of `cmd/daal-deploy`;
+client-ui vitest (2484 tests). All pass. Both builds' checks passed (deb/rpm
+highest GLIBC 2.34, AppImage 2.35; `daal` links only libc/libm/libgcc; 76
+`engine_*` exports in the .so and the .dll; tools pinned). `SHA256SUMS`
+unsigned, installers not Authenticode-signed (no keys yet).
+`install-test.sh … ubuntu:22.04`: pass (46 ok lines). Its container fetches
+the deb's dependencies with `apt-get`, as before; `ubuntu:24.04` not run
+(image not on the machine).
+
+Win11 VM (26H2), offline (`run-vm.sh`, restrict=on; the guest could not
+resolve example.com), from the clean-install snapshot, reverted after.
+
+| Check | Result | Note |
+|---|---|---|
+| Full installer, silent | pass | `/S` exit 0; the guest's hash equals the built one |
+| Installed files | pass | all six (`daal-deploy.exe` `c2c59f9c…5d6e`, `daal-desktop.exe`, both DLLs in `resources\`, the stamp, `WebView2Loader.dll`) equal the VM app folder's |
+| Daal starts | pass | version line `Daal 0.3.0 (bc39418)` (`w7-04-connection.png`) |
+| First-close hint, English | pass | "Daal is still running. Its icon is by the clock or under ^." (`w7-03-close-hint-en.png`) |
+| First-close hint, Persian | pass | Persian in Settings, Daal quit, `close_hint_shown` reset: «دال هنوز باز است. آیکونش کنار ساعت یا پشت ^ است.», right to left (`w7-07-close-hint-fa.png`, `-crop`) |
+| `resources\libdaalcore.dll` removed | pass | «دال راه نیفتاد» / «دال را دوباره نصب کنید.»; details name the missing library (`w7-08`, `w7-09`) |
+| Defender (item 12, partial) | pass | nothing found in the installed folder or either installer; signatures 1.437.1.0 of 2025-09-17 (the offline image's own, old) |
+| Installer while `daal-deploy.exe` runs, silent (new) | pass | helper kept busy with `qr-fountain --frames 0` (local, no network). `/S` exit 2 after 12 s; Daal was asked to quit and did; the helper was not killed; no file in the install folder changed; `ProxyEnable=0` |
+| Same, with pages (new) | pass | Reinstall → "Daal is setting up a relay. Try again when it ends." → "Not installed / Setup stopped before it finished." (`w7-15`, `w7-16`); folder unchanged |
+| Uninstaller while `daal-deploy.exe` runs (new) | pass | `uninstall.exe /S _?=…` exit 2; helper, exe, Run value, prefs file and Uninstall key all kept |
+| Journal lock (new) | pass | installed `daal-deploy.exe provision --dry-run --journal J` (no token: no cloud call): free → exit 0, one line, `J.lock` made; another process holding an exclusive lock on `J.lock` → exit 5, "another setup is still writing this journal", nothing written; released → exit 0 |
+| Uninstall with Daal running (item 9, not connected) | pass | silent, exit 0: no `daal-deploy.exe` under `%LOCALAPPDATA%`, folder, Run, RunOnce, StartupApproved, shortcuts, `.sbp`/`.sbpx`, `Applications\daal-desktop.exe`, `HKCU\Software\Daal` and the Uninstall key gone; `reg query HKCU /f Daal.File /s` 0 matches; `ProxyEnable=0`; `%APPDATA%\daal` kept, its `desktop-shell.json` removed (as designed) |
+| Small installer (new in a smoke) | pass | silent, exit 0, the same seven files as the full one (WebView2 already on the image, so nothing fetched); starts; Defender clean; uninstall leaves the same nothing as above |
+
+One trace that is Windows' own: `HKCU\Control Panel\NotifyIconSettings\<n>`
+keeps `ExecutablePath` = the old `daal-desktop.exe` path after either
+uninstall. Explorer writes it for every tray icon; Daal's installer does not.
+
+Not run here, and why: an upgrade from b8bf53f (its installers were
+replaced by this build and no copy was kept); a journal lock held by a second
+`daal-deploy.exe` (a dry run ends at once and every lasting run needs a
+hosting company; another process holding the same lock stood in); every
+connected item and a networked helper verb's error (offline, no relay); the
+`.sbpx` round trip (needs a relay's file); the `#[cfg(windows)]` Rust tests
+and the Go provjournal test binary on Windows; `ubuntu:24.04`. Windows
+publisher verbs stay unverified.
+
