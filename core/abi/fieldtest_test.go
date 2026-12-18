@@ -477,6 +477,39 @@ func TestFieldTest_RecoverySlotRules(t *testing.T) {
 	}
 }
 
+// Failed-but-running: the pass fails, the recovery window opens (the
+// engine is busy, so the pass_failed report waits, §3.10), the walk
+// finds nothing. The slot must carry that outage's own report: it makes
+// the waiting report, then dials. (It returned on "nothing due".)
+func TestFieldTest_RecoverySlotCarriesTheOutagesReport(t *testing.T) {
+	_, r := newFTRig(t)
+	refresh.SetRecoveryWindow(true)
+	t.Cleanup(func() { refresh.SetRecoveryWindow(false) })
+	s := ftSess.Load()
+	at := time.Now().Add(-3 * time.Second)
+	s.PassEnd(fieldtest.PassIn{Start: at, Dur: 3 * time.Second, Origin: "auto", Verdict: "all_failed", Candidates: 1,
+		Tries: []fieldtest.TryIn{{RouteID: "r1", Family: "vless-reality", Result: "failed", Category: "timeout",
+			Took: time.Second, Phase: "reach", Stop: "timeout"}}})
+	if s.HasDue() {
+		t.Fatal("the report was made while the window was open: the busy rule is gone")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	before := r.dial.n.Load()
+	r.c.fieldTestRecoverySlot(recoverTicket{ctx: ctx, base: ctx, trigger: RecoverTriggerFailure},
+		[]refresh.RelayPackResult{{GoogleConns: 1}})
+	if n := r.dial.n.Load() - before; n != 1 {
+		t.Fatalf("slot dials: %d (want 1: the outage's report)", n)
+	}
+	var trig []string
+	for _, b := range ftOutbox(t, r) {
+		trig = append(trig, b.Trigger)
+	}
+	if len(trig) != 1 || trig[0] != "pass_failed" {
+		t.Fatalf("outbox %v", trig)
+	}
+}
+
 func TestFieldTest_RecoverySlotCancelledByADisconnect(t *testing.T) {
 	_, r := newFTRig(t)
 	_ = ftPersonBundle(t, r)

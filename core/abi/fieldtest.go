@@ -708,12 +708,16 @@ func (c *Core) fieldTestRecoverySlot(t recoverTicket, results []refresh.RelayPac
 		google += r.GoogleConns
 	}
 	budget := 2 - google
-	if budget < 1 || modeLifelineStrict.Load() || !s.HasDue() {
+	if budget < 1 || modeLifelineStrict.Load() {
 		return
 	}
 	if !refresh.RecoveryWindowOpen() || refresh.RouteActive() {
 		return
 	}
+	// The 30 s count from here: RecoverySlot first makes the report the
+	// outage's failed pass fired (it waited while the engine was busy,
+	// and the open window is busy), then makes its one attempt if a
+	// part is due.
 	ctx, cancel := context.WithTimeout(t.base, ftSlotTimeout)
 	defer cancel()
 	s.RecoverySlot(ctx, ftRecoveryDialer{inner: ftNewDirect()}, budget)

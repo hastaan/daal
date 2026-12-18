@@ -1103,6 +1103,53 @@ func TestRecoverySlot_RunsOnceWithTheBudget(t *testing.T) {
 	}
 }
 
+// The recovery window counts as busy, so the failed pass's report waits
+// (§3.10); the slot in that same window must make it and send it, not
+// find nothing due (the nightly report-drop-blackout red, 2026-12-13 on).
+func TestRecoverySlot_MakesTheReportThatWaits(t *testing.T) {
+	r := newRig(t)
+	r.s = mustStart(r.t, Config{Store: r.st, Host: r.host, Active: r.act, Env: nopEnv{}, Now: r.clk.now,
+		Busy:         func() bool { return true }, // the window is open
+		FrontOptions: &bootstrap.FrontOptions{FrontAddrs: []string{"192.0.2.1:443"}}})
+	t.Cleanup(func() { r.s.Stop(StopKeep) })
+	s := r.s
+	s.PassEnd(failedPass(r.clk.now(), "all_failed", 1))
+	r.sync()
+	if got := r.triggers(); len(got) != 0 {
+		t.Fatalf("made while busy: %v", got)
+	}
+	d := &countDialer{}
+	a := s.RecoverySlot(context.Background(), d, 1)
+	if a.Path != "recovery" || d.n.Load() != 1 {
+		t.Fatalf("slot: %+v dials=%d (the waiting report was not made)", a, d.n.Load())
+	}
+	if got := r.triggers(); len(got) != 1 || got[0] != "pass_failed" {
+		t.Fatalf("reports %v", got)
+	}
+	// Made once: the deferral's own retry finds nothing left to make.
+	s.mu.Lock()
+	left := s.deferred
+	s.mu.Unlock()
+	if left != "" {
+		t.Fatalf("still waiting: %q", left)
+	}
+}
+
+// A pass handed over a moment before the slot (not yet taken by the
+// recorder) is taken first: its report is the one the slot sends.
+func TestMakeWaiting_TakesAPassNotYetRecorded(t *testing.T) {
+	r := newRig(t)
+	r.s = mustStart(r.t, Config{Store: r.st, Host: r.host, Active: r.act, NoUploader: true, Now: r.clk.now,
+		Busy: func() bool { return true }})
+	t.Cleanup(func() { r.s.Stop(StopKeep) })
+	s := r.s
+	s.PassEnd(failedPass(r.clk.now(), "all_failed", 1))
+	s.MakeWaiting(context.Background())
+	if got := r.triggers(); len(got) != 1 || got[0] != "pass_failed" {
+		t.Fatalf("reports %v", got)
+	}
+}
+
 func refreshLadderEnd() refresh.LadderEvent {
 	return refresh.LadderEvent{RelayPackID: "pack-one", Kind: "failure", End: true, Classes: map[string]string{"mirror": "ok"}}
 }
