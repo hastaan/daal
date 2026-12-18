@@ -137,6 +137,7 @@ here fails without its fix. None has a `known-findings.json` entry.
 | AUTO-2 | low | A route whose address answers nothing costs a pass TWO attempt budgets (8 s), not the one (4 s) the automatic connect is meant to stop at (`StopAtUnreachedRelay`, backlog AC-30): a timed-out connect does not say which phase it died in, the reach check that settles it runs beside the second attempt, and the stop is only looked at between attempts. Two silent routes checked together are done in 8.3 s — half of the 16 s they cost one after the other, and twice the 4.5 s the stated budget gives | **fixed 2026-12-11** (engine; the rig confirms: `./e2e.sh full --only auto-deep,clean.auto` reported it stale, the check green at 5405 ms) — core/engine/proof_singbox.go earlyReachTiming: the reach check starts a short lead into the first attempt with a whole attempt's SYN window, so the first attempt's phase is settled as it ends; the known-findings entry is gone | `./run.sh --mgmt=tree --ops auto clean vless-reality hysteria2` → `race.connect.a_silent_address_costs_one_attempt expect=pass got=fail` (`auto_ms` ≈ 8300; the censor's log shows two connections to each dropped endpoint, 4 s apart) | known-findings.json `AUTO-2` (1 check, quick and full); `race.connect.faster_than_one_after_another` (green) holds the half that works |
 | SW-3 | low | Every connect that had the TUN leaves one open file behind for the life of the process: the stop eventfd of gVisor's fd endpoint (`pkg/tcpip/link/stopfd`), which nothing closes when the instance is closed. One per connect, per switch, per move the engine makes by itself | **fixed 2026-12-11** (vendored sing-tun; the rig confirms: `./e2e.sh full --only auto-deep,clean.auto` reported it stale, the check green) — third_party/sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2; `core/engine/singtun_stopfd_test.go` counts descriptors across 20 cycles); the known-findings entry is gone | `./e2e.sh full --only auto-deep` → `leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing expect=pass got=fail` (`[eventfd]` 5 → 6 across one connect by hand and disconnect) | known-findings.json `SW-3` (1 check, full) |
 | LAD-F1 | **high** (user-visible; the reason the notes exist) | For a relay with NO update mirror, the person's update button answers `unknown_pack` and never walks the ladder, and the engine's own walk after a lost route skips the pack too (phone `lost`: not connected again): both list packs through `Targets()`, which drops every pack without a freshness endpoint. Only the check of the backup routes (the drill) reaches the ladder for such a relay, and it applies the note | **fixed 2026-12-05** (engine, wave 1 review T-1) — `core/abi/relaypack_recover.go` `recoverPacksLocked` lists packs through `RecoverTargets()`, which keeps a pack with no mirror when it holds what the ladder needs; the button and the failure walk now reach `refresh()`'s `ladderOnly` path | `./run.sh --mgmt=tree --ops ladder clean vless-reality` → before the fix `ladder-button.press.applied expect=pass got=fail` (`outcome=unknown_pack`); the failure-walk half was read, not shown, before the fix | world `ladder` (addons and full): `ladder-button.press.applied`, `ladder-button.press.stops_at_first_note`, `ladder-scope.while-connected.button_applies_nothing` and `ladder-lost.recovered.found_the_note_by_itself` all green (2026-12-05, `e2e.sh addons --only ladder,ladder-dns`) |
+| FT-RD1 | **high** (field test) | Test mode's reports: the first upload after an app start or an import waited for the 5-minute tick (the uploader kept only the earliest kick, and that wake met the pass's 30 s of quiet), and a failed-but-running outage's `pass_failed` report could never leave in the recovery window's slot (the window counts as busy, so the report waited for it to close and the slot found nothing due). Three rig gaps hid or added to it: no tunnelled refresh on the test phone, the lab DNS sending `www.google.com` to the cover server, one world too long for its 15 minutes | **fixed 2026-12-18** — `core/fieldtest/upload.go` (the latest kick kept too; a short quiet asked again in 30 s) and `session.go` `MakeWaiting` (the slot makes the waiting report first); rig: `labclient --tunnel-refresh`, `inet-names`, `report-drop-guard` a world of its own | `./e2e.sh full --only report-drop` at `106ac282` → 17 unexpected reds, e.g. `ft-connected.delivered.uploaded_while_connected` (`sent=0 queued=2 last_try="skipped"`), `ft-slot.slot.delivered_in_the_recovery_window` | unit `TestUpload_LaterKickIsNotDropped`, `TestUpload_QuietSkipAsksAgain`, `TestRecoverySlot_MakesTheReportThatWaits` (core/fieldtest), `TestFieldTest_RecoverySlotCarriesTheOutagesReport` (core/abi); worlds `report-drop` and `report-drop-guard` (full) |
 
 ### Observations (no verdict; recorded so the day they change is visible)
 
@@ -3343,4 +3344,57 @@ flows).
 ./run.sh --mgmt=tree --ops auto clean vless-reality hysteria2     # quick world: first, blocked, race, …
 ./e2e.sh full --only auto-deep,clean.auto,total-blackout,relay-ip-block,quic-drop
 WB_AUTO_ONLY=speed,metered ./e2e.sh full --only auto-deep        # single phones of an op
+```
+
+## FT-RD1 — test mode's reports: the first upload waited 5 minutes, and an outage's report never left in the recovery slot (fixed 2026-12-18)
+
+**What.** The report-drop worlds (ops `report-drop`,
+`report-drop-blackout`, `report-drop-guard`) were red every night from
+their first (2026-12-13) to 2026-12-17: 18 checks, e.g.
+`ft-connected.delivered.uploaded_while_connected` (`sent=0 queued=2
+last_try="skipped"` after 3m20s), `ft-direct.direct.delivered_with_no_route`,
+`ft-slot.slot.delivered_in_the_recovery_window`, and every check of the
+guard op after the world's 15 minutes ran out.
+
+**Why.** Two product bugs and three rig gaps.
+
+1. `core/fieldtest/upload.go` `Kick` kept only the earliest pending
+   wake. Test mode's own kick (30 s after it turned on) swallowed the
+   kicks of the pass that ended a moment later and of the reports it
+   queued; that wake met the pass's `settle` quiet, and the next came at
+   the 5-minute tick. On a phone: every first upload after an app start
+   or an import about 5 minutes late. Fixed: the latest pending kick is
+   kept too, and a wake that meets a short quiet (`pass`, `settle`,
+   `net_test`, `check`, `recovery`) asks again 30 s later while a part
+   is due.
+2. The recovery window counts as busy, so the outage's `pass_failed`
+   report waited for the window to close (§3.10), and the slot inside
+   that window found nothing due. On a phone: a failed-but-running
+   outage's report left only once the route carried again or the person
+   disconnected. Fixed: the slot makes the waiting report first
+   (`Session.MakeWaiting`), within its 30 s.
+3. Rig: the test phone never called `engine_set_tunnel_refresh(true)`
+   as DaalVpnService does after every connect, so a connected phone had
+   no tunnel dialer (`tunnel_required`). Now `labclient
+   --tunnel-refresh` (ClientOpts.TunnelRefresh), on for the field-test
+   phones.
+4. Rig: the lab internet's resolver sent `www.google.com` to the cover
+   server, so an upload through the tunnel never reached the inbox. Now
+   `inet-names`, written by BringUpGoogle.
+5. Rig: three ops with 100–200 s waits in one world ran past its 15
+   minutes; `report-drop-guard` is a world of its own. Its
+   `strict-control` now takes the network through "not validated" first
+   (the same facts twice are no change and wake nothing).
+
+**Pinned by.** `core/fieldtest` `TestUpload_LaterKickIsNotDropped`,
+`TestUpload_QuietSkipAsksAgain`, `TestUpload_NoQuietRetryWhenNotQuietOrNothingDue`,
+`TestRecoverySlot_MakesTheReportThatWaits`, `TestMakeWaiting_TakesAPassNotYetRecorded`;
+`core/abi` `TestFieldTest_RecoverySlotCarriesTheOutagesReport` — all in
+the PR gate. Worlds, 2026-12-18: `report-drop` (report-drop,
+report-drop-blackout) and `report-drop-guard` green.
+
+**Reproduce.**
+
+```
+./e2e.sh full --only report-drop,report-drop-guard
 ```
