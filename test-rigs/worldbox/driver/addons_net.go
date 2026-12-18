@@ -207,6 +207,11 @@ func (rc *RunCtx) BringUpGoogle() error {
 	if err := appendHosts(rc.P.Hosts(), googleHosts()); err != nil {
 		return err
 	}
+	// The lab internet's resolver too (inet.go): what a relay's egress
+	// asks for www.google.com.
+	if err := appendHosts(filepath.Join(rc.P.Run, InetNamesFile), googleHosts()); err != nil {
+		return err
+	}
 	if !waitFor(rc.Ctx, 10*time.Second, func() bool {
 		return rc.tcpFrom(NSPublisher, GoogleAPIIP, 443) && rc.tcpFrom(NSCensor, GoogleFrontIP, 443)
 	}) {

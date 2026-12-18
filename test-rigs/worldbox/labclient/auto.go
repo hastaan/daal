@@ -93,6 +93,20 @@ type phone struct {
 	vpn     *vpn // nil: no TUN held
 	routeID string
 	sent    *sentinels
+	// tunnelRefresh: --tunnel-refresh (the Android service's
+	// engine_set_tunnel_refresh calls; see refreshOn and down).
+	tunnelRefresh bool
+}
+
+// refreshOn is the Android service after a route came up:
+// engine_set_tunnel_refresh(true). The engine re-points it at every
+// instance it starts by itself afterwards. Its answer goes in ev.
+func (p *phone) refreshOn(ev map[string]any) {
+	if !p.tunnelRefresh {
+		return
+	}
+	body, err := abi.SetTunnelRefresh(true)
+	ev["tunnel_refresh"] = map[string]any{"result": rawJSON(body), "error": errString(err)}
 }
 
 // tun builds the TUN if none is held and hands it to the engine.
@@ -115,6 +129,10 @@ func (p *phone) tun() (built bool, err error) {
 
 // down is the service's teardown: clear_route, clear_tun_fd, routing.
 func (p *phone) down() error {
+	if p.tunnelRefresh {
+		// The service turns it off before the route goes.
+		_, _ = abi.SetTunnelRefresh(false)
+	}
 	cerr := abi.ClearRoute()
 	p.sent.add("between clear_route and clear_tun_fd", 4, -1)
 	if p.vpn != nil {
@@ -351,6 +369,9 @@ func (p *phone) auto(cancelAfter time.Duration, net *hostNet) {
 			p.routeID = doc.Active
 		}
 	}
+	if res.Connected || running {
+		p.refreshOn(ev)
+	}
 	ev["torn_down"] = false
 	if !res.Connected && !running {
 		cerr := p.down()
@@ -407,13 +428,14 @@ func (p *phone) byHand(family string) {
 	}
 	p.routeID = id
 	ev["set_route_ms"] = time.Since(t0).Milliseconds()
+	p.refreshOn(ev)
 	ev["store"] = storeChecks(id)
 	ev["sentinels_bad"] = p.sent.verify()
 	emit("set", ev)
 }
 
-func autoLoop(sc *bufio.Scanner, stateDir, tunBase string, proxy bool, protectCalls func() int) {
-	p := &phone{proxy: proxy, tunBase: tunBase, sent: newSentinels(stateDir)}
+func autoLoop(sc *bufio.Scanner, stateDir, tunBase string, proxy, tunnelRefresh bool, protectCalls func() int) {
+	p := &phone{proxy: proxy, tunBase: tunBase, sent: newSentinels(stateDir), tunnelRefresh: tunnelRefresh && !proxy}
 	emit("ready", nil)
 	why := "eof"
 loop:

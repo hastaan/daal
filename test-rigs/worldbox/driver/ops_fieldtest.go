@@ -273,12 +273,16 @@ func (w *ftWorld) personFile(label, base string) (string, bool) {
 }
 
 // phone starts a test phone holding pack, seeing the mirrors and Google
-// with no tunnel (its own /etc/hosts, the lab CA).
+// with no tunnel (its own /etc/hosts, the lab CA). It turns tunnelled
+// refresh on after every connect, as the Android service does: without
+// it the engine has no tunnel dialer and a connected phone's uploads
+// stop at tunnel_required (§5.2 rule 3), which no family phone does.
 func (w *ftWorld) phone(a *autoOp, label, pack string) *autoPhone {
 	saved := w.rc.Pack
 	w.rc.Pack = pack
 	defer func() { w.rc.Pack = saved }()
-	return a.start("ft-"+label, ClientOpts{LivenessS: c0Liveness, RecheckS: c0Recheck, Hosts: w.hosts, CAFile: w.rc.P.CA(), EngineLog: true})
+	return a.start("ft-"+label, ClientOpts{LivenessS: c0Liveness, RecheckS: c0Recheck, Hosts: w.hosts, CAFile: w.rc.P.CA(), EngineLog: true,
+		TunnelRefresh: true})
 }
 
 // ftStatus is engine_fieldtest_status and the diagnostics beside it.
@@ -876,8 +880,12 @@ func opReportDropGuard(rc *RunCtx) {
 		w.add("strict-control.mode", Pass, Fail, fmt.Sprint(ev), nil, t0)
 		return
 	}
-	// The network callback says "validated": the uploader wakes 30 s
-	// later (§5.1), as it would after a phone's network comes back.
+	// The phone's network comes back: not validated, then validated. The
+	// engine's facts turn validated, and the uploader wakes 30 s later
+	// (§5.1). (The same "validated" again is no change and wakes
+	// nothing: the strict phase above already said it, so the facts
+	// must go through "not validated" first, as a real network does.)
+	_ = p.ask("strict-control", "net wifi - 0 0", "net", 20*time.Second, t0)
 	_ = p.ftEvent("strict-control", ftNetValidated, t0)
 	_ = p.ask("strict-control", "net wifi - 1 0", "net", 20*time.Second, t0)
 	s2, sent = p.ftWaitSent("strict-control", s.sent, t0)

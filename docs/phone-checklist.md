@@ -1729,8 +1729,8 @@ walk; on the Samsung, the Reports inbox connected and the Sony's person
 marked "Test phone" (a new file made after that, opened on the Sony).
 
 The lab runs the same paths against its own Google (`./e2e.sh full`,
-world `report-drop`); these rows are what only a real phone and the real
-Google can show.
+worlds `report-drop` and `report-drop-guard`); these rows are what only
+a real phone and the real Google can show.
 
 | # | do | pass | seen |
 |---|---|---|---|
