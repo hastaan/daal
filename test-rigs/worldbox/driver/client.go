@@ -70,6 +70,12 @@ type ClientOpts struct {
 	// engine draws one). The listen address is in the `proxy` event.
 	Proxy     bool
 	ProxyPort int
+	// TunnelRefresh: with Auto, the phone does what DaalVpnService does
+	// around every connect: engine_set_tunnel_refresh(true) once a route
+	// is up, (false) before it is cleared (labclient --tunnel-refresh).
+	// Off by default: the worlds written before it assert what the
+	// engine does when the host never turns it on.
+	TunnelRefresh bool
 	// Env: extra environment for the engine's process (the desktop's
 	// system proxy settings, say).
 	Env []string
@@ -137,6 +143,9 @@ func StartClient(p Paths, label string, o ClientOpts) (*Client, error) {
 	}
 	if o.Auto {
 		args = append(args, "--auto")
+	}
+	if o.TunnelRefresh {
+		args = append(args, "--tunnel-refresh")
 	}
 	if o.LivenessS > 0 {
 		args = append(args, "--liveness-s", strconv.Itoa(o.LivenessS))

@@ -783,7 +783,11 @@ recovery paths):
   it changed; while the engine is busy (a pass or a liveness check in
   flight, the recovery window open, a recovery walk looking) the
   periodic flushes skip their tick and the report a pass or a route
-  check fired waits (retried every 15 s, made anyway after 5 min).
+  check fired waits (retried every 15 s, made anyway after 5 min). One
+  exception: the recovery slot (§5.2) makes the waiting report at once,
+  before it looks for a due part — the open window is what keeps the
+  report waiting, and the slot is the one moment the outage's own
+  report may leave while the route is failed-but-running.
 - (Repair 1, EV-5.) A liveness check of the connected route cancels a
   tunnel upload in flight (without waiting), the tunnel dialer refuses
   while a check or a pass runs, and `Env.Route()` answers `check` while
@@ -854,6 +858,20 @@ while a route is up) and of Kotlin. It wakes:
 - on its backoff timer (§5.4);
 - every 5 minutes (re-evaluates §1.5 and the `daily` trigger).
 
+Every kick is honoured: the uploader wakes at the earliest pending kick
+and again at the latest one, so a kick is never dropped for an earlier
+one. A wake that meets a quiet rule of §5.2 that lasts a short while
+(`pass`, `settle`, `net_test`, `check`, `recovery`) asks again 30 s
+later while a part is due (nothing kicks when a liveness check or a
+network test that queued nothing ends); each such retry in a row waits
+twice as long (30 s, 1, 2, 4 min) and none is asked at 5 minutes or
+more, so a quiet that lasts (a long pass in a blackout) costs four
+extra wakes, then only the 5-minute tick. (Fixed 2026-12-18: the first
+build kept only the earliest kick. Test mode's own kick 30 s after it
+turned on swallowed the kicks of the pass that ended a moment later and
+of the reports it queued; that one wake met the pass's `settle` and the
+next came at the 5-minute tick, so every first upload was ~5 min late.)
+
 It runs while the process lives (the VPN service keeps the process alive
 while Daal holds the TUN, including failed-but-running). A killed app
 sends nothing until its next start.
@@ -904,7 +922,10 @@ instance is still stopped), only when ALL hold:
   `StandbyKeyAccepted`): with a new pack the route must be re-checked at
   once, and the slot must not delay that;
 - the ticket was not cancelled; test mode is ON; not lifeline-strict;
-  the outbox holds a due part; the §5.3 limits allow it;
+  the outbox holds a due part — after the report that waits for the
+  engine to stop being busy (§3.10, the outage's `pass_failed`) is made,
+  on the recorder goroutine, within the slot's 30 s; the §5.3 limits
+  allow it;
 - budget `2 − GoogleConns` ≥ 1, where `GoogleConns` is the walk's own
   count of connections to Google's front (mirrors and ladder), exposed
   by L2 as `RelayPackResult.GoogleConns int json:"-"` (not in any ABI
@@ -2136,10 +2157,17 @@ for both sentinel directions; `go test` in the worldbox driver for the
 fake drop rules; `bash -n` on edited scripts. (`./daal test` and the e2e
 run are the Integrate phase's.)
 
-As built (L9): the rig's ops run in one world of `./e2e.sh full`,
-`report-drop` (`--ops report-drop,report-drop-blackout,report-drop-guard
-clean vless-reality`); the ops apply their censor rules themselves, so no
-scenario file was added. The lab client's host half is
+As built (L9): the rig's ops run in two worlds of `./e2e.sh full`,
+`report-drop` (`--ops report-drop,report-drop-blackout clean
+vless-reality`) and `report-drop-guard` (`--ops report-drop-guard clean
+vless-reality`; split off 2026-12-18: in one world the three ops ran
+into the world's 15-minute budget); the ops apply their censor rules
+themselves, so no scenario file was added. The test phone does what
+DaalVpnService does around every connect (`engine_set_tunnel_refresh`,
+`labclient --tunnel-refresh`), and the lab internet's resolver answers
+Google's names with the Google stand-in once it is up (`inet-names`),
+so an upload through the tunnel reaches the inbox as it does from a
+real relay. The lab client's host half is
 `labclient/fieldtest.go` (`ft-status`, `ft-report`, `ft-event`, plus
 `ft-mode`, the person's mode setting, for the lifeline-strict guard),
 answered beside `auto` as Android's other threads are. The fake inbox's

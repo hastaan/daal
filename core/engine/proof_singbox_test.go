@@ -420,3 +420,38 @@ func TestDialBounded_ADialThatIgnoresItsContextEndsAtTheDeadline(t *testing.T) {
 		t.Fatalf("proveOnce = %+v, %v; want a timeout outside the carry phase", obs, err)
 	}
 }
+
+// An attempt that failed once its own deadline had passed is a timeout,
+// whichever error won the race at that moment (a multiplexed stream
+// closed under the handshake says "context canceled"; the close on the
+// deadline says "use of closed network connection"). An answer from the
+// far side (refused, reset) is kept, and a caller's cancel is not a
+// timeout.
+func TestRanOut_AnAttemptPastItsDeadlineIsATimeout(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	cancelled, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	for _, c := range []struct {
+		name    string
+		ctx     context.Context
+		err     error
+		timeout bool
+	}{
+		{"stream cancelled at the deadline", expired, context.Canceled, true},
+		{"closed by the deadline's close", expired, net.ErrClosed, true},
+		{"reset at the deadline", expired, errors.New("read: connection reset by peer"), false},
+		{"refused", expired, errors.New("dial tcp: connection refused"), false},
+		{"the caller cancelled", cancelled, context.Canceled, false},
+		{"closed before the deadline", context.Background(), net.ErrClosed, false},
+	} {
+		o := diagnostics.Observe(c.err, diagnostics.PhaseCarry, false, true)
+		ranOut(c.ctx, &o)
+		if o.Timeout != c.timeout {
+			t.Errorf("%s: timeout=%v, want %v (%+v)", c.name, o.Timeout, c.timeout, o)
+		}
+		if o.Timeout && o.Closed {
+			t.Errorf("%s: both timed out and closed", c.name)
+		}
+	}
+}

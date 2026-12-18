@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -416,6 +417,7 @@ func proveOnce(ctx context.Context, ob N.Dialer, kind outboundKind, host string,
 	raw, err := dialBounded(ctx, ob, M.ParseSocksaddrHostPort(host, port))
 	if err != nil {
 		obs := diagnostics.Observe(err, diagnostics.PhaseHandshake, kind.UDP, kind.TLS)
+		ranOut(ctx, &obs)
 		obs.DialMs = int(time.Since(dialStart) / time.Millisecond)
 		return obs, false, err
 	}
@@ -448,6 +450,7 @@ func proveOnce(ctx context.Context, ob N.Dialer, kind outboundKind, host string,
 		// their connect error here instead, and Observe moves those
 		// back to the reach phase.
 		obs := diagnostics.Observe(err, diagnostics.PhaseCarry, kind.UDP, kind.TLS)
+		ranOut(ctx, &obs)
 		// Slow, not silent: something came back from the far side
 		// before the time ran out, or the relay needed a second or more
 		// to answer a connection it did answer (a dial served from a
@@ -462,6 +465,22 @@ func proveOnce(ctx context.Context, ob N.Dialer, kind outboundKind, host string,
 	// client does (close_notify) rather than vanish mid-connection.
 	_ = tc.Close()
 	return diagnostics.Observation{}, relayAnswered, nil
+}
+
+// ranOut: an attempt that failed once its own deadline had passed failed
+// BY that deadline, whatever error came back first. Which one does is a
+// race: the deadline on the connection, the close context.AfterFunc
+// makes, and Go's TLS handshake, which answers ctx.Err() only when its
+// own watcher of the context wins, all fire at that moment — and a
+// multiplexed stream closed under the handshake answers "context
+// canceled". Read as it came, the same silent far end was a carry-phase
+// timeout one time and an unclassified failure (or "closed") the next.
+// A refusal or a reset is an answer from the far side and is kept.
+func ranOut(ctx context.Context, o *diagnostics.Observation) {
+	if o.Timeout || o.Refused || o.Reset || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+	o.Timeout, o.Closed = true, false
 }
 
 // timeoutPhaseIsUnknown reports whether a failed attempt is a timeout

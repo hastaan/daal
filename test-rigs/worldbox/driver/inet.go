@@ -25,7 +25,8 @@ import (
 // `wb inet` is the rest of the internet that a relay needs to exist:
 //
 //   - a DNS resolver (DNSIP:53/udp). Every name resolves to CoverIP except
-//     the two the lab hosts itself. A REALITY relay resolves its cover
+//     the ones the lab hosts itself (and, once a world brings the Google
+//     stand-in up, Google's names: InetNamesFile). A REALITY relay resolves its cover
 //     host before it can answer ANY handshake, so without this the relay
 //     is dead in a way a real one never is.
 //   - "every HTTPS site" (CoverIP:443): a TLS 1.3 server that presents a
@@ -45,7 +46,7 @@ func cmdInet(args []string) int {
 	if err != nil {
 		log.Fatalf("inet: %v", err)
 	}
-	go serveDNS()
+	go serveDNS(*run)
 
 	var mu sync.Mutex
 	cache := map[string]*tls.Certificate{}
@@ -126,10 +127,42 @@ func mintLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, name string) (*tls.
 	return &tls.Certificate{Certificate: [][]byte{der, ca.Raw}, PrivateKey: key}, nil
 }
 
+// InetNamesFile (in the run directory, hosts-file lines) holds names
+// the lab's internet resolves to a stand-in that is up in THIS world:
+// BringUpGoogle adds Google's names, so a relay's egress that looks up
+// www.google.com (an upload or a fetch through the tunnel) reaches the
+// Google stand-in, as a real relay reaches Google — not the generic
+// cover server. Read on every query: a stand-in started after the
+// resolver is seen at once.
+const InetNamesFile = "inet-names"
+
+// inetNames reads InetNamesFile: name. → address.
+func inetNames(run string) map[string]string {
+	out := map[string]string{}
+	if run == "" {
+		return out
+	}
+	body, err := os.ReadFile(filepath.Join(run, InetNamesFile))
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(string(body), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || net.ParseIP(f[0]).To4() == nil {
+			continue
+		}
+		for _, n := range f[1:] {
+			out[strings.ToLower(strings.TrimSuffix(n, "."))+"."] = f[0]
+		}
+	}
+	return out
+}
+
 // serveDNS answers A queries: the lab's own three names get their lab
-// addresses, everything else is "some website" at CoverIP. AAAA and
-// every other type get an empty NOERROR answer (this world is IPv4-only).
-func serveDNS() {
+// addresses, the names of InetNamesFile theirs, everything else is "some
+// website" at CoverIP. AAAA and every other type get an empty NOERROR
+// answer (this world is IPv4-only).
+func serveDNS(run string) {
 	pc, err := net.ListenPacket("udp", net.JoinHostPort(DNSIP, "53"))
 	if err != nil {
 		log.Fatalf("inet: dns: %v", err)
@@ -174,6 +207,9 @@ func serveDNS() {
 		binary.BigEndian.PutUint16(resp[10:12], 0)
 		if qtype == 1 {
 			ip := CoverIP
+			if v, ok := inetNames(run)[name]; ok {
+				ip = v
+			}
 			if v, ok := special[name]; ok {
 				ip = v
 			}

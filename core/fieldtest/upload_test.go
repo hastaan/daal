@@ -948,3 +948,172 @@ func TestUpload_QuiesceAfterDecision(t *testing.T) {
 		t.Fatal("a part went after a Quiesce")
 	}
 }
+
+// uplQuietEnv answers why until a moment, then the route.
+type uplQuietEnv struct {
+	route Route
+	mu    sync.Mutex
+	why   string
+	until time.Time
+	words []string // every answer, "" for the route
+}
+
+func (e *uplQuietEnv) Route() (Route, string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if time.Now().Before(e.until) {
+		e.words = append(e.words, e.why)
+		return Route{}, e.why
+	}
+	e.words = append(e.words, "")
+	return e.route, ""
+}
+
+func (e *uplQuietEnv) Facts() (string, *bool) {
+	v := true
+	return "wifi", &v
+}
+
+func (e *uplQuietEnv) answers() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.words...)
+}
+
+func (h *uplHarness) waitPosts(t *testing.T, n int, within time.Duration) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for h.tp.postCount() < n {
+		if time.Since(start) > within {
+			t.Fatalf("no POST within %s (posts %d, records %+v)", within, h.tp.postCount(), h.records())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return time.Since(start)
+}
+
+// The field order of the nightly red (report-drop, 2026-12-13 on): test
+// mode turns on and kicks for 30 s on; a pass ends a moment later and
+// kicks for 30 s on from then; reports are queued and kick again. The
+// first wake meets the pass's quiet (`settle`). The later kicks must
+// still bring a wake — they were dropped for the earlier one, and the
+// next wake came at the 5-minute tick. Scaled down; the tick and the
+// quiet retry out of reach.
+func TestUpload_LaterKickIsNotDropped(t *testing.T) {
+	h := newUplHarness(t)
+	env := &uplQuietEnv{route: h.env.route, why: "settle"}
+	h.u.env = env
+	h.u.now = time.Now
+	h.u.quietRetry = time.Hour
+	h.q.add(uplRID(1), "restart", 100)
+	t0 := time.Now()
+	env.mu.Lock()
+	env.until = t0.Add(400 * time.Millisecond) // the pass's quiet
+	env.mu.Unlock()
+	h.u.Start()
+	defer h.u.Stop()
+	h.u.Kick(100 * time.Millisecond) // test mode on: wakes inside the quiet
+	time.Sleep(20 * time.Millisecond)
+	h.u.Kick(400 * time.Millisecond) // the pass's end: wakes after the quiet
+	h.u.Kick(410 * time.Millisecond) // a report queued
+	h.waitPosts(t, 1, 3*time.Second)
+	if took := time.Since(t0); took < 400*time.Millisecond {
+		t.Fatalf("an attempt in the quiet, after %s", took)
+	}
+	if w := env.answers(); len(w) < 2 || w[0] != "settle" || w[len(w)-1] != "" {
+		t.Fatalf("Env answers %v: want settle first, then the route", w)
+	}
+	if a := h.last(t); a.Path != "direct" || a.Answer != AnswerOK {
+		t.Fatalf("record %+v", a)
+	}
+}
+
+// A wake that meets a short quiet (a liveness check, a network test that
+// queued nothing: nothing kicks when it ends) asks again after
+// UploadQuietRetry while something is due — not at the 5-minute tick.
+func TestUpload_QuietSkipAsksAgain(t *testing.T) {
+	for word := range quietWords {
+		t.Run(word, func(t *testing.T) {
+			h := newUplHarness(t)
+			env := &uplQuietEnv{route: h.env.route, why: word, until: time.Now().Add(500 * time.Millisecond)}
+			h.u.env = env
+			h.u.now = time.Now
+			h.u.quietRetry = 600 * time.Millisecond
+			h.q.add(uplRID(1), "pass_failed", 100)
+			h.u.Start()
+			defer h.u.Stop()
+			h.u.Kick(0)
+			h.waitPosts(t, 1, 3*time.Second)
+			if w := env.answers(); len(w) != 2 || w[0] != word || w[1] != "" {
+				t.Fatalf("Env answers %v", w)
+			}
+		})
+	}
+}
+
+// Not after a word that only an event ends (tunnel_required: the pass
+// that heals the route kicks; lifeline_strict: the person), and not when
+// nothing is due.
+func TestUpload_NoQuietRetryWhenNotQuietOrNothingDue(t *testing.T) {
+	for _, c := range []struct {
+		why string
+		due bool
+	}{{"tunnel_required", true}, {"lifeline_strict", true}, {"no_network", true}, {"check", false}} {
+		t.Run(fmt.Sprintf("%s/due=%v", c.why, c.due), func(t *testing.T) {
+			h := newUplHarness(t)
+			env := &uplQuietEnv{route: h.env.route, why: c.why, until: time.Now().Add(time.Hour)}
+			h.u.env = env
+			h.u.now = time.Now
+			h.u.quietRetry = 20 * time.Millisecond
+			if c.due {
+				h.q.add(uplRID(1), "pass_failed", 100)
+			}
+			h.u.Start()
+			defer h.u.Stop()
+			h.u.Kick(0)
+			end := time.Now().Add(2 * time.Second)
+			for len(env.answers()) < 1 {
+				if time.Now().After(end) {
+					t.Fatal("the kick did not wake the uploader")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if w := env.answers(); len(w) != 1 {
+				t.Fatalf("Env asked %d times (%v): a retry without a quiet word or anything due", len(w), w)
+			}
+		})
+	}
+}
+
+// A quiet that lasts (a long pass in a blackout, a network test that
+// never ends) is asked about again 30 s, 1, 2 and 4 min after — each
+// retry in a row twice as long — and then only at the tick: never a
+// wake every 30 s for as long as it lasts. Scaled down: 20 ms doubling,
+// capped at 200 ms (20, 40, 80, 160: four retries).
+func TestUpload_QuietRetryBacksOffAndStops(t *testing.T) {
+	h := newUplHarness(t)
+	env := &uplQuietEnv{route: h.env.route, why: "pass", until: time.Now().Add(time.Hour)}
+	h.u.env = env
+	h.u.now = time.Now
+	h.u.quietRetry = 20 * time.Millisecond
+	h.u.quietCap = 200 * time.Millisecond
+	h.q.add(uplRID(1), "pass_failed", 100)
+	h.u.Start()
+	defer h.u.Stop()
+	h.u.Kick(0)
+	time.Sleep(1200 * time.Millisecond)
+	if w := env.answers(); len(w) != 5 {
+		t.Fatalf("Env asked %d times (%v): want the kick's wake and four retries", len(w), w)
+	}
+	// The streak ends when the quiet does: a later quiet gets its 30 s
+	// retry again.
+	env.mu.Lock()
+	env.until = time.Now()
+	env.mu.Unlock()
+	h.u.Kick(0)
+	h.waitPosts(t, 1, 3*time.Second)
+	if h.u.quietStreak != 0 {
+		t.Fatalf("streak %d after a wake that found the route", h.u.quietStreak)
+	}
+}

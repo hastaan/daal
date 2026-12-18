@@ -102,6 +102,7 @@ func main() {
 	classify := flag.Bool("classify", false, "read error texts on stdin, one per line; print the product classifier's category for each (core/diagnostics.Classify) and exit")
 	proxyMode := flag.Bool("proxy", false, "with --auto: the DESKTOP's way in, not the phone's (specs/desktop-proxy-mode-v1.md). engine_set_proxy_mode turns proxy mode on before the first command and the engine serves a loopback HTTP/SOCKS proxy in place of the TUN: no TUN is built, no protect callback is registered (a desktop has no VpnService), and nothing on this host is routed into the engine. The listen address is in the `proxy` event; `proxy on|off [port]` changes it later")
 	proxyPort := flag.Int("proxy-port", 0, "with --proxy: the port the person chose (0: the engine draws one)")
+	tunnelRefresh := flag.Bool("tunnel-refresh", false, "with --auto: what DaalVpnService does around every connect — engine_set_tunnel_refresh(true) once a route is up (the engine's own fetches and test mode's uploads then ride the tunnel), (false) before the route is cleared. Off: the engine's fetches stay fail-closed while connected (refresh.ErrTunnelRequired), as on a host that never turns it on")
 	features := flag.Bool("features", false, "print the build-tag-gated host calls this binary has (standby_key.go) and exit")
 	flag.Parse()
 	if *features {
@@ -218,7 +219,7 @@ func main() {
 		} else if _, err := abi.RegisterProtectCallback(uintptr(C.wb_protect_ptr())); err != nil {
 			fatal("protect", err)
 		}
-		autoLoop(ftFilter(stdin), *stateDir, *tunName, *proxyMode, func() int { return int(C.wb_protect_count()) })
+		autoLoop(ftFilter(stdin), *stateDir, *tunName, *proxyMode, *tunnelRefresh, func() int { return int(C.wb_protect_count()) })
 		return
 	}
 

@@ -815,16 +815,64 @@ func (s *Session) Quiesce() {
 }
 
 // RecoverySlot is the recovery-window upload (§5.2): one RunOnce on
-// path `recovery` with the given dialer and budget, under ctx. It
-// returns a skipped Attempt (unrecorded) when none was made.
+// path `recovery` with the given dialer and budget, under ctx. First it
+// makes the report that waits for the engine to stop being busy
+// (MakeWaiting): the open window is what kept it waiting, and the slot
+// is the only moment it may leave while the route is failed-but-running.
+// It returns a skipped Attempt (unrecorded) when none was made.
 func (s *Session) RecoverySlot(ctx context.Context, d bootstrap.Dialer, conns int) Attempt {
 	if s.up == nil || s.dead.Load() {
 		return Attempt{Path: "skipped", Why: "stopped"}
 	}
+	s.MakeWaiting(ctx)
 	if !s.HasDue() {
 		return Attempt{Path: "skipped", Why: "nothing_due"}
 	}
 	return s.up.RunOnce(ctx, Route{Dialer: d, Path: "recovery", Conns: conns})
+}
+
+// MakeWaiting makes, now, the report a pass or a route check fired while
+// the engine was busy (§3.10), and returns once it is queued (or ctx
+// ends). It runs on the recorder goroutine, as every report is made; a
+// pass handed over a moment ago is taken first, so the report it fires
+// is the one made. The recovery slot calls it (§5.2): the recovery
+// window counts as busy, so without it the outage's own pass_failed
+// report would wait for the window to close and the slot would find
+// nothing due — the slot is the deliberate exception to the busy rule.
+func (s *Session) MakeWaiting(ctx context.Context) {
+	if s.dead.Load() {
+		return
+	}
+	done := make(chan struct{})
+	f := func() {
+		defer close(done)
+		for drained := false; !drained; {
+			select {
+			case p := <-s.passCh:
+				s.handlePass(p)
+			default:
+				drained = true
+			}
+		}
+		s.mu.Lock()
+		trigger := s.deferred
+		s.deferred = ""
+		s.mu.Unlock()
+		if trigger != "" {
+			s.makeReport(trigger, nil)
+		}
+	}
+	select {
+	case s.evCh <- f:
+	default:
+		s.lost.Add(1)
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-s.done:
+	}
 }
 
 // HasDue: a part waits in the outbox.
