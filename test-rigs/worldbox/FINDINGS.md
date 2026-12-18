@@ -126,7 +126,7 @@ here fails without its fix. None has a `known-findings.json` entry.
 | REV-8 | low (fingerprint) | The bare TCP reach check ran on every timed-out attempt, not only when the timeout hides its phase: one payload-less connect-and-close to the relay's port per failed proof, every 30 s on a failed route | **fixed** in `core/engine/proof_singbox.go` (`timeoutPhaseIsUnknown` gates it) | counting hop in front of an in-process relay: "2 of 4 connections to the relay's port carried nothing" | unit `TestProveSubject_CarryTimeoutMakesNoBareConnectToTheRelay` (`-tags singbox`) |
 | REV-9 | low (security, defence in depth; on the relay) | Request binding ignored the query string (`/users/list?name=…` rode a token for `/users/list`; `POST /users/revoke?name=r2` changed the config), and three token field checks were held by no test | **fixed** in `cmd/daal-relay-mgmt/main.go` (`requireAuth`): any query string, even a bare `?`, is 400 before the token is read. Released as relay-v1.5.1 (2026-11-19) | the requests above: 200 | unit `TestQueryStringIsRefused`, `TestTokenFieldChecksHold` (each check proven by mutation in a scratch copy) |
 
-### Open — need a decision, a release or a dependency fix (7 rows; open: CEN-4, AUTO-1)
+### Open — need a decision, a release or a dependency fix (9 rows; open: CEN-4, AUTO-1)
 
 | id | severity | one line | status | reproduce | pinned by |
 |---|---|---|---|---|---|
@@ -138,6 +138,7 @@ here fails without its fix. None has a `known-findings.json` entry.
 | SW-3 | low | Every connect that had the TUN leaves one open file behind for the life of the process: the stop eventfd of gVisor's fd endpoint (`pkg/tcpip/link/stopfd`), which nothing closes when the instance is closed. One per connect, per switch, per move the engine makes by itself | **fixed 2026-12-11** (vendored sing-tun; the rig confirms: `./e2e.sh full --only auto-deep,clean.auto` reported it stale, the check green) — third_party/sing-tun closes the stop eventfds when its gVisor stack closes (DAAL-PATCH.md change 2; `core/engine/singtun_stopfd_test.go` counts descriptors across 20 cycles); the known-findings entry is gone | `./e2e.sh full --only auto-deep` → `leak-stopped.cycle.a_connect_and_a_disconnect_leave_nothing expect=pass got=fail` (`[eventfd]` 5 → 6 across one connect by hand and disconnect) | known-findings.json `SW-3` (1 check, full) |
 | LAD-F1 | **high** (user-visible; the reason the notes exist) | For a relay with NO update mirror, the person's update button answers `unknown_pack` and never walks the ladder, and the engine's own walk after a lost route skips the pack too (phone `lost`: not connected again): both list packs through `Targets()`, which drops every pack without a freshness endpoint. Only the check of the backup routes (the drill) reaches the ladder for such a relay, and it applies the note | **fixed 2026-12-05** (engine, wave 1 review T-1) — `core/abi/relaypack_recover.go` `recoverPacksLocked` lists packs through `RecoverTargets()`, which keeps a pack with no mirror when it holds what the ladder needs; the button and the failure walk now reach `refresh()`'s `ladderOnly` path | `./run.sh --mgmt=tree --ops ladder clean vless-reality` → before the fix `ladder-button.press.applied expect=pass got=fail` (`outcome=unknown_pack`); the failure-walk half was read, not shown, before the fix | world `ladder` (addons and full): `ladder-button.press.applied`, `ladder-button.press.stops_at_first_note`, `ladder-scope.while-connected.button_applies_nothing` and `ladder-lost.recovered.found_the_note_by_itself` all green (2026-12-05, `e2e.sh addons --only ladder,ladder-dns`) |
 | FT-RD1 | **high** (field test) | Test mode's reports: the first upload after an app start or an import waited for the 5-minute tick (the uploader kept only the earliest kick, and that wake met the pass's 30 s of quiet), and a failed-but-running outage's `pass_failed` report could never leave in the recovery window's slot (the window counts as busy, so the report waited for it to close and the slot found nothing due). Three rig gaps hid or added to it: no tunnelled refresh on the test phone, the lab DNS sending `www.google.com` to the cover server, one world too long for its 15 minutes | **fixed 2026-12-18** — `core/fieldtest/upload.go` (the latest kick kept too; a short quiet asked again in 30 s, backing off) and `session.go` `MakeWaiting` (the slot makes the waiting report first); rig: `labclient --tunnel-refresh`, `inet-names`, `report-drop-guard` a world of its own | `./e2e.sh full --only report-drop` at `106ac282` → 17 unexpected reds, e.g. `ft-connected.delivered.uploaded_while_connected` (`sent=0 queued=2 last_try="skipped"`), `ft-slot.slot.delivered_in_the_recovery_window` | unit `TestUpload_LaterKickIsNotDropped`, `TestUpload_QuietSkipAsksAgain`, `TestRecoverySlot_MakesTheReportThatWaits` (core/fieldtest), `TestFieldTest_RecoverySlotCarriesTheOutagesReport` (core/abi); worlds `report-drop` and `report-drop-guard` (full) |
+| SHUT-1 | medium (a crash; rare) | A store call that came after engine_shutdown had closed the store crashed the process: `routestore.Store.Close` set its database handle to nil, so a late call dereferenced it (and, under -race, raced the key Close zeroes). Shutdown gives a relay-recovery walk it cancelled only 3 s (`recoverShutdownWait`); a walk whose dial does not see its cancel by then writes its audit and freshness stamps afterwards, on a goroutine nothing recovers. On a phone: "Daal has stopped" at service stop or quit after an outage walk; a panic wipe is finished at the next start by its marker. Found from the nightly race job (2026-12-16, `TestC0_ScheduledPollOverADeadTunnelDoesNotEscalate`: its test proof hook read the store across Close) | **fixed 2026-12-18** — `core/routestore/store.go`, `secrets.go`: the handle is set once and never reassigned (database/sql refuses new queries after its Close), a closed flag answers `ErrClosed`, the key is read and zeroed under a lock; Close and PanicWipe are safe beside calls in flight | `cd core && go test -race -run TestC0_AWalkThatOutlivesShutdownCannotCrashIt ./abi` at `137b208c` → `panic: runtime error: invalid memory address or nil pointer dereference` in `(*Store).AppendRefreshAudit` from `runRecoverWalk` | unit `TestCloseWhileInUseGivesErrorsNotACrash` (core/routestore), `TestC0_AWalkThatOutlivesShutdownCannotCrashIt` (core/abi), both in the PR gate |
 
 ### Observations (no verdict; recorded so the day they change is visible)
 
@@ -3401,4 +3402,63 @@ report-drop-blackout) and `report-drop-guard` green.
 
 ```
 ./e2e.sh full --only report-drop,report-drop-guard
+```
+
+## SHUT-1 — a store call after engine_shutdown crashed the process (fixed 2026-12-18)
+
+**What.** The nightly race job of 2026-12-16 failed with a DATA RACE in
+`core/abi` `TestC0_ScheduledPollOverADeadTunnelDoesNotEscalate`: the
+test's cleanup ran `Shutdown`, whose `store.Close()` zeroed the secrets
+key, while the liveness loop's proof (the c0 rig's test hook) was still
+reading a route's profile with `GetSecret`. About 1 run in 40 on the
+laptop (one process per run). Shutdown does not wait for the liveness
+loop or the survey; it cancels them. The engine's own code on those
+goroutines reads the store only under `Core.mu` and after checking
+`shuttingDown`, so it was never the reader here. But the race showed
+what any late reader meets: `Close` set the database handle to nil, so
+a store call that came after it dereferenced nil. Almost every Store
+method does not check for that.
+
+**Why it is a product bug.** One engine goroutine does write the store
+after Shutdown can close it. Shutdown cancels a relay-recovery walk and
+waits for it only `recoverShutdownWait` (3 s), then closes the store.
+The walk's refresher writes its freshness and audit stamps through the
+store without `Core.mu`. So a walk whose dial does not end on its
+cancel within 3 s (a lookup or handshake that does not watch its
+context) panics in `AppendRefreshAudit`. Nothing recovers a panic on
+that goroutine, so the whole process dies: at the VPN service's stop,
+at quit, or between Shutdown and the removal in a panic wipe (the wipe
+marker finishes that at the next start). Host calls that took the Core a
+moment before Shutdown were already covered by `exportGuard`
+(PANIC-WIPE-CRASH). This goroutine was not.
+
+**Fix.** `core/routestore`: `db` is set in `Open` and never reassigned.
+database/sql's own `Close` is safe beside queries in flight and refuses
+new ones. A `closed` flag makes `GetSecret`, `PutSecret` and
+`ListSecretKeys` answer `ErrClosed`. The key is read (`identity`) and
+zeroed (`zeroKey`) under `keyMu`, so it is still zeroed at Close and
+never half-read. A late call now gets an error, never a crash and never a
+wrong secret. Shutdown still does not wait without bound for the walk.
+
+**Pinned by.** `core/routestore` `TestCloseWhileInUseGivesErrorsNotACrash`:
+six goroutines on the store across Close and across PanicWipe. Without
+the fix: a race report and a nil-pointer panic. `core/abi`
+`TestC0_AWalkThatOutlivesShutdownCannotCrashIt`: a walk whose fetch
+ignores its cancel outlives Shutdown's 3 s, then writes. Without the
+fix: the panic above. The c0 test that went red: 1 of 40 runs before,
+0 of 60 after, test unchanged. All of these are in the PR gate.
+
+The other race-job red of that week (2026-12-15,
+`TestSurvey_SkipsRoutesWithAFreshResult`) was the test, not the engine.
+The move to the best route ran on milliseconds of wall-clock noise in
+the rig, and the tunnel left r1. The test (and
+`TestSurvey_MeteredOncePerRoutePerDay`) now marks that move as had for
+the connect (`noBestMove`).
+
+**Reproduce.**
+
+```
+cd core && go test -race -c -o abi.race.test ./abi && cd abi && \
+  for i in $(seq 40); do ../abi.race.test -test.run 'TestC0_ScheduledPollOverADeadTunnelDoesNotEscalate$' -test.count=1; done
+cd core && go test -race -run 'TestCloseWhileInUse' ./routestore
 ```

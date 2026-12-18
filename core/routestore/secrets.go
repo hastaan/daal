@@ -2,7 +2,6 @@ package routestore
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,10 +12,10 @@ import (
 // PutSecret stores plaintext under key, encrypted with the store's age
 // identity. The plaintext is overwritten in memory once encryption returns.
 func (s *Store) PutSecret(key string, plaintext []byte) error {
-	if s.db == nil {
-		return errors.New("routestore: closed")
+	if s.closed.Load() {
+		return ErrClosed
 	}
-	id, err := identityFromKey(s.key)
+	id, err := s.identity()
 	if err != nil {
 		return err
 	}
@@ -40,15 +39,15 @@ ON CONFLICT(k) DO UPDATE SET v = excluded.v`, key, buf.Bytes())
 
 // GetSecret returns the decrypted bytes under key, or error.
 func (s *Store) GetSecret(key string) ([]byte, error) {
-	if s.db == nil {
-		return nil, errors.New("routestore: closed")
+	if s.closed.Load() {
+		return nil, ErrClosed
 	}
 	row := s.db.QueryRow(`SELECT v FROM secrets_kv WHERE k = ?`, key)
 	var ct []byte
 	if err := row.Scan(&ct); err != nil {
 		return nil, err
 	}
-	id, err := identityFromKey(s.key)
+	id, err := s.identity()
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +69,8 @@ func (s *Store) DeleteSecret(key string) error {
 // (Phase 2C) to enumerate the namespace it owns. The KEYS are
 // returned, not the (encrypted) values; nothing is decrypted.
 func (s *Store) ListSecretKeys(prefix string) ([]string, error) {
-	if s.db == nil {
-		return nil, errors.New("routestore: closed")
+	if s.closed.Load() {
+		return nil, ErrClosed
 	}
 	rows, err := s.db.Query(
 		`SELECT k FROM secrets_kv WHERE k LIKE ? ORDER BY k ASC`,
@@ -116,9 +115,17 @@ func loadOrCreateKey(path string) ([]byte, error) {
 	return body, nil
 }
 
+// identity parses the store's age identity from the key. The identity
+// holds its own copy: the key may be zeroed once this returns.
+func (s *Store) identity() (*age.X25519Identity, error) {
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	return identityFromKey(s.key)
+}
+
 func identityFromKey(b []byte) (*age.X25519Identity, error) {
 	if len(b) == 0 {
-		return nil, errors.New("routestore: closed")
+		return nil, ErrClosed
 	}
 	return age.ParseX25519Identity(string(bytes.TrimSpace(b)))
 }

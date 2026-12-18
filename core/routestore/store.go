@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,14 +21,30 @@ import (
 // Store is a thread-safe wrapper around a sqlite database plus an
 // age-encrypted secret key/value table. All on-disk timestamps are
 // hour-bucketed by HourBucket().
+//
+// Close and PanicWipe are safe to call while other goroutines are still
+// using the store (the engine's shutdown does not wait for every one of
+// them): a call that starts after Close fails with an error (ErrClosed,
+// or database/sql's "database is closed"), and none of them can crash
+// or read a half-zeroed key. So db is set once, in Open, and never
+// changed; closed says the store is closed; key is read and zeroed only
+// under keyMu.
 type Store struct {
-	db      *sql.DB
+	db      *sql.DB // set in Open, never reassigned (see Close)
 	dbPath  string
 	keyPath string
-	key     []byte // age X25519 identity bytes; zeroed on Close.
+
+	closed atomic.Bool
+	keyMu  sync.RWMutex
+	key    []byte // age X25519 identity bytes; zeroed on Close. Guarded by keyMu.
 
 	explainWrites atomic.Int64 // see DiagnosticsExplainWrites
 }
+
+// ErrClosed is returned by the calls that check for it once the store
+// has been closed (Close, PanicWipe). Other calls fail with
+// database/sql's own "sql: database is closed".
+var ErrClosed = errors.New("routestore: closed")
 
 // busyTimeoutMs is how long a statement waits for a lock held by
 // ANOTHER process (or another handle in this one) before giving up
@@ -344,27 +361,37 @@ func (s *Store) ClearRecoveryPending() {
 	_ = os.Remove(filepath.Join(filepath.Dir(s.dbPath), recoveredMarker))
 }
 
-// Close shuts down the database and zeros the in-memory key bytes.
+// Close shuts down the database and zeros the in-memory key bytes. It
+// may run while other goroutines are still calling the store (see
+// Store): their calls fail from here on. A second Close does nothing.
 func (s *Store) Close() error {
-	zero(s.key)
-	s.key = nil
-	if s.db == nil {
+	first := s.closed.CompareAndSwap(false, true)
+	s.zeroKey()
+	if !first || s.db == nil {
 		return nil
 	}
-	err := s.db.Close()
-	s.db = nil
-	return err
+	// database/sql's Close is safe beside queries in flight: it lets
+	// them finish and refuses new ones.
+	return s.db.Close()
+}
+
+// zeroKey zeros the in-memory key, after any reader that holds it is
+// done with it.
+func (s *Store) zeroKey() {
+	s.keyMu.Lock()
+	zero(s.key)
+	s.key = nil
+	s.keyMu.Unlock()
 }
 
 // PanicWipe deletes the database, the secret key file, and zeros the
-// in-memory key. It is the user-facing "panic wipe" affordance.
+// in-memory key. It is the user-facing "panic wipe" affordance. Like
+// Close, it may run while the store is still in use.
 func (s *Store) PanicWipe() error {
-	if s.db != nil {
+	if s.closed.CompareAndSwap(false, true) && s.db != nil {
 		_ = s.db.Close()
-		s.db = nil
 	}
-	zero(s.key)
-	s.key = nil
+	s.zeroKey()
 	var first error
 	if err := os.Remove(s.dbPath); err != nil && !os.IsNotExist(err) {
 		first = err
