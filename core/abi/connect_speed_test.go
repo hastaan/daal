@@ -48,6 +48,22 @@ func kickAndWait(t *testing.T, rig *raceRig) {
 
 func sideTotal(rig *raceRig) int { n, _ := rig.stub.SideProbeStats(); return n }
 
+// kickUntil asks for a liveness check every 50 ms until cond holds (at
+// most 5 s). For a wait that may span a move: a move replaces the
+// liveness loop, and a kick that reaches the loop being replaced is
+// dropped (kickAndWait would then wait for a check that never comes).
+func kickUntil(t *testing.T, rig *raceRig, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		rig.c.kickLiveness()
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // The move: slow twice in a row, another route proves clearly faster in
 // a side instance, and the tunnel moves to it — said as moved_faster.
 // Then the hold: no further move for speed, however slow things get.
@@ -241,11 +257,13 @@ func TestSpeed_DoesNotProbeWhenItMustNot(t *testing.T) {
 		if n := sideTotal(rig); n != before {
 			t.Fatalf("%d side probes on a metered network", n-before)
 		}
-		// The same network, not metered: it looks.
+		// The same network, not metered: it looks. (Already slow four
+		// times in a row, the first check may probe, find r2 and move;
+		// the move replaces the liveness loop, and a kick that reaches
+		// the loop being replaced is dropped. So no "one more check" is
+		// waited for here: checks are asked for until the probe shows.)
 		facts(t, NetKindCellular, "operator-1", 1, 0)
-		kickAndWait(t, rig)
-		kickAndWait(t, rig)
-		waitFor(t, "a speed probe once the network is not metered", func() bool { return sideTotal(rig) > before })
+		kickUntil(t, rig, "a speed probe once the network is not metered", func() bool { return sideTotal(rig) > before })
 	})
 	t.Run("only a route graded better here, or never tried here", func(t *testing.T) {
 		rig := speedRig(t)
