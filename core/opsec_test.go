@@ -288,8 +288,10 @@ func TestNoTelemetryInDesktop(t *testing.T) {
 			if err != nil || info.IsDir() {
 				return nil
 			}
-			// Skip target/ build artifacts and node_modules.
-			if strings.Contains(path, "/target/") || strings.Contains(path, "/node_modules/") {
+			// Skip cargo build output (target/, and the release container's
+			// target-jammy/, both git-ignored) and node_modules.
+			if strings.Contains(path, "/target/") || strings.Contains(path, "/target-jammy/") ||
+				strings.Contains(path, "/node_modules/") {
 				return nil
 			}
 			// Only scan source files; binaries / fixtures are uninteresting.
