@@ -98,6 +98,12 @@ type Env interface {
 	Facts() (netKind string, validated *bool)
 }
 
+// quietWords are Env.Route's skip reasons that last a short while (a
+// pass, the 30 s after one, the network test, the route's liveness
+// check, a recovery walk). A wake that meets one asks again
+// UploadQuietRetry later while something is due (§5.1).
+var quietWords = map[string]bool{"pass": true, "settle": true, "net_test": true, "check": true, "recovery": true}
+
 // Leg is one connection of an attempt (§5.5).
 type Leg = fieldtestreport.Leg
 
@@ -121,6 +127,10 @@ const (
 	UploadTick = 5 * time.Minute
 	// UploadSkipEvery: at most one `skipped` record this often.
 	UploadSkipEvery = 10 * time.Minute
+	// UploadQuietRetry: after a wake that found the engine quiet for a
+	// short while (quietWords), the uploader asks again this much later
+	// while something is due, not only at the next UploadTick.
+	UploadQuietRetry = 30 * time.Second
 
 	// inboxMaxBody / inboxMaxB64: the inbox's own size checks (§7.2
 	// rule 1 and 2); a part over them is dropped here, unsent.
@@ -188,6 +198,8 @@ type Uploader struct {
 	open    openFunc
 	netFail func(error) bool // a NETWORK failure (a plain attempt may follow)
 	opts    bootstrap.FrontOptions
+	// quietRetry: UploadQuietRetry (tests shorten it).
+	quietRetry time.Duration
 
 	ctx    context.Context // ends at Stop
 	cancel context.CancelFunc
@@ -206,7 +218,12 @@ type Uploader struct {
 	dead       bool // revoked, a panic, or no usable target
 	inflight   context.CancelFunc
 	quiesceGen uint64 // counts Quiesce calls: an attempt decided before one is cancelled
+	// wakeAt / wakeLate: the earliest and the latest pending kick. Every
+	// kick is honoured (§5.1): when wakeAt fires, a later kick still
+	// pending becomes the next wakeAt. (A kick between the two is
+	// covered by the later one: the wake it asked for comes, later.)
 	wakeAt     time.Time
+	wakeLate   time.Time
 	backoffIdx int
 	notBefore  time.Time
 	lastSkip   time.Time
@@ -222,14 +239,15 @@ func NewUploader(env Env, q Queue, t DropTarget, rec func(Attempt)) *Uploader {
 	ctx, cancel := context.WithCancel(context.Background())
 	u := &Uploader{
 		env: env, q: q, t: t, rec: rec,
-		now:     time.Now,
-		jitter:  rand.Float64,
-		open:    openPost,
-		netFail: bootstrap.PostNetworkFailure,
-		ctx:     ctx,
-		cancel:  cancel,
-		kickCh:  make(chan struct{}, 1),
-		done:    make(chan struct{}),
+		now:        time.Now,
+		jitter:     rand.Float64,
+		open:       openPost,
+		netFail:    bootstrap.PostNetworkFailure,
+		quietRetry: UploadQuietRetry,
+		ctx:        ctx,
+		cancel:     cancel,
+		kickCh:     make(chan struct{}, 1),
+		done:       make(chan struct{}),
 	}
 	if !bootstrap.AppsScriptExecURLOK(t.URL) || !b64urlLen(t.Slot, 11) || !b64urlLen(t.Tok, 22) {
 		u.dead = true
@@ -326,8 +344,12 @@ func (u *Uploader) waitIdle(deadline <-chan time.Time) {
 }
 
 // Kick asks for a wake after the given delay (30 s after a report is
-// queued, a pass ends, host facts turn validated). The earliest pending
-// kick wins.
+// queued, a pass ends, host facts turn validated). The uploader wakes at
+// the earliest pending kick and again at the latest one: a later kick is
+// never dropped for an earlier one. (It was: a kick 30 s after test mode
+// turned on swallowed the kicks of the pass that ended a moment later
+// and of the reports it queued; that wake met the pass's 30 s of quiet
+// and the next came 5 minutes on.)
 func (u *Uploader) Kick(after time.Duration) {
 	if after < 0 {
 		after = 0
@@ -340,6 +362,9 @@ func (u *Uploader) Kick(after time.Duration) {
 	at := time.Now().Add(after)
 	if u.wakeAt.IsZero() || at.Before(u.wakeAt) {
 		u.wakeAt = at
+	}
+	if at.After(u.wakeLate) {
+		u.wakeLate = at
 	}
 	u.mu.Unlock()
 	select {
@@ -440,7 +465,14 @@ func (u *Uploader) loop() {
 		now := time.Now()
 		u.mu.Lock()
 		if !u.wakeAt.IsZero() && !now.Before(u.wakeAt) {
+			// This wake answers every kick due by now; a later one
+			// still pending is the next.
 			u.wakeAt = time.Time{}
+			if u.wakeLate.After(now) {
+				u.wakeAt = u.wakeLate
+			} else {
+				u.wakeLate = time.Time{}
+			}
 		}
 		u.mu.Unlock()
 		lastWake = now
@@ -462,6 +494,12 @@ func (u *Uploader) wake() {
 	}
 	if why != "" {
 		u.skip(now, why)
+		if quietWords[why] && len(u.q.Due(1, UploadMaxBytes)) > 0 {
+			// The quiet ends soon and nothing else may kick when it
+			// does (a liveness check, a network test that queued
+			// nothing): ask again then, not at the next 5-minute tick.
+			u.Kick(u.quietRetry)
+		}
 		return
 	}
 	if u.backingOff(now) {
