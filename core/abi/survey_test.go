@@ -66,6 +66,22 @@ func connectOnR1(t *testing.T, rig *raceRig) {
 	rig.c.mu.Unlock()
 }
 
+// noBestMove: this connect has had its move to the best route
+// (connect_best.go: once per connect, speedState.bestGen), so the tunnel
+// stays on r1 for the test's later surveys, whose expected sets name the
+// routes that are NOT in use. Without it the move runs on wall-clock
+// noise: the rig's side probes report no setup time of their own, so
+// the times compared are how long each probe call took, and under -race
+// on a loaded runner r1's few milliseconds can look "clearly slower"
+// than a candidate's zero (nightly 2026-12-15: "after three hours
+// surveyed [r4 r3 r2 r1]", the tunnel on r5). Not in connectOnR1:
+// connect_best_test.go connects on r1 to see that move.
+func noBestMove(rig *raceRig) {
+	rig.c.mu.Lock()
+	rig.c.speed.bestGen = rig.c.auto.gen
+	rig.c.mu.Unlock()
+}
+
 func surveyBlock(t *testing.T) map[string]any {
 	t.Helper()
 	body, err := SurveyRoutes(false)
@@ -197,6 +213,7 @@ func TestSurvey_ChecksTheOthersOneAtATimeAndNeverSwitches(t *testing.T) {
 func TestSurvey_SkipsRoutesWithAFreshResult(t *testing.T) {
 	rig := surveyRig(t, 5*time.Millisecond)
 	connectOnR1(t, rig)
+	noBestMove(rig)
 	surveyOver(t)
 	before := len(rig.sideProbed())
 
@@ -271,6 +288,7 @@ func TestSurvey_MeteredOncePerRoutePerDay(t *testing.T) {
 	rig := surveyRig(t, 5*time.Millisecond)
 	facts(t, NetKindCellular, "operator-1", 1, 1)
 	connectOnR1(t, rig)
+	noBestMove(rig)
 	b := surveyOver(t)
 	first := rig.sideProbed()
 	if r := surveyResults(b)["r2"]; r["result"] != SurveyResultCarried {
