@@ -736,6 +736,70 @@ func TestC0_ShutdownDuringTheWalk(t *testing.T) {
 	}
 }
 
+// A walk whose dial does not see its cancel outlives Shutdown's
+// recoverShutdownWait and writes its stamps (freshness, audit) after
+// the store has closed. That must cost the walk an error, not the
+// process: before routestore.Store's Close was made safe for a store
+// still in use, the late write dereferenced the nil database handle on
+// a goroutine with nothing to recover it (a crash at service stop,
+// at quit, or in the middle of a panic wipe), and -race saw it race
+// Close.
+func TestC0_AWalkThatOutlivesShutdownCannotCrashIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out recoverShutdownWait")
+	}
+	r := newC0Rig(t)
+	inner := r.rp.Fetch
+	first, stuck := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.rp.Fetch = func(ctx context.Context, url string, d bootstrap.Dialer, to time.Duration) ([]byte, error) {
+		once.Do(func() { close(first) })
+		<-stuck // a dial that does not see its context
+		return inner(ctx, url, d, to)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-stuck:
+		default:
+			close(stuck)
+		}
+	})
+	if res := r.connectAutoOrFail(); !res.Connected {
+		t.Fatalf("premise: %+v", res)
+	}
+	r.block(r.oldHost)
+	r.c.kickLiveness()
+	select {
+	case <-first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no walk")
+	}
+	r.c.mu.Lock()
+	done := r.c.recover.done
+	r.c.mu.Unlock()
+	if done == nil {
+		t.Fatal("premise: a walk is registered")
+	}
+	start := time.Now()
+	if err := Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < recoverShutdownWait {
+		t.Fatalf("premise: Shutdown returned after %s, before giving up on the walk", time.Since(start))
+	}
+	select {
+	case <-done:
+		t.Fatal("premise: the walk ended before the store closed")
+	default:
+	}
+	close(stuck)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the walk did not end after the store closed")
+	}
+}
+
 // REVIEW M3. A hand-picked route (no automatic walk) goes dead with a
 // tunnel dialer installed: the scheduled poll does not ride the dead
 // tunnel, does not escalate, and does not try the pointer layer — so the
