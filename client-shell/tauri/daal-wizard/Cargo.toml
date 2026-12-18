@@ -21,8 +21,17 @@ base64 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 
-# Two-layer key custody.
-keyring = "3.6"
+# Two-layer key custody. The OS keystore is keyring 2 with its default
+# platform features (Linux Secret Service over pure-Rust zbus, Windows
+# Credential Manager, macOS Keychain): the same crate and transport as
+# the shell's device custody (src-tauri/src/custody.rs). This was
+# `keyring = "3.6"` with no platform feature, which compiles keyring 3's
+# in-memory mock store only: nothing a desktop publisher put there
+# outlived the process (desktop packaging spec M1.0). keyring 3's Linux
+# backend would need secret-service 4 and zbus 4, which the tree does
+# not have; keyring 2 needs nothing new. Android never uses this store
+# (Keystore::new_os picks the File backend there).
+keyring = "2"
 argon2 = "0.5"
 aes-gcm = "0.10"
 # Constant-time compare for the backup key check (already in the tree

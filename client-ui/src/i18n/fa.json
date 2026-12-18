@@ -396,6 +396,7 @@
     "status.load_failed": "دال نتوانست وضعیتش را بخواند.",
     "engine.start_failed.title": "دال راه نیفتاد",
     "engine.start_failed.body": "دال را ببندید و دوباره باز کنید.",
+    "engine.start_failed.reinstall": "دال را دوباره نصب کنید.",
     "pub.boot.unavailable": "رله‌های ذخیره‌شده باز نشد. دال را ببندید و دوباره باز کنید.",
     "store.reset.title": "فایل‌های ذخیره‌شده‌تان پاک شد",
     "store.reset.dismiss": "باشه",

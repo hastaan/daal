@@ -29,7 +29,7 @@ import { NetTest } from '../lib/netTestCommands';
 import { rowShown } from '../lib/netTest';
 import type { NetStatus } from '../lib/netTest';
 import { useContract } from '../contract/ContractProvider';
-import type { ConnMode, ConnState, VersionInfo } from '../contract/D2Contract';
+import type { AutostartStatus, ConnMode, ConnState, VersionInfo } from '../contract/D2Contract';
 import {
     Badge,
     Button,
@@ -228,6 +228,56 @@ export function ConnBadge({ t, state, size = 'sm' }: { t: (k: string) => string;
     return <Badge tone="neutral" size={size}>{t('connection.disconnected')}</Badge>;
 }
 
+/** Start at login (desktop packaging spec M1.4). Only where the shell
+ *  has such an entry (Windows, Linux); an entry the person or the OS
+ *  turned off reads off, and the switch turns it back on. */
+function AutostartRow({ t }: { t: (k: string) => string }) {
+    const contract = useContract();
+    const [status, setStatus] = useState<AutostartStatus | null>(null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        Promise.resolve()
+            .then(() => contract.autostartStatus())
+            .then((s) => {
+                if (!cancelled) setStatus(s);
+            })
+            .catch(() => {
+                /* an older shell: no row */
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [contract]);
+    if (!status?.available) return null;
+    const set = (on: boolean) => {
+        if (busy) return;
+        setBusy(true);
+        contract
+            .autostartSet(on)
+            .then(setStatus)
+            .catch(() => {
+                /* unchanged: the switch shows what is there */
+            })
+            .finally(() => setBusy(false));
+    };
+    return (
+        <ListRow
+            title={t('settings.autostart')}
+            stack={false}
+            onClick={() => set(!status.enabled)}
+            trailing={
+                <Toggle
+                    checked={status.enabled}
+                    onChange={set}
+                    ariaLabel={t('settings.autostart')}
+                    dataButton="autostart-toggle"
+                />
+            }
+        />
+    );
+}
+
 function MainList({
     t,
     locale,
@@ -336,6 +386,7 @@ function MainList({
                         />
                     }
                 />
+                <AutostartRow t={t} />
                 <ListRow
                     dataButton="advanced-row"
                     title={t('settings.advanced.title')}

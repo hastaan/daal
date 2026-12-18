@@ -140,3 +140,11 @@ release-assets/
 
 # Public CDN root certificates the minter embeds (no keys).
 !publisher/deploy/relaypack/cdnroots/*.pem
+
+# Desktop release builds (tools/release/build-desktop.sh,
+# specs/desktop-packaging-v1.md M3.2): staged engines, sidecar binaries
+# and the container's own cargo target dirs.
+client-shell/tauri/src-tauri/stage/
+client-shell/tauri/src-tauri/binaries/
+client-shell/tauri/src-tauri/target-jammy/
+client-shell/tauri/target-jammy/

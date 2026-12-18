@@ -1,0 +1,13 @@
+{
+    "bundle": {
+        "resources": {
+            "stage/linux-x64/libdaalcore.so": "resources/libdaalcore.so",
+            "stage/linux-x64/libcronet.so": "resources/libcronet.so",
+            "stage/linux-x64/libcronet.so.stamp": "resources/libcronet.so.stamp"
+        },
+        "externalBin": [
+            "binaries/daal",
+            "binaries/daal-deploy"
+        ]
+    }
+}

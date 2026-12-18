@@ -608,6 +608,30 @@ impl OperatorDb {
         Ok(db)
     }
 
+    /// A panic wipe is about to delete the state directory: let go of
+    /// the database file and its -wal / -shm. Windows refuses to delete a
+    /// file SQLite has open, so with the handle kept the wipe could not
+    /// remove the directory (Windows VM, 2026-12-17). The handle moves to
+    /// an empty in-memory database with the same tables, so a call that
+    /// lands while the wipe runs answers "nothing" instead of failing;
+    /// [`reopen_empty_at`](Self::reopen_empty_at) opens the file again
+    /// once the state is gone. Nothing written after this reaches disk.
+    pub fn release_for_wipe(&self) -> Result<()> {
+        {
+            let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+            let mem = Connection::open_in_memory()?;
+            mem.pragma_update(None, "foreign_keys", &"ON")?;
+            let old = std::mem::replace(&mut *conn, mem);
+            // Closing checkpoints the WAL into the file and removes the
+            // -wal / -shm; a failed close still drops the handle.
+            if let Err((c, e)) = old.close() {
+                drop(c);
+                return Err(e.into());
+            }
+        }
+        self.run_migrations()
+    }
+
     /// After a panic wipe removed the state directory: drop the handle
     /// on the deleted file and start over with an empty database at
     /// `path` (WIPE-AFTER-CARD, walk 2026-12-12).
@@ -4914,5 +4938,64 @@ mod reopen_after_wipe_tests {
         db.with_conn(|c| c.execute_batch("CREATE TABLE held(x TEXT);").unwrap());
         db.reopen_empty_at(&path).unwrap();
         assert_eq!(rows(&db), 0);
+    }
+    /// The files this process has open under `dir` (Linux: /proc/self/fd).
+    #[cfg(target_os = "linux")]
+    fn open_files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|e| std::fs::read_link(e.path()).ok())
+            .filter(|p| p.starts_with(dir))
+            .collect()
+    }
+
+    /// A panic wipe lets go of the database before the state directory is
+    /// removed (Windows cannot delete an open file). Linux would delete it
+    /// anyway, so the test counts the open handles instead.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_wipe_lets_go_of_the_database_files() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("daal");
+        let path = dir.join("wizard.db");
+        let db = OperatorDb::open_at(&path).unwrap();
+        db.with_conn(|c| {
+            c.execute_batch("CREATE TABLE held(x TEXT); INSERT INTO held VALUES ('a server');").unwrap();
+        });
+        assert!(!open_files_under(&dir).is_empty(), "the database is open before the wipe");
+
+        db.release_for_wipe().unwrap();
+        assert_eq!(open_files_under(&dir), Vec::<std::path::PathBuf>::new(), "a file under the state is still open");
+        // It still answers, as an empty database does, and nothing of it
+        // reaches the disk.
+        assert_eq!(rows(&db), 0);
+        let fresh = OperatorDb::open_in_memory().unwrap();
+        assert_eq!(db.list_all_keystore_aliases().unwrap(), fresh.list_all_keystore_aliases().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        db.with_conn(|c| c.execute_batch("CREATE TABLE held(x TEXT);").unwrap());
+        assert!(!dir.exists(), "a write after the release reached the disk");
+        // The restart after the wipe opens the file again.
+        db.reopen_empty_at(&path).unwrap();
+        assert!(path.is_file());
+        assert!(!open_files_under(&dir).is_empty());
+    }
+
+    /// Windows: with the database open the state directory cannot be
+    /// removed; after the release it can (the bug the Windows VM found).
+    #[cfg(windows)]
+    #[test]
+    fn a_wipe_can_remove_the_state_once_the_database_is_let_go() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("daal");
+        let path = dir.join("wizard.db");
+        let db = OperatorDb::open_at(&path).unwrap();
+        db.with_conn(|c| {
+            c.execute_batch("CREATE TABLE held(x TEXT); INSERT INTO held VALUES ('a server');").unwrap();
+        });
+        assert!(std::fs::remove_dir_all(&dir).is_err(), "Windows deleted a database SQLite holds open");
+        db.release_for_wipe().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir.exists());
     }
 }

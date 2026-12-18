@@ -11,6 +11,7 @@
 import type {
     AddSubscriptionRequest,
     AutoConnectResult,
+    AutostartStatus,
     AutoStatus,
     AutoTried,
     Measured,
@@ -573,6 +574,14 @@ export class HarnessContract implements D2Contract {
         };
     }
     async lifecycleEvent(_t: LifecycleToken): Promise<void> { /* no-op */ }
+    async setShellLocale(_locale: string): Promise<void> { /* no shell */ }
+    // The browser has no start at login: the Settings row stays hidden.
+    async autostartStatus(): Promise<AutostartStatus> {
+        return { available: false, enabled: false, blockedByOs: false };
+    }
+    async autostartSet(_on: boolean): Promise<AutostartStatus> {
+        return { available: false, enabled: false, blockedByOs: false };
+    }
     async applyCooldown(_r: string, _d: number, _why: string): Promise<void> { /* no-op */ }
     async setRouteBudget(_r: string, _tag: string): Promise<string> {
         return 'harness-budget-set';

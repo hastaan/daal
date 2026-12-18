@@ -341,44 +341,128 @@ pub fn restore(b: &mut dyn Backend, p: &Paths) -> Restored {
     }
 }
 
-fn write_login_entry(p: &Paths, m: &Marker) {
+/// Write the restore-at-login entry for this marker. `true` when it was
+/// written; `false` when it was not (no entry of this kind here, a path
+/// it cannot hold, a failed write).
+fn write_login_entry(p: &Paths, m: &Marker) -> bool {
     if let Saved::Windows(_) = &m.saved {
-        if p.run_once {
-            write_run_once(p);
-        }
-        return;
+        return p.run_once && write_run_once(p);
     }
-    let (Some(entry), Some(exe)) = (&p.login_entry, &p.exe) else {
-        return;
+    let Some(entry) = &p.login_entry else {
+        return false;
     };
-    let Saved::Gnome(g) = &m.saved else {
-        return;
-    };
-    let Some(l) = Listen::parse(&m.our_listen) else {
-        return;
-    };
-    let Some(text) = gnome::login_entry_text(exe, entry, &g.fallback_mode(), l.port) else {
-        log::warn!("sysproxy: no login entry (a path the entry cannot quote)");
-        return;
+    let Some(text) = gnome_entry_text(p, m) else {
+        if p.exe.is_some() {
+            log::warn!("sysproxy: no login entry (a path the entry cannot quote)");
+        }
+        return false;
     };
     if let Some(dir) = entry.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     if marker::write_atomic(entry, text.as_bytes()).is_err() {
         log::warn!("sysproxy: the restore-at-login entry was not written");
+        return false;
     }
+    true
+}
+
+/// The Linux entry's text for this marker, as [`write_login_entry`]
+/// writes it; `None` when there is none to write (not a GNOME marker, no
+/// entry path or program path, or a path the entry cannot quote).
+fn gnome_entry_text(p: &Paths, m: &Marker) -> Option<String> {
+    let (Some(entry), Some(exe), Saved::Gnome(g)) = (&p.login_entry, &p.exe, &m.saved) else {
+        return None;
+    };
+    let l = Listen::parse(&m.our_listen)?;
+    gnome::login_entry_text(exe, entry, &g.fallback_mode(), l.port)
 }
 
 #[cfg(windows)]
-fn write_run_once(p: &Paths) {
+fn write_run_once(p: &Paths) -> bool {
     let ok = p.exe.as_deref().is_some_and(|exe| windows::run_once_set(exe).is_ok());
     if !ok {
         log::warn!("sysproxy: the restore-at-logon entry was not written");
     }
+    ok
 }
 
 #[cfg(not(windows))]
-fn write_run_once(_: &Paths) {}
+fn write_run_once(_: &Paths) -> bool {
+    false
+}
+
+/// Is the restore-at-login entry in place, as [`write_login_entry`]
+/// writes it for this marker?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryState {
+    Present,
+    /// Gone, or not the one this program writes.
+    Missing,
+    /// No entry of this kind here, or it could not be read.
+    Unknown,
+}
+
+/// The watcher's check while Daal holds the setting (M6 fix): write the
+/// entry again when it is missing. At a Windows logon, Run starts Daal,
+/// which reconnects and writes `RunOnce\DaalProxyRestore`; Explorer's
+/// later RunOnce pass deletes that fresh value before it runs it, and the
+/// `--restore-proxy` it starts finds the lock held and does nothing. The
+/// connected session was left with no restore entry: a crash or a power
+/// cut then left every browser pointing at a closed port after the next
+/// logon.
+///
+/// Only while the setting is Daal's (set or held) and the marker says
+/// so: a released setting has no entry to keep, and a restore that is
+/// really running holds the lock, so this process is not the owner and
+/// never ticks into here.
+pub fn rearm_login_entry(system: System, marker_present: bool, entry: EntryState) -> bool {
+    matches!(system, System::Set | System::Held) && marker_present && entry == EntryState::Missing
+}
+
+/// Present only when the entry is the one [`write_login_entry`] would
+/// write now for this program (Windows: the RunOnce command; Linux: the
+/// autostart file's whole text, so an older AppImage's path or another
+/// install's entry is rewritten). `Unknown` when no entry can be written
+/// here at all (a path the entry cannot hold): retrying every tick could
+/// never help.
+fn login_entry_state(p: &Paths, m: &Marker) -> EntryState {
+    match &m.saved {
+        Saved::Windows(_) => run_once_state(p),
+        Saved::Gnome(_) => {
+            let (Some(entry), Some(want)) = (&p.login_entry, gnome_entry_text(p, m)) else {
+                return EntryState::Unknown;
+            };
+            match std::fs::read(entry) {
+                Ok(have) if have == want.as_bytes() => EntryState::Present,
+                Ok(_) => EntryState::Missing,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => EntryState::Missing,
+                Err(_) => EntryState::Unknown,
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run_once_state(p: &Paths) -> EntryState {
+    let (true, Some(exe)) = (p.run_once, p.exe.as_deref()) else {
+        return EntryState::Unknown;
+    };
+    if windows::run_once_command(exe).is_none() {
+        // A path RunOnce cannot hold: never writable, so never "missing".
+        return EntryState::Unknown;
+    }
+    match windows::run_once_get() {
+        Ok(v) if windows::run_once_is_ours(v.as_deref(), exe) => EntryState::Present,
+        Ok(_) => EntryState::Missing,
+        Err(_) => EntryState::Unknown,
+    }
+}
+
+#[cfg(not(windows))]
+fn run_once_state(_: &Paths) -> EntryState {
+    EntryState::Unknown
+}
 
 fn remove_login_entry(p: &Paths) {
     #[cfg(windows)]
@@ -549,6 +633,11 @@ struct OwnerState {
     /// Restore ticks to skip before a leftover marker (an apply whose
     /// undo failed, a recover at start that failed) is tried again.
     leftover_wait: u32,
+    /// Apply attempts so far ([`Owner::wait_settled`] waits for a new one).
+    set_attempts: u64,
+    /// Ticks to skip before a restore-at-login entry whose write failed
+    /// is tried again ([`Owner::keep_login_entry`]).
+    entry_retry_wait: u32,
 }
 
 /// What `proxy_status` reports of the owner.
@@ -573,6 +662,13 @@ pub struct Owner {
 
 pub const LOCK_FILE: &str = "sysproxy.lock";
 
+/// How long a `daal connect` waits for the watcher to set the system
+/// proxy after the route carries ([`Owner::wait_settled`]). One tick
+/// (it is poked) plus the backend's writes and readback; gsettings takes
+/// about 0.25 s.
+pub const SETTLE_WAIT: Duration = Duration::from_secs(5);
+const SETTLE_STEP: Duration = Duration::from_millis(25);
+
 /// A leftover marker whose restore failed is tried again on every this
 /// many-th Restore tick (about every 10 s), not on each one: a broken
 /// dconf would otherwise start ~20 gsettings processes every 2 s. A
@@ -593,12 +689,42 @@ fn take_lock(state_dir: &Path) -> Option<File> {
     }
 }
 
+/// How long the app's start waits for `sysproxy.lock` (desktop packaging
+/// spec M1.3, "login race"): at a login the restore-at-login entry
+/// (`--restore-proxy`, Linux autostart / Windows RunOnce) and the app's
+/// own start-at-login entry start together, and the short-lived restore
+/// holds the lock for a moment. Without the wait the app lost the race
+/// and never set the system proxy for the whole session.
+pub const START_LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCK_RETRY_STEP: Duration = Duration::from_millis(100);
+
+/// [`take_lock`], tried every 100 ms for up to `wait`.
+fn take_lock_waiting(state_dir: &Path, wait: Duration) -> Option<File> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if let Some(f) = take_lock(state_dir) {
+            return Some(f);
+        }
+        if std::time::Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(LOCK_RETRY_STEP);
+    }
+}
+
 impl Owner {
     /// The owner for `paths`. Takes the lock when it can.
     pub fn new(paths: Paths, factory: Box<dyn Factory>) -> Owner {
-        let lock = take_lock(&paths.state_dir);
+        Owner::new_waiting(paths, factory, Duration::ZERO)
+    }
+
+    /// The owner for `paths`, waiting up to `wait` for the lock (see
+    /// [`START_LOCK_WAIT`]). Still one writer: a process that did not
+    /// get it tries again before it would write, and on each tick.
+    pub fn new_waiting(paths: Paths, factory: Box<dyn Factory>, wait: Duration) -> Owner {
+        let lock = take_lock_waiting(&paths.state_dir, wait);
         if lock.is_none() {
-            log::warn!("sysproxy: another Daal holds the system proxy; this one will not touch it");
+            log::warn!("sysproxy: another Daal holds the system proxy; this one will not touch it for now");
         }
         Owner {
             st: Mutex::new(OwnerState {
@@ -613,6 +739,8 @@ impl Owner {
                 recovered_at_start: false,
                 wiped: false,
                 leftover_wait: 0,
+                set_attempts: 0,
+                entry_retry_wait: 0,
             }),
             paths,
             factory,
@@ -624,6 +752,23 @@ impl Owner {
     /// Whether this process holds the lock.
     pub fn is_owner(&self) -> bool {
         self.lock.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+    }
+
+    /// Not the owner (the lock was held at start, by a restore that has
+    /// ended since): try once more. Never while a wipe has the state
+    /// directory (`wiped`), whose lock `after_wipe` takes again.
+    fn retake_lock(&self, st: &OwnerState) -> bool {
+        if st.wiped {
+            return false;
+        }
+        let mut lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        if lock.is_none() {
+            *lock = take_lock(&self.paths.state_dir);
+            if lock.is_some() {
+                log::info!("sysproxy: the lock is free again; this Daal owns the system proxy");
+            }
+        }
+        lock.is_some()
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, OwnerState> {
@@ -711,6 +856,41 @@ impl Owner {
         c.notify_all();
     }
 
+    /// After a connect that carried: wake the watcher and wait, up to
+    /// `within`, until it has acted, then say what the system proxy is.
+    ///
+    /// `daal connect` answered "Connected" about 0.25 s before the GNOME
+    /// proxy was set (M5): a script that used the system proxy right
+    /// away raced the watcher. The answer now waits for the setting.
+    ///
+    /// Returns at once when the setting is already Daal's (`Set`,
+    /// `Held`) or nothing is wanted (`intent` off). `NotSet` from an
+    /// apply that ran after this call began, or one that failed for this
+    /// connect before it began (`gave_up`: [`Owner::set_intent_on`]
+    /// clears it at every connect, and no tick retries it, so waiting
+    /// would only sit out `within`). `Off` after `within`: the watcher
+    /// has not seen the route carry yet.
+    pub fn wait_settled(&self, within: Duration) -> System {
+        let start = self.state().set_attempts;
+        self.poke();
+        let end = std::time::Instant::now() + within;
+        loop {
+            {
+                let st = self.state();
+                match st.system {
+                    _ if !st.intent_on => return st.system,
+                    System::Set | System::Held => return st.system,
+                    System::NotSet if st.gave_up || st.set_attempts > start || st.wiped => return System::NotSet,
+                    _ => {}
+                }
+                if std::time::Instant::now() >= end {
+                    return st.system;
+                }
+            }
+            std::thread::sleep(SETTLE_STEP);
+        }
+    }
+
     /// Wait for the next tick: `every`, or sooner when poked.
     pub fn wait_tick(&self, every: Duration) {
         let (m, c) = &self.wake;
@@ -724,6 +904,7 @@ impl Owner {
     /// One watcher tick with what the engine is doing now.
     pub fn tick(&self, view: EngineView) -> Decision {
         let mut st = self.state();
+        self.retake_lock(&st);
         let mut idle = st.idle_ticks;
         let d = decide(st.intent_on, view, &mut idle);
         st.idle_ticks = idle;
@@ -745,7 +926,33 @@ impl Owner {
                 st.gave_up = false;
             }
         }
+        self.keep_login_entry(&mut st);
         d
+    }
+
+    /// While the setting is Daal's, put the restore-at-login entry back
+    /// if something deleted it ([`rearm_login_entry`]). A write that
+    /// failed is tried again only every [`LEFTOVER_RETRY_TICKS`]-th tick,
+    /// so a write that keeps failing does not fill the log.
+    fn keep_login_entry(&self, st: &mut OwnerState) {
+        if st.wiped || !matches!(st.system, System::Set | System::Held) || !self.is_owner() {
+            st.entry_retry_wait = 0;
+            return;
+        }
+        if st.entry_retry_wait > 0 {
+            st.entry_retry_wait -= 1;
+            return;
+        }
+        let Ok(Some(m)) = marker::read(&self.paths.state_dir) else {
+            return;
+        };
+        if rearm_login_entry(st.system, true, login_entry_state(&self.paths, &m)) {
+            if write_login_entry(&self.paths, &m) {
+                log::info!("sysproxy: the restore-at-login entry was gone or not this program's; written again");
+            } else {
+                st.entry_retry_wait = LEFTOVER_RETRY_TICKS - 1;
+            }
+        }
     }
 
     fn set_now(&self, st: &mut OwnerState) {
@@ -753,7 +960,8 @@ impl Owner {
         if st.wiped {
             return;
         }
-        if !self.is_owner() {
+        st.set_attempts += 1;
+        if !self.retake_lock(st) {
             st.system = System::NotSet;
             st.code = Some(Code::NoBackend);
             st.gave_up = true;
@@ -952,11 +1160,55 @@ static GLOBAL: OnceLock<Arc<Owner>> = OnceLock::new();
 pub fn global(state_dir: &Path) -> Arc<Owner> {
     GLOBAL
         .get_or_init(|| {
-            let o = Arc::new(Owner::new(Paths::for_state_dir(state_dir), Box::new(SystemFactory)));
+            let o = Arc::new(Owner::new_waiting(
+                Paths::for_state_dir(state_dir),
+                Box::new(SystemFactory),
+                START_LOCK_WAIT,
+            ));
             o.recover();
             o
         })
         .clone()
+}
+
+/// `--restore-proxy`: nothing of Daal's is left in the system proxy.
+pub const RESTORE_OK: i32 = 0;
+/// `--restore-proxy`: `sysproxy.lock` was not taken within
+/// [`START_LOCK_WAIT`] (another Daal holds the setting), so nothing was
+/// checked.
+pub const RESTORE_NO_LOCK: i32 = 2;
+/// `--restore-proxy`: a setting of Daal's may still be in place (the
+/// restore failed, or the marker names a backend this process cannot
+/// drive); the marker and the login entry are kept.
+pub const RESTORE_FAILED: i32 = 3;
+
+/// The exit code of `--restore-proxy` (desktop packaging spec M4.6). The
+/// uninstaller deletes the restore-at-logon entry only on
+/// [`RESTORE_OK`], so 0 means "nothing of ours is left set", never
+/// merely "ran". `marker_left`: the marker is still on disk afterwards.
+pub fn restore_exit_code(owner: bool, r: Restored, marker_left: bool) -> i32 {
+    if !owner {
+        return RESTORE_NO_LOCK;
+    }
+    match r {
+        Restored::Restored | Restored::LeftAlone => RESTORE_OK,
+        Restored::Nothing if !marker_left => RESTORE_OK,
+        Restored::Nothing | Restored::Failed | Restored::NoBackend => RESTORE_FAILED,
+    }
+}
+
+/// `daal-desktop --restore-proxy`: take the lock (waiting as a start
+/// does), put back what a crash left set, and answer with
+/// [`restore_exit_code`]. Makes no global owner: the process exits next.
+pub fn restore_for_exit(state_dir: &Path) -> i32 {
+    let o = Owner::new_waiting(Paths::for_state_dir(state_dir), Box::new(SystemFactory), START_LOCK_WAIT);
+    let owner = o.is_owner();
+    let r = o.recover();
+    let code = restore_exit_code(owner, r, marker::exists(state_dir));
+    if code != RESTORE_OK {
+        log::warn!("sysproxy: --restore-proxy did not finish ({r:?}, owner {owner}); exit {code}");
+    }
+    code
 }
 
 /// The owner, if [`global`] made one.
@@ -970,12 +1222,24 @@ pub fn spawn_watcher<F>(owner: Arc<Owner>, read: F)
 where
     F: Fn() -> EngineView + Send + 'static,
 {
+    spawn_watcher_observed(owner, read, |_| {});
+}
+
+/// [`spawn_watcher`], also handing each tick's view to `observe` (the
+/// tray's state, desktop packaging spec M1.2). `observe` runs after the
+/// tick, outside the owner's mutex, on the watcher thread.
+pub fn spawn_watcher_observed<F, O>(owner: Arc<Owner>, read: F, observe: O)
+where
+    F: Fn() -> EngineView + Send + 'static,
+    O: Fn(EngineView) + Send + 'static,
+{
     let _ = std::thread::Builder::new()
         .name("daal-sysproxy".into())
         .spawn(move || loop {
             owner.wait_tick(Duration::from_secs(2));
             let v = read();
             owner.tick(v);
+            observe(v);
         });
 }
 

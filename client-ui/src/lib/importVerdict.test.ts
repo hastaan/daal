@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
     KIND_REJECTED,
     KIND_TRUST_PROMPT_NEEDED,
+    errorParts,
     friendlyReason,
     parseVerdict,
     trustFailure,
@@ -325,5 +326,16 @@ describe('unavailableLines — nothing from the file is displayed', () => {
         }
         expect(e['add.unavailable.other']).toContain('{family}');
         expect((fa as Record<string, string>)['add.unavailable.other']).toContain('{family}');
+    });
+});
+
+describe('a missing helper (ErrHelperMissing)', () => {
+    const raw = 'ErrHelperMissing: the bundled helper is missing';
+    it('says to install Daal again on a computer', () => {
+        expect(errorParts(t, raw, false)).toEqual({ text: en['add.err.ErrHelperMissing'], raw: null });
+    });
+    it('keeps the restart line on Android, where "install again" invites an uninstall that loses data', () => {
+        expect(errorParts(t, raw, true)).toEqual({ text: en['add.err.ErrBridge'], raw: null });
+        expect(errorParts(t, raw, true).text).not.toMatch(/install/i);
     });
 });

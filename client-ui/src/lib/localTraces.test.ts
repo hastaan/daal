@@ -7,6 +7,7 @@ import { importOriginOf, recordImportOrigin } from './importOrigin';
 import { clearLocalTraces, finishWipeAtStart, forgetPublisher, forgetRoute, WIPE_SETTLE_MS } from './localTraces';
 import { checkWordsSeen, markCheckWordsSeen } from './checkWordsSeen';
 import { clearDisguiseMaybeSent, disguiseMaybeSent, markDisguiseMaybeSent } from './disguiseMaybeSent';
+import { Prefs } from './prefs';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -36,6 +37,26 @@ describe('local traces', () => {
         expect(getPinnedRoute()).toBeNull();
         expect(importOriginOf('aabbccddeeff0011')).toBeUndefined();
         expect(store.get('daal.d2.locale')).toBe('fa');
+    });
+    it('panic wipe forgets the publisher role and its tab, and keeps the language and theme', () => {
+        store.set('daal.locale_pref', 'fa');
+        store.set('daal.d2.theme', 'dark');
+        store.set('daal.d2.onboarding.completed', '1');
+        // What "I'm helping family connect" writes (onboarding chooseLane).
+        Prefs.setLane('publisher');
+        Prefs.setPublisherEnabled(true);
+        Prefs.setFirstSection('publisher');
+        expect(Prefs.publisherEnabled()).toBe(true);
+        clearLocalTraces();
+        expect(Prefs.publisherEnabled()).toBe(false);
+        expect(Prefs.lane()).toBeNull();
+        expect(Prefs.takeFirstSection()).toBeNull();
+        expect(everything()).not.toContain('publisher');
+        expect(everything()).not.toContain('lane');
+        // Kept: the app lands on Home in the language it had.
+        expect(store.get('daal.locale_pref')).toBe('fa');
+        expect(store.get('daal.d2.theme')).toBe('dark');
+        expect(Prefs.onboardingCompleted()).toBe(true);
     });
     it('panic wipe forgets which relays had their check words shown', () => {
         markCheckWordsSeen(3);

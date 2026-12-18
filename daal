@@ -471,6 +471,26 @@ cmd_test() {
       err "could not build daal-deploy / fakeworld for the daal-wizard end-to-end tests"
       fail=1
     fi
+    # daal-host (the instance lock, the control channel, the one import
+    # pipeline) and the daal command, with `daal run` as a second process
+    # (desktop packaging spec M2). With the test engine built above, also
+    # `daal run` on a real engine, ended by SIGTERM.
+    log "cargo test (client-shell/tauri daal-host, daal-cli)"
+    if ( cd "$REPO_ROOT/client-shell/tauri" && "$CARGO_BIN" test -p daal-host -p daal-cli ); then
+      ok "daal-host, daal-cli"
+    else
+      err "daal-host / daal-cli: tests failed"
+      fail=1
+    fi
+    if [ -f "$test_engine" ]; then
+      if ( cd "$REPO_ROOT/client-shell/tauri" \
+           && DAAL_TEST_ENGINE_LIB="$test_engine" "$CARGO_BIN" test -p daal-cli --test two_process -- --ignored ); then
+        ok "daal run with the test engine"
+      else
+        err "daal run with the test engine: failed"
+        fail=1
+      fi
+    fi
   elif is_gate_run; then
     err "no cargo (or no client-shell/tauri): the Rust tests, the Go/Rust parity run and the test engine were NOT built or run"
     fail=1

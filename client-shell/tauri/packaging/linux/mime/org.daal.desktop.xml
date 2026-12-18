@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Daal's file types (desktop packaging spec M3.4, D21). Installed by the
+     deb and rpm to /usr/share/mime/packages/; the distribution's triggers
+     rebuild the MIME database. The comments are desktop.file_type in
+     client-shared/i18n/desktop.{en,fa}.json (build-desktop.sh checks it). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.daal.sbp">
+    <comment>Daal file</comment>
+    <comment xml:lang="fa">فایل دال</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.sbp" weight="80"/>
+    <icon name="daal-desktop"/>
+    <generic-icon name="package-x-generic"/>
+  </mime-type>
+  <mime-type type="application/vnd.daal.sbpx">
+    <comment>Daal file</comment>
+    <comment xml:lang="fa">فایل دال</comment>
+    <magic priority="60">
+      <match type="string" offset="0" value="DSBP\0\001"/>
+    </magic>
+    <glob pattern="*.sbpx"/>
+    <icon name="daal-desktop"/>
+    <generic-icon name="package-x-generic"/>
+  </mime-type>
+</mime-info>

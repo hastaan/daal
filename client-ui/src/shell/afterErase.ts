@@ -18,6 +18,8 @@
 import { forgetRememberedHealth } from '../publisher/relayHealth';
 import { forgetCustodyStatus } from '../publisher/CustodyGate';
 import { setKeptCheck } from '../lib/backupCheck';
+import { appBackStack } from '../lib/backStack';
+import type { BackStack } from '../lib/backStack';
 
 /** The page's own memory of the state before the wipe. */
 export function forgetPageMemory(): void {
@@ -27,14 +29,28 @@ export function forgetPageMemory(): void {
 }
 
 /** Inside the app (Tauri), load the page again; elsewhere (the browser
- *  harness, tests) nothing. Returns whether it reloaded. */
-export function reloadAfterErase(win: Window | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+ *  harness, tests) nothing. Returns whether it reloaded.
+ *
+ *  The back stack is abandoned first: the erase sheet closes in the same
+ *  handler, and its Back entry must not be removed by going back in the
+ *  history after the reload has started (WebView2 cancels the reload
+ *  then; the page stayed on the wiped state on Windows). A reload that
+ *  throws undoes that. */
+export function reloadAfterErase(
+    win: Window | undefined = typeof window === 'undefined' ? undefined : window,
+    stack: Pick<BackStack, 'abandonForReload'> | null = null,
+): boolean {
     if (!win) return false;
     if (!(win as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) return false;
+    let undo: (() => void) | undefined;
     try {
+        undo = (stack ?? appBackStack())?.abandonForReload();
         win.location.reload();
         return true;
     } catch {
+        // No reload is coming: give Back its handlers again, or Back
+        // would do nothing (Android: never leave the app) from now on.
+        undo?.();
         return false;
     }
 }

@@ -361,18 +361,45 @@ pub fn append_claim(
 /// safely somewhere else (the record is in the database, or the cloud
 /// side is gone). Never on a failure.
 pub fn remove(journal_dir: &Path, operator_id: i64) {
-    let _ = std::fs::remove_file(journal_path(journal_dir, operator_id));
+    let j = journal_path(journal_dir, operator_id);
+    let _ = std::fs::remove_file(&j);
+    let l = lock_path(&j);
+    if l != j {
+        let _ = std::fs::remove_file(l);
+    }
+}
+
+/// The file a running `provision` holds its lock on.
+///
+/// Unix: the journal itself (flock, advisory). Windows: `<journal>.lock`
+/// beside it (`publisher/deploy/provjournal/lock_windows.go`). Windows
+/// locks are mandatory, so a lock on the journal would stop this side
+/// reading it, and this side's whole-file probe would block the child's
+/// appends; nobody reads or writes the lock file.
+pub fn lock_path(journal: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let mut p = journal.as_os_str().to_os_string();
+        p.push(".lock");
+        PathBuf::from(p)
+    } else {
+        journal.to_path_buf()
+    }
 }
 
 /// Is a setup still running against this journal?
 ///
-/// The child holds an EXCLUSIVE lock for its whole life and the kernel
-/// drops it when the child dies, however it dies. So a shared lock that
-/// cannot be taken means a live child. A missing file is not locked.
-#[cfg(unix)]
+/// The child holds an EXCLUSIVE lock (see [`lock_path`]) for its whole
+/// life and the OS drops it when the child dies, however it dies. So a
+/// shared lock that cannot be taken means a live child. A missing file
+/// is not locked.
+///
+/// Windows had no lock until the M6 fix: with `daal-deploy.exe` shipped,
+/// a helper that outlives the app (killed app, an installer's kill of
+/// `daal-desktop.exe`) must read as running, or the next start resumes
+/// or retries a setup that is still renting.
 #[allow(clippy::incompatible_msrv)]
 pub fn is_locked(path: &Path) -> bool {
-    let Ok(f) = std::fs::File::open(path) else {
+    let Ok(f) = std::fs::File::open(lock_path(path)) else {
         return false;
     };
     match f.try_lock_shared() {
@@ -383,11 +410,6 @@ pub fn is_locked(path: &Path) -> bool {
         Err(std::fs::TryLockError::WouldBlock) => true,
         Err(std::fs::TryLockError::Error(_)) => false,
     }
-}
-
-#[cfg(not(unix))]
-pub fn is_locked(_path: &Path) -> bool {
-    false
 }
 
 #[cfg(test)]
@@ -551,7 +573,9 @@ mod tests {
         assert!(append_claim(dir.path(), 9, "hetzner", "fsn1", " ", 1).is_err());
     }
 
-    #[cfg(unix)]
+    /// The holder locks what `provision` locks (the journal on unix, the
+    /// `.lock` file beside it on Windows); a second handle in the same
+    /// process conflicts as another process would, on both.
     #[test]
     #[allow(clippy::incompatible_msrv)]
     fn an_exclusive_lock_reads_as_running_and_its_release_as_not() {
@@ -560,10 +584,26 @@ mod tests {
         assert!(!is_locked(&path), "no file is not a running setup");
         std::fs::write(&path, RUN1).unwrap();
         assert!(!is_locked(&path));
-        let holder = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let holder = std::fs::OpenOptions::new().create(true).append(true).open(lock_path(&path)).unwrap();
         holder.lock().unwrap();
         assert!(is_locked(&path));
+        // The journal stays readable while a run holds its lock.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), RUN1);
         drop(holder);
         assert!(!is_locked(&path));
+        remove(dir.path(), 4);
+        assert!(!path.exists() && !lock_path(&path).exists());
+    }
+
+    #[test]
+    fn the_lock_is_the_journal_on_unix_and_a_file_beside_it_on_windows() {
+        let j = Path::new("/d/7.jsonl");
+        if cfg!(windows) {
+            assert_eq!(lock_path(j), PathBuf::from("/d/7.jsonl.lock"));
+        } else {
+            assert_eq!(lock_path(j), j);
+        }
+        // That the backup and its running-setup check skip the lock file:
+        // publisher_backup_tests.rs, a_journal_lock_file_is_not_a_journal.
     }
 }

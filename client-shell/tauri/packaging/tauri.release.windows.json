@@ -1,0 +1,12 @@
+{
+    "bundle": {
+        "resources": {
+            "stage/windows-x64/libdaalcore.dll": "resources/libdaalcore.dll",
+            "stage/windows-x64/libcronet.dll": "resources/libcronet.dll",
+            "stage/windows-x64/libcronet.dll.stamp": "resources/libcronet.dll.stamp"
+        },
+        "externalBin": [
+            "binaries/daal-deploy"
+        ]
+    }
+}

@@ -95,6 +95,7 @@
   "add.err.ErrCustodyLocked": "Daal is locked. Open “My Daal address” to unlock it.",
   "add.err.ErrEnvelopeCorrupt": "This phone cannot open this file. Send your Daal address and ask again.",
   "add.err.ErrBridge": "Could not open the file. Close Daal and open it again.",
+  "add.err.ErrHelperMissing": "Could not open the file. Install Daal again.",
   "add.err.rejected": "Ask for a new file.",
   "add.err.reason.bundle_signature_invalid": "This file failed its checks. Ask them to send it again.",
   "add.err.reason.bundle_corrupted": "This file failed its checks. Ask them to send it again.",
@@ -297,7 +298,7 @@
   "settings.panic_wipe.erasing": "Erasing…",
   "settings.panic_wipe.failed": "Daal could not confirm the erase.",
   "settings.panic_wipe.failed_next": "To be sure, uninstall Daal in the phone's settings.",
-  "settings.panic_wipe.failed_next_desktop": "To be sure, uninstall Daal and delete its data.",
+  "settings.panic_wipe.failed_next_desktop": "Quit Daal and open it again to finish.",
   "settings.failed": "Could not change this.",
   "settings.advanced.title": "Advanced",
   "settings.dev.title": "Developer tools",
@@ -403,6 +404,7 @@
   "qr.send.error.body": "If there is no file for everyone yet, make it first.",
   "qr.send.title.everyone": "Show this to their phone",
   "pub.recipients.adding": "Adding…",
+  "pub.recipients.adding_elapsed": "Adding… ({s}s)",
   "pub.recipients.adding_detail": "Keep this screen open.",
   "pub.recipients.rotate.done.made": "New file for {name}",
   "pub.helper_ip.title": "Check your network address",
@@ -2225,5 +2227,6 @@
   "pub.servers.reminder": "{n} servers not on this phone",
   "pub.servers.reminder_one": "1 server not on this phone",
   "pub.servers.reminder_desktop": "{n} servers not on this computer",
-  "pub.servers.reminder_one_desktop": "1 server not on this computer"
+  "pub.servers.reminder_one_desktop": "1 server not on this computer",
+  "settings.autostart": "Start with the computer"
 }

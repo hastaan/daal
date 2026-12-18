@@ -17,7 +17,7 @@
 # engine's tests under the race detector. They are too long for a push.
 #
 # One more runs on every event: desktop-shell, the Tauri app crate's own
-# tests, which need GTK/WebKitGTK headers the laptop does not have.
+# tests (GTK/WebKitGTK headers), with the daal command's crates.
 name: gate
 
 on:
@@ -124,7 +124,7 @@ jobs:
           path: ${{ runner.temp }}/junit
           key: ${{ steps.junit-cache.outputs.cache-primary-key }}
       - name: Tools the gates shell out to
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep nftables iproute2 util-linux openssl
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep nftables iproute2 util-linux openssl gcc-mingw-w64-x86-64
       # The end-to-end rig (test-rigs/worldbox) builds its world inside an
       # unprivileged user namespace. Ubuntu 24.04 runners restrict those
       # through AppArmor; without this the rig exits 77 and the gate fails
@@ -195,9 +195,15 @@ jobs:
             exit 1
           fi
           echo "desktop engine: $(echo "$d" | wc -l) engine_* exports, the same as the stub's"
-          # No Windows toolchain here: the Windows half of the engine gets
-          # its compiler pass from vet (pure Go, no cgo).
-          (cd core && GOOS=windows CGO_ENABLED=0 go vet -tags singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest ./engine/ ./desync/)
+          # No Windows job (owner decision): the Windows half of the engine
+          # gets its compiler pass from vet with the release tags, pure Go
+          # first, then the c-shared ABI and the cgo self-dir helper through
+          # mingw-w64 in the win32 thread model (the model the release DLL
+          # is built with, tools/build-engine-desktop.sh;
+          # specs/desktop-packaging-v1.md M4.1).
+          wtags=cshared,singbox,daal_proxy,with_gvisor,with_quic,with_wireguard,with_utls,with_naive_outbound,with_purego,nofieldtest
+          (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags "$wtags" ./engine/ ./desync/ ./proxy/... ./routestore/...)
+          (cd core && GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc-win32 go vet -tags "$wtags" ./abi/ ./cmd/libdaalcore/ ./engine/)
       # The release tools (REL-CLOBBER) and the landing page's download
       # list (PUB-DL) run inside the hook below since wave 7.
       - name: Gate
@@ -205,9 +211,12 @@ jobs:
 
   # The desktop shell (client-shell/tauri/src-tauri) is its own cargo
   # workspace, outside the one `./daal test` covers, and it links GTK and
-  # WebKitGTK, whose headers the build laptop does not have. So its tests
-  # run only here, and this job is deliberately not part of
-  # tools/hooks/pre-push. Since wave 11 the crate builds patched copies of
+  # WebKitGTK. The laptop has those headers now (webkit2gtk-4.1 and
+  # gtk+-3.0 dev files), but a full build there is long, so its tests run
+  # here and this job is deliberately not part of tools/hooks/pre-push.
+  # The job also runs daal-host and daal-cli (the root workspace; `./daal
+  # test` runs them too) and checks that the release `daal` command links
+  # no window library (desktop packaging spec M2.2). Since wave 11 the crate builds patched copies of
   # wry and tao (client-shell/tauri/vendor/*/PATCHES.md, its
   # [patch.crates-io]): the Android side is checked on the laptop, and this
   # job is what builds the desktop (Linux GTK) side of those crates.
@@ -231,7 +240,9 @@ jobs:
       # next run build Tauri and WebKitGTK cold again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: client-shell/tauri/src-tauri
+          workspaces: |
+            client-shell/tauri/src-tauri
+            client-shell/tauri
           cache-on-failure: true
       # libappindicator (tray) is opened at run time, not linked; no test
       # needs it, nor librsvg, libxdo or OpenSSL.
@@ -250,6 +261,16 @@ jobs:
           fi
           cargo check --locked --features custom-protocol --lib --bins
         working-directory: client-shell/tauri/src-tauri
+      # The shared host code and the daal command (root workspace).
+      - name: daal-host and daal-cli tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p daal-host -p daal-cli
+        working-directory: client-shell/tauri
+      - name: The daal command links no window library
+        if: ${{ !cancelled() }}
+        run: |
+          (cd client-shell/tauri && cargo build --locked --release -p daal-cli)
+          bash tools/check-cli-linkage.sh client-shell/tauri/target/release/daal
 
   # The whole rig: every censor scenario on all seven families, the
   # pinned-release lifecycle, rotation, the standby, the CDN and Google

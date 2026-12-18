@@ -14,7 +14,7 @@
 // here is the raw reason for the Details fold". The sentence the person
 // reads is ours (`engine.start_failed.*`), never the reason.
 import { useCallback, useEffect, useState } from 'react';
-import { engineStatus } from './bridge';
+import { engineStatus, isAndroid } from './bridge';
 import { errorText } from './errorText';
 
 export interface EngineStart {
@@ -72,6 +72,25 @@ export function engineStartProblem(
     return null;
 }
 
+/** The what-to-do line under "Daal could not start", by the reason.
+ *
+ *  On a computer, a part of Daal that is missing or cannot be loaded
+ *  (the engine library not found, quarantined by an antivirus, from
+ *  another build): opening Daal again cannot help, installing it again
+ *  does. Anything else keeps the restart line (M5 found the restart
+ *  advice shown for a missing library).
+ *
+ *  Android always keeps the restart line. There "engine load failed" is
+ *  a dlopen failure that can pass (out of memory on a low-RAM phone), and
+ *  "install again" reads as "uninstall, then install", which deletes the
+ *  saved routes and a publisher's operator database for good. */
+export function startFailedAdviceKey(detail?: string, android: boolean = isAndroid()): string {
+    if (android) return 'engine.start_failed.body';
+    return detail && /could not find libdaalcore|engine load failed/i.test(detail)
+        ? 'engine.start_failed.reinstall'
+        : 'engine.start_failed.body';
+}
+
 /** May a tap on the Connection page's main button go ahead? With a
  *  start problem a connect (or the recovery sheet, which only offers
  *  other connects) can do nothing but fail under a notice that already
@@ -125,4 +144,18 @@ export function useEngineStartProblem(): [StartProblem | null, (e: unknown) => v
         });
     }, []);
     return [engineStartProblem(status, rejection), report];
+}
+
+/** Is this engine version one the page cannot work with? Keep the prefix
+ *  in lockstep with REQUIRED_VERSION_PREFIX in
+ *  client-shell/tauri/daal-desktop-core/src/engine.rs and the
+ *  engine_version pin in core/abi/abi.go.
+ *
+ *  An empty version is not a mismatch: it is what a shell whose engine
+ *  library did not load at all answers (desktop packaging spec D28), and
+ *  the start-problem notice (`engineStartProblem`) says that, with the
+ *  reason under Details, instead of the version blocker. */
+export function isVersionMismatch(engineVersion: string): boolean {
+    if (engineVersion === '') return false;
+    return !engineVersion.startsWith('daal-core 0.9');
 }

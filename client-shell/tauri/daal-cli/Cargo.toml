@@ -1,0 +1,40 @@
+[package]
+name = "daal-cli"
+# Kept equal to VERSION, tauri.conf.json and src-tauri (desktop packaging
+# spec M3.2 step 2).
+version = "0.3.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The `daal` command: status, connect, import and a headless `daal run`, over the desktop app's control channel (desktop packaging spec M2). No window library."
+
+[[bin]]
+name = "daal"
+path = "src/main.rs"
+
+# Only crates the root lock already carries; nothing that links GTK or
+# WebKit (tools/check-cli-linkage.sh).
+[dependencies]
+daal-host = { path = "../daal-host" }
+daal-desktop-core = { path = "../daal-desktop-core" }
+daal-wizard = { path = "../daal-wizard" }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+log = "0.4"
+zeroize = "1.8"
+
+[target.'cfg(unix)'.dependencies]
+# SIGTERM, SIGINT and SIGHUP for `daal run` (M2.3 step 9): the registry
+# under signal-hook, already in this lock and in src-tauri's.
+signal-hook-registry = "1.4"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+# Unsafe only where `daal run` registers its signal handlers (run.rs),
+# allowed there locally.
+unsafe_code = "deny"

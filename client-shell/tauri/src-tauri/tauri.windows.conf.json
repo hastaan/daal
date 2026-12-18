@@ -1,0 +1,64 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "app": {
+        "windows": [
+            {
+                "label": "main",
+                "title": "Daal",
+                "width": 1280,
+                "height": 820,
+                "minWidth": 960,
+                "minHeight": 600,
+                "decorations": true,
+                "transparent": false,
+                "resizable": true,
+                "maximizable": true,
+                "minimizable": true,
+                "closable": true,
+                "create": false
+            }
+        ]
+    },
+    "bundle": {
+        "targets": [
+            "nsis"
+        ],
+        "fileAssociations": [
+            {
+                "ext": [
+                    "sbp"
+                ],
+                "name": "Daal.File",
+                "description": "Daal file",
+                "mimeType": "application/vnd.daal.sbp",
+                "role": "Viewer"
+            },
+            {
+                "ext": [
+                    "sbpx"
+                ],
+                "name": "Daal.File",
+                "description": "Daal file",
+                "mimeType": "application/vnd.daal.sbpx",
+                "role": "Viewer"
+            }
+        ],
+        "windows": {
+            "nsis": {
+                "installMode": "currentUser",
+                "languages": [
+                    "English",
+                    "Farsi"
+                ],
+                "customLanguageFiles": {
+                    "English": "../packaging/windows/nsis/English.nsh",
+                    "Farsi": "../packaging/windows/nsis/Farsi.nsh"
+                },
+                "displayLanguageSelector": false,
+                "installerIcon": "icons/icon.ico",
+                "sidebarImage": "../packaging/windows/nsis/sidebar.bmp",
+                "installerHooks": "../packaging/windows/nsis/hooks.nsh"
+            }
+        }
+    }
+}

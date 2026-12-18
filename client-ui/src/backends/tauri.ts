@@ -28,10 +28,12 @@ import { parseSurvey } from '../lib/routeSurvey';
 import { drillRequest, parseDrill, type DrillAnswer } from '../lib/backupCheck';
 import { FIELD_TEST_OFF, parseFieldTestReport, parseFieldTestStatus } from '../lib/fieldTest';
 import { gradesAreForThisNetwork, parseHostNetwork, webviewMayReportNetwork } from '../lib/networkFacts';
+import { parseAutostart } from '../lib/autostart';
 import { invoke } from '@tauri-apps/api/core';
 import type {
     AddSubscriptionRequest,
     AutoConnectResult,
+    AutostartStatus,
     BootstrapStatus,
     BurnpressureVerdict,
     ConnMode,
@@ -961,6 +963,20 @@ export class TauriContract implements D2Contract {
 
     async lifecycleEvent(token: LifecycleToken): Promise<void> {
         await invoke<void>('lifecycle_event', { token });
+    }
+
+    async setShellLocale(locale: string): Promise<void> {
+        // Android has no tray and no shell prefs.
+        if (bridgeIsAndroid()) return;
+        await invoke<void>('set_shell_locale', { locale });
+    }
+
+    async autostartStatus(): Promise<AutostartStatus> {
+        return parseAutostart(await invoke<unknown>('autostart_status'));
+    }
+
+    async autostartSet(on: boolean): Promise<AutostartStatus> {
+        return parseAutostart(await invoke<unknown>('autostart_set', { on }));
     }
 
     async applyCooldown(

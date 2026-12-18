@@ -202,8 +202,35 @@ fn stage_pending(app: &AppHandle) -> Result<Option<String>, String> {
     Ok(raw.map(|p| finish_staged(PathBuf::from(p)).to_string_lossy().to_string()))
 }
 
+/// A file a second start of the app handed over while this one runs
+/// (desktop packaging spec M1.3, `open_file` on the control channel),
+/// waiting for the page's next `take_opened_file`.
+#[cfg(not(target_os = "android"))]
+static DESKTOP_PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Desktop: a `.sbp` / `.sbpx` path a second start forwarded. Announced
+/// at once when the page listens; otherwise (a `--hidden` start whose
+/// page is only now being made) it waits for the page's first
+/// `take_opened_file`. A newer file replaces one still waiting.
+#[cfg(not(target_os = "android"))]
+pub fn offer_desktop_file(app: &AppHandle, path: String) {
+    use tauri::Emitter;
+    if PAGE_LISTENS.load(Ordering::SeqCst) {
+        match app.emit(OPENED_FILE_EVENT, OpenedFilePayload { path: path.clone() }) {
+            Ok(()) => return,
+            Err(e) => log::warn!("opened file: could not announce it: {e}"),
+        }
+    }
+    *DESKTOP_PENDING.lock().unwrap_or_else(|p| p.into_inner()) = Some(path);
+}
+
+/// Desktop: a file a second start forwarded first, then the one this
+/// start was given on its own command line (once).
 #[cfg(not(target_os = "android"))]
 fn stage_pending(_app: &AppHandle) -> Result<Option<String>, String> {
+    if let Some(p) = DESKTOP_PENDING.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        return Ok(Some(p));
+    }
     if ARG_TAKEN.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }
@@ -489,6 +516,7 @@ mod desktop_clipboard {
 
     fn run(program: &str, args: &[&str], text: &str) -> bool {
         let mut cmd = Command::new(program);
+        daal_desktop_core::hostenv::apply(&mut cmd);
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

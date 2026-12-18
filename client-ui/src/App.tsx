@@ -8,6 +8,8 @@ import ShellRouter from './shell/ShellRouter';
 import Onboarding from './onboarding/Onboarding';
 import { Badge } from './design/primitives';
 import { versionWithCommit } from './lib/buildInfo';
+import { isVersionMismatch } from './lib/engineStart';
+import { isAndroid } from './lib/bridge';
 
 export default function App() {
     const contract = useContract();
@@ -54,7 +56,7 @@ export default function App() {
                 // Keep this prefix in lockstep with REQUIRED_VERSION_PREFIX
                 // in client-shell/tauri/daal-desktop-core/src/engine.rs and
                 // the engine_version pin in core/abi/abi.go.
-                if (!v.engineVersion.startsWith('daal-core 0.9')) {
+                if (isVersionMismatch(v.engineVersion)) {
                     setVersionMismatch(true);
                 }
             })
@@ -77,9 +79,19 @@ export default function App() {
         return () => clearInterval(id);
     }, [contract, engineLive]);
 
-    // Lifecycle event emitter — wake/sleep + memory pressure hints.
+    // Desktop: the tray and the shell's own messages speak the page's
+    // language, at start and on each change (desktop packaging spec D15).
     useEffect(() => {
         if (!engineLive) return;
+        contract.setShellLocale(locale).catch(() => { /* an older shell */ });
+    }, [contract, engineLive, locale]);
+
+    // Lifecycle event emitter — wake/sleep + memory pressure hints.
+    // Not on the desktop (M1.7): there a hidden window is Daal living in
+    // the tray, not a phone going to sleep, and the hint is diagnostics
+    // only.
+    useEffect(() => {
+        if (!engineLive || !isAndroid()) return;
         const onVisibility = () => {
             const token = document.hidden ? 'will_sleep' : 'did_wake';
             contract.lifecycleEvent(token).catch(() => {});

@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -51,8 +52,11 @@ type Static struct {
 // Journal is an open, locked journal file. It implements
 // provider.ProvisionJournal and adds the CLI-level Done/Failed events.
 type Journal struct {
-	mu     sync.Mutex
-	f      *os.File
+	mu sync.Mutex
+	f  *os.File
+	// lock is the Windows lock file (lock_windows.go); nil where the
+	// lock is on f itself.
+	lock   io.Closer
 	seq    int
 	static Static
 	now    func() time.Time
@@ -79,7 +83,8 @@ func Open(path string, st Static, warn func(ev string, err error)) (*Journal, er
 	if err != nil {
 		return nil, fmt.Errorf("provjournal: open %s: %w", path, err)
 	}
-	if err := lockExclusive(f); err != nil {
+	lock, err := lockJournal(path, f)
+	if err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -92,7 +97,7 @@ func Open(path string, st Static, warn func(ev string, err error)) (*Journal, er
 	if warn == nil {
 		warn = func(string, error) {}
 	}
-	return &Journal{f: f, static: st, now: time.Now, warn: warn, createdServers: map[string]bool{}}, nil
+	return &Journal{f: f, lock: lock, static: st, now: time.Now, warn: warn, createdServers: map[string]bool{}}, nil
 }
 
 // SetClock is a test seam.
@@ -105,6 +110,10 @@ func (j *Journal) Close() error {
 	}
 	err := j.f.Close()
 	j.f = nil
+	if j.lock != nil {
+		_ = j.lock.Close()
+		j.lock = nil
+	}
 	return err
 }
 

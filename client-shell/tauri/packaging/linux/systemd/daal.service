@@ -1,0 +1,36 @@
+# Daal without a window, as a systemd user service (desktop packaging
+# spec M2.3). Installed by the Daal package, never enabled by it.
+#
+#   systemctl --user enable --now daal
+#   daal status
+#
+# This service and the window app's "Start with the computer" switch are
+# alternatives: use one of them. Only one Daal runs at a time; while the
+# window app runs, this service exits with 7 ("already running") and is
+# not restarted (RestartPreventExitStatus below).
+#
+# A user service stops when you log out. To keep Daal running while no
+# one is logged in (a home server), turn on lingering for your user once:
+#
+#   loginctl enable-linger "$USER"
+#
+# The system proxy is left alone; programs use the address `daal proxy`
+# prints (127.0.0.1 and a port). To let Daal set the system proxy as the
+# window app does, add --system-proxy to ExecStart in an override
+# (systemctl --user edit daal).
+[Unit]
+Description=Daal (no window)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/daal run
+Restart=on-failure
+# 7: another Daal already runs; 2: a wrong command line. Retrying helps neither.
+RestartPreventExitStatus=7 2
+RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

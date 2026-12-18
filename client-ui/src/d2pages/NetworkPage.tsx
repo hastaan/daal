@@ -127,6 +127,7 @@ import {
 import { FileCard, WayRow } from '../components/files/FileParts';
 import { fileTitle, isPastedGroup } from '../components/files/pasted';
 import { failingHere, isPastedRoute, readSurvey, type SurveyRead } from '../components/pasteSurvey';
+import { onConnChanged } from '../lib/connChanged';
 
 interface Props {
     t: (k: string) => string;
@@ -390,9 +391,12 @@ export default function NetworkPage({ t, onNavigate }: Props) {
         };
         void tick();
         const id = setInterval(() => void tick(), 2000);
+        // Desktop: the tray or the reconnect at start changed it.
+        const offChanged = onConnChanged(() => void tick());
         return () => {
             alive = false;
             clearInterval(id);
+            offChanged();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [contract]);

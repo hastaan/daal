@@ -26,7 +26,7 @@
 //! need it. **Do not add new callers of `seal`.** New secrets go
 //! through `DeviceCustody::put`.
 //!
-//! Outer layer: OS-keystore (`keyring` crate v3 — macOS Keychain,
+//! Outer layer: OS-keystore (`keyring` crate v2 — macOS Keychain,
 //! Windows Credential Manager via DPAPI, Linux libsecret).
 //! Inner layer: AES-GCM with a 32-byte key derived from a 6-12
 //! digit PIN + per-install salt via Argon2id.
@@ -121,7 +121,7 @@ pub struct Keystore {
 /// is the production default; `Memory` is for unit tests; `File`
 /// is for platforms without a native keyring (Android).
 pub enum Backend {
-    /// Production desktop: `keyring` crate v3 against the OS keystore.
+    /// Production desktop: `keyring` crate v2 against the OS keystore.
     Os,
     /// Test: in-memory map keyed by alias. NOT for production use.
     Memory(std::sync::Mutex<std::collections::HashMap<String, String>>),
@@ -235,7 +235,7 @@ impl Keystore {
     /// stat either, and it is worth being precise about that: on the
     /// File backend this reads the opaque base64 blob off disk, and on
     /// the OS-keyring backend it *retrieves the credential*
-    /// (`Entry::get_password`), because `keyring` v3 exposes no
+    /// (`Entry::get_password`), because `keyring` exposes no
     /// existence check that stops short of a read. On a platform where
     /// the item carries an ACL — a locked gnome-keyring, a macOS
     /// Keychain per-item prompt — that retrieval can raise a system
@@ -279,7 +279,7 @@ impl Keystore {
             Backend::Os => {
                 let entry = keyring::Entry::new(SERVICE, alias)
                     .map_err(|e| KeystoreError::Keyring(e.to_string()))?;
-                match entry.delete_credential() {
+                match entry.delete_password() {
                     Ok(()) => Ok(()),
                     Err(keyring::Error::NoEntry) => Ok(()),
                     Err(e) => Err(KeystoreError::Keyring(e.to_string())),
@@ -426,6 +426,35 @@ compile_error!(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// M1.0: the OS store really persists. A value put through one
+    /// `Entry` is read back through a NEW `Entry` (a new process sees
+    /// the same thing). keyring 3 without a platform feature compiled a
+    /// mock store, where this read found nothing. Needs a desktop
+    /// session with a Secret Service (GNOME Keyring, KWallet) or Windows'
+    /// Credential Manager, so it is ignored by default:
+    /// `cargo test -p daal-wizard keystore_persists -- --ignored`.
+    #[test]
+    #[ignore]
+    fn keystore_persists_across_entries() {
+        let alias = format!("daal.test.persist.{}", std::process::id());
+        let value = "persisted-value";
+        {
+            let e = keyring::Entry::new(SERVICE, &alias).expect("entry");
+            e.set_password(value).expect("set");
+        }
+        let got = keyring::Entry::new(SERVICE, &alias).expect("entry").get_password();
+        let _ = keyring::Entry::new(SERVICE, &alias).map(|e| e.delete_password());
+        assert_eq!(got.expect("read back through a new entry"), value);
+        // And through the keystore itself, as the app uses it.
+        let dir = tempdir().unwrap();
+        let ks = Keystore::new_os(dir.path());
+        ks.seal(&alias, "123456", b"secret").expect("seal");
+        let again = Keystore::new_os(dir.path());
+        let opened = again.open(&alias, "123456");
+        let _ = again.forget(&alias);
+        assert_eq!(opened.expect("open through a new keystore"), b"secret");
+    }
 
     #[test]
     fn round_trip_seal_open() {

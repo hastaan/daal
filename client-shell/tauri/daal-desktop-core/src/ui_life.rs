@@ -180,6 +180,126 @@ pub fn work_in_flight() -> usize {
     WORK.load(Ordering::SeqCst)
 }
 
+// ---- desktop: Close hides, Quit quits (desktop packaging spec M1.1) ----
+
+/// What the window's Close button does on the desktop (D9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Hide the window; Daal stays in the tray.
+    Hide,
+    /// Hide, and say once that Daal is still running (D17).
+    HideWithHint,
+    /// No tray, but publisher work runs: minimize, so the window (where
+    /// that work shows) is never stranded and the work is not cut off.
+    Minimize,
+    /// No tray to come back from (vanilla GNOME without the AppIndicator
+    /// extension) and nothing in flight: Close quits, as before M1.1.
+    /// Without it such a desktop would have no way at all to end Daal.
+    Quit,
+}
+
+/// Close on the desktop. `tray_host`: a tray icon is there to come back
+/// from (Windows when the tray was built; Linux when it was built and a
+/// StatusNotifier host owns its bus name at this moment). `hint_shown`:
+/// the first-close line was already shown once. `work_in_flight`: see
+/// [`quit_allowed`].
+pub fn close_action(tray_host: bool, hint_shown: bool, work_in_flight: usize) -> CloseAction {
+    match (tray_host, hint_shown) {
+        (false, _) if quit_allowed(work_in_flight) => CloseAction::Quit,
+        (false, _) => CloseAction::Minimize,
+        (true, false) => CloseAction::HideWithHint,
+        (true, true) => CloseAction::Hide,
+    }
+}
+
+/// What a `--hidden` start (start at login) does with the window when
+/// there is no tray (D9, D10): without a tray it is created and
+/// minimized, so the app can be found in the taskbar or dash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HiddenStart {
+    /// No window at all until Open (D10: the webview is not created).
+    NoWindow,
+    /// Create it but keep it hidden: a wipe's webview half is still
+    /// pending and only the page can finish it (M1.6).
+    CreateHidden,
+    /// Create it minimized: no tray to come back from.
+    CreateMinimized,
+}
+
+pub fn hidden_start(tray_host: bool, webview_wipe_pending: bool) -> HiddenStart {
+    if !tray_host {
+        HiddenStart::CreateMinimized
+    } else if webview_wipe_pending {
+        HiddenStart::CreateHidden
+    } else {
+        HiddenStart::NoWindow
+    }
+}
+
+/// May a Quit (tray, `daal quit`, the installer's `--quit`) end the app
+/// now? Not while publisher work runs: a quit during a relay build
+/// strands a paid server, exactly as a killed wizard does (M1.1).
+pub fn quit_allowed(work_in_flight: usize) -> bool {
+    work_in_flight == 0
+}
+
+// ---- desktop: the first window fits its screen -------------------------
+
+/// A rectangle on the screen, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The window's size, smallest size and place once fitted, in physical
+/// pixels. `width` / `height` and the minimums are the inside of the
+/// window (what the page gets); `x` / `y` is the outer top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowFit {
+    pub width: u32,
+    pub height: u32,
+    pub min_width: u32,
+    pub min_height: u32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// The frame (title bar and borders) a hidden window may not report yet
+/// (GTK before the window is shown), in logical pixels: never fitted
+/// with less than this.
+pub const FRAME_AT_LEAST: (f64, f64) = (16.0, 40.0);
+
+/// The first window on a screen smaller than it asks for (Windows VM,
+/// 2026-12-17: 1280×820 on a 1280×752 work area, the bottom under the
+/// taskbar; a 1366×768 laptop has about 720 rows above its taskbar).
+/// `inner`, `min`: the configured inside size and smallest size; `frame`:
+/// what the title bar and borders add (outer minus inner); `area`: the
+/// screen's work area (without the taskbar). `None` when the window fits
+/// as it is, and the system places it. Otherwise the inside is cut to
+/// what fits, the smallest size never exceeds the size, and the window
+/// is centred in the work area.
+pub fn fit_window(inner: (u32, u32), min: (u32, u32), frame: (u32, u32), area: ScreenRect) -> Option<WindowFit> {
+    let avail_w = area.width.saturating_sub(frame.0).max(1);
+    let avail_h = area.height.saturating_sub(frame.1).max(1);
+    if inner.0 <= avail_w && inner.1 <= avail_h {
+        return None;
+    }
+    let width = inner.0.min(avail_w);
+    let height = inner.1.min(avail_h);
+    let centre = |start: i32, room: u32, size: u32| start.saturating_add((room.saturating_sub(size) / 2) as i32);
+    Some(WindowFit {
+        width,
+        height,
+        min_width: min.0.min(width),
+        min_height: min.1.min(height),
+        x: centre(area.x, area.width, width + frame.0),
+        y: centre(area.y, area.height, height + frame.1),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +504,99 @@ mod tests {
         let cell = OnceLock::new();
         let _ = cell.set("x");
         assert_eq!(wait_for(&cell, Duration::from_millis(0), Duration::from_millis(10)), Some("x"));
+    }
+
+    #[test]
+    fn close_hides_to_a_tray_and_quits_without_one() {
+        let table = [
+            (true, false, 0, CloseAction::HideWithHint),
+            (true, true, 0, CloseAction::Hide),
+            (true, false, 1, CloseAction::HideWithHint),
+            (true, true, 2, CloseAction::Hide),
+            (false, false, 0, CloseAction::Quit),
+            (false, true, 0, CloseAction::Quit),
+            // Publisher work in flight: never a quit from Close.
+            (false, false, 1, CloseAction::Minimize),
+            (false, true, 3, CloseAction::Minimize),
+        ];
+        for (tray, shown, work, want) in table {
+            assert_eq!(close_action(tray, shown, work), want, "tray={tray} hint_shown={shown} work={work}");
+        }
+    }
+
+    #[test]
+    fn no_close_path_destroys_the_window() {
+        // Every Close outcome keeps `main` (hidden or minimized) or quits
+        // the whole app through its normal exit: a destroyed webview
+        // would lose the wizard's and the page's state. A quit only with
+        // nothing in flight.
+        for tray in [true, false] {
+            for shown in [true, false] {
+                for work in [0, 1] {
+                    let a = close_action(tray, shown, work);
+                    assert!(matches!(a, CloseAction::Hide | CloseAction::HideWithHint | CloseAction::Minimize | CloseAction::Quit));
+                    assert!(a != CloseAction::Quit || (work == 0 && !tray));
+                }
+            }
+        }
+        // And with windows hidden, an exit request with no code is still
+        // an exit only off Android, as before (keep_running unchanged).
+        assert!(!keep_running(false, None));
+    }
+
+    #[test]
+    fn a_hidden_start_makes_no_window_unless_it_must() {
+        assert_eq!(hidden_start(true, false), HiddenStart::NoWindow);
+        assert_eq!(hidden_start(true, true), HiddenStart::CreateHidden);
+        assert_eq!(hidden_start(false, false), HiddenStart::CreateMinimized);
+        assert_eq!(hidden_start(false, true), HiddenStart::CreateMinimized);
+    }
+
+    #[test]
+    fn quit_blocked_while_work_in_flight() {
+        let c = AtomicUsize::new(0);
+        assert!(quit_allowed(c.load(Ordering::SeqCst)));
+        let g = enter(&c);
+        assert!(!quit_allowed(c.load(Ordering::SeqCst)));
+        drop(g);
+        assert!(quit_allowed(c.load(Ordering::SeqCst)));
+    }
+    fn area(x: i32, y: i32, width: u32, height: u32) -> ScreenRect {
+        ScreenRect { x, y, width, height }
+    }
+
+    #[test]
+    fn the_first_window_fits_its_screen() {
+        // The configured window: 1280×820 inside, at least 960×600.
+        let (want, min) = ((1280, 820), (960, 600));
+        // Windows 11 at 100 %: borders 16, title bar and bottom 39.
+        let frame = (16, 39);
+        // A full-HD screen: fits, the system places it.
+        assert_eq!(fit_window(want, min, frame, area(0, 0, 1920, 1032)), None);
+        // The VM: 1280×800 with a 48-row taskbar. Cut to what fits, and
+        // centred in the work area so nothing is under the taskbar.
+        let f = fit_window(want, min, frame, area(0, 0, 1280, 752)).unwrap();
+        assert_eq!((f.width, f.height), (1264, 713));
+        assert_eq!((f.min_width, f.min_height), (960, 600));
+        assert_eq!((f.x, f.y), (0, 0));
+        assert!(f.y + (f.height + frame.1) as i32 <= 752);
+        // A 1366×768 laptop, taskbar 48 rows: the width fits, the height
+        // is cut, the window sits in the middle of the work area.
+        let f = fit_window(want, min, frame, area(0, 0, 1366, 720)).unwrap();
+        assert_eq!((f.width, f.height), (1280, 681));
+        assert_eq!((f.x, f.y), (35, 0));
+        // The same laptop at 125 % (physical pixels, logical 960×600 is
+        // 1200×750): the smallest size gives way to the screen.
+        let f = fit_window((1600, 1025), (1200, 750), (20, 49), area(0, 0, 1366, 720)).unwrap();
+        assert_eq!((f.width, f.height), (1346, 671));
+        assert_eq!((f.min_width, f.min_height), (1200, 671));
+        assert!(f.min_width <= f.width && f.min_height <= f.height);
+        // A second screen to the right, its taskbar on top.
+        let f = fit_window(want, min, frame, area(1920, 40, 1366, 728)).unwrap();
+        assert_eq!((f.x, f.y), (1920 + 35, 40));
+        assert!(f.y + (f.height + frame.1) as i32 <= 40 + 728);
+        // A nonsense work area never gives a zero size.
+        let f = fit_window(want, min, frame, area(0, 0, 10, 10)).unwrap();
+        assert_eq!((f.width, f.height), (1, 1));
     }
 }

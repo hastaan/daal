@@ -26,6 +26,14 @@ mod custody;
 mod opened;
 #[cfg(target_os = "android")]
 mod jni_class;
+// Desktop packaging spec M1: one instance, Close hides, the tray, start
+// at login, the reconnect wish, the control channel.
+#[cfg(desktop)]
+mod shell;
+#[cfg(desktop)]
+mod tray;
+#[cfg(windows)]
+mod win_ui;
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -41,7 +49,6 @@ use daal_desktop_core::{
 use daal_wizard::cli_bridge::{
     BindResult as WizardBindResult, FountainFrame, ProgressEvent,
     RotateContext as WizardRotateContext, RotationRecommendation as WizardRotationRecommendation,
-    SubprocessRunner,
 };
 use daal_wizard::commands as wcmd;
 use daal_wizard::commands::{
@@ -49,11 +56,9 @@ use daal_wizard::commands::{
 };
 use daal_wizard::freshness::{FreshnessEndpointInput, FreshnessStatus, PublishReport};
 use daal_wizard::keystore::Keystore;
-use daal_wizard::operator_db::OperatorDb;
 use daal_wizard::operator_db::{CdnFrontRow, SignedSbpRow, SubkeyRow};
 use daal_wizard::publisher_key::Fingerprint;
 use daal_wizard::staging::default_staging_dir;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -63,6 +68,7 @@ use tauri_plugin_opener::OpenerExt;
 /// is unchanged when the wizard isn't in use.
 pub struct WizardStateMgr(pub wcmd::WizardCtx);
 
+#[cfg(mobile)]
 fn lib_filename() -> &'static str {
     if cfg!(target_os = "windows") {
         "libdaalcore.dll"
@@ -73,36 +79,17 @@ fn lib_filename() -> &'static str {
     }
 }
 
+/// Desktop: where the engine library is, as `daal` looks for it too
+/// (daal_host::paths). A debug build also finds the library `./daal
+/// build` (or tools/build-engine-desktop.sh) staged in
+/// `src-tauri/resources/`, with Cronet beside it (`npm run dev`).
 #[cfg(desktop)]
 fn locate_engine_lib(state_dir: &PathBuf) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("DAAL_ENGINE_LIB") {
-        let p = PathBuf::from(p);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            if let Some(p) = locate_engine_lib_in(parent, state_dir, lib_filename()) {
-                return Some(p);
-            }
-        }
-    }
-    let p = state_dir.join("lib").join(lib_filename());
-    if p.exists() {
-        return Some(p);
-    }
-    // Dev run (`npm run dev`): the library `./daal build` (or
-    // tools/build-engine-desktop.sh) staged in src-tauri/resources/, with
-    // Cronet beside it. Debug builds only.
     #[cfg(debug_assertions)]
-    {
-        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join(lib_filename());
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    None
+    let dev = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
+    #[cfg(not(debug_assertions))]
+    let dev: Option<PathBuf> = None;
+    daal_host::paths::locate_engine_lib(state_dir, dev.as_deref())
 }
 
 // Mobile platforms package the engine lib inside the app bundle and the
@@ -118,201 +105,6 @@ fn locate_engine_lib(_state_dir: &PathBuf) -> Option<PathBuf> {
 #[cfg(target_os = "ios")]
 fn locate_engine_lib(_state_dir: &PathBuf) -> Option<PathBuf> {
     Some(PathBuf::from(lib_filename()))
-}
-
-/// Pure search routine factored out of `locate_engine_lib` so unit
-/// tests can exercise each candidate without mocking `current_exe`.
-/// Search order, returning the first existing match:
-///
-///   1. `<exe_dir>/resources/<lib>`                              — Windows NSIS
-///   2. `<exe_dir>/../Resources/<lib>`                           — macOS .app bundle
-///   3. `<exe_dir>/../lib/Daal Desktop/resources/<lib>`         — Linux .deb / .AppImage (current productName)
-///   4. `<exe_dir>/../lib/daal-desktop/resources/<lib>`         — Linux .deb (sanitised variant)
-///   5. `<exe_dir>/../lib/Daal/resources/<lib>`                 — legacy productName layout
-///   6. `<exe_dir>/<lib>`                                        — raw dev / sideload
-///
-/// The Linux candidates cover both possible sanitisation outputs of
-/// `productName = "Daal Desktop"` (the literal name with a space, and
-/// the lowercased-hyphenated variant) plus the legacy "Daal" layout
-/// for users who never reinstalled. The smoke test in desktop.yml
-/// exercises whichever path the current tauri-bundler chooses.
-#[cfg(desktop)]
-fn locate_engine_lib_in(exe_dir: &Path, _state_dir: &PathBuf, lib: &str) -> Option<PathBuf> {
-    let candidates = [
-        exe_dir.join("resources").join(lib),
-        exe_dir.join("../Resources").join(lib),
-        exe_dir
-            .join("../lib")
-            .join("Daal Desktop")
-            .join("resources")
-            .join(lib),
-        exe_dir
-            .join("../lib")
-            .join("daal-desktop")
-            .join("resources")
-            .join(lib),
-        exe_dir
-            .join("../lib")
-            .join("Daal")
-            .join("resources")
-            .join(lib),
-        exe_dir.join(lib),
-    ];
-    for p in candidates {
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    None
-}
-
-#[cfg(all(test, desktop))]
-mod locate_tests {
-    use super::*;
-    use std::fs;
-
-    fn touch(p: &Path) {
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(p, b"").unwrap();
-    }
-
-    #[test]
-    fn locate_finds_in_resources_subdir() {
-        // Tauri's NSIS / .deb / .AppImage install layout.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().to_path_buf();
-        let state_dir = tmp.path().join("state");
-        let dll = exe_dir.join("resources").join("libdaalcore.dll");
-        touch(&dll);
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.dll")
-            .expect("should find DLL in resources/");
-        assert_eq!(found.canonicalize().unwrap(), dll.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_finds_in_app_resources_dir() {
-        // macOS .app bundle layout: exe lives in <App>/Contents/MacOS/,
-        // resources live in <App>/Contents/Resources/.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().join("Contents").join("MacOS");
-        fs::create_dir_all(&exe_dir).unwrap();
-        let dylib = tmp
-            .path()
-            .join("Contents")
-            .join("Resources")
-            .join("libdaalcore.dylib");
-        touch(&dylib);
-        let state_dir = tmp.path().join("state");
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.dylib")
-            .expect("should find dylib in ../Resources/");
-        assert_eq!(found.canonicalize().unwrap(), dylib.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_finds_in_linux_lib_subdir_legacy_daal() {
-        // Legacy productName "Daal" layout (alpha.1 builds before
-        // the rename): /usr/lib/Daal/resources/libdaalcore.so
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().join("usr").join("bin");
-        std::fs::create_dir_all(&exe_dir).unwrap();
-        let so = tmp
-            .path()
-            .join("usr")
-            .join("lib")
-            .join("Daal")
-            .join("resources")
-            .join("libdaalcore.so");
-        touch(&so);
-        let state_dir = tmp.path().join("state");
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.so")
-            .expect("should find .so via legacy Daal/ path");
-        assert_eq!(found.canonicalize().unwrap(), so.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_finds_in_linux_lib_subdir_with_space() {
-        // Current productName "Daal Desktop" → tauri-bundler may emit
-        // /usr/lib/Daal Desktop/resources/libdaalcore.so verbatim.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().join("usr").join("bin");
-        std::fs::create_dir_all(&exe_dir).unwrap();
-        let so = tmp
-            .path()
-            .join("usr")
-            .join("lib")
-            .join("Daal Desktop")
-            .join("resources")
-            .join("libdaalcore.so");
-        touch(&so);
-        let state_dir = tmp.path().join("state");
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.so")
-            .expect("should find .so in 'Daal Desktop' resources path");
-        assert_eq!(found.canonicalize().unwrap(), so.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_finds_in_linux_lib_subdir_lowercased() {
-        // Or tauri-bundler may emit the sanitised form
-        // /usr/lib/daal-desktop/resources/libdaalcore.so.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().join("usr").join("bin");
-        std::fs::create_dir_all(&exe_dir).unwrap();
-        let so = tmp
-            .path()
-            .join("usr")
-            .join("lib")
-            .join("daal-desktop")
-            .join("resources")
-            .join("libdaalcore.so");
-        touch(&so);
-        let state_dir = tmp.path().join("state");
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.so")
-            .expect("should find .so in daal-desktop/ resources path");
-        assert_eq!(found.canonicalize().unwrap(), so.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_falls_back_to_exe_adjacent() {
-        // Raw `cargo build` / sideload layout — DLL right next to exe.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().to_path_buf();
-        let state_dir = tmp.path().join("state");
-        let so = exe_dir.join("libdaalcore.so");
-        touch(&so);
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.so")
-            .expect("should find adjacent to exe");
-        assert_eq!(found.canonicalize().unwrap(), so.canonicalize().unwrap());
-    }
-
-    #[test]
-    fn locate_returns_none_when_missing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state_dir = tmp.path().join("state");
-        let result = locate_engine_lib_in(tmp.path(), &state_dir, "libdaalcore.so");
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn locate_prefers_resources_over_exe_adjacent() {
-        // Both exist — `resources/` MUST win (it's the canonical
-        // installed-bundle location). This guards against a future
-        // refactor accidentally reordering the candidate list.
-        let tmp = tempfile::tempdir().unwrap();
-        let exe_dir = tmp.path().to_path_buf();
-        let state_dir = tmp.path().join("state");
-        let adjacent = exe_dir.join("libdaalcore.dll");
-        touch(&adjacent);
-        let bundled = exe_dir.join("resources").join("libdaalcore.dll");
-        touch(&bundled);
-        let found = locate_engine_lib_in(&exe_dir, &state_dir, "libdaalcore.dll").unwrap();
-        assert_eq!(
-            found.canonicalize().unwrap(),
-            bundled.canonicalize().unwrap(),
-            "must prefer resources/ subdir over exe-adjacent"
-        );
-    }
 }
 
 fn default_state_dir() -> PathBuf {
@@ -382,10 +174,18 @@ fn default_state_dir() -> PathBuf {
                 .join("daal");
         }
     }
-    if let Some(d) = dirs_next::data_dir() {
-        return d.join("daal");
+    // Desktop: the same place `daal` uses (daal_host::paths).
+    #[cfg(desktop)]
+    {
+        daal_host::paths::default_state_dir()
     }
-    std::env::temp_dir().join("daal")
+    #[cfg(not(desktop))]
+    {
+        if let Some(d) = dirs_next::data_dir() {
+            return d.join("daal");
+        }
+        std::env::temp_dir().join("daal")
+    }
 }
 
 /// The app's files and cache directories as handed over by Kotlin
@@ -542,7 +342,7 @@ fn preview_bundle(path: String) -> Result<PreviewedBundle, String> {
 #[tauri::command]
 fn import_sbp(state: State<'_, AppState>, path: String) -> Result<String, String> {
     cmdlog::logged("import_sbp", || {
-    cmd::import_sbp(&state, PathBuf::from(path)).map_err(|e| render_bundle_err(&e))
+    daal_host::import::import_plain(&state, std::path::Path::new(&path)).map_err(|e| e.to_string())
     })
 }
 
@@ -553,72 +353,23 @@ fn import_sbp(state: State<'_, AppState>, path: String) -> Result<String, String
 // a chat message. `import_sbp` above takes a PATH; `import_sbp_bytes`
 // below takes the pasted text.
 //
-// It is NOT a second importer. All it does is turn text into the same
-// file the file picker would have produced and then call the very same
-// command, `cmd::import_sbp` — the engine importer, returning the same
-// verdict JSON, including the same first-seen-publisher trust prompt.
-// A sealed `.sbpx` goes through `recipient_sbpx::import_sbpx` first —
-// recipient identity and device custody — exactly as the picked-file
-// path does. There is no branch here that skips a check, and there
-// must never be one.
+// It is NOT a second importer: the text becomes the same file the file
+// picker would have produced and goes through the one pipeline
+// (daal_host::import::import_pasted): a sealed `.sbpx` through
+// `recipient_sbpx::import_sbpx` first, recipient identity and device
+// custody, exactly as the picked-file path; then the engine's importer,
+// returning the same verdict JSON, including the same first-seen-
+// publisher trust prompt. There is no branch that skips a check.
 //
 // The staged file is deleted the moment the call returns, including in
 // the trust-prompt case: `abi.ImportSBP` copies the bundle body into
 // the pending-prompt store (in memory and on disk) before returning,
 // so `resolve_trust_prompt` never reads the path again.
 
-/// Render a `PasteError` with its stable code prefix, the same shape
-/// `render_bundle_err` produces, so `AddSheet.friendlyError` can swap
-/// in `add.err.<code>` copy in the user's language.
-fn render_paste_err(e: &daal_wizard::recipient_paste::PasteError) -> String {
-    format!("{}: {}", e.code(), e)
-}
-
-/// Same convention for the `.sbpx` unwrap step, so the paste lane and the
-/// file-picker lane render identical copy for identical failures.
-fn render_sbpx_err(e: &daal_wizard::recipient_sbpx::SbpxImportError) -> String {
-    format!("{}: {}", e.code(), e)
-}
-
-/// Deletes its file on drop. Pasted bundles and unwrapped `.sbpx`
-/// plaintext are written to disk only because every verifier we own
-/// takes a path; they must not outlive the call that needed them.
-struct StagedTemp(PathBuf);
-
-impl Drop for StagedTemp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Decode + stage pasted text, unwrapping a sealed envelope if that is
-/// what arrived. Returns the path to verify plus the guards that erase
-/// the staged bytes when the caller returns.
-fn stage_pasted_for_import(
-    wstate: &State<'_, WizardStateMgr>,
-    text: &str,
-) -> Result<(PathBuf, StagedTemp, Option<StagedTemp>), String> {
-    use daal_wizard::recipient_paste::PastedKind;
-
-    let staged = daal_wizard::recipient_paste::stage_pasted_text(&wstate.0.staging_dir, text)
-        .map_err(|e| render_paste_err(&e))?;
-    let staged_guard = StagedTemp(staged.path.clone());
-    match staged.kind {
-        PastedKind::Sbp => Ok((staged.path, staged_guard, None)),
-        PastedKind::Sbpx => {
-            // Same gate as the picked-file path: the envelope is
-            // addressed to ONE phone, and arriving as a chat message
-            // does not change that.
-            let plain = daal_wizard::recipient_sbpx::import_sbpx(&wstate.0, &staged.path)
-                .map_err(|e| render_sbpx_err(&e))?;
-            let plain_guard = StagedTemp(plain.clone());
-            Ok((plain, staged_guard, Some(plain_guard)))
-        }
-    }
-}
-
 /// Import a pasted bundle. Returns the engine's verdict JSON,
-/// unchanged and identical in shape to `import_sbp`.
+/// unchanged and identical in shape to `import_sbp`; errors carry the
+/// stable code prefix (`ErrNotDaalText: …`) `AddSheet.friendlyError`
+/// translates.
 #[tauri::command]
 fn import_sbp_bytes(
     state: State<'_, AppState>,
@@ -626,8 +377,7 @@ fn import_sbp_bytes(
     text: String,
 ) -> Result<String, String> {
     cmdlog::logged("import_sbp_bytes", || {
-    let (path, _staged, _plain) = stage_pasted_for_import(&wstate, &text)?;
-    cmd::import_sbp(&state, path).map_err(|e| render_bundle_err(&e))
+    daal_host::import::import_pasted(&state, &wstate.0, &text).map_err(|e| e.to_string())
     })
 }
 
@@ -657,6 +407,13 @@ fn resolve_trust_prompt(
 #[tauri::command]
 async fn connect(app: tauri::AppHandle, route_id: String) -> Result<(), String> {
     cmdlog::result("connect", async move {
+    // Desktop: the person's connect is the wish to be connected, this
+    // way, at the next start too (desktop packaging spec D13, D14).
+    #[cfg(desktop)]
+    shell::person_connect(
+        &app.state::<AppState>().state_dir,
+        daal_desktop_core::connect_wish::Way::Route { route_id: route_id.clone() },
+    );
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         cmd::connect(&state, ConnectRequest { route_id }).map_err(|e| e.to_string())
@@ -684,6 +441,11 @@ async fn connect(app: tauri::AppHandle, route_id: String) -> Result<(), String> 
 #[tauri::command]
 async fn connect_auto(app: tauri::AppHandle) -> Result<String, String> {
     cmdlog::result("connect_auto", async move {
+    // Desktop (D13): recorded as automatic. A "Connect with this file"
+    // (set_auto_scope, then this) is recorded as automatic too, so the
+    // replay at the next start tries every route, not only that file's.
+    #[cfg(desktop)]
+    shell::person_connect(&app.state::<AppState>().state_dir, daal_desktop_core::connect_wish::Way::Auto);
     tauri::async_runtime::spawn_blocking(move || connect_auto_blocking(&app))
         .await
         .map_err(|e| format!("connect_auto: {e}"))?
@@ -724,10 +486,51 @@ fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
 async fn disconnect(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        // A person's disconnect: not connected at the next start (D13).
+        shell::person_disconnect(&state.state_dir);
         cmdlog::logged("disconnect", || cmd::disconnect(&state).map_err(|e| e.to_string()))
     })
     .await
     .map_err(|e| format!("disconnect: {e}"))?
+}
+
+/// The page's language, for the tray and the first-close line (desktop
+/// packaging spec D15). Mobile: nothing to do.
+#[tauri::command]
+fn set_shell_locale(app: tauri::AppHandle, locale: String) {
+    #[cfg(desktop)]
+    shell::set_locale(&app, &locale);
+    #[cfg(mobile)]
+    let _ = (app, locale);
+}
+
+/// Start at login (M1.4): `{available, enabled, blocked_by_os}`.
+#[tauri::command]
+fn autostart_status() -> serde_json::Value {
+    #[cfg(desktop)]
+    {
+        serde_json::to_value(shell::autostart_status()).unwrap_or(serde_json::Value::Null)
+    }
+    #[cfg(mobile)]
+    {
+        serde_json::json!({ "available": false, "enabled": false, "blocked_by_os": false })
+    }
+}
+
+/// The Settings switch for start at login.
+#[tauri::command]
+fn autostart_set(on: bool) -> Result<serde_json::Value, String> {
+    cmdlog::logged("autostart_set", || {
+    #[cfg(desktop)]
+    {
+        shell::autostart_set(on).map(|s| serde_json::to_value(s).unwrap_or(serde_json::Value::Null))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = on;
+        Err("not available here".to_string())
+    }
+    })
 }
 
 /// Desktop proxy mode: `{mode, capable, listen, system, backend, code?}`
@@ -788,12 +591,14 @@ fn throughput_snapshot(state: State<'_, AppState>) -> Result<String, String> {
 ///      `<state>/keyblobs/` on Android), every custody blob, the
 ///      in-memory DWK, the staging dir (outside state_dir on desktop),
 ///      the setup journals. An audit event is appended first.
-///   3. `engine.panic_wipe()`: the engine shuts down and removes
+///   3. The files the shell keeps open under `state_dir` let go of
+///      (`release_state_files`): Windows cannot delete an open file.
+///   4. `engine.panic_wipe()`: the engine shuts down and removes
 ///      `state_dir` (wizard.db, custody/, keyblobs/, engine routestore,
 ///      vault, logs).
-///   4. `state_dir` removed by the shell as well: an engine that was not
+///   5. `state_dir` removed by the shell as well: an engine that was not
 ///      running cannot wipe it.
-///   5. Only once the state is gone: the marker cleared, then a fresh
+///   6. Only once the state is gone: the marker cleared, then a fresh
 ///      start in place (`restart_after_wipe`: an empty operator database,
 ///      a fresh engine) so the app lands on its first screen rather than
 ///      "Daal did not start" (WIPE-AFTER-CARD).
@@ -828,6 +633,7 @@ fn panic_wipe_blocking(app: &tauri::AppHandle) -> Result<(), String> {
                 forget_secrets_without_db(&state_dir);
             }
         },
+        || release_state_files(wstate.as_ref().map(|w| &w.0)),
         || cmd::panic_wipe(&state).map_err(|e| e.to_string()),
         || restart_after_wipe(&state_dir, wstate.as_ref().map(|w| &w.0)),
     );
@@ -852,6 +658,10 @@ fn stop_vpn_for_wipe(app: &tauri::AppHandle) {
     // a later start restore it lives in the state directory.
     #[cfg(desktop)]
     cmd::sysproxy_for_wipe(&app.state::<AppState>());
+    // Desktop: the start-at-login entry and the launchers Daal wrote go
+    // too (desktop packaging spec D12 b, D22).
+    #[cfg(desktop)]
+    shell::wipe_entries();
     if let Err(e) = app.platform().stay_on_forget() {
         log::warn!("panic_wipe: the wish to stay connected was not forgotten: {e}");
     }
@@ -878,6 +688,10 @@ fn forget_wizard_secrets(ctx: &wcmd::WizardCtx) {
     }
     let _ = ctx.custody.forget_prefix("");
     ctx.custody.lock();
+    // The Device Wrap Key's own keyring entry (after `lock`, which drops
+    // the cached copy; `restart_after_wipe` resets custody later).
+    #[cfg(desktop)]
+    daal_host::custody::forget_desktop_dwk();
     if ctx.staging_dir.exists() {
         let _ = std::fs::remove_dir_all(&ctx.staging_dir);
     }
@@ -886,30 +700,37 @@ fn forget_wizard_secrets(ctx: &wcmd::WizardCtx) {
     let _ = std::fs::remove_dir_all(&ctx.journal_dir);
 }
 
-/// Step 2 when the operator database was never opened (it failed at
-/// start), and the first half of finishing a wipe at start: what can be
-/// reached without the running wizard. The database file, if any, is
-/// opened only to list the keystore aliases it names.
-fn forget_secrets_without_db(state_dir: &Path) {
-    let db_path = state_dir.join("wizard.db");
-    if db_path.is_file() {
-        if let Ok(db) = OperatorDb::open_at(&db_path) {
-            let keystore = Keystore::new_os(state_dir);
-            for a in db.list_all_keystore_aliases().unwrap_or_default() {
-                let _ = keystore.forget(&a);
-            }
-        }
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let staging = default_staging_dir();
-        if staging.exists() {
-            let _ = std::fs::remove_dir_all(&staging);
+/// Step 3 of a wipe: every file the shell keeps open under the state
+/// directory is let go of, or Windows refuses to delete the directory
+/// (Windows VM, 2026-12-17: "Daal could not confirm the erase").
+///
+/// - the operator database (wizard.db, -wal, -shm): moved to an empty
+///   in-memory database until `restart_after_wipe` reopens the file;
+/// - `sysproxy.lock`: already let go of in step 1 (`restore_for_wipe`).
+///
+/// Nothing else stays open there: the engine closes its own store in
+/// its wipe, the shell prefs, the connect wish and the markers are
+/// written and closed at once, custody blobs and keys are read on
+/// demand, the instance lock sits beside the state directory, and the
+/// control channel is a named pipe on Windows (a socket under the
+/// runtime directory on Linux, where an open file never stops a
+/// delete).
+fn release_state_files(wizard: Option<&wcmd::WizardCtx>) {
+    if let Some(ctx) = wizard {
+        if let Err(e) = ctx.db.release_for_wipe() {
+            log::warn!("panic_wipe: the operator database was not let go of: {}", cmdlog::scrub(&e.to_string()));
         }
     }
 }
 
-/// Step 5 of a wipe, once the state is gone: the operator database
+/// Step 2 when the operator database was never opened (it failed at
+/// start), and the first half of finishing a wipe at start: what can be
+/// reached without the running wizard (daal_host::wizard).
+fn forget_secrets_without_db(state_dir: &Path) {
+    daal_host::wizard::forget_secrets_without_db(state_dir);
+}
+
+/// Step 6 of a wipe, once the state is gone: the operator database
 /// reopened empty in place (its old handle read the deleted file) and a
 /// fresh engine started on the same directory through the same path as
 /// every start (`ensure_engine`).
@@ -934,6 +755,10 @@ fn restart_after_wipe(state_dir: &Path, wizard: Option<&wcmd::WizardCtx>) {
     if let Some(o) = daal_desktop_core::sysproxy::installed() {
         o.after_wipe();
     }
+    // Nothing is seeded again: no login entry, no launcher (owner:
+    // off after a panic wipe).
+    #[cfg(desktop)]
+    shell::after_wipe(state_dir);
     let r = ensure_engine();
     let code = daal_desktop_core::engine_boot::boot_code(&r);
     log::info!("panic_wipe: fresh engine after the wipe rc={code}");
@@ -946,6 +771,18 @@ static WIPE_AT_START: std::sync::OnceLock<daal_desktop_core::wipe::AtStart> = st
 /// A panic wipe that was cut off (the app was killed in the middle):
 /// finished before the engine is loaded or the operator database opened.
 fn finish_interrupted_wipe(state_dir: &Path) {
+    // Desktop (daal_host::boot, shared with `daal run`): the system
+    // proxy's owner was made first thing at this start and holds
+    // `sysproxy.lock` inside the state directory; Windows cannot remove
+    // that open file, so the owner lets go of it for the wipe and takes it
+    // again after. A wipe cut off before its shell part is finished as the
+    // whole wipe would have been (entries gone, nothing seeded again).
+    #[cfg(desktop)]
+    let at = daal_host::boot::finish_interrupted_wipe(state_dir, || {
+        shell::wipe_entries();
+        shell::after_wipe(state_dir);
+    });
+    #[cfg(not(desktop))]
     let at = daal_desktop_core::wipe::finish_pending(state_dir, || forget_secrets_without_db(state_dir));
     #[cfg(target_os = "android")]
     if at == daal_desktop_core::wipe::AtStart::Finished {
@@ -4184,12 +4021,11 @@ fn recipient_import_sbpx(
     path: String,
 ) -> Result<String, String> {
     cmdlog::logged("recipient_import_sbpx", || {
-    let p = std::path::PathBuf::from(&path);
-    daal_wizard::recipient_sbpx::import_sbpx(&wstate.0, &p)
+    daal_host::import::unseal(&wstate.0, std::path::Path::new(&path))
         .map(|out| out.to_string_lossy().to_string())
         // Same code-prefixed rendering as the paste lane, so the two
         // ways into the same unwrap produce the same translated copy.
-        .map_err(|e| render_sbpx_err(&e))
+        .map_err(|e| e.to_string())
     })
 }
 
@@ -4242,13 +4078,8 @@ fn open_sealed_qr_payload(
     let Some(sealed_b64) = v.get("sealed_b64").and_then(|x| x.as_str()).map(str::to_string) else {
         return Ok(body.to_string());
     };
-    let staged = daal_wizard::recipient_paste::stage_sealed_b64(&wstate.0.staging_dir, &sealed_b64)
-        .map_err(|e| render_paste_err(&e))?;
-    let _staged_guard = StagedTemp(staged.path.clone());
-    let plain = daal_wizard::recipient_sbpx::import_sbpx(&wstate.0, &staged.path)
-        .map_err(|e| render_sbpx_err(&e))?;
-    let _plain_guard = StagedTemp(plain.clone());
-    let verdict = cmd::import_sbp(state, plain).map_err(|e| render_bundle_err(&e))?;
+    let verdict =
+        daal_host::import::import_sealed_b64(state, &wstate.0, &sealed_b64).map_err(|e| e.to_string())?;
     let verdict: serde_json::Value =
         serde_json::from_str(&verdict).map_err(|e| format!("import verdict JSON: {e}"))?;
     if let Some(obj) = v.as_object_mut() {
@@ -4290,8 +4121,10 @@ fn recipient_qr_finalize(
 
 /// Resolve the `daal-deploy` binary path. On Android, it's bundled as
 /// `libdaal_deploy.so` in the native library directory (extracted from
-/// jniLibs/ at install time). On desktop, it's on PATH or next to the
-/// exe. Returns `None` to let SubprocessRunner fall back to PATH lookup.
+/// jniLibs/ at install time). On desktop, it is next to the exe.
+/// `None`: not found. A release build then runs no helper (every verb
+/// answers BinaryMissing); only a debug build looks it up on PATH
+/// (`SubprocessRunner::new`).
 fn resolve_deploy_binary() -> Option<PathBuf> {
     // Android: the binary sits next to libdaalcore.so in the
     // nativeLibraryDir. We find it by looking for the engine lib
@@ -4309,19 +4142,14 @@ fn resolve_deploy_binary() -> Option<PathBuf> {
             }
         }
     }
-    // Desktop: try next to the current exe first.
-    #[cfg(not(target_os = "android"))]
+    // Desktop: next to the current exe (daal_host::wizard, as `daal`).
+    #[cfg(desktop)]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let deploy = dir.join("daal-deploy");
-                if deploy.exists() {
-                    return Some(deploy);
-                }
-            }
+        if let Some(p) = daal_host::wizard::deploy_beside_exe() {
+            return Some(p);
         }
     }
-    None // SubprocessRunner falls back to PATH lookup
+    None
 }
 
 /// On Android, find the directory containing our native libraries by
@@ -4345,8 +4173,6 @@ fn find_native_lib_dir() -> Option<PathBuf> {
 }
 
 fn build_wizard_ctx(state_dir: &PathBuf) -> Result<wcmd::WizardCtx, String> {
-    let db_path = state_dir.join("wizard.db");
-    let db = Arc::new(OperatorDb::open_at(&db_path).map_err(|e| e.to_string())?);
     #[cfg(feature = "dev-no-keystore")]
     let keystore = Arc::new(Keystore::new_in_memory(state_dir));
     #[cfg(not(feature = "dev-no-keystore"))]
@@ -4360,37 +4186,13 @@ fn build_wizard_ctx(state_dir: &PathBuf) -> Result<wcmd::WizardCtx, String> {
     let staging_dir = state_dir.join("staging");
     #[cfg(not(target_os = "android"))]
     let staging_dir = default_staging_dir();
-    match db.repair_moved_paths(&staging_dir) {
-        Ok(0) => {}
-        Ok(n) => log::warn!("{n} stored file paths pointed at an old place and now point into {staging_dir:?}"),
-        Err(e) => log::warn!("could not check stored file paths: {e}"),
-    }
-
     // On Android, daal-deploy is bundled as libdaal_deploy.so in the
     // same native-library directory as libdaalcore.so. The system
     // extracts all jniLibs at install time; we resolve via the engine
     // lib path that was already located at startup.
     let deploy_bin = resolve_deploy_binary();
-    let cli = Arc::new(SubprocessRunner::new(deploy_bin));
-    let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
-    });
     let custody = custody::build_device_custody(state_dir);
-    Ok(wcmd::WizardCtx {
-        db,
-        keystore,
-        staging_dir,
-        // Durable app-private storage next to wizard.db, NOT the swept
-        // staging dir: a setup's journal has to survive the app being
-        // killed and the phone rebooting (provision_journal).
-        journal_dir: state_dir.join("provision-journal"),
-        cli,
-        clock,
-        custody,
-    })
+    daal_host::wizard::ctx(state_dir, staging_dir, keystore, deploy_bin, custody)
 }
 
 /// `wizard_get_sbp_path`: returns the absolute path of the signed
@@ -4560,7 +4362,7 @@ fn share_path(path: &str, mime: &str, chooser_title: &str) -> Result<String, Str
             .arg(format!("/select,{}", p.display()))
             .spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open")
+        let _ = daal_desktop_core::hostenv::apply(&mut std::process::Command::new("xdg-open"))
             .arg(p.parent().unwrap_or_else(|| std::path::Path::new(".")))
             .spawn();
         Ok(path)
@@ -4816,7 +4618,7 @@ fn share_invite_sbpx(
             .arg(format!("/select,{}", p.display()))
             .spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open")
+        let _ = daal_desktop_core::hostenv::apply(&mut std::process::Command::new("xdg-open"))
             .arg(p.parent().unwrap_or_else(|| std::path::Path::new(".")))
             .spawn();
         Ok(path)
@@ -4859,13 +4661,17 @@ fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         // into a second command. url.dll takes the URL as one argument.
         // The URL handed on is the parsed one, re-serialised.
         let url = parsed.as_str();
-        std::process::Command::new(if cfg!(target_os = "macos") {
+        let mut opener = std::process::Command::new(if cfg!(target_os = "macos") {
             "open"
         } else if cfg!(target_os = "windows") {
             "rundll32"
         } else {
             "xdg-open"
-        })
+        });
+        // From an AppImage: the PC's xdg-open and browser, not the image's
+        // libraries (hostenv).
+        daal_desktop_core::hostenv::apply(&mut opener);
+        opener
         .args(if cfg!(target_os = "windows") {
             vec!["url.dll,FileProtocolHandler", url]
         } else {
@@ -4909,13 +4715,16 @@ pub fn run() {
     // back a setting a crash left pointing at Daal. `--restore-proxy`
     // (the restore-at-login entry, an uninstaller) does only that: no
     // window, no engine.
+    //
+    // Desktop packaging spec D7: `--restore-proxy` first; then the
+    // instance lock, so a second start (or `--quit`) hands its request
+    // to the running Daal and exits here, never making a second owner
+    // of the system proxy or a second engine on the same state; only
+    // then the owner, the panic hook and the engine.
     #[cfg(desktop)]
     {
-        let owner = daal_desktop_core::sysproxy::global(&default_state_dir());
-        if std::env::args().skip(1).any(|a| a == "--restore-proxy") {
-            drop(owner);
-            std::process::exit(0);
-        }
+        shell::claim_instance(&default_state_dir());
+        let _owner = daal_desktop_core::sysproxy::global(&default_state_dir());
         install_proxy_panic_hook();
     }
     // F17 / PA-26: the engine is loaded and started once per process.
@@ -4935,12 +4744,20 @@ pub fn run() {
     // engine (`go build -buildmode=c-shared -tags cshared,nofieldtest
     // ./cmd/libdaalcore` from `core/`; `nofieldtest` is the default of
     // every shipped build, specs/field-test-v1.md §9) into that directory.
+    //
+    // Desktop packaging spec D28: a load failure (no library, one an
+    // antivirus quarantined, one older than this shell) no longer
+    // panics, which in a Windows GUI program is a process that silently
+    // never opens: the app opens with an engine that is not there and
+    // says Daal did not start, the same path as an init failure below.
     let (engine, state_dir) = ensure_engine().unwrap_or_else(|e| {
-        panic!(
+        log::error!(
             "{e}\n\
              the engine library is missing, out of date or corrupt — rebuild it into that path with:\n\
              (cd core && CGO_ENABLED=1 go build -buildmode=c-shared -tags cshared,nofieldtest -o <path> ./cmd/libdaalcore)"
-        )
+        );
+        let dir = ENGINE.state_dir().unwrap_or_else(default_state_dir);
+        (Engine::unloaded(e), dir)
     });
     // The engine failing to start must not take the app with it. This
     // was `.expect("engine init")`: with a route store the engine could
@@ -4994,6 +4811,12 @@ pub fn run() {
         .manage(RecipientStateMgr(recipient_registry));
     if let Some(ctx) = wizard_ctx {
         builder = builder.manage(WizardStateMgr(ctx));
+    }
+    // Close hides the window (or minimizes it with no tray); it never
+    // ends the app (desktop packaging spec M1.1).
+    #[cfg(desktop)]
+    {
+        builder = builder.on_window_event(shell::on_window_event);
     }
     builder
         .invoke_handler(tauri::generate_handler![
@@ -5202,6 +5025,10 @@ pub fn run() {
             // D-2.1 display-summary surface
             connect_auto,
             proxy_status,
+            // Desktop packaging spec M1.2 / M1.4.
+            set_shell_locale,
+            autostart_status,
+            autostart_set,
             route_summary,
             available_routes,
             throughput_snapshot,
@@ -5249,10 +5076,14 @@ pub fn run() {
             // (§4.3); and on Linux, SIGTERM / SIGINT / SIGHUP (logout,
             // `kill`) end the app through its normal exit, which puts
             // the system proxy back (§3.4).
+            //
+            // Desktop packaging spec M1: the tray, the watcher (which
+            // also redraws the tray), the control channel, the window
+            // (none at a `--hidden` start), the start-at-login entry and
+            // launchers, then the reconnect replay. See shell::setup.
             #[cfg(desktop)]
             {
-                let state: State<AppState> = app.state();
-                cmd::start_proxy_watcher(&state);
+                shell::setup(app.handle());
                 #[cfg(target_os = "linux")]
                 install_exit_signals(app.handle());
             }
@@ -5309,90 +5140,6 @@ pub fn run() {
                 });
             }
 
-            // D-2.1: install a system-tray icon with a context menu
-            // (Connect / Disconnect / Open / Quit). On Linux this is
-            // best-effort — some desktop environments don't expose a
-            // tray; failure is silently ignored.
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            {
-                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-
-                let app_handle = app.handle().clone();
-                let connect_item =
-                    MenuItem::with_id(&app_handle, "tray.connect", "Connect", true, None::<&str>)?;
-                let disconnect_item = MenuItem::with_id(
-                    &app_handle,
-                    "tray.disconnect",
-                    "Disconnect",
-                    true,
-                    None::<&str>,
-                )?;
-                let open_item =
-                    MenuItem::with_id(&app_handle, "tray.open", "Open Daal", true, None::<&str>)?;
-                let quit_item =
-                    MenuItem::with_id(&app_handle, "tray.quit", "Quit Daal", true, None::<&str>)?;
-                let separator = PredefinedMenuItem::separator(&app_handle)?;
-                let menu = Menu::with_items(
-                    &app_handle,
-                    &[
-                        &connect_item,
-                        &disconnect_item,
-                        &separator,
-                        &open_item,
-                        &quit_item,
-                    ],
-                )?;
-
-                let _ = TrayIconBuilder::new()
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
-                        tauri::image::Image::new_owned(vec![0u8; 16 * 16 * 4], 16, 16)
-                    }))
-                    .on_menu_event(move |handle, event| {
-                        match event.id.as_ref() {
-                            "tray.connect" => { /* picks default route via UI */ }
-                            "tray.disconnect" => {
-                                // Off the GTK/Win32 thread, like the
-                                // `disconnect` command: on desktop it
-                                // puts the system proxy back first
-                                // (gsettings calls with timeouts).
-                                let handle = handle.clone();
-                                tauri::async_runtime::spawn_blocking(move || {
-                                    let state: State<AppState> = handle.state();
-                                    let _ = cmd::disconnect(&state);
-                                });
-                            }
-                            "tray.open" => {
-                                if let Some(w) = handle.get_webview_window("main") {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
-                                }
-                            }
-                            "tray.quit" => {
-                                handle.exit(0);
-                            }
-                            _ => {}
-                        }
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            let app = tray.app_handle();
-                            if let Some(w) = app.get_webview_window("main") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
-                            }
-                        }
-                    })
-                    .build(app);
-            }
-
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -5433,7 +5180,7 @@ pub fn run() {
 
 /// Quit on desktop: the disconnect path (system proxy back first), once.
 #[cfg(desktop)]
-fn disconnect_for_exit(app: &AppHandle) {
+pub(crate) fn disconnect_for_exit(app: &AppHandle) {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
         if let Some(state) = app.try_state::<AppState>() {

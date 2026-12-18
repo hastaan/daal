@@ -3,6 +3,7 @@
     "productName": "Daal",
     "version": "0.3.0",
     "identifier": "org.daal.desktop",
+    "mainBinaryName": "daal-desktop",
     "build": {
         "frontendDist": "../../../client-ui/dist",
         "devUrl": "http://localhost:1420",
@@ -33,25 +34,19 @@
     "bundle": {
         "active": true,
         "category": "Utility",
-        "shortDescription": "Daal — anti-censorship client",
-        "longDescription": "Daal is an anti-censorship client targeting hostile network environments. The desktop client dlopens a native engine library and points the system proxy at it while connected. No analytics, no usage data leaves the device.",
-        "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
+        "shortDescription": "Daal",
+        "longDescription": "Daal desktop app.",
         "icon": [
             "icons/32x32.png",
             "icons/128x128.png",
             "icons/128x128@2x.png",
+            "icons/512x512.png",
             "icons/icon.icns",
             "icons/icon.ico"
         ],
-        "resources": ["resources/*"],
         "linux": {
             "deb": {
                 "depends": []
-            }
-        },
-        "windows": {
-            "wix": {
-                "language": "en-US"
             }
         },
         "android": {
@@ -59,7 +54,9 @@
         },
         "iOS": {
             "minimumSystemVersion": "14.0"
-        }
+        },
+        "publisher": "Daal",
+        "license": "GPL-3.0-or-later"
     },
     "plugins": {}
 }

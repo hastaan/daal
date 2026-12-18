@@ -101,6 +101,7 @@ import { TestRelaySheet } from './TestRelaySheet';
 import { SiteNameSheet } from './SiteNameSheet';
 import { ReportViewer } from './ReportViewer';
 import { Notice, PageColumn, RelayBadge, SendSheet, num, relayLook, useConfirm, useLocale } from './ui';
+import type { Locale } from '../lib/i18n';
 import { WhatIsThis } from './Disclosure';
 import { useBack } from '../lib/useBack';
 import { rotateTlsVerdict } from './rotateTlsVerdict';
@@ -271,6 +272,14 @@ const MONO: React.CSSProperties = {
     color: 'var(--dim)',
     wordBreak: 'break-all',
 };
+
+
+/** The add button while a person is being added: "Adding… (2s)", and in
+ *  Persian «در حال افزودن… (۲ ثانیه)» with Persian digits and the Persian
+ *  unit (the S8+ showed «در حال افزودن… (2s)»). */
+export function addingLabel(t: (k: string) => string, locale: Locale, seconds: number): string {
+    return t('pub.recipients.adding_elapsed').replace('{s}', num(locale, seconds));
+}
 
 export default function PublisherRecipientsPage({
     t,
@@ -2140,7 +2149,7 @@ export default function PublisherRecipientsPage({
                                 dataButton="add-submit"
                             >
                                 {addBusy
-                                    ? `${t('pub.recipients.adding')} (${addElapsed}s)`
+                                    ? addingLabel(t, locale, addElapsed)
                                     : t('pub.recipients.add.submit')}
                             </Button>
                         )

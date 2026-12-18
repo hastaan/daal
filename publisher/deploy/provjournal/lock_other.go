@@ -1,10 +1,12 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package provjournal
 
-import "os"
+import (
+	"io"
+	"os"
+)
 
-// lockExclusive is a no-op where flock does not exist (Windows). The
-// shell's is_locked is always false there too, so the two agree: the
-// journal is still written, it just cannot say "a run is still going".
-func lockExclusive(*os.File) error { return nil }
+// lockJournal is a no-op where neither flock nor LockFileEx exists. No
+// shell runs there; the journal is still written.
+func lockJournal(string, *os.File) (io.Closer, error) { return nil, nil }
