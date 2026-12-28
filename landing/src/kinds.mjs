@@ -102,8 +102,12 @@ export function windowsReady() {
  * Empty until then: Linux files are refused and the page offers none.
  * Set it, with the record's place in the comment, only after that walk
  * passed.
+ *
+ * Recorded 2026-12-28: docs/desktop-m5-results.md, "M8 build bc39418
+ * through a relay": the deb (window and `daal run`) and the AppImage,
+ * egress = relay IP, system proxy set and put back.
  */
-export const LINUX_PACKAGE_WALKED = '';
+export const LINUX_PACKAGE_WALKED = '2026-12-28';
 
 /** Whether Linux files may be offered. */
 export function linuxReady() {

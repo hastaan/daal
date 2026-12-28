@@ -17,9 +17,10 @@
 > GNOME-family Linux (GNOME, Unity, Cinnamon, Budgie, MATE) and on Windows
 > (WinINet, per user); KDE, XFCE, LXQt and bare window managers get the
 > address to set by hand. Checked by hand on Linux GNOME through a relay
-> (proxy mode §6.3), with a development build; the packaged Linux files
-> are not offered for download until they are walked through a relay too
-> (`LINUX_PACKAGE_WALKED`). **Windows: a connect through a relay is recorded
+> (proxy mode §6.3), with a development build. **The packaged deb and
+> AppImage connected through a relay on 2026-12-28**
+> (`docs/desktop-m5-results.md`, M8), so the download page may offer
+> Linux files (`LINUX_PACKAGE_WALKED`). **Windows: a connect through a relay is recorded
 > on 2026-12-17** (desktop packaging spec S3 / M5 item 2, proxy mode §8 Q3;
 > `docs/desktop-m5-results.md` on `feat/desktop-packaging`), so the
 > download page may offer Windows files (`landing/src/kinds.mjs`,

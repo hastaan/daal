@@ -74,10 +74,10 @@ test('macOS and iOS files are refused: they carry no traffic', () => {
   }
 });
 
-test('Linux waits for a relay walk of the packaged files; then each kind passes', () => {
-  assert.equal(linuxReady(), false, 'set LINUX_PACKAGE_WALKED only with the walk recorded; then update this test');
-  assert.ok(!WORKING_PLATFORMS.includes('linux'));
-  const p = checkCatalog({ tag: 'v0.3.0', files: [deb] });
+test('Linux: refused without a relay walk of the packaged files; with it (2026-12-28) each kind passes', () => {
+  assert.equal(linuxReady(), true);
+  assert.ok(WORKING_PLATFORMS.includes('linux'));
+  const p = checkCatalog({ tag: 'v0.3.0', files: [deb] }, undefined, { linux: false });
   assert.ok(has(p, 'Linux packages are not walked'), p.join('\n'));
   const files = [
     deb,

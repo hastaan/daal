@@ -64,7 +64,7 @@ landing/
     labels.ts             # the app's labels by key
     labels-pending.json   # desktop labels not merged yet
     text-rules.mjs        # banned words and claims, the preview banner
-    published.json        # the files the page offers (empty until the release exists)
+    published.json        # the files the page offers (v0.3.0 since 2026-12-28)
     styles/base.css       # every page; logical properties only
     styles/fa.css         # Persian pages only: the font
   vite.config.ts          # base, aliases, the fixture switch
@@ -86,7 +86,7 @@ The preview (`DAAL_LANDING_FIXTURE=1`) reads
 `fixtures/catalog.preview.json` instead of `src/published.json`, shows
 "Preview: these files are not real." on every page, shows the Linux files (offered only after
 the Linux walk), and writes to `dist-preview/`, never
-`dist/`. `published.json` stays empty in every commit;
+`dist/`. `published.json` lists only files of a published release;
 `tools/deploy-landing.sh` refuses to run with `DAAL_LANDING_FIXTURE` set.
 
 Every build checks what it built and fails on a problem: text rules,
@@ -105,8 +105,8 @@ names too, set `DAAL_LANDING_DENYLIST` to a file outside it.
 ## What the page offers (PUB-DL)
 
 The page offers exactly the files in `src/published.json`, and nothing
-else. Today the list is empty, so the page offers no download and says to
-get Daal from the person helping you.
+else. Today it lists the seven files of v0.3.0. With an empty list the
+page offers no download and says to get Daal from the person helping you.
 
 ```json
 {
@@ -127,9 +127,10 @@ get Daal from the person helping you.
   to it. **Linux files only once
   the packaged files (the deb, and the AppImage if offered) are walked
   through a relay** (desktop packaging spec M2.3 accept run and the M5
-  Linux items): set `LINUX_PACKAGE_WALKED` in the same file only then.
-  Until then the Linux guide says to get the file from the person
-  helping you. macOS and iOS are refused: no data plane
+  Linux items): `LINUX_PACKAGE_WALKED` in the same file, set 2026-12-28
+  from `docs/desktop-m5-results.md`, M8. With it
+  empty the Linux guide says to get the file from the person helping
+  you. macOS and iOS are refused: no data plane
   (`docs/platform-reality.md`).
 * Never a desktop file built before 2026-08-18 (those builds could say
   "Connected" while traffic went out in the clear), and never one built

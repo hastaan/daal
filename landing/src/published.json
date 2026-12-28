@@ -1,4 +1,73 @@
 {
-  "tag": "",
-  "files": []
+  "tag": "v0.3.0",
+  "files": [
+    {
+      "platform": "android",
+      "kind": "apk-arm64",
+      "name": "daal-0.3.0-ffb3886-arm64.apk",
+      "label": "Android, most phones",
+      "bytes": 30312075,
+      "sha256": "300ace78e3da73f48464a842fb367752b5c1c4a1ef70f25474279c520596402a",
+      "built": "2026-12-18"
+    },
+    {
+      "platform": "android",
+      "kind": "apk-arm32",
+      "name": "daal-0.3.0-ffb3886-arm32.apk",
+      "label": "Android, older phones",
+      "bytes": 29953615,
+      "sha256": "0ebd6418de00917da90dba299dd92f1045756cf7ba052ae0ba265d0ff31fefef",
+      "built": "2026-12-18"
+    },
+    {
+      "platform": "windows",
+      "kind": "win-full",
+      "name": "Daal_0.3.0_x64-setup-full.exe",
+      "label": "Windows 10/11 x64, WebView2 inside",
+      "bytes": 322852413,
+      "sha256": "0bc1e959c052726fde80dcb8aba68260ee1f9f7cece90caaa955cc0d20a917db",
+      "built": "2026-12-18",
+      "commit": "bc39418"
+    },
+    {
+      "platform": "windows",
+      "kind": "win-small",
+      "name": "Daal_0.3.0_x64-setup.exe",
+      "label": "Windows 10/11 x64, WebView2 bootstrapper",
+      "bytes": 25442212,
+      "sha256": "dac05bea2a89e4122c01d00436dc6952b826bea7809e120c9e2c5ce43615197a",
+      "built": "2026-12-18",
+      "commit": "bc39418"
+    },
+    {
+      "platform": "linux",
+      "kind": "deb",
+      "name": "Daal_0.3.0_amd64.deb",
+      "label": "Linux x86_64 deb",
+      "bytes": 35150224,
+      "sha256": "3413f4895f82059c19f9e37be7d7c821d14488d3263ee52adb7c5141dfa7892f",
+      "built": "2026-12-18",
+      "commit": "bc39418"
+    },
+    {
+      "platform": "linux",
+      "kind": "rpm",
+      "name": "Daal-0.3.0-1.x86_64.rpm",
+      "label": "Linux x86_64 rpm",
+      "bytes": 35149425,
+      "sha256": "7e141f11bb269fd0078264e6e0fd29c98baf6f19a29ed2b084cac91748cf9565",
+      "built": "2026-12-18",
+      "commit": "bc39418"
+    },
+    {
+      "platform": "linux",
+      "kind": "appimage",
+      "name": "Daal_0.3.0_amd64.AppImage",
+      "label": "Linux x86_64 AppImage",
+      "bytes": 120927424,
+      "sha256": "ff889dc70400cc53ff7b2b6b7a7a6946ec27151b9e3a37660f680ee2553ca8fa",
+      "built": "2026-12-18",
+      "commit": "bc39418"
+    }
+  ]
 }

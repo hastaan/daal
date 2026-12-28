@@ -257,3 +257,42 @@ connected item and a networked helper verb's error (offline, no relay); the
 and the Go provjournal test binary on Windows; `ubuntu:24.04`. Windows
 publisher verbs stay unverified.
 
+## M8 build bc39418 through a relay (2026-12-28): the v0.3.0 draft files
+
+The files of the v0.3.0 draft release (hashes in the Builds table, bc39418;
+`sha256sum -c SHA256SUMS` OK before the run) connected through one new
+Hetzner test relay (CPX02, fsn1), rented from the S8+ at 14:31 CET and
+deleted from it at about 14:47. The account's servers, addresses, firewalls
+and keys were the same list before and after. IR-T1 was never used or touched.
+"egress = relay" is a comparison; no address is recorded here.
+
+### Linux
+
+Ubuntu 26.04, GNOME 50 on Wayland: a private headless session with its own
+bus, settings and keyring, AppIndicator on. The deb was unpacked with
+`dpkg-deb -x` there; the clean `ubuntu:22.04` container installed it with apt.
+
+| Check | Result | Note |
+|---|---|---|
+| Person's `.sbpx` (deb) | pass | `daal import` hands it to the window (exit 10); words matched the S8+; "File added" |
+| Connect, each of the three ways | pass | VLESS Reality (automatic), then WebSocket TLS and Naive by `daal connect r2` / `r3`: egress = relay, example.com 200, GIO's system resolver answers Daal's proxy |
+| Tray (B7, B8, not seen before) | pass | English only. Close hides the window, first time with the hint; the menu says Connected / Not connected; Open and Disconnect work; Daal stays connected with no window |
+| Dock icon on Wayland (B14, deb) | pass | Daal's icon, matched to `Daal.desktop`. Alt-Tab not looked at |
+| `kill -9` while connected | pass | `daal restore-proxy` put all keys back exactly; `--hidden` start: no window, reconnected, egress = relay |
+| Disconnect and Quit | pass | the GNOME proxy keys equal the record made before |
+| AppImage | pass | run with `--appimage-extract-and-run`; reconnected from the saved wish, egress = relay, proxy set and put back. It needs an X display (its GTK hook asks for X11): with only `WAYLAND_DISPLAY` set it stops at "Failed to initialize GTK" |
+| Headless, `ubuntu:22.04` (deb, `daal run`) | pass | `.sbp`, words matched, trust, connect, egress = relay, no destination in the log or data folder, disconnect, purge leaves no file |
+
+### Windows 11 VM (26H2, online, from the clean-install snapshot, reverted after)
+
+| Check | Result | Note |
+|---|---|---|
+| Full installer, silent | pass | hash checked in the guest, exit 0 |
+| Person's `.sbpx` by its association | pass | words matched, "File added" |
+| Connect | pass | VLESS Reality; WinINet set; egress = relay by the proxy and by the system proxy; example.com 200 |
+| Kill while connected, `--hidden` start | pass | reconnected, this time on Naive; egress = relay |
+| Disconnect, quit, uninstall | pass | `ProxyEnable=0`, no Daal entry in RunOnce, no process, install folder gone |
+
+Not run: the rpm (built from the same binaries), the small Windows installer
+online, SmartScreen, Windows 10, `ubuntu:24.04`, the Persian tray, a login
+with autostart.
