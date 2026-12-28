@@ -127,9 +127,10 @@ get Daal from the person helping you.
   to it. **Linux files only once
   the packaged files (the deb, and the AppImage if offered) are walked
   through a relay** (desktop packaging spec M2.3 accept run and the M5
-  Linux items): set `LINUX_PACKAGE_WALKED` in the same file only then.
-  Until then the Linux guide says to get the file from the person
-  helping you. macOS and iOS are refused: no data plane
+  Linux items): `LINUX_PACKAGE_WALKED` in the same file, set 2026-12-28
+  from `docs/desktop-m5-results.md`, M8. With it
+  empty the Linux guide says to get the file from the person helping
+  you. macOS and iOS are refused: no data plane
   (`docs/platform-reality.md`).
 * Never a desktop file built before 2026-08-18 (those builds could say
   "Connected" while traffic went out in the clear), and never one built
