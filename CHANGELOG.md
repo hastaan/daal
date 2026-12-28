@@ -10,7 +10,7 @@ Versions in this file refer to the user-visible app version recorded in
 spec version (`4`), and ABI symbol count (`72`) are independent — see
 `docs/build-and-release.md` for the versioning matrix.
 
-## [0.3.0] — unreleased (the family test build)
+## [0.3.0] — 2026-12-28 (the family test build)
 
 Everything since the v0.1.0 tag (2026-05-29). Every phone build from
 August to December 2026 carried the number 0.2.0, so builds could not be
