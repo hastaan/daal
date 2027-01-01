@@ -1284,11 +1284,11 @@ is not signed and is held to the commitment.
     answer `10.10.34.x`).
   - `ech_config`: standard base64 (padded) of the ECHConfigList in the
     host name's HTTPS record (a 2-byte length then that many bytes),
-    read over DoH from abroad at sign time and at every freshness
-    publish; at most 512 bytes decoded. Absent means the zone serves no
+    read over DoH from abroad at every signing (the one recorded at
+    setup when that read fails); at most 512 bytes decoded. Absent means the zone serves no
     ECH ("Name hidden: no"). It is the same for every site on the CDN and
-    identifies nobody; a stale one costs one round trip (the edge
-    answers with retry configs).
+    identifies nobody. The CDN changes it on its own schedule; see
+    "ECH key" below for what a recipient does with a stale one.
   - `tls_roots_sha256`: 1–8 standard-base64 SHA-256 digests of root
     certificates' SubjectPublicKeyInfo, no repeats. The app ships the
     root set; the minter installs the listed roots in the outbound.
@@ -1326,6 +1326,18 @@ is not signed and is held to the commitment.
   split (`record_fragment` + `fragment`); then stop. A plain hello
   (which shows the zone name) only when `plain_fallback` is true. The
   route is tried after every direct route and after the open standby.
+- **ECH key** (engine). When an attempt is refused inside the handshake
+  though the edge answered (no reset, close or timeout), the engine makes
+  one handshake with the same configuration to the same edge and takes
+  the `retry_configs` of the refusal (RFC 9849). They count only when the
+  edge's certificate for the configuration's public name chains to a
+  root the route installs, and when they keep that public name. The
+  route is then dialled again in the same pass. The list is kept
+  encrypted on the device with the committed one it replaces
+  (`echretry:<route_id>`) and is ignored once the pack commits another.
+  The stored outbound and the commitment do not change: the set-route
+  guard checks the outbound with the committed list, and what is dialled
+  is checked against the same commitment with only the list replaced.
 - **Merge** (`bundle.MergeCDNEndpoint`, freshness or a later file, into
   a device route whose stored commitment is a CDN one) moves the port,
   `tls.server_name`, the ws `Host`, the ECH configuration (removed when

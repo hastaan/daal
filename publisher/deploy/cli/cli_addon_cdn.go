@@ -598,3 +598,34 @@ func cdnFrontFromRecordFile(path string) (*relaypack.CDNFront, error) {
 		PlainFallback: flags.PlainFallback,
 	}, nil
 }
+
+// signECHTimeout bounds the key read at signing: an address move has
+// seconds, and the recorded key is a fair second best (the recipient's
+// app asks the edge for the present one when it is out of date).
+const signECHTimeout = 4 * time.Second
+
+// refreshSignedECH puts the ECH configuration the hostname publishes now
+// into the front about to be signed. Cloudflare changes its key on its
+// own schedule, so the one cdn-provision recorded goes out of date.
+// Best effort: whatever fails, the recorded one is signed. A front that
+// was recorded without a key stays without one (the plain_fallback rule
+// is the publisher's choice), and the public name may not change here.
+func refreshSignedECH(ctx context.Context, front *cloudflare.FrontRecord, now time.Time, stderr io.Writer) {
+	if front == nil || front.ECH.ConfigListB64 == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, signECHTimeout)
+	defer cancel()
+	p := cloudflare.ReadECHPosture(ctx, newECHFetcher(), front.Hostname, now.Unix())
+	if !p.Published || p.ConfigListB64 == "" {
+		fmt.Fprintln(stderr, "bind-and-sign: warning: Cloudflare's present ECH key could not be read; the recorded one is signed")
+		return
+	}
+	if front.ECH.PublicName != "" && !strings.EqualFold(p.PublicName, front.ECH.PublicName) {
+		fmt.Fprintln(stderr, "bind-and-sign: warning: Cloudflare's present ECH key has another public name; the recorded one is signed")
+		return
+	}
+	front.ECH.ConfigListB64 = p.ConfigListB64
+	front.ECH.PublicName = p.PublicName
+	front.ECH.FetchedAtUnix = p.FetchedAtUnix
+}

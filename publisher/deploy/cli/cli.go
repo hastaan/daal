@@ -3252,6 +3252,7 @@ func runBindAndSign(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 				return 2
 			}
 		}
+		refreshSignedECH(context.Background(), cdn.Front, now, stderr)
 		if len(cdn.EdgeSeeds) == 0 {
 			fmt.Fprintln(stderr, "bind-and-sign: the way in through Cloudflare has no edge seeds: its front record holds no Cloudflare ranges (run cdn-provision again) and no --cdn-edge-seeds was given")
 			return 2

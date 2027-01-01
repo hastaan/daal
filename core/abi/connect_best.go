@@ -120,7 +120,7 @@ func (c *Core) bestPickLocked(r *surveyRun, current string, run bestRunning, now
 	var best bestPick
 	found := false
 	for _, cd := range cands {
-		if cd.grade == netmem.GradeFailing || cd.grade == netmem.GradeUnknown || cd.repick {
+		if cd.grade == netmem.GradeFailing || cd.grade == netmem.GradeUnknown || cd.repick || cd.rekey {
 			continue
 		}
 		p := bestPick{cd: cd, rank: netmem.GradeRank(cd.grade)}

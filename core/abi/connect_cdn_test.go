@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -18,7 +19,9 @@ import (
 	"time"
 
 	"daal/bundle-go/bundle"
+	"daal/core/diagnostics"
 	"daal/core/edgepick"
+	"daal/core/engine"
 	"daal/core/trust"
 )
 
@@ -279,5 +282,136 @@ func TestCDN_NeverRacedBesideADirectRoute(t *testing.T) {
 	q = append(q, autoCandidate{routeID: "b", side: true, relayHost: "198.51.100.2", relayPort: 8443})
 	if j := pickRacePartner(q, func(string) bool { return false }); j != 2 {
 		t.Fatalf("partner %d, want the direct route", j)
+	}
+}
+
+// cdnKeyRig is a rig with one CDN-fronted route whose edge refuses the
+// signed ECH key and carries `now`.
+func cdnKeyRig(t *testing.T, now string) (*standbyRig, cdnFixture, *int) {
+	t.Helper()
+	f := newCDNFixture(t)
+	rig := newStandbyRig(t, [][3]string{{"c1", "websocket-tls", f.profile}})
+	packRoute(t, rig.c, "c1", "p1")
+	f.store(t, rig.c, "c1")
+	rig.stub.SetProofHook(func(context.Context, engine.ProofConfig) engine.ProofResult {
+		if activeECH(t, rig.stub.LastConfig()) == now {
+			return engine.ProofResult{OK: true, Attempts: 1}
+		}
+		return engine.ProofResult{Err: errors.New("x509: certificate is valid for the public name"), Attempts: 1,
+			Observation: diagnostics.Observation{Phase: diagnostics.PhaseHandshake, TLS: true}}
+	})
+	asked := 0
+	prev := cdnECHAsk
+	cdnECHAsk = func(_ context.Context, _ *Core, name string, roots *x509.CertPool, to netip.AddrPort, config []byte) ([]byte, error) {
+		asked++
+		if name != f.ep.ServerName || roots == nil || to.Addr().String() != f.ep.FirstEdgeAddress() || to.Port() != 443 {
+			t.Errorf("asked %s at %s", name, to)
+		}
+		if base64.StdEncoding.EncodeToString(config) == now {
+			return nil, edgepick.ErrECHCurrent
+		}
+		b, _ := base64.StdEncoding.DecodeString(now)
+		return b, nil
+	}
+	t.Cleanup(func() { cdnECHAsk = prev })
+	return rig, f, &asked
+}
+
+func activeECH(t *testing.T, cfg []byte) string {
+	t.Helper()
+	var c struct {
+		Outbounds []struct {
+			Tag string `json:"tag"`
+			TLS struct {
+				ECH struct {
+					Config []string `json:"config"`
+				} `json:"ech"`
+			} `json:"tls"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(cfg, &c); err != nil {
+		t.Fatal(err)
+	}
+	for _, ob := range c.Outbounds {
+		if ob.Tag == "active" {
+			if b, _ := pem.Decode([]byte(strings.Join(ob.TLS.ECH.Config, "\n"))); b != nil {
+				return base64.StdEncoding.EncodeToString(b.Bytes)
+			}
+		}
+	}
+	return ""
+}
+
+// The CDN changed its ECH key after the pack was signed: the refused
+// attempt asks the edge for the present key and the route carries with
+// it, in the same pass; the key is kept until another is signed.
+func TestCDN_AnOutOfDateECHKeyIsRenewed(t *testing.T) {
+	const now = "AAT+DQAB"
+	rig, f, asked := cdnKeyRig(t, now)
+	res := rig.connectAuto()
+	if !res.Connected || res.RouteID != "c1" || *asked != 1 {
+		t.Fatalf("got %+v asked=%d", res, *asked)
+	}
+	if got := variants(res.Tried); !eq(got, []string{"c1//not_carrying", "c1//carried"}) {
+		t.Fatalf("tried %v", got)
+	}
+	// Kept: the next pass dials with it at once.
+	_ = ClearRoute()
+	if res = rig.connectAuto(); !res.Connected || len(res.Tried) != 1 || *asked != 1 {
+		t.Fatalf("second pass %+v asked=%d", res, *asked)
+	}
+	// The split hello uses it too, and the store still holds only what
+	// was signed.
+	rig.c.mu.Lock()
+	_, body, err := rig.c.prepareRouteVariant("c1", false, false, &routeVariant{hello: helloSplit})
+	rig.c.mu.Unlock()
+	if err != nil || activeECH(t, body) != now {
+		t.Fatalf("split hello: %v", err)
+	}
+	if stored, _ := rig.c.store.GetSecret("route:c1"); string(stored) != f.profile {
+		t.Fatal("the stored outbound was changed")
+	}
+	// A newly signed key puts the kept one aside.
+	ep := *f.ep
+	ep.ECHConfig = "AAT+DQAC"
+	rig.c.mu.Lock()
+	_, kept := rig.c.cdnECHLocked("c1", &ep)
+	rig.c.mu.Unlock()
+	if kept {
+		t.Fatal("a renewed key outlived the configuration it replaced")
+	}
+}
+
+// The key is not what stopped the route: asked once, no second attempt.
+func TestCDN_ACurrentECHKeyIsNotTriedAgain(t *testing.T) {
+	rig, _, asked := cdnKeyRig(t, cdnTestECH)
+	rig.stub.SetProofHook(func(context.Context, engine.ProofConfig) engine.ProofResult {
+		return engine.ProofResult{Err: errors.New("x509: unknown authority"), Attempts: 1,
+			Observation: diagnostics.Observation{Phase: diagnostics.PhaseHandshake, TLS: true}}
+	})
+	res := rig.connectAuto()
+	if res.Connected || *asked != 1 {
+		t.Fatalf("got %+v asked=%d", res, *asked)
+	}
+	if got := variants(res.Tried); !eq(got, []string{"c1//not_carrying"}) {
+		t.Fatalf("tried %v", got)
+	}
+}
+
+// A network that stops the hello is not asked for keys.
+func TestCDN_OnlyAnAnsweredRefusalAsksForAKey(t *testing.T) {
+	hs := diagnostics.Observation{Phase: diagnostics.PhaseHandshake, TLS: true}
+	for name, o := range map[string]diagnostics.Observation{
+		"reset":   {Phase: hs.Phase, TLS: true, Reset: true},
+		"timeout": {Phase: hs.Phase, TLS: true, Timeout: true},
+		"closed":  {Phase: hs.Phase, TLS: true, Closed: true},
+		"carry":   {Phase: diagnostics.PhaseCarry, TLS: true},
+	} {
+		if cdnKeyShaped(autoObs{result: AutoResultNotCarrying, obs: o}) {
+			t.Errorf("%s asks for a key", name)
+		}
+	}
+	if !cdnKeyShaped(autoObs{result: AutoResultNotCarrying, obs: hs}) {
+		t.Error("an answered refusal does not ask")
 	}
 }

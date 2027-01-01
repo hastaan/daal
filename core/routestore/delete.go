@@ -22,6 +22,8 @@ import (
 //     (core/abi masque.go);
 //   - "ladder_bind:" — what the route's connect variants were recorded
 //     against (core/abi ladderRebindLocked);
+//   - "echretry:" — the ECH key a CDN gave in place of the route's
+//     signed one (core/abi connect_cdn.go);
 //   - the standby address (add-on 1): the route's `_standby` as signed
 //     (bundle.StandbyStoreKey, written by core/trust SaveImport; in
 //     open mode it holds the address) and a standby key the device
@@ -48,6 +50,7 @@ func PerRouteSecretKeys(routeID string) []string {
 		"budget:bucket:" + routeID,
 		"masque_submode:" + routeID,
 		"ladder_bind:" + routeID,
+		"echretry:" + routeID,
 		"standby:" + routeID,
 		"standby-key:" + routeID,
 		"update-secret:" + routeID,

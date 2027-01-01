@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"daal/bundle-go/bundle"
 	"daal/bundle-go/relaypackvalidate"
@@ -172,6 +174,9 @@ func TestCDNRemoveVerb_ClosesTheDoor(t *testing.T) {
 // is live) signs the CDN route with no --cdn-* flag: seeds from the
 // ranges cdn-provision read, the roots the app ships.
 func TestBindAndSign_RecordMemberSignsTheCDNRoute(t *testing.T) {
+	old := newECHFetcher
+	newECHFetcher = func() cloudflare.ECHFetcher { return &cloudflare.MockECHFetcher{Err: errors.New("offline")} }
+	t.Cleanup(func() { newECHFetcher = old })
 	recPath, privPath, _, _ := mkBindFixture(t)
 	raw, err := os.ReadFile(recPath)
 	if err != nil {
@@ -211,6 +216,9 @@ func TestBindAndSign_RecordMemberSignsTheCDNRoute(t *testing.T) {
 	if strings.Join(ep.TLSRootsSHA256, ",") != strings.Join(relaypack.CDNShippedRootDigests(), ",") {
 		t.Errorf("roots = %v, want the shipped set", ep.TLSRootsSHA256)
 	}
+	if ep.ECHConfig != "AAT+DQAA" {
+		t.Errorf("ech = %q, want the recorded one while the present one cannot be read", ep.ECHConfig)
+	}
 	if !ep.PlainFallback {
 		t.Error("the record's plain_fallback was not signed")
 	}
@@ -226,5 +234,42 @@ func TestBindAndSign_RecordMemberSignsTheCDNRoute(t *testing.T) {
 		if _, err := bundle.ParseCDNEndpoint(r.TransportFamily, r.FamilySpecificConfig); err == nil {
 			t.Fatal("a CDN route signed without a front")
 		}
+	}
+}
+
+// Cloudflare changes its ECH key; what is signed is the one it uses now.
+func TestRefreshSignedECH(t *testing.T) {
+	list := func(key byte, public string) []byte {
+		b := []byte{key, 0, 0x20, 0, 1, key, 0, 4, 0, 1, 0, 1, 0, byte(len(public))}
+		b = append(append(b, public...), 0, 0)
+		b = append([]byte{0xfe, 0x0d, 0, byte(len(b))}, b...)
+		return append([]byte{0, byte(len(b))}, b...)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	recorded, present := list(1, "cloudflare-ech.com"), list(2, "cloudflare-ech.com")
+	old := newECHFetcher
+	t.Cleanup(func() { newECHFetcher = old })
+	for name, c := range map[string]struct {
+		recorded string
+		f        cloudflare.MockECHFetcher
+		want     string
+		warns    bool
+	}{
+		"changed":      {b64(recorded), cloudflare.MockECHFetcher{ConfigList: present}, b64(present), false},
+		"unreadable":   {b64(recorded), cloudflare.MockECHFetcher{Err: errors.New("offline")}, b64(recorded), true},
+		"not there":    {b64(recorded), cloudflare.MockECHFetcher{}, b64(recorded), true},
+		"another name": {b64(recorded), cloudflare.MockECHFetcher{ConfigList: list(3, "example.net")}, b64(recorded), true},
+		"never had":    {"", cloudflare.MockECHFetcher{ConfigList: present}, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newECHFetcher = func() cloudflare.ECHFetcher { return &c.f }
+			front := &cloudflare.FrontRecord{Hostname: "door.example.org"}
+			front.ECH.ConfigListB64, front.ECH.PublicName = c.recorded, "cloudflare-ech.com"
+			var errs bytes.Buffer
+			refreshSignedECH(context.Background(), front, time.Unix(1746115200, 0), &errs)
+			if front.ECH.ConfigListB64 != c.want || (errs.Len() > 0) != c.warns {
+				t.Fatalf("signed %q, want %q; said %q", front.ECH.ConfigListB64, c.want, errs.String())
+			}
+		})
 	}
 }

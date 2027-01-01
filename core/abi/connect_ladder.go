@@ -601,6 +601,9 @@ func (c *Core) variantBodyLocked(row routestore.RouteRow, profile []byte, v *rou
 				return nil, fmt.Errorf("%w: %w", errVariantUnusable, err)
 			}
 		}
+		if now, ok := c.cdnRenewECHLocked(lr, v); ok {
+			return buildVariant(now, v)
+		}
 		return buildVariant(lr, v)
 	}
 	if v != nil {
@@ -1040,8 +1043,9 @@ type routeLadder struct {
 	stop helloStop
 	done bool
 	// standbyTried / repicked: the route's one standby attempt, and
-	// (CDN-fronted) its one fresh edge pick, of this pass.
-	standbyTried, repicked bool
+	// (CDN-fronted) its one fresh edge pick, of this pass. rekeyed: its
+	// one question for the CDN's present ECH key.
+	standbyTried, repicked, rekeyed bool
 }
 
 type ladderFail struct {
@@ -1186,6 +1190,12 @@ func (p *autoPass) ladderNext(mark int) []autoCandidate {
 			// A stop refined only as address_blocked (port-level
 			// evidence) keeps the place after the direct routes.
 			p.queueStandby(cand, o.synUnanswered() || p.relaySilent(o))
+		}
+		if cand, ok := p.ladderRekey(rl, o); ok {
+			// The edge answered; only the key was old. What the next
+			// attempt meets decides the rest of this ladder.
+			next = append(next, cand)
+			continue
 		}
 		if cand, ok := p.ladderRepick(rl, o, refined[i]); ok {
 			next = append(next, cand)

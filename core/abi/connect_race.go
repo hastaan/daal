@@ -267,7 +267,7 @@ func pickRacePartner(queue []autoCandidate, recent func(string) bool) int {
 	best, bestScore, bestFailed := -1, -1, false
 	for j := 1; j < len(queue); j++ {
 		b := queue[j]
-		if !b.side || b.relayHost == "" || !b.variant.zero() || b.repick || recent(b.routeID) {
+		if !b.side || b.relayHost == "" || !b.variant.zero() || b.repick || b.rekey || recent(b.routeID) {
 			// (A variant of a route — connect_ladder.go — shares its
 			// route's address and port, and is always tried alone. A
 			// fresh edge pick is tried alone.)

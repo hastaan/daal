@@ -180,6 +180,9 @@ func (c *captureProvisionProvider) Provision(_ context.Context, o provider.Provi
 // more route committed by _cdn_endpoint (and never _endpoint), with the
 // ECH configuration from the front record.
 func TestBindAndSign_CDNFront(t *testing.T) {
+	old := newECHFetcher
+	newECHFetcher = func() cloudflare.ECHFetcher { return &cloudflare.MockECHFetcher{Err: errors.New("offline")} }
+	t.Cleanup(func() { newECHFetcher = old })
 	recPath, privPath, _, _ := mkBindFixture(t)
 	dir := t.TempDir()
 	front := cloudflare.FrontRecord{
