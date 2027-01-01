@@ -10,7 +10,7 @@ Versions in this file refer to the user-visible app version recorded in
 spec version (`4`), and ABI symbol count (`72`) are independent — see
 `docs/build-and-release.md` for the versioning matrix.
 
-## [0.3.1] — not released yet
+## [0.3.1] — 2027-01-01
 
 App only: relays need no change, and people's files stay as they are.
 

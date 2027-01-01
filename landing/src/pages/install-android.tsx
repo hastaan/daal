@@ -114,8 +114,8 @@ export function InstallAndroid() {
       <Fold title={<T fa="شمارهٔ نسخه" en="Which version do I have?" />}>
         <p>
           <T
-            fa={<>پایین صفحهٔ <L k="nav.settings" /> در دال، مثلاً <L k="settings.version" vars={{ version: '0.3.0 (…)' }} />.</>}
-            en={<>At the bottom of <L k="nav.settings" /> in Daal, for example <L k="settings.version" vars={{ version: '0.3.0 (…)' }} />.</>}
+            fa={<>پایین صفحهٔ <L k="nav.settings" /> در دال، مثلاً <L k="settings.version" vars={{ version: '0.3.1 (…)' }} />.</>}
+            en={<>At the bottom of <L k="nav.settings" /> in Daal, for example <L k="settings.version" vars={{ version: '0.3.1 (…)' }} />.</>}
           />
         </p>
       </Fold>
