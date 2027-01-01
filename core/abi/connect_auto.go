@@ -255,6 +255,9 @@ type autoState struct {
 	// flapping between networks is held to each network's own back-off
 	// (autoNetworkMovedLocked). Guarded by Core.mu.
 	fallNets map[string]time.Time
+	// addressLost: the routes that stopped carrying lately, by address
+	// (connect_address.go). In memory only. Guarded by Core.mu.
+	addressLost []addressLoss
 	// scope: the routes the automatic connect may use, nil for every
 	// route (connect_auto_scope.go). pendingScope / pendingAt: the scope
 	// engine_set_auto_scope armed for the next engine_connect_auto.
@@ -584,6 +587,7 @@ func (c *Core) autoFallOver(ctx context.Context) {
 		// report (engine_network_facts) asks for a check at once.
 		return
 	}
+	c.noteAddressLossLocked(c.activeRoute)
 	c.autoPassLocked(&autoLost{routeID: c.activeRoute, family: c.activeFamily, cat: cat}, false)
 }
 
@@ -1416,8 +1420,11 @@ func (c *Core) autoCandidatesLocked(exclude string) (cands []autoCandidate, left
 		}
 	}
 	// The way in through Cloudflare goes last (connect_cdn.go), and a
-	// tor route after it (connect_slow.go, AC-39).
-	return slowLast(cdnLast(cands)), left, routes, nil
+	// tor route after it (connect_slow.go, AC-39). The routes at an
+	// address that keeps going silent here go after both the direct
+	// routes to other addresses and the way through Cloudflare
+	// (connect_address.go).
+	return slowLast(addressLast(cdnLast(cands), c.addressAsideLocked)), left, routes, nil
 }
 
 // autoRankView is the ranking's view for the automatic connect: the
