@@ -75,6 +75,9 @@ type singBox struct {
 	// stall watches the instance's app connections for traffic that
 	// stopped coming back (stall.go); nil with no instance.
 	stall *stallWatch
+	// flows counts what those connections carried (flows.go); nil with no
+	// instance.
+	flows *flowBook
 }
 
 // boxBuildMu serialises the BUILDING of sing-box instances in this
@@ -235,8 +238,12 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	// The stall watch (stall.go) sees the instance's app connections.
 	// Appended BEFORE Start: the router reads its trackers without a
 	// lock once connections flow.
-	stall := newStallWatch(StallAfter, StallGap, s.Stub.SignalStallInfo)
-	inst.Router().AppendTracker(stallTracker{w: stall})
+	flows := newFlowBook(activeOutboundType(raw))
+	stall := newStallWatch(StallAfter, StallGap, func(st Stall) {
+		s.Stub.SignalStallInfo(st)
+		go flows.note("stall") // fire must not block
+	})
+	inst.Router().AppendTracker(stallTracker{w: stall, flows: flows})
 	t0 := time.Now()
 	err = inst.Start()
 	logSlow("start", time.Since(t0))
@@ -256,7 +263,7 @@ func (s *singBox) Start(ctx context.Context, configJSON []byte) error {
 	}
 
 	s.instance, s.cancel, started = inst, cancel, true
-	s.stall = stall
+	s.stall, s.flows = stall, flows
 	// A stall signal nobody read was about the instance that is gone.
 	s.Stub.DrainStalls()
 	s.kind = kindOfActive(raw)
@@ -396,6 +403,10 @@ func (s *singBox) closeStallLocked() {
 	if s.stall != nil {
 		s.stall.close()
 		s.stall = nil
+	}
+	if s.flows != nil {
+		s.flows.close()
+		s.flows = nil
 	}
 }
 
