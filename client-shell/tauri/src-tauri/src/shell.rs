@@ -506,6 +506,7 @@ fn start_replay(app: &AppHandle) {
 // ---- the watcher's view: tray and page (M1.2) ------------------------
 
 fn on_view(app: &AppHandle, dir: &Path, v: EngineView) {
+    let v = control::on_tick(app.state::<AppState>().inner(), v);
     if tray::refresh(v, locale_now(dir)) {
         let _ = app.emit(CONN_CHANGED_EVENT, control::view_str(v));
     }

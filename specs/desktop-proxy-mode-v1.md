@@ -578,7 +578,7 @@ localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
 | Event | What restores |
 |---|---|
 | Disconnect (button) | `commands::disconnect`: restore **first**, then `clear_route`, so the browser is never pointed at a closed port |
-| Engine gives up | the watcher (§4.3) |
+| Every way fails while connected | nothing: the proxy stays on Daal and browsers stay blocked until a route carries or the person disconnects (§4.3) |
 | Quit (tray, `daal quit`, installer `--quit`) | `RunEvent::ExitRequested` and `RunEvent::Exit` (desktop) → disconnect path, synchronously (tao calls `process::exit` after `Exit`, so no destructor runs). Closing the window no longer quits: it hides to the tray (desktop packaging spec M1.1) |
 | SIGTERM / SIGINT / SIGHUP (Linux logout, `kill`) | `glib::unix_signal_add_local` on the GTK main loop (`glib` 0.18 is already in `src-tauri/Cargo.lock`; it becomes a direct Linux dependency, no new crate) → `AppHandle::exit(0)` → the quit row above. No `sigwait` thread: blocking the signals would have to happen before Tauri, tokio, GTK and the Go runtime start their threads, which the shell does not control |
 | Panic | `std::panic::set_hook` → best-effort restore. A Go panic inside the engine kills the process without it: the next two rows |
@@ -651,10 +651,18 @@ under one mutex that `set_intent` also takes. It holds
   `looking_for_address`, recheck pending) → **hold** the system proxy.
   This fails closed for a few seconds, which is right: the person asked
   for Daal, so traffic should not fall back to the clear mid-session;
-- intent on, nothing running and nothing trying for 2 consecutive ticks
-  → restore. The page shows "Not connected" and browsing works directly
-  again. If the engine later carries again on its own, the proxy is
-  re-applied;
+- intent on, nothing running and nothing trying, the proxy set → still
+  **hold**, with no time limit (owner decision, 2027-01-01; until then it
+  was restored after 2 ticks and browsers went direct without a word).
+  The page says browsers have no internet and offers Try again and
+  Disconnect; the tray shows "Connecting…" and Disconnect. The shell
+  retries automatically, over every way even when one was chosen, after
+  10 s, 20 s, … 5 min (the start replay's cadence) until a route carries or the person acts; no verdict ends the
+  retries. A retry that had to take another port leaves the old, closed
+  one set until the route carries on the new one;
+- intent on, nothing running and nothing trying for 2 consecutive ticks,
+  the proxy never set (a first connect that did not carry) → nothing to
+  hold: browsing stays direct, as before the tap;
 - intent off → restored.
 
 ### 4.4 Status and diagnostics
@@ -799,8 +807,8 @@ temp state dir:
 15. `none` backend → `not_set{no_backend}`, nothing run.
 16. Windows pure logic, compiled on Linux: the bypass string, the flags
     mask, the saved-state serde. The FFI is review-only.
-17. Watcher state machine as a pure function: (intent, engine state,
-    ticks) → set | hold | restore. Intent off while a connect is still
+17. Watcher state machine as a pure function: (intent, set by Daal,
+    engine state, ticks) → set | hold | restore. Intent off while a connect is still
     blocking: the connect's return never applies anything.
 18. The autostart entry is written with the marker and removed with it;
     its `Exec` line, run by `sh` with the binary missing, resets the

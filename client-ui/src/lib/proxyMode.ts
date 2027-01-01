@@ -63,6 +63,17 @@ export function proxyNotSet(conn: ConnectionSummary | null | undefined, android:
     return proxyAddress(conn, android) !== undefined && conn?.proxy?.system === 'not_set';
 }
 
+/** Desktop: every way failed, and the shell keeps the system proxy on
+ *  Daal so browsers do not go direct. Not while a route runs or is being
+ *  checked: the page then shows that. */
+export function proxyHolding(
+    proxy: ProxyStatus | undefined,
+    routeRunning: boolean | undefined,
+    routeCheck: string | undefined,
+): boolean {
+    return proxy?.system === 'held' && routeRunning !== true && routeCheck !== 'verifying';
+}
+
 /** Split a translated line around its `{address}` so the address can be
  *  set left-to-right inside a Persian line. */
 export function aroundAddress(text: string): [string, string] {

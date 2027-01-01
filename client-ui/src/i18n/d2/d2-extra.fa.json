@@ -940,6 +940,7 @@
   "auto.rest.wait": "چند دقیقهٔ دیگر دوباره امتحان کنید.",
   "auto.holding.headline": "در حال اتصال دوباره…",
   "auto.holding.body": "تا دال وصل نشود یا قطعش نکنید، برنامه‌های دیگر اینترنت ندارند.",
+  "auto.holding.body_desktop": "تا دال وصل نشود یا قطعش نکنید، مرورگرها اینترنت ندارند.",
   "auto.holding.try_now": "تلاش دوباره",
   "auto.holding.disconnect": "قطع اتصال",
   "auto.chooser.next_pinned": "از اتصال بعدی: فقط {name}",

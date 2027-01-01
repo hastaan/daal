@@ -408,14 +408,9 @@ fn desktop_proxy_block(o: &crate::sysproxy::OwnerStatus) -> serde_json::Value {
 }
 
 /// The watcher (§4.3): every 2 s, or when a connect pokes it, read what
-/// the engine does and let the owner set, hold or restore.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn start_proxy_watcher(state: &AppState) {
-    start_proxy_watcher_observed(state, |_| {});
-}
-
-/// [`start_proxy_watcher`], with each tick's view handed to `observe`
-/// (the tray, desktop packaging spec M1.2).
+/// the engine does and let the owner set, hold or restore. Each tick's
+/// view is handed to `observe` (the retries while browsers are held, and
+/// the tray, desktop packaging spec M1.2).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn start_proxy_watcher_observed(
     state: &AppState,

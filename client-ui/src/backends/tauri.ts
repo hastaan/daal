@@ -69,7 +69,7 @@ import type {
     WhyThisRouteSummary,
 } from '../contract/D2Contract';
 import { buildPublisherTree, deriveBurnpressureVerdict } from '../contract/derive_tree';
-import { dataPlaneOf, parseProxyStatus } from '../lib/proxyMode';
+import { dataPlaneOf, parseProxyStatus, proxyHolding } from '../lib/proxyMode';
 
 // Bridge to the legacy lib/bridge.ts file. The plan is to fold those
 // invoke() wrappers into this backend file once the legacy code paths
@@ -567,7 +567,7 @@ export class TauriContract implements D2Contract {
             // the engine's own record of a switch that went back.
             lastSwitch: parseLastSwitch(vpnStatus) ?? parseSwitchBack(d.switch_back),
             autoFailedNote: parseAutoNote(vpnStatus),
-            holding: parseHolding(vpnStatus),
+            holding: parseHolding(vpnStatus) || proxyHolding(proxy, routeRunning, routeCheck),
             // F17-D: whether Daal is the phone's Always-on VPN (Android 10
             // and later, while the service runs); undefined elsewhere.
             alwaysOn: parseAlwaysOn(vpnStatus),

@@ -473,15 +473,21 @@ fn decide_table() {
     use Decision::*;
     use EngineView::*;
     let mut idle = 0;
-    assert_eq!(decide(false, Carrying, &mut idle), Restore);
-    assert_eq!(decide(true, Carrying, &mut idle), Set);
-    assert_eq!(decide(true, Trying, &mut idle), Hold);
-    assert_eq!(decide(true, Idle, &mut idle), Hold, "one idle tick holds");
-    assert_eq!(decide(true, Idle, &mut idle), Restore, "two release");
-    assert_eq!(decide(true, Idle, &mut idle), Restore);
-    assert_eq!(decide(true, Trying, &mut idle), Hold);
+    assert_eq!(decide(false, false, Carrying, &mut idle), Restore);
+    assert_eq!(decide(true, false, Carrying, &mut idle), Set);
+    assert_eq!(decide(true, false, Trying, &mut idle), Hold);
+    assert_eq!(decide(true, false, Idle, &mut idle), Hold, "one idle tick holds");
+    assert_eq!(decide(true, false, Idle, &mut idle), Restore, "two end an attempt that set nothing");
+    assert_eq!(decide(true, false, Idle, &mut idle), Restore);
+    assert_eq!(decide(true, false, Trying, &mut idle), Hold);
     assert_eq!(idle, 0);
-    assert_eq!(decide(true, Idle, &mut idle), Hold, "the count starts again");
+    assert_eq!(decide(true, false, Idle, &mut idle), Hold, "the count starts again");
+    // Daal's setting stays for as long as the person wants Daal on.
+    for _ in 0..1000 {
+        assert_eq!(decide(true, true, Idle, &mut idle), Hold);
+    }
+    assert_eq!(decide(true, true, Carrying, &mut idle), Set);
+    assert_eq!(decide(false, true, Idle, &mut idle), Restore);
 }
 
 #[test]
@@ -497,7 +503,7 @@ fn engine_view_from_diagnostics() {
 }
 
 #[test]
-fn owner_sets_on_carry_holds_while_trying_and_releases_when_idle() {
+fn owner_sets_on_carry_and_holds_until_the_person_disconnects() {
     let r = rig();
     let before = r.snapshot();
     let o = r.owner();
@@ -513,19 +519,70 @@ fn owner_sets_on_carry_holds_while_trying_and_releases_when_idle() {
     assert_eq!(o.status().system, System::Held);
     o.tick(EngineView::Carrying);
     assert_eq!(o.status().system, System::Set);
-    // Nothing runs for two ticks: released.
+    assert!(!o.holding());
+    // Every way failed and nothing runs: browsers stay pointed at Daal.
+    let set = r.snapshot();
+    for _ in 0..50 {
+        o.tick(EngineView::Idle);
+        assert_eq!(o.status().system, System::Held);
+    }
+    assert!(o.holding());
+    assert_eq!(r.snapshot(), set);
+    assert!(marker::exists(&r.paths.state_dir), "a crash now is still put right");
+    // A new try that fails changes nothing.
+    o.set_intent_on(L);
+    o.tick(EngineView::Trying);
     o.tick(EngineView::Idle);
-    assert_eq!(o.status().system, System::Held, "one idle tick holds");
     o.tick(EngineView::Idle);
-    assert_eq!(o.status().system, System::Off);
-    assert_eq!(r.snapshot(), before);
-    // It carries again by itself: set again.
+    assert_eq!((o.status().system, r.snapshot()), (System::Held, set.clone()));
+    // It carries again by itself: set.
     o.tick(EngineView::Carrying);
     assert_eq!(o.status().system, System::Set);
-    // Disconnect: restored at once.
+    // Disconnect while held: restored at once.
+    o.tick(EngineView::Idle);
     o.set_intent_off();
     assert_eq!(o.status().system, System::Off);
+    assert!(!o.holding());
     assert_eq!(r.snapshot(), before);
+}
+
+/// The first connect never carried: the setting was never touched, so
+/// browsing goes on as before Daal.
+#[test]
+fn a_connect_that_never_carried_blocks_nothing() {
+    let r = rig();
+    let before = r.snapshot();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Trying);
+    for _ in 0..5 {
+        o.tick(EngineView::Idle);
+    }
+    assert_eq!(o.status().system, System::Off);
+    assert!(!o.holding());
+    assert_eq!(r.snapshot(), before);
+}
+
+/// The stored port was taken while browsers were held: the old one stays
+/// set until the route carries on the new one.
+#[test]
+fn a_new_port_while_held_never_lets_browsers_go_direct() {
+    let r = rig();
+    let before = r.snapshot();
+    let o = r.owner();
+    o.set_intent_on(L);
+    o.tick(EngineView::Carrying);
+    o.tick(EngineView::Idle);
+    let held = r.snapshot();
+    let l2 = Listen { port: L.port + 1 };
+    o.set_intent_on(l2);
+    o.tick(EngineView::Trying);
+    assert_eq!((o.status().system, r.snapshot()), (System::Held, held));
+    o.tick(EngineView::Carrying);
+    assert_eq!(o.status().system, System::Set);
+    assert_eq!(r.d.lock().unwrap().get("org.gnome.system.proxy.http", "port"), l2.port.to_string());
+    o.set_intent_off();
+    assert_eq!(r.snapshot(), before, "the person's own settings, not the old port");
 }
 
 #[test]

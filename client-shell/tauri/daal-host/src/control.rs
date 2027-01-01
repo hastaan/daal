@@ -206,6 +206,62 @@ pub fn start_replay(state_dir: &Path, engine_ready: bool, connect: impl FnMut() 
     });
 }
 
+// ---- the hold after a loss -------------------------------------------
+
+/// One thread retries at a time.
+static RETRYING: AtomicBool = AtomicBool::new(false);
+
+struct RetryingGuard;
+
+impl Drop for RetryingGuard {
+    fn drop(&mut self) {
+        RETRYING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Every watcher tick: when nothing runs any more and browsers are held
+/// (`Owner::holding`), start the retries, so the hold can end by itself.
+/// Returns what to show ([`shown_view`]).
+pub fn on_tick(state: &AppState, v: EngineView) -> EngineView {
+    let holding = state.sysproxy.holding();
+    if holding && v == EngineView::Idle && !quitting() && !RETRYING.swap(true, Ordering::SeqCst) {
+        let guard = RetryingGuard;
+        let st = state.clone();
+        let gen = PERSON_GEN.load(Ordering::SeqCst);
+        let connect = move || {
+            if !st.sysproxy.holding() {
+                return Attempt::Connected; // nothing left to end
+            }
+            match cmd::engine_view_now(&st.engine) {
+                EngineView::Carrying => Attempt::Connected,
+                EngineView::Trying => Attempt::NotYet,
+                // Every way, as the page's "Try again" does here, also when
+                // the person had chosen one: a way that has just failed
+                // is refused for minutes, and browsers are blocked.
+                EngineView::Idle => run_way(&st, &Way::Auto).map_or(Attempt::NotYet, |v| attempt_of(&v)),
+            }
+        };
+        let _ = std::thread::Builder::new().name("daal-retry".into()).spawn(move || {
+            let _guard = guard;
+            log::info!("reconnect: every way failed; browsers stay blocked while Daal tries again");
+            let end = connect_wish::retry_while_held(&mut Replay { gen, connect });
+            log::info!("reconnect: retries ended: {end:?}");
+        });
+    }
+    shown_view(holding, v)
+}
+
+/// While browsers are held, Daal is on and trying again: the tray and
+/// `daal status` say so, and the tray offers Disconnect, the only way to
+/// have browsers go direct again.
+pub fn shown_view(holding: bool, v: EngineView) -> EngineView {
+    if holding && v == EngineView::Idle {
+        EngineView::Trying
+    } else {
+        v
+    }
+}
+
 // ---- answers ---------------------------------------------------------
 
 pub fn view_str(v: EngineView) -> &'static str {
@@ -241,7 +297,7 @@ pub fn status_json(state: &AppState, mode: Mode) -> serde_json::Value {
     let wish = connect_wish::load(&state.state_dir);
     serde_json::json!({
         "mode": mode.as_str(),
-        "state": view_str(cmd::engine_view_now(&state.engine)),
+        "state": view_str(shown_view(state.sysproxy.holding(), cmd::engine_view_now(&state.engine))),
         "engine_ready": state.engine.is_ready(),
         "want": wish.want,
         "way": wish.way,
@@ -541,6 +597,16 @@ mod tests {
         assert!(waits_for_system_proxy(true, &auto_ok));
         assert!(!waits_for_system_proxy(true, &failed), "nothing carried: nothing to set");
         assert!(!waits_for_system_proxy(false, &ok), "daal run without --system-proxy sets nothing");
+    }
+
+    #[test]
+    fn a_hold_shows_as_trying_never_as_off() {
+        use EngineView::*;
+        assert_eq!(shown_view(true, Idle), Trying);
+        assert_eq!(shown_view(false, Idle), Idle);
+        for v in [Carrying, Trying] {
+            assert_eq!((shown_view(true, v), shown_view(false, v)), (v, v));
+        }
     }
 
     #[test]

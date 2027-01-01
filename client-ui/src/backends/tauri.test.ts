@@ -703,6 +703,18 @@ describe('connectionSummary: desktop proxy mode', () => {
         expect(s.proxy).toEqual({ capable: true, listen: '127.0.0.1:23456', system: 'not_set', backend: 'none', code: 'no_backend' });
     });
 
+    it('a held system proxy with nothing running is "holding"; not while a route runs or is checked', async () => {
+        handlers.set('proxy_status', () =>
+            JSON.stringify({ mode: 'proxy', capable: true, listen: '127.0.0.1:23456', system: 'held', backend: 'gnome' }),
+        );
+        handlers.set('export_diagnostics', diag({ route_check: 'failed', route_running: false, auto: { state: 'failed' } }));
+        expect((await new TauriContract().connectionSummary()).holding).toBe(true);
+        handlers.set('export_diagnostics', diag({ route_check: 'verifying', route_running: true }));
+        expect((await new TauriContract().connectionSummary()).holding).toBe(false);
+        handlers.set('export_diagnostics', diag({ route_check: 'verifying', route_running: false }));
+        expect((await new TauriContract().connectionSummary()).holding).toBe(false);
+    });
+
     it('a sing-box engine without proxy mode is "none" on a desktop; a shell without proxy_status claims nothing', async () => {
         handlers.set('export_diagnostics', diag({ data_plane: 'singbox', proxy_mode: { capable: false, enabled: false, listen: '' } }));
         const s = await new TauriContract().connectionSummary();
