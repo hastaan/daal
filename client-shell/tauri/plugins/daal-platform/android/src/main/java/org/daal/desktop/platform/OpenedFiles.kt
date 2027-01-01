@@ -25,9 +25,9 @@ import java.security.SecureRandom
  * opened from a messenger or file manager (VIEW), a file shared to it
  * (SEND with EXTRA_STREAM). Shared text is not taken (decision 3:
  * there is no text/plain filter).
+ * OpenFileActivity takes them and passes the file on to MainActivity.
  * DaalPlatformPlugin hands each intent here: the launch intent from
- * `load`, a later one from `onNewIntent` (the activity is singleTask,
- * so a second file while Daal runs arrives there).
+ * `load`, a later one from `onNewIntent` (a file while Daal runs).
  *
  * The rules for what is taken live in vpn/OpenedIntent.kt (no Android
  * types, tested on a plain JVM). Only the newest one is held: a newer

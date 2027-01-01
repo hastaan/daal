@@ -20,6 +20,21 @@ const val INTENT_ACTION_SEND = "android.intent.action.SEND"
 /** Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY. */
 const val FLAG_LAUNCHED_FROM_HISTORY = 0x00100000
 
+/** Intent.FLAG_GRANT_READ_URI_PERMISSION. */
+const val FLAG_GRANT_READ = 0x00000001
+
+/** Intent.FLAG_ACTIVITY_NEW_TASK. */
+const val FLAG_NEW_TASK = 0x10000000
+
+/**
+ * The flags platform/OpenFileActivity passes a file on to the main
+ * activity with: NEW_TASK, which finds the running window, and the read
+ * grant if the sender gave one. Nothing else the sender set: a write or
+ * lasting grant is not Daal's to take, and MULTIPLE_TASK or CLEAR_TASK
+ * would make a second window or end the running one.
+ */
+fun forwardFlags(flags: Int): Int = FLAG_NEW_TASK or (flags and FLAG_GRANT_READ)
+
 /**
  * The largest file Daal stages: 4 MiB, the same ceiling as a
  * pasted text (daal-wizard recipient_paste MAX_INPUT_BYTES). A real

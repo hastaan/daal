@@ -58,6 +58,13 @@ func TestVerifyBundleAtHasNoProductionCaller(t *testing.T) {
 			case ".git", "node_modules", "target", "vendor", "dist-release":
 				return filepath.SkipDir
 			}
+			// A git worktree nested in this checkout is another branch's
+			// tree, with its own sbp.go; its own run scans it.
+			if path != root {
+				if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

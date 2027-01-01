@@ -2,7 +2,7 @@
 name = "daal-cli"
 # Kept equal to VERSION, tauri.conf.json and src-tauri (desktop packaging
 # spec M3.2 step 2).
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

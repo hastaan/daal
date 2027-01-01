@@ -99,6 +99,8 @@ func BuildShareBundle(routes []ExportInput, ident PublisherIdentity, now time.Ti
 			Type:      "friend_share",
 			CreatedAt: now.UTC().Format(time.RFC3339),
 			ExpiresAt: now.UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339),
+			// A list, never null: the app's reader before 0.3.1 refuses null.
+			SupersedesKeys: []string{},
 		},
 		Routes: manifestRoutes,
 	}
@@ -217,6 +219,8 @@ func BuildShareBundleDelegated(
 			Type:      "delegated_share",
 			CreatedAt: now.UTC().Format(time.RFC3339),
 			ExpiresAt: now.UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339),
+			// A list, never null: the app's reader before 0.3.1 refuses null.
+			SupersedesKeys: []string{},
 		},
 		Routes:              manifestRoutes,
 		RedistributionChain: chainOut,
