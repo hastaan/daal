@@ -42,7 +42,9 @@ type Network struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// RootCAs replaces the system roots.
 	RootCAs *x509.CertPool
-	// Timeout bounds one request (with its redirect); zero means 60 s.
+	// Timeout bounds one request (with its redirect); zero means 3 min:
+	// the first list of an hour also cleans up, and Drive takes its time
+	// over a few hundred files.
 	Timeout time.Duration
 }
 
@@ -62,7 +64,7 @@ func (n Network) client() *http.Client {
 	}
 	timeout := n.Timeout
 	if timeout == 0 {
-		timeout = 60 * time.Second
+		timeout = 3 * time.Minute
 	}
 	return &http.Client{
 		Transport: tr,
@@ -131,9 +133,9 @@ func WordOf(err error) string {
 
 // Client calls one inbox with its drop key.
 type Client struct {
-	url string
-	key []byte
-	net Network
+	url  string
+	key  []byte
+	http *http.Client // one for all calls: a pull is hundreds of them
 	// Now is the clock ops are stamped with (time.Now when nil).
 	Now func() time.Time
 }
@@ -148,7 +150,7 @@ func NewClient(execURL string, dropKey []byte, n Network) (*Client, error) {
 	if len(dropKey) != KeySize {
 		return nil, errors.New("reportdrop: the drop key must be 32 bytes")
 	}
-	return &Client{url: execURL, key: append([]byte(nil), dropKey...), net: n}, nil
+	return &Client{url: execURL, key: append([]byte(nil), dropKey...), http: n.client()}, nil
 }
 
 // Close forgets the key.
@@ -156,6 +158,7 @@ func (c *Client) Close() {
 	for i := range c.key {
 		c.key[i] = 0
 	}
+	c.http.CloseIdleConnections()
 }
 
 func (c *Client) now() time.Time {
@@ -172,7 +175,7 @@ func (c *Client) post(ctx context.Context, body []byte) (Answer, error) {
 		return Answer{}, &Failure{Kind: KindUnreachable, Detail: "request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.net.client().Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return Answer{}, &Failure{Kind: KindUnreachable, Detail: scrub(err)}
 	}

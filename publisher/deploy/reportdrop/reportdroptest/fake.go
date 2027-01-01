@@ -64,6 +64,7 @@ type Fake struct {
 	DriveFail   bool             // Drive refuses to create files ("drive")
 	ReadCorrupt bool             // fetch hands back other content
 	SignInWall  bool             // web apps answer with an HTML sign-in page
+	FailAfter   int              // nonzero: this many more POSTs are answered, then the connection drops (unreachable)
 	Busy        bool             // the script lock is never free ("busy")
 	RedirectTo  string           // nonzero: the 302 leads to this host instead of script.googleusercontent.com
 	Now         func() time.Time // the script's clock (time.Now when nil)
@@ -240,6 +241,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch r.Host {
 	case "script.google.com":
+		if f.FailAfter < 0 {
+			panic(http.ErrAbortHandler)
+		}
+		if f.FailAfter > 0 {
+			if f.FailAfter--; f.FailAfter == 0 {
+				f.FailAfter = -1
+			}
+		}
 		f.exec(w, r, body)
 	case "script.googleusercontent.com":
 		key := r.URL.Query().Get("user_content_key")
