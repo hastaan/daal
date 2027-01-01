@@ -124,6 +124,32 @@ describe('connected', () => {
         };
     }
 
+    it('says which kind stopped working for everyone, and nothing while it works for one of them', async () => {
+        const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+        const passes = (last: string) =>
+            JSON.stringify({
+                passes: (
+                    [
+                        [300, 'carried'],
+                        [20, 'not_carrying'],
+                        [10, last],
+                    ] as const
+                ).map(([min, result], n) => ({ n, start: at(min), verdict: 'all_failed', tries: [{ route: 'rA', family: 'vless-reality', result, off_ms: 0 }] })),
+            });
+        let last = 'not_carrying';
+        const two = [item('a1', 'Sara', { slot_ref: 's1', made_at: at(5) }), item('b1', 'Ali', { slot_ref: 's2', made_at: at(4) })];
+        shell(two, 0);
+        table.wizard_report_inbox_list = () => [...two];
+        table.wizard_report_inbox_get = (a) => passes(a?.id === 'a1' ? 'not_carrying' : last);
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.settle();
+        expect(tid(m.container, 'inbox-dead-ways')?.textContent).toBe(t('pub.ft.inbox.dead_ways').replace('{ways}', 'VLESS Reality'));
+        last = 'carried';
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        await rig.settle();
+        expect(tid(m.container, 'inbox-dead-ways')).toBeNull();
+    });
+
     it('gets new reports: one row each, the name or the slot, unverified on every row', async () => {
         shell([item(FULL_ID, 'Sara'), item('00000000000000ff', '', { trigger: 'pass_failed' })]);
         const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
