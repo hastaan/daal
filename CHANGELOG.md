@@ -10,6 +10,32 @@ Versions in this file refer to the user-visible app version recorded in
 spec version (`4`), and ABI symbol count (`72`) are independent — see
 `docs/build-and-release.md` for the versioning matrix.
 
+## [0.3.1] — not released yet
+
+App only: relays need no change, and people's files stay as they are.
+
+### Fixed
+
+- The way in through Cloudflare keeps working after Cloudflare changes
+  its encryption (ECH) key. Before, the key was read once, when the way
+  in was set up, and the route stopped for good when the key changed. The
+  app now asks Cloudflare for the present key and connects with it in the
+  same try, also with a file it already has. Signing a file reads the
+  present key too.
+- A forged DNS answer counts as no answer, so the update check through
+  Google goes on with its built-in address.
+- The report inbox takes in a large pile over several calls, and keeps
+  what came when one fails.
+- Desktop: when every way fails, browsers stay blocked until a way works
+  again or the person disconnects. Before, they went direct after about
+  4 seconds.
+
+### Added
+
+- Newly signed files carry spare names for websocket-tls and anytls, for
+  a network that stops the usual one. Only this version and later use
+  them.
+
 ## [0.3.0] — 2026-12-28 (the family test build)
 
 Everything since the v0.1.0 tag (2026-05-29). Every phone build from
