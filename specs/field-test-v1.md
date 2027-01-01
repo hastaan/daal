@@ -1038,7 +1038,8 @@ New file `core/bootstrap/front_post.go`, following `front.go`:
 
 - `OpenAppsScriptPost(ctx, rawURL, dialer, timeout, fronted bool, opts) (*PostSession, PostTrace, error)`:
   one connection. Fronted: dial `www.google.com:443` (system DNS; the
-  shipped front address only if the NAME did not resolve), uTLS Chrome
+  shipped front address only if the NAME did not resolve, or resolved
+  only to addresses no public host can have), uTLS Chrome
   hello, SNI `www.google.com`, certificate verified for that name, ALPN
   must be h2. Plain: the same with SNI and certificate name
   `script.google.com`.

@@ -7,10 +7,10 @@ package bootstrap
 //
 //	session   OpenAppsScriptPost: ONE connection. Fronted: dial
 //	          www.google.com:443 (system DNS; the shipped front address
-//	          only if the NAME did not resolve), uTLS Chrome hello, SNI
-//	          www.google.com, certificate verified for that name, ALPN
-//	          h2. Plain: the same with SNI and certificate name
-//	          script.google.com.
+//	          only if the NAME did not resolve or the answer was forged,
+//	          forged.go), uTLS Chrome hello, SNI www.google.com,
+//	          certificate verified for that name, ALPN h2. Plain: the
+//	          same with SNI and certificate name script.google.com.
 //	request   (*PostSession).Post: HTTP/2 POST, :authority
 //	          script.google.com, :path /macros/s/<id>/exec, a JSON body
 //	          of at most AppsScriptPostMaxBody (h2mini.go: DATA frames

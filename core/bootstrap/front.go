@@ -9,9 +9,11 @@ package bootstrap
 //
 //	dial      www.google.com:443 through the caller's dialer (system DNS);
 //	          if — and only if — the NAME did not resolve, one shipped
-//	          front address instead. A refused or timed-out dial is not
-//	          retried elsewhere: that is a connection that was made and
-//	          failed, and it counts.
+//	          front address instead. An answer no public host can have
+//	          (the filter's forged one) is a name that did not resolve
+//	          (forged.go). A refused or timed-out dial is not retried
+//	          elsewhere: that is a connection that was made and failed,
+//	          and it counts.
 //	hello     uTLS's Chrome hello (metacubex/utls HelloChrome_Auto), SNI
 //	          www.google.com, certificate verified for that name against
 //	          the system roots. ALPN must come back h2.
@@ -87,7 +89,8 @@ var frontAuthorities = map[string]bool{
 func FrontAuthorityAllowed(authority string) bool { return frontAuthorities[authority] }
 
 // DefaultGoogleFrontAddrs is the short shipped list a fronted attempt
-// dials when the system resolver cannot resolve www.google.com at all.
+// dials when the system resolver cannot resolve www.google.com at all,
+// or answers with a forged address (forged.go).
 // 216.239.38.120 is forcesafesearch.google.com, a long-lived Google
 // front address that serves www.google.com. Unverified from inside Iran
 // (GATE G-2).
