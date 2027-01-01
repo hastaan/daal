@@ -59,12 +59,13 @@ func minimalRoute(routeID string) MemberRoute {
 	familySpecific, _ := json.Marshal(map[string]any{"_relaypack": relayPack})
 	return MemberRoute{
 		Route: bundle.RouteManifestEntry{
-			ID:                   routeID,
-			TransportFamily:      "vless-reality",
-			ScarcityClass:        "normal",
-			ConfigPath:           "profiles/" + routeID + ".json",
-			ValidFrom:            "2026-01-01T00:00:00Z",
-			ValidUntil:           "2026-12-31T00:00:00Z",
+			ID:              routeID,
+			TransportFamily: "vless-reality",
+			ScarcityClass:   "normal",
+			ConfigPath:      "profiles/" + routeID + ".json",
+			ValidFrom:       "2026-01-01T00:00:00Z",
+			// Relative: a fixed date expired with 2026.
+			ValidUntil:           time.Now().UTC().AddDate(1, 0, 0).Format(time.RFC3339),
 			RedistributionPolicy: "delegated_n",
 			RedistributionCap:    1,
 			FamilySpecificConfig: familySpecific,
