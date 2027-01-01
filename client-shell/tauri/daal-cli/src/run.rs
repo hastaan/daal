@@ -213,7 +213,10 @@ pub fn run(opts: Options, l: Locale) -> i32 {
         log::error!("signal handlers: {:?}", e.kind());
         return exit::ERROR;
     }
-    cmd::start_proxy_watcher(&state);
+    let watched = state.clone();
+    cmd::start_proxy_watcher_observed(&state, move |v| {
+        control::on_tick(&watched, v);
+    });
     {
         let st = state.clone();
         let _ = std::thread::Builder::new().name("daal-scheduler".into()).spawn(move || {

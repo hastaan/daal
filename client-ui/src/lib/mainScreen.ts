@@ -296,7 +296,8 @@ export function mainScreenView(input: MainScreenInput): MainScreenView {
     } else if (holding) {
         tone = 'holding';
         headline = t('auto.holding.headline');
-        line = t('auto.holding.body');
+        // Only a desktop has a proxy, and there the hold is browsers'.
+        line = t(conn?.proxy ? 'auto.holding.body_desktop' : 'auto.holding.body');
         primary = 'try_now';
         link = 'disconnect';
     } else if (failure) {

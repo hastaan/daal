@@ -749,6 +749,21 @@ export const SCENARIOS: Scenario[] = [
         availableRoutes: DEFAULT_AVAILABLE_ROUTES,
     },
     {
+        // A desktop keeps the system proxy on Daal while it retries.
+        id: 'connection-holding-desktop',
+        title: 'Connection · holding on a computer: browsers have no internet',
+        screen: 'connection',
+        state: 'connecting',
+        connection: {
+            ...CONN_BASE,
+            state: 'connecting',
+            holding: true,
+            routeRunning: false,
+            proxy: { capable: true, listen: '127.0.0.1:23456', system: 'held', backend: 'gnome' },
+        },
+        availableRoutes: DEFAULT_AVAILABLE_ROUTES,
+    },
+    {
         // The saved files were reset (MUST KEEP 16, the store notice).
         id: 'home-notice-store',
         title: 'Connection · notice: saved files were reset',

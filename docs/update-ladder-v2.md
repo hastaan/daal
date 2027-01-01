@@ -308,7 +308,9 @@ the dead tunnel; already dropped).
 **Fetcher.** `FetchAppsScript` and `frontAttempt` exist. Needed: let the front take an
 authority from a closed list (`script.google.com`, `*.cdn.ampproject.org`,
 `proxy.golang.org`), with no redirect for the two new ones. At most two connections to
-Google per walk stays the rule; the walk tries door 3, then 2, then 1, and stops at the
+Google per walk stays the rule. A forged DNS answer (a private address) counts as a name
+that did not resolve, so the front then dials its shipped address; GitHub, jsDelivr and the
+direct Go proxies have no shipped address and fail on such a network. The walk tries door 3, then 2, then 1, and stops at the
 first note.
 
 **Near-total cut.** No (Google search fell to near zero after 28 February).

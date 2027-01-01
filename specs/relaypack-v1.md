@@ -724,7 +724,10 @@ which endpoints are Google mirrors, the container, the D-3 rule in
   hello — following exactly one redirect, and only to
   `script.googleusercontent.com` over the same front; a bounded read of
   64 KiB; if the fronted attempt fails, one plain attempt with SNI
-  `script.google.com`. At most two connections to Google per walk, and
+  `script.google.com`. When `www.google.com` does not resolve, or
+  resolves only to addresses no public host can have (a forged answer),
+  the fronted attempt dials one shipped Google address instead. At most
+  two connections to Google per walk, and
   0–120 s of random delay before the first (the script's quota is 30
   simultaneous executions). A recipient fetches it only after a route
   died and with no tunnel up, like every mirror. A mirror in a

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -26,10 +27,20 @@ type Dialer interface {
 type directDialer struct{ d net.Dialer }
 
 func (d *directDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	return d.d.DialContext(ctx, network, address)
+	nd := d.d
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		if _, err := netip.ParseAddr(host); err != nil {
+			// A name: what the resolver answers is checked before
+			// anything is sent to it (forged.go).
+			nd.ControlContext = refuseForged(host)
+		}
+	}
+	return nd.DialContext(ctx, network, address)
 }
 
-// NewDirectDialer returns a Dialer that bypasses any tunnel.
+// NewDirectDialer returns a Dialer that bypasses any tunnel. A name that
+// resolves only to addresses no public host can have fails like a name
+// that did not resolve: with a *net.DNSError (forged.go).
 func NewDirectDialer(timeout time.Duration) Dialer {
 	return &directDialer{d: net.Dialer{Timeout: timeout}}
 }

@@ -940,6 +940,7 @@
   "auto.rest.wait": "Try again in a few minutes.",
   "auto.holding.headline": "Reconnecting…",
   "auto.holding.body": "Other apps have no internet until Daal reconnects or you stop.",
+  "auto.holding.body_desktop": "Browsers have no internet until Daal reconnects or you stop.",
   "auto.holding.try_now": "Try again",
   "auto.holding.disconnect": "Disconnect",
   "auto.chooser.next_pinned": "From the next time you connect: only {name}",

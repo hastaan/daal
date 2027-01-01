@@ -245,6 +245,23 @@ pub fn replay(env: &mut impl ReplayEnv) -> ReplayEnd {
     }
 }
 
+/// Every way failed while the person was connected, and browsers are held
+/// (`sysproxy::Owner::holding`): try again on the same cadence, the first
+/// time after 10 s (the engine has only just tried them all). No verdict
+/// ends it: nothing else would ever end the hold but the person.
+pub fn retry_while_held(env: &mut impl ReplayEnv) -> ReplayEnd {
+    let mut attempt = 0u32;
+    loop {
+        attempt = attempt.saturating_add(1);
+        if !env.wait(retry_delay(attempt)) {
+            return ReplayEnd::Interrupted;
+        }
+        if env.connect() == Attempt::Connected {
+            return ReplayEnd::Connected;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +443,18 @@ mod tests {
         let mut f = fake(vec![Attempt::NotYet, Attempt::GaveUp("no_routes".into())], None);
         assert_eq!(replay(&mut f), ReplayEnd::GaveUp("no_routes".into()));
         assert_eq!(f.waited, vec![10]);
+    }
+
+    #[test]
+    fn a_hold_retries_on_the_cadence_and_no_verdict_ends_it() {
+        let mut answers = vec![Attempt::GaveUp("all_expired_or_revoked".into()); 7];
+        answers.push(Attempt::Connected);
+        let mut f = fake(answers, None);
+        assert_eq!(retry_while_held(&mut f), ReplayEnd::Connected);
+        assert_eq!(f.waited, vec![10, 20, 40, 80, 160, 300, 300, 300]);
+        // The person disconnects before the first retry: none is made.
+        let mut f = fake(vec![], Some(5));
+        assert_eq!(retry_while_held(&mut f), ReplayEnd::Interrupted);
+        assert_eq!(f.connects, 0);
     }
 }

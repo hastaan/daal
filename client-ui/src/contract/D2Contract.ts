@@ -178,8 +178,8 @@ export interface ProxyStatus {
   capable: boolean;
   /** `127.0.0.1:<port>`, or '' when proxy mode is off. */
   listen: string;
-  /** set: points at Daal; held: set, kept while the engine tries
-   *  again; not_set: Daal could not set it (`code` says why); off: Daal
+  /** set: points at Daal; held: set, kept with no route
+   *  carrying until one does or the person disconnects; not_set: Daal could not set it (`code` says why); off: Daal
    *  has not touched it. */
   system: 'set' | 'not_set' | 'held' | 'off';
   backend: 'gnome' | 'windows' | 'none';
@@ -269,9 +269,10 @@ export interface ConnectionSummary {
    *  found nothing — a verdict code ('' when it had none). `undefined`
    *  = no such note. Read through lib/autoConnect.ts autoFailure. */
   autoFailedNote?: string;
-  /** Android only: the VPN service is keeping the VPN interface up with
-   *  nothing behind it (the engine ran out of ways while connected; the
-   *  service retries on a timer). Every other app is cut off meanwhile.
+  /** The engine ran out of ways while connected, and Daal keeps the
+   *  traffic from going direct while it retries on a timer. Android: the
+   *  VPN interface stays up with nothing behind it, every other app is
+   *  cut off. Desktop: the system proxy stays on Daal, browsers are.
    *  Read through lib/autoConnect.ts isHolding. */
   holding?: boolean;
   /** Android 10 and later, while the VPN service runs: whether Daal is

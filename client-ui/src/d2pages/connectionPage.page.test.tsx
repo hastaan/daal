@@ -404,6 +404,16 @@ describe('desktop proxy mode', () => {
         expect(byAttr(body, 'data-testid', 'proxy-details')?.textContent).toContain(t('conn.proxy.on'));
     });
 
+    it('every way failed: browsers are blocked, with Try again and Disconnect', async () => {
+        const e = home();
+        e.set({ state: 'disconnected', holding: true, proxy: { ...PROXY, backend: 'gnome', system: 'held' } });
+        const body = await mount();
+        expect(body.textContent).toContain('Browsers have no internet until Daal reconnects or you stop.');
+        expect(body.textContent).not.toContain(t('auto.holding.body'));
+        expect(btn(body, 'try-now')).toBeTruthy();
+        expect(btn(body, 'disconnect')).toBeTruthy();
+    });
+
     it('not connected, or on Android: nothing about the proxy', async () => {
         const e = home();
         e.set({ state: 'disconnected', proxy: { ...PROXY, system: 'not_set', code: 'no_backend' } });

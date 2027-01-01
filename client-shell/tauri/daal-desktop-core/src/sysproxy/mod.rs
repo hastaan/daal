@@ -20,8 +20,9 @@
 //!   life of the process: a second Daal that cannot take the lock never
 //!   touches the setting.
 //! * **The watcher** ([`decide`]) sets the proxy only once a route
-//!   carries, holds it while the engine is still trying, and restores it
-//!   once nothing has run for two ticks or the person disconnected.
+//!   carries, and from then on keeps it until the person disconnects or
+//!   Daal quits: when every way fails, browsers have no internet rather
+//!   than going direct past Daal without a word.
 //!
 //! Logs carry the backend, the outcome and an error class, never a saved
 //! value: a corporate proxy host is the person's data.
@@ -522,12 +523,15 @@ pub enum Decision {
     Restore,
 }
 
-/// Idle ticks in a row before the proxy is released.
+/// Idle ticks in a row before an attempt that never set the proxy is
+/// over: what it left behind is put back and its failure forgotten.
 pub const IDLE_TICKS_TO_RESTORE: u32 = 2;
 
 /// One tick of the watcher, as a pure function of the person's intent,
-/// what the engine does, and the idle ticks counted so far.
-pub fn decide(intent_on: bool, view: EngineView, idle_ticks: &mut u32) -> Decision {
+/// whether the setting is Daal's now (`ours`), what the engine does, and
+/// the idle ticks counted so far. A setting that is Daal's is never
+/// given back while the person wants Daal on.
+pub fn decide(intent_on: bool, ours: bool, view: EngineView, idle_ticks: &mut u32) -> Decision {
     if !intent_on {
         *idle_ticks = 0;
         return Decision::Restore;
@@ -543,7 +547,7 @@ pub fn decide(intent_on: bool, view: EngineView, idle_ticks: &mut u32) -> Decisi
         }
         EngineView::Idle => {
             *idle_ticks = idle_ticks.saturating_add(1);
-            if *idle_ticks >= IDLE_TICKS_TO_RESTORE {
+            if !ours && *idle_ticks >= IDLE_TICKS_TO_RESTORE {
                 Decision::Restore
             } else {
                 Decision::Hold
@@ -559,7 +563,7 @@ pub enum System {
     Set,
     /// Daal wanted it set and could not (see the code).
     NotSet,
-    /// Set, and kept while the engine tries again.
+    /// Set, and kept with no route carrying: browsers have no internet.
     Held,
     /// Daal has not touched it (or put it back).
     Off,
@@ -638,6 +642,9 @@ struct OwnerState {
     /// Ticks to skip before a restore-at-login entry whose write failed
     /// is tried again ([`Owner::keep_login_entry`]).
     entry_retry_wait: u32,
+    /// The setting is Daal's but names an old port: set it again once the
+    /// route carries.
+    repoint: bool,
 }
 
 /// What `proxy_status` reports of the owner.
@@ -741,6 +748,7 @@ impl Owner {
                 leftover_wait: 0,
                 set_attempts: 0,
                 entry_retry_wait: 0,
+                repoint: false,
             }),
             paths,
             factory,
@@ -823,6 +831,10 @@ impl Owner {
 
     /// Connect: the person wants a connection through the proxy at `l`.
     /// Writes nothing: the watcher sets the proxy once the route carries.
+    ///
+    /// Another port than the one that is set: while the person had Daal on
+    /// (the retries after a loss), the old, closed port stays set, and
+    /// browsers blocked, until the route carries on the new one.
     pub fn set_intent_on(&self, l: Listen) {
         {
             let mut st = self.state();
@@ -831,7 +843,11 @@ impl Owner {
             // carrying tick applies the new port instead of keeping a
             // setting that points at the old, dead one.
             if st.listen.is_some_and(|old| old != l) && matches!(st.system, System::Set | System::Held) {
-                self.release(&mut st, true);
+                if st.intent_on {
+                    st.repoint = true;
+                } else {
+                    self.release(&mut st, true);
+                }
             }
             st.intent_on = true;
             st.listen = Some(l);
@@ -879,7 +895,7 @@ impl Owner {
                 let st = self.state();
                 match st.system {
                     _ if !st.intent_on => return st.system,
-                    System::Set | System::Held => return st.system,
+                    System::Set | System::Held if !st.repoint => return st.system,
                     System::NotSet if st.gave_up || st.set_attempts > start || st.wiped => return System::NotSet,
                     _ => {}
                 }
@@ -906,11 +922,14 @@ impl Owner {
         let mut st = self.state();
         self.retake_lock(&st);
         let mut idle = st.idle_ticks;
-        let d = decide(st.intent_on, view, &mut idle);
+        let ours = matches!(st.system, System::Set | System::Held);
+        let d = decide(st.intent_on, ours, view, &mut idle);
         st.idle_ticks = idle;
         match d {
             Decision::Set => {
-                if st.system == System::Held {
+                if st.repoint {
+                    self.set_now(&mut st);
+                } else if st.system == System::Held {
                     st.system = System::Set;
                 } else if st.system != System::Set && !st.gave_up {
                     self.set_now(&mut st);
@@ -961,6 +980,7 @@ impl Owner {
             return;
         }
         st.set_attempts += 1;
+        st.repoint = false;
         if !self.retake_lock(st) {
             st.system = System::NotSet;
             st.code = Some(Code::NoBackend);
@@ -1002,6 +1022,7 @@ impl Owner {
     /// every [`LEFTOVER_RETRY_TICKS`]-th tick; until it is, the state
     /// stays as it was.
     fn release(&self, st: &mut OwnerState, now: bool) {
+        st.repoint = false;
         if !matches!(st.system, System::Set | System::Held) {
             if self.restore_leftover(st, now) == Restored::Failed {
                 return;
@@ -1135,6 +1156,13 @@ impl Owner {
         st.wiped = false;
         st.intent_on = false;
         st.listen = None;
+    }
+
+    /// The person wants Daal on, no route carries, and browsers are kept
+    /// from going direct.
+    pub fn holding(&self) -> bool {
+        let st = self.state();
+        st.intent_on && st.system == System::Held
     }
 
     pub fn status(&self) -> OwnerStatus {
