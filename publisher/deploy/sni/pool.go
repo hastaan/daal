@@ -43,7 +43,8 @@
 //     that no entry is a domain the country would have political reason
 //     to block — mirrors are dull for a reason.
 //
-//  4. Set AuditedOn to the probe date on every entry you touched, delete
+//  4. Give each new row the next ID and move lastID (never reuse one).
+//     Set AuditedOn to the probe date on every entry you touched, delete
 //     the ones that failed, and run `go test ./publisher/deploy/sni/...`.
 //     The tests enforce the rule, the per-zone minimum and the shelf life;
 //     they do not enforce the specific names, so swapping the whole table
@@ -108,49 +109,56 @@ const MinPerZone = 3
 // TLSv1.3 and `ALPN protocol: h2`, and every origin AS is a hosting,
 // colo or research network — none is a CDN edge.
 //
+// ID is for good: it names the host in the spare-name lists of packs that
+// people already hold (spare.go). A new row takes the next number after
+// lastID and moves lastID; a deleted row's number is never used again.
+//
 // Do not add a host you have not personally probed. The point of the
 // ASN/TLS13/H2/AuditedOn fields is that they are evidence; filling them
 // in from memory turns the whole file back into the constant it replaced.
+// lastID is the highest ID any row ever had.
+const lastID = 21
+
 var pool = []Entry{
 	// ---- eu-central: DE-CIX / AMS-IX / LINX mesh ----------------------
 	// The default neighbourhood: Hetzner fsn1/nbg1, Vultr fra/ams/par/lhr.
 	// Leaseweb, IONOS, xTom, dogado, Plus.line and Init7 all run public
 	// mirrors out of the same commercial address space Daal's relays are
 	// rented from — the closest an IP-to-SNI mapping gets to plausible.
-	{Host: "mirror.de.leaseweb.net", Zone: ZoneEUCentral, ASN: 28753, ASName: "LEASEWEB-DE-FRA-10, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.eu.oneandone.net", Zone: ZoneEUCentral, ASN: 8560, ASName: "IONOS-AS, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.xtom.de", Zone: ZoneEUCentral, ASN: 3214, ASName: "XTOM, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.dogado.de", Zone: ZoneEUCentral, ASN: 8648, ASName: "ONE-NETWORK dogado GmbH, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "ftp.plusline.net", Zone: ZoneEUCentral, ASN: 12306, ASName: "PLUSLINE Plus.line AG, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.init7.net", Zone: ZoneEUCentral, ASN: 13030, ASName: "INIT7, CH", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 1, Host: "mirror.de.leaseweb.net", Zone: ZoneEUCentral, ASN: 28753, ASName: "LEASEWEB-DE-FRA-10, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 2, Host: "mirror.eu.oneandone.net", Zone: ZoneEUCentral, ASN: 8560, ASName: "IONOS-AS, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 3, Host: "mirror.xtom.de", Zone: ZoneEUCentral, ASN: 3214, ASName: "XTOM, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 4, Host: "mirror.dogado.de", Zone: ZoneEUCentral, ASN: 8648, ASName: "ONE-NETWORK dogado GmbH, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 5, Host: "ftp.plusline.net", Zone: ZoneEUCentral, ASN: 12306, ASName: "PLUSLINE Plus.line AG, DE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 6, Host: "mirror.init7.net", Zone: ZoneEUCentral, ASN: 13030, ASName: "INIT7, CH", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
 
 	// ---- eu-north: Netnod / FICIX mesh --------------------------------
 	// Hetzner hel1, Vultr sto, Stark vno/kun. Baltic transit runs through
 	// Stockholm and Warsaw, so the Nordic mirrors are the short path.
-	{Host: "mirrors.dotsrc.org", Zone: ZoneEUNorth, ASN: 1835, ASName: "FSKNET-DK, DK", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "ftp.lysator.liu.se", Zone: ZoneEUNorth, ASN: 2843, ASName: "LIUnet, SE", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.nsc.liu.se", Zone: ZoneEUNorth, ASN: 2843, ASName: "LIUnet, SE", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.bahnhof.net", Zone: ZoneEUNorth, ASN: 8473, ASName: "BAHNHOF, SE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 7, Host: "mirrors.dotsrc.org", Zone: ZoneEUNorth, ASN: 1835, ASName: "FSKNET-DK, DK", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 8, Host: "ftp.lysator.liu.se", Zone: ZoneEUNorth, ASN: 2843, ASName: "LIUnet, SE", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 9, Host: "mirror.nsc.liu.se", Zone: ZoneEUNorth, ASN: 2843, ASName: "LIUnet, SE", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 10, Host: "mirror.bahnhof.net", Zone: ZoneEUNorth, ASN: 8473, ASName: "BAHNHOF, SE", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
 
 	// ---- us-east ------------------------------------------------------
 	// Hetzner ash.
-	{Host: "mirror.wdc1.us.leaseweb.net", Zone: ZoneUSEast, ASN: 30633, ASName: "LEASEWEB-USA-WDC, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.us.oneandone.net", Zone: ZoneUSEast, ASN: 8560, ASName: "IONOS-AS (US footprint)", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirrors.kernel.org", Zone: ZoneUSEast, ASN: 7979, ASName: "SERVERS-COM, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirrors.mit.edu", Zone: ZoneUSEast, ASN: 3, ASName: "MIT-GATEWAYS, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 11, Host: "mirror.wdc1.us.leaseweb.net", Zone: ZoneUSEast, ASN: 30633, ASName: "LEASEWEB-USA-WDC, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 12, Host: "mirror.us.oneandone.net", Zone: ZoneUSEast, ASN: 8560, ASName: "IONOS-AS (US footprint)", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 13, Host: "mirrors.kernel.org", Zone: ZoneUSEast, ASN: 7979, ASName: "SERVERS-COM, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 14, Host: "mirrors.mit.edu", Zone: ZoneUSEast, ASN: 3, ASName: "MIT-GATEWAYS, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
 
 	// ---- us-west ------------------------------------------------------
 	// Hetzner hil.
-	{Host: "mirror.sfo12.us.leaseweb.net", Zone: ZoneUSWest, ASN: 7203, ASName: "LEASEWEB-USA-SFO, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirrors.ocf.berkeley.edu", Zone: ZoneUSWest, ASN: 25, ASName: "UCB, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.arizona.edu", Zone: ZoneUSWest, ASN: 1706, ASName: "UNIV-ARIZ, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 15, Host: "mirror.sfo12.us.leaseweb.net", Zone: ZoneUSWest, ASN: 7203, ASName: "LEASEWEB-USA-SFO, US", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 16, Host: "mirrors.ocf.berkeley.edu", Zone: ZoneUSWest, ASN: 25, ASName: "UCB, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 17, Host: "mirror.arizona.edu", Zone: ZoneUSWest, ASN: 1706, ASName: "UNIV-ARIZ, US", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
 
 	// ---- apac ---------------------------------------------------------
 	// Hetzner sin.
-	{Host: "mirror.sg.leaseweb.net", Zone: ZoneAPAC, ASN: 59253, ASName: "LEASEWEB-APAC-SIN-11, SG", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.xtom.sg", Zone: ZoneAPAC, ASN: 8888, ASName: "XTOM (SG PoP)", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.sg.gs", Zone: ZoneAPAC, ASN: 24482, ASName: "SGGS-AS-AP, SG", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
-	{Host: "mirror.aarnet.edu.au", Zone: ZoneAPAC, ASN: 7575, ASName: "AARNET-AS-AP, AU", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 18, Host: "mirror.sg.leaseweb.net", Zone: ZoneAPAC, ASN: 59253, ASName: "LEASEWEB-APAC-SIN-11, SG", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 19, Host: "mirror.xtom.sg", Zone: ZoneAPAC, ASN: 8888, ASName: "XTOM (SG PoP)", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 20, Host: "mirror.sg.gs", Zone: ZoneAPAC, ASN: 24482, ASName: "SGGS-AS-AP, SG", Hosting: HostingProvider, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
+	{ID: 21, Host: "mirror.aarnet.edu.au", Zone: ZoneAPAC, ASN: 7575, ASName: "AARNET-AS-AP, AU", Hosting: HostingResearchNet, Purpose: PurposeSoftwareMirror, TLS13: true, H2: true, AuditedOn: "2026-08-17"},
 }
 
 // regionZones maps every provider region code the wizard can offer onto
