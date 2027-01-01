@@ -142,8 +142,8 @@ func endpointOf(t *testing.T, family string, profile []byte) []byte {
 		Server     string `json:"server"`
 		ServerPort int    `json:"server_port"`
 		TLS        struct {
-			ServerName string   `json:"server_name"`
-			Pins       []string `json:"certificate_public_key_sha256"`
+			ServerName string    `json:"server_name"`
+			Pins       oneOrMany `json:"certificate_public_key_sha256"`
 			Reality    struct {
 				PublicKey string `json:"public_key"`
 			} `json:"reality"`
@@ -338,7 +338,7 @@ func TestLadder_NameVariantFailureTextIsDropped(t *testing.T) {
 // combine once the singles are used up (and only as far as the
 // budget goes).
 func TestLadder_PinnedFamilyAnyNameAndPackOfferFirst(t *testing.T) {
-	ws := `{"type":"vless","server":"relay-b.example","server_port":8445,"tls":{"enabled":true,"server_name":"own.example","certificate_public_key_sha256":["` + testPin + `"]},"transport":{"type":"ws"}}`
+	ws := `{"type":"vless","server":"relay-b.example","server_port":8445,"tls":{"enabled":true,"server_name":"own.example","certificate_public_key_sha256":"` + testPin + `"},"transport":{"type":"ws"}}`
 	rig := newLadderRig(t, [][3]string{{"w1", "websocket-tls", ws}})
 	onNetwork(t, "home")
 	rig.sign("w1")
@@ -350,6 +350,19 @@ func TestLadder_PinnedFamilyAnyNameAndPackOfferFirst(t *testing.T) {
 	// CDN-hosted name is never shown to a VPS address).
 	if got := variants(res.Tried); !eq(got, []string{"w1//not_carrying", "w1/d:chain/not_carrying", "w1/n:2/carried"}) {
 		t.Fatalf("tried %v (%+v)", got, res)
+	}
+}
+
+// A pack writes the key pin as one bare string; sing-box also takes a
+// list. Both prove the relay; no pin does not.
+func TestKeyProvesRelay_PinForms(t *testing.T) {
+	for pin, want := range map[string]bool{
+		`"` + testPin + `"`: true, `["` + testPin + `"]`: true, `""`: false, `[]`: false, `null`: false, `7`: false,
+	} {
+		p := `{"tls":{"enabled":true,"certificate_public_key_sha256":` + pin + `}}`
+		if got := keyProvesRelay("anytls", []byte(p)); got != want {
+			t.Errorf("pin %s: %v, want %v", pin, got, want)
+		}
 	}
 }
 

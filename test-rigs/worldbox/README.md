@@ -38,11 +38,12 @@ No sudo, no network, no VPS, no phone.
 | | `auto` | the **automatic connect** — the main screen's one button, no route named — on the four routes a default relay serves: op `auto` (see "Client-side ops") |
 | | `release` | the **pinned release artefacts** (what a relay provisioned today really downloads) × the default families, plus `revoke`, `mgmtauth` |
 | | `desktop` | the **desktop engine's way in** (specs/desktop-proxy-mode-v1.md): no TUN, a loopback HTTP/SOCKS proxy — ops `proxy` and `proxy-auto` on vless-reality, websocket-tls and naive (see "Client-side ops `proxy`, `proxy-auto`") |
-| | one per censor scenario (15) | the scenario's raw proofs, and its verdict for one TCP family (vless-reality) and one QUIC family (hysteria2) |
-| **full** (~35 min at 2 worlds at a time) | one per censor scenario (15) | every scenario × all 7 families; under `sni-rst-stateless` and `sni-rst-first-two` also op `desync` (the engine's ClientHello split, see "Client-side op `desync`") |
+| | one per censor scenario (16) | the scenario's raw proofs, and its verdict for one TCP family (vless-reality) and one QUIC family (hysteria2) |
+| **full** (~35 min at 2 worlds at a time) | one per censor scenario (16) | every scenario × all 7 families; under `sni-rst-stateless` and `sni-rst-first-two` also op `desync` (the engine's ClientHello split, see "Client-side op `desync`") |
 | | `clean.recipients`, `clean.rotation` | the whole lifecycle on the tree daemon × all 7 families: recipients, revoke, wrong credentials, tamper, mgmt-auth, repeated relay restarts; then L1, **L2 then L3** (the cover host moves, then the address — the order in which naive's certificate matters), freshness, capability honesty |
 | | `clean.switch` | one phone, many routes: `switch`, then `switch-all` — a live switch between **every ordered pair** of the 7 families (42) in one session |
 | | `clean.auto` | op `auto` with all 7 families' routes on the phone (three of them behind the experimental gate, which the op leaves off) |
+| | `spare-names` | op `auto` under `sni-rst-site`: websocket-tls and anytls are stopped under the relay's own site name, and the one button finds one of the pack's spare names |
 | | `desktop`, `desktop.sni-drop` | ops `proxy`, `proxy-auto` as in quick; then the desktop's one button where the censor swallows the REALITY hello |
 | | `auto-deep` | op `auto-deep`: what the automatic connect does on its own clock or at the cost of a whole failed pass — grades a slow route, moves off one for speed and holds, stays put on a metered network, keeps each network's memory apart, says `network_down` on the host's word, leaves nothing of a side instance behind |
 | | `relay-ip-block`, `total-blackout`, `quic-drop` (+`auto`) | one press of the button **under the scenario**, the phone reporting the network as Android would: nothing can carry (and the verdict that must come back), or only the QUIC routes are stopped |

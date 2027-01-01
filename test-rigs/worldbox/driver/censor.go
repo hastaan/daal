@@ -178,6 +178,9 @@ func ValidateScenario(s Scenario, families []string, taxonomy map[string]bool) [
 			bad("%v", err)
 		}
 	}
+	if s.CoverNames != "" && s.CoverNames != Pass {
+		bad("cover_names is %q; it is \"pass\" or absent", s.CoverNames)
+	}
 	for preset, m := range s.Desync {
 		if !contains(desyncPresets, preset) {
 			bad("desync preset %q is not one of %v", preset, desyncPresets)
@@ -268,7 +271,7 @@ func ValidateScenario(s Scenario, families []string, taxonomy map[string]bool) [
 }
 
 // scenarioVars is the complete substitution vocabulary for scenario files.
-func scenarioVars(coverSNI string) map[string]string {
+func scenarioVars(coverSNI, siteName string) map[string]string {
 	host := func(u string) string { return strings.SplitN(strings.TrimPrefix(u, "https://"), "/", 2)[0] }
 	return map[string]string{
 		"CLIENT_IP":    ClientIP,
@@ -277,6 +280,7 @@ func scenarioVars(coverSNI string) map[string]string {
 		"DEV_CLIENT":   CensorDevClient,
 		"DEV_RELAY":    CensorDevRelay,
 		"COVER_SNI":    coverSNI,
+		"SITE_NAME":    siteName,
 		// The add-ons' outside world (addons_net.go).
 		"EDGE_A": CDNEdgeA, "EDGE_B": CDNEdgeB, "EDGE_C": CDNEdgeC, "EDGE_D": CDNEdgeD,
 		"EDGE_NET_A": CDNPublishedV4[0], "EDGE_NET_B": CDNPublishedV4[1], "EDGE_NET_C": CDNPublishedV4[2], "EDGE_NET_D": CDNPublishedV4[3],
@@ -518,7 +522,7 @@ func (rc *RunCtx) proofAddr(to string) string {
 func (rc *RunCtx) ProveCensor() {
 	r := rc.R
 	fmt.Fprintf(r.human, "phase: censor (raw probes, no Daal: does %q do what it says?)\n", rc.Scn.Name)
-	vars := scenarioVars(rc.Rec.CoverSNI)
+	vars := scenarioVars(rc.Rec.CoverSNI, rc.Rec.SiteName)
 	for _, pr := range rc.Scn.Prove {
 		// A TCP probe at a relay port this relay was not provisioned to
 		// serve proves nothing about the censor; it is asserted closed

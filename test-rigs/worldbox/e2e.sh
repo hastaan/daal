@@ -187,6 +187,7 @@ else
   plan+=("desktop"$'\t'"--mgmt=tree --ops proxy,proxy-auto clean vless-reality websocket-tls naive")   # the desktop engine's way in (specs/desktop-proxy-mode-v1.md), as in quick
   plan+=("desktop.sni-drop"$'\t'"--mgmt=tree --ops proxy-auto sni-drop vless-reality websocket-tls naive")   # the desktop's one button where the censor swallows the REALITY hello: it moves on (or cuts the hello) and the proxy carries
   plan+=("auto-deep"$'\t'"--mgmt=tree --ops auto-deep clean vless-reality hysteria2")   # …and what it does on its own clock or at the cost of a whole failed pass: grade a slow route, move off one for speed and hold, stay put on a metered network, keep each network's memory apart, say network_down when the host says so, leave nothing of a side instance behind
+  plan+=("spare-names"$'\t'"--mgmt=tree --ops auto sni-rst-site websocket-tls anytls")   # the pack's spare names: both routes are stopped under the relay's own site name, and the one button finds a name that passes
   for s in "${scenarios[@]}"; do
     if [[ "$s" == udp-blackhole ]]; then
       plan+=("$s"$'\t'"--mgmt=tree --ops recipients,l1,l3,l2,caps $s")   # rotation under a censor

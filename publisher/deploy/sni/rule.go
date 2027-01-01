@@ -192,6 +192,10 @@ const LegacyCoverSNI = "www.cloudflare.com"
 // non-Host field is a measurement taken on AuditedOn by the procedure in
 // pool.go; none of it is inferred at runtime.
 type Entry struct {
+	// ID is the host's permanent number in spare-name lists (spare.go,
+	// bundle.CoverName.ID). Never changed, never reused.
+	ID int
+
 	// Host is the name the relay advertises and dials back to.
 	Host string
 

@@ -251,7 +251,7 @@ func (rc *RunCtx) linkQuiet() (ev map[string]any, err error) {
 	if len(rc.Scn.Censor.TC) == 0 || os.Getenv("WB_NO_QUIET") != "" {
 		return nil, nil
 	}
-	vars := scenarioVars(rc.Rec.CoverSNI)
+	vars := scenarioVars(rc.Rec.CoverSNI, rc.Rec.SiteName)
 	var devs []string
 	for _, t := range rc.Scn.Censor.TC {
 		devs = append(devs, substVars(t.Dev, vars))

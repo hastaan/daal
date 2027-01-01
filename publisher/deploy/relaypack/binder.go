@@ -493,6 +493,10 @@ func BindAndSign(rec *provider.OperatorRecord, priv ed25519.PrivateKey, opts Bin
 	if err := rendered.setStandby(rec.Standby); err != nil {
 		return nil, err
 	}
+	// Spare names for the key-pinned families (cover_names.go).
+	if err := rendered.setCoverNames(rec, material.CoverSNI); err != nil {
+		return nil, fmt.Errorf("relaypack: %w", err)
+	}
 	// A pack in which not one servable route has a signed endpoint is a
 	// pack every recipient's client will refuse. Do not sign it.
 	if committable, committed := countCommitments(rendered); committable > 0 && committed == 0 {

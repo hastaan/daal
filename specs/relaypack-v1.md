@@ -425,8 +425,18 @@ it ignore it.
   route with a signed endpoint; `_endpoint` (an address and a key) and
   `_relaypack` are never copied there (the row is not the encrypted half
   of the store). Every import and refresh rewrites it.
-- How it is used: `specs/engine-abi-v1.md` "The connect ladder". The
-  publisher side that writes the list is not built yet.
+- How it is used: `specs/engine-abi-v1.md` "The connect ladder".
+- **Who writes it.** `BindAndSign`
+  (`publisher/deploy/relaypack/cover_names.go`), on every direct
+  websocket-tls and anytls route with a signed endpoint: up to 3 audited
+  hosts from the relay's own neighbourhood (`publisher/deploy/sni`,
+  `Spare`), never its REALITY cover host, the same ones each time the
+  relay is signed. `id` is the host's permanent number in that pool. A
+  vless-reality route gets none: its relay accepts only the cover host's
+  name until the relay itself is given more.
+- **Who uses it.** Engines after v0.3.0. Up to v0.3.0 the engine read the
+  key pin only as a list, while packs write it as one string, so it took
+  such a route for unproved and never tried a name.
 
 ### `_standby` key (additive, no `spec_version` bump) — optional add-ons
 
