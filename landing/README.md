@@ -64,7 +64,7 @@ landing/
     labels.ts             # the app's labels by key
     labels-pending.json   # desktop labels not merged yet
     text-rules.mjs        # banned words and claims, the preview banner
-    published.json        # the files the page offers (v0.3.0 since 2026-12-28)
+    published.json        # the files the page offers (v0.3.1 since 2027-01-01)
     styles/base.css       # every page; logical properties only
     styles/fa.css         # Persian pages only: the font
   vite.config.ts          # base, aliases, the fixture switch
@@ -105,7 +105,7 @@ names too, set `DAAL_LANDING_DENYLIST` to a file outside it.
 ## What the page offers (PUB-DL)
 
 The page offers exactly the files in `src/published.json`, and nothing
-else. Today it lists the seven files of v0.3.0. With an empty list the
+else. Today it lists the seven files of v0.3.1. With an empty list the
 page offers no download and says to get Daal from the person helping you.
 
 ```json
