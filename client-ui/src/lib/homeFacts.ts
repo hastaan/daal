@@ -434,6 +434,8 @@ export function tryingFact(
 ): TryingFact | undefined {
     const auto = conn?.auto;
     if (!auto || auto.state !== 'trying') return undefined;
+    // Every way failed: the engine is asking where the relay is now.
+    if (auto.verdict === 'looking_for_address') return { text: t('files.refresh.looking') };
     const steps =
         auto.total >= 2 && auto.total <= 8 && auto.index >= 1 && auto.index <= auto.total
             ? { index: auto.index, total: auto.total }

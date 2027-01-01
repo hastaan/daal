@@ -16,6 +16,12 @@ App only: relays need no change, and people's files stay as they are.
 
 ### Fixed
 
+- Pressing Connect finds the relay's new address. Before, the phone
+  looked for it by itself only when a working connection dropped, so a
+  phone that was offline when the relay moved kept trying the old
+  address.
+- A naive way that gets no answer no longer holds up the other ways for
+  minutes.
 - The way in through Cloudflare keeps working after Cloudflare changes
   its encryption (ECH) key. Before, the key was read once, when the way
   in was set up, and the route stopped for good when the key changed. The
