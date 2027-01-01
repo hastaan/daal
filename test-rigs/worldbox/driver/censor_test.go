@@ -39,7 +39,7 @@ func TestScenariosAreProvableAndUseTheProductTaxonomy(t *testing.T) {
 			t.Errorf("scenarios/%s.json is part of the documented library and is missing", want)
 		}
 	}
-	vars := scenarioVars("cover.example")
+	vars := scenarioVars("cover.example", "site.example")
 	for _, name := range names {
 		s, err := LoadScenario(rig, name)
 		if err != nil {

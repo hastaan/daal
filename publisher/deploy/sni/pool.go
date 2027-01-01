@@ -101,6 +101,9 @@ import (
 // Three is not a lot; it is the floor a test refuses to go under.
 const MinPerZone = 3
 
+// lastID is the highest ID any row ever had.
+const lastID = 21
+
 // pool is the current cover-host table.
 //
 // Every row was probed on 2026-08-17 from outside the target country
@@ -116,9 +119,6 @@ const MinPerZone = 3
 // Do not add a host you have not personally probed. The point of the
 // ASN/TLS13/H2/AuditedOn fields is that they are evidence; filling them
 // in from memory turns the whole file back into the constant it replaced.
-// lastID is the highest ID any row ever had.
-const lastID = 21
-
 var pool = []Entry{
 	// ---- eu-central: DE-CIX / AMS-IX / LINX mesh ----------------------
 	// The default neighbourhood: Hetzner fsn1/nbg1, Vultr fra/ams/par/lhr.

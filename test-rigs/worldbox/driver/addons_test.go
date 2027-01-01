@@ -468,7 +468,7 @@ func TestPrereqDetection(t *testing.T) {
 
 // A variable that is a prefix of another must not eat it.
 func TestSubstVarsLongestFirst(t *testing.T) {
-	vars := scenarioVars("cover.example")
+	vars := scenarioVars("cover.example", "site.example")
 	for i := 0; i < 50; i++ { // map order is random: try it many times
 		if got := substVars("ip daddr $EDGE_NET_A drop; $EDGE_NET", vars); got != "ip daddr "+CDNPublishedV4[0]+" drop; "+CDNEdgeNet {
 			t.Fatalf("substVars: %q", got)

@@ -96,7 +96,7 @@ func TestScenariosDeclareAnExpectationForEveryFamily(t *testing.T) {
 		for _, line := range append(append([]string{}, s.Censor.NFT...), s.Censor.NFTRaw...) {
 			for _, tok := range strings.Fields(line) {
 				if strings.HasPrefix(tok, "$") {
-					if _, ok := scenarioVars("x")[strings.Trim(tok[1:], "{},;")]; !ok {
+					if _, ok := scenarioVars("x", "y")[strings.Trim(tok[1:], "{},;")]; !ok {
 						t.Errorf("scenario %s uses %s, which is not a substitution variable (see censor.go)", name, tok)
 					}
 				}

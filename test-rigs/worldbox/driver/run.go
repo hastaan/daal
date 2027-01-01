@@ -232,7 +232,7 @@ func cmdRun(args []string) int {
 			res.Add("", "world", "censor.wire_tap", Pass, Fail, err.Error(), nil, time.Now())
 		} else if err := rc.scenarioWorld(); err != nil {
 			res.Add("", "world", "addons.world", Pass, Fail, err.Error(), nil, time.Now())
-		} else if err := ApplyScenario(ctx, p, scn, scenarioVars(rc.Rec.CoverSNI)); err != nil {
+		} else if err := ApplyScenario(ctx, p, scn, scenarioVars(rc.Rec.CoverSNI, rc.Rec.SiteName)); err != nil {
 			res.Add("", "world", "censor.apply", Pass, Fail, err.Error(), nil, time.Now())
 		} else {
 			res.Add("", "world", "censor.apply", Pass, Pass, "", map[string]any{"rules": len(scn.Censor.NFT) + len(scn.Censor.NFTRaw), "tc": len(scn.Censor.TC), "dpi": len(scn.Censor.DPI)}, time.Now())

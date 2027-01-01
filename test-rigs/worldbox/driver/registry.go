@@ -149,6 +149,10 @@ type Scenario struct {
 	// scenario that lists none is run with sni-cut only and the
 	// scenario's own expectation ("the split must break nothing").
 	Desync map[string]map[string]string `json:"desync,omitempty"`
+	// CoverNames: what a hello carrying one of the pack's spare names
+	// (`_cover_names`) gives where the route's usual one is stopped —
+	// "pass", or empty for a scenario that says nothing about other names.
+	CoverNames string `json:"cover_names,omitempty"`
 }
 
 // desyncPresets are the presets core/desync ships (Presets in

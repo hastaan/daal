@@ -716,7 +716,7 @@ Accepted by the owner on 2026-12-04, to be revisited later.
 | Messenger doors, a Psiphon station | RELAY-NEXT (build part), RELAY-doors, RIG-FAMILIES | No design anywhere, and one idea conflicts with a written safety rule |
 | Building a second route on port 443 | PORT-443 beyond the study | Only if the wave 2 study shows it is small (decision 33) |
 | Sharing the app offline | APK-SHARE | After the first Iran session (decision 19) |
-| Dynamic cover names | COVER-PUB, COVER-RIG, RIG-COVER, COVER-GREY, RIG-TIMELINE | Wait for names measured in Iran |
+| Dynamic cover names | COVER-GREY, RIG-TIMELINE, the REALITY part of COVER-PUB | websocket-tls and anytls are done (names from the audited pool, not measured in Iran). REALITY needs a relay that accepts the names, and names measured in Iran |
 | Vultr | PA-19, VULTR-off, VULTR-D | Only if decision 8 changes |
 | Desktop and iOS | D1, D2, D4, I2, PA-23, DESK-1, UX-17, UX-20, UX-21, UX-25, PB-4, B2-a, MP-16, PLATFORM-stubs | The family test is Android only |
 | Signing-key rotation | PB-19 | Very large; written into the threat model as a known limit |

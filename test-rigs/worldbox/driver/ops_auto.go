@@ -1067,10 +1067,11 @@ func (a *autoOp) fallOver() {
 // ladderRungs are the presets the engine's connect ladder tries on a
 // route whose hello is RESET, in its order, as far as its per-route
 // budget goes (core/abi connect_ladder.go: ladderPresets, ladderPerRoute =
-// 2; no pack offer and no cover names in a rig pack). A hello that is
-// dropped gets the first one only (ladderPerRouteSilent); the scenarios
-// that declare desync expectations all reset. The rig does not import the
-// product, so the list is repeated here.
+// 2; no pack offer in a rig pack). On a route with spare names
+// (nameFamilies) the second try is a name instead: nameCanCarry. A hello
+// that is dropped gets the first one only (ladderPerRouteSilent); the
+// scenarios that declare desync expectations all reset. The rig does not
+// import the product, so the list is repeated here.
 var ladderRungs = []string{"sni-cut", "tlsrec-sni"}
 
 // ladderHelloFamilies: the families whose first flight is a TLS hello the
@@ -1098,15 +1099,29 @@ func ladderCanCarry(s Scenario, family string) bool {
 	return false
 }
 
+// nameFamilies: the families whose packs carry spare names
+// (publisher/deploy/relaypack cover_names.go).
+var nameFamilies = map[string]bool{"websocket-tls": true, "anytls": true}
+
+// nameCanCarry: the family is stopped under its usual name, and the
+// scenario lets a spare one through.
+func nameCanCarry(s Scenario, family string) bool {
+	e, _ := s.ExpectFor(family)
+	return nameFamilies[family] && e != Pass && s.CoverNames == Pass
+}
+
 // expectOfAttempt is what the scenario says of one attempt of the pass:
 // the family's expectation, or — for a variant the engine's ladder tried
 // ("d:<preset>") — the scenario's desync expectation for that preset.
 // judged=false for a variant the scenario says nothing about (a cover
-// name; a preset it does not declare).
+// name, unless it states "cover_names"; a preset it does not declare).
 func expectOfAttempt(s Scenario, family, variant string) (expect string, judged bool) {
 	if variant == "" {
 		e, _ := s.ExpectFor(family)
 		return e, true
+	}
+	if strings.Contains(variant, "n:") && s.CoverNames != "" {
+		return s.CoverNames, true
 	}
 	if !strings.HasPrefix(variant, "d:") || strings.Contains(variant, "#") {
 		return "", false
@@ -1166,7 +1181,7 @@ func (a *autoOp) pressUnder(label, cmd, wantVerdict string) {
 	}
 	defer p.stop()
 	cands := p.candidates()
-	canPass, degraded, ladderOnly := 0, 0, 0
+	canPass, degraded, ladderOnly, nameOnly := 0, 0, 0, 0
 	for _, r := range cands {
 		switch e, _ := rc.Scn.ExpectFor(r.Family); {
 		case rc.Fams[r.Family].Skip != "":
@@ -1177,6 +1192,9 @@ func (a *autoOp) pressUnder(label, cmd, wantVerdict string) {
 			// connect_ladder.go) reaches a cut the scenario lets through.
 			canPass++
 			ladderOnly++
+		case nameCanCarry(rc.Scn, r.Family):
+			canPass++
+			nameOnly++
 		case rc.Scn.MustEstablish(r.Family):
 			degraded++
 		}
@@ -1217,6 +1235,10 @@ func (a *autoOp) pressUnder(label, cmd, wantVerdict string) {
 				// declare): nothing to judge it against. Said, not passed.
 				p.add("connect", x.family, "connected_on_a_route_the_censor_spares", Skipped, Skipped,
 					"connected on variant="+x.variant+", which the scenario declares nothing about", x.evidence(), t0)
+			}
+			if nameOnly == canPass {
+				p.add("connect", x.family, "ladder_found_a_spare_name", Pass,
+					got(strings.Contains(x.variant, "n:"), Pass, Fail), "variant="+x.variant, x.evidence(), t0)
 			}
 			if ladderOnly == canPass {
 				// Nothing the scenario spares as it is: the engine had to

@@ -514,7 +514,7 @@ func opCDN(rc *RunCtx) {
 			if q.Status == 101 {
 				edges = append(edges, q.Edge)
 				for _, v := range via {
-					if addrIn(q.Edge, substVars(v, scenarioVars(""))) {
+					if addrIn(q.Edge, substVars(v, scenarioVars("", ""))) {
 						okEdge = true
 					}
 				}

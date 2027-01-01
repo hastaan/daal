@@ -1,0 +1,23 @@
+{
+  "name": "sni-rst-site",
+  "description": "sni-rst, aimed at the relay's own site name instead of its cover host: the families that prove the relay by key and show that name (websocket-tls, anytls) are reset after their ClientHello. The box reassembles, so a hello cut over TCP segments does not help; another name does (the pack's spare names, `_cover_names`). The relay's REALITY and naive ports are closed too, so that only such a name can carry.",
+  "analogue": "The GFW's classic SNI blocking: 'a forged TCP RST + RST/ACK pair is injected to both endpoints' after the plaintext server_name is read, with TCP-level reassembly. Model: in-path and deterministic — the offending segment never reaches the server and exactly one reset goes each way. The real injector is on-path (the ClientHello arrives and the resets race the ServerHello), sends three per direction, and adds 90-180 s of residual 3-tuple blocking; none of that is modelled.",
+  "censor": {
+    "nft": [
+      "ip saddr $CLIENT_IP ip daddr $RELAY_IP tcp dport { 443, 8444 } drop"
+    ],
+    "dpi": [
+      {"when": "tls_sni", "sni": ["$SITE_NAME"], "reassemble": true, "action": "rst", "rst_to": "both"}
+    ]
+  },
+  "prove": [
+    {"name": "site-name-blocked", "probe": "tls", "to": "elsewhere", "port": 443, "sni": "$SITE_NAME", "expect": "reset_after_hello"},
+    {"name": "site-name-blocked-split-hello", "probe": "tls", "to": "elsewhere", "port": 443, "sni": "$SITE_NAME", "split": true, "expect": "reset_after_hello"},
+    {"name": "other-sni-spared", "probe": "tls", "to": "elsewhere", "port": 443, "sni": "www.wb-control.example", "expect": "ok"},
+    {"name": "relay-tcp-443-dropped", "probe": "tcp", "to": "relay", "port": 443, "expect": "connect_timeout"},
+    {"name": "tcp-443-elsewhere-spared", "probe": "tcp", "to": "elsewhere", "port": 443, "expect": "ok"}
+  ],
+  "expect": {"*": "pass", "vless-reality": "blocked", "naive": "blocked", "websocket-tls": "blocked", "anytls": "blocked"},
+  "cover_names": "pass",
+  "category": {"vless-reality": "tcp_connect_timeout", "naive": "tcp_connect_timeout", "websocket-tls": "tls_sni_or_cert_block_suspected", "anytls": "tls_sni_or_cert_block_suspected"}
+}
