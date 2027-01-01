@@ -364,6 +364,22 @@ func coverNameEligible(family string, e bundle.CoverName) bool {
 	return false
 }
 
+// oneOrMany is a sing-box list option: one bare string, or an array.
+// Every pack writes its key pin as the bare string.
+type oneOrMany []string
+
+func (l *oneOrMany) UnmarshalJSON(b []byte) error {
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		*l = nil
+		if one != "" {
+			*l = oneOrMany{one}
+		}
+		return nil
+	}
+	return json.Unmarshal(b, (*[]string)(l))
+}
+
 // keyProvesRelay: the outbound authenticates its relay by a key, never
 // by the TLS name — REALITY on with its public key (vless-reality), or a
 // certificate key pin with no `insecure` (websocket-tls, anytls). The
@@ -371,9 +387,9 @@ func coverNameEligible(family string, e bundle.CoverName) bool {
 func keyProvesRelay(family string, profile []byte) bool {
 	var ob struct {
 		TLS *struct {
-			Enabled  bool     `json:"enabled"`
-			Insecure bool     `json:"insecure"`
-			Pins     []string `json:"certificate_public_key_sha256"`
+			Enabled  bool      `json:"enabled"`
+			Insecure bool      `json:"insecure"`
+			Pins     oneOrMany `json:"certificate_public_key_sha256"`
 			Reality  *struct {
 				Enabled   bool   `json:"enabled"`
 				PublicKey string `json:"public_key"`

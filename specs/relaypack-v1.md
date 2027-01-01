@@ -434,6 +434,9 @@ it ignore it.
   relay is signed. `id` is the host's permanent number in that pool. A
   vless-reality route gets none: its relay accepts only the cover host's
   name until the relay itself is given more.
+- **Who uses it.** Engines after v0.3.0. Up to v0.3.0 the engine read the
+  key pin only as a list, while packs write it as one string, so it took
+  such a route for unproved and never tried a name.
 
 ### `_standby` key (additive, no `spec_version` bump) — optional add-ons
 
