@@ -286,7 +286,7 @@ describe('the rule itself', () => {
 
     it('every new string is in English and Persian', () => {
         const keys = Object.keys(en).filter((k) => k.startsWith('pub.ft.'));
-        expect(keys.length).toBe(37);
+        expect(keys.length).toBe(38);
         for (const k of keys) expect(fa[k], k).toBeTruthy();
     });
 });
