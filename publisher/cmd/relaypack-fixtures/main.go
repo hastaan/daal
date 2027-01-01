@@ -51,9 +51,9 @@ var emitManifestJSON = flag.Bool(
 
 const (
 	pinnedValidFrom  = "2026-01-01T00:00:00Z"
-	pinnedValidUntil = "2027-01-01T00:00:00Z"
+	pinnedValidUntil = "2099-01-01T00:00:00Z"
 	pinnedCreatedAt  = "2026-01-01T00:00:00Z"
-	pinnedExpiresAt  = "2027-01-01T00:00:00Z"
+	pinnedExpiresAt  = "2099-01-01T00:00:00Z"
 )
 
 // outDir resolves to specs/test-vectors/relaypack relative to the
