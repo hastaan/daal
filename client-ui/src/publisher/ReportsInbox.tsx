@@ -50,9 +50,9 @@ export const inboxApi: InboxApi = {
     saveJson: jsonSaver(),
 };
 
-/** "Get new reports" asks again while the inbox says there is more, a
- *  few times at most. */
-const MAX_ROUNDS = 5;
+/** "Get new reports" asks again while the inbox says there is more. One
+ *  round is 25 parts (report_inbox.rs PULL_MAX), kept as they come. */
+const MAX_ROUNDS = 40;
 
 const SUB: React.CSSProperties = { fontSize: 13, lineHeight: 1.55, color: 'var(--muted)', margin: 0 };
 const MONO_MUTED: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)' };

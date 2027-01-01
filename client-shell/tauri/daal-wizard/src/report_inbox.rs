@@ -63,7 +63,7 @@ pub use crate::fieldtest_testers::E_INBOX_NOT_CONNECTED;
 /// given up after this long: its parts are deleted and it is counted lost.
 pub const LOST_AFTER_SECS: i64 = 7 * 24 * 3600;
 /// Parts pulled per fetch (`reports-pull --max`).
-const PULL_MAX: u32 = 200;
+const PULL_MAX: u32 = 25;
 /// The most parts of one report (§4.4) and the largest sealed bundle.
 const MAX_PARTS: u32 = 8;
 /// How long the (slot, report id) of a report that is done here (opened,

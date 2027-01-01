@@ -142,6 +142,22 @@ describe('connected', () => {
         for (const r of rows) expect(r.textContent).toContain(t('pub.ft.inbox.unverified'));
     });
 
+    it('asks on while there is more, and a failure keeps the reports that came', async () => {
+        shell([item(FULL_ID, 'Sara')]);
+        let rounds = 0;
+        const first = table.wizard_report_inbox_fetch;
+        table.wizard_report_inbox_fetch = (a) => {
+            rounds += 1;
+            if (rounds === 9) return Promise.reject('E_INBOX_UNREACHABLE: unreachable');
+            return { ...(first(a) as object), more: true };
+        };
+        const m = await rig.mount(<ReportsInbox t={t} onClose={() => {}} api={api} />);
+        await rig.click(btn(m.container, 'inbox-fetch'));
+        expect(rounds).toBe(9);
+        expect(tid(m.container, 'inbox-failure')).not.toBeNull();
+        expect(all(m.container, (n) => n.getAttribute?.('data-report') != null)).toHaveLength(1);
+    });
+
     // FT walk finding d: «1 new reports».
     it('one new report is singular, in English and Persian', async () => {
         shell([item(FULL_ID, 'Sara')], 1);

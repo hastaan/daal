@@ -495,3 +495,40 @@ func TestReportDropVerbs_AreDispatchedAndDocumented(t *testing.T) {
 		}
 	}
 }
+
+// A pull that loses the line half way hands over what it has, and the next
+// one goes on from there; only a pull that got nothing fails.
+func TestReportsPull_KeepsWhatCameBeforeAFailure(t *testing.T) {
+	d := newDropFixture(t)
+	c := d.client(t)
+	slot, _ := reportdrop.NewSlot()
+	for range 4 {
+		rid, _ := reportdrop.NewRID()
+		if w, err := c.Upload(context.Background(), slot, rid, 1, 1, []byte("sealed")); w != "ok" {
+			t.Fatalf("upload: %s %v", w, err)
+		}
+	}
+	type result struct {
+		Parts []pulledPart `json:"parts"`
+		More  bool         `json:"more"`
+	}
+	dir := filepath.Join(t.TempDir(), "parts")
+	d.fake.FailAfter = 3 // the list and two parts
+	rc, out, errs := d.run(t, "reports-pull", "--url", d.url, "--drop-key-file", d.keyFile, "--out-dir", dir)
+	var first result
+	if err := json.Unmarshal([]byte(out), &first); rc != 0 || err != nil || len(first.Parts) != 2 || !first.More {
+		t.Fatalf("rc=%d out=%s err=%s", rc, out, errs)
+	}
+	if rc, out, _ = d.run(t, "reports-pull", "--url", d.url, "--drop-key-file", d.keyFile, "--out-dir", dir); rc != 3 || !strings.Contains(out, "unreachable") {
+		t.Fatalf("with no line at all: rc=%d out=%s", rc, out)
+	}
+	d.fake.FailAfter = 0
+	skipFile := filepath.Join(t.TempDir(), "skip.json")
+	sb, _ := json.Marshal([]string{first.Parts[0].ID, first.Parts[1].ID})
+	_ = os.WriteFile(skipFile, sb, 0o600)
+	rc, out, errs = d.run(t, "reports-pull", "--url", d.url, "--drop-key-file", d.keyFile, "--out-dir", dir, "--skip-ids-file", skipFile)
+	var rest result
+	if err := json.Unmarshal([]byte(out), &rest); rc != 0 || err != nil || len(rest.Parts) != 2 || rest.More {
+		t.Fatalf("rc=%d out=%s err=%s", rc, out, errs)
+	}
+}

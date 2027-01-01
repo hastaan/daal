@@ -1,7 +1,7 @@
 # Server visibility: every server on the account, the Servers page, deleting servers not on this phone
 
 Build spec, v1, 2026-12-13. Merges DESIGN minimal and DESIGN safety-first and applies the critique.
-Repo: `/home/nima/Projects/daal`. Paths below are repo-relative. Abbreviations:
+Paths below are repo-relative. Abbreviations:
 - **GO** = `publisher/deploy`
 - **WZ** = `client-shell/tauri/daal-wizard/src`
 - **TA** = `client-shell/tauri/src-tauri/src/lib.rs`

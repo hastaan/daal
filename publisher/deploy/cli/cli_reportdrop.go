@@ -343,6 +343,16 @@ func runReportsPull(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	parts := []pulledPart{}
 	more := false
+	// A call that fails after some parts are here hands those over and
+	// says there is more: a big inbox on a weak line comes in over several
+	// calls, instead of starting from nothing each time.
+	failed := func(err error) int {
+		if len(parts) == 0 {
+			return dropFailure(stdout, stderr, "reports-pull", err)
+		}
+		fmt.Fprintf(stderr, "reports-pull: stopped after %d parts: %v\n", len(parts), err)
+		return writeJSONLine(stdout, map[string]any{"parts": parts, "more": true})
+	}
 	after := ""
 	for pages := 0; ; pages++ {
 		if pages >= maxPullPages {
@@ -353,7 +363,7 @@ func runReportsPull(ctx context.Context, args []string, stdout, stderr io.Writer
 		page := min(reportdrop.ListMax, *maxParts-len(parts))
 		files, next, err := c.List(ctx, after, page)
 		if err != nil {
-			return dropFailure(stdout, stderr, "reports-pull", err)
+			return failed(err)
 		}
 		for _, f := range files {
 			pn, ok := reportdrop.ParseName(f.Name)
@@ -373,7 +383,7 @@ func runReportsPull(ctx context.Context, args []string, stdout, stderr io.Writer
 				if reportdrop.WordOf(err) == reportdrop.AnsNotFound {
 					continue // deleted between list and fetch
 				}
-				return dropFailure(stdout, stderr, "reports-pull", err)
+				return failed(err)
 			}
 			if err := writePart(filepath.Join(*outDir, f.ID+".part"), data); err != nil {
 				fmt.Fprintf(stderr, "reports-pull: write part: %v\n", err)
