@@ -1823,3 +1823,15 @@ Phones: Galaxy S8+ SM-G955F, Android 9, Chrome 72 never updated, then Chrome 101
 | OA-8 | A 32-bit ARM emulator | — | Not possible: emulator 37 refuses ARM images on this machine. Covered by OA-5 on real phones. |
 
 Seen on the way, small: the wizard's attempt line reads «تلاش ۱ از ۶۰ ۰:۰۰:» (the colon lands at the wrong end in right-to-left).
+
+## Opening a file from another app (2027-01-01, Sony, Android 12)
+
+OF-1. Daal running in the background, tap a `.sbpx` in Google's Files,
+choose Daal. Pass: the running page shows the file's own answer; `dumpsys
+activity activities` lists one MainActivity, in Daal's task.
+0.3.1-121db6c: **FAIL**, a white page, a second MainActivity inside Files'
+task (`resultTo` set), "the old window is still there" after 30 s.
+0.3.1-8d72032: **PASS** (junk file, and a real file made for another phone).
+OF-2. The same with Daal swiped away in Recents first. **PASS** (8d72032).
+OF-3. Files, Share, Daal. **PASS** (8d72032).
+Not tried: a messenger, Android 9.
