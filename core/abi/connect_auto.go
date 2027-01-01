@@ -789,7 +789,8 @@ type autoCandidate struct {
 	// other route. repick: this attempt is the ladder's fresh edge pick
 	// for it — the pick is made, with the lock released, just before
 	// the attempt (cdnRepickLocked), and the attempt is tried alone.
-	cdn, repick bool
+	// rekey: the same, for the ECH key the CDN uses now (cdnRekeyLocked).
+	cdn, repick, rekey bool
 	// slowStart: a tor route, whose attempt takes far longer than any
 	// other (connect_slow.go): tried after every other route.
 	slowStart bool
@@ -1002,12 +1003,20 @@ func (c *Core) autoPassLocked(lost *autoLost, explicit bool) (res AutoResult) {
 				continue
 			}
 		}
+		if queue[0].rekey && !p.cdnRekeyLocked(queue[0]) {
+			// No other key to try: as for an edge pick that found none.
+			queue = queue[1:]
+			if !p.cancelled {
+				p.ladderEnqueued(-1)
+			}
+			continue
+		}
 		index := len(cands) + p.ladderExtra() - len(queue) + 1
 		mark := len(p.obs)
 		// The route that carried here last is tried ALONE: when it still
 		// works — the usual press — the network sees one connection, the
 		// one it saw yesterday. So is a fresh edge pick.
-		alone := (first && queue[0].why == AutoWhyCarriedHere && queue[0].grade != netmem.GradeFailing) || queue[0].repick || queue[0].alone
+		alone := (first && queue[0].why == AutoWhyCarriedHere && queue[0].grade != netmem.GradeFailing) || queue[0].repick || queue[0].rekey || queue[0].alone
 		partner := -1
 		if !alone && !p.noRace {
 			partner = c.racePartnerLocked(queue, p.background)

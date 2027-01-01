@@ -35,6 +35,18 @@ package abi
 //     name — only when the signed `plain_fallback` is set (owner
 //     decision D-2), and last. No desync preset, no cover name.
 //
+//  4. ITS ECH KEY FOLLOWS THE CDN'S. The signed configuration is the
+//     key the CDN used when the pack was made; the CDN changes it on
+//     its own schedule and then refuses a hello made with the old one.
+//     An attempt refused inside the handshake asks the same edge once
+//     for the key it uses now (ladderRekey → cdnRekeyLocked,
+//     edgepick.ECHRetry: proven by a certificate for the public name
+//     under the route's own signed roots, and that name may not
+//     change). The answer is kept, encrypted, beside the configuration
+//     it replaces (echretry:<route>) and put in what is dialled, after
+//     the guard has passed the outbound with the signed one. A newly
+//     signed configuration drops it.
+//
 // Every one of these moves the outbound, so the set-route guard runs
 // again on what is dialled (variantBodyLocked): the edge must be inside
 // the signed seeds, the hello must be the committed ECH configuration
@@ -44,9 +56,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -72,6 +86,9 @@ const (
 	// cdnEdgeMemoryPrefix: the secrets_kv key (encrypted) of one
 	// network's edge memory (edgepick.Memory).
 	cdnEdgeMemoryPrefix = "edgepick:"
+	// cdnECHKeyPrefix: the secrets_kv key (encrypted) of the ECH
+	// configuration the CDN gave in place of a route's signed one.
+	cdnECHKeyPrefix = "echretry:"
 	// cdnProbeTimeout bounds one edge probe.
 	cdnProbeTimeout = 4 * time.Second
 )
@@ -385,6 +402,169 @@ func (p *autoPass) cdnRepickLocked(cd autoCandidate) bool {
 		return false
 	}
 	engine.LogInfo(fmt.Sprintf("auto ladder route=%s edge=picked probed=%d remembered=%t", engine.LogID(cd.routeID), res.Probed, res.FromMemory))
+	return true
+}
+
+// ---- the ECH key ------------------------------------------------------
+
+// cdnECHNow is the stored form of a renewed ECH configuration. Both are
+// standard base64 ECHConfigLists. Signed is the configuration it
+// replaces: once the pack signs another one, this is ignored.
+type cdnECHNow struct {
+	Signed string `json:"signed"`
+	Now    string `json:"now"`
+}
+
+// cdnECHLocked is the commitment with the ECH configuration the CDN
+// last gave for it, when there is one. Only the configuration differs
+// from what was signed.
+func (c *Core) cdnECHLocked(routeID string, ep *bundle.CDNEndpoint) (*bundle.CDNEndpoint, bool) {
+	if c.store == nil || ep.ECHConfig == "" {
+		return nil, false
+	}
+	raw, err := c.store.GetSecret(cdnECHKeyPrefix + routeID)
+	if err != nil || len(raw) == 0 {
+		return nil, false
+	}
+	var k cdnECHNow
+	if json.Unmarshal(raw, &k) != nil || k.Signed != ep.ECHConfig || k.Now == "" || k.Now == k.Signed {
+		return nil, false
+	}
+	now := *ep
+	now.ECHConfig = k.Now
+	return &now, true
+}
+
+// cdnRenewECHLocked puts the renewed ECH configuration into the
+// outbound v dials. lr has passed the guard as signed; what comes back
+// is checked again, against the same commitment with only the
+// configuration changed. false: nothing to renew, dial lr as it is.
+func (c *Core) cdnRenewECHLocked(lr ladderRoute, v routeVariant) (ladderRoute, bool) {
+	if lr.cdn == nil || !lr.ech || v.hello == helloPlain {
+		return lr, false
+	}
+	now, ok := c.cdnECHLocked(lr.row.RouteID, lr.cdn)
+	if !ok {
+		return lr, false
+	}
+	var ob map[string]any
+	if json.Unmarshal(lr.profile, &ob) != nil {
+		return lr, false
+	}
+	tls, _ := ob["tls"].(map[string]any)
+	ech, _ := tls["ech"].(map[string]any)
+	if ech == nil {
+		return lr, false
+	}
+	ech["config"] = now.ECHConfigPEM()
+	profile, err := json.Marshal(ob)
+	if err != nil {
+		return lr, false
+	}
+	out := lr
+	out.cdn, out.profile = now, profile
+	dialled, err := variantOutbound(out, v)
+	if err != nil || bundle.CheckCDNOutbound(now, dialled) != nil {
+		return lr, false
+	}
+	return out, true
+}
+
+// cdnKeyShaped: the edge answered the hello and the handshake still
+// failed — not by silence, a reset or a close, which are the network's.
+// That is how a refused ECH key looks: the edge answers as its public
+// name, and that is not the name the route asked for.
+func cdnKeyShaped(o autoObs) bool {
+	return !o.udp && !o.unplaced && o.result == AutoResultNotCarrying &&
+		o.obs.Phase == diagnostics.PhaseHandshake && o.obs.TLS &&
+		!o.obs.Reset && !o.obs.Timeout && !o.obs.Closed
+}
+
+// ladderRekey returns the one attempt of a CDN-fronted route with the
+// CDN's present ECH key, after an attempt that looks refused for its
+// key. The key is asked for when the attempt comes up (cdnRekeyLocked).
+// Counted as ladderRepick is.
+func (p *autoPass) ladderRekey(rl *routeLadder, o autoObs) (autoCandidate, bool) {
+	if rl.rekeyed || !cdnKeyShaped(o) {
+		return autoCandidate{}, false
+	}
+	p.ladderBuild(rl, p.c.routeMemory(), nowUTC())
+	if rl.lr.cdn == nil || !rl.lr.ech {
+		return autoCandidate{}, false
+	}
+	rl.rekeyed = true
+	l := p.ladderState()
+	if l.variants >= ladderPerPass || !p.c.ladderBudgetLocked() {
+		engine.LogInfo(fmt.Sprintf("auto ladder route=%s key stop=budget", engine.LogID(rl.base.routeID)))
+		return autoCandidate{}, false
+	}
+	p.c.ladderNoteLocked()
+	l.variants++
+	cd := rl.base
+	cd.variant, cd.ladder, cd.why, cd.proved, cd.rekey = routeVariant{}, true, AutoWhyLadder, false, true
+	engine.LogInfo(fmt.Sprintf("auto ladder route=%s next key=ask", engine.LogID(rl.base.routeID)))
+	return cd, true
+}
+
+// cdnECHAsk asks the edge at `to` for its present ECH configuration; a
+// variable so a test can stand in for the network.
+var cdnECHAsk = func(ctx context.Context, c *Core, name string, roots *x509.CertPool, to netip.AddrPort, config []byte) ([]byte, error) {
+	n := fieldprobe.SysNet{Protect: fieldProbeProtect(c)}
+	return edgepick.ECHRetry{Dial: n.DialTCP, ServerName: name, Roots: roots}.Fetch(ctx, to, config)
+}
+
+// cdnRekeyLocked asks the edge the route's last attempt dialled for the
+// ECH configuration it uses now, and keeps it. Called with Core.mu held;
+// RELEASES it while it asks, as cdnRepickLocked does. false: there is no
+// other key to try, or the pass is no longer in charge.
+func (p *autoPass) cdnRekeyLocked(cd autoCandidate) bool {
+	c := p.c
+	edge, ep, profile, ok := c.cdnDialAddrLocked(cd.routeID)
+	if !ok {
+		return false
+	}
+	roots := rootsOf(profile)
+	shown := ep.ECHConfig
+	if now, ok := c.cdnECHLocked(cd.routeID, ep); ok {
+		shown = now.ECHConfig
+	}
+	config, err := base64.StdEncoding.DecodeString(shown)
+	if err != nil || roots == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cdnProbeTimeout)
+	c.race = &raceHandle{cancel: cancel}
+	gen := p.gen
+	c.mu.Unlock()
+	got, err := cdnECHAsk(ctx, c, ep.ServerName, roots, netip.AddrPortFrom(edge, uint16(ep.Port)), config)
+	c.mu.Lock()
+	cancel()
+	if c.race != nil && c.auto.gen == gen {
+		c.race = nil
+	}
+	if !p.mine() {
+		p.abandon(cd)
+		return false
+	}
+	if err != nil {
+		word := "unanswered"
+		switch {
+		case errors.Is(err, edgepick.ErrECHCurrent):
+			word = "current"
+		case errors.Is(err, edgepick.ErrNoRetry):
+			word = "none"
+		}
+		engine.LogInfo(fmt.Sprintf("auto ladder route=%s key=%s", engine.LogID(cd.routeID), word))
+		return false
+	}
+	b, err := json.Marshal(cdnECHNow{Signed: ep.ECHConfig, Now: base64.StdEncoding.EncodeToString(got)})
+	if err == nil {
+		err = c.store.PutSecret(cdnECHKeyPrefix+cd.routeID, b)
+	}
+	if err != nil {
+		return false
+	}
+	engine.LogInfo(fmt.Sprintf("auto ladder route=%s key=renewed", engine.LogID(cd.routeID)))
 	return true
 }
 

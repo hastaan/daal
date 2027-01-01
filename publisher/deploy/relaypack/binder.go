@@ -825,8 +825,8 @@ func (r *renderedCandidates) setCDNEndpoint(routeID string, cdn *CDNFront) error
 }
 
 // cdnEndpointFor builds and validates the signed commitment. The ECH
-// configuration is the one cdn-provision (or the last freshness
-// publish) read over DoH from abroad; empty means the zone serves none,
+// configuration is the one the caller read over DoH from abroad (at
+// signing, else the one cdn-provision recorded); empty means the zone serves none,
 // and then only a signed plain_fallback makes the route dialable —
 // ValidateForSigning refuses the other case (RP026).
 func cdnEndpointFor(cdn *CDNFront) (*bundle.CDNEndpoint, error) {
