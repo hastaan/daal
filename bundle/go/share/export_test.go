@@ -64,6 +64,11 @@ func TestExportRoundTrip(t *testing.T) {
 	if parsed.Manifest.Bundle.Type != "friend_share" {
 		t.Errorf("type: %s", parsed.Manifest.Bundle.Type)
 	}
+	// The app's own reader (bundle-rs) wants a list here, never null.
+	// Decoding keeps the two apart: null gives nil, [] does not.
+	if parsed.Manifest.Bundle.SupersedesKeys == nil {
+		t.Error("supersedes_keys is null, not an empty list")
+	}
 	if len(parsed.Manifest.Routes) != 1 || parsed.Manifest.Routes[0].ID != "share-r1" {
 		t.Errorf("routes: %+v", parsed.Manifest.Routes)
 	}

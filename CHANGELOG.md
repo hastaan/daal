@@ -28,6 +28,11 @@ App only: relays need no change, and people's files stay as they are.
   app now asks Cloudflare for the present key and connects with it in the
   same try, also with a file it already has. Signing a file reads the
   present key too.
+- Opening a file from another app while Daal is running no longer shows a
+  white page. Some apps, Google's Files among them, made Android open a
+  second Daal window inside their own, which stayed empty.
+- The phone reads files whose list of replaced keys is written as `null`,
+  as the engine already did.
 - A forged DNS answer counts as no answer, so the update check through
   Google goes on with its built-in address.
 - The report inbox takes in a large pile over several calls, and keeps
