@@ -22,6 +22,9 @@ import { FieldTestReport, jsonSaver } from './ReportViewer';
 import type { ReportApi } from './ReportViewer';
 import { inboxFailureKey, parseFieldTest } from './fieldTestView';
 import type { FieldTestView } from './fieldTestView';
+import { deadFamilies } from './deadWays';
+import type { WayReport } from './deadWays';
+import { familyLabel } from '../lib/familyName';
 
 export interface InboxApi {
     status(): Promise<InboxStatus>;
@@ -54,6 +57,11 @@ export const inboxApi: InboxApi = {
  *  round is 25 parts (report_inbox.rs PULL_MAX), kept as they come. */
 const MAX_ROUNDS = 40;
 
+/** The newest reports read for the "stopped for everyone" line, and how
+ *  old they may be. */
+const WARN_REPORTS = 40;
+const WARN_AGE_MS = 7 * 24 * 3600_000;
+
 const SUB: React.CSSProperties = { fontSize: 13, lineHeight: 1.55, color: 'var(--muted)', margin: 0 };
 const MONO_MUTED: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--muted)' };
 
@@ -76,6 +84,7 @@ export function ReportsInbox({ t, onClose, api = inboxApi }: { t: (k: string) =>
     const [pasting, setPasting] = useState(false);
     const [pasted, setPasted] = useState('');
     const [open, setOpen] = useState<Open | null>(null);
+    const [dead, setDead] = useState<string[]>([]);
 
     /** Reads the inbox again; the list it read (empty when it read none). */
     const reload = useCallback(async (): Promise<InboxItem[]> => {
@@ -96,6 +105,35 @@ export function ReportsInbox({ t, onClose, api = inboxApi }: { t: (k: string) =>
     useEffect(() => {
         void reload();
     }, [reload]);
+
+    // What stopped working for everyone, from the reports on this phone.
+    // Best effort: a report that cannot be read is left out.
+    useEffect(() => {
+        let live = true;
+        void (async () => {
+            const now = Date.now();
+            const recent = items
+                .map((it) => ({ it, at: Date.parse(it.made_at) }))
+                .filter(({ it, at }) => it.slot_ref && at <= now && now - at < WARN_AGE_MS)
+                .sort((a, b) => b.at - a.at)
+                .slice(0, WARN_REPORTS);
+            const read: WayReport[] = [];
+            for (const { it } of recent) {
+                try {
+                    read.push({ who: it.slot_ref, raw: await api.get(it.id) });
+                } catch {
+                    // Gone, or not readable with this phone's key.
+                }
+                if (!live) return;
+            }
+            setDead(deadFamilies(read, now));
+        })();
+        return () => {
+            live = false;
+        };
+    }, [api, items]);
+
+    const deadNames = dead.map((f) => familyLabel(t, f)).filter((v): v is string => !!v);
 
     // The script and its manifest (appsscript.json: the web app's
     // settings and the Drive scope) are pasted as two files.
@@ -308,6 +346,12 @@ export function ReportsInbox({ t, onClose, api = inboxApi }: { t: (k: string) =>
                             </div>
                         )}
                     </section>
+                )}
+
+                {!open && deadNames.length > 0 && (
+                    <p role="status" data-testid="inbox-dead-ways" style={{ ...SUB, color: 'var(--amber)' }}>
+                        {t('pub.ft.inbox.dead_ways').replace('{ways}', deadNames.join(locale === 'fa' ? '، ' : ', '))}
+                    </p>
                 )}
 
                 {!open && items.length > 0 && (
