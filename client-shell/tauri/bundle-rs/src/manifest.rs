@@ -46,6 +46,10 @@ pub struct BundleInfo {
     pub expires_at: String,
     /// `null` is a valid value here — Go writes a `*string` pointer.
     pub previous_bundle_id: Option<String>,
+    /// Go writes `null` for a nil slice, and packs made by
+    /// `share.BuildShareBundle` before 0.3.1 carry it: read as empty, as
+    /// the engine reads it.
+    #[serde(deserialize_with = "null_as_empty")]
     pub supersedes_keys: Vec<String>,
     /// v2 (Phase 1.5A) — only on directory bundles.
     #[serde(
@@ -71,6 +75,10 @@ pub struct RouteManifestEntry {
     pub valid_until: String,
     #[serde(default, skip_serializing_if = "skip_false")]
     pub udp_gated: bool,
+}
+
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(d)?.unwrap_or_default())
 }
 
 fn skip_false(v: &bool) -> bool {
@@ -148,5 +156,31 @@ pub fn expired(value: &str, now: time::OffsetDateTime) -> bool {
     match time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339) {
         Ok(t) => t <= now,
         Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod null_list_tests {
+    use super::parse_manifest;
+
+    fn manifest(bundle_tail: &str) -> String {
+        format!(
+            r#"{{"spec_version":1,"publisher":{{"name":"a","key_fingerprint_hex":"00","key_created_at":"2027-01-01T00:00:00Z","trust_class":"tofu_friend"}},"bundle":{{"id":"b","type":"friend_share","created_at":"2027-01-01T00:00:00Z","expires_at":"2027-02-01T00:00:00Z","previous_bundle_id":null{bundle_tail}}},"routes":[]}}"#
+        )
+    }
+
+    #[test]
+    fn supersedes_keys_null_reads_as_empty() {
+        for (tail, want) in [
+            (r#","supersedes_keys":null"#, vec![]),
+            (r#","supersedes_keys":[]"#, vec![]),
+            (r#","supersedes_keys":["ab"]"#, vec!["ab".to_string()]),
+        ] {
+            let m = parse_manifest(manifest(tail).as_bytes()).expect(tail);
+            assert_eq!(m.bundle.supersedes_keys, want);
+        }
+        // Still required, and still a list.
+        assert!(parse_manifest(manifest("").as_bytes()).is_err());
+        assert!(parse_manifest(manifest(r#","supersedes_keys":"ab""#).as_bytes()).is_err());
     }
 }

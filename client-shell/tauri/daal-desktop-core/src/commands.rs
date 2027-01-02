@@ -28,7 +28,7 @@ pub struct VersionInfo {
     pub engine_error: Option<String>,
 }
 
-pub const GUI_VERSION: &str = "0.3.0";
+pub const GUI_VERSION: &str = "0.3.1";
 
 pub fn version_info(state: &AppState) -> VersionInfo {
     VersionInfo {

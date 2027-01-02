@@ -899,6 +899,14 @@ A route is connected only once it has carried one real round trip
     `engine_shutdown`, any connect that starts an instance) cuts the walk
     off and nothing is put back; Shutdown waits up to 3 s for it to let
     go of the store.
+    - After a Connect that got nowhere (added 2027-01-01,
+      `relaypack_recover_connect.go`): an `engine_connect_auto` whose pass
+      found nothing, with no route connected before it, runs the same walk
+      before it answers and passes once more when the walk applied
+      something. The call is that much longer (the walk's budget); while
+      it walks, `auto` reads as above. It answers with the pass's own
+      verdict when the walk found nothing, `cancelled` when a stop cut it
+      off. Same rules and limits as the walk above.
     - Rate limits, per pack, persisted: per network (hashed tag; the
       last four networks kept) at most once per 10 min, doubling per
       walk on that network that found nothing new, capped at 1 h; a
