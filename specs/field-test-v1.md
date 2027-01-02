@@ -691,6 +691,12 @@ sets it, only while test mode is ON, and clears it at OFF. Under
 `nofieldtest` nothing sets it. Kotlin logcat and Rust logs are NOT
 collected.
 
+One of those lines, `flows …` (`core/engine/flows.go`), says how much the
+apps' connections had carried when traffic stopped: counts and size
+buckets over all connections, never where one went. It is a log line so
+that the bundle's format, and the Publisher that reads it, stay as they
+are.
+
 ### 3.8 Sealing
 
 Plaintext frame (new kind; the v2 report plaintext starts with `{`):

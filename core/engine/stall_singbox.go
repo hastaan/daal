@@ -18,7 +18,13 @@ import (
 // traffic counters use (clash API trafficontrol.NewTCPTracker). Only the
 // active outbound's connections are watched; nothing is logged, and
 // nothing is learned about where a connection goes.
-type stallTracker struct{ w *stallWatch }
+//
+// flows, when set, counts what each of those TCP connections carried
+// (flows.go).
+type stallTracker struct {
+	w     *stallWatch
+	flows *flowBook
+}
 
 var _ adapter.ConnectionTracker = stallTracker{}
 
@@ -53,18 +59,51 @@ func (t stallTracker) RoutedConnection(ctx context.Context, conn net.Conn, metad
 	}
 	// Read: bytes the app sent (toward the relay). Write: bytes coming
 	// back to the app.
-	return bufio.NewCounterConn(conn,
+	if t.flows == nil {
+		return bufio.NewCounterConn(conn,
+			[]N.CountFunc{func(n int64) {
+				if n > 0 {
+					t.w.request()
+				}
+			}},
+			[]N.CountFunc{func(n int64) {
+				if n > 0 {
+					t.w.answered()
+				}
+			}})
+	}
+	f := t.flows.start()
+	return &flowConn{f: f, ExtendedConn: bufio.NewCounterConn(conn,
 		[]N.CountFunc{func(n int64) {
 			if n > 0 {
 				t.w.request()
+				f.sent(n)
 			}
 		}},
 		[]N.CountFunc{func(n int64) {
 			if n > 0 {
 				t.w.answered()
+				f.got(n)
 			}
-		}})
+		}})}
 }
+
+// flowConn tells the flow book when its connection closes. It is looked
+// through for everything else, as sing-box's own trackers are
+// (trafficontrol.TCPConn).
+type flowConn struct {
+	N.ExtendedConn
+	f *flow
+}
+
+func (c *flowConn) Close() error {
+	c.f.b.end(c.f)
+	return c.ExtendedConn.Close()
+}
+
+func (c *flowConn) Upstream() any           { return c.ExtendedConn }
+func (c *flowConn) ReaderReplaceable() bool { return true }
+func (c *flowConn) WriterReplaceable() bool { return true }
 
 // RoutedPacketConnection watches the apps' DNS (UDP port 53 to the
 // active outbound) and leaves all other UDP alone: some of it is one-way
