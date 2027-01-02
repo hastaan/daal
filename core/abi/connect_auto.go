@@ -525,6 +525,15 @@ func ConnectAuto() (string, error) {
 			res = c.autoScopedElsewhereLocked(st == RouteCheckDegraded)
 		default:
 			res = c.autoPassLocked(nil, true)
+			switch again, cancelled := c.connectRecoverLocked(res); {
+			case cancelled:
+				res.Verdict = AutoVerdictCancelled
+			case again:
+				// The walk found the relay's new address: once more, over
+				// what the device holds now.
+				c.ftOrigin = "recheck"
+				res = c.autoPassLocked(nil, true)
+			}
 		}
 		c.mu.Unlock()
 	}

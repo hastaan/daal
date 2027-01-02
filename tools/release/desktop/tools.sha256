@@ -43,10 +43,13 @@
 #   a digest and name check only. Microsoft replaces these files under the
 #   same links: a later fetch then refuses them, and --update-pins prints
 #   the change (a new GUID replaces the old line) for a person to check.
+#   2027-01-01, for 0.3.1: both had been replaced. The new files verify the
+#   same way (signer, roots and time stamp as above); the Windows VM check
+#   was not repeated.
 f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  AppRun-x86_64
 20eebde3c18ae2e44279bd624fc72482503aece216d5d77f10932235342f71c1  linuxdeploy-x86_64.AppImage
 7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f  linuxdeploy-plugin-gtk.sh
 c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94  linuxdeploy-plugin-gstreamer.sh
 5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709  NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll
-aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577  MicrosoftEdgeWebview2Setup.exe
-00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb  x64/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+63e5bf691a7ef836950a28ab98dca63a0572bdadabe15a69588e61cf7f1812a1  MicrosoftEdgeWebview2Setup.exe
+3676000d661ef2532b384d985c4e508862f3f7c0426a9e7c66895c28d9f0c8ac  x64/dce095bb-66f3-4fd6-b0f0-fe4592ee7bc4/MicrosoftEdgeWebView2RuntimeInstallerX64.exe

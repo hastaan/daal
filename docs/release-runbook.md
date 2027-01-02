@@ -749,7 +749,7 @@ release, v0.3.0, offered on the page with guides in Persian and English
   and every APK from before this release. Do not redeploy the landing page
   until the preview is approved.
 * **The page in the tree** offers only the files listed in
-  `landing/src/published.json` (v0.3.0 since 2026-12-28).
+  `landing/src/published.json` (v0.3.1 since 2027-01-01).
   `landing/check-downloads.mjs` allows Android files, Windows
   files only once a connect through a relay on Windows is recorded
   (`WINDOWS_CONNECT_WALKED` in `landing/src/kinds.mjs`), and Linux files

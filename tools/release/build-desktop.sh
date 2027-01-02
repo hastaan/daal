@@ -174,10 +174,14 @@ run_in() {
     mkdir -p "$CACHE/ui-npm"
     ui_mount=(-v "$CACHE/ui-npm:$ui_npm_dir")
   fi
+  # Under rootless Docker the container's root is this user, and this
+  # user's own number is a stranger there who may not write the mounts.
+  local who; who="$(id -u):$(id -g)"
+  if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootless'; then who=0:0; fi
   docker run --rm "${netflag[@]}" "${ui_mount[@]}" "${RUN_EXTRA[@]}" \
     -e DAAL_UI_NPM_DIR="$ui_npm_dir" \
     --memory 6g --memory-swap 6g \
-    --user "$(id -u):$(id -g)" \
+    --user "$who" \
     -e HOME=/work/home -e CARGO_HOME=/work/cargo -e npm_config_cache=/work/npm \
     -e GOCACHE=/work/gocache -e GOMODCACHE=/gomod -e GOPROXY=off -e GOTOOLCHAIN=local \
     -e GOFLAGS="-mod=readonly -p=3" -e GOMAXPROCS=4 \

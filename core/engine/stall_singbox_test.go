@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,6 +64,11 @@ func echoTarget(t *testing.T) string {
 // inbound's address.
 func startTrackedClient(t *testing.T, profile string, w *stallWatch) string {
 	t.Helper()
+	return startTrackedClientWith(t, profile, stallTracker{w: w})
+}
+
+func startTrackedClientWith(t *testing.T, profile string, tracker stallTracker) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -92,12 +98,12 @@ func startTrackedClient(t *testing.T, profile string, w *stallWatch) string {
 		cancel()
 		t.Fatalf("client box.New: %v", err)
 	}
-	inst.Router().AppendTracker(stallTracker{w: w})
+	inst.Router().AppendTracker(tracker)
 	if err := inst.Start(); err != nil {
 		cancel()
 		t.Fatalf("client Start: %v", err)
 	}
-	t.Cleanup(func() { w.close(); _ = closeInstance(inst, cancel) })
+	t.Cleanup(func() { tracker.w.close(); _ = closeInstance(inst, cancel) })
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
@@ -375,4 +381,54 @@ func TestSingBoxProve_OnlyAPassVouchesForTheSilence(t *testing.T) {
 	if !w.fresh() {
 		t.Fatal("a failing proof vouched for the silence")
 	}
+}
+
+// The flow book on a real instance: what an app got before the relay was
+// swallowed is counted, its unanswered request is seen, and closing the
+// connection moves it from open to ended.
+func TestStallTracker_CountsWhatPassedBeforeTheSilence(t *testing.T) {
+	echo := echoTarget(t)
+	hop := startCensorHop(t, startRelayBox(t))
+	w := newStallWatch(time.Hour, time.Hour, func(Stall) {})
+	b, lines, pass := testFlowBook()
+	proxy := startTrackedClientWith(t, fmt.Sprintf(plainTrojan, hop.port), stallTracker{w: w, flows: b})
+	c := connectThrough(t, proxy, echo)
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	msg := make([]byte, 20<<10)
+	go func() { _, _ = c.Write(msg) }()
+	if _, err := io.ReadFull(c, msg); err != nil {
+		t.Fatal(err)
+	}
+	hop.block()
+	if _, err := c.Write([]byte("again")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("never: %s", what)
+			}
+		}
+	}
+	waitFor("the last request counted", func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for f := range b.open {
+			return f.up.Load() == 20<<10+5 && f.down.Load() == 20<<10
+		}
+		return false
+	})
+	pass(StallAfter)
+	b.note("stall")
+	if got := (*lines)[0]; !strings.Contains(got, " max_kb=20,20 open=1 open_wait=1 open_down=0,0,0,0,1,0,0,0") {
+		t.Fatalf("got %q", got)
+	}
+	c.Close()
+	waitFor("the connection ended", func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.ended == 1 && b.wait == 1 && len(b.open) == 0
+	})
 }

@@ -1391,6 +1391,8 @@ EOF
   expect ok   "patched manifest: passes"                            check_manifest "$tmp/m/AndroidManifest.xml" xml
   expect ok   "patched manifest keeps open-with for Daal files" \
     grep -qF 'android:mimeType="application/octet-stream"' "$tmp/m/AndroidManifest.xml"
+  expect ok   "the old open-with block left MainActivity" \
+    python3 -c "import sys; s=open(sys.argv[1]).read(); a=s.index('.MainActivity'); sys.exit('daal:open-with' in s[a:s.index('</activity>', a)] or s.count('daal:open-with BEGIN') != 1)" "$tmp/m/AndroidManifest.xml"
   expect ok   "both backup rule files written, every domain excluded" \
     bash -c "[ \$(grep -c 'path=\"\\.\"' '$tmp/m/res/xml/daal_backup_rules.xml') -eq 9 ] && [ \$(grep -c 'path=\"\\.\"' '$tmp/m/res/xml/daal_data_extraction_rules.xml') -eq 18 ]"
   cp "$tmp/m/AndroidManifest.xml" "$tmp/m/before.xml"
