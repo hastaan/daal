@@ -110,10 +110,16 @@ add_line_after_internet \
 # The filters only bring the file to the page. NOTHING IS IMPORTED: the
 # daal-platform plugin holds it (platform/OpenedFiles.kt; which intents
 # are taken is decided in vpn/OpenedIntent.kt), the page takes it with
-# `take_opened_file` and shows it, and the person decides. The activity is
-# singleTask (the generator's default, enforced below), so a second file
-# while Daal runs reaches onNewIntent and arrives as the
-# `daal://opened-file` event instead of starting a second Daal.
+# `take_opened_file` and shows it, and the person decides.
+#
+# They are on an activity of their own, platform/OpenFileActivity, which
+# shows nothing and passes the file on to MainActivity. On MainActivity
+# itself they gave a white page (2027-01-01): an app that opens the file
+# with startActivityForResult, as Google's Files does, gets a second
+# MainActivity inside its own task, singleTask or not, and the page can
+# only be attached to one. MainActivity stays singleTask (enforced below),
+# so a file passed on while Daal runs reaches onNewIntent and arrives as
+# the `daal://opened-file` event.
 #
 #   1. VIEW of a content:// URI whose name ends in .sbpx / .sbp, any type.
 #      pathPattern is not a real regex (".*" does not backtrack over a
@@ -160,6 +166,8 @@ CONFIG_CHANGES = ('orientation|keyboardHidden|keyboard|screenSize|locale|smalles
 
 BEGIN = '<!-- daal:open-with BEGIN (tools/patch-android-manifest.sh) -->'
 END = '<!-- daal:open-with END -->'
+OPENER = 'org.daal.desktop.platform.OpenFileActivity'
+A = ' ' * 8    # inside <application>
 I = ' ' * 12   # inside <activity>
 J = ' ' * 16   # inside <intent-filter>
 
@@ -182,11 +190,19 @@ for ext in ('sbpx', 'sbp'):
 
 block = '\n'.join([
     BEGIN,
+    A + '<activity',
+    I + 'android:name="%s"' % OPENER,
+    I + 'android:exported="true"',
+    I + 'android:excludeFromRecents="true"',
+    I + 'android:noHistory="true"',
+    I + 'android:taskAffinity=""',
+    I + 'android:theme="@android:style/Theme.NoDisplay">',
     intent_filter('VIEW', [data('scheme', 'content'), data('host', '*'), data('mimeType', '*/*')]
                   + [data('pathPattern', p) for p in patterns]),
     intent_filter('VIEW', [data('scheme', 'content'), data('mimeType', 'application/octet-stream')]),
     intent_filter('SEND', [data('mimeType', 'application/octet-stream')]),
-    I + END,
+    A + '</activity>',
+    A + END,
 ])
 
 # The main activity's opening tag; make it singleTask, and keep it across
@@ -205,23 +221,15 @@ if 'android:configChanges=' in new_tag:
 else:
     new_tag = new_tag.replace('<activity', '<activity\n            android:configChanges="%s"' % CONFIG_CHANGES, 1)
 src = src[:m.start()] + new_tag + src[m.start() + len(tag):]
-act_start = m.start()
-act_end = src.index('</activity>', act_start)
 
+# Out with the block an earlier run wrote (inside .MainActivity until
+# 2027-01-01), then in again after .MainActivity.
 if BEGIN in src:
     b = src.index(BEGIN)
     e = src.index(END, b) + len(END)
-    if not (act_start < b < act_end):
-        sys.stderr.write('FATAL: the open-with block is outside .MainActivity\n')
-        sys.exit(1)
-    src = src[:b] + block.lstrip() + src[e:]
-else:
-    launcher = src.find('android.intent.category.LAUNCHER', act_start, act_end)
-    if launcher < 0:
-        sys.stderr.write('FATAL: no LAUNCHER intent-filter in .MainActivity to anchor on\n')
-        sys.exit(1)
-    close = src.index('</intent-filter>', launcher) + len('</intent-filter>')
-    src = src[:close] + '\n' + I + block + src[close:]
+    src = src[:b].rstrip() + src[e:]
+close = src.index('</activity>', m.start()) + len('</activity>')
+src = src[:close] + '\n' + A + block + src[close:]
 
 if src != orig:
     open(path, 'w', encoding='utf-8').write(src)
@@ -368,7 +376,7 @@ write_if_changed "$EXTRACTION_RULES" "$extraction_want"
 # Prove the postcondition rather than trusting the edit.
 for needle in 'android.permission.CAMERA' 'android.hardware.camera' \
   'android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"' \
-  'daal:open-with BEGIN' 'android.intent.action.SEND' 'android:mimeType="application/octet-stream"' \
+  'daal:open-with BEGIN' 'android:name="org.daal.desktop.platform.OpenFileActivity"' 'android.intent.action.SEND' 'android:mimeType="application/octet-stream"' \
   'android:launchMode="singleTask"' \
   '|density|fontScale|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc|fontWeightAdjustment|grammaticalGender"' \
   'android:allowBackup="false"' \
@@ -376,6 +384,14 @@ for needle in 'android.permission.CAMERA' 'android.hardware.camera' \
   'android:dataExtractionRules="@xml/daal_data_extraction_rules"'; do
   grep -qF "$needle" "$MANIFEST" || { echo "FATAL: $needle missing after patch" >&2; exit 1; }
 done
+# MainActivity itself takes no file: only the launcher starts it.
+python3 - "$MANIFEST" <<'PY' || exit 1
+import re, sys
+src = open(sys.argv[1], encoding='utf-8').read()
+m = re.search(r'<activity\b[^>]*android:name="\.MainActivity"[^>]*>.*?</activity>', src, re.S)
+if not m or 'intent.action.VIEW' in m.group(0) or 'intent.action.SEND' in m.group(0):
+    sys.exit('FATAL: .MainActivity has a VIEW or SEND filter; it belongs on OpenFileActivity')
+PY
 # Absent, not present: the text share target (decision 3, UX-15), and any
 # second allowBackup that says true.
 if grep -qF 'android:mimeType="text/plain"' "$MANIFEST"; then

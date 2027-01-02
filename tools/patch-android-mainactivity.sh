@@ -126,9 +126,9 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
-  // "Open with Daal" / "Share to Daal": the activity is singleTask
-  // (tools/patch-android-manifest.sh), so a file opened or shared while
-  // Daal runs comes here. TauriActivity hands it to every plugin; the
+  // "Open with Daal" / "Share to Daal": OpenFileActivity passes the file
+  // on, and this activity is singleTask (tools/patch-android-manifest.sh),
+  // so one opened or shared while Daal runs comes here. TauriActivity hands it to every plugin; the
   // daal-platform plugin's onNewIntent holds it for the page
   // (platform/OpenedFiles.kt, durable source, not in gen/). setIntent
   // keeps getIntent() on the newest intent, as Android recommends for

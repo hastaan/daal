@@ -521,6 +521,12 @@ describe('Home says what Daal knows, and nothing it does not', () => {
         auto: auto({ state: 'trying', mode: true, trying: 'r2', index: 2, total: 4, ...over }),
     });
 
+    it('every way failed and the engine asks where the relay is now: the line says so', () => {
+        const v = view({ conn: trying({ trying: '', index: 0, verdict: 'looking_for_address' }) });
+        expect(v.headline).toBe('Connecting…');
+        expect(v.line).toBe('Looking for a new address…');
+    });
+
     it('ready: the count alone (which kind did well here is in the drawer rows)', () => {
         const routes = [
             way('r1', { family: 'hysteria2', measured: { grade: 'failing', samples: 2, carried: 0, failed: 2 } }),

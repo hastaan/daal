@@ -91,4 +91,15 @@ class OpenedIntentTest {
     assertEquals("c", lastSegment("content://a.b/c/"))
     assertNull(lastSegment(""))
   }
+
+  @Test
+  fun aFileIsPassedOnWithTheReadGrantOnlyAndNeverMakesASecondWindow() {
+    // Google's Files: NEW_TASK | FORWARD_RESULT | PREVIOUS_IS_TOP | read.
+    assertEquals(0x10000001, forwardFlags(0x13000001))
+    // No grant given, none claimed.
+    assertEquals(0x10000000, forwardFlags(0))
+    // Write, lasting and prefix grants, MULTIPLE_TASK, CLEAR_TASK,
+    // NEW_DOCUMENT and the recents mark are all dropped.
+    assertEquals(0x10000001, forwardFlags(0x1 or 0x2 or 0x40 or 0x80 or 0x08000000 or 0x00008000 or 0x00080000 or 0x00100000))
+  }
 }

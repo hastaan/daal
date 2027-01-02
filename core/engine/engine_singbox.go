@@ -16,6 +16,7 @@ import (
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/constant"
 	boxoption "github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
 	N "github.com/sagernet/sing/common/network"
@@ -422,13 +423,43 @@ func logSlow(what string, took time.Duration) {
 	}
 }
 
+// naiveCloseLimit bounds the wait for an instance that holds a naive
+// outbound. That outbound's close waits for every connection it carried,
+// and the box closes those only after the outbound: with a relay that
+// answers nothing, one close held a connect pass for five minutes (field
+// report of 2027-01-01), and no other way was tried meanwhile.
+var naiveCloseLimit = 3 * time.Second
+
 // closeInstance cancels the instance's context and then closes it. The
-// order is the point: see singBox.cancel.
+// order is the point: see singBox.cancel. An instance with a naive
+// outbound that is still closing after naiveCloseLimit goes on closing in
+// the background: its inbounds (the TUN, the listeners) are closed first
+// (box.Close), so the next instance can start.
 func closeInstance(inst *box.Box, cancel context.CancelFunc) error {
 	if cancel != nil {
 		cancel()
 	}
+	for _, o := range inst.Outbound().Outbounds() {
+		if o.Type() == constant.TypeNaive {
+			return closeWithin(naiveCloseLimit, inst.Close)
+		}
+	}
 	return inst.Close()
+}
+
+// closeWithin runs closer and waits at most limit for it.
+func closeWithin(limit time.Duration, closer func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- closer() }()
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		LogInfo("instance close goes on in the background")
+		return nil
+	}
 }
 
 func (s *singBox) Stop() error {

@@ -78,8 +78,9 @@ no_build_traces() {
       daal-desktop|daal-desktop.exe|daal|daal.exe|libdaalcore.so|libdaalcore.dll)
         if strings -a -e"$enc" "$f" | has -F -- /home/; then bad "$n contains '/home/' ($enc)"; fi ;;
     esac
-    # The login as a whole word ("animation" must not count).
-    if [ -n "$user" ] && strings -a -e"$enc" "$f" | has -wF -- "$user"; then bad "$n contains the build login ($enc)"; fi
+    # The login as a whole word ("animation" must not count). A login
+    # that is the app's own name says nothing; the paths above still do.
+    if [ -n "$user" ] && [ "$user" != daal ] && strings -a -e"$enc" "$f" | has -wF -- "$user"; then bad "$n contains the build login ($enc)"; fi
   done
 }
 
@@ -1166,6 +1167,8 @@ PY
     # glibc floor: 2.35 (Ubuntu 22.04). A root with no ELF, or no answer
     # from objdump, is a failure, never a silent pass (an empty extract
     # would otherwise sort below 2.35).
+    # objdump answers 1 for the static daal-deploy (no dynamic symbols):
+    # not an error, and it may come last in the list.
     for root in "$tmp/deb" "$tmp/rpm"; do
       elfs="$(elf_files "$root")"
       n="$(printf '%s' "$elfs" | grep -c . || true)"
@@ -1173,7 +1176,7 @@ PY
         printf '%s\n' "$elfs" | has "/$want\$" || bad "$(basename "$root"): no $want among its ELF files"
       done
       max=""
-      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f"; done 2>/dev/null \
+      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f" || true; done 2>/dev/null \
         | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n1)"
       say "$(basename "$root"): $n ELF files; highest GLIBC_ symbol version ${max:-none}"
       if [ -z "$max" ]; then
@@ -1282,7 +1285,7 @@ PY
         printf '%s\n' "$elfs" | has -x "$ai/$want" || bad "AppImage: no $want"
       done
       max=""
-      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f"; done 2>/dev/null \
+      [ "$n" -gt 0 ] && max="$(printf '%s\n' "$elfs" | while IFS= read -r f; do objdump -T "$f" || true; done 2>/dev/null \
         | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n1)"
       say "AppImage: $n ELF files; highest GLIBC_ symbol version ${max:-none}; $(stat -c %s "$img") bytes"
       if [ -z "$max" ]; then

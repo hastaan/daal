@@ -103,7 +103,7 @@ opt-in and stop marking testers. Deleting the code later means deleting
 |------------------|--------------------|------------------------------------------------------------------|
 | Engine version   | `core/abi/abi.go`  | ABI changes (new C-shared symbol, signature change). Currently `daal-core 0.9.0+v3-share`. |
 | SBP spec_version | `bundle/go/...`    | RelayPack format changes. Currently `4`.                         |
-| App version      | `VERSION` and `client-shell/tauri/src-tauri/tauri.conf.json`, kept equal | Each build that goes to anyone. Currently `0.3.0`. |
+| App version      | `VERSION` and `client-shell/tauri/src-tauri/tauri.conf.json`, kept equal | Each build that goes to anyone. Currently `0.3.1`. |
 | Build manifest   | `build/release/manifest.json` (generated) | Every `./daal package` run.                |
 
 The first three are independent. Bumping the app version does NOT bump the engine or SBP version. Bumping the engine ABI MUST be a separate phase and is gated by `release-check`.
