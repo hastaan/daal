@@ -27,6 +27,9 @@ import (
 
 const ftDropURL = "https://script.google.com/macros/s/AKfycbzFieldTestInbox0123456789/exec"
 
+// ftUntil: the importer reads the real clock, so a fixed day runs out.
+var ftUntil = time.Now().UTC().AddDate(0, 0, 14).Format("2006-01-02")
+
 func ftReportTo() string {
 	var pub [32]byte
 	for i := range pub {
@@ -116,8 +119,8 @@ const ftSlot = "QWERTYuiop0"
 func TestOldBuild_ImportsAGatedPackUnchanged(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	plain := gatedPack(t, pub, priv, "rp-ft-001", nil)
-	gated := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, "2027-01-01", ftSlot))
-	gated = withMember(t, gated, bundle.FieldTestMemberPath, ftMemberJSON(t, ftTestMember(ftSlot, "2027-01-01")))
+	gated := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, ftUntil, ftSlot))
+	gated = withMember(t, gated, bundle.FieldTestMemberPath, ftMemberJSON(t, ftTestMember(ftSlot, ftUntil)))
 
 	_, base := oldImport(t, plain, &oldDevice{routes: map[string]oldrules.DeviceRoute{}}, false)
 	_, out := oldImport(t, gated, &oldDevice{routes: map[string]oldrules.DeviceRoute{}}, false)
@@ -143,8 +146,8 @@ func TestOldBuild_ImportsAGatedPackUnchanged(t *testing.T) {
 
 func TestImport_ExposesTheGateAndCarriesTheMember(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	m := ftTestMember(ftSlot, "2027-01-01")
-	body := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, "2027-01-01", ftSlot))
+	m := ftTestMember(ftSlot, ftUntil)
+	body := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, ftUntil, ftSlot))
 	// Not canonical on the wire: the store gets the canonical form.
 	loose := []byte(fmt.Sprintf(` { "tok": %q, "slot": %q, "drop": %q, "report_to": %q, "until": %q, "v": 1 } `,
 		m.Tok, m.Slot, m.Drop, m.ReportTo, m.Until))
@@ -175,11 +178,11 @@ func TestImport_ExposesTheGateAndCarriesTheMember(t *testing.T) {
 
 func TestImport_NoOrMalformedMemberIsAbsent(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	gated := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, "2027-01-01", ftSlot))
-	good := ftMemberJSON(t, ftTestMember(ftSlot, "2027-01-01"))
+	gated := gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, ftUntil, ftSlot))
+	good := ftMemberJSON(t, ftTestMember(ftSlot, ftUntil))
 	for name, body := range map[string][]byte{
 		"Everyone-style file": gated,
-		"malformed":           withMember(t, gated, bundle.FieldTestMemberPath, []byte(`{"v":1,"until":"2027-01-01"}`)),
+		"malformed":           withMember(t, gated, bundle.FieldTestMemberPath, []byte(`{"v":1,"until":"`+ftUntil+`"}`)),
 		"unknown v":           withMember(t, gated, bundle.FieldTestMemberPath, bytes.Replace(good, []byte(`"v":1`), []byte(`"v":2`), 1)),
 		"reserved slot": withMember(t, gated, bundle.FieldTestMemberPath,
 			bytes.Replace(good, []byte(ftSlot), []byte(bundle.FieldTestReservedSlot), 1)),
@@ -197,9 +200,9 @@ func TestImport_NoOrMalformedMemberIsAbsent(t *testing.T) {
 
 func TestApplyVerifiedRefresh_NeverCarriesAMember(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	member := ftMemberJSON(t, ftTestMember(ftSlot, "2027-01-01"))
+	member := ftMemberJSON(t, ftTestMember(ftSlot, ftUntil))
 	st := newDeviceState()
-	mustImport(t, st, withMember(t, gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, "2027-01-01", ftSlot)),
+	mustImport(t, st, withMember(t, gatedPack(t, pub, priv, "rp-ft-001", ftTestGate(t, ftUntil, ftSlot)),
 		bundle.FieldTestMemberPath, member))
 
 	// The next signed skeleton — and a fetched archive that (wrongly)
